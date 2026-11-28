@@ -1897,7 +1897,7 @@ pub(crate) mod tests {
             assert!(!t3_code_name(name), "{name}");
         }
         let server = process(
-            "C:/Programs/t3code/T3 Code (Beta).exe",
+            "C:/Programs/T3 Code/T3 Code (Beta).exe",
             &["T3 Code (Beta).exe"],
         );
         assert!(is_t3_code(&server));

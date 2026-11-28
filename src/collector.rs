@@ -3545,7 +3545,7 @@ mod tests {
         let folder = home.path().join(".t3").join("userdata");
         std::fs::create_dir_all(&folder).unwrap();
         let path = database(&folder);
-        let exe = "C:/Programs/t3code/T3 Code (Beta).exe";
+        let exe = "C:/Programs/T3 Code/T3 Code (Beta).exe";
         let t3 = process(T3_HOST.pid, T3_HOST.started, None, exe);
         let lead = t3_row("lead", "lead-session", 30, RowKind::Session);
         let delegate = t3_row("delegate", "claude-session", 20, RowKind::Session);
@@ -3593,7 +3593,7 @@ mod tests {
             },
             parent_pid: None,
             launcher: None,
-            executable: "C:/Programs/t3code/T3 Code (Beta).exe".into(),
+            executable: "C:/Programs/T3 Code/T3 Code (Beta).exe".into(),
             args: Vec::new(),
             cwd: None,
             started_at_ms: 0,

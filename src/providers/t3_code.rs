@@ -451,7 +451,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_thread_waits_while_it_has_no_row_and_a_delegate_with_a_row_runs() {
-        let t3 = process(10, 1, None, "C:/Programs/t3code/T3 Code (Beta).exe");
+        let t3 = process(10, 1, None, "C:/Programs/T3 Code/T3 Code (Beta).exe");
         let cli = process(20, 2, Some(10), "C:/bin/claude.exe");
         let lead = thread(Provider::Claude, "lead");
         let turn = Turn {
@@ -483,7 +483,7 @@ pub(crate) mod tests {
         // names a process created after it.
         let shell = process(10, 1, None, "C:/Windows/explorer.exe");
         assert_eq!(waiting(alone, &[shell, cli.clone()]), (vec![], true));
-        let later = process(10, 5, None, "C:/Programs/t3code/T3 Code (Beta).exe");
+        let later = process(10, 5, None, "C:/Programs/T3 Code/T3 Code (Beta).exe");
         assert_eq!(waiting(alone, &[later, cli.clone()]), (vec![], true));
         // A Codex delegate, the only row, reaches T3 Code through the
         // shell and the launcher T3 Code starts it with, each created
@@ -530,7 +530,7 @@ pub(crate) mod tests {
         let folder = home.path().join(".t3").join("userdata");
         std::fs::create_dir_all(&folder).unwrap();
         let path = database(&folder);
-        let t3 = process(10, 1, None, "C:/Programs/t3code/T3 Code (Beta).exe");
+        let t3 = process(10, 1, None, "C:/Programs/T3 Code/T3 Code (Beta).exe");
         let cli = process(20, 2, Some(10), "C:/bin/claude.exe");
         let delegate = row("claude-session", cli.key);
         let hosted = Agent {
@@ -602,7 +602,7 @@ pub(crate) mod tests {
         database::fixture(&path)
             .pragma_update(None, "journal_mode", "DELETE")
             .unwrap();
-        let restarted = process(10, 0, None, "C:/Programs/t3code/T3 Code (Beta).exe");
+        let restarted = process(10, 0, None, "C:/Programs/T3 Code/T3 Code (Beta).exe");
         let after = [restarted, cli];
         assert_eq!(
             pass(&mut state, hosted, false, false, &after),
