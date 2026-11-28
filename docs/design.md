@@ -501,7 +501,8 @@ sessions show as they do anywhere, with the surface `t3-code`. Observed on Windo
 `~/.t3/userdata`):
 
 - Its server is a process of the app's own executable, `T3 Code (Beta).exe`, and the parent of each
-  `claude.exe` it runs for a thread. `server-runtime.json` names the same PID.
+  `claude.exe` it runs for a thread. `server-runtime.json` names the same PID. It starts Codex's
+  app server through a shell: `codex.exe` under `node.exe` under `cmd.exe` under the server.
 - When a thread's turn ends, T3 Code ends the thread's provider process after 120 seconds idle
   (`ProviderSessionManager.releaseIfStillIdle` in its server log), also while delegate threads it
   started still run. It starts a new process for the thread's next turn, which resumes the same

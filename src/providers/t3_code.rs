@@ -131,8 +131,8 @@ fn database_path(user_home: &Path) -> PathBuf {
 }
 
 /// The threads with no row of their own, also none `held`, that wait, each
-/// for its delegates whose turn is under way and that have a row whose
-/// process a T3 Code process runs, and those whose own turn is under way.
+/// for its delegates whose turn is under way and that have a row, on the
+/// T3 Code process that runs them, and those whose own turn is under way.
 /// Also whether a waiting thread was found without that T3 Code process.
 pub(crate) fn decide(
     turns: &[Turn],
@@ -159,13 +159,26 @@ pub(crate) fn decide(
             leads.entry(lead).or_default().insert(&turn.thread, owner);
         }
     }
+    // T3 Code starts some providers through a shell that the scan does not
+    // read, such as Codex's app server through `cmd.exe` (docs/design.md),
+    // so a delegate of those reaches no T3 Code process. The one that the
+    // other rows T3 Code hosts reach is then the host.
+    let hosts: HashSet<ProcessKey> = agents
+        .iter()
+        .filter(|a| a.surface.as_deref() == Some(SURFACE))
+        .filter_map(|a| host_of(a.owner, processes))
+        .collect();
+    let only = (hosts.len() == 1)
+        .then(|| hosts.iter().next().copied())
+        .flatten();
     let mut unhosted = false;
     let mut waiting: Vec<_> = leads
         .into_iter()
         .filter_map(|(thread, delegates)| {
             let host = delegates
                 .values()
-                .find_map(|owner| host_of(*owner, processes));
+                .find_map(|owner| host_of(*owner, processes))
+                .or(only);
             unhosted |= host.is_none();
             Some(Waiting {
                 thread: thread.clone(),
@@ -415,7 +428,19 @@ mod tests {
         let shell = process(10, 1, None, "C:/Windows/explorer.exe");
         assert_eq!(waiting(alone, &[shell, cli.clone()]), (vec![], true));
         let later = process(10, 5, None, "C:/Programs/t3code/T3 Code (Beta).exe");
-        assert_eq!(waiting(alone, &[later, cli]), (vec![], true));
+        assert_eq!(waiting(alone, &[later, cli.clone()]), (vec![], true));
+        // A delegate behind a shell the scan does not read is on the one
+        // T3 Code process that another row T3 Code hosts reaches.
+        let behind = process(40, 4, Some(30), "C:/bin/codex.exe");
+        let delegate = row("delegate", behind.key);
+        let other = Agent {
+            surface: Some(SURFACE.into()),
+            ..row("other", cli.key)
+        };
+        let processes = [t3.clone(), cli, behind];
+        let found = waiting(&[delegate.clone(), other], &processes);
+        assert_eq!(found.0.iter().map(|w| w.host).collect::<Vec<_>>(), [t3.key]);
+        assert_eq!(waiting(&[delegate], &processes), (vec![], true));
     }
 
     #[test]
