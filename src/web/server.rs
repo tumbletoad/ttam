@@ -1,7 +1,10 @@
-//! The listener: one thread accepts, and a thread per connection reads one
-//! request, answers it and closes. No connection is kept alive. The accept
-//! thread never waits on a client: a connection past the open ones it
-//! serves is closed without a byte, and the page asks again.
+//! The listener: one thread accepts, and a thread per connection reads its
+//! requests one at a time and answers each. A connection stays open after an
+//! answer that passed, for the page's next request: Chromium on Windows
+//! connects from a random local port, and a connect whose port meets one of
+//! this server's TIME_WAIT entries fails (docs/design.md, "Connections").
+//! The accept thread never waits on a client: a connection past the open ones
+//! it serves is closed without a byte, and the page asks again.
 
 use super::act::Desk;
 use super::assets::{self, Asset};
@@ -18,7 +21,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-/// How long a client has for its whole head, from accept.
+/// How long a client has for its whole head, from accept or from the answer
+/// before on the connection: also how long an idle connection stays open.
 const HEAD_TIME: Duration = Duration::from_secs(5);
 /// How long one answer may take to be written.
 const WRITE_TIME: Duration = Duration::from_secs(10);
@@ -240,22 +244,35 @@ impl Connection {
 
     fn serve(&self, mut stream: TcpStream, accepted: Instant) {
         let server = &self.0;
-        let decision = read_request(
-            &mut stream,
-            accepted + HEAD_TIME,
-            &server.site,
-            || server.stopping(),
-            route,
-        );
-        if let Some(answer) = server.reply(decision) {
-            finish(stream, &answer, Instant::now() + WRITE_TIME);
+        let mut since = accepted;
+        loop {
+            let (decision, reusable) = read_request(
+                &mut stream,
+                since + HEAD_TIME,
+                &server.site,
+                || server.stopping(),
+                route,
+            );
+            let Some((answer, open)) = server.reply(decision, reusable) else {
+                return;
+            };
+            let write = Instant::now() + WRITE_TIME;
+            if !open {
+                return finish(stream, &answer, write);
+            }
+            if !send(&mut stream, &answer, write) {
+                return;
+            }
+            since = Instant::now();
         }
     }
 }
 
 impl Server {
-    /// The whole answer to `decision`, or `None` to close without one.
-    fn reply(&self, decision: Decision<Route>) -> Option<Vec<u8>> {
+    /// The whole answer to `decision` and whether the connection stays open
+    /// after it, which it may only when `reusable`; `None` to close without
+    /// an answer.
+    fn reply(&self, decision: Decision<Route>, reusable: bool) -> Option<(Vec<u8>, bool)> {
         let pass;
         let mut waiting = None;
         let mut json = Vec::new();
@@ -317,7 +334,8 @@ impl Server {
             Decision::Pass(Route::Offer, body) => as_json(self.desk.offer(&body), &mut json),
             Decision::Pass(Route::Confirm, body) => as_json(self.desk.confirm(&body), &mut json),
         };
-        Some(respond(&answer, run, waiting.as_deref()))
+        let open = reusable && !matches!(answer, Answer::Refused(_));
+        Some((respond(&answer, run, waiting.as_deref(), !open), open))
     }
 }
 
@@ -348,23 +366,25 @@ fn time_left(until: Instant) -> Option<Duration> {
         .filter(|wait| !wait.is_zero())
 }
 
-/// One request read from `stream` by `until`, and the gate's decision on
-/// it. The stop flag is read once the head is in, and for a POST again
-/// with the deadline once its body is.
+/// One request read from `stream` by `until`, the gate's decision on it,
+/// and whether the connection can carry another request after it: the
+/// request passed, does not ask to close, and nothing came after it. The
+/// stop flag is read once the head is in, and for a POST again with the
+/// deadline once its body is.
 fn read_request<R: gate::Route>(
     stream: &mut TcpStream,
     until: Instant,
     site: &Site,
     stopping: impl Fn() -> bool,
     route: impl FnOnce(&str) -> Option<R>,
-) -> Decision<R> {
+) -> (Decision<R>, bool) {
     let mut head = Vec::new();
     read_head(stream, &mut head, until);
     let facts = Facts {
         received: Received::of(&head),
         stopping: stopping(),
     };
-    gate::gate(&facts, site, route, |body, length| {
+    let decision = gate::gate(&facts, site, route, |body, length| {
         read_body(stream, body, length, until);
         if stopping() {
             Err(Refusal::ShuttingDown)
@@ -373,7 +393,16 @@ fn read_request<R: gate::Route>(
         } else {
             Ok(())
         }
-    })
+    });
+    let reusable = match (&decision, &facts.received) {
+        // A body is read only to its length, so the bytes past the head
+        // that it does not hold came after the request.
+        (Decision::Pass(_, body), Received::Done(Ok(parsed))) => {
+            parsed.rest.len() <= body.len() && !parsed.closes()
+        }
+        _ => false,
+    };
+    (decision, reusable)
 }
 
 /// Read into `body` until it holds `length` bytes, the client stops sending
@@ -429,25 +458,33 @@ fn read_head(stream: &mut TcpStream, head: &mut Vec<u8>, until: Instant) {
     }
 }
 
-/// Write `answer` by `write`, end the writing side, and drain the input for
-/// [`DRAIN_TIME`] after.
-fn finish(mut stream: TcpStream, answer: &[u8], write: Instant) {
+/// Write `answer` by `write`: whether it was written whole.
+fn send(stream: &mut TcpStream, answer: &[u8], write: Instant) -> bool {
     let mut unsent = answer;
     while !unsent.is_empty() {
         // On Unix a send that times out after some progress returns what it
         // sent, so each send may take only the time left.
         let Some(wait) = time_left(write) else {
-            return;
+            return false;
         };
         if stream.set_write_timeout(Some(wait)).is_err() {
-            return;
+            return false;
         }
         match stream.write(unsent) {
-            Ok(0) => return,
+            Ok(0) => return false,
             Ok(sent) => unsent = &unsent[sent..],
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => return,
+            Err(_) => return false,
         }
+    }
+    true
+}
+
+/// Write `answer` by `write`, end the writing side, and drain the input for
+/// [`DRAIN_TIME`] after.
+fn finish(mut stream: TcpStream, answer: &[u8], write: Instant) {
+    if !send(&mut stream, answer, write) {
+        return;
     }
     let _ = stream.shutdown(Shutdown::Write);
     let until = Instant::now() + DRAIN_TIME;
@@ -573,8 +610,9 @@ mod tests {
             move || {
                 read(
                     &server
-                        .reply(Decision::Pass(Route::Snapshot, Vec::new()))
-                        .unwrap(),
+                        .reply(Decision::Pass(Route::Snapshot, Vec::new()), true)
+                        .unwrap()
+                        .0,
                 )
             }
         };
@@ -717,7 +755,7 @@ mod tests {
             })
         };
         let site = Site::new(8123, Token::from_random([0x5a; 32]));
-        let decision = read_request(
+        let (decision, _) = read_request(
             &mut server,
             began + deadline,
             &site,
@@ -864,7 +902,7 @@ mod tests {
     #[cfg(windows)]
     fn waiting(listener: &TcpListener, count: usize) -> Vec<TcpStream> {
         let local = listener.local_addr().unwrap();
-        let head = format!("GET / HTTP/1.1\r\nHost: {local}\r\n\r\n");
+        let head = format!("GET / HTTP/1.1\r\nHost: {local}\r\nConnection: close\r\n\r\n");
         (0..count)
             .map(|_| {
                 let mut client = TcpStream::connect(local).unwrap();

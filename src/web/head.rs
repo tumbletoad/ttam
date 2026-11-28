@@ -23,6 +23,18 @@ pub(crate) struct Head<'b> {
     pub(crate) rest: &'b [u8],
 }
 
+impl Head<'_> {
+    /// Whether the client asks to close the connection after this request
+    /// (RFC 9112, section 9.6).
+    pub(crate) fn closes(&self) -> bool {
+        self.headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("connection"))
+            .flat_map(|(_, value)| value.split(|&b| b == b','))
+            .any(|option| option.trim_ascii().eq_ignore_ascii_case(b"close"))
+    }
+}
+
 /// Why a head that ended could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unparsed {
