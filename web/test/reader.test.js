@@ -114,7 +114,7 @@ test("the setup answer reads, with a provider the page does not know", () => {
   assert.deepEqual(JSON.parse(JSON.stringify(setup.value)), JSON.parse(SETUP));
 
   const raw = JSON.parse(SETUP);
-  raw.providers.push({ id: "gemini", label: "Gemini", product: "Gemini CLI", title: "GEMINI", default_aliases: [], sessions: true });
+  raw.providers.push({ id: "gemini", label: "Gemini", product: "Gemini CLI", title: "GEMINI", default_aliases: [] });
   raw.live_usage.enabled = JSON.parse('{"gemini": true, "__proto__": false}');
   const wider = readSetup(JSON.stringify(raw));
   assert.ok(wider.ok, wider.ok ? "" : wider.error);

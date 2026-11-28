@@ -358,8 +358,6 @@ export type ProviderInfo = {
   readonly title: string;
   /** Home labels that read as the default home besides the id, `default` and an empty label. Lowercase. */
   readonly default_aliases: readonly string[];
-  /** Whether TTAM collects this provider's sessions, or only its plan usage. */
-  readonly sessions: boolean;
 };
 
 /** The body of an offer to end a session: the row, its owner as the snapshot names it, and whether to force the stop. Where the system can only force, every stop is forced. A field the server does not know refuses the request. */

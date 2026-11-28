@@ -9,6 +9,8 @@ pub mod claude;
 pub mod codex;
 pub mod cursor;
 pub(crate) mod database;
+pub mod grok;
+mod held;
 mod listing;
 
 use crate::homes::Looks;
@@ -92,16 +94,15 @@ pub(crate) fn home_not_read(
     )
 }
 
-/// Each provider's [`Sessions`], new, for the providers whose sessions are
-/// collected.
-pub fn sessions() -> PerProvider<Option<Box<dyn Sessions>>> {
-    PerProvider::from_fn(|provider| -> Option<Box<dyn Sessions>> {
+/// Each provider's [`Sessions`], new.
+pub fn sessions() -> PerProvider<Box<dyn Sessions>> {
+    PerProvider::from_fn(|provider| -> Box<dyn Sessions> {
         match provider {
-            Provider::Claude => Some(Box::new(claude::ClaudeCollector::new())),
-            Provider::Codex => Some(Box::new(codex::CodexCollector::new())),
-            Provider::Antigravity => Some(Box::new(antigravity::AntigravityCollector::new())),
-            Provider::Cursor => Some(Box::new(cursor::CursorCollector::new())),
-            Provider::Grok => None,
+            Provider::Claude => Box::new(claude::ClaudeCollector::new()),
+            Provider::Codex => Box::new(codex::CodexCollector::new()),
+            Provider::Antigravity => Box::new(antigravity::AntigravityCollector::new()),
+            Provider::Cursor => Box::new(cursor::CursorCollector::new()),
+            Provider::Grok => Box::new(grok::GrokCollector::new()),
         }
     })
 }
@@ -193,16 +194,6 @@ impl Provider {
     /// label that reads as the default home.
     pub fn label_key(self, label: &str) -> Option<String> {
         (!self.is_default_label(label)).then(|| self.label_rest(label).to_lowercase())
-    }
-
-    /// Whether TTAM collects this provider's sessions and tells its
-    /// processes apart.
-    pub fn sessions_collected(self) -> bool {
-        match self {
-            Self::Claude | Self::Codex | Self::Antigravity | Self::Cursor => true,
-            // Only its plan usage is read.
-            Self::Grok => false,
-        }
     }
 }
 
@@ -595,21 +586,5 @@ mod tests {
             joined_where(|p| p.spec().executable.is_some(), |s| s.label, "and"),
             "Claude and Codex"
         );
-        assert_eq!(
-            joined_where(Provider::sessions_collected, |s| s.label, "and"),
-            "Claude, Codex, Antigravity and Cursor"
-        );
-    }
-
-    #[test]
-    fn a_provider_has_a_session_collector_exactly_when_its_sessions_are_collected() {
-        let sessions = sessions();
-        for provider in Provider::ALL {
-            assert_eq!(
-                sessions[provider].is_some(),
-                provider.sessions_collected(),
-                "{provider:?}"
-            );
-        }
     }
 }

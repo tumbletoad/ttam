@@ -396,7 +396,10 @@ impl Platform {
                     provider_home: None,
                 };
                 // Only an ACP session's surface names its launcher.
-                if provider_for_process(&info) == Some(Provider::Antigravity) {
+                if matches!(
+                    provider_for_process(&info),
+                    Some(Provider::Antigravity | Provider::Grok)
+                ) {
                     info.launcher = launcher(key, info.parent_pid, parent_name);
                 }
                 // Read inside the identity bracket, as below. sysinfo drops
@@ -633,14 +636,14 @@ fn read_provider_home(
         Provider::Antigravity => {
             crate::providers::antigravity::process_home(&process.args, base.as_deref())
         }
-        Provider::Claude | Provider::Codex | Provider::Cursor => crate::homes::process_home(
-            provider,
-            value.as_deref(),
-            process.cwd.as_deref(),
-            base.as_deref(),
-        ),
-        // No process is classified as Grok's.
-        Provider::Grok => None,
+        Provider::Claude | Provider::Codex | Provider::Cursor | Provider::Grok => {
+            crate::homes::process_home(
+                provider,
+                value.as_deref(),
+                process.cwd.as_deref(),
+                base.as_deref(),
+            )
+        }
     };
     Some((home.map(crate::homes::resolve), usage_query))
 }
@@ -693,6 +696,14 @@ pub const CURSOR_OWNER: &str = if cfg!(windows) {
     CURSOR_OWNER_WINDOWS
 } else {
     CURSOR_OWNER_LINUX
+};
+pub const GROK_OWNER_LINUX: &str = "open session events file; native process start ticks verified";
+pub const GROK_OWNER_WINDOWS: &str = "open session events file; PID and creation FILETIME verified";
+/// This platform's [`GROK_OWNER_LINUX`] or [`GROK_OWNER_WINDOWS`].
+pub const GROK_OWNER: &str = if cfg!(windows) {
+    GROK_OWNER_WINDOWS
+} else {
+    GROK_OWNER_LINUX
 };
 pub const ANTIGRAVITY_LOCK_OWNER_LINUX: &str =
     "open presence lock; native process start ticks verified";
@@ -917,6 +928,10 @@ fn plausible_provider_name(name: &str) -> bool {
             | "claude.exe"
             | "agy"
             | "agy.exe"
+            | "grok"
+            | "grok.exe"
+            | "agent"
+            | "agent.exe"
             | "node"
             | "node.exe"
             | "nodejs"
@@ -983,6 +998,7 @@ pub fn provider_for_process(process: &ProcessInfo) -> Option<Provider> {
         | "code-mode-host.exe" => Some(Provider::Codex),
         "claude" | "claude.exe" if !is_claude_desktop(process) => Some(Provider::Claude),
         "agy" | "agy.exe" => Some(Provider::Antigravity),
+        _ if crate::providers::grok::is_executable(&process.executable) => Some(Provider::Grok),
         "node" | "node.exe" | "nodejs" | "nodejs.exe" | "bun" | "bun.exe" => {
             // An arbitrary later argument mentioning a provider is not a script
             // identity. Only the runtime's first non-option script is inspected.
@@ -1037,8 +1053,8 @@ pub fn process_label(process: &ProcessInfo) -> String {
         }
         Provider::Antigravity => return crate::providers::antigravity::label(process).into(),
         Provider::Cursor => return crate::providers::cursor::label(process).into(),
-        // No process is classified as Grok's.
-        Provider::Claude | Provider::Grok => {}
+        Provider::Grok => return crate::providers::grok::label(process).into(),
+        Provider::Claude => {}
     }
     format!("{} CLI", provider.label())
 }
@@ -1127,7 +1143,7 @@ fn runtime(executable: &Path) -> bool {
 fn mode_from_arguments(process: &ProcessInfo) -> bool {
     match provider_for_process(process) {
         Some(Provider::Antigravity | Provider::Codex) => !runtime(&process.executable),
-        Some(Provider::Cursor) => true,
+        Some(Provider::Cursor | Provider::Grok) => true,
         _ => false,
     }
 }
@@ -1247,8 +1263,11 @@ pub fn owner_process(process: &ProcessInfo) -> OwnerProcess {
             }
             _ => ProcessRole::Host,
         },
-        // No process is classified as Grok's.
-        Some(Provider::Grok) => ProcessRole::Host,
+        Some(Provider::Grok) => match crate::providers::grok::mode(&process.args) {
+            crate::providers::grok::Mode::Cli => ProcessRole::Cli(Provider::Grok),
+            crate::providers::grok::Mode::Acp => ProcessRole::Host,
+            _ => ProcessRole::Unknown,
+        },
     };
     OwnerProcess { label, role }
 }

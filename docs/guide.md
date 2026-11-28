@@ -165,6 +165,7 @@ whose every source cannot be read stays a helper until one can.
 | Codex | a thread row, a turn or a spawn edge, or a turn in its rollout |
 | Antigravity | a step, a user input or model reply in its transcript, or a summary that names a parent |
 | Cursor CLI | a chat shows only from its first prompt |
+| Grok CLI | a turn in the session's events, or its signals of an ended turn |
 
 A row of the same conversation that shows a prompt counts too. TTAM's own usage queries are marked
 and are never sessions.
@@ -180,6 +181,10 @@ and are never sessions.
   `T3 Code (Beta).exe`, where Windows proves it did; otherwise, and always on Linux, it is `acp`.
   An `agy` process whose arguments could not be read has an unknown surface.
 - **Cursor CLI** sessions are `cli`.
+- **Grok CLI** records no client. A `grok` session without a subcommand, the TUI or `grok -p`, is
+  `cli`. A session of `grok agent stdio` is named after the program that started it, as for
+  Antigravity, else `acp`. A Grok process whose first word may be a subcommand or a prompt has an
+  unknown surface.
 
 DETAILS and `explain` say which evidence named the surface.
 
@@ -222,14 +227,41 @@ Known limits:
 - Cursor sessions are observed on Windows only; the Linux path follows the CLI's code and is not
   qualified.
 
+### Grok CLI
+
+A session of the Grok CLI shows while a Grok process (`grok`, or the `agent` in `~/.grok/bin`)
+holds the session's `events.jsonl` open, which it does from the session's start until it exits,
+also while idle. Its state is the newest turn's in that file: working, a tool running, waiting for
+approval, or idle once the turn ended. A session that a new process resumed is idle until that
+process starts a turn. Its folder, title, model and effort come from its
+`summary.json`, its context and window from the `signals.json` Grok writes at the end of each turn.
+
+Known limits:
+
+- Before the first turn ends the context and its window are unknown, and during a turn they are
+  those at the end of the turn before.
+- Output since start and the last tool are not read.
+- One Grok process can hold several sessions, such as after `/new`; each is a row, and the
+  process's CPU and memory count once. TTAM does not end a Grok session; quit it in Grok, such as
+  with `/quit`.
+- A Grok process that holds no session is listed under HELPERS: a short command, a TUI at its trust
+  prompt, or one whose resumed session is looked for among the older sessions, in turn. The older
+  sessions are looked at when a Grok process starts or stops showing a session, and again after
+  ten passes with nothing left to ask about. While every Grok process shows a session, TTAM looks
+  only at sessions changed since the earliest of them started, so one that a process resumed may
+  be missing.
+- Subagents, compaction and headless `grok -p` were not observed; a subagent's session would show
+  as a root.
+- Grok sessions are observed on Windows only; the Linux path is not qualified.
+
 ## What TTAM reads
 
 Collection is passive. TTAM installs no hooks, edits no agent configuration, makes no model calls
 and writes nothing to an agent's files. It reads no credential except the saved sign-ins that
 [account usage](#account-usage) needs.
 
-**Process environments.** To learn which home a running agent uses, TTAM reads from its
-environment `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, and `HOME` (`USERPROFILE` on Windows), which holds
+**Process environments.** To learn which home a running agent uses, TTAM reads from its environment
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GROK_HOME`, and `HOME` (`USERPROFILE` on Windows), which holds
 the default home; of a Cursor CLI process `CURSOR_CONFIG_DIR` and `XDG_CONFIG_HOME`. On Windows it
 also asks for the profile folder of the user a process runs as, which Codex uses for its default
 home. An Antigravity process names its home in its arguments instead. An environment can hold
@@ -266,8 +298,8 @@ TTAM finds them without configuration:
   home: a Claude home has its own `.claude.json`, a Codex home a `config.toml`, `installation_id`
   or `sessions` folder, a Grok home an `auth.json`, `config.toml` or `sessions` folder. A backup of
   `~/.claude` is not taken for one;
-- the home of each running Claude Code and Codex process, from its environment, and of each `agy`
-  process, from its arguments. Homes under the system temporary folder are skipped; add one
+- the home of each running Claude Code, Codex and Grok process, from its environment, and of each
+  `agy` process, from its arguments. Homes under the system temporary folder are skipped; add one
   there explicitly to monitor it.
 
 Provider specifics:
@@ -278,8 +310,6 @@ Provider specifics:
 - **Cursor** has one home, `~/.cursor`, since the CLI keeps one sign-in per user; `--home` and
   `homes` do not apply. A CLI that keeps its chats elsewhere with `CURSOR_CONFIG_DIR` or
   `XDG_CONFIG_HOME` adds no home, and a coverage note names that folder.
-- **Grok** processes are not looked at yet, so its homes are the default, the one `GROK_HOME`
-  selects for TTAM, the `~/.grok-*` siblings and those you add.
 
 **Labels.** Each home is labelled after its folder: `claude`, `claude-2`, `codex-work`. Only a
 default home is named after the provider alone, such as `Claude Code`. Labels name storage
@@ -484,8 +514,8 @@ does nothing.
   process in which TTAM found several sessions. A session that an incomplete ownership scan missed
   is not counted and ends with the process: before you confirm, look in COVERAGE for a warning
   that ownership coverage is incomplete ([a known defect](planning/roadmap.md#known-defects));
-- a Cursor CLI chat, since one CLI process can hold several chats and TTAM cannot prove at the
-  moment it acts that it holds only the one shown;
+- a Cursor CLI chat or a Grok session, since one such process can hold several and TTAM cannot
+  prove at the moment it acts that it holds only the one shown;
 - a row whose liveness is only reported, whose process identity, type or arguments are unknown,
   whose parent is not observed or could not be checked this cycle, or whose provider has a home
   that could not be looked at this cycle;

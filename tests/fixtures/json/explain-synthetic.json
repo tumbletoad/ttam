@@ -304,6 +304,28 @@
       ]
     },
     {
+      "provider": "grok",
+      "home_id": "grok-ef6863a51e459035",
+      "subject": "session owner",
+      "status": "shown",
+      "reason": "exact live process ownership",
+      "process": {
+        "pid": 9410,
+        "started": "134388558000000110"
+      },
+      "session_id": "01a20000-9abc-7def-8123-000000000004",
+      "row_id": "grok-ef6863a51e459035:01a20000-9abc-7def-8123-000000000004:9410:134388558000000110",
+      "details": [
+        "open session events file; PID and creation FILETIME verified",
+        "activity: events.jsonl: the newest turn ended",
+        "limit: a session that a Grok process resumed may not have been found yet",
+        "model grok-synthetic-build",
+        "surface cli (grok process without a subcommand)",
+        "context 18400 tokens (Grok signals.json: the context at the newest turn's end)",
+        "capacity 256000 (Grok signals.json: the context window at the newest turn's end)"
+      ]
+    },
+    {
       "provider": "codex",
       "home_id": null,
       "subject": "process",

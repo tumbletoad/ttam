@@ -199,11 +199,7 @@ fn kill_refuses_a_pid_that_is_not_a_detected_agent() {
     assert!(
         error.contains(&format!(
             "pid {pid} is not a detected {} agent",
-            ttam::providers::joined_where(
-                ttam::model::Provider::sessions_collected,
-                |spec| spec.product,
-                "or"
-            )
+            ttam::providers::joined(|spec| spec.product, "or")
         )),
         "{error}"
     );

@@ -1,4 +1,4 @@
-  ◆    agents 13    working 7    waiting 2    idle 4    suspended 1    subagents 5    │    cpu 41.7%        ● 08:30:00  
+  ◆    agents 14    working 8    waiting 2    idle 4    suspended 1    subagents 5    │    cpu 47.1%        ● 08:30:00  
                                                                                                                         
  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ STATE         AGENT                                MODEL               CONTEXT                  LAST ACTIVITY      │ 
@@ -30,8 +30,11 @@
  │                                                                                                                    │ 
  │ ▍CURSOR   1 session                                     month  34% 19d    ● 0m                                     │ 
  │ ? unknown     Tidy the billing exports             cursor-composer-2   ━━━━━   41k  16%            —               │ 
+ │                                                                                                                    │ 
+ │ ▍GROK   1 session                                        week  22% 5d     ● 0m                                     │ 
+ │ ⠏ working     Draft the release notes              grok-build·high     ━━━━━   24k   9%           1s               │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ EVENTS ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ ╭ EVENTS · 3 more · E ───────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   1s  ▲  Claude · scan fixtures started                                                                            │ 
  │   3m  ▲  Antigravity · Review the cache eviction started                                                           │ 
  │   4m  ▲  Claude · Audit renderer parity started                                                                    │ 
@@ -39,8 +42,5 @@
  │   9m  ▼  Antigravity · Draft the tile format notes ended                                                           │ 
  │  12m  ◆  Claude · sdk-docs-6f waiting                                                                              │ 
  │  15m  ▼  Claude · Lint the workspace ended                                                                         │ 
- │  30m  ▲  Claude · dev-72 started                                                                                   │ 
- │  50m  ◆  Codex · Garden planner waiting                                                                            │ 
- │ 2h18  ▼  Codex · Nightly import ended                                                                              │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit   ↑↓  select   /  filter   p e h c  panes   E  events   u  usage   s  settings   ?  help           ◐ 2 gaps  

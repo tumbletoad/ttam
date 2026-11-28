@@ -30,6 +30,7 @@ use crate::providers::{
     codex::CodexCollector,
     cursor::{CursorCollector, fixture as cursor_files},
     database,
+    grok::{GrokCollector, fixture as grok_files},
 };
 use crate::sign_in::SignIns;
 use crate::usage::UsageReport;
@@ -66,6 +67,10 @@ const AGY_PLANNER: i64 = 15;
 const AGY_COMMAND: i64 = 132;
 const AGY_RUNNING: i64 = 2;
 const AGY_DONE: i64 = 3;
+/// The Grok TUI's session, in the folder of its working directory.
+const GROK_SESSION: &str = "01a20000-9abc-7def-8123-000000000004";
+const GROK_MODEL: &str = "grok-synthetic-build";
+const GROK_WINDOW: u64 = 256_000;
 /// The Cursor CLI's chat, in the folder of its working directory.
 const CURSOR_CHAT: &str = "c0ffee00-5678-4abc-8def-000000000003";
 const CURSOR_BUCKET: &str = "00112233445566778899aabbccddeeff";
@@ -185,6 +190,11 @@ enum Step {
     CursorChat,
     /// Another turn of the chat ends, its answer with the context it took.
     CursorTurn,
+    /// The Grok TUI's session after its first turn: its summary, its events
+    /// and its signals.
+    GrokSession,
+    /// The session's next turn begins and streams its answer.
+    GrokTurn,
     /// The thread's newest typed item.
     Item(usize, &'static str),
 }
@@ -252,6 +262,7 @@ fn timeline() -> Vec<(u64, Step)> {
         ),
         (NOW - 40 * MIN, TurnCompleted(2, 1)),
         (NOW - 40 * MIN, CursorChat),
+        (NOW - 40 * MIN, GrokSession),
         (NOW - 30 * MIN, WaitingRegistration),
         (
             NOW - 25 * MIN,
@@ -415,6 +426,7 @@ fn timeline() -> Vec<(u64, Step)> {
         ),
         // Pass 4 shows the context it took.
         (NOW + 3_000, CursorTurn),
+        (NOW + 3_000, GrokTurn),
     ]
 }
 
@@ -464,6 +476,11 @@ pub(super) struct Machine {
     cursor_evidence: &'static str,
     /// The Cursor chat as its store keeps it.
     cursor_chat: cursor_files::Chat,
+    /// The Grok TUI that holds the session's events open once it exists.
+    grok_cli: ProcessKey,
+    /// What the platform of the machine's style names as the ownership
+    /// evidence of a Grok session.
+    grok_evidence: &'static str,
     /// Per thread: its rollout and the cumulative input, cached input and
     /// output its token counts reached.
     rollouts: HashMap<usize, (PathBuf, [u64; 3])>,
@@ -583,6 +600,15 @@ impl Machine {
         let server = processes[2].info.key;
         let agy_server = processes[5].info.key;
         let cursor_cli = processes[6].info.key;
+        processes[GROK].info.provider_home = Some(crate::model::ProcessHome::Resolved(
+            grok.reader.path.clone(),
+        ));
+        let grok_cli = processes[GROK].info.key;
+        let grok_evidence = if windows {
+            crate::platform::GROK_OWNER_WINDOWS
+        } else {
+            crate::platform::GROK_OWNER_LINUX
+        };
         let evidence = if windows {
             crate::platform::CODEX_WRITER_OWNER_WINDOWS
         } else {
@@ -635,6 +661,8 @@ impl Machine {
             agy_steps: (agy_steps, 0),
             cursor_cli,
             cursor_evidence,
+            grok_cli,
+            grok_evidence,
             cursor_chat: cursor_files::Chat {
                 messages: Vec::new(),
                 in_flight: None,
@@ -1154,6 +1182,29 @@ impl Machine {
                 self.cursor_turn(12_400);
             }
             Step::CursorTurn => self.cursor_turn(13_100),
+            Step::GrokSession => {
+                let dir = grok_files::dir(&self.grok.reader.path, &self.project, GROK_SESSION);
+                grok_files::summary(
+                    &dir,
+                    GROK_SESSION,
+                    &self.project,
+                    GROK_MODEL,
+                    Some("Write the changelog"),
+                    &iso(at),
+                );
+                let mut events = grok_files::start();
+                events.extend(grok_files::turn(GROK_MODEL, None, &iso(at + MIN)));
+                for event in events {
+                    append(&dir.join("events.jsonl"), &event.to_string(), at + MIN);
+                }
+                grok_files::signals(&dir, 1, 18_400, GROK_WINDOW);
+            }
+            Step::GrokTurn => {
+                let dir = grok_files::dir(&self.grok.reader.path, &self.project, GROK_SESSION);
+                for event in grok_files::turn(GROK_MODEL, Some("streaming_text"), &iso(at)) {
+                    append(&dir.join("events.jsonl"), &event.to_string(), at);
+                }
+            }
             Step::Item(thread, kind) => {
                 let ordinal: i64 = self
                     .history
@@ -1507,8 +1558,8 @@ fn scripted_service(machine: &Machine, answered: fn() -> u64) -> LiveUsageServic
 /// The invented processes: the writer and a second CLI of the Claude
 /// conversation, the Codex app server and a Codex helper, a Claude desktop
 /// process, which is no candidate, the Antigravity ACP server, the Cursor
-/// CLI with its worker server and a second Cursor CLI, and a Claude CLI that
-/// waits for its first prompt ([`WAITING`]).
+/// CLI with its worker server and a second Cursor CLI, a Claude CLI that
+/// waits for its first prompt ([`WAITING`]), and the Grok TUI ([`GROK`]).
 fn processes(style: &Style, project: &str, claude: &Path) -> Vec<Process> {
     let bin = |name: &str| {
         PathBuf::from(if style.windows {
@@ -1665,12 +1716,15 @@ fn processes(style: &Style, project: &str, claude: &Path) -> Vec<Process> {
             0.0,
         ),
         waiting,
+        process(9410, 110, bin("grok"), &["grok"], NOW - 41 * MIN, 260, 4.2),
     ]
 }
 
 /// The index of the Claude CLI that waits for its first prompt among the
 /// invented processes.
 const WAITING: usize = 9;
+/// The index of the Grok TUI among the invented processes.
+const GROK: usize = 10;
 
 /// The store of the Cursor chat in the Cursor home `home`.
 fn cursor_store(home: &Path) -> PathBuf {
@@ -1698,6 +1752,7 @@ pub(super) struct Monitor {
     codex: CodexCollector,
     antigravity: AntigravityCollector,
     cursor: CursorCollector,
+    grok: GrokCollector,
     history: History,
     /// Per process: the CPU rates of the passes since its first.
     cpu: HashMap<ProcessKey, VecDeque<f32>>,
@@ -1720,6 +1775,7 @@ impl Monitor {
             codex: CodexCollector::new(),
             antigravity: AntigravityCollector::new(),
             cursor: CursorCollector::new(),
+            grok: GrokCollector::new(),
             history: History::default(),
             cpu: HashMap::new(),
             sign_ins: machine.sign_ins(),
@@ -1800,15 +1856,44 @@ impl Monitor {
                         ..FileOwners::default()
                     }
                 });
-        for held in &mut ownership.stores {
+        for held in &mut ownership.sessions {
             held.evidence = machine.cursor_evidence;
         }
-        let mut cursor = self
-            .cursor
-            .collect(&machine.cursor.reader, &processes, &ownership.stores);
+        let mut cursor =
+            self.cursor
+                .collect(&machine.cursor.reader, &processes, &ownership.sessions);
         cursor.diagnostics.splice(0..0, ownership.diagnostics);
-        let incomplete =
-            claude.incomplete || codex.incomplete || antigravity.incomplete || cursor.incomplete;
+        let events = grok_files::dir(&machine.grok.reader.path, &machine.project, GROK_SESSION)
+            .join("events.jsonl");
+        let mut ownership =
+            self.grok
+                .owners_with(&machine.grok.reader, &processes, |files, candidates| {
+                    FileOwners {
+                        answers: files
+                            .iter()
+                            .map(|file| Holders {
+                                owners: [machine.grok_cli]
+                                    .into_iter()
+                                    .filter(|key| *file == events && candidates.contains(key))
+                                    .collect(),
+                                complete: true,
+                            })
+                            .collect(),
+                        ..FileOwners::default()
+                    }
+                });
+        for held in &mut ownership.sessions {
+            held.evidence = machine.grok_evidence;
+        }
+        let mut grok = self
+            .grok
+            .collect(&machine.grok.reader, &processes, &ownership.sessions);
+        grok.diagnostics.splice(0..0, ownership.diagnostics);
+        let incomplete = claude.incomplete
+            || codex.incomplete
+            || antigravity.incomplete
+            || cursor.incomplete
+            || grok.incomplete;
         let mut s = Snapshot::empty();
         s.generation = generation;
         s.captured_at_ms = captured;
@@ -1824,6 +1909,7 @@ impl Monitor {
             (&machine.codex, codex),
             (&machine.antigravity, antigravity),
             (&machine.cursor, cursor),
+            (&machine.grok, grok),
         ] {
             for mut agent in result.agents {
                 let id = relocate(&mut agent, place, machine.style);
@@ -1863,6 +1949,15 @@ impl Monitor {
                 Some(Provider::Cursor) => {
                     let present = std::slice::from_ref(&machine.cursor.reader);
                     self.cursor.unowned(
+                        process,
+                        present,
+                        present,
+                        &mut crate::homes::Looks::default(),
+                    )
+                }
+                Some(Provider::Grok) => {
+                    let present = std::slice::from_ref(&machine.grok.reader);
+                    self.grok.unowned(
                         process,
                         present,
                         present,
