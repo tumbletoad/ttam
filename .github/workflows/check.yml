@@ -1,11 +1,8 @@
 name: check
 
-# A draft pull request runs nothing: drafts are pushed to often, and a run on each push would only
-# queue. A pull request is checked when it is opened ready, marked ready, and on every push after
-# that. Main is checked on every push.
+# Every push to a pull request, drafts included, and every push to main.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -20,7 +17,6 @@ concurrency:
 
 jobs:
   check:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # A cold build of the bundled SQLite and the test suite take a few minutes on the slower
@@ -45,7 +41,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # The web page's checks in cargo test (tests/web_page.rs) need Node and TypeScript, the one
-      # package of package-lock.json, installed without running any package's scripts.
+      # package of package-lock.json, installed without running any package's scripts. Without
+      # Node on PATH those tests pass without checking anything.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -58,5 +55,38 @@ jobs:
       - run: cargo test --locked --all-targets
       - run: cargo build --locked --release
 
-      # The capture sanitiser must never let an input value through: standard library only.
+      # The release build's web page in the runner's headless Edge or Chrome. Ubuntu 24.04 lets
+      # only a program with an AppArmor profile for it create the user namespaces a browser's
+      # sandbox is made of, and refuses the runner's Edge, which then aborts. Lifting that for
+      # the run keeps the browser sandboxed.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: node scripts/web-smoke.mjs
+      - if: runner.os == 'Linux'
+        run: python3 scripts/terminal-smoke.py target/release/ttam
+
+      # The debug tools' self-tests: standard library only. The capture sanitiser must never let
+      # an input value through, and the probe must change nothing it reads.
       - run: python tools/debug/test_capture.py
+      - run: python tools/debug/test_probe.py
+
+      # The binary of each commit on main, for a machine that installs what CI built. The run
+      # names the commit. The archive does not keep the Linux binary's executable bit.
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ttam-${{ runner.os }}-${{ runner.arch }}
+          path: target/release/ttam${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+
+  # The one check a ruleset on main requires. It runs whatever happened before it, because GitHub
+  # counts a skipped required check as passed, and it passes only when every check job passed.
+  all:
+    name: all checks
+    if: always()
+    needs: [check]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.check.result }}

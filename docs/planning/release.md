@@ -8,8 +8,7 @@ ownership.
 
 - Name and trademark screening, a licence check and the release metadata (see
   [Before the public 0.1.0](roadmap.md#before-the-public-010)).
-- `.github/workflows/check.yml` runs the checks on Linux and Windows for every pull request that is
-  ready for review and for every push to main.
+- The checks run in CI on Linux and Windows, as `AGENTS.md` describes under "Verify and merge".
 
 ## Channels
 

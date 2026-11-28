@@ -152,11 +152,20 @@ async function startBrowser(profile) {
       "--disable-component-update",
       "about:blank",
     ],
-    { stdio: "ignore" },
+    { stdio: ["ignore", "ignore", "pipe"] },
   );
+  // What the browser said, for the error when it does not start.
+  let said = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => (said = (said + chunk).slice(-4000)));
   const portFile = join(profile, "DevToolsActivePort");
   for (let waited = 0; !existsSync(portFile); waited += 50) {
-    if (waited > 20_000 || child.exitCode !== null) throw new Error("the browser opened no DevTools port");
+    if (waited > 20_000 || child.exitCode !== null) {
+      const how = child.exitCode === null ? "still running after 20 s" : `exit code ${child.exitCode}`;
+      child.kill();
+      throw new Error(`the browser opened no DevTools port (${browserPath}, ${how}):
+${said.trim()}`);
+    }
     await sleep(50);
   }
   let lines = [];
