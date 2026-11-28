@@ -98,14 +98,21 @@ for people and coding agents alike.
 - Measure performance on the release build and say which OS it ran on.
 
 ## Verify and merge
-- `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`,
-  `cargo test --locked --all-targets` and `cargo build --locked --release` pass on Windows and
-  Linux, after `npm ci --ignore-scripts`. CI runs them on Ubuntu and Windows. With Node on PATH,
-  `cargo test` also type-checks the web page and runs its tests; without Node those are skipped.
-- A web page change passes `node scripts/web-smoke.mjs`, which drives the page in a headless Edge
-  or Chrome with a temporary profile.
-- On Linux, `python3 scripts/terminal-smoke.py target/release/ttam` checks real PTY input, resize,
-  quit and terminal restoration.
+- CI (`.github/workflows/check.yml`) checks every push to a pull request, drafts included, and
+  every push to main, on Ubuntu and Windows: after `npm ci --ignore-scripts`,
+  `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`,
+  `cargo test --locked --all-targets`, `cargo build --locked --release`,
+  `node scripts/web-smoke.mjs` (the release build's web page in a headless Edge or Chrome with a
+  temporary profile), on Linux
+  `python3 scripts/terminal-smoke.py target/release/ttam` (real PTY input, resize, quit and
+  terminal restoration), and the self-tests of `tools/debug/`. With Node on PATH, `cargo test`
+  also type-checks the web page and runs its tests; without Node those are skipped.
+- The job `all checks` passes only when every check passed, and it is the one check main
+  requires. A pull request merges when CI is green; no local run of the suite is needed.
+- Every pull request is squash-merged: its title becomes the commit's subject and its body the
+  commit's message.
+- Each push to main uploads the release binaries its run built, as the artifacts `ttam-Linux-X64`
+  and `ttam-Windows-X64`.
 - A UI change shows its evidence: rendered, populated frames at several sizes
   (`cargo run --example render_frames`, `scripts/ui-review.ps1`), looked at, and compared by an
   independent reviewer. After an intended change, refresh the golden frames
