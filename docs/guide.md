@@ -191,19 +191,24 @@ threads it started still run, and starts it again for the thread's next turn. Su
 an agent while it waits: HELPERS lists it on the T3 Code process, for example
 `T3 Code thread · waiting for 2 delegates`, and it is in no count. Its row gives no `ended` event
 then, and its next turn's row no `started` event. It waits while T3 Code's state says the thread
-is open and a delegate of it is running, and that delegate has a row; after its last delegate, its
-next turn begins at once. When neither holds, or the thread was archived or deleted, a thread with
-no row of its own ends. `explain` lists each waiting thread.
+is open and a delegate of it is running, and that delegate has a row. After its last delegate it
+stays while its next turn is under way, and for up to 30 seconds between the two, as long as the
+T3 Code process that ran its delegates runs. Otherwise, or when the thread was archived or deleted,
+a thread with no row of its own ends. `explain` lists each waiting thread.
 
-T3 Code writes its state often, so a read can find it changing. Then the last answer stands, with
-a coverage note.
+T3 Code writes its state often, so a read can find it changing. Then the last answer stands for up
+to 30 seconds while the same T3 Code process runs, with a coverage note. A pass that could not read
+a session T3 Code hosts shows no waiting thread and ends none.
 
 Known limits:
 
 - Only the state in `~/.t3/userdata` is read. Without it, a waiting thread's row ends as any
   other, with a coverage note.
 - A delegate that itself waits for delegates has no row, so it does not count.
-- A turn that T3 Code never finishes keeps a waiting thread from ending until it does.
+- A turn that T3 Code never finishes keeps a waiting thread from ending until it does or T3 Code
+  exits.
+- A thread whose process ends in a pass that could not read a session T3 Code hosts ends, and its
+  next turn's row starts.
 - A thread that was waiting when TTAM started has a `started` event at its next turn.
 - T3 Code's process is observed on Windows only; on Linux its name may not be recognised, and the
   row then ends, with a coverage note.

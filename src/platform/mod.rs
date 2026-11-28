@@ -231,19 +231,27 @@ impl Platform {
                 true,
                 ProcessRefreshKind::nothing().without_tasks(),
             );
-            let listed = discovery
-                .processes()
+            let processes = discovery.processes();
+            let listed = processes
                 .iter()
                 .map(|(pid, process)| (*pid, process.name().to_string_lossy().into_owned()))
                 .collect();
-            self.scan_listed(listed)
+            let parents = processes
+                .iter()
+                .filter_map(|(pid, process)| Some((*pid, process.parent()?)))
+                .collect();
+            self.scan_listed(listed, &parents)
         }
     }
 
     /// The snapshot of the inventory a scan took: every process's PID and
-    /// name.
+    /// name, and the parent PID of those that name one.
     #[cfg(any(target_os = "linux", windows))]
-    fn scan_listed(&mut self, listed: HashMap<sysinfo::Pid, String>) -> ProcessSnapshot {
+    fn scan_listed(
+        &mut self,
+        listed: HashMap<sysinfo::Pid, String>,
+        parents: &HashMap<sysinfo::Pid, sysinfo::Pid>,
+    ) -> ProcessSnapshot {
         let mut result = ProcessSnapshot::default();
         // A refresh that fails lists no process and says so in no other way,
         // and this process is always among those a refresh lists.
@@ -264,9 +272,12 @@ impl Platform {
                 result.missed = Missed::All;
                 return result;
             };
+            let shells = t3_code_shells(&listed, parents);
             let mut pids: Vec<_> = listed
                 .iter()
-                .filter(|(_, name)| plausible_provider_name(name) || t3_code_name(name))
+                .filter(|(pid, name)| {
+                    plausible_provider_name(name) || t3_code_name(name) || shells.contains(pid)
+                })
                 .map(|(pid, _)| *pid)
                 .collect();
             pids.sort_unstable();
@@ -952,6 +963,26 @@ fn t3_code_name(name: &str) -> bool {
     stem.chars()
         .filter(|c| !matches!(c, ' ' | '-' | '_'))
         .eq("t3code".chars())
+}
+
+/// The `cmd.exe` processes that T3 Code started and that started a provider
+/// candidate: T3 Code starts Codex through one (docs/design.md), and the scan
+/// reads it so that Codex's chain of parents reaches T3 Code. The parent PIDs
+/// are the inventory's, unverified: the chain is checked by creation times.
+#[cfg(any(target_os = "linux", windows))]
+fn t3_code_shells(
+    listed: &HashMap<sysinfo::Pid, String>,
+    parents: &HashMap<sysinfo::Pid, sysinfo::Pid>,
+) -> std::collections::HashSet<sysinfo::Pid> {
+    let named = |pid: &sysinfo::Pid, of: fn(&str) -> bool| listed.get(pid).is_some_and(|n| of(n));
+    listed
+        .iter()
+        .filter(|(_, name)| plausible_provider_name(name))
+        .filter_map(|(pid, _)| parents.get(pid))
+        .filter(|shell| named(shell, |n| n.eq_ignore_ascii_case("cmd.exe")))
+        .filter(|shell| parents.get(shell).is_some_and(|p| named(p, t3_code_name)))
+        .copied()
+        .collect()
 }
 
 /// Whether `process` is one of T3 Code's, by its executable's name.
@@ -1813,6 +1844,44 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn the_shell_between_t3_code_and_a_candidate_is_read_and_no_other() {
+        let pid = sysinfo::Pid::from_u32;
+        let listed = HashMap::from(
+            [
+                (1, "T3 Code (Beta).exe"),
+                (2, "cmd.exe"),
+                (3, "node.exe"),
+                (4, "codex.exe"),
+                (5, "CMD.EXE"),
+                (6, "explorer.exe"),
+                (7, "cmd.exe"),
+                (8, "node.exe"),
+                (9, "cmd.exe"),
+            ]
+            .map(|(p, name)| (pid(p), name.to_owned())),
+        );
+        // T3 Code > cmd > node > codex; T3 Code > CMD > the shell's own
+        // child that is no candidate; explorer > cmd > node; T3 Code > cmd
+        // with no child.
+        let parents = HashMap::from(
+            [
+                (2, 1),
+                (3, 2),
+                (4, 3),
+                (5, 1),
+                (6, 5),
+                (7, 6),
+                (8, 7),
+                (9, 1),
+            ]
+            .map(|(child, parent)| (pid(child), pid(parent))),
+        );
+        let shells = t3_code_shells(&listed, &parents);
+        assert_eq!(shells, std::collections::HashSet::from([pid(2)]));
+    }
+
     #[test]
     fn t3_code_processes_are_read_and_never_a_provider() {
         for name in [
@@ -2229,7 +2298,7 @@ pub(crate) mod tests {
     fn an_inventory_that_lists_not_even_this_process_may_have_missed_any() {
         // A refresh that fails lists no process.
         let mut platform = Platform::new();
-        let failed = platform.scan_listed(HashMap::new());
+        let failed = platform.scan_listed(HashMap::new(), &HashMap::new());
         assert_eq!(failed.missed, Missed::All);
         assert!(failed.processes.is_empty());
         assert!(
@@ -2242,7 +2311,10 @@ pub(crate) mod tests {
         );
         // One that lists this process, and no candidate, misses none.
         let own = sysinfo::Pid::from_u32(std::process::id());
-        let taken = platform.scan_listed(HashMap::from([(own, "test-binary".to_owned())]));
+        let taken = platform.scan_listed(
+            HashMap::from([(own, "test-binary".to_owned())]),
+            &HashMap::new(),
+        );
         assert_eq!(taken.missed, Missed::Pids(Default::default()));
     }
 
@@ -2259,7 +2331,7 @@ pub(crate) mod tests {
                 listed.insert(sysinfo::Pid::from_u32(key.pid), "claude".to_owned());
             }
             std::thread::sleep(MIN_CPU_INTERVAL);
-            let snapshot = platform.scan_listed(listed);
+            let snapshot = platform.scan_listed(listed, &HashMap::new());
             keys.map(|key| {
                 let process = snapshot.processes.iter().find(|p| p.key == key);
                 process.expect("the scan lists both sleepers").cpu_percent
@@ -2303,7 +2375,7 @@ pub(crate) mod tests {
         }
         let mut platform = Platform::new();
         let mut rates = || {
-            let snapshot = platform.scan_listed(listed.clone());
+            let snapshot = platform.scan_listed(listed.clone(), &HashMap::new());
             keys.map(|key| {
                 let process = snapshot.processes.iter().find(|p| p.key == key);
                 process.expect("the scan lists both children").cpu_percent

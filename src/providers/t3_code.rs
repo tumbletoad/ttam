@@ -27,6 +27,11 @@ pub(crate) struct Paused {
     /// The threads whose turn is under way: a waiting thread whose last
     /// delegate finished is between its delegate and its next process.
     pub resuming: HashSet<Thread>,
+    /// The T3 Code processes of the pass.
+    pub hosts: HashSet<ProcessKey>,
+    /// The pass cannot tell about a row that T3 Code hosts, so what was
+    /// decided of its threads before stands, and none is a helper.
+    pub unknown: bool,
 }
 
 /// A thread whose provider process is gone while delegates it started run.
@@ -48,35 +53,66 @@ pub(crate) struct Turn {
 }
 
 /// The surface of a row that T3 Code hosts.
-const SURFACE: &str = "t3-code";
+pub(crate) const SURFACE: &str = "t3-code";
 
 /// How long one pass may spend on T3 Code's database.
 const BUDGET: Duration = Duration::from_millis(500);
 
-/// What the latest read of T3 Code's state answered, which stands while a
-/// read fails: T3 Code writes so often that a read can see a change twice.
+/// How long T3 Code's last word on a thread stands without a new one, while
+/// the T3 Code process that hosts it runs: through reads that fail, and
+/// through passes between a delegate's last row and its lead's next turn.
+/// Reads failed at most two passes in a row, and a lead's next turn is
+/// requested within a second of its last delegate (docs/design.md), so this
+/// covers a few passes at the slowest pace.
+pub(crate) const GRACE: Duration = Duration::from_secs(30);
+
+/// T3 Code's state, as its latest read answered.
 #[derive(Default)]
 pub(crate) struct T3Code {
-    turns: Option<Vec<Turn>>,
+    last: Option<Answer>,
+}
+
+/// A read that answered, which stands for a while when a read fails: T3
+/// Code writes so often that a read can see a change twice.
+struct Answer {
+    turns: Vec<Turn>,
+    at: Instant,
+    /// The T3 Code processes that hosted the threads that waited then. The
+    /// answer stands only while they run.
+    hosts: HashSet<ProcessKey>,
 }
 
 impl T3Code {
-    /// The paused threads of this pass; `held` are the threads whose rows
-    /// the pass cannot tell about. T3 Code's database is read only while a
-    /// row that T3 Code hosts is live: a waiting thread needs a delegate
-    /// that has a row.
+    /// The paused threads of this pass. T3 Code's database is read only
+    /// while a row that T3 Code hosts is live or `parked`: a waiting thread
+    /// needs a delegate that has a row, and a parked one may be resuming.
+    /// An `unknown` pass decides nothing.
     pub(crate) fn paused(
         &mut self,
         user_home: Option<&Path>,
         agents: &[Agent],
-        held: &HashSet<Thread>,
+        parked: bool,
+        unknown: bool,
         processes: &[ProcessInfo],
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Paused {
-        let hosted = agents.iter().any(|a| a.surface.as_deref() == Some(SURFACE));
+        let hosts: HashSet<ProcessKey> = processes
+            .iter()
+            .filter(|p| crate::platform::is_t3_code(p))
+            .map(|p| p.key)
+            .collect();
+        let none = |hosts| Paused {
+            hosts,
+            unknown,
+            ..Paused::default()
+        };
+        if unknown {
+            return none(hosts);
+        }
+        let hosted = parked || agents.iter().any(|a| a.surface.as_deref() == Some(SURFACE));
         let Some(path) = user_home.map(database_path).filter(|_| hosted) else {
-            self.turns = None;
-            return Paused::default();
+            self.last = None;
+            return none(hosts);
         };
         let read = crate::watch::reading(crate::watch::Subject::File(&path), || {
             if !path.is_file() {
@@ -84,40 +120,58 @@ impl T3Code {
             }
             turns(&path, Instant::now() + BUDGET).map_err(Some)
         });
-        let note = match read {
+        let fresh = read.is_ok();
+        match read {
             Ok(turns) => {
-                self.turns = Some(turns);
-                None
+                self.last = Some(Answer {
+                    turns,
+                    at: Instant::now(),
+                    hosts: HashSet::new(),
+                });
             }
             Err(None) => {
-                self.turns = None;
-                Some(
+                self.last = None;
+                diagnostics.push(Diagnostic::info(
+                    "t3 code",
                     "T3 Code's thread state was not found in its default folder, so a thread whose process T3 Code ends while it waits for its delegates ends its row.",
-                )
+                ));
             }
-            Err(Some(why)) => Some(match why {
-                Unread::Failed => {
-                    "T3 Code's thread state could not be read; its last answer stands."
-                }
-                Unread::Changing => {
-                    "T3 Code's thread state changed during each read; its last answer stands."
-                }
-                Unread::NotWal => {
-                    "T3 Code's thread state is not in WAL mode; its last answer stands."
-                }
-            }),
+            Err(Some(why)) => {
+                let why = match why {
+                    Unread::Failed => "T3 Code's thread state could not be read",
+                    Unread::Changing => "T3 Code's thread state changed during each read",
+                    Unread::NotWal => "T3 Code's thread state is not in WAL mode",
+                };
+                let stands = self
+                    .last
+                    .as_ref()
+                    .is_some_and(|last| last.at.elapsed() < GRACE && last.hosts.is_subset(&hosts));
+                let note = if stands {
+                    format!("{why}; its last answer stands.")
+                } else {
+                    self.last = None;
+                    format!(
+                        "{why}, and no answer of the last {} seconds stands, so a thread that waits for its delegates ends its row.",
+                        GRACE.as_secs()
+                    )
+                };
+                diagnostics.push(Diagnostic::info("t3 code", note));
+            }
+        }
+        let Some(last) = &mut self.last else {
+            return none(hosts);
         };
-        diagnostics.extend(note.map(|note| Diagnostic::info("t3 code", note)));
-        let Some(turns) = &self.turns else {
-            return Paused::default();
-        };
-        let (paused, unhosted) = decide(turns, agents, held, processes);
+        let (mut paused, unhosted) = decide(&last.turns, agents, processes);
+        if fresh {
+            last.hosts = paused.waiting.iter().map(|w| w.host).collect();
+        }
         if unhosted {
             diagnostics.push(Diagnostic::info(
                 "t3 code",
                 "A T3 Code thread waits for its delegates, but the T3 Code process that runs them was not found, so its row ends.",
             ));
         }
+        paused.hosts = hosts;
         paused
     }
 }
@@ -130,14 +184,13 @@ fn database_path(user_home: &Path) -> PathBuf {
         .join("statev2.sqlite")
 }
 
-/// The threads with no row of their own, also none `held`, that wait, each
-/// for its delegates whose turn is under way and that have a row, on the
-/// T3 Code process that runs them, and those whose own turn is under way.
-/// Also whether a waiting thread was found without that T3 Code process.
+/// The threads with no row of their own that wait, each for its delegates
+/// whose turn is under way and that have a row, on the T3 Code process that
+/// runs them, and those whose own turn is under way. Also whether a waiting
+/// thread was found without that T3 Code process.
 pub(crate) fn decide(
     turns: &[Turn],
     agents: &[Agent],
-    held: &HashSet<Thread>,
     processes: &[ProcessInfo],
 ) -> (Paused, bool) {
     let rows: HashMap<(Provider, &str), ProcessKey> = agents
@@ -149,36 +202,22 @@ pub(crate) fn decide(
         })
         .collect();
     let row = |(provider, id): &Thread| rows.get(&(*provider, id.as_str())).copied();
-    let unseen = |thread: &Thread| row(thread).is_none() && !held.contains(thread);
     let mut leads: HashMap<&Thread, HashMap<&Thread, ProcessKey>> = HashMap::new();
     for turn in turns {
         if let Some(lead) = &turn.lead
             && let Some(owner) = row(&turn.thread)
-            && unseen(lead)
+            && row(lead).is_none()
         {
             leads.entry(lead).or_default().insert(&turn.thread, owner);
         }
     }
-    // T3 Code starts some providers through a shell that the scan does not
-    // read, such as Codex's app server through `cmd.exe` (docs/design.md),
-    // so a delegate of those reaches no T3 Code process. The one that the
-    // other rows T3 Code hosts reach is then the host.
-    let hosts: HashSet<ProcessKey> = agents
-        .iter()
-        .filter(|a| a.surface.as_deref() == Some(SURFACE))
-        .filter_map(|a| host_of(a.owner, processes))
-        .collect();
-    let only = (hosts.len() == 1)
-        .then(|| hosts.iter().next().copied())
-        .flatten();
     let mut unhosted = false;
     let mut waiting: Vec<_> = leads
         .into_iter()
         .filter_map(|(thread, delegates)| {
             let host = delegates
                 .values()
-                .find_map(|owner| host_of(*owner, processes))
-                .or(only);
+                .find_map(|owner| host_of(*owner, processes));
             unhosted |= host.is_none();
             Some(Waiting {
                 thread: thread.clone(),
@@ -190,15 +229,21 @@ pub(crate) fn decide(
     waiting.sort_by(|a, b| a.thread.1.cmp(&b.thread.1));
     let resuming = turns
         .iter()
-        .filter(|turn| unseen(&turn.thread))
+        .filter(|turn| row(&turn.thread).is_none())
         .map(|turn| turn.thread.clone())
         .collect();
-    (Paused { waiting, resuming }, unhosted)
+    let paused = Paused {
+        waiting,
+        resuming,
+        ..Paused::default()
+    };
+    (paused, unhosted)
 }
 
-/// The T3 Code process among `owner`'s ancestors in the pass, up to a
-/// launcher between them. A parent PID names the parent only when the
-/// process that holds it was created before its child.
+/// The T3 Code process among `owner`'s ancestors in the pass. A Codex
+/// delegate's is three steps up, behind `node.exe` and `cmd.exe`
+/// (docs/design.md). A parent PID names the parent only when the process
+/// that holds it was created before its child.
 fn host_of(owner: ProcessKey, processes: &[ProcessInfo]) -> Option<ProcessKey> {
     let mut child = processes.iter().find(|p| p.key == owner)?;
     for _ in 0..3 {
@@ -273,13 +318,13 @@ fn provider(driver: &str) -> Option<Provider> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::model::Conversation;
 
     /// A T3 Code database with only the tables and columns the read uses,
     /// and invented threads.
-    fn database(dir: &Path) -> PathBuf {
+    pub(crate) fn database(dir: &Path) -> PathBuf {
         let path = dir.join("statev2.sqlite");
         let conn = database::fixture(&path);
         conn.execute_batch(
@@ -363,7 +408,12 @@ mod tests {
         );
     }
 
-    fn process(pid: u32, started: u64, parent: Option<u32>, executable: &str) -> ProcessInfo {
+    pub(crate) fn process(
+        pid: u32,
+        started: u64,
+        parent: Option<u32>,
+        executable: &str,
+    ) -> ProcessInfo {
         ProcessInfo {
             key: ProcessKey { pid, started },
             parent_pid: parent,
@@ -400,12 +450,7 @@ mod tests {
         let delegate = row("delegate", cli.key);
         let processes = [t3.clone(), cli.clone()];
         let waiting = |agents: &[Agent], processes: &[ProcessInfo]| {
-            let (paused, unhosted) = decide(
-                std::slice::from_ref(&turn),
-                agents,
-                &HashSet::new(),
-                processes,
-            );
+            let (paused, unhosted) = decide(std::slice::from_ref(&turn), agents, processes);
             (paused.waiting, unhosted)
         };
         let expected = Waiting {
@@ -414,7 +459,7 @@ mod tests {
             delegates: 1,
         };
         let alone = std::slice::from_ref(&delegate);
-        assert_eq!(waiting(alone, &processes), (vec![expected], false));
+        assert_eq!(waiting(alone, &processes), (vec![expected.clone()], false));
         // The thread has a row: its process runs.
         let lead = row("lead", process(30, 3, Some(10), "claude.exe").key);
         assert_eq!(
@@ -429,18 +474,17 @@ mod tests {
         assert_eq!(waiting(alone, &[shell, cli.clone()]), (vec![], true));
         let later = process(10, 5, None, "C:/Programs/t3code/T3 Code (Beta).exe");
         assert_eq!(waiting(alone, &[later, cli.clone()]), (vec![], true));
-        // A delegate behind a shell the scan does not read is on the one
-        // T3 Code process that another row T3 Code hosts reaches.
-        let behind = process(40, 4, Some(30), "C:/bin/codex.exe");
-        let delegate = row("delegate", behind.key);
-        let other = Agent {
-            surface: Some(SURFACE.into()),
-            ..row("other", cli.key)
-        };
-        let processes = [t3.clone(), cli, behind];
-        let found = waiting(&[delegate.clone(), other], &processes);
-        assert_eq!(found.0.iter().map(|w| w.host).collect::<Vec<_>>(), [t3.key]);
-        assert_eq!(waiting(&[delegate], &processes), (vec![], true));
+        // A Codex delegate, the only row, reaches T3 Code through the
+        // shell and the launcher T3 Code starts it with, each created
+        // before its child.
+        let cmd = process(40, 4, Some(10), "C:/Windows/System32/cmd.exe");
+        let node = process(41, 5, Some(40), "C:/Programs/nodejs/node.exe");
+        let codex = process(42, 6, Some(41), "C:/bin/codex.exe");
+        let alone = [row("delegate", codex.key)];
+        let chain = [t3.clone(), cmd.clone(), node.clone(), codex.clone()];
+        assert_eq!(waiting(&alone, &chain), (vec![expected], false));
+        let reused = process(40, 7, Some(10), "C:/Windows/System32/cmd.exe");
+        assert_eq!(waiting(&alone, &[t3, reused, node, codex]), (vec![], true));
     }
 
     #[test]
@@ -462,7 +506,7 @@ mod tests {
                 started: 2,
             },
         );
-        let (paused, _) = decide(&turns, &[running], &HashSet::new(), &[]);
+        let (paused, _) = decide(&turns, &[running], &[]);
         assert_eq!(
             paused.resuming,
             HashSet::from([thread(Provider::Claude, "starting")])
@@ -470,7 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn the_state_is_read_while_t3_code_hosts_a_row_and_its_last_answer_stands() {
+    fn the_state_is_read_while_t3_code_hosts_or_parks_a_row_and_its_last_answer_stands_a_while() {
         let home = tempfile::tempdir().unwrap();
         let folder = home.path().join(".t3").join("userdata");
         std::fs::create_dir_all(&folder).unwrap();
@@ -482,30 +526,81 @@ mod tests {
             surface: Some(SURFACE.into()),
             ..delegate.clone()
         };
-        let processes = [t3.clone(), cli];
+        let processes = [t3.clone(), cli.clone()];
         let mut state = T3Code::default();
-        let mut pass = |agents: &[Agent]| {
-            let mut diagnostics = Vec::new();
-            let paused = state.paused(
-                Some(home.path()),
-                agents,
-                &HashSet::new(),
-                &processes,
-                &mut diagnostics,
-            );
-            let leads: Vec<_> = paused.waiting.into_iter().map(|w| w.thread.1).collect();
-            (leads, diagnostics.len())
-        };
+        let pass =
+            |state: &mut T3Code, agents: &[Agent], parked, unknown, processes: &[ProcessInfo]| {
+                let mut diagnostics = Vec::new();
+                let paused = state.paused(
+                    Some(home.path()),
+                    agents,
+                    parked,
+                    unknown,
+                    processes,
+                    &mut diagnostics,
+                );
+                let leads: Vec<_> = paused.waiting.into_iter().map(|w| w.thread.1).collect();
+                (leads, paused.resuming.len(), diagnostics.len())
+            };
         let lead = || vec![String::from("lead-session")];
-        // No row that T3 Code hosts: nothing is read.
-        assert_eq!(pass(std::slice::from_ref(&delegate)), (vec![], 0));
-        assert_eq!(pass(std::slice::from_ref(&hosted)), (lead(), 0));
+        let hosted = std::slice::from_ref(&hosted);
+        // No row that T3 Code hosts, none parked: nothing is read.
+        let unhosted = std::slice::from_ref(&delegate);
+        assert_eq!(
+            pass(&mut state, unhosted, false, false, &processes),
+            (vec![], 0, 0)
+        );
+        // A parked row alone: the state is read, and no thread waits
+        // without a delegate's row.
+        assert_eq!(
+            pass(&mut state, &[], true, false, &processes).0,
+            Vec::<String>::new()
+        );
+        assert_ne!(pass(&mut state, &[], true, false, &processes).1, 0);
+        assert_eq!(
+            pass(&mut state, hosted, false, false, &processes),
+            (lead(), 4, 0)
+        );
+        // A pass that cannot tell decides nothing and keeps the answer.
+        assert_eq!(
+            pass(&mut state, hosted, false, true, &processes),
+            (vec![], 0, 0)
+        );
         // A read that fails leaves the last answer, with a note.
         database::fixture(&path)
             .pragma_update(None, "journal_mode", "DELETE")
             .unwrap();
-        assert_eq!(pass(std::slice::from_ref(&hosted)), (lead(), 1));
+        assert_eq!(
+            pass(&mut state, hosted, false, false, &processes),
+            (lead(), 4, 1)
+        );
+        // Until it is too old.
+        let at = &mut state.last.as_mut().unwrap().at;
+        *at = at.checked_sub(GRACE).unwrap();
+        assert_eq!(
+            pass(&mut state, hosted, false, false, &processes),
+            (vec![], 0, 1)
+        );
+        assert!(state.last.is_none());
+        // Or the T3 Code process that hosted its waiting thread is gone.
+        database::fixture(&path);
+        assert_eq!(
+            pass(&mut state, hosted, false, false, &processes),
+            (lead(), 4, 0)
+        );
+        database::fixture(&path)
+            .pragma_update(None, "journal_mode", "DELETE")
+            .unwrap();
+        let restarted = process(10, 0, None, "C:/Programs/t3code/T3 Code (Beta).exe");
+        let after = [restarted, cli];
+        assert_eq!(
+            pass(&mut state, hosted, false, false, &after),
+            (vec![], 0, 1)
+        );
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(pass(std::slice::from_ref(&hosted)), (vec![], 1));
+        assert_eq!(
+            pass(&mut state, hosted, false, false, &processes),
+            (vec![], 0, 1)
+        );
     }
 }

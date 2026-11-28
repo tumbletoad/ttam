@@ -529,8 +529,8 @@ sessions show as they do anywhere, with the surface `t3-code`. Observed on Windo
   database in about 2 ms (release build, Windows 11). It never reads the event, message or turn
   item tables, which hold nearly all of its size.
 - While its threads worked, 3 of 62 passes five seconds apart saw the database change during both
-  attempts of a read, two of them in a row. So a failed read keeps the last answer instead of
-  ending a waiting thread's row.
+  attempts of a read, two of them in a row. So a failed read keeps the last answer for a while
+  instead of ending a waiting thread's row at once.
 
 ## Plan usage across providers
 
