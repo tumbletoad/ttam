@@ -41,9 +41,6 @@ Every home but a Claude home is asked every minute, and a Codex query starts `co
 - **Saving a setting freezes input while the save hangs.** Saving from the live view runs on the
   input thread, so a save to a folder that hangs freezes input until it returns. The save moves to
   a thread with a "saving" state.
-- **A flaky Grok sign-in test.** `a_grok_home_is_known_by_the_user_and_team_of_its_xai_login`
-  sometimes fails on Windows: it writes the sign-in twice in quick succession with the same
-  length, and the change check can miss the second write.
 
 ### The browser view
 
