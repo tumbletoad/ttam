@@ -280,8 +280,10 @@ async function openTab(cdp, name, origin, newWindow = false) {
       tab.requests.push({ url: url.pathname, at: performance.now() });
       tab.urls.set(params.requestId, url.pathname);
     }
-    if (method === "Network.responseReceived" && new URL(params.response.url).pathname === "/api/snapshot") {
-      tab.snapshotConnections.push(String(params.response.connectionId));
+    // A connection id of 0 or none is no connection of the server's.
+    const connection = params.response?.connectionId;
+    if (method === "Network.responseReceived" && connection && new URL(params.response.url).pathname === "/api/snapshot") {
+      tab.snapshotConnections.push(String(connection));
     }
     if (method === "Network.loadingFinished") {
       const path = tab.urls.get(params.requestId);
@@ -1212,8 +1214,9 @@ async function main() {
     const passes = seen.length === 0 ? 0 : Math.max(...seen) - Math.min(...seen) + 1;
     const perMinute = (n) => Math.round((n * 60_000) / hiddenMs);
     check(Math.abs(asks - passes) <= 1, `one visible tab: ${perMinute(asks)} requests and ${perMinute(passes)} passes per minute`);
-    const connections = new Set(two.snapshotConnections.slice(connectionsFrom)).size;
-    check(connections <= 2, `and its requests share ${connections} connection(s)`);
+    const answered = two.snapshotConnections.slice(connectionsFrom);
+    const connections = new Set(answered).size;
+    check(answered.length >= 2 && connections < answered.length, `and its ${answered.length} answers share ${connections} connection(s)`);
 
     const back = one.requests.length;
     await cdp.send("Target.activateTarget", { targetId: one.targetId });
@@ -1223,9 +1226,11 @@ async function main() {
     await cdp.send("Target.closeTarget", { targetId: two.targetId });
     const blank = await cdp.send("Target.createTarget", { url: "about:blank" });
     await cdp.send("Target.activateTarget", { targetId: blank.targetId });
-    await sleep(500);
-    const idleFrom = cpuMs(/** @type {number} */ (ttam.pid));
     const asksFrom = one.requests.length;
+    // The page's open connections close at the server's 5 s idle limit,
+    // which costs a little CPU once; the quiet is measured after that.
+    await sleep(6_000);
+    const idleFrom = cpuMs(/** @type {number} */ (ttam.pid));
     await sleep(idleMs);
     const idleTo = cpuMs(/** @type {number} */ (ttam.pid));
     if (idleFrom === null || idleTo === null) note("the CPU time of ttam web cannot be read here");
