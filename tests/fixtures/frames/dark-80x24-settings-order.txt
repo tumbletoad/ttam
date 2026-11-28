@@ -1,0 +1,24 @@
+  ◆    agents 12    working 7    waiting 2    suspended 1           ● 08:30:00  
+ ╭ SETTINGS · demo, not saved ────────────────────────────────────────────────╮ 
+ │ File  none                                                                 │ 
+ │       Demo: changes apply to this session and are never saved.             │ 
+ │                                                                            │ 
+ │     panes.helpers   false                                                  │ 
+ │       HELPERS, the helper processes.                                       │ 
+ │     panes.coverage  false                                                  │ 
+ │       COVERAGE notes.                                                      │ 
+ │                                                                            │ 
+ │ LAYOUT                                                                     │ 
+ │ ›   layout.order                   reordering                              │ 
+ │       › 1  agents                                                          │ 
+ │         2  plan                                                            │ 
+ │         3  details                                                         │ 
+ │         4  events                                                          │ 
+ │         5  helpers                                                         │ 
+ │         6  coverage                                                        │ 
+ │       Panes from top to bottom.                                            │ 
+ │     layout.priority                                                        │ 
+ │ ────────────────────────────────────────────────────────────────────────── │ 
+ │ ↑↓ pick  K J  Shift+↑↓ move  Enter accept  Esc cancel                      │ 
+ ╰──────────────────────────────────────────────────────────── 15–29 of 98 ↕ ─╯ 
+   q  quit    Esc  cancel                       ◐ 2 coverage gaps · scan 38 ms  

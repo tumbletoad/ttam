@@ -1,0 +1,390 @@
+{
+  "schema_version": 8,
+  "captured_at_ms": 1794385800000,
+  "homes": [
+    {
+      "id": "claude-5f148154e0293a0b",
+      "provider": "claude",
+      "label": "claude",
+      "path": "C:\\Users\\synthetic\\.claude",
+      "present": true
+    },
+    {
+      "id": "codex-d03ce0a9dd457461",
+      "provider": "codex",
+      "label": "spare",
+      "path": "C:\\Users\\synthetic\\.codex-spare",
+      "present": false
+    },
+    {
+      "id": "codex-57c57917d060ea3b",
+      "provider": "codex",
+      "label": "codex",
+      "path": "C:\\Users\\synthetic\\.codex",
+      "present": true
+    },
+    {
+      "id": "antigravity-ddf16108e68d9851",
+      "provider": "antigravity",
+      "label": "antigravity-cli",
+      "path": "C:\\Users\\synthetic\\.gemini\\antigravity-cli",
+      "present": true
+    },
+    {
+      "id": "cursor-3a712820f301870b",
+      "provider": "cursor",
+      "label": "cursor",
+      "path": "C:\\Users\\synthetic\\.cursor",
+      "present": true
+    },
+    {
+      "id": "grok-ef6863a51e459035",
+      "provider": "grok",
+      "label": "grok",
+      "path": "C:\\Users\\synthetic\\.grok",
+      "present": true
+    }
+  ],
+  "verdicts": [
+    {
+      "provider": "claude",
+      "home_id": "claude-5f148154e0293a0b",
+      "subject": "registration 4100.json",
+      "status": "rejected",
+      "reason": "no live Claude Code session candidate has this PID (stale registration, PID reused by an unrelated process, or a usage query of TTAM's)",
+      "process": null,
+      "session_id": "22222222-3333-4444-8555-666666666666",
+      "row_id": null,
+      "details": [
+        "registered PID 4100"
+      ]
+    },
+    {
+      "provider": "claude",
+      "home_id": "claude-5f148154e0293a0b",
+      "subject": "session",
+      "status": "shown",
+      "reason": "live CLI --resume UUID (shared conversation may be ambiguous)",
+      "process": {
+        "pid": 4343,
+        "started": "134388558000000022"
+      },
+      "session_id": "11111111-2222-4333-8444-555555555555",
+      "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4343:134388558000000022",
+      "details": [
+        "shared conversation; transcript accounted to likely writer PID 4242"
+      ]
+    },
+    {
+      "provider": "claude",
+      "home_id": "claude-5f148154e0293a0b",
+      "subject": "session",
+      "status": "rejected",
+      "reason": "live session with no prompt seen: not an agent until one is",
+      "process": {
+        "pid": 4444,
+        "started": "134388558000000099"
+      },
+      "session_id": "44444444-3333-4444-8555-666666666666",
+      "row_id": null,
+      "details": [
+        "Windows registration PID and exact creation FILETIME",
+        "registration: shows no turn",
+        "transcript: none found"
+      ]
+    },
+    {
+      "provider": "claude",
+      "home_id": "claude-5f148154e0293a0b",
+      "subject": "native children",
+      "status": "rejected",
+      "reason": "1 finished native child runs are history, not live agents",
+      "process": {
+        "pid": 4242,
+        "started": "134388558000000011"
+      },
+      "session_id": "11111111-2222-4333-8444-555555555555",
+      "row_id": null,
+      "details": []
+    },
+    {
+      "provider": "claude",
+      "home_id": "claude-5f148154e0293a0b",
+      "subject": "session",
+      "status": "shown",
+      "reason": "Windows registration PID and exact creation FILETIME",
+      "process": {
+        "pid": 4242,
+        "started": "134388558000000011"
+      },
+      "session_id": "11111111-2222-4333-8444-555555555555",
+      "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011",
+      "details": [
+        "model claude-opus-5-5",
+        "surface cli (Claude session registration entrypoint \"cli\")",
+        "context 183252 tokens (newest deduplicated assistant call: input + cache read + cache creation + output)",
+        "capacity 1000000 (documented model table: claude-opus-5-5 (2026-11))",
+        "output since start 12378 tokens"
+      ]
+    },
+    {
+      "provider": "claude",
+      "home_id": "claude-5f148154e0293a0b",
+      "subject": "workflow member",
+      "status": "shown",
+      "reason": "workflow run without a summary yet: unmatched journal (key, agentId) start, member transcript identity and a first record no older than the live parent process",
+      "process": {
+        "pid": 4242,
+        "started": "134388558000000011"
+      },
+      "session_id": "11111111-2222-4333-8444-555555555555",
+      "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011:wf_synthetic-0001/c3d4e5f60718293a",
+      "details": [
+        "model claude-opus-5-5",
+        "context 12605 tokens (newest deduplicated assistant call: input + cache read + cache creation + output)",
+        "capacity 1000000 (documented model table: claude-opus-5-5 (2026-11))",
+        "output since start 0 tokens",
+        "note: The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.",
+        "note: Workflow run has no summary yet; Claude Code writes it when the run ends."
+      ]
+    },
+    {
+      "provider": "claude",
+      "home_id": "claude-5f148154e0293a0b",
+      "subject": "native child",
+      "status": "shown",
+      "reason": "native child transcript identity and current-incarnation run start",
+      "process": {
+        "pid": 4242,
+        "started": "134388558000000011"
+      },
+      "session_id": "11111111-2222-4333-8444-555555555555",
+      "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011:a1b2c3d4e5f60718",
+      "details": [
+        "model claude-opus-5-5",
+        "context 27010 tokens (newest deduplicated assistant call: input + cache read + cache creation + output)",
+        "capacity 1000000 (documented model table: claude-opus-5-5 (2026-11))",
+        "output since start 0 tokens",
+        "note: The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.",
+        "note: native completion flag absent/false; activity is unknown"
+      ]
+    },
+    {
+      "provider": "claude",
+      "home_id": "claude-5f148154e0293a0b",
+      "subject": "native child",
+      "status": "shown",
+      "reason": "native child transcript identity and current-incarnation run start",
+      "process": {
+        "pid": 4242,
+        "started": "134388558000000011"
+      },
+      "session_id": "11111111-2222-4333-8444-555555555555",
+      "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011:b2c3d4e5f6071829",
+      "details": [
+        "model claude-haiku-5-5",
+        "context 9453 tokens (newest deduplicated assistant call: input + cache read + cache creation + output)",
+        "capacity 1000000 (documented model table: claude-haiku-5-5 (2026-11))",
+        "output since start 0 tokens",
+        "note: The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.",
+        "note: native completion flag absent/false; activity is unknown"
+      ]
+    },
+    {
+      "provider": "codex",
+      "home_id": "codex-57c57917d060ea3b",
+      "subject": "session owner",
+      "status": "shown",
+      "reason": "exact live process ownership",
+      "process": {
+        "pid": 7700,
+        "started": "134388558000000033"
+      },
+      "session_id": "019a0000-0000-7000-8000-000000000001",
+      "row_id": "codex-57c57917d060ea3b:019a0000-0000-7000-8000-000000000001:7700:134388558000000033",
+      "details": [
+        "open per-thread writer resource; PID and creation FILETIME verified",
+        "surface t3-code (Codex thread row originator \"T3 Code\")",
+        "context 67850 tokens (Codex token_count.info.last_token_usage.total_tokens (latest call); timestamp verified against latest persisted turn start)",
+        "capacity 400000 (Codex token_count.info.model_context_window (same reading))",
+        "output since start 1850 tokens",
+        "note: Model provider: openai",
+        "note: History mode: paginated"
+      ]
+    },
+    {
+      "provider": "codex",
+      "home_id": "codex-57c57917d060ea3b",
+      "subject": "session owner",
+      "status": "shown",
+      "reason": "exact live process ownership",
+      "process": {
+        "pid": 7700,
+        "started": "134388558000000033"
+      },
+      "session_id": "019a0000-0000-7000-8000-000000000002",
+      "row_id": "codex-57c57917d060ea3b:019a0000-0000-7000-8000-000000000002:7700:134388558000000033",
+      "details": [
+        "open per-thread writer resource; PID and creation FILETIME verified",
+        "surface t3-code (Codex thread row originator \"T3 Code\")",
+        "context unknown",
+        "capacity unknown",
+        "output since start 0 tokens",
+        "note: Role: explorer",
+        "note: Model provider: openai",
+        "note: History mode: paginated",
+        "note: Native context unknown: the newest token_count predates the latest persisted turn start, so the current turn has no completed model call yet. Stored tokens_used is cumulative and never shown as context."
+      ]
+    },
+    {
+      "provider": "codex",
+      "home_id": "codex-57c57917d060ea3b",
+      "subject": "session owner",
+      "status": "shown",
+      "reason": "exact live process ownership",
+      "process": {
+        "pid": 7700,
+        "started": "134388558000000033"
+      },
+      "session_id": "019a0000-0000-7000-8000-000000000003",
+      "row_id": "codex-57c57917d060ea3b:019a0000-0000-7000-8000-000000000003:7700:134388558000000033",
+      "details": [
+        "open per-thread writer resource; PID and creation FILETIME verified",
+        "surface app-server (Codex thread row source \"vscode\", which the app-server writes for every client; no originator)",
+        "context 50000 tokens (Codex token_count.info.last_token_usage.total_tokens (latest call); timestamp verified against latest persisted turn start)",
+        "capacity 400000 (Codex token_count.info.model_context_window (same reading))",
+        "output since start 0 tokens",
+        "note: Model provider: openai",
+        "note: History mode: paginated"
+      ]
+    },
+    {
+      "provider": "antigravity",
+      "home_id": "antigravity-ddf16108e68d9851",
+      "subject": "session owner",
+      "status": "shown",
+      "reason": "exact live process ownership",
+      "process": {
+        "pid": 6100,
+        "started": "134388558000000055"
+      },
+      "session_id": "5c0ffee0-1234-4abc-8def-000000000001",
+      "row_id": "antigravity-ddf16108e68d9851:5c0ffee0-1234-4abc-8def-000000000001:6100:134388558000000055",
+      "details": [
+        "open conversation database; PID and creation FILETIME verified",
+        "activity: agy's newest step, a run_command call, is running",
+        "model gemini-synthetic-flash",
+        "surface t3-code (agy acp server started by \"T3 Code.exe\")",
+        "context 13400 tokens (agy transcript: input and cache-read tokens of the newest model call)",
+        "capacity unknown",
+        "output since start 800 tokens",
+        "note: When its process took up this session is recorded nowhere TTAM reads, so its uptime is unknown."
+      ]
+    },
+    {
+      "provider": "cursor",
+      "home_id": "cursor-3a712820f301870b",
+      "subject": "session owner",
+      "status": "shown",
+      "reason": "exact live process ownership",
+      "process": {
+        "pid": 9310,
+        "started": "134388558000000066"
+      },
+      "session_id": "c0ffee00-5678-4abc-8def-000000000003",
+      "row_id": "cursor-3a712820f301870b:c0ffee00-5678-4abc-8def-000000000003:9310:134388558000000066",
+      "details": [
+        "open chat store; PID and creation FILETIME verified",
+        "activity: TTAM does not yet read whether a Cursor chat is working or idle",
+        "limit: a chat that a Cursor CLI process resumed in place may not have been found",
+        "model cursor-synthetic-high",
+        "surface cli (Cursor CLI process with a chat: no subcommand, or agent, ls or resume)",
+        "context 12400 tokens (Cursor chat store: the context tokens its root records)",
+        "capacity 256000 (Cursor chat store: the context window its root records)"
+      ]
+    },
+    {
+      "provider": "codex",
+      "home_id": null,
+      "subject": "process",
+      "status": "rejected",
+      "reason": "Codex daemon supervisor: infrastructure helper, not a session owner",
+      "process": {
+        "pid": 7690,
+        "started": "134388558000000044"
+      },
+      "session_id": null,
+      "row_id": null,
+      "details": []
+    },
+    {
+      "provider": "claude",
+      "home_id": null,
+      "subject": "process",
+      "status": "rejected",
+      "reason": "Claude desktop app process (Electron); not a Claude Code CLI session",
+      "process": {
+        "pid": 5100,
+        "started": "134388558000000005"
+      },
+      "session_id": null,
+      "row_id": null,
+      "details": []
+    },
+    {
+      "provider": "cursor",
+      "home_id": null,
+      "subject": "process",
+      "status": "rejected",
+      "reason": "Cursor worker server",
+      "process": {
+        "pid": 9311,
+        "started": "134388558000000077"
+      },
+      "session_id": null,
+      "row_id": null,
+      "details": []
+    },
+    {
+      "provider": "cursor",
+      "home_id": null,
+      "subject": "process",
+      "status": "unknown",
+      "reason": "Cursor CLI: no chat store of this process was found; a CLI holds none before a new chat's first prompt, and a chat it resumed is looked for among the older chat stores and may not be found yet",
+      "process": {
+        "pid": 9330,
+        "started": "134388558000000088"
+      },
+      "session_id": null,
+      "row_id": null,
+      "details": []
+    }
+  ],
+  "diagnostics": [
+    {
+      "severity": "info",
+      "source": "codex:spare",
+      "message": "Home directory is not present."
+    },
+    {
+      "severity": "info",
+      "source": "codex:codex",
+      "message": "Codex native turn/item tables expose no supported context token columns; only freshness-checked rollout telemetry can supply context."
+    },
+    {
+      "severity": "info",
+      "source": "codex:codex",
+      "message": "Codex native turn/item metadata has no supported pending-approval field; persisted inProgress does not distinguish working from approval waits."
+    },
+    {
+      "severity": "info",
+      "source": "codex:codex",
+      "message": "Native Codex context is unavailable without a fresh session-matched rollout token_count covering the latest persisted turn; startup snapshots and stored totals are excluded."
+    },
+    {
+      "severity": "info",
+      "source": "cursor:cursor",
+      "message": "1 Cursor CLI process shows no chat. A CLI holds no chat store before a new chat's first prompt, and a chat it resumed is looked for among the older chat stores and may not be found yet."
+    }
+  ]
+}

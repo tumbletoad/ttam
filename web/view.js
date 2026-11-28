@@ -1,0 +1,94 @@
+// What the page says for a view of the client: its connection state, its
+// version, and for the snapshot it holds every pane of the terminal's
+// dashboard, dated and aged by the view's clock. The page shows every pane
+// whatever the configuration file says, also one the terminal hides by
+// default.
+import { agentsPane } from "./agents.js";
+import { topBar, waitingText } from "./bar.js";
+import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines } from "./cards.js";
+import { clock, seg } from "./cells.js";
+import { detailSections, detailsTitle } from "./details.js";
+import { groupUsages, planPane } from "./plan.js";
+import { NOTHING } from "./selection.js";
+
+/** @typedef {import("./client.js").View} View */
+/** @typedef {import("./client.js").Shown} Shown */
+/** @typedef {import("./cells.js").Seg} Seg */
+/** @typedef {import("./selection.js").Selection} Selection */
+
+/**
+ * @typedef {{ title: Seg[], lines: Seg[][], empty: Seg | null }} EventsText
+ * @typedef {{ title: Seg[], lines: Seg[][] }} HelpersText
+ * @typedef {{ title: Seg[], lines: ReturnType<typeof coverageLines> }} CoverageText
+ * @typedef {{ rowId: string, title: Seg[], sections: ReturnType<typeof detailSections> }} DetailsText
+ */
+
+/**
+ * @typedef {object} Text
+ * @property {string} version
+ * @property {Shown} state
+ * @property {string} status
+ * @property {string} captured Empty with no snapshot.
+ * @property {ReturnType<typeof topBar> | null} bar
+ * @property {ReturnType<typeof agentsPane> | null} pane
+ * @property {ReturnType<typeof planPane> | null} plan Null without an account.
+ * @property {DetailsText | null} details Null while no row is chosen.
+ * @property {EventsText | null} events
+ * @property {HelpersText | null} helpers Null without a helper process.
+ * @property {CoverageText | null} coverage
+ * @property {readonly string[]} ids The agent rows in the table's order.
+ * @property {boolean} stale Whether the snapshot is older than the setup's bound, as the terminal draws it red.
+ */
+
+/** @type {Record<Shown, string>} */
+const STATUS = {
+  no_token: "Open the link printed by ttam web.",
+  stopped: "ttam web has stopped. Start it again and open the link it prints.",
+  unreadable: "An answer came that this page cannot read. Trying again.",
+  disconnected: "Could not reach this run of ttam web. Trying again.",
+  connecting: "Connecting to ttam web.",
+  stale: "Stale: no new snapshot in time.",
+  settling: "Live, settling: some figures are not known yet.",
+  live: "Live",
+};
+
+/**
+ * @param {View} view
+ * @param {(ms: number) => number} offsetMinutes The local time's offset from UTC at an instant.
+ * @param {Selection} [selection]
+ * @param {boolean} [still] Whether nothing moves on its own, as under reduced motion.
+ * @returns {Text}
+ */
+export function present(view, offsetMinutes, selection = NOTHING, still = false) {
+  const { setup, line, now_ms } = view;
+  let version = "";
+  if (setup !== null) {
+    const { version: number, build } = setup.hello;
+    version = `ttam ${number}${build === null ? "" : ` (${build})`}${setup.demo ? ", demo" : ""}`;
+  }
+  // The status says what the pass waits for, also before the first snapshot.
+  const waiting = view.waiting ? ` The pass is ${waitingText(view.waiting, now_ms)}.` : "";
+  /** @type {Text} */
+  const text = { version, state: view.state, status: `${STATUS[view.state]}${waiting}`, captured: "", bar: null, pane: null, plan: null, details: null, events: null, helpers: null, coverage: null, ids: [], stale: false };
+  if (line === null || setup === null) return text;
+  const { snapshot } = line;
+  const collected = snapshot.generation > 0;
+  const plan = collected && snapshot.account_usage.length > 0 ? planPane(snapshot, setup.providers, now_ms) : null;
+  const pane = agentsPane(snapshot, setup, now_ms, still, groupUsages(snapshot, setup.providers, now_ms));
+  const ids = pane.rows.flatMap((row) => (row.kind === "agent" ? [row.row_id] : []));
+  const index = selection.chosen === null ? -1 : snapshot.agents.findIndex((agent) => agent.row_id === selection.chosen);
+  const chosen = snapshot.agents[index];
+  return {
+    ...text,
+    captured: `Snapshot of ${clock(snapshot.captured_at_ms, offsetMinutes)}`,
+    bar: topBar(pane.table, setup, now_ms, offsetMinutes, view.waiting ?? null),
+    pane,
+    plan,
+    details: chosen === undefined ? null : { rowId: chosen.row_id, title: detailsTitle(chosen), sections: detailSections(pane.table, index, setup, now_ms) },
+    events: collected ? { title: cardTitle("EVENTS", null), lines: eventLines(snapshot, setup.providers, now_ms), empty: snapshot.events.length === 0 ? seg("No starts or exits since TTAM opened.", "shade") : null } : null,
+    helpers: collected && snapshot.helpers.length > 0 ? { title: cardTitle("HELPERS", "not counted as agents"), lines: helperLines(snapshot) } : null,
+    coverage: collected ? { title: coverageTitle(snapshot), lines: coverageLines(snapshot, setup.providers, setup.interval_ms) } : null,
+    ids,
+    stale: collected && now_ms - snapshot.captured_at_ms > setup.stale_after_ms,
+  };
+}

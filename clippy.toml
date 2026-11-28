@@ -1,0 +1,16 @@
+# A provider's database is opened only by `providers::database::read`, which
+# can neither change the provider's files nor make the provider wait. An
+# in-memory connection or a raw handle could still open one, by ATTACH or
+# by SQLite's own open. Tests that build synthetic databases allow these
+# where they write them.
+disallowed-methods = [
+    { path = "rusqlite::Connection::open", reason = "read a provider database with providers::database::read" },
+    { path = "rusqlite::Connection::open_with_flags", reason = "read a provider database with providers::database::read" },
+    { path = "rusqlite::Connection::open_with_flags_and_vfs", reason = "read a provider database with providers::database::read" },
+    { path = "rusqlite::Connection::open_in_memory", reason = "read a provider database with providers::database::read" },
+    { path = "rusqlite::Connection::open_in_memory_with_flags", reason = "read a provider database with providers::database::read" },
+    { path = "rusqlite::Connection::from_handle", reason = "read a provider database with providers::database::read" },
+    { path = "rusqlite::Connection::from_handle_owned", reason = "read a provider database with providers::database::read" },
+    { path = "rusqlite::ffi::sqlite3_open", reason = "read a provider database with providers::database::read" },
+    { path = "rusqlite::ffi::sqlite3_open_v2", reason = "read a provider database with providers::database::read" },
+]

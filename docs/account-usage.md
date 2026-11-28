@@ -1,0 +1,290 @@
+# Account usage
+
+How TTAM learns how much of each account's plan is left: when it asks, whose reading it is, what
+it reads of each provider's saved sign-in and what it sends. The [guide](guide.md) covers the rest
+of TTAM; how each provider behaves, as observed, is in the [design notes](design.md).
+
+Local caches hold only the limits a provider last fetched for itself, so without asking, the
+figures can be hours old. TTAM therefore asks each provider for each home's plan usage, at the
+least cost that stays true, and never with a prompt or a model turn.
+
+| Provider | How TTAM asks | Endpoint |
+|---|---|---|
+| Codex | `codex app-server` in a private process | none of TTAM's own |
+| Claude | Claude's usage service with the saved sign-in, else Claude Code in a private process | `GET https://api.anthropic.com/api/oauth/profile` and `GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1` |
+| Antigravity | Google's quota summary with the saved sign-in | `POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary`, or `cloudcode-pa.googleapis.com` for a business sign-in |
+| Cursor | Cursor's usage service with the CLI's saved sign-in | `POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage` |
+| Grok | xAI's billing service with the saved sign-in | `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` |
+
+None of these endpoints is a documented public API. Each is what the provider's own clients ask,
+so a provider can change or refuse it at any time; the account then shows the error beside the
+last reading and its age, never a guessed figure.
+
+## When TTAM asks
+
+- **The live view and the browser view** ask each home every minute while its sign-in stays the
+  same, at once when its sign-in changes (another account, or none), and in the terminal on `u`.
+  A Claude home is asked every five minutes instead, since Claude's service allows less than one
+  request a minute per account, whoever asks.
+- **`ttam usage`** asks by default. Other one-shot modes (`--once`, `--json`, `doctor`, `explain`,
+  redirected output) ask only with `--live-usage` or `[usage] live = true`, and then wait up to
+  about 25 seconds.
+- **`ttam query`** asks only in a pass whose request permits it, and never waits; **`ttam stream`**
+  asks only when told to, as the one-shot modes do.
+- In the live view and the browser view, queries that start a provider's program, Claude Code's or
+  Codex's, run one at a time, so a home can wait its turn; a one-shot pass starts them all at once.
+  A row shows `◌` while its own query runs.
+- An account with no plan usage, such as an API key sign-in or a signed-out home, shows
+  `⊘ no plan usage` and is asked again every 30 minutes.
+- A home whose folder is missing is not asked until it appears.
+
+**Failures and refusals.** After a failed query the wait doubles, up to five minutes; `u` retries
+at once. A service can turn a request away: a 429, a 503 with a positive `Retry-After`, and for
+Claude also a 403 or a rate-limit error in a successful answer. TTAM then waits what the service
+asked, else five minutes, doubled with each refusal in a row, at most an hour, plus up to a fifth
+at random. That wait holds also for `u` and the one-shot modes. A refusal or a failure never starts
+a provider's program.
+
+**Turning it off.** `--no-live-usage` or `[usage] live = false` turns off every query: TTAM then
+starts no helper and makes no request. `usage = false` in a provider's table turns off that
+provider's, and `--live-usage` does not override it. Either way TTAM still reads, to tell whose a
+cached reading is, the account ID in a Codex home's `auth.json` and the account and organization
+IDs in Claude Code's account file, never a token. The flags win over `[usage] live`. Antigravity,
+Cursor and Grok keep no cache TTAM reads, so with their queries off their accounts are not listed.
+
+## Whose reading it is
+
+- A reading of any source is live while it is under five minutes old: TTAM's own query, Claude
+  Code's saved answer, the Claude status line export or a Codex rollout. Older, it is a cached
+  reading with its age. A query of Claude Code is dated when TTAM asked, but Claude Code may answer
+  from its own saved reading: under a minute old, or up to an hour old after its fetch failed.
+- A reading belongs to the account signed in when it was taken. When another account signs in to
+  a home, its earlier readings are dropped, an answer on its way is discarded and the home is asked
+  again.
+- A query that failed, timed out or was refused, or a sign-in removed or locked meanwhile, says
+  nothing of whose the reading is: the row stays live, and says why once the reading is older.
+- A sign-in that has expired or names no account shows at once, and TTAM's own reading beside it
+  is no longer live.
+- Evidence that a reading may be another account's ends its liveness at once: another sign-in than
+  the one checked, a credential or answer of another account or organization, a signed-out answer
+  for a sign-in that names an account, or a 401 from Antigravity, Cursor or Grok. This lasts until
+  the provider answers for the sign-in seen, the sign-in changes or the home goes.
+- While a saved sign-in cannot be read for a moment, as while it is being written, the entry keeps
+  what it showed, says the account is unknown, and nothing is asked.
+
+## Requests TTAM makes itself
+
+For Claude, Antigravity, Cursor and Grok:
+
+- **Only the fixed address.** No other host, no proxy from the environment and no redirect. The
+  user agent names TTAM. A request ends within 15 seconds (5 for each Claude request). When TTAM
+  quits it stops waiting at once, and a write already under way may finish. Reading the saved
+  sign-in, before the request and after it, is outside that limit.
+- **The token serves only that request.** It is never refreshed, written, logged, stored, shown or
+  put into JSON output, and nothing is written to the sign-in, the home or any provider file.
+- **Only what tells the account.** Of the sign-in TTAM reads the access token, its expiry and what
+  names the account, which it hashes at once and never keeps. A check at every collection pass
+  notices another account signing in by the file's size, write time, identity and change time.
+  Each query reads the sign-in again before it asks and once the answer comes, and takes the
+  answer only when both name the account the check saw.
+- **In memory.** TTAM clears its own copies of the token. The copy the HTTP and TLS libraries make
+  to send it is freed, not cleared, when the request ends. A token saved with a JSON escape, which
+  the CLIs do not write, passes through the parser's buffer without being cleared, and is not used.
+
+## Codex
+
+Each Codex home gets a `codex app-server` that is asked only for initialization, `account/read`
+with `refreshToken:false` and `account/rateLimits/read`. TTAM reads no token and asks for no
+forced refresh; to tell which account is signed in it reads only the account ID in the home's
+`auth.json`. The query permits Codex's normal startup in that home: logs, caches, its own
+authentication work, and possibly configured app-scoped MCP servers. A home whose sign-in names no
+account is asked all the same, and the answer says whether one is signed in.
+
+A query of Codex, or of Claude Code, runs the provider's executable in a private, short-lived
+process that ends after 20 seconds with everything it started. TTAM lists it, and those of another
+TTAM, under HELPERS as a `TTAM usage query`, never as a session. No running agent is contacted.
+`--binary ID=PATH` or `binary` in the provider's table picks the executable when it is not on PATH;
+Claude Code is also looked for in `~/.local/bin`. TTAM never runs an npm shell wrapper.
+
+## Claude
+
+Claude's usage service answers an account's plan usage and its usage resets at once. TTAM asks it
+with the home's saved sign-in, and starts Claude Code instead only where it may not use that
+sign-in or cannot reach the service. One attempt never asks both ways. TTAM shows resets and never
+redeems one.
+
+- **What is read.** The home's account file `.claude.json` (beside the default home, inside any
+  other): its account, its organization and whether Claude Code keeps the sign-in in Windows
+  Credential Manager. The home's `.credentials.json`: the access token, its expiry, its scopes and
+  the account and organization. The whole credentials file, which also holds the refresh token and
+  MCP servers' sign-ins, is read into a buffer that is zeroed after.
+- **Whose usage it is.** The profile endpoint says whose a token is, once per token. The usage is
+  asked only with a token the profile confirmed as the account and organization the account file
+  names, and an answer is taken only when it says it is for that organization. Of the profile only
+  the two IDs are read. A token of another account asks nothing and starts no Claude Code.
+- **What is shown.** The usage windows, limits, extra usage and the number of usage resets the
+  account can use, with when the first expires. An answer that does not state each reset in full
+  gives no count. The plan is named from the account file, such as `Claude Max 20x`. A sign-in
+  without the `user:inference` and `user:profile` scopes shows `⊘ no plan usage`.
+- **Claude Code's saved answer.** Claude Code saves each usage answer it fetches in the account
+  file, without the resets. The row shows the newer of that answer and TTAM's own. While a reading
+  under five minutes old is shown TTAM does not ask, except that it reads the resets once at
+  start and then every ten minutes (30 for an account outside the resets programme).
+- **An expired sign-in.** A token that has expired, expires within a minute, or that the service
+  rejects, asks nothing. TTAM starts Claude Code once, which renews it as it asks its own usage,
+  and does not use that answer. If the token was not renewed, TTAM waits 30 minutes, then an hour,
+  up to four hours, or until the credentials file changes. With
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set, Claude Code fetches nothing and renews nothing,
+  and the row says so.
+- **When Claude Code answers.** Where no sign-in is saved or it cannot be parsed, where the
+  account file names no account and organization, where Claude Code may sign in with something
+  else (see *Not read* below), and after three attempts in a row that could not reach the service
+  (one in a one-shot pass), since Claude Code may use a proxy TTAM does not. The service is tried
+  again every 30 minutes.
+- **How Claude Code is asked.** In stream-json mode with hooks, MCP servers, tools, settings files,
+  session persistence and the auto-updater disabled, and only with the `initialize` and
+  `get_usage` control requests, never a user message. It may do its own authentication work and
+  write its state and account files, including its usage cache. Its answer is taken only when the
+  credentials file did not change while it ran. It holds no resets: TTAM reads those alone every
+  ten minutes where the credentials name the account file's account and organization.
+- **Not read.** TTAM does not work out which sign-in Claude Code would use. It reads no sign-in when
+  a variable in its environment hands Claude Code a token, key or account, another provider or
+  address, a profile, its plain mode, another place for its sign-in or a host that manages it (the
+  [design notes](design.md#other-ways-claude-code-signs-in) list the families); when the home
+  holds a legacy `.config.json`; on Windows when Claude Code keeps its sign-in in Credential
+  Manager; on Linux when its remote sign-in files are there; and on macOS. Claude Code's settings
+  and managed policy, such as an `apiKeyHelper`, are not read.
+- **Switching it off.** `reset_credits = false` in `[claude]` reads no Claude sign-in: Claude Code
+  answers every home, without resets. `usage = false` asks nothing and reads only the account file.
+
+## Antigravity
+
+The `agy` CLI sends a slash command it does not know to the model, so TTAM does not ask it for
+`/usage`. It asks Google's quota summary with the home's saved sign-in.
+
+- **What is read.** The home's `antigravity-oauth-token` file, or for the default home without it
+  the Windows Credential Manager entry `gemini:antigravity`. Of it: the access token, its expiry,
+  the sign-in method and the account's email, which is hashed at once.
+- **What is asked.** One `POST` with the body `{}`. The user agent is
+  `ttam/<version> antigravity/hub/2.24.0`, since Google refuses one without `antigravity` and gives
+  the Gemini model groups only to that product token.
+- **What is shown.** A line per window of each model family, such as `Gemini Models 5h` and
+  `Gemini Models week`. Google names no plan.
+- **An expired sign-in.** The token lives an hour, and only a launch of Antigravity renews it. On
+  Windows, when the default home's sign-in in Credential Manager has expired, TTAM runs
+  `agy models` from PATH at most once an hour: in the temporary folder, with its input closed and
+  output discarded, without the variables that point `agy` elsewhere, for at most 20 seconds. Any
+  other home, a token file, and Linux are not renewed: the row says
+  `sign-in expired: start Antigravity`.
+- **Not supported yet.** The Secret Service keyring on Linux, and macOS. A sign-in that names no
+  account is never used; the account shows `⊘ no account`.
+
+## Cursor
+
+The Cursor CLI prints no usage, so TTAM asks Cursor's usage service with the sign-in the CLI saved
+for the user.
+
+- **What is read.** The CLI's sign-in, in the CLI's own order: `auth.json` in `%APPDATA%\Cursor`
+  on Windows or `~/.config/cursor` on Linux, else on Windows `auth.dpapi` beside it, which Windows
+  decrypts for the current user. Of it only the access token's expiry and subject, which names the
+  account. The refresh token, an API key or Bedrock keys are only seen to be there. The IDE's own
+  sign-in is not read.
+- **What is shown.** The plan's share used in the current billing cycle, and a line each for
+  `Auto and Composer` and `Other models`, each a share of its own allowance. The plan's name has a
+  request of its own, which is not made, so PLAN shows `—`.
+- **An expired sign-in.** The token lives about two months, and the CLI renews it when it runs.
+  TTAM asks nothing meanwhile; the account shows `⊘ expired`.
+- **Not supported yet.** A credential in the Linux Secret Service or the Windows Credential
+  Manager (`CURSOR_CLI_WINDOWS_CREDENTIAL_MANAGER=1`): TTAM still uses one in `auth.json` first, as
+  the CLI does, but cannot read those stores, so on Linux it reads only `auth.json`. A sign-in kept
+  in memory (`AGENT_CLI_CREDENTIAL_STORE=memory`), one that `APPDATA` or `XDG_CONFIG_HOME` moves,
+  and macOS: there no sign-in is read. TTAM reads these variables in its own environment, and the
+  account says why it has no reading.
+
+## Grok
+
+The Grok CLI prints its usage only inside a session, so TTAM asks xAI's billing service with the
+home's saved sign-in.
+
+- **What is read.** The home's `auth.json`, only the CLI's own login at xAI: the access token with
+  its user and expiry, the saved expiry, the sign-in mode, and the user, team and principal it is
+  for. The refresh token, the email and everything else are skipped, and the CLI's logs and
+  sessions are never read.
+- **What is shown.** The share of the plan used in its current period, named by its length, with
+  the period's end as its reset. A free account has one weekly period. The answer names no plan,
+  and its prepaid balance names no unit, so neither is shown.
+- **An expired sign-in.** The CLI renews its token while it runs. With an expired token TTAM asks
+  nothing, and an earlier reading shows as `⊘ expired · cached 40m`.
+- **Not supported yet.** Grok sessions, and a sign-in the CLI takes from elsewhere than the home's
+  xAI login: one given in a variable or another file, an external program, another issuer or
+  client, a forced team or principal, a Cursor login or key, or a second login in `auth.json`. TTAM
+  reads the variables (`GROK_AUTH*`, `GROK_OIDC_*`, `GROK_OAUTH2_*`, `GROK_FORCE_LOGIN_*`,
+  `CURSOR_API_KEY`) in its own environment and searches the CLI's configuration files for such
+  settings, even in a comment; where one applies, no sign-in is read and the account says why.
+
+## Cached readings
+
+Without a live query, Claude limits come from Claude Code's own usage cache in each home's account
+file, Codex limits from its session rollouts, and Claude limits and context windows also from the
+status line export below. Neither the export nor a Codex rollout names its account: after an
+account switch TTAM saw, records written before it are not used, also the new account's, until the
+next record. A one-shot run cannot tell.
+
+## Claude Code's status line export
+
+A Claude Code status line command can also write a small record per session, which TTAM reads for
+the account's limits and the session's context window. TTAM never installs such a command or
+changes Claude settings. Only a Claude Code CLI that runs its status line writes records: SDK and
+hosted sessions never do.
+
+The folder is `$XDG_CACHE_HOME/ttam/claude-statusline`, or `~/.cache/ttam/claude-statusline`. Its
+records name no account or home, so only the default Claude home uses them. Each file is
+`<session_id>.json` and holds only these fields:
+
+```json
+{
+  "session_id": "11111111-2222-4333-8444-555555555555",
+  "written_at": 1794390000000,
+  "context_window_size": 1000000,
+  "rate_limits": {
+    "five_hour": { "used_percentage": 25, "resets_at": 1794400000 },
+    "seven_day": { "used_percentage": 60, "resets_at": 1794690000 }
+  }
+}
+```
+
+- `written_at` is Unix milliseconds; a reset is Unix seconds or a timestamp string. A missing
+  window or capacity is `null`, never zero.
+- Write nothing else: no prompt, message, tool argument, key or email.
+- Write after the status line's normal output. Create the folder with mode `0700`, write a
+  temporary file with mode `0600` and rename it over the session's file. Catch errors so that
+  they never break the status line. A session ID is 1 to 128 letters, digits, `_` or `-`.
+- TTAM reads ordinary files up to 64 KiB and ignores records older than 24 hours. A context window
+  is matched to the exact session ID.
+
+## `ttam usage`
+
+`ttam usage` prints one line per account and exits. It collects no sessions, though it reads
+Codex's cached limits from its session files. Coverage warnings go to standard error.
+
+```text
+$ ttam usage
+Claude Code · Max 20x · 5h 6% used, 94% left, resets in 2h26 at Nov 18 02:30 · week 36% used, 64% left, resets in 2d18h at Nov 20 18:04 · live, read 2s ago
+Codex · Plus · 5h unknown · week 100% used, 0% left, resets in 5d15h at Nov 23 15:04 · limit reached: weekly limit · live, read 1s ago
+```
+
+Each line names the account, its plan, its windows with their scope, credits, extra usage, a
+Claude account's resets, a reached limit and the reading's age; reset times are local. It asks
+live by default and can take up to about 25 seconds. `--cached` asks nothing and reports what the
+providers cached, which leaves out Antigravity, Cursor and Grok. `--json` prints a
+[usage report](json-schema.md#usage-report). `ttam --demo usage` prints synthetic accounts.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | every listed home has a reading, or an answer that its account has no plan usage (an expired Antigravity, Cursor or Grok sign-in counts) |
+| 3 | a home has neither, or no home is listed |
+| 4 | it gave up on a read that did not answer |
+| 1 | an error, such as an invalid configuration |
+
+A reading can still be cached and old after a failed live query: check `status.live` and
+`observed_at_ms` in the JSON.

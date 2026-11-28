@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "workflow-runs-2.1.323",
+  "description": "Claude Code 2.1.323 workflow layout (structure observed 2026-11-14; all values synthetic). Runs: running without a summary, completed, killed with an unmatched start, all results but no summary yet, and unsummarized from an earlier process incarnation.",
+  "platform": "any",
+  "process": {
+    "pid": 4343,
+    "started": 134116128000000011,
+    "started_at_ms": 1767139200000,
+    "executable": "/synthetic/bin/claude",
+    "args": [
+      "--session-id",
+      "33333333-4444-4555-8666-777777777777"
+    ]
+  },
+  "registration_file": null,
+  "transcript_file": "claude/projects/-synthetic-project/33333333-4444-4555-8666-777777777777.jsonl",
+  "statusline_file": null,
+  "pid_domain": null,
+  "expected": {
+    "workflow_agent_rows": [
+      "wf_running-0001/a1"
+    ]
+  }
+}

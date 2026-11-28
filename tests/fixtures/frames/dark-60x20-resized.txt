@@ -1,0 +1,20 @@
+  ◆    agents 12    working 7    waiting 2      ● 08:30:00  
+ ╭────────────────────────────────────────────────────────╮ 
+ │ STATE         AGENT                  CONTEXT      LAST │ 
+ │ ────────────────────────────────────────────────────── │ 
+ │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 
+ │ ⠏ working        └─ scout · scan…      18k   9%     1s │ 
+ │ ◆ waiting     sdk-docs-6f             185k  18%     8s │ 
+ │ ○ idle        dev-72                 ↳ 3812          — │ 
+ │ ▍CODEX · codex-work   4 sessions · 1 subagent          │ 
+ │ ? unknown     Old migration plan         —          1d │ 
+ │ ○ idle        Debug Bluetooth pai…     50k  12%   3h57 │ 
+ │ ⠹ working     API documentation       121k  30%     2s │ 
+ │ ⠦ working     └─ explorer · Map e…     33k   8%     4s │ 
+ │ ❯ shell       Release checklist       372k  93%     1s │ 
+ │ ▍CODEX · codex-personal     ✗ week 100%  ● 1m          │ 
+ │›◆ waiting     Garden planner           80k    ?    40s │ 
+ │ ▍ANTIGRAVITY               week ·…  30%  ● 0m          │ 
+ │ ○ idle        Fix the flaky uploa…     58k    ?     6m │ 
+ ╰───────────────────────────────────────── 7–19 of 21 ↕ ─╯ 
+  q quit  ↑↓ select  / filter  Esc clear  ? help   ◐ 2 gaps 

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tumbletoad/ttam/raw/main/schemas/explain-v8.schema.json",
+  "title": "TTAM explain report",
+  "description": "Why each detection candidate was shown, rejected or left unknown, as printed by `ttam explain --json`. Same rules as the snapshot schema: every listed field is present, integers are at most 2^53-1, unknown fields and enum values are tolerated. Field reference: docs/json-schema.md.",
+  "type": "object",
+  "required": ["schema_version", "captured_at_ms", "homes", "verdicts", "diagnostics"],
+  "properties": {
+    "schema_version": { "const": 8 },
+    "captured_at_ms": { "$ref": "snapshot-v8.schema.json#/$defs/SafeUInt" },
+    "homes": {
+      "type": "array",
+      "items": { "$ref": "snapshot-v8.schema.json#/$defs/Home" }
+    },
+    "verdicts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Verdict" },
+      "description": "Decisions matching the optional ID filter."
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": { "$ref": "snapshot-v8.schema.json#/$defs/Diagnostic" }
+    }
+  },
+  "$defs": {
+    "VerdictStatus": {
+      "description": "Open set.",
+      "anyOf": [
+        { "enum": ["shown", "rejected", "unknown"] },
+        { "type": "string" }
+      ]
+    },
+    "Verdict": {
+      "type": "object",
+      "required": [
+        "provider",
+        "home_id",
+        "subject",
+        "status",
+        "reason",
+        "process",
+        "session_id",
+        "row_id",
+        "details"
+      ],
+      "properties": {
+        "provider": { "$ref": "snapshot-v8.schema.json#/$defs/Provider" },
+        "home_id": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "The home whose collection made the decision. null for process-level decisions."
+        },
+        "subject": { "type": "string", "description": "What was decided on, for example a registration file or a process." },
+        "status": { "$ref": "#/$defs/VerdictStatus" },
+        "reason": { "type": "string" },
+        "process": {
+          "anyOf": [{ "$ref": "snapshot-v8.schema.json#/$defs/ProcessKey" }, { "type": "null" }]
+        },
+        "session_id": { "type": ["string", "null"], "minLength": 1 },
+        "row_id": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "The row this decision produced, for shown candidates."
+        },
+        "details": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

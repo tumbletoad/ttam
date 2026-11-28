@@ -1,0 +1,12 @@
+ ◆    agents 12    working 7    waiting 2    suspended 1             ● 08:30:00 
+ STATE         AGENT                      CONTEXT            LAST ACTIVITY      
+ ──────────────────────────────────────────────────────────────── 1–8 of 21 ↓ ─ 
+ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m 
+ ○ idle        dev-72                     ━━━━━  646k  65%    12h  Bash         
+ ‖ suspended   notes                      ━━━━━   12k   6%   2h00  Write        
+ ⠦ working     ttam-ui                    ━━━━━  182k  18%     3s  Edit         
+ … quiet       ├─ general-purpose · Ch…   ━━━━━   41k   4%    18m  Bash         
+ ⠼ working     └─ Explore · Audit rend…   ━━━━━   64k   6%     1s  Read         
+ ⠏ working        └─ scout · scan fixt…   ━━━━━   18k   9%     1s  Grep         
+ ◆ waiting     sdk-docs-6f                ━━━━━  185k  18%     8s  playwright·… 
+ q quit  ↑↓ select  / filter  E events  u usage  s settings  ? help    ◐ 2 gaps 

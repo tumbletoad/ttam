@@ -1,0 +1,575 @@
+# TTAM guide
+
+What TTAM shows and why, what it reads, how to configure it and how it ends a session. The
+[README](../README.md) is the short version, [account usage](account-usage.md) has a page of its
+own, and how each provider behaves, as observed, is in the [design notes](design.md).
+
+- [The live view](#the-live-view)
+- [Sessions](#sessions)
+- [What TTAM reads](#what-ttam-reads)
+- [Provider homes](#provider-homes)
+- [A home that does not answer](#a-home-that-does-not-answer)
+- [Configuration](#configuration)
+- [Ending a session](#ending-a-session)
+- [The browser view](#the-browser-view)
+- [Account usage](#account-usage)
+
+## The live view
+
+### Panes
+
+From top to bottom: PLAN (account usage), AGENTS (the session table), DETAILS, EVENTS, HELPERS and
+COVERAGE. PLAN, AGENTS and EVENTS show at start. DETAILS shows the selected session and is there
+exactly while one is selected; nothing is selected at start. HELPERS lists processes that are not
+sessions, such as servers and TTAM's own usage queries. COVERAGE lists what TTAM could not read
+or check; while it is hidden, the footer still marks coverage gaps.
+
+### States
+
+| Mark | State | Meaning |
+|---|---|---|
+| `⠦` | working | the provider's latest persisted activity says a turn is in progress |
+| `◆` | waiting | waiting for you: an approval or input |
+| `❯` | shell | running a shell command you started |
+| `○` | idle | loaded and idle |
+| `‖` | suspended | the process is stopped |
+| `…` | quiet | a reported subagent silent for 15 minutes; display only |
+| `?` | unknown | no trustworthy activity signal |
+
+- **Verified** means an exact live process (PID and creation time) owns the session. A retained,
+  completed Codex thread can be loaded and idle.
+- **Working** does not prove that tokens are being generated, nor rule out a hung tool.
+- **Reported** children are in-process subagents that Claude's lifecycle files report under a
+  verified parent. They stay visible, in a softer style, but do not count as verified, since
+  their own liveness cannot be proven.
+- **Unknown** means the source cannot safely establish the answer. COVERAGE and `ttam explain`
+  say why: missing permissions, an unsupported format, a truncated read or another limit.
+
+### Columns
+
+AGENTS has, in this order: STATE, SURFACE, AGENT, PROJECT, MODEL, CONTEXT, LAST ACTIVITY, UP, CPU,
+MEM and PID. Rows are grouped by provider and home; a group's heading line shows its account's
+main limit, such as `week  36% 2d18h`, and the reading's state.
+
+- **SURFACE** says where a session runs, such as `T3 Code`, `VS Code`, `SDK`, `exec`, `CLI` or
+  `app-server`, or `—` while unknown (see [Surface](#surface)). A subagent shows one only when it
+  differs from its parent's. The column is left out when no row has a surface.
+- **CONTEXT** is the latest model call's footprint: a meter, the tokens, the share of the context
+  window and the output since TTAM opened, for example `59k 6% +3.4k`. A share needs a known
+  window: without one the meter is dashed and the share is `?`. See [Context](#context).
+- **CPU and MEM** count a shared process once. When several Codex sessions share one server, its
+  CPU, memory and PID show on the group's heading line, labelled `host · 3 threads`, and the rows
+  it hosts point to it with `↳ PID`. CPU is the average since the previous collection and shows
+  `—` until a rate is known: at the first collection that sees a process, so in every one-shot
+  run, and after a rest of more than a minute.
+- **`↳ shared`** marks a Claude conversation that several processes have open: one likely writer
+  carries its usage and children, and the other rows point to it.
+
+On a narrow terminal columns go in this order: PID, UP, MEM, SURFACE, PROJECT, CPU and MODEL. Then
+CONTEXT drops its output delta and meter, LAST ACTIVITY drops the tool, AGENT narrows, and finally
+CONTEXT, the state word and LAST ACTIVITY go. What a column no longer shows stays in DETAILS. A
+long project path is cut in its middle and keeps its ends: `~/Projects/…/docs/reference`.
+
+### Context
+
+The latest observed model call's input, cache and output tokens, with the observation's age in
+DETAILS. A cumulative total is never shown as context.
+
+- **Claude Code.** After a compaction, Claude Code's own post-compaction count
+  (`compactMetadata.postTokens`) is current until the next call. The window comes from the
+  session's [status line export](account-usage.md#claude-codes-status-line-export), else from
+  TTAM's table of documented models (`src/claude_models.rs`, which knows the `[1m]` suffix). A
+  model the table does not list leaves the window unknown.
+- **Codex.** Context and window come from the rollout's newest token count measured at or after
+  the latest turn start, so a new turn shows unknown context until its first model call ends.
+- **Antigravity.** The newest model call's input and cache-read tokens. No source records a
+  window, so the share is `?`.
+- **Cursor CLI.** The context and window that the chat's store records for its newest turn.
+
+The JSON field `usage.context_capacity_source` names where a window came from. Output since TTAM
+opened counts positive output deltas after the first collection, deduplicated by message where the
+provider allows; history from before TTAM opened is not counted.
+
+### PLAN
+
+PLAN has a block per account. Homes signed in to one account share a block, named by all of them
+(`codex-work + codex-personal`). A block's head names the account and its plan, and at its right
+edge the reading's state:
+
+| Head | Meaning |
+|---|---|
+| `● 0m` | a live reading, its age in minutes |
+| `○ cached 14m` | a cached reading and its age |
+| `! failed · cached 9m` | the latest query failed; the figures are older |
+| `! refused · cached 6m` | the service turned TTAM away, and TTAM waits before it asks again |
+| `! unseen · cached 25m` | the home could not be looked at |
+| `⊘ expired · cached 3h00` | the sign-in has expired |
+| `⊘ no plan usage` | the account has no plan usage to read, such as an API key sign-in |
+| `◌ asking` | the first query is running; `◌` before a state means a query runs |
+| `— not read` | no reading and no query |
+
+Under the head each limit has a line: label, meter, share used and time to its reset
+(`week · Fable  ━━━━━━━━━━  58% 2d18h`). A Claude or Codex account always lists its five-hour and
+weekly limits, a missing one as `—`. `– reset` marks a window that restarted after the reading,
+`✗` a reached limit, and `○` a limit read five minutes or more before the rest of the account. A
+limit on part of an account, such as one model family, always shows its scope.
+
+The last line has a Claude account's usage resets (`resets 2 · 4d6h`), extra usage and credits. A
+dim line says what the state leaves open. `U` lists every account, window, reset, read time and
+source.
+
+Missing data is unavailable, never zero. A window past its reset no longer shows its old share.
+
+### Layout
+
+The session table always shows. Up to 40 columns or 12 lines it fills the window without a
+border. The other panes take room in the order of `layout.priority`: by default the table, PLAN,
+EVENTS, DETAILS, HELPERS and COVERAGE. A pane that does not fit at its smallest is left out; the
+table scrolls, EVENTS shows fewer events and DETAILS is clipped. EVENTS, HELPERS and COVERAGE
+share rows of cards, two columns from 150 terminal columns and three from 240.
+
+### Keys
+
+| Key | Action |
+|---|---|
+| `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
+| `Enter` | full details of the selected session |
+| `/` | filter by name, project, model, state, provider or PID |
+| Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
+| `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
+| `E` | all events, newest first |
+| `U` | usage details |
+| `u` | refresh live account usage now |
+| `s` | the [settings page](#settings-page) |
+| `x` / `X` | end the selected session's process / force it |
+| `?` | help |
+| `q`, Ctrl-C | quit |
+
+`NO_COLOR` turns colours off. `--plain` prints a plain stream in an interactive terminal, and
+redirected output is one plain snapshot.
+
+## Sessions
+
+### What counts as a session
+
+Other programs start a provider's CLI only to ask it something, such as its usage limits, and the
+provider registers that process as a session. So a session becomes a row only once TTAM has seen
+evidence that it started a prompt. Until then it is in no row, count or event: its process is
+listed under HELPERS as `no prompt seen`, and `ttam explain` says which sources showed none and
+which could not be read. Once seen, a prompt stays seen while the session is observed. A session
+whose every source cannot be read stays a helper until one can.
+
+| Provider | Evidence of a prompt, any one enough |
+|---|---|
+| Claude Code | a child row, a registration that shows a turn, a model request or reply in a transcript |
+| Codex | a thread row, a turn or a spawn edge, or a turn in its rollout |
+| Antigravity | a step, a user input or model reply in its transcript, or a summary that names a parent |
+| Cursor CLI | a chat shows only from its first prompt |
+
+A row of the same conversation that shows a prompt counts too. TTAM's own usage queries are marked
+and are never sessions.
+
+### Surface
+
+- **Claude Code** names it in the session registration's `entrypoint`, such as `t3-code`.
+- **Codex** records the client a thread was started under as its `originator`, such as `T3 Code`
+  or `codex_exec`, else its `source`. The app server writes `vscode` there for every client, so
+  that value shows as `app-server`.
+- **Antigravity** records no client. An `agy` session without a subcommand is `cli`. A session of
+  `agy acp` is named after the program that started that server, such as `t3-code` for
+  `T3 Code (Beta).exe`, where Windows proves it did; otherwise, and always on Linux, it is `acp`.
+  An `agy` process whose arguments could not be read has an unknown surface.
+- **Cursor CLI** sessions are `cli`.
+
+DETAILS and `explain` say which evidence named the surface.
+
+### Codex
+
+A thread's state, last activity and parent come from the indexed state and turn-history databases
+in its home (`state_*.sqlite`, `thread_history_*.sqlite`). In a home without them, as an older
+Codex leaves it, an owned thread still shows with its state and context unknown; without the state
+database its parent is unknown too, and it cannot be ended from TTAM.
+
+### Antigravity
+
+An `agy` conversation shows while a process holds its database open: while the conversation is
+active and for about 30 seconds after, and for the CLI also while it holds the conversation's
+presence lock, which it does until it exits. An idle session of `agy acp` holds neither, so it is
+not shown until it is active again, and a coverage note says so. Its state comes from the
+conversation's newest step and summary, its model and context from its transcript.
+
+### Cursor CLI
+
+A chat of the Cursor CLI (`agent`, `cursor-agent`) shows while the CLI's process holds the chat's
+store open: from a new chat's first prompt, or about two seconds after it resumed a chat, until
+the CLI exits, also while idle. Its model is the one the newest answer names. Its folder and title
+come from the chat's `meta.json`; without a folder the project is unknown, since one CLI can hold
+chats of several folders.
+
+Known limits:
+
+- The state is always unknown: nothing the CLI writes proves a chat working or idle.
+- Last activity, output since start and effort are unknown: nothing counts output, and only a
+  prompt carries a time, to the minute.
+- TTAM does not end a Cursor chat; exit it in the CLI, such as with `/quit`.
+- A CLI that shows no chat is listed under HELPERS, and `explain` says no chat store of it was
+  found. A chat resumed after a forced stop is looked for among older stores, in turn.
+- While every CLI shows a chat, TTAM stops looking for further chats, so one that a process
+  resumed in place may be missing; `explain` says so on each chat. TTAM never claims it found
+  every chat.
+- Composers of the Cursor IDE and sessions of the CLI's ACP mode are not shown.
+- A chat that Cursor marks as a subagent's shows as a root, since its parent is not read.
+- Cursor sessions are observed on Windows only; the Linux path follows the CLI's code and is not
+  qualified.
+
+## What TTAM reads
+
+Collection is passive. TTAM installs no hooks, edits no agent configuration, makes no model calls
+and writes nothing to an agent's files. It reads no credential except the saved sign-ins that
+[account usage](#account-usage) needs.
+
+**Process environments.** To learn which home a running agent uses, TTAM reads from its
+environment `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, and `HOME` (`USERPROFILE` on Windows), which holds
+the default home; of a Cursor CLI process `CURSOR_CONFIG_DIR` and `XDG_CONFIG_HOME`. On Windows it
+also asks for the profile folder of the user a process runs as, which Codex uses for its default
+home. An Antigravity process names its home in its arguments instead. An environment can hold
+secrets: nothing else from it is kept, shown, logged or written out.
+
+**Provider databases.** A provider's SQLite database is read with short, bounded queries through a
+file layer of TTAM's own that only reads. It creates, writes and deletes nothing, takes no lock and
+leaves every file open to the provider's writes and deletes, so a read changes no byte in the
+provider's folder. After a read TTAM checks that the files did not change; a read during which the
+provider wrote is tried once more, and after a second change the fields that depend on it are
+unknown for that pass, with a coverage note. Known limits:
+
+- Only a database in WAL mode, as the supported providers use, is read. Another mode leaves its
+  fields unknown, with a note.
+- An answer is one commit, as SQLite would recover it at some moment of the read. It can be ahead
+  of the provider's own readers, by a commit that is still being flushed or that then fails.
+- With an empty log, a change and a change back to the same bytes within one tick of the file
+  clock during one read is not seen; the next pass reads again.
+- On Windows a provider that closes and reopens its database during a read may wait until the
+  read ends. One that replaced its database by renaming a new file over it would fail for the
+  length of a read; no supported provider does that.
+
+## Provider homes
+
+A home is where a provider keeps its sessions and settings, such as `~/.claude` or `~/.codex`.
+TTAM finds them without configuration:
+
+- the default homes: `~/.claude`, `~/.codex`, `~/.gemini/antigravity-cli`, `~/.cursor` and
+  `~/.grok`. The Cursor IDE uses `~/.cursor` too, so it counts only once it holds the CLI's
+  `cli-config.json` or `chats` folder;
+- the homes that `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GROK_HOME` select in TTAM's own
+  environment;
+- folders or links in your home named `.claude-*`, `.codex-*` or `.grok-*` that hold a provider
+  home: a Claude home has its own `.claude.json`, a Codex home a `config.toml`, `installation_id`
+  or `sessions` folder, a Grok home an `auth.json`, `config.toml` or `sessions` folder. A backup of
+  `~/.claude` is not taken for one;
+- the home of each running Claude Code and Codex process, from its environment, and of each `agy`
+  process, from its arguments. Homes under the system temporary folder are skipped; add one
+  there explicitly to monitor it.
+
+Provider specifics:
+
+- **Antigravity** has no variable that selects a home. The `agy` CLI always uses the default home.
+  A host that runs `agy acp --gemini-dir <profile> --app-data-dir <dir>`, as T3 Code does, gives
+  it the home `<dir>` beneath `<profile>`, a relative `<profile>` being in the process's home.
+- **Cursor** has one home, `~/.cursor`, since the CLI keeps one sign-in per user; `--home` and
+  `homes` do not apply. A CLI that keeps its chats elsewhere with `CURSOR_CONFIG_DIR` or
+  `XDG_CONFIG_HOME` adds no home, and a coverage note names that folder.
+- **Grok** processes are not looked at yet, so its homes are the default, the one `GROK_HOME`
+  selects for TTAM, the `~/.grok-*` siblings and those you add.
+
+**Labels.** Each home is labelled after its folder: `claude`, `claude-2`, `codex-work`. Only a
+default home is named after the provider alone, such as `Claude Code`. Labels name storage
+locations, not verified billing identities.
+
+**Adding a home** that was missed, such as one where no agent runs right now: `--home
+ID:LABEL=PATH` (repeat for more), such as `--home claude:work=/srv/accounts/claude-work`, or
+`homes = { work = "/srv/accounts/claude-work" }` in the provider's table. Added homes come first
+and keep their label. A label that reads as the default home, such as `default` or `codex`, is
+kept for it, and two labels that would show as one account, such as `work` and `codex-work`, are
+refused. A command-line home replaces a file home whose label would show as the same account.
+
+**While TTAM runs:**
+
+- A configured home, a default home and the one TTAM's own environment selects stay listed while
+  their folder is missing, with a coverage note.
+- Any other home goes once its folder is gone and the folder that held it is still there. It
+  comes back when a running agent uses it again.
+- When TTAM cannot tell, because the parent folder is gone too or cannot be looked at, as with a
+  drive or share that went away, the home stays listed with a note and is not read meanwhile. Its
+  rows leave the panes without ending and come back without starting again.
+- A home known only from a running agent is listed while an agent uses it, and removed at the first
+  complete scan that finds none. Configure it to keep it listed.
+- When an agent's environment cannot be read, its home is unknown and a coverage note says how to
+  add it.
+
+Limits: at most 32 homes per provider are collected, and 16 per provider for account usage, with
+a coverage note when there are more. A home is resolved once, when it first exists: a link
+retargeted or a home moved while TTAM runs is followed only after a restart.
+
+## A home that does not answer
+
+A read that does not answer, such as a home on a network share that hangs or a credential store
+that blocks, holds up the collection pass that makes it and every home after it. TTAM cannot
+interrupt it, so it says what it waits for:
+
+- After 5 seconds the live view's top bar and the browser page show `waiting 12 s for
+  codex:spare`, the seconds counting up. `ttam query` and `ttam stream` write one `waiting` line
+  (see the [JSON reference](json-schema.md#lines-ttam-query-and-ttam-stream)). The view keeps its
+  last snapshot, and input and quit keep working.
+- A one-shot command (`--once`, `--json`, `doctor`, `explain`, `usage`, `kill`) gives up after 30
+  seconds: it prints `ttam: gave up after 30 s waiting for codex:spare` on standard error, exits
+  with code 4 and has written nothing on standard output. `kill` then ends nothing; the time it
+  waits for your answer does not count.
+- TTAM does not recover by itself. Restart it once the home answers, or remove the home from the
+  configuration.
+
+The subject is a home as the coverage notes name it, or what else the pass reads, such as a file,
+a saved sign-in, the process list or the configuration file. A step without a name reads
+`a step after codex:spare`. Known limits:
+
+- A long-running mode that hangs before its first view, page or line says nothing.
+- A command that hangs while it writes its output says nothing and ends nothing.
+- A laptop that slept during a read can look like a hang, so a one-shot command may give up once.
+- Saving a setting on the settings page waits for the save, so a save to a configuration folder
+  that hangs freezes the live view's input until it returns.
+
+## Configuration
+
+The file is `~/.ttam/config.toml` (`%USERPROFILE%\.ttam\config.toml` on Windows); `--config PATH`
+picks another. It is optional, and only the [settings page](#settings-page) writes it. Unknown keys
+are errors. Every key is optional; this shows the defaults, and the other keys commented out:
+
+```toml
+# interval_seconds = 3  # 0.25 to 60; the default is 1 on Linux and 3 on Windows
+theme = "auto"          # auto, dark, light or ansi
+
+[panes]                # shown at start; AGENTS always shows, DETAILS while a session is selected
+plan = true
+events = true
+helpers = false
+coverage = false
+
+[layout]
+order = ["plan", "agents", "details", "events", "helpers", "coverage"]      # top to bottom
+priority = ["agents", "plan", "events", "details", "helpers", "coverage"]   # kept longest first
+two_columns_width = 150      # terminal columns from which cards share a row in two columns
+three_columns_width = 240    # and in three
+stack_helpers_coverage = true
+spacing = 1                  # extra spaces in every gap between columns: 0, 1 or 2
+
+[usage]
+# live = false                 # no live account queries
+
+# One table per provider: claude, codex, antigravity, cursor or grok.
+[claude]
+# usage = false                # no live account queries for Claude
+# reset_credits = false        # read no Claude sign-in; Claude Code answers, without resets
+# binary = "/absolute/path/to/native/claude"   # when it is not on PATH
+# homes = { work = "/srv/accounts/claude-work" }
+
+[codex]
+# binary = "/absolute/path/to/native/codex"
+# homes = { shared = "/srv/accounts/codex-shared" }
+
+[antigravity]
+# usage = false
+# homes = { work = "/srv/accounts/work/antigravity-acp" }
+
+[cursor]
+# usage = false
+
+[grok]
+# usage = false
+# homes = { work = "/srv/accounts/grok-work" }
+```
+
+`order` and `priority` each list all six panes once. The widths are between 40 and 1000, and
+`two_columns_width` is at most `three_columns_width`. `spacing` widens the gaps of the session
+table, HELPERS, DETAILS, the top bar and EVENTS. `--interval SECONDS` overrides
+`interval_seconds` for one run, and the pane keys change what shows for the current run only.
+
+### Settings page
+
+Press `s` in the live view. The page shows the path of the file a change is saved to and whether
+it exists yet, then every setting by section, one section per provider, with its key as written
+in the file, its value, a short description and `●` with the default when the value differs.
+
+| Key | Action |
+|---|---|
+| `↑` `↓` `j` `k` | select a setting |
+| Enter or Space | toggle a boolean or move an enumeration to its next value |
+| Enter | edit a number (Left, Right, `-` and `+` step it), a `binary` path (empty unsets it) or a pane order (`K` and `J`, or Shift+Up and Shift+Down, move a pane) |
+| `r` or Delete | reset to the default by removing the key, with the comment lines right above it |
+| `s` or Esc | close the page |
+
+The theme, `[panes]` and `[layout]` apply at once. `interval_seconds`, `usage.live` and the
+provider keys apply at the next start and are marked "restart to apply". A provider's `homes` is
+shown but edited by hand. Command-line options still win for the current run, except `--theme`,
+which a theme picked on the page replaces.
+
+Each change is saved at once and checked with the rules TTAM applies at start. The file is read
+again, the one key is set or removed, and comments, key order and formatting elsewhere stay. The
+result goes to a temporary file that is then renamed over the file, so a failed write never
+leaves a truncated file. A hand edit made since start is kept. An invalid value, or a file that
+cannot be read, parsed or written or would exceed 64 KiB, changes nothing and shows the error.
+`--demo` shows the page and saves nothing.
+
+## Ending a session
+
+TTAM's one action is ending one agent session's own process. It never suspends, resumes, launches
+or configures an agent. Every way to end a session shows what will end, waits for your
+confirmation, and checks the exact process identity, PID and native creation time, immediately
+before it acts. `--once`, `--json`, `--plain`, `doctor`, `explain`, `query` and `stream` never act.
+
+### `ttam kill`
+
+`ttam kill ID` takes a row ID, a session ID or a unique prefix of one, or a PID; a number is always
+a PID.
+
+1. It collects twice, since a cold first collection can miss workflow members.
+2. On standard error it prints what will end: the agent's name, provider, project, PID and
+   uptime, the subagents, workflow members or child threads that end with it, and how it stops.
+3. It asks `Kill? [y/N]`; only `y` or `yes` confirms. `--yes` confirms without asking and prints
+   the same facts on standard output. Without a terminal for input and standard error, and without
+   `--yes`, it refuses before it collects.
+4. It collects once more and acts only if the row still resolves to the same process with the
+   same rows ending with it (a `/clear` meanwhile leaves another session on that process). Then it
+   checks the PID and creation time again, acts and reports.
+
+It exits non-zero when it refuses, is cancelled or fails. It refuses with `--demo` and with an
+output mode flag.
+
+**How a process stops.** On Linux TTAM sends SIGTERM, so the agent can exit cleanly, and
+`--force` sends SIGKILL. This needs a pidfd (kernel 5.3 or later): where a sandbox or an old
+kernel blocks it, or `/proc` belongs to another PID namespace, nothing is sent. A suspended agent
+receives SIGTERM only when it resumes, and the confirmation says so; TTAM never resumes it. Windows
+has only forced termination.
+
+### In the live view
+
+`x` on a selected row opens a dialog with the same facts, and `X` one for SIGKILL. Only `y`
+confirms, and only after the dialog has been on screen for 300 ms: a `y` that arrives sooner, such
+as from a paste, cancels. Every other key cancels, and no key reaches the dashboard meanwhile. A
+window too small for every fact draws no dialog; the footer says so and any key cancels. The dialog
+closes when the row goes or its process changes. The result shows in the footer.
+
+### In the browser view
+
+DETAILS of the chosen session ends with **End session…**, and on Linux **Force end…**. A row
+TTAM refuses gets the reason above DETAILS and no dialog. Otherwise a dialog shows the same facts,
+with the focus on Cancel. The confirm button appears once the dialog has been visible for 300 ms,
+and takes only a press or key that began on it; no letter key confirms.
+
+On confirm, `ttam web` waits for a new snapshot, acts only if it still shows what the dialog
+showed, and checks the PID and creation time again. The result shows above DETAILS, and the
+terminal that runs `ttam web` prints a line such as `ttam web: ended pid 4242 (dev-72)`. A confirm
+whose answer is lost is never sent again; the page says the result is not known.
+
+The dialog guards against a mistake, not against a program that holds the link: such a program can
+send the two requests itself, as `ttam kill --yes` skips the prompt (see
+[who the link lets in](#who-can-use-the-link)). With `--demo` the dialogs open and confirming
+does nothing.
+
+### What it refuses
+
+- an ID that matches nothing, or a prefix that matches several sessions; the candidates are listed;
+- a subagent, workflow member or Codex child thread, which runs inside its parent's process: end
+  the parent;
+- a process that hosts other work: a Codex app server or another Codex server mode such as
+  `mcp-server`, an `agy acp` server or worker, an `agy` process with another subcommand, or one
+  process in which TTAM found several sessions. A session that an incomplete ownership scan missed
+  is not counted and ends with the process: before you confirm, look in COVERAGE for a warning
+  that ownership coverage is incomplete ([a known defect](planning/roadmap.md#known-defects));
+- a Cursor CLI chat, since one CLI process can hold several chats and TTAM cannot prove at the
+  moment it acts that it holds only the one shown;
+- a row whose liveness is only reported, whose process identity, type or arguments are unknown,
+  whose parent is not observed or could not be checked this cycle, or whose provider has a home
+  that could not be looked at this cycle;
+- this monitor or one of its ancestors, such as the agent whose shell runs `ttam`;
+- a PID that is not a detected agent session, such as a helper;
+- a session with no prompt seen.
+
+## The browser view
+
+`ttam web` shows the live view in a browser on the same machine, and its page can end a session.
+It serves one page on `127.0.0.1`, on a port the system picks, and prints a link:
+
+```text
+TTAM web: http://127.0.0.1:49731/#token=<64 hex digits>&run=<64 hex digits>
+This page can end sessions. Keep the link private.
+Ctrl-C stops it.
+```
+
+It runs on Linux and Windows only, takes the live view's options such as `--interval`, `--config`
+and `--live-usage`, and refuses `--once`, `--json`, `--plain` and `--theme`. `ttam web --demo`
+serves the synthetic demo, whose page ends nothing.
+
+### The page
+
+The page shows every pane, one under the other: PLAN, AGENTS, DETAILS while a session is chosen,
+EVENTS, HELPERS and COVERAGE. `[panes]`, `[layout]` and the live view's keys do not change it. Each
+line says what the live view says; the browser sizes the panes, and a narrow table leaves columns
+out in the live view's order. A cut name, path or label shows in full when you point at it. The
+page is dark or light as the browser asks.
+
+A click or tap on a PLAN block, or Enter or Space on its head, opens it to what the live view's
+`U` panel says of that account, and closes it again. A group line of the session table carries its
+account's main limit and state where the line has room for it whole; on a phone it has none, and
+PLAN above shows it.
+
+Choose a session with the pointer, or with the arrow keys, PgUp, PgDn, Home and End and then Enter
+or Space, to see its DETAILS; Escape hides them. A pass runs only while a visible page asks for
+one, at `--interval`: a hidden or closed tab asks nothing, and open pages share each pass. Ending a
+session is the page's one action: it cannot change a setting or refresh usage. After Ctrl-C an open
+page says it cannot reach `ttam web` and keeps its last rows, dated.
+
+### The link and its token
+
+The token and the fingerprint in the link are made for each run. The server gives no data to a
+request without the token, and the page accepts only answers that carry the run's own mark, which
+the fingerprint checks. So a program that takes the port after the run ends cannot pass as the run
+to a tab of it with the link alone, and the link of an earlier run opens nothing. A program of
+yours that asked for the mark while the run lived can
+([the run's mark](design.md#the-runs-mark)). The page takes both values out of the address bar
+and keeps them for that tab, so a reload stays open and a new tab needs the link again.
+
+### Who can connect
+
+`ttam web` answers a connection only when the system says its socket belongs to your own user, and
+closes any other, also one whose owner cannot be named. It serves 16 connections at once. On Linux
+the kernel names the socket's user. On Windows the system names the process that bound the
+socket, which must run as your Windows user. Where the owner cannot be read, `ttam web` does not
+start. This proves the user and nothing finer:
+
+- on Windows a process of yours at a lower integrity level, such as a sandboxed one, passes, and
+  an elevated and an unelevated process are not told apart;
+- a relayed connection is judged by the relay's socket: a Windows browser that reaches `ttam web`
+  in WSL 2 through WSL's localhost relay is answered only when that relay runs as your Linux user.
+
+### Who can use the link
+
+Anyone who can read the link while the run lives can see what the page shows and end your
+sessions:
+
+- any program of yours, which could also run `ttam kill`;
+- a browser extension that can read the page, which then gains a way to end processes that it does
+  not otherwise have;
+- a program that a relay such as an SSH forward lets in, since the relay's user is the one checked;
+- on Windows, a process of yours at another integrity level.
+
+Keep the link private. On Windows `ttam web` does not start when it runs elevated, or when it
+cannot tell, since an unelevated program that holds the link could then end elevated agents; run it
+from a terminal that is not elevated. `--demo` ends nothing, so it starts also when elevated. The
+[design notes](design.md#the-web-view) say in detail what guards the page and what does not.
+
+## Account usage
+
+TTAM asks each provider for each home's plan usage, at the least cost that stays true and never
+with a prompt or a model turn: the provider's own usage endpoint with the home's saved sign-in
+where it can, else the provider's CLI in a private, short-lived process.
+[Account usage](account-usage.md) says when it asks, what it reads and sends, and how to turn it
+off.

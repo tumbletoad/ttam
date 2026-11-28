@@ -1,0 +1,24 @@
+  ◆ Agent Monitor                                                ◌ collecting…  
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                      ◌ Waiting for the first collection…                       
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+   q  quit    /  filter    p e h c  panes    E  events    s  settings    ?  help

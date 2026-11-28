@@ -1,0 +1,70 @@
+/* The page's ground, type and connection status. Every colour is a role of /theme.css. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg-page);
+  color: var(--fg-text);
+  font: 14px/1.5 ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+
+body {
+  margin: 0;
+  padding: 16px;
+}
+
+p {
+  margin: 0;
+}
+
+/* Hidden stays hidden, whatever display a rule gives the element. */
+[hidden] {
+  display: none !important;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 3ch;
+  padding: 0 1ch 8px;
+  color: var(--fg-dim);
+  overflow-wrap: anywhere;
+}
+
+#status {
+  font-weight: bold;
+  color: var(--fg-subtle);
+}
+
+#status::before {
+  content: "●" / "";
+  margin-right: 0.5em;
+}
+
+#status[data-status="live"] {
+  color: var(--fg-green);
+}
+
+#status[data-status="settling"],
+#status[data-status="no_token"] {
+  color: var(--fg-yellow);
+}
+
+#status[data-status="stale"],
+#status[data-status="unreadable"],
+#status[data-status="disconnected"] {
+  color: var(--fg-red);
+}

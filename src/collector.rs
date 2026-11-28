@@ -1,0 +1,3134 @@
+use crate::live_usage::{Admission, Starts};
+use crate::watch::Subject;
+use crate::{
+    config::Config,
+    homes::{Looks, PassHomes},
+    model::*,
+    platform::{Platform, owner_process, process_label, provider_for_process, rejected_candidate},
+    providers::Sessions,
+};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+/// The gap of `ttam query`, `ttam stream` and the terminal view, whose
+/// passes follow each other at the interval unless the machine sleeps or a
+/// consumer rests.
+pub(crate) const DEFAULT_GAP: Duration = Duration::from_secs(60);
+
+/// What a pass does about the live usage queries that are due.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UsagePass {
+    /// It starts none.
+    Cached,
+    /// It starts them and shows the answers that have arrived.
+    Live,
+    /// It starts them and waits for their answers, as a one-shot mode does.
+    Awaited,
+}
+
+impl From<UsageMode> for UsagePass {
+    fn from(usage: UsageMode) -> Self {
+        match usage {
+            UsageMode::Cached => Self::Cached,
+            UsageMode::Live => Self::Live,
+        }
+    }
+}
+
+/// The account rows a snapshot shows: `readings` as they stand at `at_ms`,
+/// once nothing can change them any more.
+fn show_usage(snapshot: &mut Snapshot, readings: &[AccountReading], at_ms: u64) {
+    snapshot.account_usage = readings.iter().map(|r| r.resolve(at_ms)).collect();
+    snapshot.usage_at_ms = Some(at_ms);
+}
+
+pub struct Collector {
+    config: Config,
+    platform: Platform,
+    sessions: PerProvider<Option<Box<dyn Sessions>>>,
+    generation: u64,
+    history: History,
+    cpu_history: HashMap<ProcessKey, VecDeque<f32>>,
+    /// Also holds the user home the default homes and account files are in.
+    sign_ins: crate::sign_in::SignIns,
+    account_usage: crate::account_usage::AccountUsageCollector,
+    live_usage: Option<crate::live_usage::LiveUsageService>,
+    /// How many due usage queries a pass that does not wait for them starts.
+    admission: Admission,
+    /// The passive account readings of the latest collection, before the
+    /// live state was merged in.
+    passive_usage: Vec<AccountReading>,
+    refresh_usage: Arc<AtomicBool>,
+    /// Set to end: the pass in progress reads no further Codex ownership or
+    /// metadata, starts no usage query and ends the running ones, and its
+    /// snapshot is incomplete.
+    stop: Arc<AtomicBool>,
+    verdicts: Vec<Verdict>,
+    /// The homes that do not exist yet (see [`crate::homes::settle`]).
+    pending: PerProvider<Vec<std::path::PathBuf>>,
+    /// The folder beneath which a process alone adds no home
+    /// ([`crate::homes::adopt`]).
+    temp_dir: std::path::PathBuf,
+    /// When the latest complete pass finished.
+    finished: Option<Instant>,
+    /// A rest between two passes longer than this is a gap: the pass after
+    /// it knows no CPU rate, starts the CPU history again, is settling and
+    /// records no lifecycle event. A rate over the whole rest would read as
+    /// current, sessions that started during it can need another pass to be
+    /// found, and what changed during it happened at no moment a pass saw.
+    gap: Duration,
+    settling: bool,
+}
+impl Collector {
+    /// A collector whose live passes admit usage queries as `admission` says.
+    pub fn new(config: Config, admission: Admission) -> Self {
+        crate::watch::collecting(|| Self::build(config, admission))
+    }
+    fn build(config: Config, admission: Admission) -> Self {
+        let sign_ins = crate::sign_in::SignIns::from_env();
+        let live_usage = (config.live_usage == Some(true)).then(|| {
+            crate::live_usage::LiveUsageService::new(
+                sign_ins.user_home().map(Into::into),
+                config.homes.clone(),
+                &config.queries,
+            )
+        });
+        let pending = PerProvider::from_fn(|p| crate::homes::pending(&config.homes[p]));
+        Self {
+            config,
+            pending,
+            temp_dir: crate::homes::temp_dir(),
+            platform: Platform::new(),
+            sessions: crate::providers::sessions(),
+            generation: 0,
+            history: History::default(),
+            cpu_history: HashMap::new(),
+            sign_ins,
+            account_usage: crate::account_usage::AccountUsageCollector::new(),
+            live_usage,
+            admission,
+            passive_usage: Vec::new(),
+            refresh_usage: Arc::new(AtomicBool::new(false)),
+            stop: Arc::new(AtomicBool::new(false)),
+            verdicts: Vec::new(),
+            finished: None,
+            gap: DEFAULT_GAP,
+            settling: true,
+        }
+    }
+    /// A collector whose passes end early once `stop` is set, together
+    /// with the usage queries they started, and for which a rest longer
+    /// than `gap` is a gap.
+    pub fn with_stop(
+        config: Config,
+        admission: Admission,
+        stop: Arc<AtomicBool>,
+        gap: Duration,
+    ) -> Self {
+        Self {
+            stop,
+            gap,
+            ..Self::new(config, admission)
+        }
+    }
+    /// Whether the latest pass may be incomplete, so another one is worth
+    /// asking for: the first pass, the pass after a gap, and a pass in which
+    /// a bounded read ran out of its budget.
+    pub fn settling(&self) -> bool {
+        self.settling
+    }
+    /// Per-candidate decisions from the latest `collect`, for `ttam explain`.
+    pub fn verdicts(&self) -> &[Verdict] {
+        &self.verdicts
+    }
+    /// The homes of the latest collection, also those found since start.
+    pub fn homes(&self) -> &PerProvider<Vec<Home>> {
+        &self.config.homes
+    }
+    /// One pass, starting the live usage queries that are due.
+    pub fn collect(&mut self) -> Snapshot {
+        self.collect_with(UsageMode::Live)
+    }
+    /// One pass that starts live usage queries only when `usage` permits.
+    pub fn collect_with(&mut self, usage: UsageMode) -> Snapshot {
+        crate::watch::collecting(|| {
+            let began = Instant::now();
+            let scan = self.platform.scan();
+            self.collect_from(scan, began, usage)
+        })
+    }
+    /// The pass of a one-shot mode: it starts the live usage queries that
+    /// are due and waits for them, bounded, so its snapshot is dated after
+    /// every answer it shows.
+    pub fn collect_once(&mut self) -> Snapshot {
+        crate::watch::collecting(|| {
+            let began = Instant::now();
+            let scan = self.platform.scan();
+            self.collect_from(scan, began, UsagePass::Awaited)
+        })
+    }
+    /// Forget what is kept for `home`, which is no longer listed: a home made
+    /// again at its path is a new home. Its live slot goes when the homes are
+    /// next set.
+    fn forget(&mut self, provider: Provider, home: &Home) {
+        self.sign_ins.remove(provider, &home.path);
+        self.account_usage.forget(provider, &home.path);
+        if let Some(sessions) = &mut self.sessions[provider] {
+            sessions.forget(&home.path);
+        }
+    }
+    /// One collection over an already scanned process inventory.
+    fn collect_from(
+        &mut self,
+        process_snapshot: ProcessSnapshot,
+        began: Instant,
+        usage: impl Into<UsagePass>,
+    ) -> Snapshot {
+        let usage = usage.into();
+        let gap = self
+            .finished
+            .is_some_and(|finished| began.saturating_duration_since(finished) > self.gap);
+        let mut incomplete = false;
+        let mut snapshot = Snapshot::empty();
+        self.generation += 1;
+        snapshot.generation = self.generation;
+        snapshot.host = sysinfo::System::host_name().unwrap_or_else(|_| "unknown host".into());
+        #[cfg(target_os = "linux")]
+        {
+            snapshot.load_average = sysinfo::System::load_average()
+                .ok()
+                .map(|load| [load.one, load.five, load.fifteen]);
+        }
+        snapshot.diagnostics.extend(self.config.diagnostics.clone());
+        snapshot.diagnostics.extend(process_snapshot.diagnostics);
+        let mut processes = process_snapshot.processes;
+        let usage_queries = process_snapshot.usage_queries;
+        let missed = process_snapshot.missed;
+        let mut looks = Looks::default();
+        let mut gone = Vec::new();
+        for (provider, homes) in self.config.homes.iter_mut() {
+            crate::homes::settle(homes, &mut self.pending[provider], &mut looks);
+            let in_use = crate::homes::in_use(provider, &processes, &missed);
+            let pruned = crate::homes::prune(homes, in_use.as_ref(), &mut looks);
+            gone.extend(pruned.into_iter().map(|home| (provider, home)));
+        }
+        for (provider, home) in &gone {
+            self.forget(*provider, home);
+        }
+        let adopted = crate::homes::adopt(
+            &mut self.config.homes,
+            &processes,
+            self.sign_ins.user_home(),
+            &self.temp_dir,
+            &mut looks,
+        );
+        snapshot.diagnostics.extend(adopted.diagnostics);
+        let homes = self.config.homes.clone();
+        if let Some(service) = &mut self.live_usage {
+            for (provider, homes) in homes.iter() {
+                service.set_homes(provider, homes);
+            }
+        }
+        snapshot.homes = home_infos(&homes, &mut looks);
+        for (provider, homes) in homes.iter() {
+            snapshot
+                .diagnostics
+                .extend(crate::homes::absent(provider, homes, &mut looks));
+        }
+        let pass = PerProvider::from_fn(|provider| PassHomes::of(&homes[provider], &mut looks));
+        let mut held = Held::homes(&pass);
+        self.verdicts.clear();
+        for (provider, sessions) in self.sessions.iter_mut() {
+            let Some(sessions) = sessions else { continue };
+            for (home_id, result) in
+                sessions.collect(&pass[provider], &mut processes, &missed, &self.stop)
+            {
+                if result.incomplete {
+                    held.homes.insert(home_id.clone());
+                }
+                incomplete |= absorb(&mut snapshot, &mut self.verdicts, home_id, result);
+            }
+            held.processes.extend(sessions.withheld());
+            if self.stop.load(Ordering::Relaxed) {
+                return snapshot;
+            }
+        }
+        self.history.settle(&mut snapshot, &mut self.verdicts);
+        // A session's own provider already decided on its process.
+        let decided: HashSet<_> = snapshot
+            .agents
+            .iter()
+            .chain(&snapshot.promptless)
+            .map(|a| a.owner)
+            .collect();
+        for process in &processes {
+            let verdict = match provider_for_process(process) {
+                Some(_) if decided.contains(&process.key) => None,
+                Some(provider) => self.sessions[provider].as_ref().and_then(|s| {
+                    s.unowned(process, &homes[provider], &pass[provider].read, &mut looks)
+                }),
+                None => rejected(process),
+            };
+            self.verdicts.extend(verdict);
+        }
+        self.verdicts
+            .extend(usage_queries.iter().filter_map(usage_query_verdict));
+        let observed_owners: HashSet<_> = snapshot.agents.iter().map(|a| a.owner).collect();
+        let mut owners = HashSet::new();
+        crate::watch::reading(Subject::Processes, || {
+            for owner in observed_owners {
+                crate::watch::progress();
+                match crate::platform::verify_process(owner) {
+                    Ok(true)=>{owners.insert(owner);},
+                    Ok(false)=>snapshot.diagnostics.push(Diagnostic::info("collector","A hosting process exited or changed identity during collection.")),
+                    Err(_)=>snapshot.diagnostics.push(Diagnostic::warning("collector","A hosting process could not be reverified after reading metadata; its rows were omitted.")),
+                }
+            }
+        });
+        snapshot.agents.retain(|a| owners.contains(&a.owner));
+        unique_rows(&mut snapshot.agents, &mut snapshot.diagnostics);
+        for verdict in &mut self.verdicts {
+            if verdict.status == VerdictStatus::Shown
+                && verdict.process.is_some_and(|key| !owners.contains(&key))
+            {
+                verdict.status = VerdictStatus::Rejected;
+                verdict.reason = format!(
+                    "hosting process exited, changed identity or could not be reverified after metadata reads (was: {})",
+                    verdict.reason
+                );
+            }
+        }
+        let ids: HashSet<_> = snapshot.agents.iter().map(|a| a.id.clone()).collect();
+        for agent in &mut snapshot.agents {
+            if agent.parent_id.as_ref().is_some_and(|p| !ids.contains(p)) {
+                agent.parent_id = None;
+                snapshot.unobserved_parents.insert(agent.id.clone());
+                agent.notes.push("Parent is not currently observed.".into());
+            }
+        }
+        for process in processes.iter().filter(|p| owners.contains(&p.key)) {
+            snapshot.owners.insert(process.key, owner_process(process));
+        }
+        hosts(
+            &mut snapshot,
+            &processes,
+            &usage_queries,
+            &owners,
+            &mut self.cpu_history,
+            gap,
+        );
+        if self.stop.load(Ordering::Relaxed) {
+            return snapshot;
+        }
+        let (passive, mut diagnostics) =
+            self.account_usage
+                .collect(&mut self.sign_ins, &homes, &mut looks, Moment::now());
+        snapshot.diagnostics.append(&mut diagnostics);
+        settle_order(&mut snapshot);
+        let readings = self.poll_usage(passive, usage, &mut looks);
+        let captured = now_ms();
+        show_usage(&mut snapshot, &readings, captured);
+        self.sign_ins
+            .same_accounts(&homes, &mut looks, &mut snapshot.account_usage);
+        snapshot.captured_at_ms = captured;
+        self.history
+            .observe(&snapshot.agents, snapshot.captured_at_ms, gap, &held);
+        snapshot.events = self.history.events();
+        snapshot.collection_ms = began.elapsed().as_millis() as u64;
+        self.settling = settles(self.generation, gap, incomplete);
+        self.finished = Some(Instant::now());
+        snapshot
+    }
+    fn poll_usage(
+        &mut self,
+        passive: Vec<AccountReading>,
+        usage: UsagePass,
+        looks: &mut Looks,
+    ) -> Vec<AccountReading> {
+        let Some(service) = &mut self.live_usage else {
+            return passive;
+        };
+        let force = self.refresh_usage.swap(false, Ordering::AcqRel);
+        let starts = match usage {
+            UsagePass::Cached => Starts::Nothing,
+            UsagePass::Live | UsagePass::Awaited if force => Starts::All,
+            UsagePass::Live | UsagePass::Awaited => Starts::Due,
+        };
+        self.passive_usage = passive;
+        service.stop = Arc::clone(&self.stop);
+        if usage == UsagePass::Awaited {
+            service.finish(
+                &mut self.sign_ins,
+                looks,
+                Instant::now(),
+                starts,
+                &self.passive_usage,
+            )
+        } else {
+            service.poll(
+                &mut self.sign_ins,
+                looks,
+                Instant::now(),
+                starts,
+                self.admission,
+                &self.passive_usage,
+            )
+        }
+    }
+    /// Whether a pass that permits live usage can start any query: live usage
+    /// is on and at least one provider is queried.
+    pub fn queries_usage(&self) -> bool {
+        self.live_usage
+            .as_ref()
+            .is_some_and(crate::live_usage::LiveUsageService::queries)
+    }
+}
+
+/// The rows a pass cannot tell about: those of the homes whose directory
+/// could not be looked at or whose collection was incomplete, and those of
+/// the processes whose home it could not tell because of such a home. What
+/// was last seen of them stands until a pass can tell.
+#[derive(Default)]
+pub(crate) struct Held {
+    /// Home IDs.
+    homes: HashSet<String>,
+    processes: HashSet<ProcessKey>,
+    /// The IDs of the homes the pass read.
+    read: HashSet<String>,
+}
+
+impl Held {
+    fn homes(pass: &PerProvider<PassHomes>) -> Self {
+        let ids = |of: fn(&PassHomes) -> &Vec<Home>| {
+            pass.iter()
+                .flat_map(move |(provider, homes)| {
+                    of(homes).iter().map(move |home| home.id(provider))
+                })
+                .collect()
+        };
+        Self {
+            homes: ids(|homes| &homes.unknown),
+            processes: HashSet::new(),
+            read: ids(|homes| &homes.read),
+        }
+    }
+
+    /// Whether the row of `home_id` owned by `owner` is held. A process
+    /// holds only a row of a home the pass read: a row of a home known to be
+    /// gone ends, wherever its process may be now.
+    fn holds(&self, home_id: &str, owner: ProcessKey) -> bool {
+        self.homes.contains(home_id)
+            || (self.processes.contains(&owner) && self.read.contains(home_id))
+    }
+}
+
+/// What [`History`] keeps of a row.
+struct Seen {
+    name: String,
+    activity: Activity,
+    provider: Provider,
+    home_id: String,
+    owner: ProcessKey,
+}
+
+/// The verified rows of the latest complete pass, and the lifecycle events of
+/// one process's passes, newest first: a row first observed, no longer
+/// observed, or entering `waiting` or `suspended`. A kept row has shown a
+/// prompt. Kept rows are never shown: they only judge the rows a pass finds.
+#[derive(Default)]
+pub(crate) struct History {
+    /// `None` before the first complete pass.
+    rows: Option<HashMap<String, Seen>>,
+    events: VecDeque<Event>,
+}
+
+impl History {
+    /// Move each session row of a pass with no prompt seen to
+    /// [`Snapshot::promptless`], with the decision that says so. A row kept
+    /// on the same process has shown a prompt, as has a row with a child row
+    /// in the pass, and so has every row of a conversation that one of these
+    /// rows belongs to.
+    pub(crate) fn settle(&self, snapshot: &mut Snapshot, verdicts: &mut [Verdict]) {
+        let parents: HashSet<String> = snapshot
+            .agents
+            .iter()
+            .filter_map(|a| a.parent_id.clone())
+            .collect();
+        for agent in &mut snapshot.agents {
+            let kept = self.rows.as_ref().and_then(|rows| rows.get(&agent.id));
+            if parents.contains(&agent.id) || kept.is_some_and(|seen| seen.owner == agent.owner) {
+                agent.prompt = Prompt::Seen;
+            }
+        }
+        let seen: HashSet<Conversation> = snapshot
+            .agents
+            .iter()
+            .filter(|a| a.prompt == Prompt::Seen)
+            .map(|a| a.conversation.clone())
+            .collect();
+        for agent in &mut snapshot.agents {
+            if seen.contains(&agent.conversation) {
+                agent.prompt = Prompt::Seen;
+            }
+        }
+        let (rows, promptless): (Vec<_>, Vec<_>) = std::mem::take(&mut snapshot.agents)
+            .into_iter()
+            .partition(|a| a.prompt == Prompt::Seen);
+        snapshot.agents = rows;
+        for session in &promptless {
+            let Prompt::NotSeen(why) = &session.prompt else {
+                continue;
+            };
+            for verdict in verdicts
+                .iter_mut()
+                .filter(|v| v.row_id.as_deref() == Some(session.id.as_str()))
+            {
+                let shown_by = std::mem::replace(&mut verdict.reason, NO_PROMPT_SEEN.into());
+                verdict.status = VerdictStatus::Rejected;
+                verdict.row_id = None;
+                verdict.details = std::iter::once(shown_by)
+                    .chain(why.iter().cloned())
+                    .collect();
+            }
+        }
+        snapshot.promptless = promptless;
+    }
+
+    /// Compare the verified rows of a complete pass, observed at `at_ms`,
+    /// with those kept, and keep them for the next. The first pass has none
+    /// to compare with, and a pass after a gap records nothing either. The
+    /// pass cannot tell about the rows `held` holds: a kept one stays, and
+    /// its absence ends nothing.
+    pub(crate) fn observe(&mut self, agents: &[Agent], at_ms: u64, gap: bool, held: &Held) {
+        let mut current: HashMap<_, _> = agents
+            .iter()
+            .map(|a| {
+                let seen = Seen {
+                    name: a.name.clone(),
+                    activity: a.activity,
+                    provider: a.provider,
+                    home_id: a.home_id.clone(),
+                    owner: a.owner,
+                };
+                (a.id.clone(), seen)
+            })
+            .collect();
+        let previous = self.rows.take();
+        if let Some(previous) = previous.as_ref().filter(|_| !gap) {
+            for (id, seen) in &current {
+                let event = |kind, message| Event {
+                    at_ms,
+                    message,
+                    kind,
+                    provider: Some(seen.provider),
+                    label: seen.name.clone(),
+                    row_id: Some(id.clone()),
+                };
+                match previous.get(id) {
+                    None => self
+                        .events
+                        .push_front(event(EventKind::Started, format!("Observed {}", seen.name))),
+                    Some(old)
+                        if old.activity != seen.activity
+                            && matches!(seen.activity, Activity::Waiting | Activity::Suspended) =>
+                    {
+                        self.events.push_front(event(
+                            EventKind::State,
+                            format!("{}: {}", seen.name, seen.activity.label()),
+                        ))
+                    }
+                    _ => {}
+                }
+            }
+            for (id, seen) in previous {
+                if !current.contains_key(id) && !held.holds(&seen.home_id, seen.owner) {
+                    self.events.push_front(Event {
+                        at_ms,
+                        message: format!("No longer observed: {}", seen.name),
+                        kind: EventKind::Ended,
+                        provider: Some(seen.provider),
+                        label: seen.name.clone(),
+                        row_id: Some(id.clone()),
+                    });
+                }
+            }
+        }
+        for (id, seen) in previous.into_iter().flatten() {
+            if held.holds(&seen.home_id, seen.owner) {
+                current.entry(id).or_insert(seen);
+            }
+        }
+        self.events.truncate(30);
+        self.rows = Some(current);
+    }
+
+    pub(crate) fn events(&self) -> Vec<Event> {
+        self.events.iter().cloned().collect()
+    }
+}
+pub fn start_worker(
+    config: Config,
+    shared: Arc<Mutex<Snapshot>>,
+    stop: Arc<AtomicBool>,
+    refresh_usage: Arc<AtomicBool>,
+    watch: Arc<crate::watch::Watch>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let _watched = watch.install();
+        let cadence = config.interval;
+        let mut collector = Collector::new(config, Admission::Queued);
+        collector.refresh_usage = refresh_usage;
+        collector.stop = Arc::clone(&stop);
+        while !stop.load(Ordering::Relaxed) {
+            let start = Instant::now();
+            let result = collector.collect();
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            if let Ok(mut value) = shared.lock() {
+                *value = result;
+            } else {
+                return;
+            }
+            while start.elapsed() < cadence && !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(
+                    cadence
+                        .saturating_sub(start.elapsed())
+                        .min(Duration::from_millis(50)),
+                );
+            }
+        }
+    })
+}
+
+/// Whether pass `generation` settles: the first pass, one after a gap, and
+/// one whose collection was incomplete.
+pub(crate) fn settles(generation: u64, gap: bool, incomplete: bool) -> bool {
+    generation == 1 || gap || incomplete
+}
+
+/// The JSON `homes`: by provider, each list in its own order, each home as
+/// the pass's `looks` saw it.
+pub fn home_infos(homes: &PerProvider<Vec<Home>>, looks: &mut Looks) -> Vec<HomeInfo> {
+    let mut infos = Vec::new();
+    for (provider, homes) in homes.iter() {
+        for home in homes {
+            infos.push(HomeInfo::of(provider, home, looks.presence(&home.path)));
+        }
+    }
+    infos
+}
+
+/// The resources of the processes in `owners`, which own the rows, and a
+/// helper for every other provider process, among them the usage queries
+/// and the hosts of sessions with no prompt seen.
+/// `history` holds each process's CPU rates of the passes before; a gap
+/// starts it again.
+pub(crate) fn hosts(
+    snapshot: &mut Snapshot,
+    processes: &[ProcessInfo],
+    usage_queries: &[ProcessInfo],
+    owners: &HashSet<ProcessKey>,
+    history: &mut HashMap<ProcessKey, VecDeque<f32>>,
+    gap: bool,
+) {
+    if gap {
+        history.clear();
+    }
+    let labelled = processes
+        .iter()
+        .map(|process| (process, process_label(process)))
+        .chain(
+            usage_queries
+                .iter()
+                .map(|process| (process, USAGE_QUERY_LABEL.to_owned())),
+        );
+    for (process, label) in labelled {
+        let cpu_percent = process.cpu_percent.filter(|_| !gap);
+        let history = history.entry(process.key).or_default();
+        if let Some(cpu) = cpu_percent {
+            history.push_back(cpu);
+            while history.len() > 24 {
+                history.pop_front();
+            }
+        }
+        if owners.contains(&process.key) {
+            snapshot.resources.push(ResourceUsage {
+                owner: process.key,
+                cpu_percent,
+                rss_bytes: process.rss_bytes,
+                cpu_history: history.iter().copied().collect(),
+            });
+        } else if let Some(provider) = provider_for_process(process) {
+            snapshot.helpers.push(Helper {
+                owner: process.key,
+                label,
+                detail: promptless_detail(&snapshot.promptless, process.key),
+                provider: Some(provider),
+                cpu_percent,
+                rss_bytes: process.rss_bytes,
+            });
+        }
+    }
+    let present: HashSet<_> = processes
+        .iter()
+        .chain(usage_queries)
+        .map(|p| p.key)
+        .collect();
+    history.retain(|key, _| present.contains(key));
+}
+
+/// What a helper hosts of the sessions with no prompt seen, if any: one
+/// session's surface or how many there are.
+fn promptless_detail(promptless: &[Agent], owner: ProcessKey) -> Option<String> {
+    let hosted: Vec<_> = promptless.iter().filter(|p| p.owner == owner).collect();
+    let first = hosted.first()?;
+    Some(match (hosted.len(), first.surface.as_deref()) {
+        (1, Some(surface)) => format!("{NO_PROMPT_DETAIL}, {surface} session"),
+        (1, None) => NO_PROMPT_DETAIL.into(),
+        (n, _) => format!("{NO_PROMPT_DETAIL}, {n} sessions"),
+    })
+}
+
+/// The helper detail of a process whose sessions show no prompt.
+const NO_PROMPT_DETAIL: &str = "no prompt seen";
+
+/// The helper label of a provider process that a usage query of a TTAM
+/// instance started.
+pub const USAGE_QUERY_LABEL: &str = "TTAM usage query";
+
+/// The decision on a provider process that a usage query of a TTAM
+/// instance started.
+fn usage_query_verdict(process: &ProcessInfo) -> Option<Verdict> {
+    let provider = provider_for_process(process)?;
+    Some(
+        Verdict::new(
+            provider,
+            "process",
+            VerdictStatus::Rejected,
+            "marked as a usage query of a TTAM instance (TTAM_USAGE_QUERY=1 in its environment), never an agent session",
+        )
+        .process(process.key),
+    )
+}
+
+/// Rows in their order, by profile and row ID, and each coverage
+/// diagnostic once, at most 128.
+pub(crate) fn settle_order(snapshot: &mut Snapshot) {
+    snapshot
+        .agents
+        .sort_by(|a, b| a.profile.cmp(&b.profile).then(a.id.cmp(&b.id)));
+    let mut diagnostics = HashSet::new();
+    snapshot
+        .diagnostics
+        .retain(|d| diagnostics.insert((d.source.clone(), d.message.clone())));
+    if snapshot.diagnostics.len() > 128 {
+        snapshot.diagnostics.truncate(127);
+        snapshot.diagnostics.push(Diagnostic::warning(
+            "collector",
+            "Additional coverage diagnostics were omitted.",
+        ));
+    }
+}
+
+/// The decision on a process that passed the name filter and that no
+/// provider classifies, when the platform says why it is no candidate.
+pub(crate) fn rejected(process: &ProcessInfo) -> Option<Verdict> {
+    let (provider, reason) = rejected_candidate(process)?;
+    Some(Verdict::new(provider, "process", VerdictStatus::Rejected, reason).process(process.key))
+}
+
+/// Add what collecting one home found. Its decisions are that home's.
+/// Whether that collection was incomplete.
+pub(crate) fn absorb(
+    snapshot: &mut Snapshot,
+    verdicts: &mut Vec<Verdict>,
+    home_id: String,
+    mut result: ProviderResult,
+) -> bool {
+    snapshot.agents.append(&mut result.agents);
+    snapshot.diagnostics.append(&mut result.diagnostics);
+    snapshot
+        .unobserved_parents
+        .extend(result.unobserved_parents);
+    snapshot.unchecked_parents.extend(result.unchecked_parents);
+    for verdict in &mut result.verdicts {
+        verdict.home_id.get_or_insert_with(|| home_id.clone());
+    }
+    verdicts.append(&mut result.verdicts);
+    result.incomplete
+}
+
+/// Row IDs are unique within a snapshot. Providers derive them from distinct
+/// identities, so a duplicate means a provider fault; keep the first row.
+fn unique_rows(agents: &mut Vec<Agent>, diagnostics: &mut Vec<Diagnostic>) {
+    let mut seen = HashSet::new();
+    let before = agents.len();
+    agents.retain(|a| seen.insert(a.id.clone()));
+    if agents.len() < before {
+        diagnostics.push(Diagnostic::warning(
+            "collector",
+            "Rows with a duplicate row ID were omitted.",
+        ));
+    }
+}
+
+pub use crate::demo::snapshot as demo_snapshot;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn demo_resources_are_not_multiplied_by_sessions() {
+        let s = demo_snapshot();
+        let owners: HashSet<_> = s.resources.iter().map(|r| r.owner).collect();
+        assert_eq!(owners.len(), s.resources.len());
+        assert!(s.resources.len() < s.agents.len());
+    }
+    /// A session with no prompt seen.
+    fn not_seen(id: &str, conversation: &str, pid: u32, parent: Option<&str>) -> Agent {
+        Agent {
+            prompt: Prompt::NotSeen(vec!["synthetic".into()]),
+            ..crate::kill::tests::row(id, conversation, pid, parent, RowKind::Session)
+        }
+    }
+
+    /// A row with a child row in the pass has started a prompt, and so has
+    /// every row of a conversation that one of its rows shows started.
+    #[test]
+    fn a_child_row_or_a_row_of_the_conversation_shows_a_prompt() {
+        let mut snapshot = Snapshot::empty();
+        snapshot.agents = vec![
+            not_seen("a", "shared", 10, None),
+            Agent {
+                prompt: Prompt::Seen,
+                ..not_seen("b", "shared", 11, None)
+            },
+            not_seen("parent", "parent", 12, None),
+            Agent {
+                prompt: Prompt::Seen,
+                ..not_seen("child", "child", 12, Some("parent"))
+            },
+            not_seen("c", "alone", 13, None),
+        ];
+        let mut verdicts = vec![
+            Verdict::new(
+                Provider::Claude,
+                "session",
+                VerdictStatus::Shown,
+                "shown by",
+            )
+            .row(String::from("c")),
+        ];
+        History::default().settle(&mut snapshot, &mut verdicts);
+        let ids = |rows: &[Agent]| rows.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&snapshot.agents), ["a", "b", "parent", "child"]);
+        assert_eq!(ids(&snapshot.promptless), ["c"]);
+        let decision = &verdicts[0];
+        assert_eq!(
+            (
+                decision.status,
+                decision.reason.as_str(),
+                decision.row_id.as_deref()
+            ),
+            (VerdictStatus::Rejected, NO_PROMPT_SEEN, None)
+        );
+        assert_eq!(decision.details, ["shown by", "synthetic"]);
+    }
+
+    /// A prompt seen stays seen while its session is in the passes on the
+    /// same process; a session that left a pass is judged by its evidence
+    /// again when it comes back.
+    #[test]
+    fn a_prompt_seen_stays_seen_while_its_session_is_observed() {
+        let mut history = History::default();
+        let mut pass = |id: &str, prompt: Prompt| {
+            let mut snapshot = Snapshot::empty();
+            snapshot.agents = vec![Agent {
+                prompt,
+                ..not_seen(id, id, 10, None)
+            }];
+            history.settle(&mut snapshot, &mut []);
+            history.observe(&snapshot.agents, 1, false, &Held::default());
+            (snapshot.agents.len(), snapshot.promptless.len())
+        };
+        let none = || Prompt::NotSeen(vec!["synthetic".into()]);
+        assert_eq!(pass("a", none()), (0, 1));
+        assert_eq!(pass("a", Prompt::Seen), (1, 0));
+        assert_eq!(pass("a", none()), (1, 0));
+        // A `/clear` put another session on the process.
+        assert_eq!(pass("b", none()), (0, 1));
+        assert_eq!(pass("a", none()), (0, 1));
+    }
+
+    #[test]
+    fn duplicate_row_ids_keep_the_first_row_with_a_diagnostic() {
+        let mut agents = demo_snapshot().agents;
+        let unique = agents.len();
+        let mut copy = agents[0].clone();
+        copy.name = "duplicate".into();
+        agents.push(copy);
+        let mut diagnostics = vec![];
+        unique_rows(&mut agents, &mut diagnostics);
+        assert_eq!(agents.len(), unique);
+        assert!(agents.iter().all(|a| a.name != "duplicate"));
+        assert_eq!(diagnostics.len(), 1);
+        unique_rows(&mut agents, &mut diagnostics);
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn once_output_shows_usage_as_of_when_its_windows_were_chosen() {
+        let now = now_ms();
+        let mut snapshot = Snapshot::empty();
+        snapshot.generation = 1;
+        // The scan began four seconds ago. The five-hour window reset two
+        // seconds ago, before the windows were chosen.
+        snapshot.captured_at_ms = now - 4000;
+        let mut reading = AccountReading::new(AccountUsage {
+            provider: Provider::Claude,
+            home_id: "claude-0000000000000001".into(),
+            profile: "synthetic".into(),
+            same_account: None,
+            plan: None,
+            windows: Vec::new(),
+            observed_at_ms: Some(now - 10_000),
+            source: "synthetic".into(),
+            note: None,
+            status: AccountStatus::default(),
+            reset_credits: None,
+            sign_in: None,
+        });
+        reading.observe(
+            now - 10_000,
+            [UsageWindow {
+                scope: None,
+                kind: WindowKind::Session,
+                label: None,
+                used_percent: 90.0,
+                window_minutes: Some(300),
+                resets_at_ms: Some(now - 2000),
+                limited: None,
+                observed_at_ms: now - 10_000,
+            }],
+        );
+        show_usage(&mut snapshot, &[reading], now_ms());
+        let text = crate::ui::format_once(&snapshot);
+        assert!(text.contains("5h reset since reading"), "{text}");
+        assert!(!text.contains("90%"), "{text}");
+    }
+
+    #[test]
+    fn home_infos_list_every_home_with_distinct_ids() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = |label: &str, dir: &str| Home {
+            label: label.into(),
+            path: tmp.path().join(dir),
+            origin: crate::model::Origin::Named,
+        };
+        std::fs::create_dir(tmp.path().join(".codex-a")).unwrap();
+        let config = Config {
+            homes: PerProvider::from_fn(|provider| match provider {
+                Provider::Claude => vec![home("claude", ".claude")],
+                Provider::Codex => vec![home("a", ".codex-a"), home("a", ".codex_a")],
+                Provider::Antigravity => vec![home("a", ".codex-a")],
+                Provider::Cursor | Provider::Grok => Vec::new(),
+            }),
+            interval: Duration::from_secs(1),
+            diagnostics: vec![],
+            theme: "auto".into(),
+            live_usage: Some(false),
+            queries: PerProvider::default(),
+            layout: Default::default(),
+            loaded_from: None,
+            save_path: None,
+            file: Default::default(),
+        };
+        let homes = home_infos(&config.homes, &mut Looks::default());
+        assert_eq!(homes.len(), 4);
+        assert_eq!(homes[0].provider, Provider::Claude);
+        assert_eq!(homes[0].present, Some(false));
+        assert_eq!(
+            (homes[1].present, homes[2].present),
+            (Some(true), Some(false))
+        );
+        // One directory listed for two providers is two homes.
+        assert_eq!(homes[3].provider, Provider::Antigravity);
+        assert_eq!(homes[3].present, Some(true));
+        let ids: HashSet<_> = homes.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids.len(), 4);
+        assert_eq!(home_infos(&config.homes, &mut Looks::default()), homes);
+        assert!(
+            homes
+                .iter()
+                .all(|h| std::path::Path::new(&h.path).is_absolute())
+        );
+    }
+
+    fn synthetic_config(claude: Vec<Home>) -> Config {
+        let mut homes = PerProvider::default();
+        homes[Provider::Claude] = claude;
+        Config {
+            homes,
+            interval: Duration::from_secs(1),
+            diagnostics: vec![],
+            theme: "auto".into(),
+            live_usage: Some(false),
+            queries: PerProvider::default(),
+            layout: Default::default(),
+            loaded_from: None,
+            save_path: None,
+            file: Default::default(),
+        }
+    }
+
+    /// A live process this test started, presented as a Claude Code CLI with
+    /// the given home. Its real PID and creation identity pass verification.
+    #[cfg(any(target_os = "linux", windows))]
+    struct FakeCli(std::process::Child, ProcessInfo);
+
+    #[cfg(any(target_os = "linux", windows))]
+    impl FakeCli {
+        fn start(home: Option<&Home>) -> Self {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "platform::tests::sleeper_child",
+                    "--ignored",
+                    "--test-threads=1",
+                ])
+                .env("TTAM_TEST_SLEEPER", "1")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let pid = child.id();
+            let started = crate::platform::creation_token(pid).unwrap().unwrap();
+            let info = ProcessInfo {
+                key: ProcessKey { pid, started },
+                parent_pid: None,
+                launcher: None,
+                executable: "/tools/claude".into(),
+                args: vec![],
+                cwd: None,
+                started_at_ms: 0,
+                start_uncertainty_ms: 0,
+                cpu_percent: None,
+                rss_bytes: 0,
+                suspended: false,
+                provider_home: home
+                    .map(|home| crate::model::ProcessHome::Resolved(home.path.clone())),
+            };
+            Self(child, info)
+        }
+        /// Register `session` in a turn.
+        fn register(&self, home: &Home, session: &str) {
+            self.register_with(
+                home,
+                session,
+                serde_json::json!({"status": "busy", "statusUpdatedAt": now_ms()}),
+            );
+        }
+
+        /// Register `session` with the given fields besides its identity.
+        fn register_with(&self, home: &Home, session: &str, fields: serde_json::Value) {
+            let sessions = home.path.join("sessions");
+            std::fs::create_dir_all(&sessions).unwrap();
+            let mut registration = serde_json::json!({
+                "pid": self.1.key.pid,
+                "procStart": self.1.key.started.to_string(),
+                "sessionId": session,
+            });
+            registration
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            std::fs::write(
+                sessions.join(format!("{}.json", self.1.key.pid)),
+                registration.to_string(),
+            )
+            .unwrap();
+        }
+    }
+
+    /// The transcript of a session that has started its first prompt: the
+    /// model's reply.
+    fn prompted(home: &Home, session: &str) {
+        transcript(
+            home,
+            session,
+            "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-synthetic-1\",\"content\":[]}}\n",
+        );
+    }
+
+    /// A transcript of `session` that holds `records`.
+    fn transcript(home: &Home, session: &str, records: &str) {
+        let project = home.path.join("projects").join("-synthetic");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join(format!("{session}.jsonl")), records).unwrap();
+    }
+
+    /// What Claude Code 2.1.330 writes in a transcript without a turn:
+    /// `user` records of a meta line, a local command and its output, a
+    /// tool result and a compaction summary, and a reply that came from no
+    /// request.
+    const NO_TURN: &str = concat!(
+        "{\"type\":\"user\",\"isMeta\":true,\"message\":{\"content\":\"synthetic\"}}\n",
+        "{\"type\":\"user\",\"message\":{\"content\":\"<command-name>/synthetic</command-name>\"}}\n",
+        "{\"type\":\"user\",\"message\":{\"content\":\"<local-command-stdout>synthetic</local-command-stdout>\"}}\n",
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"synthetic\"}]}}\n",
+        "{\"type\":\"user\",\"isCompactSummary\":true,\"message\":{\"content\":\"synthetic\"}}\n",
+        "{\"type\":\"assistant\",\"message\":{\"model\":\"<synthetic>\",\"content\":[]}}\n",
+    );
+
+    #[cfg(any(target_os = "linux", windows))]
+    impl Drop for FakeCli {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// One collection over `processes` with synthetic homes; the rows and
+    /// decisions about `key`.
+    fn decisions_about(
+        collector: &mut Collector,
+        processes: Vec<ProcessInfo>,
+        key: ProcessKey,
+    ) -> (Vec<Agent>, Vec<Verdict>) {
+        let snapshot = collector.collect_from(
+            ProcessSnapshot {
+                processes,
+                usage_queries: vec![],
+                missed: Default::default(),
+                diagnostics: vec![],
+            },
+            Instant::now(),
+            UsageMode::Live,
+        );
+        let rows = snapshot
+            .agents
+            .into_iter()
+            .filter(|row| row.owner == key)
+            .collect();
+        let verdicts = collector
+            .verdicts()
+            .iter()
+            .filter(|v| v.process == Some(key))
+            .cloned()
+            .collect();
+        (rows, verdicts)
+    }
+
+    fn made_home(root: &std::path::Path, label: &str) -> Home {
+        let path = root.join(label);
+        std::fs::create_dir_all(&path).unwrap();
+        Home {
+            label: label.into(),
+            path: std::fs::canonicalize(&path).unwrap(),
+            origin: crate::model::Origin::Named,
+        }
+    }
+
+    /// `count` registrations of processes that do not run, named to sort
+    /// before any real PID's registration.
+    fn earlier_registrations(home: &Home, count: usize) {
+        let sessions = home.path.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        for n in 0..count {
+            std::fs::write(
+                sessions.join(format!("0{n:05}.json")),
+                serde_json::json!({
+                    "pid": 4_000_000 + n,
+                    "procStart": "1",
+                    "sessionId": "77777777-7777-4777-8777-777777777777",
+                })
+                .to_string(),
+            )
+            .unwrap();
+        }
+    }
+
+    /// Claude Code registers the process of a usage query like a session.
+    /// It is still no row, no event and no session in any output, only a
+    /// helper that says what it is, while the same process without the
+    /// marker would be the registered session.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_registered_usage_query_is_a_helper_and_never_a_session() {
+        const S: &str = "33333333-3333-4333-8333-333333333333";
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "home");
+        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let cli = FakeCli::start(Some(&home));
+        cli.register(&home, S);
+        let key = cli.1.key;
+        let pass = |collector: &mut Collector, processes, usage_queries| {
+            collector.collect_from(
+                ProcessSnapshot {
+                    processes,
+                    usage_queries,
+                    ..ProcessSnapshot::default()
+                },
+                Instant::now(),
+                UsageMode::Live,
+            )
+        };
+        for _ in 0..2 {
+            let snapshot = pass(&mut collector, vec![], vec![cli.1.clone()]);
+            assert!(snapshot.agents.is_empty(), "{:?}", snapshot.agents);
+            assert!(snapshot.events.is_empty(), "{:?}", snapshot.events);
+            assert!(snapshot.owners.is_empty());
+            let helpers: Vec<_> = snapshot
+                .helpers
+                .iter()
+                .map(|h| (h.owner, h.label.as_str(), h.provider))
+                .collect();
+            assert_eq!(helpers, [(key, USAGE_QUERY_LABEL, Some(Provider::Claude))]);
+            let decisions: Vec<_> = collector
+                .verdicts()
+                .iter()
+                .filter(|v| v.process == Some(key))
+                .map(|v| (v.status, v.reason.as_str()))
+                .collect();
+            assert_eq!(
+                decisions,
+                [(
+                    VerdictStatus::Rejected,
+                    "marked as a usage query of a TTAM instance (TTAM_USAGE_QUERY=1 in its environment), never an agent session"
+                )]
+            );
+        }
+        let snapshot = pass(&mut collector, vec![cli.1.clone()], vec![]);
+        let sessions: Vec<_> = snapshot
+            .agents
+            .iter()
+            .map(|row| (row.owner, row.conversation.session_id.as_str()))
+            .collect();
+        assert_eq!(sessions, [(key, S)]);
+    }
+
+    /// One pass over `processes` with no usage queries.
+    #[cfg(any(target_os = "linux", windows))]
+    fn pass(collector: &mut Collector, processes: &[&FakeCli]) -> Snapshot {
+        collector.collect_from(
+            ProcessSnapshot {
+                processes: processes.iter().map(|cli| cli.1.clone()).collect(),
+                ..ProcessSnapshot::default()
+            },
+            Instant::now(),
+            UsageMode::Cached,
+        )
+    }
+
+    /// The kinds of the events a pass added, given how many there were.
+    fn new_events(snapshot: &Snapshot, before: &mut usize) -> Vec<EventKind> {
+        let added = snapshot.events.len() - *before;
+        *before = snapshot.events.len();
+        snapshot.events[..added].iter().map(|e| e.kind).collect()
+    }
+
+    /// A session with no prompt seen is a helper that says so: no row, no
+    /// decision on its process but that one, and no event, whatever its
+    /// registration shows short of a turn and its transcript short of a
+    /// request to the model. A probe that lives for a moment leaves nothing
+    /// else. The first prompt makes the session a row, which
+    /// is when EVENTS says it started.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_session_with_no_prompt_seen_is_a_helper_and_no_event() {
+        const S: &str = "44444444-4444-4444-8444-444444444444";
+        const PROBE: &str = "55555555-5555-4555-8555-555555555555";
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "home");
+        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let (cli, probe) = (FakeCli::start(Some(&home)), FakeCli::start(Some(&home)));
+        cli.register_with(&home, S, serde_json::json!({}));
+        transcript(&home, S, NO_TURN);
+        // Claude Code 2.1.330 gives a process `idle` as it starts.
+        let start = now_ms();
+        probe.register_with(
+            &home,
+            PROBE,
+            serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start - 5}),
+        );
+        for processes in [&[&cli, &probe][..], &[&cli]] {
+            let snapshot = pass(&mut collector, processes);
+            assert!(snapshot.agents.is_empty(), "{:?}", snapshot.agents);
+            assert!(snapshot.events.is_empty(), "{:?}", snapshot.events);
+            let helpers: Vec<_> = snapshot
+                .helpers
+                .iter()
+                .map(|h| (h.owner, h.label.clone(), h.detail.as_deref(), h.provider))
+                .collect();
+            let expected: Vec<_> = processes
+                .iter()
+                .map(|p| {
+                    let label = process_label(&p.1);
+                    (
+                        p.1.key,
+                        label,
+                        Some("no prompt seen"),
+                        Some(Provider::Claude),
+                    )
+                })
+                .collect();
+            assert_eq!(helpers, expected);
+        }
+        let decisions: Vec<_> = collector
+            .verdicts()
+            .iter()
+            .filter(|v| v.process == Some(cli.1.key))
+            .map(|v| (v.status, v.reason.as_str()))
+            .collect();
+        assert_eq!(decisions, [(VerdictStatus::Rejected, NO_PROMPT_SEEN)]);
+        prompted(&home, S);
+        let snapshot = pass(&mut collector, &[&cli]);
+        assert!(snapshot.helpers.is_empty(), "{:?}", snapshot.helpers);
+        let rows: Vec<_> = snapshot.agents.iter().map(|a| a.id.clone()).collect();
+        assert_eq!(rows.len(), 1);
+        let events: Vec<_> = snapshot
+            .events
+            .iter()
+            .map(|e| (e.kind, e.row_id.clone()))
+            .collect();
+        assert_eq!(events, [(EventKind::Started, Some(rows[0].clone()))]);
+    }
+
+    /// Each source of evidence of a Claude prompt makes the session a row on
+    /// its own, with one `started` event: a reply in its transcript, `busy`
+    /// in its registration, and for a process that keeps no transcript
+    /// `idle` updated after its start. A late `idle` of a process that keeps
+    /// a transcript and a `--resume` of the session are no evidence.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn each_source_of_a_prompt_alone_makes_a_row() {
+        const S: &str = "66666666-6666-4666-8666-666666666666";
+        let start = now_ms() - 60_000;
+        let idle =
+            serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start - 5});
+        let late = serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start + 4_000});
+        let busy = serde_json::json!({"status": "busy"});
+        let probe: &[&str] = &["claude", "--print", "--no-session-persistence"];
+        let sources: [(&str, &[&str], serde_json::Value, bool, bool); 7] = [
+            ("transcript", &["claude"], idle.clone(), true, true),
+            ("busy", &["claude"], busy.clone(), false, true),
+            ("busy without a transcript", probe, busy, false, true),
+            (
+                "idle after a turn without a transcript",
+                probe,
+                late.clone(),
+                false,
+                true,
+            ),
+            (
+                "idle from the start without a transcript",
+                probe,
+                idle.clone(),
+                false,
+                false,
+            ),
+            ("idle after the start", &["claude"], late, false, false),
+            (
+                "resume",
+                &["claude", "--resume", S],
+                idle.clone(),
+                false,
+                false,
+            ),
+        ];
+        for (source, args, registration, transcript, row) in sources {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = made_home(tmp.path(), "home");
+            let mut collector =
+                Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+            let mut cli = FakeCli::start(Some(&home));
+            cli.register_with(&home, S, idle.clone());
+            let mut events = 0;
+            pass(&mut collector, &[]);
+            let snapshot = pass(&mut collector, &[&cli]);
+            assert!(snapshot.agents.is_empty(), "{source}");
+            assert_eq!(new_events(&snapshot, &mut events), [], "{source}");
+            cli.1.args = args.iter().map(|a| (*a).to_owned()).collect();
+            cli.register_with(&home, S, registration);
+            if transcript {
+                prompted(&home, S);
+            }
+            let snapshot = pass(&mut collector, &[&cli]);
+            assert_eq!(snapshot.agents.len(), usize::from(row), "{source}");
+            let started: &[EventKind] = if row { &[EventKind::Started] } else { &[] };
+            assert_eq!(new_events(&snapshot, &mut events), started, "{source}");
+        }
+    }
+
+    /// Claude Code 2.1.330 keeps a registration's status when `/clear` gives
+    /// the process another session. The new session is a helper until its
+    /// own turn, both for a collector that saw the change and for one that
+    /// started after it.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_status_kept_from_the_session_before_shows_no_prompt() {
+        const BEFORE: &str = "99999999-9999-4999-8999-999999999999";
+        const AFTER: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "home");
+        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let cli = FakeCli::start(Some(&home));
+        let start = now_ms() - 60_000;
+        let ended = serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start + 4_000});
+        cli.register_with(&home, BEFORE, ended.clone());
+        prompted(&home, BEFORE);
+        pass(&mut collector, &[]);
+        let snapshot = pass(&mut collector, &[&cli]);
+        let sessions = |snapshot: &Snapshot| {
+            snapshot
+                .agents
+                .iter()
+                .map(|a| a.conversation.session_id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sessions(&snapshot), [BEFORE]);
+        cli.register_with(&home, AFTER, ended);
+        transcript(&home, AFTER, NO_TURN);
+        let mut fresh = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        pass(&mut fresh, &[]);
+        for collector in [&mut collector, &mut fresh] {
+            let snapshot = pass(collector, &[&cli]);
+            assert!(snapshot.agents.is_empty(), "{:?}", snapshot.agents);
+            assert_eq!(snapshot.helpers.len(), 1);
+        }
+        prompted(&home, AFTER);
+        for collector in [&mut collector, &mut fresh] {
+            assert_eq!(sessions(&pass(collector, &[&cli])), [AFTER]);
+        }
+    }
+
+    /// A pass in which no source can be read keeps a row a row and a helper
+    /// a helper, with no event; a row ends with its process.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_pass_that_reads_no_source_changes_no_row_or_helper() {
+        const ROW: &str = "77777777-7777-4777-8777-777777777777";
+        const HELPER: &str = "88888888-8888-4888-8888-888888888888";
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "home");
+        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let (row, helper) = (FakeCli::start(Some(&home)), FakeCli::start(Some(&home)));
+        row.register_with(&home, ROW, serde_json::json!({}));
+        prompted(&home, ROW);
+        helper.register_with(&home, HELPER, serde_json::json!({}));
+        let mut events = 0;
+        pass(&mut collector, &[]);
+        let shown = |snapshot: &Snapshot| {
+            (
+                snapshot.agents.iter().map(|a| a.owner).collect::<Vec<_>>(),
+                snapshot.helpers.iter().map(|h| h.owner).collect::<Vec<_>>(),
+            )
+        };
+        let snapshot = pass(&mut collector, &[&row, &helper]);
+        assert_eq!(shown(&snapshot), (vec![row.1.key], vec![helper.1.key]));
+        assert_eq!(new_events(&snapshot, &mut events), [EventKind::Started]);
+        // Its project folders are gone, so no transcript can be read.
+        std::fs::remove_dir_all(home.path.join("projects")).unwrap();
+        let snapshot = pass(&mut collector, &[&row, &helper]);
+        assert_eq!(shown(&snapshot), (vec![row.1.key], vec![helper.1.key]));
+        assert_eq!(new_events(&snapshot, &mut events), []);
+        let snapshot = pass(&mut collector, &[&helper]);
+        assert_eq!(new_events(&snapshot, &mut events), [EventKind::Ended]);
+        let snapshot = pass(&mut collector, &[]);
+        assert_eq!(new_events(&snapshot, &mut events), []);
+    }
+
+    /// A registration that cannot be read for a pass neither ends its row nor
+    /// starts it again, and the row keeps the prompt it showed before.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_registration_unreadable_for_a_pass_neither_ends_nor_starts_its_row() {
+        const S: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "home");
+        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let cli = FakeCli::start(Some(&home));
+        cli.register(&home, S);
+        transcript(&home, S, NO_TURN);
+        let mut events = 0;
+        pass(&mut collector, &[]);
+        let snapshot = pass(&mut collector, &[&cli]);
+        assert_eq!(snapshot.agents.len(), 1);
+        assert_eq!(new_events(&snapshot, &mut events), [EventKind::Started]);
+        let registration = home
+            .path
+            .join("sessions")
+            .join(format!("{}.json", cli.1.key.pid));
+        std::fs::write(&registration, "{").unwrap();
+        let snapshot = pass(&mut collector, &[&cli]);
+        assert!(snapshot.agents.is_empty(), "{:?}", snapshot.agents);
+        assert_eq!(new_events(&snapshot, &mut events), []);
+        // No longer in a turn: only the prompt seen before makes it a row.
+        cli.register_with(&home, S, serde_json::json!({}));
+        let snapshot = pass(&mut collector, &[&cli]);
+        assert_eq!(snapshot.agents.len(), 1, "{:?}", snapshot.promptless);
+        assert_eq!(new_events(&snapshot, &mut events), []);
+        let snapshot = pass(&mut collector, &[]);
+        assert_eq!(new_events(&snapshot, &mut events), [EventKind::Ended]);
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn an_incomplete_registration_pass_places_no_process_by_absence() {
+        const S1: &str = "11111111-1111-4111-8111-111111111111";
+        const S2: &str = "22222222-2222-4222-8222-222222222222";
+        let tmp = tempfile::tempdir().unwrap();
+        let (real, copy) = (made_home(tmp.path(), "real"), made_home(tmp.path(), "copy"));
+        let mut collector = Collector::new(
+            synthetic_config(vec![real.clone(), copy.clone()]),
+            Admission::Queued,
+        );
+        // Its environment is unknown. The copy registers it as S1; the real
+        // home registers it as S2, behind more registrations than two
+        // cycles read.
+        let cli = FakeCli::start(None);
+        earlier_registrations(&real, 2 * 128);
+        cli.register(&real, S2);
+        cli.register(&copy, S1);
+        for cycle in 1..=3 {
+            let (rows, verdicts) = decisions_about(&mut collector, vec![cli.1.clone()], cli.1.key);
+            assert!(rows.is_empty(), "cycle {cycle}: {rows:?}");
+            assert_eq!(verdicts.len(), 1, "cycle {cycle}: {verdicts:?}");
+            assert_eq!(verdicts[0].status, VerdictStatus::Unknown);
+            let expected = if cycle < 3 { "incomplete" } else { "2 homes" };
+            assert!(
+                verdicts[0].reason.contains(expected),
+                "cycle {cycle}: {verdicts:?}"
+            );
+        }
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn startup_arguments_are_not_used_while_the_registration_pass_is_incomplete() {
+        const S1: &str = "11111111-1111-4111-8111-111111111111";
+        const S2: &str = "22222222-2222-4222-8222-222222222222";
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "home");
+        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        // Started with S1, since resumed to S2, which its registration names
+        // behind more registrations than one cycle reads.
+        let mut cli = FakeCli::start(Some(&home));
+        cli.1.args = vec!["--session-id".into(), S1.into()];
+        earlier_registrations(&home, 128);
+        cli.register(&home, S2);
+        let (rows, verdicts) = decisions_about(&mut collector, vec![cli.1.clone()], cli.1.key);
+        assert!(rows.is_empty(), "{rows:?}");
+        assert_eq!(verdicts.len(), 1, "{verdicts:?}");
+        assert_eq!(verdicts[0].status, VerdictStatus::Unknown);
+        assert!(verdicts[0].reason.contains("incomplete"), "{verdicts:?}");
+        let (rows, _) = decisions_about(&mut collector, vec![cli.1.clone()], cli.1.key);
+        let sessions: Vec<&str> = rows
+            .iter()
+            .filter(|row| row.child_id.is_none())
+            .map(|row| row.conversation.session_id.as_str())
+            .collect();
+        assert_eq!(sessions, [S2]);
+    }
+
+    #[test]
+    fn a_missing_home_is_noted_only_while_it_is_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home {
+            label: "later".into(),
+            path: tmp.path().join("later"),
+            origin: crate::model::Origin::Named,
+        };
+        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let cycle = |collector: &mut Collector| {
+            let snapshot = collector.collect_from(
+                ProcessSnapshot {
+                    processes: vec![],
+                    usage_queries: vec![],
+                    missed: Default::default(),
+                    diagnostics: vec![],
+                },
+                Instant::now(),
+                UsageMode::Live,
+            );
+            let noted = snapshot
+                .diagnostics
+                .iter()
+                .any(|d| d.source == "claude:later" && d.message.contains("not present"));
+            (snapshot.homes[0].present, noted)
+        };
+        assert_eq!(cycle(&mut collector), (Some(false), true));
+        std::fs::create_dir_all(&home.path).unwrap();
+        assert_eq!(cycle(&mut collector), (Some(true), false));
+        assert_eq!(cycle(&mut collector), (Some(true), false));
+    }
+
+    #[test]
+    fn a_stopped_pass_starts_no_usage_query() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "claude");
+        let mut config = synthetic_config(vec![home]);
+        config.live_usage = Some(true);
+        config.queries[Provider::Claude].binary = Some(tmp.path().join("missing-claude"));
+        let mut collector = Collector::new(config, Admission::Queued);
+        collector.sign_ins = crate::sign_in::SignIns::new(None, None);
+        let stop = Arc::clone(&collector.stop);
+        let mut pass = || {
+            let snapshot = collector.collect_from(
+                ProcessSnapshot {
+                    processes: vec![],
+                    usage_queries: vec![],
+                    missed: Default::default(),
+                    diagnostics: vec![],
+                },
+                Instant::now(),
+                UsageMode::Live,
+            );
+            snapshot
+                .account_usage
+                .iter()
+                .any(|row| row.status.refreshing || row.status.error.is_some())
+        };
+        stop.store(true, Ordering::Relaxed);
+        // A query is due now: it runs, and fails for the missing executable.
+        assert!(!pass(), "a stopped pass attempted a usage query");
+        stop.store(false, Ordering::Relaxed);
+        assert!(pass(), "a pass that runs to its end attempts the query");
+    }
+
+    /// A pass whose read of one home does not answer waits for that home
+    /// by its name, and reads on once it answers.
+    #[test]
+    fn a_pass_held_in_one_home_waits_for_that_home() {
+        use crate::watch::{STILL, Watch};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = synthetic_config(vec![]);
+        config.homes[Provider::Codex] = vec![made_home(tmp.path(), "spare")];
+        let mut collector = Collector::new(config, Admission::Queued);
+        collector.sign_ins = crate::sign_in::SignIns::new(None, None);
+        let watch = Watch::new();
+        let hold = watch.hold("codex:spare");
+        let pass = {
+            let watch = Arc::clone(&watch);
+            std::thread::spawn(move || {
+                let _watched = watch.install();
+                collector.collect_from(
+                    ProcessSnapshot::default(),
+                    Instant::now(),
+                    UsageMode::Cached,
+                )
+            })
+        };
+        hold.entered();
+        watch.expire(STILL);
+        assert_eq!(watch.still(STILL).unwrap().subject, "codex:spare");
+        hold.release();
+        let snapshot = pass.join().unwrap();
+        assert!(watch.still(Duration::ZERO).is_none(), "the pass read on");
+        assert_eq!(snapshot.homes.len(), 1);
+    }
+
+    #[test]
+    fn a_one_shot_pass_is_dated_after_the_live_answers_it_shows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "codex");
+        crate::live_usage::tests::sign_in(&home.path, "synthetic-a");
+        let mut config = synthetic_config(vec![]);
+        config.homes[Provider::Codex] = vec![home.clone()];
+        config.live_usage = Some(true);
+        let mut collector = Collector::new(config, Admission::Queued);
+        collector.sign_ins = crate::sign_in::SignIns::new(None, None);
+        collector.live_usage = collector
+            .live_usage
+            .take()
+            .map(|service| service.mocked(""));
+        let snapshot = collector.collect_once();
+        let row = snapshot
+            .account_usage
+            .iter()
+            .find(|row| row.home_id == home.id(Provider::Codex))
+            .unwrap();
+        assert!(row.status.live && !row.status.refreshing, "{row:?}");
+        assert!(
+            row.observed_at_ms.unwrap() <= snapshot.captured_at_ms,
+            "observed at {:?}, captured at {}",
+            row.observed_at_ms,
+            snapshot.captured_at_ms
+        );
+        assert_eq!(snapshot.usage_at_ms, Some(snapshot.captured_at_ms));
+    }
+
+    /// Where no query asks Claude, with live usage off or with Claude's
+    /// usage switched off, a Claude row is live exactly while the time it
+    /// shows is under five minutes before the pass shows it, of an account
+    /// TTAM could identify and a sign-in it could read, as where a query
+    /// asks: a status line reading and Claude Code's saved answer alike,
+    /// each with the source a query's row gives it.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_claude_reading_no_query_asks_for_is_live_while_under_five_minutes_old() {
+        use crate::account_usage::{
+            AccountUsageCollector, CLAUDE_MAX, SAVED_SOURCE, STATUSLINE_CACHED, STATUSLINE_SOURCE,
+            UNIDENTIFIED,
+        };
+        use crate::claude_sign_in::CREDENTIALS_FILE;
+        use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION, account_file, credentials};
+        use crate::live_usage::tests::{SAVED_SHARE, home, save_answer_in};
+        const BASE: u64 = 1_900_000_000_000;
+        const FRESH: u64 = 5 * 60 * 1000;
+        const OTHER: &str = "00000000-0000-4000-8000-00000000c1a1";
+        const SAVED_CACHED: &str = "cached Claude usage (.claude.json cachedUsageUtilization)";
+        #[derive(Clone, Copy)]
+        enum Wrote {
+            /// Claude Code's saved answer for an account, fetched then.
+            Saved(&'static str, u64),
+            /// A status line record of the five hours written then, and one
+            /// of the week written at the second time, if any.
+            Statusline(u64, Option<u64>),
+            /// A status line record of the five hours written then, beside
+            /// an account file too large to tell whose account it is.
+            Unidentified(u64),
+        }
+        /// A collector of the default Claude home of a new user, in which
+        /// `wrote` was written, with or without a `service` that does not
+        /// ask Claude, and the home.
+        fn wrote_in(user: &std::path::Path, service: bool, wrote: Wrote) -> (Collector, Home) {
+            let default = home(user, ".claude");
+            std::fs::write(
+                default.path.join(CREDENTIALS_FILE),
+                credentials(Some(ACCOUNT), 4_000_000_000_000),
+            )
+            .unwrap();
+            let account = user.join(".claude.json");
+            let file = account_file(ACCOUNT, ORGANIZATION, false);
+            let record = |name: &str, key: &str, at_ms: u64, share: u32| {
+                let directory = user.join(".cache/ttam/claude-statusline");
+                std::fs::create_dir_all(&directory).unwrap();
+                std::fs::write(
+                    directory.join(name),
+                    format!(r#"{{"session_id":"11111111-2222-4333-8444-555555555555","written_at":{at_ms},"rate_limits":{{"{key}":{{"used_percentage":{share}}}}}}}"#),
+                )
+                .unwrap();
+            };
+            match wrote {
+                Wrote::Saved(cached, at_ms) => save_answer_in(&account, &file, cached, at_ms, 0),
+                Wrote::Statusline(at_ms, week) => {
+                    std::fs::write(&account, &file).unwrap();
+                    record("session.json", "five_hour", at_ms, 81);
+                    if let Some(week) = week {
+                        record("week.json", "seven_day", week, 40);
+                    }
+                }
+                Wrote::Unidentified(at_ms) => {
+                    std::fs::File::create(&account)
+                        .unwrap()
+                        .set_len(CLAUDE_MAX as u64 + 1)
+                        .unwrap();
+                    record("session.json", "five_hour", at_ms, 81);
+                }
+            }
+            let mut config = synthetic_config(vec![default.clone()]);
+            if service {
+                config.live_usage = Some(true);
+                config.queries[Provider::Claude].enabled = false;
+            }
+            let mut collector = Collector::new(config, Admission::Queued);
+            collector.sign_ins = crate::sign_in::SignIns::new(Some(user.into()), None);
+            collector.account_usage = AccountUsageCollector::with_cache_home(None);
+            assert_eq!(collector.live_usage.is_some(), service);
+            (collector, default)
+        }
+        /// The Claude row of a pass that began at `began_ms` on the wall
+        /// clock and is shown at `shown_ms`.
+        fn pass(collector: &mut Collector, began_ms: u64, shown_ms: u64) -> AccountUsage {
+            let now = Moment {
+                at_ms: began_ms,
+                at: Instant::now(),
+            };
+            let homes = collector.config.homes.clone();
+            let (passive, _) = collector.account_usage.collect(
+                &mut collector.sign_ins,
+                &homes,
+                &mut Looks::default(),
+                now,
+            );
+            let readings = collector.poll_usage(passive, UsagePass::Live, &mut Looks::default());
+            let mut snapshot = Snapshot::empty();
+            show_usage(&mut snapshot, &readings, shown_ms);
+            snapshot
+                .account_usage
+                .into_iter()
+                .find(|row| row.provider == Provider::Claude)
+                .unwrap()
+        }
+        let session = |row: &AccountUsage| row.own(WindowKind::Session).map(|w| w.used_percent);
+        // What was written, when the pass began and when it is shown after
+        // BASE, and what the row says then.
+        let cases = [
+            (
+                Wrote::Saved(ACCOUNT, BASE),
+                FRESH - 1000,
+                FRESH - 1000,
+                true,
+                SAVED_SOURCE,
+            ),
+            (
+                Wrote::Saved(ACCOUNT, BASE),
+                FRESH,
+                FRESH,
+                false,
+                SAVED_CACHED,
+            ),
+            (
+                Wrote::Saved(ACCOUNT, BASE + 60_000),
+                0,
+                0,
+                false,
+                SAVED_CACHED,
+            ),
+            // Fresh when the pass began, not when it is shown.
+            (
+                Wrote::Saved(ACCOUNT, BASE),
+                FRESH - 100,
+                FRESH + 100,
+                false,
+                SAVED_CACHED,
+            ),
+            (
+                Wrote::Statusline(BASE, None),
+                FRESH - 1000,
+                FRESH - 1000,
+                true,
+                STATUSLINE_SOURCE,
+            ),
+            (
+                Wrote::Statusline(BASE, None),
+                FRESH,
+                FRESH,
+                false,
+                STATUSLINE_CACHED,
+            ),
+            (
+                Wrote::Statusline(BASE + 60_000, None),
+                0,
+                0,
+                false,
+                STATUSLINE_CACHED,
+            ),
+            (
+                Wrote::Statusline(BASE, None),
+                FRESH - 100,
+                FRESH + 100,
+                false,
+                STATUSLINE_CACHED,
+            ),
+        ];
+        for service in [false, true] {
+            for (wrote, began, shown, live, source) in cases {
+                let temp = tempfile::tempdir().unwrap();
+                let (mut collector, _) = wrote_in(temp.path(), service, wrote);
+                let row = pass(&mut collector, BASE + began, BASE + shown);
+                let share = match wrote {
+                    Wrote::Saved(..) => SAVED_SHARE,
+                    Wrote::Statusline(..) | Wrote::Unidentified(_) => 81.0,
+                };
+                assert_eq!(
+                    (row.status.live, row.source.as_str(), session(&row)),
+                    (live, source, Some(share)),
+                    "service {service}, {row:?}"
+                );
+                assert!(row.status.error.is_none(), "{row:?}");
+            }
+            // A record of the week six minutes old shows its time beside one
+            // of the five hours a second old: the row is as old as that.
+            let temp = tempfile::tempdir().unwrap();
+            let week = BASE - 6 * 60 * 1000;
+            let wrote = Wrote::Statusline(BASE - 1000, Some(week));
+            let (mut collector, _) = wrote_in(temp.path(), service, wrote);
+            let row = pass(&mut collector, BASE, BASE);
+            assert_eq!(
+                (row.status.live, row.source.as_str(), row.observed_at_ms),
+                (false, STATUSLINE_CACHED, Some(week)),
+                "service {service}, {row:?}"
+            );
+            assert_eq!(session(&row), Some(81.0));
+            // Another account's saved answer is not this sign-in's reading.
+            let temp = tempfile::tempdir().unwrap();
+            let (mut collector, _) = wrote_in(temp.path(), service, Wrote::Saved(OTHER, BASE));
+            let row = pass(&mut collector, BASE + 1000, BASE + 1000);
+            assert!(!row.status.live && session(&row).is_none(), "{row:?}");
+            // A reading of an account TTAM could not identify is shown, not
+            // live, and says why.
+            let temp = tempfile::tempdir().unwrap();
+            let (mut collector, _) = wrote_in(temp.path(), service, Wrote::Unidentified(BASE));
+            let row = pass(&mut collector, BASE + 60_000, BASE + 60_000);
+            assert_eq!(
+                (
+                    row.status.live,
+                    row.source.as_str(),
+                    row.status.error.as_deref()
+                ),
+                (false, STATUSLINE_CACHED, Some(UNIDENTIFIED)),
+                "service {service}, {row:?}"
+            );
+            assert_eq!(session(&row), Some(81.0));
+            // A sign-in that cannot be read keeps the reading shown, which is
+            // then not live and says why.
+            let temp = tempfile::tempdir().unwrap();
+            let (mut collector, default) =
+                wrote_in(temp.path(), service, Wrote::Saved(ACCOUNT, BASE));
+            assert!(pass(&mut collector, BASE + 1000, BASE + 1000).status.live);
+            std::fs::write(temp.path().join(".claude.json"), "{").unwrap();
+            collector.sign_ins.forget(Provider::Claude, &default);
+            let row = pass(&mut collector, BASE + 2000, BASE + 2000);
+            assert!(!row.status.live && row.status.error.is_some(), "{row:?}");
+            assert_eq!(
+                (row.source.as_str(), session(&row)),
+                (SAVED_CACHED, Some(SAVED_SHARE))
+            );
+        }
+    }
+
+    #[test]
+    fn a_cached_pass_starts_no_usage_query() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "claude");
+        let mut config = synthetic_config(vec![home]);
+        config.live_usage = Some(true);
+        config.queries[Provider::Claude].binary = Some(tmp.path().join("missing-claude"));
+        let mut collector = Collector::new(config, Admission::Queued);
+        collector.sign_ins = crate::sign_in::SignIns::new(None, None);
+        assert!(collector.queries_usage());
+        let mut attempted = |usage| {
+            let snapshot =
+                collector.collect_from(ProcessSnapshot::default(), Instant::now(), usage);
+            snapshot
+                .account_usage
+                .iter()
+                .any(|row| row.status.refreshing || row.status.error.is_some())
+        };
+        // A query is due now: it runs, and fails for the missing executable.
+        assert!(
+            !attempted(UsageMode::Cached),
+            "a cached pass attempted a query"
+        );
+        assert!(
+            attempted(UsageMode::Live),
+            "a live pass attempts the due query"
+        );
+    }
+
+    #[test]
+    fn usage_queries_need_live_usage_and_a_provider_queried() {
+        let mut config = synthetic_config(vec![]);
+        assert!(!Collector::new(config.clone(), Admission::Queued).queries_usage());
+        config.live_usage = Some(true);
+        assert!(Collector::new(config.clone(), Admission::Queued).queries_usage());
+        for provider in Provider::ALL {
+            config.queries[provider].enabled = false;
+        }
+        assert!(!Collector::new(config, Admission::Queued).queries_usage());
+    }
+
+    /// When a pass that begins `rest` after the latest complete pass of
+    /// `collector` begins, on the steady clock.
+    fn after(collector: &Collector, rest: Duration) -> Instant {
+        collector
+            .finished
+            .map_or_else(Instant::now, |finished| finished + rest)
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn cpu_is_unknown_without_a_rate_and_a_gap_starts_its_history_again() {
+        const GAP: Duration = Duration::from_secs(5);
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "claude");
+        let mut collector = Collector::with_stop(
+            synthetic_config(vec![home.clone()]),
+            Admission::Queued,
+            Arc::default(),
+            GAP,
+        );
+        let mut cli = FakeCli::start(Some(&home));
+        cli.register(&home, "88888888-8888-4888-8888-888888888888");
+        let mut pass = |collector: &mut Collector, rest: Duration, cpu: Option<f32>| {
+            cli.1.cpu_percent = cpu;
+            let snapshot = collector.collect_from(
+                ProcessSnapshot {
+                    processes: vec![cli.1.clone()],
+                    usage_queries: vec![],
+                    missed: Default::default(),
+                    diagnostics: vec![],
+                },
+                after(collector, rest),
+                UsageMode::Live,
+            );
+            let resource = snapshot
+                .resources
+                .iter()
+                .find(|r| r.owner == cli.1.key)
+                .expect("the session's process is measured")
+                .clone();
+            (
+                resource.cpu_percent,
+                resource.cpu_history,
+                collector.settling(),
+            )
+        };
+        let (soon, ms) = (Duration::ZERO, Duration::from_millis(1));
+        // The scan knows no rate for a process it sees for the first time.
+        assert_eq!(pass(&mut collector, soon, None), (None, vec![], true));
+        assert_eq!(
+            pass(&mut collector, soon, Some(4.0)),
+            (Some(4.0), vec![4.0], false)
+        );
+        assert_eq!(
+            pass(&mut collector, GAP - ms, Some(6.0)),
+            (Some(6.0), vec![4.0, 6.0], false)
+        );
+        // After a gap the scan's rate is the average over all of it.
+        assert_eq!(
+            pass(&mut collector, GAP + ms, Some(9.0)),
+            (None, vec![], true)
+        );
+        assert_eq!(
+            pass(&mut collector, soon, Some(3.0)),
+            (Some(3.0), vec![3.0], false)
+        );
+    }
+
+    /// Row A, then B in A's place after a rest, then B and a new C soon
+    /// after. A rest within the gap records B's start and A's end; a gap
+    /// records neither, and is still what C's start is told against.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_pass_after_a_gap_records_no_event_and_is_the_baseline_of_the_next() {
+        const GAP: Duration = Duration::from_secs(5);
+        let ms = Duration::from_millis(1);
+        for (rest, gap) in [(GAP - ms, false), (GAP + ms, true)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = made_home(tmp.path(), "claude");
+            let [a, b, c] = [
+                "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            ]
+            .map(|session| {
+                let cli = FakeCli::start(Some(&home));
+                cli.register(&home, session);
+                cli
+            });
+            let mut collector = Collector::with_stop(
+                synthetic_config(vec![home.clone()]),
+                Admission::Queued,
+                Arc::default(),
+                GAP,
+            );
+            // The row of each running process, and every event, newest
+            // first, as its kind and row.
+            let mut pass = |rest: Duration, running: &[&FakeCli]| {
+                let snapshot = collector.collect_from(
+                    ProcessSnapshot {
+                        processes: running.iter().map(|cli| cli.1.clone()).collect(),
+                        usage_queries: vec![],
+                        missed: Default::default(),
+                        diagnostics: vec![],
+                    },
+                    after(&collector, rest),
+                    UsageMode::Live,
+                );
+                let rows: Vec<String> = running
+                    .iter()
+                    .map(|cli| {
+                        let row = snapshot.agents.iter().find(|row| row.owner == cli.1.key);
+                        row.expect("each running process has its row").id.clone()
+                    })
+                    .collect();
+                let events: Vec<(EventKind, String)> = snapshot
+                    .events
+                    .iter()
+                    .map(|event| (event.kind, event.row_id.clone().unwrap()))
+                    .collect();
+                (rows, events)
+            };
+            let (rows, events) = pass(Duration::ZERO, &[&a]);
+            assert!(events.is_empty(), "the first pass: {events:?}");
+            let row_a = rows[0].clone();
+            let (rows, events) = pass(rest, &[&b]);
+            let mut expected = if gap {
+                vec![]
+            } else {
+                vec![
+                    (EventKind::Ended, row_a),
+                    (EventKind::Started, rows[0].clone()),
+                ]
+            };
+            assert_eq!(events, expected, "after a rest of {rest:?}");
+            let (rows, events) = pass(Duration::ZERO, &[&b, &c]);
+            expected.insert(0, (EventKind::Started, rows[1].clone()));
+            assert_eq!(events, expected, "the pass after a rest of {rest:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_snapshot_is_dated_when_its_pass_finishes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "codex");
+        // Every writer lock is asked about, held or not, so these make the
+        // pass long enough to tell its start from its end.
+        let locks = home.path.join("thread-writer-locks");
+        std::fs::create_dir_all(&locks).unwrap();
+        for n in 0..64 {
+            std::fs::write(
+                locks.join(format!("00000000-0000-4000-8000-{n:012}.lock")),
+                "",
+            )
+            .unwrap();
+        }
+        let mut config = synthetic_config(vec![]);
+        config.homes[Provider::Codex] = vec![home];
+        let mut collector = Collector::new(config, Admission::Queued);
+        let codex = ProcessInfo {
+            key: ProcessKey {
+                pid: 4_100_001,
+                started: 1,
+            },
+            parent_pid: None,
+            launcher: None,
+            executable: "C:\\tools\\codex.exe".into(),
+            args: vec![],
+            cwd: None,
+            started_at_ms: 0,
+            start_uncertainty_ms: 0,
+            cpu_percent: None,
+            rss_bytes: 0,
+            suspended: false,
+            provider_home: None,
+        };
+        let before = now_ms();
+        let snapshot = collector.collect_from(
+            ProcessSnapshot {
+                processes: vec![codex],
+                usage_queries: vec![],
+                missed: Default::default(),
+                diagnostics: vec![],
+            },
+            Instant::now(),
+            UsageMode::Live,
+        );
+        assert!(
+            snapshot.collection_ms >= 100,
+            "a pass of {} ms cannot tell its start from its end",
+            snapshot.collection_ms
+        );
+        assert!(
+            snapshot.captured_at_ms + 20 >= before + snapshot.collection_ms,
+            "dated {} ms into a pass of {} ms",
+            snapshot.captured_at_ms - before,
+            snapshot.collection_ms
+        );
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_found_home_leaves_every_output_once_its_directory_is_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let named = made_home(tmp.path(), "named");
+        let found = Home {
+            origin: crate::model::Origin::Sibling,
+            ..made_home(tmp.path(), "found")
+        };
+        crate::live_usage::tests::sign_in(&named.path, "synthetic-a");
+        crate::live_usage::tests::sign_in(&found.path, "synthetic-b");
+        let mut config = synthetic_config(vec![]);
+        config.homes[Provider::Codex] = vec![named.clone(), found.clone()];
+        config.live_usage = Some(true);
+        let mut collector = Collector::new(config, Admission::Queued);
+        collector.sign_ins = crate::sign_in::SignIns::new(None, None);
+        collector.live_usage = collector
+            .live_usage
+            .take()
+            .map(|service| service.mocked(""));
+        // No process of this machine is looked at.
+        let mut pass = || {
+            collector.collect_from(
+                ProcessSnapshot::default(),
+                Instant::now(),
+                UsagePass::Awaited,
+            )
+        };
+        let shown = |snapshot: &Snapshot| {
+            let homes: Vec<String> = snapshot.homes.iter().map(|h| h.id.clone()).collect();
+            let rows: Vec<String> = snapshot
+                .account_usage
+                .iter()
+                .map(|row| row.home_id.clone())
+                .collect();
+            (homes, rows)
+        };
+        let both = vec![named.id(Provider::Codex), found.id(Provider::Codex)];
+        let snapshot = pass();
+        assert_eq!(shown(&snapshot), (both.clone(), both));
+        assert!(snapshot.account_usage.iter().all(|row| row.status.live));
+        std::fs::remove_dir_all(&named.path).unwrap();
+        std::fs::remove_dir_all(&found.path).unwrap();
+        let one = vec![named.id(Provider::Codex)];
+        let snapshot = pass();
+        assert_eq!(shown(&snapshot), (one.clone(), one));
+        assert_eq!(collector.homes()[Provider::Codex], [named]);
+        assert!(
+            !snapshot
+                .diagnostics
+                .iter()
+                .any(|d| d.source == "codex:found"),
+            "{:?}",
+            snapshot.diagnostics
+        );
+    }
+
+    /// A folder for a test's homes, and beside it one for a collector's
+    /// `temp_dir`, beneath which a process alone adds no home: the test
+    /// does not depend on where the system's temporary folder and the test
+    /// binary are.
+    fn homes_beside_temp(tmp: &tempfile::TempDir) -> (std::path::PathBuf, std::path::PathBuf) {
+        let temp = tmp.path().join("temp");
+        std::fs::create_dir_all(&temp).unwrap();
+        (
+            tmp.path().join("homes"),
+            std::fs::canonicalize(&temp).unwrap(),
+        )
+    }
+
+    /// A Codex CLI run by Node that does not run, in `home`, or in a home
+    /// its environment does not tell with `None`.
+    fn codex_in(home: Option<&Home>) -> ProcessInfo {
+        ProcessInfo {
+            key: ProcessKey {
+                pid: 4_100_002,
+                started: 1,
+            },
+            parent_pid: None,
+            launcher: None,
+            executable: "/usr/bin/node".into(),
+            args: vec![
+                "node".into(),
+                "/usr/lib/node_modules/@openai/codex/bin/codex.js".into(),
+            ],
+            cwd: None,
+            started_at_ms: 0,
+            start_uncertainty_ms: 0,
+            cpu_percent: None,
+            rss_bytes: 0,
+            suspended: false,
+            provider_home: home.map(|home| crate::model::ProcessHome::Resolved(home.path.clone())),
+        }
+    }
+
+    /// A home found from a process is listed while a process uses it: in
+    /// `homes`, the account rows and live usage alike. It goes in the first
+    /// complete pass in which none uses it. A pass that may have missed a
+    /// process, could not tell a process's provider, or could not read or
+    /// resolve one's home, keeps it with its live slot and its sign-in. A
+    /// home found by its folder and a configured one stay without any
+    /// process. Used again, the home begins a new sign-in.
+    #[test]
+    fn a_home_found_from_a_process_is_listed_while_a_process_uses_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, temp_dir) = homes_beside_temp(&tmp);
+        let named = made_home(&root, "named");
+        let sibling = Home {
+            origin: crate::model::Origin::Sibling,
+            ..made_home(&root, "sibling")
+        };
+        let adopted = made_home(&root, "adopted");
+        for (home, account) in [(&named, "a"), (&sibling, "b"), (&adopted, "c")] {
+            crate::live_usage::tests::sign_in(&home.path, &format!("synthetic-{account}"));
+        }
+        let mut config = synthetic_config(vec![]);
+        config.homes[Provider::Codex] = vec![named.clone(), sibling.clone()];
+        config.live_usage = Some(true);
+        let mut collector = Collector::new(config, Admission::Queued);
+        collector.temp_dir = temp_dir;
+        collector.sign_ins = crate::sign_in::SignIns::new(None, None);
+        collector.live_usage = collector
+            .live_usage
+            .take()
+            .map(|service| service.mocked(""));
+        let pass = |collector: &mut Collector, processes: Vec<ProcessInfo>, missed: Missed| {
+            let snapshot = collector.collect_from(
+                ProcessSnapshot {
+                    processes,
+                    missed,
+                    ..ProcessSnapshot::default()
+                },
+                Instant::now(),
+                UsagePass::Awaited,
+            );
+            let homes: Vec<String> = snapshot.homes.iter().map(|h| h.id.clone()).collect();
+            let rows: Vec<String> = snapshot
+                .account_usage
+                .iter()
+                .map(|row| row.home_id.clone())
+                .collect();
+            let slots = collector.live_usage.as_ref().unwrap().slot_homes();
+            assert!(snapshot.account_usage.iter().all(|row| row.status.live));
+            let sign_in = snapshot
+                .account_usage
+                .iter()
+                .find(|row| row.home_id == adopted.id(Provider::Codex))
+                .map(|row| row.sign_in);
+            ((homes, rows, slots), sign_in)
+        };
+        let ids = |homes: &[&Home]| {
+            let ids: Vec<String> = homes.iter().map(|h| h.id(Provider::Codex)).collect();
+            (ids.clone(), ids.clone(), ids)
+        };
+        let (with, without) = (ids(&[&named, &sibling, &adopted]), ids(&[&named, &sibling]));
+        let used = || vec![codex_in(Some(&adopted))];
+        let complete = Missed::default;
+        let (shown, first) = pass(&mut collector, used(), complete());
+        assert_eq!(shown, with);
+        assert!(first.flatten().is_some());
+        assert_eq!(
+            collector.homes()[Provider::Codex][2].origin,
+            crate::model::Origin::Process
+        );
+        let kept = (with.clone(), first);
+        let missed = Missed::Pids([4_100_003].into());
+        assert_eq!(pass(&mut collector, vec![], missed), kept);
+        assert_eq!(pass(&mut collector, vec![], Missed::All), kept);
+        // Its command line could not be read this time, so it is not told
+        // from any other Node process, and its home is not read.
+        let script_unread = ProcessInfo {
+            args: vec![],
+            provider_home: None,
+            ..codex_in(None)
+        };
+        // It reached its home through a link that is gone since.
+        let unresolved = ProcessInfo {
+            provider_home: Some(crate::model::ProcessHome::Spelled(root.join("link"))),
+            ..codex_in(None)
+        };
+        for held in [codex_in(None), script_unread, unresolved] {
+            assert_eq!(pass(&mut collector, vec![held], complete()), kept);
+        }
+        assert_eq!(pass(&mut collector, vec![], complete()), (without, None));
+        assert_eq!(collector.homes()[Provider::Codex], [named, sibling]);
+        let (shown, again) = pass(&mut collector, used(), complete());
+        assert_eq!(shown, with);
+        assert!(again.flatten().is_some());
+        assert_ne!(again, first);
+    }
+
+    /// The rows of a home found from a process end once, in the pass that
+    /// takes the home out after its process ended, and no row of it stays.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn the_rows_of_a_home_found_from_a_process_end_once_with_it() {
+        const S: &str = "66666666-6666-4666-8666-666666666666";
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, temp_dir) = homes_beside_temp(&tmp);
+        let home = made_home(&root, "adopted");
+        let mut collector = Collector::new(synthetic_config(vec![]), Admission::Queued);
+        collector.temp_dir = temp_dir;
+        let cli = FakeCli::start(Some(&home));
+        cli.register(&home, S);
+        prompted(&home, S);
+        let mut before = 0;
+        let snapshot = pass(&mut collector, &[]);
+        assert!(snapshot.homes.is_empty(), "{:?}", snapshot.homes);
+        let snapshot = pass(&mut collector, &[&cli]);
+        assert_eq!(snapshot.agents.len(), 1, "{:?}", snapshot.agents);
+        assert_eq!(new_events(&snapshot, &mut before), [EventKind::Started]);
+        let row = snapshot.agents[0].id.clone();
+        drop(cli);
+        for ended in [&[EventKind::Ended][..], &[]] {
+            let snapshot = pass(&mut collector, &[]);
+            assert!(snapshot.homes.is_empty(), "{:?}", snapshot.homes);
+            assert!(snapshot.agents.is_empty(), "{:?}", snapshot.agents);
+            assert!(snapshot.promptless.is_empty() && snapshot.helpers.is_empty());
+            assert_eq!(new_events(&snapshot, &mut before), ended);
+        }
+        let ends = |snapshot: &Snapshot| {
+            snapshot
+                .events
+                .iter()
+                .filter(|e| e.kind == EventKind::Ended && e.row_id.as_ref() == Some(&row))
+                .count()
+        };
+        assert_eq!(ends(&pass(&mut collector, &[])), 1);
+    }
+
+    /// A home beneath a found home that goes stays listed, since the folder
+    /// that held it is gone too, and it is a home of its own.
+    #[test]
+    fn forgetting_a_home_keeps_what_is_kept_for_a_home_beneath_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let accounts = tmp.path().join("accounts");
+        let outer = Home {
+            origin: crate::model::Origin::Sibling,
+            ..made_home(&accounts, "a")
+        };
+        let inner = Home {
+            origin: crate::model::Origin::Sibling,
+            ..made_home(&outer.path, "b")
+        };
+        crate::live_usage::tests::sign_in(&outer.path, "synthetic-a");
+        crate::live_usage::tests::sign_in(&inner.path, "synthetic-b");
+        let mut config = synthetic_config(vec![]);
+        config.homes[Provider::Codex] = vec![outer.clone(), inner.clone()];
+        config.live_usage = Some(true);
+        let mut collector = Collector::new(config, Admission::Queued);
+        collector.sign_ins = crate::sign_in::SignIns::new(None, None);
+        collector.live_usage = collector
+            .live_usage
+            .take()
+            .map(|service| service.mocked(""));
+        let pass = |collector: &mut Collector| {
+            let snapshot = collector.collect_from(
+                ProcessSnapshot::default(),
+                Instant::now(),
+                UsagePass::Awaited,
+            );
+            let row = |home: &Home| {
+                let id = home.id(Provider::Codex);
+                let row = snapshot.account_usage.iter().find(|row| row.home_id == id);
+                row.cloned().unwrap()
+            };
+            (row(&outer), row(&inner))
+        };
+        let (outer_before, inner_before) = pass(&mut collector);
+        assert!(inner_before.sign_in.is_some() && inner_before.status.live);
+        // As a pass forgets the outer home once its directory is gone.
+        collector.forget(Provider::Codex, &outer);
+        let (outer_after, inner_after) = pass(&mut collector);
+        assert_ne!(outer_after.sign_in, outer_before.sign_in);
+        assert_eq!(inner_after.sign_in, inner_before.sign_in);
+        let json = |row: &AccountUsage| serde_json::to_value(row).unwrap();
+        assert_eq!(json(&inner_after), json(&inner_before));
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_process_whose_home_disappeared_gets_one_decision_naming_it() {
+        use crate::model::Origin::{Named, Process};
+        for (origin, share_gone) in [
+            (Named, false),
+            (Process, false),
+            (Named, true),
+            (Process, true),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let share = tmp.path().join("share");
+            let gone = Home {
+                origin,
+                ..made_home(&share, "gone")
+            };
+            let mut collector =
+                Collector::new(synthetic_config(vec![gone.clone()]), Admission::Queued);
+            let cli = FakeCli::start(Some(&gone));
+            cli.register(&gone, "44444444-4444-4444-8444-444444444444");
+            let (rows, _) = decisions_about(&mut collector, vec![cli.1.clone()], cli.1.key);
+            assert_eq!(rows.len(), 1);
+            // A folder that holds the home and is gone too reads like a
+            // share that stopped answering: whether the home is gone cannot
+            // be told, and a found one stays listed.
+            let (removed, directory) = if share_gone {
+                (&share, "directory could not be looked at")
+            } else {
+                (&gone.path, "directory is missing")
+            };
+            std::fs::remove_dir_all(removed).unwrap();
+            let (rows, verdicts) = decisions_about(&mut collector, vec![cli.1.clone()], cli.1.key);
+            assert!(rows.is_empty());
+            assert_eq!(verdicts.len(), 1, "{verdicts:?}");
+            assert_eq!(verdicts[0].status, VerdictStatus::Unknown);
+            assert!(
+                verdicts[0]
+                    .reason
+                    .contains(&crate::wire::display_path(&gone.path))
+                    && verdicts[0].reason.contains(directory),
+                "{verdicts:?}"
+            );
+            let listed = collector.homes()[Provider::Claude].contains(&gone);
+            assert_eq!(
+                listed,
+                origin == Named || share_gone,
+                "{origin:?} {share_gone}"
+            );
+        }
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_suppressed_process_gets_one_decision_also_with_a_stale_registration() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b, c) = (
+            made_home(tmp.path(), "a"),
+            made_home(tmp.path(), "b"),
+            made_home(tmp.path(), "c"),
+        );
+        let mut collector = Collector::new(
+            synthetic_config(vec![a.clone(), b.clone(), c.clone()]),
+            Admission::Queued,
+        );
+        let cli = FakeCli::start(None);
+        cli.register(&a, "55555555-5555-4555-8555-555555555555");
+        cli.register(&b, "55555555-5555-4555-8555-555555555555");
+        // Home c registers the same PID for an earlier process.
+        std::fs::create_dir_all(c.path.join("sessions")).unwrap();
+        std::fs::write(
+            c.path.join(format!("sessions/{}.json", cli.1.key.pid)),
+            serde_json::json!({
+                "pid": cli.1.key.pid,
+                "procStart": (cli.1.key.started - 1).to_string(),
+                "sessionId": "66666666-6666-4666-8666-666666666666",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let (rows, verdicts) = decisions_about(&mut collector, vec![cli.1.clone()], cli.1.key);
+        assert!(rows.is_empty());
+        assert_eq!(verdicts.len(), 1, "{verdicts:?}");
+        assert_eq!(verdicts[0].status, VerdictStatus::Unknown);
+        assert!(verdicts[0].reason.contains("2 homes"), "{verdicts:?}");
+        // The stale registration is a detail of that decision.
+        assert!(
+            verdicts[0].details.iter().any(|d| d.contains("home \"c\"")),
+            "{verdicts:?}"
+        );
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn one_process_belongs_to_one_home_also_after_a_copy_and_a_resume() {
+        const S1: &str = "11111111-1111-4111-8111-111111111111";
+        const S2: &str = "22222222-2222-4222-8222-222222222222";
+        let tmp = tempfile::tempdir().unwrap();
+        let home = |label: &str| {
+            let path = tmp.path().join(label);
+            std::fs::create_dir_all(&path).unwrap();
+            Home {
+                label: label.into(),
+                path: std::fs::canonicalize(&path).unwrap(),
+                origin: crate::model::Origin::Named,
+            }
+        };
+        let (a, b) = (home("a"), home("b"));
+        let run = |cli: &FakeCli| {
+            let mut collector = Collector::new(
+                synthetic_config(vec![a.clone(), b.clone()]),
+                Admission::Queued,
+            );
+            let snapshot = collector.collect_from(
+                ProcessSnapshot {
+                    processes: vec![cli.1.clone()],
+                    usage_queries: vec![],
+                    missed: Default::default(),
+                    diagnostics: vec![],
+                },
+                Instant::now(),
+                UsageMode::Live,
+            );
+            let rows: Vec<(String, String)> = snapshot
+                .agents
+                .iter()
+                .filter(|row| row.owner == cli.1.key)
+                .map(|row| (row.home_id.clone(), row.conversation.session_id.clone()))
+                .collect();
+            let decisions: Vec<Verdict> = collector
+                .verdicts()
+                .iter()
+                .filter(|v| v.process == Some(cli.1.key))
+                .cloned()
+                .collect();
+            (rows, decisions)
+        };
+
+        // Home a was copied to b with its registration of S1, then the
+        // process resumed S2 in place, which only a records.
+        let unknown = FakeCli::start(None);
+        unknown.register(&a, S2);
+        unknown.register(&b, S1);
+        let (rows, decisions) = run(&unknown);
+        assert!(rows.is_empty(), "{rows:?}");
+        assert_eq!(decisions.len(), 1, "{decisions:?}");
+        assert_eq!(decisions[0].status, VerdictStatus::Unknown);
+        assert!(decisions[0].reason.contains("2 homes"), "{decisions:?}");
+
+        // Its environment names a: only a's registration counts.
+        let known = FakeCli::start(Some(&a));
+        known.register(&a, S2);
+        known.register(&b, S1);
+        let (rows, _) = run(&known);
+        assert_eq!(rows, [(a.id(Provider::Claude), S2.to_owned())]);
+
+        // Unknown, and registered in one home only: placed there.
+        let single = FakeCli::start(None);
+        single.register(&b, S1);
+        let (rows, decisions) = run(&single);
+        assert_eq!(rows, [(b.id(Provider::Claude), S1.to_owned())]);
+        assert!(decisions.iter().all(|v| v.status == VerdictStatus::Shown));
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_configured_home_that_turns_into_a_link_to_the_default_home_is_that_home() {
+        const SESSION: &str = "33333333-3333-4333-8333-333333333333";
+        let tmp = tempfile::tempdir().unwrap();
+        let user = tmp.path().join("user");
+        std::fs::create_dir_all(user.join(".claude")).unwrap();
+        let user = std::fs::canonicalize(&user).unwrap();
+        let default = Home {
+            label: "claude".into(),
+            path: user.join(".claude"),
+            origin: crate::model::Origin::Named,
+        };
+        // The default home's account file is beside it.
+        std::fs::write(
+            user.join(".claude.json"),
+            r#"{"oauthAccount":{"organizationType":"claude_max","accountUuid":"synthetic"},"cachedUsageUtilization":{"accountUuid":"synthetic","fetchedAtMs":1000000,"utilization":{"five_hour":{"utilization":12.5},"seven_day":{"utilization":42}}}}"#,
+        )
+        .unwrap();
+        // Configured while missing, so it keeps its spelling for now.
+        let configured = Home {
+            label: "team".into(),
+            path: tmp.path().join("accounts").join("team"),
+            origin: crate::model::Origin::Named,
+        };
+        let mut collector = Collector::new(
+            synthetic_config(vec![configured.clone(), default.clone()]),
+            Admission::Queued,
+        );
+        collector.sign_ins = crate::sign_in::SignIns::new(Some(user.clone()), None);
+        let cli = FakeCli::start(Some(&default));
+        cli.register(&default, SESSION);
+        let cycle = |collector: &mut Collector| {
+            collector.collect_from(
+                ProcessSnapshot {
+                    processes: vec![cli.1.clone()],
+                    usage_queries: vec![],
+                    missed: Default::default(),
+                    diagnostics: vec![],
+                },
+                Instant::now(),
+                UsageMode::Live,
+            )
+        };
+        let first = cycle(&mut collector);
+        assert_eq!(first.homes.len(), 2);
+        assert_eq!(first.account_usage.len(), 2);
+
+        std::fs::create_dir_all(configured.path.parent().unwrap()).unwrap();
+        let linked = {
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(&default.path, &configured.path).is_ok()
+            }
+            #[cfg(windows)]
+            {
+                std::process::Command::new("cmd")
+                    .args(["/C", "mklink", "/J"])
+                    .arg(&configured.path)
+                    .arg(&default.path)
+                    .stdout(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success())
+            }
+        };
+        if !linked {
+            eprintln!("skipped: directory links are not allowed here");
+            return;
+        }
+        for _ in 0..2 {
+            let snapshot = cycle(&mut collector);
+            // One home: the default home's path and ID, the configured label.
+            let id = default.id(Provider::Claude);
+            let homes: Vec<(&str, &str)> = snapshot
+                .homes
+                .iter()
+                .map(|h| (h.label.as_str(), h.id.as_str()))
+                .collect();
+            assert_eq!(homes, [("team", id.as_str())]);
+            assert_eq!(
+                collector.homes()[Provider::Claude],
+                [Home {
+                    label: "team".into(),
+                    path: default.path.clone(),
+                    origin: crate::model::Origin::Named,
+                }]
+            );
+            // One account entry, with the default account's passive reading.
+            assert_eq!(snapshot.account_usage.len(), 1);
+            let account = &snapshot.account_usage[0];
+            assert_eq!(account.home_id, id);
+            assert_eq!(account.observed_at_ms, Some(1_000_000));
+            assert_eq!(
+                account
+                    .own(crate::model::WindowKind::Session)
+                    .unwrap()
+                    .used_percent,
+                12.5
+            );
+            // The live query treats it as the default home.
+            assert!(
+                collector
+                    .sign_ins
+                    .default_claude_home(&collector.homes()[Provider::Claude][0])
+            );
+            // Its session is shown there, with no contradictory decision.
+            let rows: Vec<&str> = snapshot
+                .agents
+                .iter()
+                .filter(|row| row.owner == cli.1.key)
+                .map(|row| row.home_id.as_str())
+                .collect();
+            assert_eq!(rows, [id.as_str()]);
+            assert!(
+                collector
+                    .verdicts()
+                    .iter()
+                    .filter(|v| v.process == Some(cli.1.key))
+                    .all(|v| v.status == VerdictStatus::Shown),
+                "{:?}",
+                collector.verdicts()
+            );
+        }
+    }
+
+    /// The events of `snapshot` about `row`, oldest first.
+    fn events_of(snapshot: &Snapshot, row: &str) -> Vec<EventKind> {
+        let mut kinds: Vec<_> = snapshot
+            .events
+            .iter()
+            .filter(|event| event.row_id.as_deref() == Some(row))
+            .map(|event| event.kind)
+            .collect();
+        kinds.reverse();
+        kinds
+    }
+
+    /// A home whose directory a pass looked at and saw, saw gone, or could
+    /// not look at, as a share that stopped answering: there the folder that
+    /// holds it is missing too. A home that is there and whose sessions
+    /// cannot be listed is still there.
+    #[test]
+    fn a_home_is_present_absent_or_unknown_as_the_pass_looked_at_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let there = made_home(tmp.path(), "there");
+        let unlisted = made_home(tmp.path(), "unlisted");
+        std::fs::write(unlisted.path.join("sessions"), "").unwrap();
+        let home = |label: &str, path: std::path::PathBuf| Home {
+            label: label.into(),
+            path,
+            origin: crate::model::Origin::Named,
+        };
+        let gone = home("gone", tmp.path().join("gone"));
+        let unknown = home("unknown", tmp.path().join("share").join("unknown"));
+        let homes = vec![there, unlisted, gone, unknown];
+        let mut config = synthetic_config(homes.clone());
+        // Another provider's home of the same label has a note of its own.
+        config.homes[Provider::Codex] =
+            vec![home("unknown", tmp.path().join("share").join("codex"))];
+        let mut collector = Collector::new(config, Admission::Queued);
+        let snapshot = collector.collect_from(
+            ProcessSnapshot::default(),
+            Instant::now(),
+            UsageMode::Cached,
+        );
+        let present: Vec<_> = snapshot.homes.iter().map(|home| home.present).collect();
+        assert_eq!(present, [Some(true), Some(true), Some(false), None, None]);
+        let noted = |label: &str| {
+            snapshot
+                .diagnostics
+                .iter()
+                .filter(|d| d.source == label)
+                .map(|d| (d.severity, d.message.as_str()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(noted("claude:there"), []);
+        assert_eq!(
+            noted("claude:gone"),
+            [(Severity::Info, "Home directory is not present.")]
+        );
+        for source in ["claude:unknown", "codex:unknown"] {
+            assert_eq!(
+                noted(source),
+                [(Severity::Warning, crate::homes::NOT_LOOKED_AT)]
+            );
+        }
+        // Its sign-in is not read, so it does not show as signed out.
+        let account = snapshot
+            .account_usage
+            .iter()
+            .find(|row| row.home_id == homes[3].id(Provider::Claude))
+            .unwrap();
+        assert_eq!(account.sign_in, None);
+        assert_eq!(
+            account.note.as_deref(),
+            Some(crate::account_usage::UNKNOWN_HOME)
+        );
+        let gone = snapshot
+            .account_usage
+            .iter()
+            .find(|row| row.home_id == homes[2].id(Provider::Claude))
+            .unwrap();
+        assert_eq!(
+            gone.note.as_deref(),
+            Some(crate::account_usage::MISSING_HOME)
+        );
+    }
+
+    /// While a home cannot be looked at, the rows last seen in it are not
+    /// shown and do not end; once it is read again, a row still there does
+    /// not start again and one that went ends. Another home's rows are
+    /// compared as always.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn rows_of_a_home_that_could_not_be_looked_at_neither_end_nor_start_again() {
+        const IN_A: &str = "11111111-1111-4111-8111-111111111111";
+        const LATER: &str = "22222222-2222-4222-8222-222222222222";
+        const STAYS: &str = "33333333-3333-4333-8333-333333333333";
+        const GOES: &str = "44444444-4444-4444-8444-444444444444";
+        let tmp = tempfile::tempdir().unwrap();
+        let a = made_home(tmp.path(), "a");
+        let share = tmp.path().join("share");
+        let away = tmp.path().join("away");
+        let b = made_home(&share, "b");
+        let mut collector = Collector::new(
+            synthetic_config(vec![a.clone(), b.clone()]),
+            Admission::Queued,
+        );
+        let in_a = FakeCli::start(Some(&a));
+        in_a.register(&a, IN_A);
+        let stays = FakeCli::start(Some(&b));
+        stays.register(&b, STAYS);
+        let goes = FakeCli::start(Some(&b));
+        goes.register(&b, GOES);
+        let later = FakeCli::start(Some(&a));
+        let mut processes = vec![&in_a, &stays, &goes];
+        let row = |snapshot: &Snapshot, cli: &FakeCli| {
+            snapshot
+                .agents
+                .iter()
+                .find(|row| row.owner == cli.1.key && row.child_id.is_none())
+                .map(|row| row.id.clone())
+        };
+        let first = pass(&mut collector, &processes);
+        let (stays_row, goes_row) = (row(&first, &stays).unwrap(), row(&first, &goes).unwrap());
+        let in_a_row = row(&first, &in_a).unwrap();
+        pass(&mut collector, &processes);
+
+        std::fs::rename(&share, &away).unwrap();
+        later.register(&a, LATER);
+        processes.push(&later);
+        let mut later_row = None;
+        for _ in 0..2 {
+            let held = pass(&mut collector, &processes);
+            assert_eq!(held.homes[1].present, None);
+            assert_eq!(row(&held, &stays), None);
+            assert_eq!(row(&held, &goes), None);
+            assert_eq!(row(&held, &in_a).as_ref(), Some(&in_a_row));
+            later_row = row(&held, &later);
+            assert!(later_row.is_some());
+            assert!(
+                held.events.iter().all(|e| e.kind != EventKind::Ended),
+                "{:?}",
+                held.events
+            );
+            let text = crate::explain::render(&held, collector.verdicts(), None).unwrap();
+            let shown = crate::wire::display_path(&b.path);
+            assert!(
+                text.contains(&format!(
+                    "Claude home \"b\" ({shown}): could not be looked at"
+                )),
+                "{text}"
+            );
+            for cli in [&stays, &goes] {
+                let decision = collector
+                    .verdicts()
+                    .iter()
+                    .find(|v| v.process == Some(cli.1.key))
+                    .unwrap();
+                assert_eq!(decision.status, VerdictStatus::Unknown);
+                assert!(
+                    decision
+                        .reason
+                        .contains(&format!("in home \"b\" ({shown})"))
+                        && decision.reason.contains("could not be looked at"),
+                    "{decision:?}"
+                );
+                assert!(text.contains(&decision.reason), "{text}");
+            }
+        }
+        // `goes` ends while its home cannot be looked at.
+        let registration = format!("{}.json", goes.1.key.pid);
+        std::fs::remove_file(away.join("b").join("sessions").join(registration)).unwrap();
+        processes.retain(|cli| cli.1.key != goes.1.key);
+        std::fs::rename(&away, &share).unwrap();
+        let back = pass(&mut collector, &processes);
+        assert_eq!(back.homes[1].present, Some(true));
+        assert_eq!(row(&back, &stays).as_ref(), Some(&stays_row));
+        assert_eq!(events_of(&back, &stays_row), []);
+        assert_eq!(events_of(&back, &goes_row), [EventKind::Ended]);
+        assert_eq!(events_of(&back, &in_a_row), []);
+        assert_eq!(
+            events_of(&back, later_row.as_deref().unwrap()),
+            [EventKind::Started]
+        );
+
+        // A home established as gone ends its rows.
+        std::fs::remove_dir_all(&b.path).unwrap();
+        let gone = pass(&mut collector, &processes);
+        assert_eq!(gone.homes[1].present, Some(false));
+        assert_eq!(events_of(&gone, &stays_row), [EventKind::Ended]);
+        assert_eq!(events_of(&gone, &in_a_row), []);
+    }
+
+    /// A process whose environment does not name its home and that only
+    /// home A registers is placed in A while every listed home is read.
+    /// While home B cannot be looked at, B could register it too: it is not
+    /// placed, and its row in A is neither shown nor ended, and does not
+    /// start again once B is read.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_process_is_not_placed_while_a_listed_home_could_not_be_looked_at() {
+        const S1: &str = "55555555-5555-4555-8555-555555555555";
+        let tmp = tempfile::tempdir().unwrap();
+        let a = made_home(tmp.path(), "a");
+        let share = tmp.path().join("share");
+        let away = tmp.path().join("away");
+        let b = made_home(&share, "b");
+        let mut collector = Collector::new(
+            synthetic_config(vec![a.clone(), b.clone()]),
+            Admission::Queued,
+        );
+        let cli = FakeCli::start(None);
+        cli.register(&a, S1);
+        let sessions = |snapshot: &Snapshot| {
+            snapshot
+                .agents
+                .iter()
+                .filter(|row| row.owner == cli.1.key && row.child_id.is_none())
+                .map(|row| {
+                    (
+                        row.id.clone(),
+                        row.home_id.clone(),
+                        row.conversation.session_id.clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let first = sessions(&pass(&mut collector, &[&cli]));
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert_eq!(
+            (&first[0].1, first[0].2.as_str()),
+            (&a.id(Provider::Claude), S1)
+        );
+        let id = first[0].0.clone();
+        pass(&mut collector, &[&cli]);
+
+        std::fs::rename(&share, &away).unwrap();
+        for _ in 0..2 {
+            let held = pass(&mut collector, &[&cli]);
+            assert_eq!(sessions(&held), []);
+            assert_eq!(events_of(&held, &id), []);
+            let verdicts: Vec<_> = collector
+                .verdicts()
+                .iter()
+                .filter(|v| v.process == Some(cli.1.key))
+                .collect();
+            assert_eq!(verdicts.len(), 1, "{verdicts:?}");
+            assert_eq!(verdicts[0].status, VerdictStatus::Unknown);
+            assert!(
+                verdicts[0].reason.contains("could not be looked at"),
+                "{verdicts:?}"
+            );
+        }
+        std::fs::rename(&away, &share).unwrap();
+        let back = pass(&mut collector, &[&cli]);
+        assert_eq!(sessions(&back), first);
+        assert_eq!(events_of(&back, &id), []);
+    }
+
+    /// A process withheld because home B cannot be looked at does not hold
+    /// its row in home A once A is known to be gone: the row ends.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn a_withheld_process_does_not_hold_its_row_in_a_home_that_is_gone() {
+        const S1: &str = "66666666-6666-4666-8666-666666666666";
+        let tmp = tempfile::tempdir().unwrap();
+        let a = made_home(tmp.path(), "a");
+        let share = tmp.path().join("share");
+        let b = made_home(&share, "b");
+        let mut collector = Collector::new(
+            synthetic_config(vec![a.clone(), b.clone()]),
+            Admission::Queued,
+        );
+        let cli = FakeCli::start(None);
+        cli.register(&a, S1);
+        let id = |snapshot: &Snapshot| {
+            snapshot
+                .agents
+                .iter()
+                .find(|row| row.owner == cli.1.key && row.child_id.is_none())
+                .map(|row| row.id.clone())
+        };
+        let id = id(&pass(&mut collector, &[&cli])).unwrap();
+        pass(&mut collector, &[&cli]);
+
+        std::fs::remove_dir_all(&a.path).unwrap();
+        std::fs::rename(&share, tmp.path().join("away")).unwrap();
+        let snapshot = pass(&mut collector, &[&cli]);
+        let present: Vec<_> = snapshot.homes.iter().map(|home| home.present).collect();
+        assert_eq!(present, [Some(false), None]);
+        assert_eq!(events_of(&snapshot, &id), [EventKind::Ended]);
+    }
+
+    /// Each provider's decision on a process whose home could not be looked
+    /// at names that home.
+    #[test]
+    fn every_provider_names_the_home_it_could_not_look_at() {
+        let tmp = tempfile::tempdir().unwrap();
+        let share = tmp.path().join("share");
+        let home = |provider: Provider| Home {
+            label: format!("{}-share", provider.id()),
+            path: share.join(provider.id()),
+            origin: crate::model::Origin::Named,
+        };
+        let mut config = synthetic_config(Vec::new());
+        let processes: Vec<_> = [
+            (Provider::Claude, "/tools/claude", vec!["claude"]),
+            (Provider::Codex, "/tools/codex", vec!["codex"]),
+            (Provider::Antigravity, "/tools/agy", vec!["agy"]),
+            (
+                Provider::Cursor,
+                "/tools/node",
+                vec![
+                    "node",
+                    "/opt/cursor-agent/versions/2026.11.19-f005e9d/index.js",
+                ],
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(n, (provider, executable, args))| {
+            config.homes[provider] = vec![home(provider)];
+            ProcessInfo {
+                key: ProcessKey {
+                    pid: 4_100_000 + n as u32,
+                    started: 1,
+                },
+                parent_pid: None,
+                launcher: None,
+                executable: executable.into(),
+                args: args.into_iter().map(Into::into).collect(),
+                cwd: None,
+                started_at_ms: 0,
+                start_uncertainty_ms: 0,
+                cpu_percent: None,
+                rss_bytes: 0,
+                suspended: false,
+                provider_home: Some(crate::model::ProcessHome::Resolved(home(provider).path)),
+            }
+        })
+        .collect();
+        let mut collector = Collector::new(config, Admission::Queued);
+        collector.collect_from(
+            ProcessSnapshot {
+                processes: processes.clone(),
+                ..ProcessSnapshot::default()
+            },
+            Instant::now(),
+            UsageMode::Cached,
+        );
+        for process in &processes {
+            let provider = provider_for_process(process).unwrap();
+            let decision = collector
+                .verdicts()
+                .iter()
+                .find(|v| v.process == Some(process.key))
+                .unwrap_or_else(|| panic!("{provider:?}: {:?}", collector.verdicts()));
+            let shown = crate::wire::display_path(&home(provider).path);
+            assert_eq!(decision.status, VerdictStatus::Unknown, "{decision:?}");
+            assert!(
+                decision.reason.contains(&format!(
+                    "in home \"{}-share\" ({shown}), which is not available: its directory could not be looked at",
+                    provider.id()
+                )),
+                "{decision:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_held_home_keeps_its_rows_without_events_until_it_is_read() {
+        let agents = demo_snapshot().agents;
+        let row = &agents[0];
+        let held = Held {
+            homes: HashSet::from([row.home_id.clone()]),
+            ..Held::default()
+        };
+        let others: Vec<_> = agents
+            .iter()
+            .filter(|a| a.home_id != row.home_id)
+            .cloned()
+            .collect();
+        assert!(!others.is_empty());
+        let mut history = History::default();
+        history.observe(&agents, 1, false, &Held::default());
+        history.observe(&others, 2, false, &held);
+        // A gap records nothing and still keeps what the held home showed.
+        history.observe(&others, 3, true, &held);
+        assert!(history.events().is_empty(), "{:?}", history.events());
+        history.observe(&agents, 4, false, &Held::default());
+        assert!(history.events().is_empty(), "{:?}", history.events());
+        history.observe(&others, 5, false, &Held::default());
+        let events = history.events();
+        assert!(events.iter().all(|e| e.kind == EventKind::Ended));
+        let ended: HashSet<_> = events.iter().filter_map(|e| e.row_id.clone()).collect();
+        let expected: HashSet<_> = agents
+            .iter()
+            .filter(|a| a.home_id == row.home_id)
+            .map(|a| a.id.clone())
+            .collect();
+        assert_eq!(ended, expected);
+    }
+
+    #[test]
+    fn events_name_the_row_they_concern() {
+        let mut history = History::default();
+        let agents = demo_snapshot().agents;
+        history.observe(&agents[..1], 1, false, &Held::default());
+        history.observe(&agents[1..2], 2, false, &Held::default());
+        let events = history.events();
+        assert_eq!(events.len(), 2);
+        let ids: HashSet<_> = events.iter().filter_map(|e| e.row_id.as_deref()).collect();
+        assert_eq!(
+            ids,
+            HashSet::from([agents[0].id.as_str(), agents[1].id.as_str()])
+        );
+    }
+
+    #[test]
+    fn missing_evidence_is_not_a_confirmed_exit() {
+        let mut history = History::default();
+        history.observe(&demo_snapshot().agents, 1, false, &Held::default());
+        history.observe(&[], 2, false, &Held::default());
+        assert!(
+            history
+                .events()
+                .iter()
+                .all(|e| e.message.starts_with("No longer observed:"))
+        );
+    }
+}

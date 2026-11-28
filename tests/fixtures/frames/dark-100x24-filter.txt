@@ -1,0 +1,24 @@
+  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
+                                                                                                    
+ ╭ filter "gpt" · 6 of 17 · Esc clears ───────────────────────────────────────────────────────────╮ 
+ │ STATE         AGENT                         CONTEXT                  LAST ACTIVITY             │ 
+ │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │ ▍CODEX · codex-work   4 sessions        week  71% 4d     ○ 3h00  host 7700 · 3 threads         │ 
+ │ ? unknown     Old migration plan                      —                1d                      │ 
+ │ ○ idle        Debug Bluetooth pairing       ━━━━━   50k  12% +5.1k   3h57  shell               │ 
+ │ ⠹ working     API documentation             ━━━━━  121k  30% +8.7k     2s  edit                │ 
+ │ ⠦ working     └─ explorer · Map endpoints   ━━━━━   33k   8%           4s  shell               │ 
+ │ ❯ shell       Release checklist             ━━━━━  372k  93%           1s  shell               │ 
+ │ ▍CODEX · codex-personal   1 session   ✗ week 100% 5d15h  ● 1m                                  │ 
+ │ ◆ waiting     Garden planner                ╌╌╌╌╌   80k    ?          40s  apply_patch         │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS · 3 more · E ───────────────────────────────────────────────────────────────────────────╮ 
+ │   1s  ▲  Claude · scan fixtures started                                                        │ 
+ │   3m  ▲  Antigravity · Review the cache eviction started                                       │ 
+ │   4m  ▲  Claude · Audit renderer parity started                                                │ 
+ │   7m  ▲  Codex · Release checklist started                                                     │ 
+ │   9m  ▼  Antigravity · Draft the tile format notes ended                                       │ 
+ │  12m  ◆  Claude · sdk-docs-6f waiting                                                          │ 
+ │  15m  ▼  Claude · Lint the workspace ended                                                     │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+  q quit  ↑↓ select  / filter  Esc clear  E events  u usage  s settings  ? help           ◐ 2 gaps  

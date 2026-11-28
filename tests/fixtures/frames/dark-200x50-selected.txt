@@ -1,0 +1,50 @@
+  ◆    agents 12    working 7    waiting 2    shell 1    idle 4    suspended 1    quiet 1    unknown 1    subagents 5    │    cpu 38.6%    mem 2.5G    load 1.34 2.31 6.54     demo-host    ● 08:30:00  
+ ╭ PLAN ────────────────────────────────────────┬──────────────────────────────────────────────┬──────────────────────────────────────────────┬───────────────────────────────────────────────────────╮ 
+ │ ▍Claude Code  Max 20x                   ● 0m │ ▍codex-work  Business          ○ cached 3h00 │ ▍codex-personal  Plus                   ● 1m │ ▍Antigravity                            ● 0m          │ 
+ │   5h                   ━━━━━━━━━━   6% 2h26  │   5h                   ━━━━━━━━━━    – reset │   5h                   ╌╌╌╌╌╌╌╌╌╌    —       │   5h · Gemini          ━━━━━━━━━━  15% 3h10           │ 
+ │   week                 ━━━━━━━━━━  36% 2d18h │   week                 ━━━━━━━━━━  71% 4d    │ ✗ week                 ━━━━━━━━━━ 100% 5d15h │   5h · Claude          ━━━━━━━━━━   0%                │ 
+ │   week · Fable         ━━━━━━━━━━  58% 2d18h │                                              │   credits 1,200                              │   week · Gemini        ━━━━━━━━━━  30% 6d             │ 
+ │   resets 2 · 4d6h   extra 12%                │                                              │                                              │   week · Claude        ━━━━━━━━━━   0%                │ 
+ │                                              │                                              │                                              │   week · Argon         ━━━━━━━━━━   0%                │ 
+ ╰──────────────────────────────────────────────┴──────────────────────────────────────────────┴──────────────────────────────────────────────┴───────────────────────────────────────────────────────╯ 
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ STATE         SURFACE      AGENT                                 PROJECT                     MODEL               CONTEXT                  LAST ACTIVITY          UP   CPU              MEM     PID │ 
+ │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                                                                                     │ 
+ │ ○ idle        CLI          dev-72                                ~/Dev                       opus-5.5·high       ━━━━━  646k  65%          12h  Bash           1d3h   ▁▁▁▁▁▁▁  0.0    380M    3812 │ 
+ │ ‖ suspended   CLI          notes                                 ~/notes                     haiku-5.5·low       ━━━━━   12k   6%         2h00  Write          2h30       ▁▁▁  0.0    150M    5120 │ 
+ │ ⠦ working     T3 Code      ttam-ui                               ~/Projects/ttam             opus-5.5·high       ━━━━━  182k  18% +12k      3s  Edit           1h12   ▄▆█▆▅▄▅ 23.4    412M   41230 │ 
+ │ … quiet                    ├─ general-purpose · Check resize…                                opus-5.5·high       ━━━━━   41k   4%          18m  Bash            25m                                │ 
+ │ ⠼ working                  └─ Explore · Audit renderer parity                                opus-5.5·high       ━━━━━   64k   6% +3.1k     1s  Read            10m                                │ 
+ │ ⠏ working                     └─ scout · scan fixtures                                       haiku-5.5·low       ━━━━━   18k   9% +900      1s  Grep             4m                                │ 
+ │ ◆ waiting     SDK          sdk-docs-6f                           ~/Dev/…/sdk/reference       sonnet-5.5·med      ━━━━━  185k  18% +2.2k     8s  playwright·…    45m   ▁▂▂▂▂▁▂  2.1    290M    5520 │ 
+ │ ○ idle        CLI          dev-72                                ~/Dev                       opus-5.5·high       ↳ shared 3812               —                  30m        ▁▁  0.1    210M    6001 │ 
+ │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00                                                            host · 3 threads     ▁▁▂▁▁  1.2    340M    7700 │ 
+ │ ? unknown     app-server   Old migration plan                    ~/Dev/api                   gpt-6.1-sol·high              —                1d                 1d1h   ↳ 7700                       │ 
+ │›○ idle        CLI          Debug Bluetooth pairing               ~/Dev/firmware              gpt-6.1-sol·xhigh   ━━━━━   50k  12% +5.1k   3h57  shell          4h10   ↳ 7700                       │ 
+ │ ⠹ working     T3 Code      API documentation                     ~/Dev/api                   gpt-6.1-sol·high    ━━━━━  121k  30% +8.7k     2s  edit           1h30   ▂▂▄▂▃▃▃  6.8    220M    7801 │ 
+ │ ⠦ working                  └─ explorer · Map endpoints                                       gpt-6.1-sol·med     ━━━━━   33k   8%           4s  shell            5m                                │ 
+ │ ❯ shell       exec         Release checklist                     ~/Dev/release               gpt-6.1-sol·med     ━━━━━  372k  93%           1s  shell            7m   ↳ 7700                       │ 
+ │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                                                                                     │ 
+ │ ◆ waiting     CLI          Garden planner                        ~/Projects/garden           gpt-6.1·med         ╌╌╌╌╌   80k    ?          40s  apply_patch     50m       ▁▁▁  0.4    170M    9001 │ 
+ │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                                                                                                     │ 
+ │ ○ idle        CLI          Fix the flaky upload test             ~/Dev/uploader              gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command    2h40      ▁▁▁▁  0.0    160M    8420 │ 
+ │ ⠸ working     T3 Code      Port the tile cache to Rust           ~/Projects/atlas            gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command       —    ▁▂▃▂▃▂  4.6    270M    8810 │ 
+ │ ⠧ working                  └─ Reviewer · Review the cache evi…                               gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command      3m                                │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ DETAILS · Debug Bluetooth pairing ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ IDENTITY                                                          ACTIVITY                                                          RESOURCES AND USAGE                                            │ 
+ │ liveness  verified · exact live process identity                  state     idle                                                    cpu/mem   host 7700 · 1.2% · 340M · counted once for 3 threads │ 
+ │ pid       7700 · host shared by 3 threads                         source    rollout turn events                                     context   50k of 400k (12%) · rollout token_count last_token_… │ 
+ │ session   31b8e9f4…                                               last      3h57 ago · shell                                        window    400k · Codex token_count.info.model_context_window…  │ 
+ │ version   0.167.0                                                 model     gpt-6.1-sol                                             output    +5.1k since TTAM started                             │ 
+ │ surface   CLI · Codex thread row originator "codex-tui"           effort    xhigh                                                   stored    450k tokens · historical total, not context          │ 
+ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
+ ╭ EVENTS · 5 more · E ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │   1s  ▲  Claude · scan fixtures started                                                                                                                                                            │ 
+ │   3m  ▲  Antigravity · Review the cache eviction started                                                                                                                                           │ 
+ │   4m  ▲  Claude · Audit renderer parity started                                                                                                                                                    │ 
+ │   7m  ▲  Codex · Release checklist started                                                                                                                                                         │ 
+ │   9m  ▼  Antigravity · Draft the tile format notes ended                                                                                                                                           │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+   q  quit    ↑↓  select    /  filter    Esc  clear    Enter  open    x  kill    p e h c  panes    E  events    u  usage    s  settings    ?  help                      ◐ 2 coverage gaps · scan 38 ms  

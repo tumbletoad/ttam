@@ -1,0 +1,483 @@
+{
+  "schema_version": 8,
+  "captured_at_ms": 1794385800000,
+  "homes": [
+    {
+      "id": "claude-b714bc28e4408efa",
+      "provider": "claude",
+      "label": "claude",
+      "path": "/home/synthetic/.claude",
+      "present": true
+    },
+    {
+      "id": "codex-cbd508d19f5b3b64",
+      "provider": "codex",
+      "label": "spare",
+      "path": "/home/synthetic/.codex-spare",
+      "present": false
+    },
+    {
+      "id": "codex-67dd2d595b7d0b57",
+      "provider": "codex",
+      "label": "free",
+      "path": "/home/synthetic/.codex-free",
+      "present": true
+    },
+    {
+      "id": "codex-08ba4b466433fcbe",
+      "provider": "codex",
+      "label": "codex",
+      "path": "/home/synthetic/.codex",
+      "present": true
+    },
+    {
+      "id": "antigravity-e479ca2c41d604b0",
+      "provider": "antigravity",
+      "label": "expired",
+      "path": "/home/synthetic/profiles/expired/antigravity-acp",
+      "present": true
+    },
+    {
+      "id": "antigravity-7457181eeb650f4a",
+      "provider": "antigravity",
+      "label": "shared",
+      "path": "/home/synthetic/profiles/shared/antigravity-acp",
+      "present": true
+    },
+    {
+      "id": "antigravity-2d0fccd0b24d4ef3",
+      "provider": "antigravity",
+      "label": "antigravity-cli",
+      "path": "/home/synthetic/.gemini/antigravity-cli",
+      "present": true
+    },
+    {
+      "id": "cursor-b921971811ae6f8a",
+      "provider": "cursor",
+      "label": "cursor",
+      "path": "/home/synthetic/.cursor",
+      "present": true
+    },
+    {
+      "id": "grok-863b08921f53963c",
+      "provider": "grok",
+      "label": "busy",
+      "path": "/home/synthetic/.grok-busy",
+      "present": true
+    },
+    {
+      "id": "grok-681dce5fda1308be",
+      "provider": "grok",
+      "label": "grok",
+      "path": "/home/synthetic/.grok",
+      "present": true
+    }
+  ],
+  "account_usage": [
+    {
+      "provider": "claude",
+      "home_id": "claude-b714bc28e4408efa",
+      "profile": "claude",
+      "same_account": null,
+      "plan": "Claude Max",
+      "windows": [
+        {
+          "scope": null,
+          "kind": "session",
+          "label": null,
+          "used_percent": 6.0,
+          "window_minutes": 300,
+          "resets_at_ms": 1794394560000,
+          "limited": null,
+          "observed_at_ms": 1794385799000
+        },
+        {
+          "scope": "Synthetic model",
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 40.0,
+          "window_minutes": 10080,
+          "resets_at_ms": 1794558600000,
+          "limited": null,
+          "observed_at_ms": 1794385799000
+        }
+      ],
+      "observed_at_ms": 1794385799000,
+      "source": "live Claude usage service",
+      "note": null,
+      "status": {
+        "live": true,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": {
+        "reading": {
+          "available": 2,
+          "next_expires_at_ms": 1794731400000,
+          "observed_at_ms": 1794385799000
+        },
+        "error": null,
+        "unavailable": null
+      }
+    },
+    {
+      "provider": "codex",
+      "home_id": "codex-cbd508d19f5b3b64",
+      "profile": "spare",
+      "same_account": null,
+      "plan": null,
+      "windows": [],
+      "observed_at_ms": null,
+      "source": "cached Codex rollout rate_limits",
+      "note": "Home directory is missing: no usage reading, and no account query until it appears.",
+      "status": {
+        "live": false,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": null
+    },
+    {
+      "provider": "codex",
+      "home_id": "codex-67dd2d595b7d0b57",
+      "profile": "free",
+      "same_account": null,
+      "plan": "free",
+      "windows": [
+        {
+          "scope": null,
+          "kind": "monthly",
+          "label": null,
+          "used_percent": 12.0,
+          "window_minutes": null,
+          "resets_at_ms": null,
+          "limited": null,
+          "observed_at_ms": 1794385799000
+        }
+      ],
+      "observed_at_ms": 1794385799000,
+      "source": "live Codex app-server account query",
+      "note": null,
+      "status": {
+        "live": true,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": null
+    },
+    {
+      "provider": "codex",
+      "home_id": "codex-08ba4b466433fcbe",
+      "profile": "codex",
+      "same_account": null,
+      "plan": "plus",
+      "windows": [
+        {
+          "scope": null,
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 100.0,
+          "window_minutes": 10080,
+          "resets_at_ms": 1794645000000,
+          "limited": "weekly",
+          "observed_at_ms": 1794385799000
+        },
+        {
+          "scope": "synthetic-bucket",
+          "kind": "session",
+          "label": null,
+          "used_percent": 100.0,
+          "window_minutes": 300,
+          "resets_at_ms": null,
+          "limited": "rate_limit_reached",
+          "observed_at_ms": 1794385799000
+        }
+      ],
+      "observed_at_ms": 1794385799000,
+      "source": "live Codex app-server account query",
+      "note": null,
+      "status": {
+        "live": true,
+        "refreshing": false,
+        "limited": "weekly",
+        "credits": {
+          "has_credits": true,
+          "unlimited": false,
+          "balance": "1,200"
+        },
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": null
+    },
+    {
+      "provider": "antigravity",
+      "home_id": "antigravity-e479ca2c41d604b0",
+      "profile": "expired",
+      "same_account": "antigravity-e479ca2c41d604b0",
+      "plan": null,
+      "windows": [],
+      "observed_at_ms": null,
+      "source": "Antigravity quota summary",
+      "note": null,
+      "status": {
+        "live": false,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": "Sign-in expired: start Antigravity. Any Antigravity launch renews the saved sign-in, agy models among them, without a model turn.",
+        "extra_usage": null,
+        "unusable_sign_in": "expired"
+      },
+      "reset_credits": null
+    },
+    {
+      "provider": "antigravity",
+      "home_id": "antigravity-7457181eeb650f4a",
+      "profile": "shared",
+      "same_account": null,
+      "plan": null,
+      "windows": [],
+      "observed_at_ms": null,
+      "source": "Antigravity quota summary",
+      "note": null,
+      "status": {
+        "live": false,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": "The Antigravity sign-in names no account, so whose usage it would read is unknown and nothing is asked.",
+        "extra_usage": null,
+        "unusable_sign_in": "names_no_account"
+      },
+      "reset_credits": null
+    },
+    {
+      "provider": "antigravity",
+      "home_id": "antigravity-2d0fccd0b24d4ef3",
+      "profile": "antigravity-cli",
+      "same_account": "antigravity-e479ca2c41d604b0",
+      "plan": null,
+      "windows": [
+        {
+          "scope": "Gemini Models",
+          "kind": "session",
+          "label": null,
+          "used_percent": 25.0,
+          "window_minutes": 300,
+          "resets_at_ms": 1794396600000,
+          "limited": null,
+          "observed_at_ms": 1794385799000
+        },
+        {
+          "scope": "Gemini Models",
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 50.0,
+          "window_minutes": 10080,
+          "resets_at_ms": 1794731400000,
+          "limited": null,
+          "observed_at_ms": 1794385799000
+        },
+        {
+          "scope": "Claude and GPT models",
+          "kind": "session",
+          "label": null,
+          "used_percent": 81.25,
+          "window_minutes": 300,
+          "resets_at_ms": 1794389400000,
+          "limited": null,
+          "observed_at_ms": 1794385799000
+        },
+        {
+          "scope": "Claude and GPT models",
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 31.25,
+          "window_minutes": 10080,
+          "resets_at_ms": 1794817800000,
+          "limited": null,
+          "observed_at_ms": 1794385799000
+        },
+        {
+          "scope": "Gemini Argon",
+          "kind": "session",
+          "label": null,
+          "used_percent": 0.0,
+          "window_minutes": 300,
+          "resets_at_ms": null,
+          "limited": null,
+          "observed_at_ms": 1794385799000
+        },
+        {
+          "scope": "Gemini Argon",
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 0.0,
+          "window_minutes": 10080,
+          "resets_at_ms": null,
+          "limited": null,
+          "observed_at_ms": 1794385799000
+        }
+      ],
+      "observed_at_ms": 1794385799000,
+      "source": "live Antigravity quota summary",
+      "note": null,
+      "status": {
+        "live": true,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": null
+    },
+    {
+      "provider": "cursor",
+      "home_id": "cursor-b921971811ae6f8a",
+      "profile": "cursor",
+      "same_account": null,
+      "plan": null,
+      "windows": [
+        {
+          "scope": null,
+          "kind": "monthly",
+          "label": null,
+          "used_percent": 21.0,
+          "window_minutes": 43200,
+          "resets_at_ms": 1796113800000,
+          "limited": null,
+          "observed_at_ms": 1794385799000
+        },
+        {
+          "scope": "Auto and Composer",
+          "kind": "monthly",
+          "label": null,
+          "used_percent": 31.5,
+          "window_minutes": 43200,
+          "resets_at_ms": 1796113800000,
+          "limited": null,
+          "observed_at_ms": 1794385799000
+        },
+        {
+          "scope": "Other models",
+          "kind": "monthly",
+          "label": null,
+          "used_percent": 12.0,
+          "window_minutes": 43200,
+          "resets_at_ms": 1796113800000,
+          "limited": null,
+          "observed_at_ms": 1794385799000
+        }
+      ],
+      "observed_at_ms": 1794385799000,
+      "source": "live Cursor period usage",
+      "note": "The account line is the share of the whole plan used this billing cycle. Each part under it is a share of its own allowance, so the parts do not add up to it.",
+      "status": {
+        "live": true,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": null
+    },
+    {
+      "provider": "grok",
+      "home_id": "grok-863b08921f53963c",
+      "profile": "busy",
+      "same_account": "grok-863b08921f53963c",
+      "plan": null,
+      "windows": [],
+      "observed_at_ms": null,
+      "source": "Grok billing",
+      "note": "No successful live account reading yet.",
+      "status": {
+        "live": false,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": "Grok's billing service turned the request away (a rate limit).",
+        "retry_at_ms": 1794385829000,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": null
+    },
+    {
+      "provider": "grok",
+      "home_id": "grok-681dce5fda1308be",
+      "profile": "grok",
+      "same_account": "grok-863b08921f53963c",
+      "plan": null,
+      "windows": [
+        {
+          "scope": null,
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 22.0,
+          "window_minutes": 10080,
+          "resets_at_ms": 1794817800000,
+          "limited": null,
+          "observed_at_ms": 1794385799000
+        }
+      ],
+      "observed_at_ms": 1794385799000,
+      "source": "live Grok billing",
+      "note": null,
+      "status": {
+        "live": true,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": null
+    }
+  ],
+  "diagnostics": [
+    {
+      "severity": "info",
+      "source": "codex:spare",
+      "message": "Home directory is not present."
+    }
+  ]
+}

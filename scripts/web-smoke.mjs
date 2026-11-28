@@ -1,0 +1,1282 @@
+#!/usr/bin/env node
+// The web page in a real browser: starts `ttam --demo -i 1 web` and a
+// headless Edge or Chrome of its own, with a new temporary profile, drives
+// the page over the DevTools protocol, and ends both again. A tab of its own
+// drives the dialog that ends a session, where the demo ends nothing. Node 22
+// or later, no package.
+//
+//   node scripts/web-smoke.mjs [ttam binary] [--browser <path>] [--hidden-ms <ms>] [--idle-ms <ms>] [--shots <dir>]
+//
+// The binary defaults to target/release/ttam. With --shots it also writes the
+// live page, dark and light, at a few window sizes, a PLAN block open, a
+// chosen row, forced colours, the dialog to end a session and its outcome, and the cases below
+// as PNG files into <dir>. Some checks change
+// the demo's snapshot answers in the browser before the page reads them:
+// the longest values a user, an agent or a provider controls, an unusable
+// sign-in, and a refresh that reorders the rows. It prints one line per check and the
+// measured figures, never the link or its token, and exits 1 when a check
+// fails. The token reaches the browser over the protocol, so it is in no
+// process's command line.
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const WINDOWS = process.platform === "win32";
+const LIVE_MS = 5000;
+const ENDED_MS = 3000;
+/** How long ttam web may take to print its link. */
+const STARTED_MS = 20_000;
+
+const args = process.argv.slice(2);
+/** @param {string} name */
+function option(name) {
+  const at = args.indexOf(name);
+  if (at === -1) return undefined;
+  const [value] = args.splice(at, 2).slice(1);
+  if (value === undefined) throw new Error(`${name} needs a value`);
+  return value;
+}
+const browserPath = option("--browser") ?? findBrowser();
+const hiddenMs = Number(option("--hidden-ms") ?? 30_000);
+const idleMs = Number(option("--idle-ms") ?? 60_000);
+const shots = option("--shots");
+const SIZES = [
+  [1920, 1080],
+  [1440, 900],
+  [1024, 768],
+  [390, 844],
+];
+const ttamPath = args[0] ?? join(ROOT, "target", "release", WINDOWS ? "ttam.exe" : "ttam");
+
+function findBrowser() {
+  const candidates = WINDOWS
+    ? [
+        join(process.env["ProgramFiles(x86)"] ?? "", "Microsoft", "Edge", "Application", "msedge.exe"),
+        join(process.env["ProgramFiles"] ?? "", "Microsoft", "Edge", "Application", "msedge.exe"),
+        join(process.env["ProgramFiles"] ?? "", "Google", "Chrome", "Application", "chrome.exe"),
+      ]
+    : ["/usr/bin/microsoft-edge", "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
+  const found = candidates.find((path) => existsSync(path));
+  if (found === undefined) throw new Error("no Edge or Chrome found: pass --browser <path>");
+  return found;
+}
+
+let failed = false;
+/** Whether this script has ended ttam web. */
+let ended = false;
+let token = "";
+let run = "";
+/** The tokens and marks of every run this script started. @type {string[]} */
+const secrets = [];
+/** Any text this script prints, with the runs' tokens and marks taken out. @param {string} text */
+const clean = (text) => {
+  for (const secret of secrets) text = text.split(secret).join("<secret>");
+  return text;
+};
+/** @param {boolean} ok @param {string} what */
+function check(ok, what) {
+  if (!ok) failed = true;
+  console.log(`${ok ? "ok  " : "FAIL"} ${clean(what)}`);
+}
+/** @param {string} what */
+const note = (what) => console.log(`     ${clean(what)}`);
+const sleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** @param {import("node:child_process").ChildProcess} child */
+function exited(child, ms) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), ms);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+}
+
+/**
+ * Starts ttam web and reads what it prints until the stop line.
+ * @returns {Promise<{ child: import("node:child_process").ChildProcessWithoutNullStreams, origin: string, token: string, run: string, banner: string[] }>}
+ */
+function startTtam() {
+  const child = spawn(ttamPath, ["--demo", "-i", "1", "web"], { stdio: ["ignore", "pipe", "inherit"] });
+  return new Promise((resolve, reject) => {
+    let out = "";
+    let settled = false;
+    /** Ends the start: ttam goes too unless it started. @param {string | null} why */
+    const settle = (why) => {
+      if (settled) return false;
+      settled = true;
+      clearTimeout(timer);
+      if (why !== null) {
+        child.kill();
+        reject(new Error(why));
+      }
+      return true;
+    };
+    // A ttam that exits early or prints nothing must not hold the check.
+    const timer = setTimeout(() => settle(`ttam printed no link within ${STARTED_MS} ms`), STARTED_MS);
+    child.on("error", (error) => settle(`ttam did not start: ${error.message}`));
+    child.on("exit", (code, signal) => settle(`ttam exited before it printed its link (code ${code}, signal ${signal})`));
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      out += chunk;
+      if (settled || !/Ctrl-C stops it\.\r?\n/.test(out)) return;
+      const link = /^TTAM web: (http:\/\/127\.0\.0\.1:[0-9]+)\/#token=([0-9a-f]{64})&run=([0-9a-f]{64})\r?\n/.exec(out);
+      if (link === null) return void settle("ttam web's first line is not a link to 127.0.0.1 with a token and a fingerprint");
+      const [, origin = "", token = "", run = ""] = link;
+      secrets.push(token, run);
+      settle(null);
+      resolve(/** @type {any} */ ({ child, origin, token, run, banner: out.split(/\r?\n/).slice(1, -1) }));
+    });
+  });
+}
+
+/** Starts the browser on a new profile and connects to it. */
+async function startBrowser(profile) {
+  const child = spawn(
+    browserPath,
+    [
+      "--headless=new",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-extensions",
+      "--disable-sync",
+      "--disable-default-apps",
+      "--disable-background-networking",
+      "--disable-component-update",
+      "about:blank",
+    ],
+    { stdio: "ignore" },
+  );
+  const portFile = join(profile, "DevToolsActivePort");
+  for (let waited = 0; !existsSync(portFile); waited += 50) {
+    if (waited > 20_000 || child.exitCode !== null) throw new Error("the browser opened no DevTools port");
+    await sleep(50);
+  }
+  let lines = [];
+  while (lines.length < 2) {
+    lines = readFileSync(portFile, "utf8").split("\n").filter(Boolean);
+    if (lines.length < 2) await sleep(50);
+  }
+  const socket = new WebSocket(`ws://127.0.0.1:${lines[0]}${lines[1]}`);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener("open", resolve, { once: true });
+    socket.addEventListener("error", () => reject(new Error("no DevTools connection")), { once: true });
+  });
+  return { child, cdp: protocol(socket) };
+}
+
+/** A DevTools protocol connection with flattened sessions. @param {WebSocket} socket */
+function protocol(socket) {
+  let next = 1;
+  /** @type {Map<number, { method: string, resolve: (v: any) => void, reject: (e: Error) => void }>} */
+  const pending = new Map();
+  /** @type {((message: any) => void)[]} */
+  const listeners = [];
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(String(event.data));
+    if (message.id !== undefined) {
+      const call = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.error) call?.reject(new Error(`${call?.method}: ${message.error.message}`));
+      else call?.resolve(message.result);
+    } else for (const listen of listeners) listen(message);
+  });
+  return {
+    /** @param {string} method @param {object} [params] @param {string} [sessionId] */
+    send(method, params = {}, sessionId) {
+      const id = next++;
+      socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+      return new Promise((resolve, reject) => pending.set(id, { method, resolve, reject }));
+    },
+    /** @param {(message: any) => void} listen */
+    on: (listen) => void listeners.push(listen),
+    close: () => socket.close(),
+  };
+}
+
+/** A tab and what it saw: its problems, its requests and their sizes. */
+async function openTab(cdp, name, origin, newWindow = false) {
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank", newWindow });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  const tab = {
+    name,
+    targetId,
+    /** @type {string[]} */
+    problems: [],
+    /** @type {{ url: string, at: number }[]} */
+    requests: [],
+    /** @type {Map<string, string>} */
+    urls: new Map(),
+    /** Bytes received per URL path. @type {Map<string, number>} */
+    bytes: new Map(),
+    /** Generations of the snapshot answers, in order of arrival. @type {number[]} */
+    generations: [],
+    /** What changes each snapshot answer before the page reads it, while the Fetch domain is on. @type {((snapshot: any) => void) | null} */
+    rewrite: null,
+    /** The paused answers being changed. @type {Set<Promise<void>>} */
+    rewriting: new Set(),
+    /** @param {string} method @param {object} [params] */
+    send: (method, params) => cdp.send(method, params, sessionId),
+    /** Calls waiting for an event of this tab; each returns true once it has what it waits for. @type {Set<(method: string, params: any) => boolean>} */
+    waiting: new Set(),
+  };
+  cdp.on((message) => {
+    if (message.sessionId !== sessionId) return;
+    const { method, params } = message;
+    for (const wait of tab.waiting) if (wait(method, params)) tab.waiting.delete(wait);
+    if (method === "Runtime.exceptionThrown") tab.problems.push(`exception: ${params.exceptionDetails.text} ${params.exceptionDetails.exception?.description ?? ""}`);
+    if (method === "Runtime.consoleAPICalled" && (params.type === "error" || params.type === "warning" || params.type === "assert")) {
+      tab.problems.push(`console ${params.type}: ${params.args.map((a) => a.value ?? a.description).join(" ")}`);
+    }
+    if (method === "Log.entryAdded" && (params.entry.level === "error" || params.entry.level === "warning")) {
+      const { source, level, text, url = "" } = params.entry;
+      // A request to a server this script ended fails, as it should.
+      const ending = ended && source === "network" && url.startsWith(origin);
+      if (!ending) tab.problems.push(`log ${source} ${level}: ${text} ${url}`);
+    }
+    if (method === "Audits.issueAdded") tab.problems.push(`issue: ${params.issue.code}`);
+    // Fetch.disable lets the browser continue an answer still paused, so one
+    // that pauses after the rewrite ended is left to it.
+    if (method === "Fetch.requestPaused" && tab.rewrite !== null) {
+      const { requestId, responseStatusCode, responseHeaders = [] } = params;
+      const change = tab.rewrite;
+      const done = tab
+        .send("Fetch.getResponseBody", { requestId })
+        .then(({ body, base64Encoded }) => {
+          const line = JSON.parse(base64Encoded ? Buffer.from(body, "base64").toString("utf8") : body);
+          if (responseStatusCode === 200) change(line.snapshot);
+          const out = Buffer.from(JSON.stringify(line), "utf8");
+          const headers = responseHeaders.filter((/** @type {any} */ h) => h.name.toLowerCase() !== "content-length");
+          headers.push({ name: "Content-Length", value: String(out.length) });
+          return tab.send("Fetch.fulfillRequest", { requestId, responseCode: responseStatusCode, responseHeaders: headers, body: out.toString("base64") });
+        })
+        .catch((/** @type {Error} */ error) => void tab.problems.push(`rewrite: ${error.message}`))
+        .finally(() => tab.rewriting.delete(done));
+      tab.rewriting.add(done);
+    }
+    if (method === "Network.requestWillBeSent") {
+      const url = new URL(params.request.url);
+      tab.requests.push({ url: url.pathname, at: performance.now() });
+      tab.urls.set(params.requestId, url.pathname);
+    }
+    if (method === "Network.loadingFinished") {
+      const path = tab.urls.get(params.requestId);
+      if (path !== undefined) tab.bytes.set(path, params.encodedDataLength);
+      if (path === "/api/snapshot") {
+        tab
+          .send("Network.getResponseBody", { requestId: params.requestId })
+          .then(({ body }) => tab.generations.push(JSON.parse(body).snapshot.generation))
+          .catch(() => {});
+      }
+    }
+  });
+  for (const domain of ["Runtime", "Log", "Network", "Page", "Audits"]) await tab.send(`${domain}.enable`);
+  await tab.send("Page.setLifecycleEventsEnabled", { enabled: true });
+  return tab;
+}
+
+/** @param {any} tab @param {string} expression */
+async function evaluate(tab, expression) {
+  const { result } = await tab.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  return result.value;
+}
+
+/** The column headers the page shows. */
+const HEADERS = `[...document.querySelectorAll("#agents [role=columnheader]")].filter((c) => c.checkVisibility()).map((c) => c.innerText).join(" ")`;
+/** The demo's first row in the terminal's order: the oldest Claude Code session. */
+const FIRST_ROW = "claude-dev-72";
+
+/** Waits until `expression` gives a value other than null; that value, or null. */
+async function waitFor(tab, expression, within) {
+  const began = performance.now();
+  while (performance.now() - began <= within) {
+    const value = await evaluate(tab, expression).catch(() => null);
+    if (value !== null && value !== undefined) return value;
+    await sleep(50);
+  }
+  return null;
+}
+
+const statusOf = (tab) => evaluate(tab, `document.getElementById("status")?.dataset.status ?? null`);
+
+/** Waits until the tab's status is one of `states`; the time it took, or null. */
+async function waitStatus(tab, states, within) {
+  const began = performance.now();
+  while (performance.now() - began <= within) {
+    const status = await statusOf(tab).catch(() => null);
+    if (states.includes(status)) return Math.round(performance.now() - began);
+    await sleep(50);
+  }
+  return null;
+}
+
+/**
+ * Sends `method`, Page.navigate or Page.reload, and waits until the new
+ * document has loaded. Their answer comes when the load has only begun, and a
+ * document from another site commits in another renderer: a page call sent
+ * before then reaches the frame that is going away and fails with "Not
+ * attached to an active page". A navigation that only changes the fragment
+ * loads nothing.
+ * @param {any} tab @param {"Page.navigate" | "Page.reload"} method @param {object} [params]
+ */
+async function load(tab, method, params = {}) {
+  const { frameTree } = await tab.send("Page.getFrameTree");
+  const { id, loaderId: before } = frameTree.frame;
+  /** @type {(method: string, params: any) => boolean} */
+  let wait = () => false;
+  /** @type {Promise<boolean>} */
+  const loaded = new Promise((resolve) => {
+    wait = (event, p) => {
+      const done = event === "Page.lifecycleEvent" && p.name === "load" && p.frameId === id && p.loaderId !== before;
+      if (done) resolve(true);
+      return done;
+    };
+    tab.waiting.add(wait);
+  });
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
+  try {
+    const answer = await tab.send(method, params);
+    if (answer.errorText) throw new Error(`${method}: ${answer.errorText}`);
+    if (method === "Page.navigate" && answer.loaderId === undefined) return;
+    const late = new Promise((resolve) => (timer = setTimeout(() => resolve(false), LIVE_MS)));
+    if (!(await Promise.race([loaded, late]))) throw new Error(`${method}: no new document loaded within ${LIVE_MS} ms`);
+  } finally {
+    clearTimeout(timer);
+    tab.waiting.delete(wait);
+  }
+}
+
+/** @param {any} tab @param {string} url */
+const navigate = (tab, url) => load(tab, "Page.navigate", { url });
+
+/** Writes the tab's page in each colour scheme and size into `dir`, the phone's whole page too. */
+async function shoot(tab, dir) {
+  mkdirSync(dir, { recursive: true });
+  for (const scheme of ["dark", "light"]) {
+    await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+    for (const [width, height] of SIZES) {
+      await resize(tab, width, height);
+      note(`${scheme} ${width}x${height}: ${await evaluate(tab, HEADERS)}; PLAN ${await evaluate(tab, PLAN_BLOCKS)}`);
+      await capture(tab, join(dir, `web-${scheme}-${width}x${height}.png`));
+      if (width < 600) await capture(tab, join(dir, `web-${scheme}-${width}x${height}-page.png`), true);
+    }
+  }
+  await tab.send("Emulation.clearDeviceMetricsOverride");
+  await tab.send("Emulation.setEmulatedMedia", { features: [] });
+  note(`shots: ${SIZES.length * 2 + 2} in ${dir}`);
+}
+
+/** @param {any} tab @param {number} width @param {number} height @param {number} [scale] */
+async function resize(tab, width, height, scale = 1) {
+  await tab.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: width < 600 });
+  await sleep(300);
+}
+
+/** @param {any} tab @param {string} file @param {boolean} [whole] The whole page rather than the viewport. */
+async function capture(tab, file, whole = false) {
+  const { data } = await tab.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: whole });
+  writeFileSync(file, Buffer.from(data, "base64"));
+}
+
+/** Presses `key` as a keyboard does. @param {any} tab @param {string} key */
+async function press(tab, key) {
+  const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, " ": 32 };
+  const code = /** @type {Record<string, number>} */ (codes)[key];
+  const name = key === " " ? "Space" : key;
+  const text = key === "Enter" ? { text: "\r" } : key === " " ? { text: " " } : {};
+  await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: name, windowsVirtualKeyCode: code, ...text });
+  await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: name, windowsVirtualKeyCode: code });
+  await sleep(100);
+}
+
+/** Clicks the middle of the element `selector` names, scrolled into view. @param {any} tab @param {string} selector */
+async function click(tab, selector) {
+  const box = await evaluate(tab, `(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({ block: "nearest" }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  for (const type of ["mousePressed", "mouseReleased"]) await tab.send("Input.dispatchMouseEvent", { type, x: box[0], y: box[1], button: "left", clickCount: 1 });
+  await sleep(100);
+}
+
+/** What DETAILS names, or null while it is hidden. */
+const DETAILS = `document.getElementById("details-pane").hidden ? null : document.getElementById("details-heading").textContent`;
+/** The agent row with the keyboard's focus. */
+const FOCUSED = `document.activeElement?.dataset?.rowId ?? null`;
+
+/** The focused PLAN block's head: its label, whether it is open, and its block's details, or null where no head has the focus. */
+const HEAD = `(() => {
+  const head = document.activeElement;
+  if (!head?.classList.contains("b-head")) return null;
+  return { label: head.getAttribute("aria-label"), expanded: head.getAttribute("aria-expanded"), details: head.closest(".block").querySelector(".b-details")?.innerText ?? null };
+})()`;
+
+/** What each group line of AGENTS shows of its usage: its text where it is whole within its room on the line, `hidden` where it wrapped away, `cut` where it is partly shown. */
+const USAGE = `[...document.querySelectorAll("#agents .group .c-title")].map((cell) => {
+  const said = cell.querySelector(".said");
+  if (said === null) return "none";
+  const [c, room, s] = [cell, said.parentElement, said].map((e) => e.getBoundingClientRect());
+  if (s.top < c.top - 1 || s.bottom > c.bottom + 1) return "hidden";
+  return s.right <= room.right + 1 ? said.innerText.replace(/\\s+/g, " ") : "cut";
+})`;
+
+/**
+ * A group line's usage and a PLAN block opened and closed by keys and by a
+ * tap, open across a refresh; with `dir`, shots of the page with one block
+ * open at each width.
+ */
+async function openBlock(tab, dir) {
+  await resize(tab, 1440, 900);
+  const usage = await evaluate(tab, USAGE);
+  check(usage.length === 4 && usage.every((u) => /^(✗ )?\S.* +\d+% \S.*[●○]/u.test(u)), `1440px: each group line shows its account's main limit, share, reset and state (${usage.join(" | ")})`);
+  await evaluate(tab, `document.activeElement?.blur(), window.scrollTo(0, 0)`);
+  await press(tab, "Tab");
+  const closed = await evaluate(tab, HEAD);
+  check(closed?.expanded === "false" && closed.details === null, `Tab lands on the first PLAN block's head, a button that says it is closed (${closed?.label})`);
+  await press(tab, "Enter");
+  const opened = await evaluate(tab, HEAD);
+  const lines = opened?.details?.split("\n") ?? [];
+  check(opened?.expanded === "true" && lines.some((l) => l.startsWith("source")) && lines.some((l) => l.startsWith("read")), `Enter opens it to its account's details (${lines.slice(0, 4).join(" / ")})`);
+  await sleep(1200);
+  const kept = await evaluate(tab, HEAD);
+  check(kept?.expanded === "true" && kept.details !== null && kept.label === opened?.label, "a refresh keeps it open and the focus on its head");
+  if (dir !== undefined) {
+    for (const [width, height] of SIZES) {
+      await resize(tab, width, height);
+      await evaluate(tab, `window.scrollTo(0, 0)`);
+      note(`open block at ${width}x${height}: group lines ${(await evaluate(tab, USAGE)).join(" | ")}`);
+      await capture(tab, join(dir, `web-dark-${width}x${height}-open.png`));
+    }
+    await resize(tab, 1440, 900);
+  }
+  await press(tab, " ");
+  const shut = await evaluate(tab, HEAD);
+  check(shut?.expanded === "false" && shut.details === null, "Space closes it, the focus still on its head");
+  await resize(tab, 390, 844);
+  const tapped = `document.querySelector("#plan .block:nth-child(2)")`;
+  await click(tab, "#plan .block:nth-child(2) .b-limit");
+  check((await evaluate(tab, `${tapped}.querySelector(".b-head").getAttribute("aria-expanded") + " " + (${tapped}.querySelector(".b-details") !== null)`)) === "true true", "390px: a tap on a block's limit line opens it");
+  await click(tab, "#plan .block:nth-child(2) .b-details");
+  check((await evaluate(tab, `${tapped}.querySelector(".b-details") !== null`)) === true, "and a tap on its details leaves it open");
+  await click(tab, "#plan .block:nth-child(2) .b-head");
+  check((await evaluate(tab, `${tapped}.querySelector(".b-head").getAttribute("aria-expanded") + " " + (${tapped}.querySelector(".b-details") !== null)`)) === "false false", "and a tap on its head closes it");
+  await tab.send("Emulation.clearDeviceMetricsOverride");
+}
+
+/** Choosing a row by keys and by pointer, and what it shows; shots with `dir`. */
+async function choose(tab, dir) {
+  await resize(tab, 1440, 900);
+  const rows = await evaluate(tab, `[...document.querySelectorAll("#agents [data-row-id]")].map((row) => [row.dataset.rowId, row.querySelector(".c-agent")?.title ?? ""])`);
+  const [fourth, title] = rows[3];
+  // A subagent's AGENT cell names its kind before its name.
+  const name = title.split(" · ").at(-1);
+  // PLAN's blocks come first, a button each.
+  await evaluate(tab, `document.querySelector("#plan .block:last-child .b-head").focus(), window.scrollTo(0, 0)`);
+  await press(tab, "Tab");
+  check((await evaluate(tab, FOCUSED)) === rows[0][0], `Tab from PLAN's last block lands on the first row (${await evaluate(tab, FOCUSED)})`);
+  for (let n = 0; n < 3; n += 1) await press(tab, "ArrowDown");
+  await press(tab, "Enter");
+  const shown = await evaluate(tab, DETAILS);
+  check(shown === `DETAILS · ${name}`, `Down three times and Enter: DETAILS names row 4 (${shown})`);
+  check((await evaluate(tab, `document.querySelector('[data-row-id="${fourth}"]').getAttribute("aria-selected")`)) === "true", "and the row is selected for a screen reader");
+  await sleep(1200);
+  check((await evaluate(tab, DETAILS)) === shown && (await evaluate(tab, FOCUSED)) === fourth, "a refresh keeps the choice and the focus");
+  if (dir !== undefined) {
+    await capture(tab, join(dir, "web-dark-1440x900-chosen.png"));
+    await evaluate(tab, `document.getElementById("details-pane").scrollIntoView({ block: "nearest" })`);
+    await capture(tab, join(dir, "web-dark-1440x900-details.png"));
+    await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+    await sleep(300);
+    await capture(tab, join(dir, "web-forced-1440x900-chosen.png"));
+    await tab.send("Emulation.setEmulatedMedia", { features: [] });
+    await evaluate(tab, `window.scrollTo(0, 0)`);
+  }
+  await press(tab, "Enter");
+  check((await evaluate(tab, DETAILS)) === null && (await evaluate(tab, FOCUSED)) === fourth, "Enter again closes DETAILS and the focus stays on row 4");
+  await press(tab, "Enter");
+  await press(tab, "Escape");
+  check((await evaluate(tab, DETAILS)) === null && (await evaluate(tab, FOCUSED)) === fourth, "Escape closes DETAILS and the focus stays on row 4");
+  await resize(tab, 390, 844);
+  const second = rows[1][0];
+  await click(tab, `[data-row-id="${second}"]`);
+  check((await evaluate(tab, DETAILS)) !== null && (await evaluate(tab, `document.querySelector('[data-row-id="${second}"]').dataset.chosen`)) === "", "a tap chooses a row at a phone's width");
+  if (dir !== undefined) {
+    await capture(tab, join(dir, "web-dark-390x844-tapped.png"));
+    await capture(tab, join(dir, "web-dark-390x844-tapped-page.png"), true);
+    await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+    await sleep(300);
+    // A shot beyond the viewport drops the emulated media, so this one is the viewport's.
+    await capture(tab, join(dir, "web-forced-390x844-tapped.png"));
+    await tab.send("Emulation.setEmulatedMedia", { features: [] });
+  }
+  await click(tab, `[data-row-id="${second}"]`);
+  check((await evaluate(tab, DETAILS)) === null, "and tapping it again lets it go");
+  await tab.send("Emulation.clearDeviceMetricsOverride");
+}
+
+/**
+ * Runs `run` while every snapshot answer is changed by `change`, from the
+ * first answer that was; the answers go back to the demo's after.
+ * @param {any} tab @param {(snapshot: any) => void} change @param {() => Promise<void>} run
+ */
+async function rewritten(tab, change, run) {
+  const from = tab.generations.length;
+  tab.rewrite = change;
+  await tab.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/snapshot", requestStage: "Response" }] });
+  for (let waited = 0; tab.generations.length < from + 2 && waited < LIVE_MS; waited += 50) await sleep(50);
+  await sleep(300);
+  try {
+    await run();
+  } finally {
+    tab.rewrite = null;
+    await Promise.all(tab.rewriting);
+    await tab.send("Fetch.disable");
+    await sleep(1500);
+  }
+}
+
+/** `text` repeated to `length` characters. @param {string} text @param {number} length */
+const long = (text, length) => text.repeat(Math.ceil(length / text.length)).slice(0, length);
+/** The longest label a home may have: 64 ASCII letters, digits, dots, underscores or hyphens. */
+const LONG_LABEL = long("a-long-home-label.", 64);
+
+/** The demo with the longest value of every text a user, an agent or a provider controls. @param {any} s */
+function longest(s) {
+  for (const agent of s.agents) {
+    agent.name = long("A session someone named at great length, ", 240);
+    agent.project = `/home/demo/${long("a-directory-with-a-long-name/", 220)}end`;
+    agent.model = long("a-model-with-a-very-long-identifier-", 120);
+    agent.effort = long("effort", 40);
+    if (agent.surface !== null) agent.surface = long("a-surface-name-", 60);
+    if (agent.last_tool !== null) agent.last_tool = long("a_tool_with_a_long_name_", 120);
+  }
+  const work = s.homes.find((/** @type {any} */ h) => h.provider === "codex" && h.label === "codex-work");
+  if (work !== undefined) work.label = LONG_LABEL;
+  for (const agent of s.agents) if (agent.home_id === work?.id) agent.profile = LONG_LABEL;
+  for (const account of s.account_usage) if (account.home_id === work?.id) account.profile = LONG_LABEL;
+  for (const account of s.account_usage) for (const window of account.windows) if (window.scope !== null) window.scope = long("A model family with a long name ", 90);
+  for (const event of s.events) event.message = long("Something happened to a session with a long name. ", 300);
+  for (const helper of s.helpers) {
+    helper.label = long("A helper process with a long label ", 120);
+    helper.detail = long("what the helper does, at length; ", 240);
+  }
+  for (const note of s.diagnostics) {
+    note.source = long("a-source-", 60);
+    note.message = long("A coverage note that goes on and on. ", 300);
+  }
+  s.host = long("a-host-name-", 200);
+}
+
+/** The page and every element in it that scrolls sideways, and every pane or line of the header that leaves the page. Text a cell clips is neither. */
+const SIDEWAYS = `[document.documentElement, ...document.querySelectorAll("main *, header *")].filter((e) => {
+  const style = getComputedStyle(e);
+  const scrolls = (style.overflowX === "auto" || style.overflowX === "scroll" || e === document.documentElement) && e.scrollWidth > e.clientWidth + 1;
+  const part = e.matches("main > *, header > *, .pane > *, .pane > * > *");
+  const out = part && e.checkVisibility() && e.getBoundingClientRect().right > document.documentElement.clientWidth + 1;
+  return scrolls || out;
+}).slice(0, 6).map((e) => e.tagName + "#" + e.id + "." + e.className).join(" | ")`;
+
+/** PLAN's blocks: how many there are, in how many columns, and any wider than its track. */
+const PLAN_BLOCKS = `(() => {
+  const plan = document.getElementById("plan");
+  if (!plan.checkVisibility()) return "hidden";
+  const blocks = [...plan.children];
+  const columns = new Set(blocks.map((b) => Math.round(b.getBoundingClientRect().left))).size;
+  const wide = blocks.filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.querySelector(".b-head").getAttribute("aria-label"));
+  return blocks.length + " blocks in " + columns + " columns" + (wide.length > 0 ? "; wider than its track: " + wide.slice(0, 3).join(" | ") : "");
+})()`;
+
+/** Whether every limit line of PLAN shows its label whole. */
+const LABELS = `(() => {
+  const labels = [...document.querySelectorAll("#plan .b-label")];
+  const cut = labels.filter((l) => l.scrollWidth > l.clientWidth || l.getBoundingClientRect().right > l.parentElement.getBoundingClientRect().right + 0.5).map((l) => l.textContent);
+  return (cut.length === 0 ? "all whole" : "cut: " + cut.slice(0, 3).join(" | ")) + "; " + labels.length + " lines";
+})()`;
+
+/** Checks PLAN at the tab's width: a block per one of `accounts`, none wider than its track. @param {any} tab @param {number} accounts @param {string} at */
+async function checkPlan(tab, accounts, at) {
+  const plan = await evaluate(tab, PLAN_BLOCKS);
+  check(plan.startsWith(`${accounts} blocks in `) && !plan.includes("wider"), `${at}: PLAN has a block per account, none wider than its track (${plan})`);
+}
+
+/** One character cell of the page's font, in px. */
+const CELL = `(() => {
+  const probe = document.createElement("span");
+  probe.textContent = "0".repeat(10);
+  probe.style.cssText = "position: absolute; visibility: hidden; white-space: pre";
+  document.body.append(probe);
+  const cell = probe.getBoundingClientRect().width / 10;
+  probe.remove();
+  return cell;
+})()`;
+
+/** Each AGENTS cell at least as wide as the narrowest the terminal gives its column. */
+const AGENTS_ROOM = `(() => {
+  const cell = ${CELL};
+  const least = { agent: 16, project: 7, model: 5, last: 4, surface: 4 };
+  const short = [];
+  for (const [column, cells] of Object.entries(least)) {
+    for (const c of document.querySelectorAll("#agents [data-row-id] .c-" + column)) {
+      if (!c.checkVisibility()) continue;
+      const inner = (c.getBoundingClientRect().width - parseFloat(getComputedStyle(c).paddingInlineStart)) / cell;
+      if (inner < cells - 0.05) short.push(column + " " + inner.toFixed(1));
+    }
+  }
+  return short.length === 0 ? "ok" : short.slice(0, 4).join(" | ");
+})()`;
+
+/** PLAN at a desktop's and a phone's width; the page with the longest values, an unusable sign-in, the wrapped bar, a reordered refresh and HELPERS on a phone; shots with `dir`. */
+async function changed(tab, dir) {
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ]) {
+    await resize(tab, width, height);
+    await checkPlan(tab, 4, `${width}px`);
+  }
+  const labels = await evaluate(tab, LABELS);
+  check(labels.startsWith("all whole"), `390px: every limit line shows its label whole (${labels})`);
+  await rewritten(tab, longest, async () => {
+    for (const [width, height] of [
+      [1440, 900],
+      [1024, 768],
+      [390, 844],
+    ]) {
+      await resize(tab, width, height);
+      const sideways = await evaluate(tab, SIDEWAYS);
+      check(sideways === "", `${width}px with the longest values: nothing scrolls sideways${sideways === "" ? "" : ` (${sideways})`}`);
+      await checkPlan(tab, 4, `${width}px with the longest values`);
+      const agents = await evaluate(tab, AGENTS_ROOM);
+      check(agents === "ok", `${width}px: no AGENTS cell is narrower than its column's least (${agents})`);
+      const named = await evaluate(tab, `[...document.querySelectorAll("#plan .b-names")].some((n) => n.textContent.includes(${JSON.stringify(LONG_LABEL)}))`);
+      check(named === true, `${width}px: a block's head shows the longest home label whole`);
+      const titled = await evaluate(tab, `[...document.querySelectorAll("#plan .b-label[title]")].find((l) => l.textContent.endsWith(" · A") && l.title.startsWith("A model family"))?.title ?? null`);
+      check(titled !== null, `${width}px: a scoped label names its scope whole in its title (${titled})`);
+      if (dir !== undefined) {
+        await capture(tab, join(dir, `web-dark-${width}x${height}-long.png`));
+        if (width < 600) await capture(tab, join(dir, `web-dark-${width}x${height}-long-page.png`), true);
+      }
+    }
+  });
+
+  const unusable = (/** @type {any} */ s) => {
+    const [read, unread] = s.account_usage.filter((/** @type {any} */ a) => a.provider === "codex");
+    read.status = { ...read.status, live: false, error: null, limited: null, refreshing: false, unusable_sign_in: "expired" };
+    if (unread !== undefined) {
+      unread.observed_at_ms = null;
+      unread.windows = [];
+      unread.status = { ...unread.status, live: false, error: null, limited: null, refreshing: false, credits: null, unavailable: "The sign-in names no account.", unusable_sign_in: "names_no_account" };
+    }
+  };
+  await rewritten(tab, unusable, async () => {
+    await resize(tab, 1440, 900);
+    const heads = await evaluate(tab, `[...document.querySelectorAll("#plan .b-state")].map((c) => c.textContent).join(" | ")`);
+    check(heads.includes("⊘ expired · cached ") && heads.includes("⊘ no account"), `a block's head says why a sign-in is not used (${heads})`);
+    const reasons = await evaluate(tab, `[...document.querySelectorAll("#plan .b-reason")].map((c) => c.textContent).join(" | ")`);
+    check(reasons.includes("sign-in names no account"), `a block's reason line says it (${reasons})`);
+    if (dir !== undefined) await capture(tab, join(dir, "web-dark-1440x900-sign-in.png"));
+  });
+
+  const items = `[...document.querySelectorAll("#bar .item")].filter((e) => e.checkVisibility()).map((e) => e.dataset.key).join(" ")`;
+  const lines = `new Set([...document.querySelectorAll("#bar .item")].filter((e) => e.checkVisibility()).map((e) => Math.round(e.getBoundingClientRect().top))).size`;
+  await resize(tab, 1440, 900);
+  const wide = await evaluate(tab, items);
+  check(["title", "load", "host", "status"].every((key) => wide.split(" ").includes(key)) && (await evaluate(tab, lines)) <= 2, `1440px: the bar shows every item on at most two lines (${await evaluate(tab, lines)}: ${wide})`);
+  if (dir !== undefined) await capture(tab, join(dir, "web-dark-1440x900-bar.png"));
+  await resize(tab, 390, 844);
+  const phone = await evaluate(tab, items);
+  check(["agents", "working", "subagents", "status"].every((key) => phone.split(" ").includes(key)) && !phone.includes("host") && (await evaluate(tab, lines)) <= 3, `390px: the bar keeps the counts and the clock on at most three lines (${await evaluate(tab, lines)}: ${phone})`);
+  await resize(tab, 1920, 1080);
+  note(`1920px: the bar on ${await evaluate(tab, lines)} line(s): ${await evaluate(tab, items)}`);
+
+  // The keyboard's focus on a row that the next refresh moves to the top.
+  await resize(tab, 1440, 900);
+  const moved = "claude-notes";
+  await evaluate(tab, `document.querySelector('[data-row-id="${moved}"]').focus()`);
+  const order = `[...document.querySelectorAll("#agents [data-row-id]")].map((row) => row.dataset.rowId).join(" ")`;
+  const before = await evaluate(tab, order);
+  const early = (/** @type {any} */ s) => {
+    const row = s.agents.find((/** @type {any} */ a) => a.row_id === moved);
+    if (row !== undefined) row.started_at_ms = 1_000_000_000_000;
+  };
+  await rewritten(tab, early, async () => {
+    const after = await evaluate(tab, order);
+    check(after !== before && after.startsWith(moved) && (await evaluate(tab, FOCUSED)) === moved, `a refresh that moves the focused row keeps its focus (${await evaluate(tab, FOCUSED)})`);
+    if (dir !== undefined) await capture(tab, join(dir, "web-dark-1440x900-reordered.png"));
+  });
+  check((await evaluate(tab, FOCUSED)) === moved && (await evaluate(tab, order)) === before, "and so does the refresh that moves it back");
+  await evaluate(tab, `document.activeElement?.blur()`);
+
+  await resize(tab, 390, 844);
+  const cut = await evaluate(tab, `[...document.querySelectorAll("#helpers td")].filter((c) => c.scrollWidth > c.clientWidth + 1).length`);
+  check(cut === 0, `390px: HELPERS wraps its labels and details rather than cut them (${cut} cut)`);
+  if (dir !== undefined) {
+    await evaluate(tab, `document.getElementById("helpers-pane").scrollIntoView()`);
+    await capture(tab, join(dir, "web-dark-390x844-helpers.png"));
+    await evaluate(tab, `window.scrollTo(0, 0)`);
+  }
+  await tab.send("Emulation.clearDeviceMetricsOverride");
+}
+
+const DIALOG_OPEN = `document.getElementById("end-dialog").open`;
+const MESSAGE = `document.getElementById("end-message").textContent`;
+const FOCUS = `document.activeElement?.id ?? null`;
+
+/**
+ * In a tab of its own on the run at `origin`: a refused row says why and
+ * opens nothing; the dialog opens with the focus on Cancel and a stand-in for
+ * its confirm button, which no pointer or key that went down before the dwell
+ * and comes up after turns into a confirm; the button confirms once by a
+ * click, Space or Enter, and Escape closes the dialog, at a desktop's and a
+ * phone's widths; shots with `dir`.
+ * @param {any} cdp @param {string} origin @param {string} link @param {string | undefined} dir
+ */
+async function endSession(cdp, origin, link, dir) {
+  /** @type {any} */
+  let tab = null;
+  try {
+    tab = await openTab(cdp, "end tab", origin);
+    await navigate(tab, link);
+    check((await waitStatus(tab, ["live"], LIVE_MS)) !== null, "end tab: the link is live");
+    await resize(tab, 1440, 900);
+    const choose = async (/** @type {string} */ row) => {
+      if ((await evaluate(tab, `document.querySelector('[data-row-id="${row}"]')?.dataset.chosen ?? null`)) !== "") await click(tab, `[data-row-id="${row}"]`);
+      await evaluate(tab, `document.getElementById("end-actions").scrollIntoView({ block: "nearest" })`);
+    };
+    /** Presses "End session…" for the chosen row: "dialog", or the message it shows instead. */
+    const open = async () => {
+      await evaluate(tab, `document.getElementById("end-message").textContent = ""`);
+      await click(tab, "#end-open");
+      return waitFor(tab, `${DIALOG_OPEN} ? "dialog" : ${MESSAGE} || null`, 10_000);
+    };
+    const rows = await evaluate(tab, `[...document.querySelectorAll("#agents [data-row-id]")].map((row) => row.dataset.rowId)`);
+    let endable = null;
+    let refused = null;
+    for (const row of rows) {
+      if (endable !== null && refused !== null) break;
+      await choose(row);
+      const what = await open();
+      if (what === "dialog") {
+        endable ??= row;
+        await press(tab, "Escape");
+      } else refused ??= { row, what, dialog: await evaluate(tab, DIALOG_OPEN) };
+    }
+    check(refused !== null && refused.what.startsWith("cannot kill: ") && refused.dialog === false, `a row the terminal refuses says why and opens no dialog (${refused?.row}: ${refused?.what})`);
+    check(endable !== null, `the demo has a row the dialog opens for (${endable})`);
+    if (endable === null) return;
+    await choose(endable);
+
+    await open();
+    const heading = await evaluate(tab, `document.getElementById("end-heading").textContent + " | " + document.getElementById("end-note").textContent + " | " + document.querySelectorAll("#end-facts dt").length + " facts"`);
+    check((await evaluate(tab, FOCUS)) === "end-cancel", `the dialog opens with the focus on Cancel (${heading})`);
+    const confirms = () => tab.requests.filter((/** @type {any} */ r) => r.url === "/api/end/confirm").length;
+    const READY = `document.getElementById("end-confirm") !== null || null`;
+    const DONE = `!${DIALOG_OPEN} && ${MESSAGE} === "demo data: nothing was killed" || null`;
+    const NO_BUTTON = `document.getElementById("end-confirm") === null`;
+    /** Where the element `id` is: [x, y, width, height]. @param {string} id @returns {Promise<number[]>} */
+    const box = (id) => evaluate(tab, `(() => { const r = document.getElementById("${id}").getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`);
+    /**
+     * Where the stand-in is and what it says of itself, read at once, or null
+     * once the button has taken its place.
+     * @returns {Promise<{ box: number[], stand: string } | null>}
+     */
+    const standIn = () =>
+      evaluate(
+        tab,
+        `(() => { const w = document.getElementById("end-wait"); if (w === null) return null; const r = w.getBoundingClientRect(); return { box: [r.x, r.y, r.width, r.height], stand: [w.tabIndex, w.getAttribute("role"), w.getAttribute("aria-disabled"), w.textContent].join(" ") }; })()`,
+      );
+    /** Whether two boxes are the same place and size. @param {number[]} a @param {number[]} b */
+    const same = (a, b) => a.every((v, i) => Math.abs(v - (b[i] ?? NaN)) < 0.5);
+    /** @param {number[]} b */
+    const centre = (b) => ({ x: (b[0] ?? 0) + (b[2] ?? 0) / 2, y: (b[1] ?? 0) + (b[3] ?? 0) / 2 });
+    // Every click the page is given from now, by its target's id or name.
+    const HEAR = `(() => { window.smokeClicks = []; window.smokeDowns = []; if (!window.smokeHears) { window.smokeHears = true; const name = (e) => e.target.id || e.target.nodeName; document.addEventListener("click", (e) => window.smokeClicks.push(name(e)), { capture: true }); document.addEventListener("pointerdown", (e) => window.smokeDowns.push(name(e)), { capture: true }); } })()`;
+    const heard = () => evaluate(tab, "window.smokeClicks");
+    /** @param {"mousePressed" | "mouseMoved" | "mouseReleased"} type @param {{ x: number, y: number }} at */
+    const mouse = (type, at) => tab.send("Input.dispatchMouseEvent", { type, ...at, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+    const ENTER = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+    const SPACE = { key: " ", code: "Space", windowsVirtualKeyCode: 32 };
+    /** Opens the dialog anew and hears every click from then on. */
+    const reopen = async () => {
+      if (await evaluate(tab, DIALOG_OPEN)) await press(tab, "Escape");
+      await open();
+      await evaluate(tab, HEAR);
+    };
+
+    // Until the dialog is ready, its confirm is a stand-in that takes no focus and says it is unavailable.
+    /** @type {any} */
+    let held = null;
+    for (let tries = 0; tries < 5 && held === null; tries += 1) {
+      await reopen();
+      const wait = await standIn();
+      if (wait === null) continue;
+      const sent = confirms();
+      await mouse("mousePressed", centre(wait.box));
+      const early = await evaluate(tab, NO_BUTTON);
+      const ready = await waitFor(tab, READY, LIVE_MS);
+      const button = await box("end-confirm");
+      await mouse("mouseReleased", centre(wait.box));
+      await sleep(500);
+      if (early && ready === true) held = { stand: wait.stand, place: same(wait.box, button), open: await evaluate(tab, DIALOG_OPEN), sent: confirms() - sent, clicks: await heard() };
+    }
+    check(held !== null && held.stand.startsWith("-1 button true ") && held.place, `before the dwell the confirm is a stand-in that takes no focus and is unavailable, and the button takes its place and size (${held?.stand}; same place: ${held?.place})`);
+    check(held !== null && held.open && held.sent === 0 && !held.clicks.includes("end-confirm"), `a pointer pressed on the stand-in and let go on the button after the dwell confirms nothing (${JSON.stringify(held)})`);
+
+    if (!(await evaluate(tab, DIALOG_OPEN))) await reopen();
+    await waitFor(tab, READY, LIVE_MS);
+    await evaluate(tab, HEAR);
+    let sent = confirms();
+    await mouse("mousePressed", centre(await box("end-cancel")));
+    await mouse("mouseMoved", centre(await box("end-confirm")));
+    await mouse("mouseReleased", centre(await box("end-confirm")));
+    await sleep(500);
+    const dragged = { open: await evaluate(tab, DIALOG_OPEN), sent: confirms() - sent, clicks: await heard() };
+    // The drag selected text, which later shots would show.
+    await evaluate(tab, "getSelection().removeAllRanges()");
+    check(dragged.open && dragged.sent === 0 && !dragged.clicks.includes("end-confirm"), `a pointer pressed on Cancel and let go on the button confirms nothing (${JSON.stringify(dragged)})`);
+
+    await evaluate(tab, HEAR);
+    sent = confirms();
+    await click(tab, "#end-confirm");
+    const clicked = { done: await waitFor(tab, DONE, 10_000), sent: confirms() - sent, clicks: await heard() };
+    check(clicked.done === true && clicked.sent === 1, `after the dwell a click on the button confirms once (${JSON.stringify(clicked)})`);
+
+    // A tap's click goes to whatever is under the finger when it lifts, which can be the button that replaced the stand-in.
+    await tab.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    /** @param {"touchStart" | "touchEnd"} type @param {{ x: number, y: number }} at */
+    const touch = (type, at) => tab.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ ...at, id: 1 }] });
+    /** @type {any} */
+    let tapped = null;
+    for (let tries = 0; tries < 5 && tapped === null; tries += 1) {
+      await reopen();
+      const wait = await standIn();
+      if (wait === null) continue;
+      const sent = confirms();
+      await evaluate(tab, HEAR);
+      await touch("touchStart", centre(wait.box));
+      // Where the press itself went, whatever stands there by now.
+      const early = (await evaluate(tab, "window.smokeDowns")).includes("end-wait");
+      const ready = await waitFor(tab, READY, LIVE_MS);
+      await touch("touchEnd", centre(wait.box));
+      // The browser gave the click to the button: the case under test, rather than a long press that clicks nothing.
+      const given = await waitFor(tab, `window.smokeClicks.includes("end-confirm") || null`, LIVE_MS);
+      if (early && ready === true && given === true) tapped = { open: await evaluate(tab, DIALOG_OPEN), sent: confirms() - sent, clicks: await heard() };
+    }
+    check(tapped !== null && tapped.open && tapped.sent === 0, `a touch begun on the stand-in and lifted on the button after the dwell, whose click the browser gives the button, confirms nothing (${JSON.stringify(tapped)})`);
+    if (!(await evaluate(tab, DIALOG_OPEN))) {
+      // A tap that did confirm has its outcome to come before the dialog opens again.
+      await waitFor(tab, DONE, 10_000);
+      await reopen();
+    }
+    await waitFor(tab, READY, LIVE_MS);
+    await evaluate(tab, HEAR);
+    sent = confirms();
+    const at =centre(await box("end-confirm"));
+    await touch("touchStart", at);
+    await touch("touchEnd", at);
+    const tap = { done: await waitFor(tab, DONE, 10_000), sent: confirms() - sent, clicks: await heard() };
+    check(tap.done === true && tap.sent === 1, `a tap on the button confirms once (${JSON.stringify(tap)})`);
+    await tab.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+
+    // Enter held on the opener opens the dialog and repeats across its dwell.
+    await evaluate(tab, `document.getElementById("end-message").textContent = ""; document.getElementById("end-open").focus()`);
+    await evaluate(tab, HEAR);
+    sent = confirms();
+    await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...ENTER, text: "\r" });
+    const opened = await waitFor(tab, `${DIALOG_OPEN} || null`, 10_000);
+    const ready = await waitFor(tab, READY, LIVE_MS);
+    for (let n = 0; n < 3; n += 1) {
+      await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...ENTER, text: "\r", autoRepeat: true });
+      await sleep(100);
+    }
+    await tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...ENTER });
+    await sleep(500);
+    const repeated = { opened, ready, sent: confirms() - sent, clicks: await heard(), message: await evaluate(tab, MESSAGE) };
+    check(opened === true && ready === true && repeated.sent === 0 && !repeated.clicks.includes("end-confirm"), `Enter held down from the opener, repeating after the dwell, confirms nothing (${JSON.stringify(repeated)})`);
+
+    // The same, with the focus moved from Cancel to the button while Enter repeats.
+    await evaluate(tab, `document.getElementById("end-message").textContent = ""; document.getElementById("end-open").focus()`);
+    await evaluate(tab, HEAR);
+    sent = confirms();
+    await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...ENTER, text: "\r" });
+    await waitFor(tab, `${DIALOG_OPEN} || null`, 10_000);
+    await waitFor(tab, READY, LIVE_MS);
+    const enterFrom = await evaluate(tab, FOCUS);
+    await evaluate(tab, `document.getElementById("end-confirm").focus()`);
+    const enterTo = await evaluate(tab, FOCUS);
+    for (let n = 0; n < 3; n += 1) await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...ENTER, text: "\r", autoRepeat: true });
+    await tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...ENTER });
+    const movedEnter = { from: enterFrom, to: enterTo, open: await evaluate(tab, DIALOG_OPEN), sent: confirms() - sent, clicks: await heard() };
+    check(enterFrom === "end-cancel" && enterTo === "end-confirm" && movedEnter.open && movedEnter.sent === 0 && !movedEnter.clicks.includes("end-confirm"), `Enter held from the opener while the focus moves from Cancel to the button, repeating there, confirms nothing (${JSON.stringify(movedEnter)})`);
+
+    /** Opens the dialog, waits for its button and moves the focus to it with Tab. */
+    const toButton = async () => {
+      await reopen();
+      await waitFor(tab, READY, LIVE_MS);
+      await press(tab, "Tab");
+      return evaluate(tab, FOCUS);
+    };
+    let focus = await toButton();
+    sent = confirms();
+    await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...SPACE, text: " " });
+    for (let n = 0; n < 3; n += 1) {
+      await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...SPACE, text: " ", autoRepeat: true });
+      await sleep(100);
+    }
+    const whileHeld = { open: await evaluate(tab, DIALOG_OPEN), sent: confirms() - sent };
+    await tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...SPACE });
+    const space = { focus, whileHeld, done: await waitFor(tab, DONE, 10_000), sent: confirms() - sent, clicks: await heard() };
+    check(focus === "end-confirm" && whileHeld.open && whileHeld.sent === 0 && space.done === true && space.sent === 1, `Space held on the button, repeating, confirms once when it comes up (${JSON.stringify(space)})`);
+
+    // Space that went down on Cancel, repeating while the focus moves to the button and coming up there.
+    await reopen();
+    await waitFor(tab, READY, LIVE_MS);
+    const spaceFrom = await evaluate(tab, FOCUS);
+    sent = confirms();
+    await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...SPACE, text: " " });
+    await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...SPACE, text: " ", autoRepeat: true });
+    await evaluate(tab, `document.getElementById("end-confirm").focus()`);
+    const spaceTo = await evaluate(tab, FOCUS);
+    for (let n = 0; n < 3; n += 1) await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...SPACE, text: " ", autoRepeat: true });
+    await tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...SPACE });
+    const movedSpace = { from: spaceFrom, to: spaceTo, open: await evaluate(tab, DIALOG_OPEN), sent: confirms() - sent, clicks: await heard() };
+    check(spaceFrom === "end-cancel" && spaceTo === "end-confirm" && movedSpace.open && movedSpace.sent === 0 && !movedSpace.clicks.includes("end-confirm"), `Space held from Cancel, the focus moved to the button and let go there, confirms nothing (${JSON.stringify(movedSpace)})`);
+
+    focus = await toButton();
+    sent = confirms();
+    await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...SPACE, text: " " });
+    await tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...SPACE });
+    const once = { focus, done: await waitFor(tab, DONE, 10_000), sent: confirms() - sent, clicks: await heard() };
+    check(focus === "end-confirm" && once.done === true && once.sent === 1, `Space pressed once on the button confirms once (${JSON.stringify(once)})`);
+
+    focus = await toButton();
+    sent = confirms();
+    await press(tab, "Enter");
+    const enter = { focus, done: await waitFor(tab, DONE, 10_000), sent: confirms() - sent, clicks: await heard() };
+    check(focus === "end-confirm" && enter.done === true && enter.sent === 1, `Enter on the button confirms once (${JSON.stringify(enter)})`);
+
+    await reopen();
+    await press(tab, "Escape");
+    check(!(await evaluate(tab, DIALOG_OPEN)) && (await evaluate(tab, FOCUS)) === "end-open" && (await evaluate(tab, MESSAGE)) === "kill cancelled", `Escape closes it, gives the focus back to its opener and says so (${await evaluate(tab, MESSAGE)})`);
+
+    for (const scheme of ["dark", "light"]) {
+      await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+      for (const [width, height] of [
+        [1440, 900],
+        [390, 844],
+        [360, 780],
+      ]) {
+        await resize(tab, width, height);
+        await choose(endable);
+        // The dialog as it waits, shot only while its stand-in is still there.
+        /** @type {number[]} */
+        let wait = [];
+        let waiting = false;
+        for (let tries = 0; tries < 5 && !waiting; tries += 1) {
+          if (await evaluate(tab, DIALOG_OPEN)) await press(tab, "Escape");
+          await open();
+          const stand = await standIn();
+          if (stand === null) continue;
+          wait = stand.box;
+          if (dir !== undefined) await capture(tab, join(dir, `web-${scheme}-${width}x${height}-end-wait.png`));
+          waiting = await evaluate(tab, NO_BUTTON);
+        }
+        const ready = await waitFor(tab, READY, LIVE_MS);
+        check(waiting && ready === true && same(wait, await box("end-confirm")), `${scheme} ${width}px: the button comes in its stand-in's place and size (${wait.map(Math.round).join(" ")})`);
+        const over = await evaluate(tab, `document.documentElement.scrollWidth - document.documentElement.clientWidth`);
+        const heights = await evaluate(tab, `["end-cancel", "end-confirm", "end-open", "end-force"].map((id) => document.getElementById(id)).filter((e) => !e.hidden).map((e) => e.id + " " + Math.round(e.getBoundingClientRect().height))`);
+        const short = heights.filter((/** @type {string} */ h) => Number(h.split(" ")[1]) < 44);
+        check(ready === true && over <= 0 && (width >= 600 || short.length === 0), `${scheme} ${width}px: the dialog fits, no sideways scroll${width < 600 ? ", each button at least 44 px tall" : ""} (${heights.join(", ")}; ${over} px over)`);
+        if (dir !== undefined) await capture(tab, join(dir, `web-${scheme}-${width}x${height}-end-dialog.png`));
+        await click(tab, "#end-confirm");
+        const outcome = await waitFor(tab, `!${DIALOG_OPEN} && ${MESSAGE} === "demo data: nothing was killed" || null`, 10_000);
+        check(outcome === true, `${scheme} ${width}px: a confirm after the dwell shows the demo's outcome (${await evaluate(tab, MESSAGE)})`);
+        if (dir !== undefined) await capture(tab, join(dir, `web-${scheme}-${width}x${height}-end-done.png`));
+      }
+    }
+    await tab.send("Emulation.setEmulatedMedia", { features: [] });
+    check(tab.problems.length === 0, `end tab: no console error, exception or policy violation${tab.problems.length ? `:\n       ${tab.problems.join("\n       ")}` : ""}`);
+  } finally {
+    if (tab !== null) await cdp.send("Target.closeTarget", { targetId: tab.targetId }).catch(() => {});
+  }
+}
+
+/** No sideways scroll at a phone's width, at 100% and at 200% zoom; under reduced motion the spinners stay still. */
+async function narrow(tab, dir) {
+  const sideways = `document.documentElement.scrollWidth - document.documentElement.clientWidth`;
+  for (const [width, height] of [
+    [390, 844],
+    [1024, 768],
+    [1440, 900],
+    [1920, 1080],
+  ]) {
+    await resize(tab, width, height);
+    note(`${width}px: ${await evaluate(tab, LAYOUT)}`);
+  }
+  await resize(tab, 800, 600);
+  const label = await evaluate(tab, HOST_LABEL);
+  check(label.startsWith("host "), `800px: a hosted group's heading shows its host label (${label})`);
+  for (const width of [800, 390]) {
+    await resize(tab, width, 600);
+    const usage = await evaluate(tab, USAGE);
+    check(!usage.includes("cut"), `${width}px: a group line shows its usage whole or not at all (${usage.join(" | ")})`);
+  }
+  for (const [width, height, zoom] of [
+    [1440, 900, 1],
+    [390, 844, 1],
+    [360, 780, 1],
+    [195, 422, 2],
+  ]) {
+    await resize(tab, width, height, zoom);
+    const over = await evaluate(tab, sideways);
+    note(`${width}x${height} at ${zoom * 100}%: ${await fontsOf(tab, "#agents .cell")}; ${await evaluate(tab, ROOM)}`);
+    check(over <= 0, `${width * zoom}px at ${zoom * 100}%: no sideways scroll (${over} px over); ${await evaluate(tab, HEADERS)}`);
+    if (over > 0) note(await evaluate(tab, `[...document.querySelectorAll("body *")].filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth + 1).slice(0, 8).map((e) => e.tagName + "#" + e.id + "." + e.className + " " + Math.round(e.getBoundingClientRect().right)).join(" | ")`));
+    if (dir !== undefined && zoom > 1) await capture(tab, join(dir, "web-dark-390x844-zoom200.png"));
+  }
+  await tab.send("Emulation.clearDeviceMetricsOverride");
+  const spinners = `[...document.querySelectorAll('#agents [data-state="working"] .c-state')].map((c) => c.textContent).join("|")`;
+  await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await sleep(300);
+  const before = await evaluate(tab, spinners);
+  await sleep(1500);
+  check(before !== "" && (await evaluate(tab, spinners)) === before, "under reduced motion a working row's spinner stays still");
+  await tab.send("Emulation.setEmulatedMedia", { features: [] });
+}
+
+/** The host label of the demo's hosted group as it shows inside its heading's line, or why it does not. */
+const HOST_LABEL = `(() => {
+  const cell = [...document.querySelectorAll("#agents .group")].find((g) => g.textContent.includes("codex-work"))?.querySelector(".c-title");
+  const label = cell?.querySelector(".label");
+  if (label === null || label === undefined || !label.checkVisibility()) return "no label";
+  const [a, b] = [cell.getBoundingClientRect(), label.getBoundingClientRect()];
+  return b.top >= a.top - 1 && b.bottom <= a.bottom + 1 && b.right <= a.right + 1 ? label.innerText : "outside its line";
+})()`;
+
+/** What the page shows at the tab's width: AGENTS' headers and how wide AGENT is, the top bar's lines and items, and PLAN's blocks. */
+const LAYOUT = `(() => {
+  const items = [...document.querySelectorAll("#bar .item")].filter((e) => e.checkVisibility());
+  const lines = new Set(items.map((e) => Math.round(e.getBoundingClientRect().top))).size;
+  const agent = document.querySelector("#agents [data-row-id] .c-agent");
+  return "AGENTS " + ${HEADERS} + " (AGENT " + Math.round(agent.getBoundingClientRect().width) + " px); bar on " + lines + " line(s): " + items.map((e) => e.dataset.key).join(" ") + "; PLAN " + ${PLAN_BLOCKS};
+})()`;
+
+/** The fonts the browser draws the first node `selector` names in, with how many glyphs each drew. @param {any} tab @param {string} selector */
+async function fontsOf(tab, selector) {
+  await tab.send("DOM.enable");
+  await tab.send("CSS.enable");
+  const { root } = await tab.send("DOM.getDocument", { depth: 0 });
+  const { nodeId } = await tab.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+  const { fonts } = await tab.send("CSS.getPlatformFontsForNode", { nodeId });
+  return fonts.map((/** @type {any} */ font) => `${font.familyName} (${font.glyphCount} glyphs)`).join(", ");
+}
+
+/** A cell's width in px and how many cells the bar, the table and PLAN have. */
+const ROOM = `(() => { const cell = ${CELL}; const cells = (id) => { const e = document.getElementById(id); const s = getComputedStyle(e); return Math.floor((e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)) / cell); }; return \`a cell is \${cell.toFixed(2)} px; bar \${cells("bar")}, table \${cells("agents")}, PLAN \${cells("plan-body")} cells\`; })()`;
+
+/** The CPU time a process has used, in ms, or null where this script cannot read it. @param {number} pid */
+function cpuMs(pid) {
+  if (WINDOWS) {
+    const out = spawnSync("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${pid}).TotalProcessorTime.TotalMilliseconds`], { encoding: "utf8" });
+    const ms = Number(out.stdout.trim());
+    return Number.isFinite(ms) && out.status === 0 ? ms : null;
+  }
+  try {
+    const fields = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.split(" ") ?? [];
+    // utime and stime, in clock ticks of 10 ms.
+    return (Number(fields[11]) + Number(fields[12])) * 10;
+  } catch {
+    return null;
+  }
+}
+
+async function main() {
+  const scratch = mkdtempSync(join(tmpdir(), "ttam-web-smoke-"));
+  /** @type {import("node:child_process").ChildProcess | null} */
+  let ttam = null;
+  /** @type {Awaited<ReturnType<typeof startBrowser>> | null} */
+  let browser = null;
+  try {
+    const started = await startTtam();
+    ttam = started.child;
+    ({ token, run } = started);
+    const { origin } = started;
+    check(started.banner.join(" | ") === "This page can end sessions. Keep the link private. | Ctrl-C stops it.", `the run says what its link can do (${started.banner.join(" | ")})`);
+    const link = `${origin}/#token=${token}&run=${run}`;
+    browser = await startBrowser(join(scratch, "profile"));
+    const { cdp } = browser;
+    const { product } = await cdp.send("Browser.getVersion");
+    note(`browser ${product}, ${process.platform}`);
+
+    /** Problems of the tabs closed before the end. @type {string[]} */
+    const problemsSeen = [];
+    const one = await openTab(cdp, "first tab", origin);
+    await navigate(one, link);
+    const live = await waitStatus(one, ["live"], LIVE_MS);
+    check(live !== null, `the link shows [data-status="live"] within ${LIVE_MS} ms${live === null ? "" : ` (${live} ms)`}`);
+    check((await evaluate(one, "location.hash")) === "", "the link's fragment left the address bar");
+    note(`page: ${await evaluate(one, `[...document.querySelectorAll("header p")].map((p) => p.textContent).join(" | ")`)}`);
+    const first = await waitFor(one, `document.querySelector("#agents [data-row-id]")?.dataset.rowId ?? null`, LIVE_MS);
+    check(first === FIRST_ROW, `the demo's first row, ${FIRST_ROW}, leads the AGENTS pane (${first})`);
+    note(`AGENTS: ${await evaluate(one, `document.querySelectorAll("#agents [data-row-id]").length`)} rows; ${await evaluate(one, HEADERS)}`);
+    const renders = [];
+    for (let tick = 0; tick < 5; tick += 1) {
+      renders.push(await evaluate(one, `performance.getEntriesByName("render").at(-1)?.duration ?? null`));
+      await sleep(1000);
+    }
+    note(`a render took ${renders.map((ms) => (ms === null ? "?" : ms.toFixed(2))).join(", ")} ms`);
+    const assets = [...one.bytes].filter(([path]) => !path.startsWith("/api/"));
+    note(`assets: ${assets.length} files, ${assets.reduce((sum, [, size]) => sum + size, 0)} bytes received with headers`);
+    const answer = one.bytes.get("/api/snapshot");
+    if (answer !== undefined) note(`a snapshot answer: ${answer} bytes received with headers`);
+
+    if (shots !== undefined) await shoot(one, shots);
+    await openBlock(one, shots);
+    await choose(one, shots);
+    await narrow(one, shots);
+    await changed(one, shots);
+    await endSession(cdp, origin, link, shots);
+    await cdp.send("Target.activateTarget", { targetId: one.targetId });
+    check((await waitStatus(one, ["live"], LIVE_MS)) !== null, "back on the first tab, it is live");
+
+    await load(one, "Page.reload");
+    const reloaded = await waitStatus(one, ["live"], LIVE_MS);
+    check(reloaded !== null, "a reload stays live");
+
+    const asked = one.requests.length;
+    await navigate(one, link);
+    const cleaned = await waitFor(one, `location.hash === "" ? true : null`, LIVE_MS);
+    check(cleaned === true, "the link pasted into the open tab loses its fragment");
+    check((await waitStatus(one, ["live"], LIVE_MS)) !== null && one.requests.slice(asked).some((r) => r.url === "/api/setup"), "and the page starts again from setup, live");
+
+    // Another run's link: what the run before showed goes at once, and an
+    // answer whose mark is not the new link's ends that link.
+    await resize(one, 1440, 900);
+    await click(one, `[data-row-id="${FIRST_ROW}"]`);
+    check((await evaluate(one, DETAILS)) !== null, "a row of the run is chosen");
+    await navigate(one, `${origin}/#token=${token}&run=${"5".repeat(64)}`);
+    const other = await waitStatus(one, ["no_token"], LIVE_MS);
+    const rowsLeft = await evaluate(one, `[...document.querySelectorAll("#agents [data-row-id]")].filter((row) => row.checkVisibility()).length`);
+    const chosenLeft = await evaluate(one, DETAILS);
+    check(other !== null && rowsLeft === 0 && chosenLeft === null, `another run's link shows none of the run before (${rowsLeft} rows, DETAILS ${chosenLeft})`);
+    // Past the page's pace of asking again.
+    const sent = one.requests.length;
+    await sleep(3000);
+    check(one.requests.length === sent, `and it sends the token no more (${one.requests.length - sent} requests in 3 s)`);
+    if (shots !== undefined) await capture(one, join(shots, "web-dark-1440x900-other-run.png"));
+    await navigate(one, link);
+    check((await waitStatus(one, ["live"], LIVE_MS)) !== null, "the printed link is live again");
+
+    const two = await openTab(cdp, "second tab", origin);
+    await navigate(two, `${origin}/`);
+    check((await waitStatus(two, ["no_token"], LIVE_MS)) !== null, "a fresh tab with the cleaned address shows the token state");
+    check(two.requests.every((r) => !r.url.startsWith("/api/")), "and asks the server nothing");
+
+    await cdp.send("Target.activateTarget", { targetId: two.targetId });
+    await sleep(500);
+    const hidden = await evaluate(one, "document.visibilityState");
+    check(hidden === "hidden", `the first tab is hidden behind the second (${hidden})`);
+    await navigate(two, link);
+    check((await waitStatus(two, ["live"], LIVE_MS)) !== null, "the second tab with the link is live");
+    const quietFrom = one.requests.length;
+    const countFrom = two.requests.filter((r) => r.url === "/api/snapshot").length;
+    const generationsFrom = two.generations.length;
+    await sleep(hiddenMs);
+    const hiddenAsks = one.requests.slice(quietFrom).length;
+    check(hiddenAsks === 0, `the hidden tab asks nothing for ${hiddenMs / 1000} s (${hiddenAsks} requests)`);
+    const asks = two.requests.filter((r) => r.url === "/api/snapshot").length - countFrom;
+    const seen = two.generations.slice(generationsFrom);
+    const passes = seen.length === 0 ? 0 : Math.max(...seen) - Math.min(...seen) + 1;
+    const perMinute = (n) => Math.round((n * 60_000) / hiddenMs);
+    check(Math.abs(asks - passes) <= 1, `one visible tab: ${perMinute(asks)} requests and ${perMinute(passes)} passes per minute`);
+
+    const back = one.requests.length;
+    await cdp.send("Target.activateTarget", { targetId: one.targetId });
+    check((await waitStatus(one, ["live"], LIVE_MS)) !== null && one.requests.length > back, "shown again, the first tab asks and is live");
+
+    // The only page hidden: ttam web runs no pass and costs next to nothing.
+    await cdp.send("Target.closeTarget", { targetId: two.targetId });
+    const blank = await cdp.send("Target.createTarget", { url: "about:blank" });
+    await cdp.send("Target.activateTarget", { targetId: blank.targetId });
+    await sleep(500);
+    const idleFrom = cpuMs(/** @type {number} */ (ttam.pid));
+    const asksFrom = one.requests.length;
+    await sleep(idleMs);
+    const idleTo = cpuMs(/** @type {number} */ (ttam.pid));
+    if (idleFrom === null || idleTo === null) note("the CPU time of ttam web cannot be read here");
+    else check(idleTo - idleFrom < 10 && one.requests.length === asksFrom, `the only page hidden ${idleMs / 1000} s: ttam web used ${(idleTo - idleFrom).toFixed(1)} ms of CPU, the page asked ${one.requests.length - asksFrom} times`);
+    await cdp.send("Target.activateTarget", { targetId: one.targetId });
+    await waitStatus(one, ["live"], LIVE_MS);
+
+    // Three windows, each visible, two of them reloaded: all live, and
+    // the server's passes are those of one page.
+    const windows = [];
+    for (let n = 0; n < 3; n += 1) {
+      const tab = await openTab(cdp, `window ${n + 1}`, origin, true);
+      await navigate(tab, link);
+      windows.push(tab);
+    }
+    for (const tab of windows.slice(1)) await load(tab, "Page.reload");
+    const allLive = await Promise.all(windows.map((tab) => waitStatus(tab, ["live"], LIVE_MS)));
+    const from = Math.max(...windows.map((tab) => tab.generations.at(-1) ?? 0));
+    await sleep(10_000);
+    const to = Math.max(...windows.map((tab) => tab.generations.at(-1) ?? 0));
+    const statuses = await Promise.all(windows.map((tab) => statusOf(tab)));
+    check(allLive.every((ms) => ms !== null) && statuses.every((s) => s === "live") && to - from >= 8 && to - from <= 12, `three windows, two reloaded: all live (${statuses.join(" ")}), ${to - from} passes in 10 s as for one`);
+    for (const tab of windows) {
+      problemsSeen.push(...tab.problems);
+      await cdp.send("Target.closeTarget", { targetId: tab.targetId });
+    }
+
+
+    ended = true;
+    ttam.kill();
+    await exited(ttam, 5000);
+    const gone = await waitStatus(one, ["disconnected", "stopped"], ENDED_MS);
+    check(gone !== null, `ending ttam web shows disconnected or stopped within ${ENDED_MS} ms${gone === null ? "" : ` (${gone} ms)`}`);
+    check((await evaluate(one, `document.querySelectorAll("#agents [data-row-id]").length`)) > 0, "and the last rows stay");
+    if (shots !== undefined) {
+      await resize(one, 1440, 900);
+      await evaluate(one, `window.scrollTo(0, 0)`);
+      await capture(one, join(shots, `web-dark-1440x900-${await statusOf(one)}.png`));
+    }
+
+    const problems = [...one.problems, ...two.problems, ...problemsSeen];
+    check(problems.length === 0, `no console error, exception or policy violation${problems.length ? `:\n       ${problems.join("\n       ")}` : ""}`);
+
+    // The policy is in force, and this script sees what it refuses.
+    const before = one.problems.length;
+    const refused = await evaluate(
+      one,
+      `(() => { try { document.createElement("p").innerHTML = "<b>x</b>"; return "allowed"; } catch (error) { return error.name; } })()`,
+    );
+    await sleep(300);
+    check(refused === "TypeError" && one.problems.length > before, `Trusted Types refuse an HTML string and the refusal is seen (${refused})`);
+  } finally {
+    if (browser !== null) {
+      await browser.cdp.send("Browser.close").catch(() => {});
+      browser.cdp.close();
+      if (!(await exited(browser.child, 5000))) browser.child.kill();
+      await exited(browser.child, 5000);
+    }
+    if (ttam !== null && ttam.exitCode === null && ttam.signalCode === null) {
+      ttam.kill();
+      await exited(ttam, 5000);
+    }
+    // The browser's helper processes can hold the profile for a moment.
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  }
+}
+
+main().then(
+  () => process.exit(failed ? 1 : 0),
+  (error) => {
+    console.log(`FAIL ${clean(String(error?.stack ?? error))}`);
+    process.exit(1);
+  },
+);

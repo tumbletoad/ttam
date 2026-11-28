@@ -1,0 +1,5 @@
+{"type":"launched"}
+{"type":"started","key":"v2:synthetic:d1","agentId":"d1","label":"Synthetic d1","phase":"Synthetic phase"}
+{"type":"result","key":"v2:synthetic:d1","agentId":"d1","result":"synthetic ignored result","toolsUsed":1}
+{"type":"started","key":"v2:synthetic:d2","agentId":"d2","label":"Synthetic d2","phase":"Synthetic phase"}
+{"type":"result","key":"v2:synthetic:d2","agentId":"d2","result":"synthetic ignored result","toolsUsed":1}

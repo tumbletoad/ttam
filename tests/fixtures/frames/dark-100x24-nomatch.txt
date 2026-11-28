@@ -1,0 +1,24 @@
+  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
+ ╭ PLAN ────────────────────────────────────────┬─────────────────────────────────────────────────╮ 
+ │ ▍Claude Code  Max 20x                   ● 0m │ ▍codex-work  Business          ○ cached 3h00    │ 
+ │   5h                   ━━━━━━━━━━   6% 2h26  │   5h                   ━━━━━━━━━━    – reset    │ 
+ │   week                 ━━━━━━━━━━  36% 2d18h │   week                 ━━━━━━━━━━  71% 4d       │ 
+ │   week · Fable         ━━━━━━━━━━  58% 2d18h │                                                 │ 
+ │   resets 2 · 4d6h   extra 12%                │                                                 │ 
+ │ ▍codex-personal  Plus                   ● 1m │ ▍Antigravity                            ● 0m    │ 
+ │   5h                   ╌╌╌╌╌╌╌╌╌╌    —       │   5h · Gemini          ━━━━━━━━━━  15% 3h10     │ 
+ │ ✗ week                 ━━━━━━━━━━ 100% 5d15h │   5h · Claude          ━━━━━━━━━━   0%          │ 
+ │   credits 1,200                              │   week · Gemini        ━━━━━━━━━━  30% 6d       │ 
+ │                                              │   week · Claude        ━━━━━━━━━━   0%          │ 
+ │                                              │   week · Argon         ━━━━━━━━━━   0%          │ 
+ ╰──────────────────────────────────────────────┴─────────────────────────────────────────────────╯ 
+ ╭ filter "zz" · 0 of 17 · Esc clears ────────────────────────────────────────────────────────────╮ 
+ │ STATE         AGENT                                                                            │ 
+ │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │ No sessions match "zz". Esc clears the filter.                                                 │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS · 8 more · E ───────────────────────────────────────────────────────────────────────────╮ 
+ │   1s  ▲  Claude · scan fixtures started                                                        │ 
+ │   3m  ▲  Antigravity · Review the cache eviction started                                       │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+  q quit  / filter  Esc clear  p e h c panes  E events  u usage  s settings  ? help       ◐ 2 gaps  

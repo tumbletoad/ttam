@@ -1,0 +1,24 @@
+  ◆    agents 30    working 0    idle 30    subagents 0    │    cpu 6.0%    mem 3.5G    ● 08:30:00  
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ STATE         AGENT                    MODEL           CONTEXT            LAST                 │ 
+ │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │ ▍CLAUDE CODE   30 sessions   week  36% 2d18h  ● 0m                                             │ 
+ │ ○ idle        session-13               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-14               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-15               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-16               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-17               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-18               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-19               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-20               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-21               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-22               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-23               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-24               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-25               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-26               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-27               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │ ○ idle        session-28               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ │›○ idle        session-29               opus-5.5·high   ━━━━━  646k  65%    12h  Bash           │ 
+ ╰──────────────────────────────────────────────────────────────────────────────── 15–31 of 31 ↑ ─╯ 
+   q  quit   ↑↓  select   ?  help   DETAILS does not fit at this height · Enter opens the full view 

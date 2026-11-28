@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TTAM</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/base.css">
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header>
+<h1 class="visually-hidden">TTAM</h1>
+<div id="bar" role="group" aria-label="Summary">
+<p id="bar-left"></p>
+<p id="bar-right"></p>
+</div>
+<p id="meta"><span id="status" role="status" data-status="connecting">Connecting to ttam web.</span><span id="version"></span><span id="captured"></span></p>
+</header>
+<main>
+<section id="plan-pane" class="pane" aria-labelledby="plan-heading" hidden>
+<h2 id="plan-heading" class="visually-hidden">Plan usage</h2>
+<div id="plan-body">
+<div id="plan"></div>
+</div>
+</section>
+<section id="agents-pane" class="pane" aria-labelledby="agents-heading" hidden>
+<h2 id="agents-heading" class="visually-hidden">Agents</h2>
+<p id="agents-hint" class="visually-hidden">Arrow keys move between sessions, Enter or Space shows or hides a session's details, Escape closes them.</p>
+<div id="agents" role="grid" aria-readonly="true" aria-labelledby="agents-heading" aria-describedby="agents-hint"></div>
+</section>
+<p id="end-message" role="status"></p>
+<section id="details-pane" class="pane card" aria-labelledby="details-heading" hidden>
+<h2 id="details-heading" class="card-title"></h2>
+<div id="details"></div>
+<div id="end-actions" hidden>
+<button id="end-open" type="button"></button>
+<button id="end-force" type="button" hidden></button>
+</div>
+</section>
+<section id="events-pane" class="pane card" aria-labelledby="events-heading" hidden>
+<h2 id="events-heading" class="card-title"></h2>
+<ol id="events"></ol>
+</section>
+<section id="helpers-pane" class="pane card" aria-labelledby="helpers-heading" hidden>
+<h2 id="helpers-heading" class="card-title"></h2>
+<table id="helpers" aria-labelledby="helpers-heading"></table>
+</section>
+<section id="coverage-pane" class="pane card" aria-labelledby="coverage-heading" hidden>
+<h2 id="coverage-heading" class="card-title"></h2>
+<ul id="coverage"></ul>
+</section>
+<noscript><p>This page needs JavaScript.</p></noscript>
+</main>
+<dialog id="end-dialog" aria-labelledby="end-heading" aria-describedby="end-facts">
+<h2 id="end-heading"></h2>
+<p id="end-note" hidden></p>
+<dl id="end-facts"></dl>
+<div id="end-buttons">
+<button id="end-cancel" type="button"></button>
+<span id="end-wait" role="button" aria-disabled="true"></span>
+</div>
+</dialog>
+</body>
+</html>

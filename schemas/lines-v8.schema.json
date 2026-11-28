@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tumbletoad/ttam/raw/main/schemas/lines-v8.schema.json",
+  "title": "TTAM lines of ttam query and ttam stream",
+  "description": "One line that `ttam query` or `ttam stream` writes on standard output: a hello, a snapshot, a waiting line or an error, one compact JSON object per line. A consumer reads a line's type first and skips a line whose type it does not know: this schema describes the types of this version. The snapshot inside a snapshot line is exactly the object `ttam --json` prints. Every listed field is always present; unknown values are null. Requests, the rules of the conversation and the field reference: docs/json-schema.md.",
+  "anyOf": [
+    { "$ref": "#/$defs/Hello" },
+    { "$ref": "#/$defs/SnapshotLine" },
+    { "$ref": "#/$defs/WaitingLine" },
+    { "$ref": "#/$defs/ErrorLine" }
+  ],
+  "$defs": {
+    "RequestId": {
+      "type": ["integer", "null"],
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991,
+      "description": "The ID of the request this line answers, as the request gave it. null when the line answers no request with a usable ID, and on every line of `ttam stream`."
+    },
+    "UsageMode": {
+      "description": "Open set.",
+      "anyOf": [
+        { "enum": ["cached", "live"] },
+        { "type": "string" }
+      ]
+    },
+    "ErrorCode": {
+      "description": "Open set; treat an unknown code as a refused request.",
+      "anyOf": [
+        { "enum": ["bad_json", "too_long", "unknown_type", "bad_request", "busy"] },
+        { "type": "string" }
+      ]
+    },
+    "Hello": {
+      "type": "object",
+      "required": ["type", "version", "build", "schema_version", "query_version"],
+      "properties": {
+        "type": { "const": "hello" },
+        "version": { "type": "string", "description": "TTAM's version, for display." },
+        "build": {
+          "$ref": "snapshot-v8.schema.json#/$defs/NullableString",
+          "description": "The commit the build was made from, for display. null when the build did not know it."
+        },
+        "schema_version": { "const": 8, "description": "The snapshot schema version of every snapshot line." },
+        "query_version": { "const": 2, "description": "The version of these lines and their rules." }
+      }
+    },
+    "SnapshotLine": {
+      "type": "object",
+      "required": ["id", "type", "settling", "usage", "snapshot"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "type": { "const": "snapshot" },
+        "settling": {
+          "type": "boolean",
+          "description": "This snapshot may be incomplete: ask again. When it says so is TTAM's to decide."
+        },
+        "usage": {
+          "$ref": "#/$defs/UsageMode",
+          "description": "The usage permission the pass applied: live, unless the request said cached or TTAM's own configuration has usage queries off. It does not say whether a query started."
+        },
+        "snapshot": { "$ref": "snapshot-v8.schema.json#" }
+      }
+    },
+    "WaitingLine": {
+      "type": "object",
+      "description": "The pass has stood still for 5 seconds, such as on a home on a network share that does not answer. Written once per such stall, before the pass's snapshot line, which follows when the read returns. It answers no request.",
+      "required": ["id", "type", "subject", "since_ms"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId",
+          "description": "The ID of the request whose pass waits, or that waits for the collector to be built. null in `ttam stream`, and while no request waits."
+        },
+        "type": { "const": "waiting" },
+        "subject": {
+          "type": "string",
+          "description": "What the pass waits for, in words, for display: a home as diagnostics name it, such as `codex:spare`, a description such as `the folder /srv/share/.codex` or `the process list`, or, for a step with no name of its own, what was read before it, such as `a step after codex:spare`, or `a step of collection`. Not a key to parse."
+        },
+        "since_ms": {
+          "$ref": "snapshot-v8.schema.json#/$defs/SafeUInt",
+          "description": "When what the pass waits for last moved, in Unix epoch milliseconds."
+        }
+      }
+    },
+    "ErrorLine": {
+      "type": "object",
+      "required": ["id", "type", "code"],
+      "properties": {
+        "id": { "$ref": "#/$defs/RequestId" },
+        "type": { "const": "error" },
+        "code": { "$ref": "#/$defs/ErrorCode" }
+      }
+    }
+  }
+}

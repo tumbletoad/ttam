@@ -1,0 +1,4 @@
+{"type":"launched"}
+{"type":"started","key":"v2:synthetic:k1","agentId":"k1","label":"Synthetic k1","phase":"Synthetic phase"}
+{"type":"result","key":"v2:synthetic:k1","agentId":"k1","result":"synthetic ignored result","toolsUsed":1}
+{"type":"started","key":"v2:synthetic:k2","agentId":"k2","label":"Synthetic k2","phase":"Synthetic phase"}

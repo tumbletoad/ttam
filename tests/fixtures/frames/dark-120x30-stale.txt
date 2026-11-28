@@ -1,0 +1,30 @@
+  ◆    agents 12    working 7    waiting 2    idle 4    suspended 1    subagents 5    │    cpu 38.6%        ● stale 9s  
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ STATE         AGENT                                MODEL               CONTEXT                  LAST ACTIVITY      │ 
+ │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d17h  ● 0m                                     │ 
+ │ ○ idle        dev-72                               opus-5.5·high       ━━━━━  646k  65%          12h  Bash         │ 
+ │ ‖ suspended   notes                                haiku-5.5·low       ━━━━━   12k   6%         2h00  Write        │ 
+ │ ⠦ working     ttam-ui                              opus-5.5·high       ━━━━━  182k  18% +12k     12s  Edit         │ 
+ │ … quiet       ├─ general-purpose · Check resize…   opus-5.5·high       ━━━━━   41k   4%          18m  Bash         │ 
+ │ ⠼ working     └─ Explore · Audit renderer parity   opus-5.5·high       ━━━━━   64k   6% +3.1k    10s  Read         │ 
+ │ ⠏ working        └─ scout · scan fixtures          haiku-5.5·low       ━━━━━   18k   9% +900     10s  Grep         │ 
+ │ ◆ waiting     sdk-docs-6f                          sonnet-5.5·med      ━━━━━  185k  18% +2.2k    17s  playwright·… │ 
+ │ ○ idle        dev-72                               opus-5.5·high       ↳ shared 3812               —               │ 
+ │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 3d23h  ○ cached 3h00      host 7700 · 3 threads │ 
+ │ ? unknown     Old migration plan                   gpt-6.1-sol·high              —                1d               │ 
+ │ ○ idle        Debug Bluetooth pairing              gpt-6.1-sol·xhigh   ━━━━━   50k  12% +5.1k   3h57  shell        │ 
+ │ ⠹ working     API documentation                    gpt-6.1-sol·high    ━━━━━  121k  30% +8.7k    11s  edit         │ 
+ │ ⠦ working     └─ explorer · Map endpoints          gpt-6.1-sol·med     ━━━━━   33k   8%          13s  shell        │ 
+ │ ❯ shell       Release checklist                    gpt-6.1-sol·med     ━━━━━  372k  93%          10s  shell        │ 
+ │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d14h  ● 1m                                     │ 
+ │ ◆ waiting     Garden planner                       gpt-6.1·med         ╌╌╌╌╌   80k    ?          49s  apply_patch  │ 
+ │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 5d23h  ● 0m                                     │ 
+ │ ○ idle        Fix the flaky upload test            gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command  │ 
+ │ ⠸ working     Port the tile cache to Rust          gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    21s  run_command  │ 
+ │ ⠧ working     └─ Reviewer · Review the cache ev…   gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k    11s  run_command  │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╭ EVENTS · 9 more · E ───────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │  10s  ▲  Claude · scan fixtures started                                                                            │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+   q  quit   ↑↓  select   /  filter   p e h c  panes   E  events   u  usage   s  settings   ?  help           ◐ 2 gaps  

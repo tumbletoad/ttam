@@ -1,0 +1,29 @@
+# Debug toolkit
+
+Small Python scripts that read the same sources as TTAM's collector, without any UI, to test theories about sessions that are missing or reported wrongly. They use small independent parsers and are not a second implementation of TTAM's inference.
+
+Each script is a single file that needs only the Python standard library (3.10+).
+
+```sh
+python3 tools/debug/probe.py                             # raw evidence per source
+python3 tools/debug/probe.py --json                      # the same as JSON
+python3 tools/debug/diff.py --ttam ./target/release/ttam
+python3 tools/debug/capture.py --pid 4242 --out "$(mktemp -d)"
+python3 tools/debug/test_capture.py                      # capture.py's sanitiser self-test
+python3 tools/debug/test_probe.py                        # probe.py changes no database
+ttam explain [ID]                                        # TTAM's own decisions
+```
+
+- **probe.py** dumps candidate processes (PID, native creation token, name, executable, and a command line reduced to flags, session UUIDs and enum-like values), Claude session registrations with their identity match, statusline cache entries, Claude transcript metadata (size, newest assistant usage and compaction boundary, model, record types in the last 64 KiB), Claude workflow runs (summary status counts; for each run that is not terminal history, its journal event counts and, per started member without a result, whether the transcript header names the session and agent, its first record time against the live process start and the newest record's age) and Codex ownership plus thread rows (IDs, timestamps, model). For each live Codex thread it also reports the expected context: `session_meta` identity fields (`id` and `session_id` presence and whether they name the thread), the latest turn's status and start, the newest `token_count` in the last 256 KiB (time, `last_token_usage.total_tokens`, `model_context_window`), record-type counts, and the reason when no current reading exists. It never prints message content, titles, prompts or tool arguments. It reads a Codex database from a private copy of it and its `-wal`, since SQLite's own open, also a read-only one, changes a database in WAL mode. The copy is taken a piece at a time, at most 512 MiB, and kept only when a second read finds both files unchanged. Like TTAM, it copies only a database in WAL mode with no rollback journal beside it. Pass `--claude-home` or `--codex-home` for extra homes and `--paths` for full paths.
+- **diff.py** runs `ttam --json`, `ttam --json explain` (JSON schema v8) and the probe on the same machine. It lists sessions that one side sees and the other doesn't, with the probe's evidence and TTAM's explain decision, and Claude or Codex context fields that disagree (including TTAM showing context the probe considers stale). Exit status 1 means a probe-visible Claude session is neither shown nor explained by TTAM. The two reads are a moment apart, so rerun before trusting a lone difference.
+- **capture.py** writes a local diagnostic capture of one Claude session for a folder on the machine it ran on: the allowlisted record structure with synthetic IDs, PIDs, tokens, paths and host, relative timestamps on a synthetic epoch, the original record sizes as padding, usage and compaction counts, and the registration's identity relation. Every kept value is checked. Record types, subtypes, efforts, roles, stop reasons, statuses, entrypoints, kinds and platforms come from fixed lists, and anything else becomes `other`. Model IDs and versions must match strict ASCII patterns, counts must be integers, and the manifest's name and description are fixed text. Naive ISO times count as UTC, and one anchor shifts the transcript and registration times together. Tool names and all content are dropped. A capture keeps the case's real sizes, intervals and counts, so it is diagnostic material, never a fixture.
+- **test_capture.py** feeds a sentinel string into every input slot of `capture.py` (transcript records, registration, statusline entry and manifest inputs) and checks that it never reaches the output. It also feeds look-alikes in each slot's own alphabet (lowercase slugs, digits, near-miss versions and model IDs, absolute times) and checks what comes out. The cases include one whole capture from a temporary Claude home. It needs only the standard library: `python3 tools/debug/test_capture.py`.
+- **test_probe.py** reads a synthetic Codex home's state and history databases through `probe.py`, while their writer is open and after it closed, and checks that every file keeps its length, bytes and modification time and that none is created. It also checks that a database in rollback-journal mode, one with a journal beside it and one larger than the copy limit are not read: `python3 tools/debug/test_probe.py`.
+
+To check TTAM's JSON output against its schemas, use `tools/schema/validate.py` (see [docs/json-schema.md](../../docs/json-schema.md#validation)). Unlike these scripts it needs the `jsonschema` package, which `uv run --locked --script` installs from its lock.
+
+## Data rules
+
+Output is local debugging material for a local folder. Do not commit probe, diff or capture output, and never commit raw transcripts, titles, project paths, host or account names. Data stays on the machine it comes from: run the scripts there.
+
+A committed fixture is rebuilt by hand from invented values: deliberately chosen, visibly round or patterned counts, sizes, times and IDs that reproduce the case. Use a capture only to learn the case's shape, then write the fixture in the same layout (see `tests/fixtures/claude/compacted-sdk-session/`) and say in its manifest that the values are invented. A test replays it like `compacted_sdk_session_shows_post_compaction_context_and_capacity` in `src/providers/claude.rs`.

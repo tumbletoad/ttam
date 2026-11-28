@@ -1,0 +1,15 @@
+{
+  "name": "ttam-web",
+  "private": true,
+  "type": "module",
+  "description": "Type checks and tests of the ttam web page's modules.",
+  "license": "MIT",
+  "scripts": {
+    "check": "tsc -p web/jsconfig.json",
+    "test": "node --test \"web/test/*.test.js\"",
+    "wire": "node web/tools/gen-wire.mjs"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}

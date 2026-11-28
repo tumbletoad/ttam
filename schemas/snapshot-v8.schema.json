@@ -1,0 +1,503 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json",
+  "title": "TTAM snapshot",
+  "description": "One observation of local coding agents, as printed by `ttam --json`. Field reference and identity rules: docs/json-schema.md. Every listed field is always present; unknown values are null. Every integer is at most 2^53-1; identities that could exceed it are decimal strings. Consumers ignore unknown fields and treat unknown enum values as unknown. A breaking change of the output raises schema_version; an added field or enum value does not.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "captured_at_ms",
+    "generation",
+    "collection_ms",
+    "host",
+    "load_average",
+    "homes",
+    "agents",
+    "helpers",
+    "resources",
+    "diagnostics",
+    "events",
+    "account_usage"
+  ],
+  "properties": {
+    "schema_version": { "const": 8 },
+    "captured_at_ms": {
+      "$ref": "#/$defs/SafeUInt",
+      "description": "When collection finished, Unix epoch milliseconds."
+    },
+    "generation": {
+      "$ref": "#/$defs/SafeUInt",
+      "description": "Collection counter of this TTAM process. Starts again after a restart."
+    },
+    "collection_ms": {
+      "$ref": "#/$defs/SafeUInt",
+      "description": "How long collection took, in milliseconds."
+    },
+    "host": { "type": "string", "description": "Host name, for display." },
+    "load_average": {
+      "type": ["array", "null"],
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3,
+      "description": "1, 5 and 15 minute load averages on Linux; null elsewhere."
+    },
+    "homes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Home" },
+      "description": "Every provider home, found or configured, also configured homes that are not present."
+    },
+    "agents": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Agent" },
+      "description": "Agent rows. Order is not significant."
+    },
+    "helpers": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Helper" },
+      "description": "Provider processes that own no row, among them the processes of sessions that have not started a prompt yet."
+    },
+    "resources": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/ResourceUsage" },
+      "description": "CPU and memory, exactly once per process that owns rows."
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Diagnostic" },
+      "description": "Coverage gaps and limits of this observation."
+    },
+    "events": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Event" },
+      "description": "Recent lifecycle events of this TTAM process, newest first, at most 30."
+    },
+    "account_usage": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/AccountUsage" },
+      "description": "Plan limits per home, from caches or live account queries."
+    }
+  },
+  "$defs": {
+    "SafeUInt": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "NullableSafeUInt": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "NullableString": { "type": ["string", "null"] },
+    "CpuPercent": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "description": "CPU use in percent of one core, since the reading TTAM kept for the process, at least 200 ms earlier; can exceed 100 on several cores. null while no rate is known: at the first pass that sees the process, less than 200 ms after the kept reading, which stays, when the process's CPU time could not be read and at the pass after that, and at the pass after a rest of more than a minute."
+    },
+    "DecimalU64": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]{0,18}|1(?:[0-7][0-9]{18}|8(?:[0-3][0-9]{17}|4(?:[0-3][0-9]{16}|4(?:[0-5][0-9]{15}|6(?:[0-6][0-9]{14}|7(?:[0-3][0-9]{13}|4(?:[0-3][0-9]{12}|40(?:[0-6][0-9]{10}|7(?:[0-2][0-9]{9}|3(?:[0-6][0-9]{8}|70(?:[0-8][0-9]{6}|9(?:[0-4][0-9]{5}|5(?:[0-4][0-9]{4}|5(?:0[0-9]{3}|1(?:[0-5][0-9]{2}|6(?:0[0-9]|1(?:[0-4]|5))))))))))))))))))$",
+      "not": { "pattern": "\n" },
+      "description": "An unsigned 64-bit integer (0 to 18446744073709551615) as a canonical decimal string: ASCII digits without leading zeros. Compare as a string or parse as BigInt, never as Number. The `not` rejects a newline, because some regex engines let `$` match before a final newline."
+    },
+    "Provider": {
+      "description": "Open set.",
+      "anyOf": [
+        { "enum": ["claude", "codex", "antigravity", "cursor", "grok"] },
+        { "type": "string" }
+      ]
+    },
+    "RowKind": {
+      "description": "How a row relates to its conversation. Open set; treat an unknown value as a row without a known relationship.",
+      "anyOf": [
+        { "enum": ["session", "subagent", "workflow_agent"] },
+        { "type": "string" }
+      ]
+    },
+    "Liveness": {
+      "description": "confirmed: an exact live process owns the row. reported: the provider reports a child under a verified parent. Open set.",
+      "anyOf": [
+        { "enum": ["confirmed", "reported"] },
+        { "type": "string" }
+      ]
+    },
+    "Activity": {
+      "description": "Latest persisted activity, not proof of token generation. Open set.",
+      "anyOf": [
+        { "enum": ["working", "idle", "waiting", "shell", "suspended", "unknown"] },
+        { "type": "string" }
+      ]
+    },
+    "Severity": {
+      "description": "Open set.",
+      "anyOf": [
+        { "enum": ["info", "warning", "error"] },
+        { "type": "string" }
+      ]
+    },
+    "WindowKind": {
+      "description": "How long a usage window runs: session (a rolling window of less than a day), weekly, monthly (a month or a billing cycle of 28 to 32 days), other. Open set.",
+      "anyOf": [
+        { "enum": ["session", "weekly", "monthly", "other"] },
+        { "type": "string" }
+      ]
+    },
+    "EventKind": {
+      "description": "Open set.",
+      "anyOf": [
+        { "enum": ["started", "ended", "state"] },
+        { "type": "string" }
+      ]
+    },
+    "ProcessKey": {
+      "type": "object",
+      "description": "Exact process identity: PID plus the native creation token. Two keys are the same process only when both fields are equal.",
+      "required": ["pid", "started"],
+      "properties": {
+        "pid": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "started": {
+          "$ref": "#/$defs/DecimalU64",
+          "description": "Linux start ticks or the Windows creation FILETIME. Opaque; compare for equality only."
+        }
+      }
+    },
+    "Home": {
+      "type": "object",
+      "required": ["id", "provider", "label", "path", "present"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Stable home ID: the same for the same provider and path across runs and releases, never derived from the label. Opaque."
+        },
+        "provider": { "$ref": "#/$defs/Provider" },
+        "label": { "type": "string", "description": "Display label. Not an identity." },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Absolute local path of the home, for mapping it to the consumer's own configuration."
+        },
+        "present": {
+          "type": ["boolean", "null"],
+          "description": "true when the pass looked at the home directory and it is there, false when nothing or no directory is at its path while the folder that should hold it is there, null when the directory or that folder could not be looked at. A home that is not true is not read in that pass; while it is null, its rows are not shown and get no ended event."
+        }
+      }
+    },
+    "Conversation": {
+      "type": "object",
+      "description": "Join identity: provider, home and the provider's session (Claude) or thread (Codex) ID.",
+      "required": ["provider", "home_id", "session_id"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/Provider" },
+        "home_id": { "type": "string", "minLength": 1 },
+        "session_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "Usage": {
+      "type": "object",
+      "required": [
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "context_tokens",
+        "context_capacity",
+        "stored_total_tokens",
+        "observed_at_ms",
+        "source",
+        "context_source",
+        "context_observed_at_ms",
+        "output_since_start",
+        "context_capacity_source"
+      ],
+      "properties": {
+        "input_tokens": { "$ref": "#/$defs/NullableSafeUInt" },
+        "output_tokens": { "$ref": "#/$defs/NullableSafeUInt" },
+        "cache_read_tokens": { "$ref": "#/$defs/NullableSafeUInt" },
+        "cache_write_tokens": { "$ref": "#/$defs/NullableSafeUInt" },
+        "context_tokens": {
+          "$ref": "#/$defs/NullableSafeUInt",
+          "description": "Latest observed context footprint. Never a cumulative total."
+        },
+        "context_capacity": { "$ref": "#/$defs/NullableSafeUInt" },
+        "stored_total_tokens": {
+          "$ref": "#/$defs/NullableSafeUInt",
+          "description": "A provider's stored cumulative total. Not context."
+        },
+        "observed_at_ms": { "$ref": "#/$defs/NullableSafeUInt" },
+        "source": { "$ref": "#/$defs/NullableString" },
+        "context_source": { "$ref": "#/$defs/NullableString" },
+        "context_observed_at_ms": { "$ref": "#/$defs/NullableSafeUInt" },
+        "output_since_start": {
+          "$ref": "#/$defs/NullableSafeUInt",
+          "description": "Output tokens observed since this TTAM process first saw the row."
+        },
+        "context_capacity_source": { "$ref": "#/$defs/NullableString" }
+      }
+    },
+    "Agent": {
+      "type": "object",
+      "required": [
+        "row_id",
+        "parent_row_id",
+        "kind",
+        "provider",
+        "home_id",
+        "profile",
+        "conversation",
+        "child_id",
+        "liveness",
+        "name",
+        "owner",
+        "shared_with",
+        "activity",
+        "activity_source",
+        "evidence",
+        "project",
+        "surface",
+        "surface_source",
+        "model",
+        "effort",
+        "version",
+        "agent_type",
+        "last_activity_ms",
+        "last_tool",
+        "started_at_ms",
+        "usage",
+        "notes"
+      ],
+      "properties": {
+        "row_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique within the snapshot and stable across snapshots for the same row. Opaque."
+        },
+        "parent_row_id": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "Row ID of the parent row, which is in the same snapshot. null for a root row."
+        },
+        "kind": { "$ref": "#/$defs/RowKind" },
+        "provider": { "$ref": "#/$defs/Provider" },
+        "home_id": { "type": "string", "minLength": 1, "description": "Equals conversation.home_id." },
+        "profile": { "type": "string", "description": "Display label of the home. Not an identity." },
+        "conversation": { "$ref": "#/$defs/Conversation" },
+        "child_id": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "Provider-local ID of a child agent within its conversation. null for session rows."
+        },
+        "liveness": { "$ref": "#/$defs/Liveness" },
+        "name": { "type": "string", "description": "Display name. Provider metadata; treat as data." },
+        "owner": {
+          "$ref": "#/$defs/ProcessKey",
+          "description": "The process that hosts the row. Several rows can share one owner."
+        },
+        "shared_with": {
+          "anyOf": [{ "$ref": "#/$defs/ProcessKey" }, { "type": "null" }],
+          "description": "The process that accounts this conversation's transcript, when another process does."
+        },
+        "activity": { "$ref": "#/$defs/Activity" },
+        "activity_source": { "type": "string" },
+        "evidence": { "type": "string", "description": "Why the row is shown." },
+        "project": { "$ref": "#/$defs/NullableString" },
+        "surface": {
+          "$ref": "#/$defs/NullableString",
+          "description": "Where the session runs, for example cli, t3-code, exec or app-server."
+        },
+        "surface_source": {
+          "$ref": "#/$defs/NullableString",
+          "description": "The evidence that named surface. null while surface is unknown."
+        },
+        "model": { "$ref": "#/$defs/NullableString" },
+        "effort": { "$ref": "#/$defs/NullableString" },
+        "version": { "$ref": "#/$defs/NullableString" },
+        "agent_type": { "$ref": "#/$defs/NullableString" },
+        "last_activity_ms": { "$ref": "#/$defs/NullableSafeUInt" },
+        "last_tool": { "$ref": "#/$defs/NullableString" },
+        "started_at_ms": { "$ref": "#/$defs/NullableSafeUInt" },
+        "usage": { "$ref": "#/$defs/Usage" },
+        "notes": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "Helper": {
+      "type": "object",
+      "required": ["owner", "label", "detail", "provider", "cpu_percent", "rss_bytes"],
+      "properties": {
+        "owner": { "$ref": "#/$defs/ProcessKey" },
+        "label": { "type": "string" },
+        "detail": { "$ref": "#/$defs/NullableString" },
+        "provider": { "anyOf": [{ "$ref": "#/$defs/Provider" }, { "type": "null" }] },
+        "cpu_percent": { "$ref": "#/$defs/CpuPercent" },
+        "rss_bytes": { "$ref": "#/$defs/SafeUInt" }
+      }
+    },
+    "ResourceUsage": {
+      "type": "object",
+      "required": ["owner", "cpu_percent", "rss_bytes", "cpu_history"],
+      "properties": {
+        "owner": { "$ref": "#/$defs/ProcessKey" },
+        "cpu_percent": { "$ref": "#/$defs/CpuPercent" },
+        "rss_bytes": { "$ref": "#/$defs/SafeUInt" },
+        "cpu_history": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0 },
+          "description": "The known CPU percentages since the latest gap, oldest first. Empty while none is known."
+        }
+      }
+    },
+    "Diagnostic": {
+      "type": "object",
+      "required": ["severity", "source", "message"],
+      "properties": {
+        "severity": { "$ref": "#/$defs/Severity" },
+        "source": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "Event": {
+      "type": "object",
+      "required": ["at_ms", "message", "kind", "provider", "label", "row_id"],
+      "properties": {
+        "at_ms": { "$ref": "#/$defs/SafeUInt" },
+        "message": { "type": "string" },
+        "kind": { "$ref": "#/$defs/EventKind" },
+        "provider": { "anyOf": [{ "$ref": "#/$defs/Provider" }, { "type": "null" }] },
+        "label": { "type": "string" },
+        "row_id": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "The row the event concerns. It may no longer be in the snapshot."
+        }
+      }
+    },
+    "UsageWindow": {
+      "type": "object",
+      "description": "One limit on an account's plan usage: on the whole account, or on the part its scope names.",
+      "required": ["scope", "kind", "label", "used_percent", "window_minutes", "resets_at_ms", "limited", "observed_at_ms"],
+      "properties": {
+        "scope": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "What part of the account's usage the limit covers, for example a model family. null: the whole account. Scopes that differ only in case are one scope."
+        },
+        "kind": { "$ref": "#/$defs/WindowKind" },
+        "label": {
+          "$ref": "#/$defs/NullableString",
+          "description": "The provider's name for a window of kind other, when it gives one."
+        },
+        "used_percent": { "type": "number" },
+        "window_minutes": {
+          "$ref": "#/$defs/NullableSafeUInt",
+          "description": "Window length, when the provider states it."
+        },
+        "resets_at_ms": {
+          "$ref": "#/$defs/NullableSafeUInt",
+          "description": "When the window resets, when the provider says. A past value means the reading is from an earlier window."
+        },
+        "limited": {
+          "$ref": "#/$defs/NullableString",
+          "description": "Why this window blocks usage, when the provider says so."
+        },
+        "observed_at_ms": {
+          "$ref": "#/$defs/SafeUInt",
+          "description": "When this window was read. Can be older than the account's observed_at_ms."
+        }
+      }
+    },
+    "AccountUsage": {
+      "type": "object",
+      "required": [
+        "provider",
+        "home_id",
+        "profile",
+        "same_account",
+        "plan",
+        "windows",
+        "observed_at_ms",
+        "source",
+        "note",
+        "status",
+        "reset_credits"
+      ],
+      "properties": {
+        "provider": { "$ref": "#/$defs/Provider" },
+        "home_id": { "type": "string", "minLength": 1 },
+        "profile": { "type": "string", "description": "Display label of the home. Not an identity." },
+        "same_account": {
+          "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }],
+          "description": "The home_id of the first listed home of the same provider that is signed in to the same account, where another listed home is: every entry of one account names the first of them, itself included. null when the home is alone or its account is not known. While a home's sign-in cannot be read, its account is the one read last."
+        },
+        "plan": { "$ref": "#/$defs/NullableString" },
+        "windows": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UsageWindow" },
+          "description": "Every limit of the account: account-wide windows first, then scoped ones in the provider's order. Empty without a reading."
+        },
+        "observed_at_ms": { "$ref": "#/$defs/NullableSafeUInt" },
+        "source": { "type": "string", "description": "Where the reading shown comes from, as the record that gives observed_at_ms says. Where observed_at_ms is set it begins with 'live ' while the reading is live and with 'cached ' once it is not." },
+        "note": { "$ref": "#/$defs/NullableString" },
+        "status": { "$ref": "#/$defs/AccountStatus" },
+        "reset_credits": {
+          "anyOf": [{ "$ref": "#/$defs/ResetCredits" }, { "type": "null" }],
+          "description": "The usage resets of a Claude account, a fact of its own beside its usage. null where they are not asked, and before the first read has finished while the home's sign-in check succeeds. An object can come before any request was made, when the sign-in check or the read of the sign-in failed, the sign-in is not read here, or the read asked nothing."
+        }
+      }
+    },
+    "ResetCredits": {
+      "type": "object",
+      "required": ["reading", "error", "unavailable"],
+      "properties": {
+        "reading": {
+          "anyOf": [{ "$ref": "#/$defs/Resets" }, { "type": "null" }],
+          "description": "The latest reading, kept with its own time after a read that failed or asked nothing. null before the first one: unknown, not zero."
+        },
+        "error": { "$ref": "#/$defs/NullableString", "description": "Why the newest finished read failed, before or after its request, or why the latest check of the home's sign-in could not read it, such as a sign-in that is not read here or a failed answer." },
+        "unavailable": { "$ref": "#/$defs/NullableString", "description": "Why the newest finished read gave no count, when that is not a failure: nothing was asked because the sign-in has expired, none is saved, or it names no account or organization; or the service answered that the account is not eligible. null when error is set." }
+      }
+    },
+    "Resets": {
+      "type": "object",
+      "required": ["available", "next_expires_at_ms", "observed_at_ms"],
+      "properties": {
+        "available": { "$ref": "#/$defs/SafeUInt", "description": "The resets that can be used." },
+        "next_expires_at_ms": {
+          "$ref": "#/$defs/NullableSafeUInt",
+          "description": "When the first of them stops being usable. null when none is held or none of them ends. A past value means the count can be lower now."
+        },
+        "observed_at_ms": { "$ref": "#/$defs/SafeUInt", "description": "When the resets were read. Independent of the account's observed_at_ms." }
+      }
+    },
+    "AccountStatus": {
+      "type": "object",
+      "required": ["live", "refreshing", "limited", "credits", "error", "retry_at_ms", "unavailable", "extra_usage", "unusable_sign_in"],
+      "properties": {
+        "live": { "type": "boolean", "description": "The time the reading shows, observed_at_ms, is under five minutes before the output's captured_at_ms and not after it, whoever read it, and nothing says it may not be the home's account's: TTAM could look at the home and read its sign-in, and no outcome since the reading that error says at once. A record the provider wrote itself, as source says, is live only when TTAM could also tell the sign-in's account; an answer TTAM asked for the home is that home's usage, whoever the account is. A sign-in damaged, locked or removed since says nothing of whose the reading is: it stays live for up to five minutes. A sign-in TTAM found unusable since, as unusable_sign_in says, ends the liveness of TTAM's own reading at once, while a record the provider wrote stays live by this rule. The same for every provider, with live queries or without." },
+        "refreshing": { "type": "boolean" },
+        "limited": { "$ref": "#/$defs/NullableString" },
+        "credits": { "anyOf": [{ "$ref": "#/$defs/Credits" }, { "type": "null" }] },
+        "error": { "$ref": "#/$defs/NullableString", "description": "Why the latest live query failed, or why the home, its sign-in or its account could not be read, which needs no query. A reading shown beside it is from an earlier query or a cache. Said only while the reading is not live. An outcome that says the reading may not be the home's account's is said at once and ends its liveness until the provider answers for the sign-in seen or the sign-in changes: the query read another sign-in than the one checked, the provider answered signed out for a sign-in that names an account, the credential or the answer proved to be another account's or organization's, or Antigravity, Cursor or Grok did not accept the sign-in. Anything else, such as a failure, a refusal, a timeout, a service that cannot be reached or a sign-in the query could not read, says nothing of a reading under five minutes old." },
+        "retry_at_ms": { "$ref": "#/$defs/NullableSafeUInt", "description": "While the provider's service has turned a request of TTAM's for the home away and that refusal still holds it, the earliest moment TTAM may ask the home again. A Claude home's usage and its usage resets ask one endpoint, so a refusal of either holds both and the later moment counts. Fixed when the refusal is taken, so successive outputs carry the same value. null otherwise: once the moment has come, or the next request has started. Set also while the reading is live. What the service did is in error once the reading is not live, and in reset_credits.error for a refusal of the resets." },
+        "unavailable": { "$ref": "#/$defs/NullableString", "description": "Why no plan usage is read for the account, as the latest live answer said, for example an API key sign-in or a saved sign-in that names no account. Not an error." },
+        "extra_usage": { "$ref": "#/$defs/NullableString" },
+        "unusable_sign_in": {
+          "description": "Why the latest live query found the home's saved sign-in unusable and asked nothing: expired (its token has expired), names_no_account (it names no account). null otherwise, and while the reading is live. Open set.",
+          "anyOf": [
+            { "enum": ["expired", "names_no_account"] },
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "Credits": {
+      "type": "object",
+      "required": ["has_credits", "unlimited", "balance"],
+      "properties": {
+        "has_credits": { "type": "boolean" },
+        "unlimited": { "type": "boolean" },
+        "balance": { "$ref": "#/$defs/NullableString" }
+      }
+    }
+  }
+}

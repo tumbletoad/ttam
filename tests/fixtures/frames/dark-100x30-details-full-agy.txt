@@ -1,0 +1,30 @@
+  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
+ ╭ DETAILS · Fix the flaky upload test ───────────────────────────────────────────────────────────╮ 
+ │ IDENTITY                                                                                       │ 
+ │ liveness  verified · exact live process identity                                               │ 
+ │ pid       8420                                                                                 │ 
+ │ session   e78e3595…                                                                            │ 
+ │ version   —                                                                                    │ 
+ │ surface   CLI · agy process without a subcommand                                               │ 
+ │ uptime    2h40                                                                                 │ 
+ │ evidence  open presence lock and exact process start identity (synthetic)                      │ 
+ │                                                                                                │ 
+ │ ACTIVITY                                                                                       │ 
+ │ state     idle                                                                                 │ 
+ │ source    agy summary status "CASCADE_RUN_STATUS_IDLE", not_fully_idle 0, killed 0; newest     │ 
+ │           step done                                                                            │ 
+ │ last      6m ago · run_command                                                                 │ 
+ │ model     gemini-4-pro                                                                         │ 
+ │ effort    —                                                                                    │ 
+ │ project   ~/Dev/uploader                                                                       │ 
+ │                                                                                                │ 
+ │ RESOURCES AND USAGE                                                                            │ 
+ │ cpu/mem   0.0% · 160M                                                                          │ 
+ │ context   58k · window unknown · agy transcript: input and cache-read tokens of the newest     │ 
+ │           model call · 6m ago                                                                  │ 
+ │ window    unknown · no measured or documented capacity, so no %                                │ 
+ │ output    +2.6k since TTAM started                                                             │ 
+ │ note      Synthetic demo row.                                                                  │ 
+ │                                                                                                │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+   q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  

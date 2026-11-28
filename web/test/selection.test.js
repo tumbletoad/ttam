@@ -1,0 +1,70 @@
+// Choosing a row: the keys and the pointer move the focus and the choice
+// over the agent rows, and an answer without a row lets it go.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { NOTHING, PAGE, afterKey, afterPick, settle, tabStop } from "../selection.js";
+
+const IDS = Array.from({ length: 14 }, (_, n) => `row-${n + 1}`);
+
+/** @param {import("../selection.js").Selection} from @param {...string} keys */
+function press(from, ...keys) {
+  let selection = from;
+  for (const key of keys) selection = afterKey(selection, IDS, key) ?? selection;
+  return selection;
+}
+
+test("Tab lands on the first row, Down three times and Enter choose the fourth, Escape lets it go and the focus stays", () => {
+  assert.equal(tabStop(NOTHING, IDS), "row-1");
+  const tabbed = { focus: tabStop(NOTHING, IDS), chosen: null };
+  const chosen = press(tabbed, "ArrowDown", "ArrowDown", "ArrowDown", "Enter");
+  assert.deepEqual(chosen, { focus: "row-4", chosen: "row-4" });
+  assert.deepEqual(press(chosen, "Escape"), { focus: "row-4", chosen: null });
+  assert.equal(tabStop(press(chosen, "Escape"), IDS), "row-4");
+});
+
+test("while a row is chosen the choice follows the focus, as DETAILS follows the terminal's selection", () => {
+  const chosen = { focus: "row-2", chosen: "row-2" };
+  assert.deepEqual(press(chosen, "ArrowDown"), { focus: "row-3", chosen: "row-3" });
+  assert.deepEqual(press({ focus: "row-2", chosen: null }, "ArrowDown"), { focus: "row-3", chosen: null });
+});
+
+test("the keys stop at the ends, page by ten rows, and leave every other key to the browser", () => {
+  assert.deepEqual(press({ focus: "row-1", chosen: null }, "ArrowUp"), { focus: "row-1", chosen: null });
+  assert.deepEqual(press({ focus: "row-14", chosen: null }, "ArrowDown"), { focus: "row-14", chosen: null });
+  assert.deepEqual(press({ focus: "row-1", chosen: null }, "PageDown"), { focus: `row-${1 + PAGE}`, chosen: null });
+  assert.deepEqual(press({ focus: "row-3", chosen: null }, "PageUp"), { focus: "row-1", chosen: null });
+  assert.deepEqual(press({ focus: "row-3", chosen: null }, "End"), { focus: "row-14", chosen: null });
+  assert.deepEqual(press({ focus: "row-9", chosen: null }, "Home"), { focus: "row-1", chosen: null });
+  assert.deepEqual(press(NOTHING, " "), { focus: "row-1", chosen: "row-1" });
+  for (const key of ["Tab", "a", "x", "ArrowLeft", "F5"]) assert.equal(afterKey({ focus: "row-1", chosen: null }, IDS, key), null, key);
+  assert.equal(afterKey({ focus: "row-1", chosen: null }, IDS, "Escape"), null, "Escape with nothing chosen is the browser's");
+  assert.equal(afterKey(NOTHING, [], "ArrowDown"), null);
+});
+
+test("a pointer chooses a row, and picking it again lets it go", () => {
+  const picked = afterPick(NOTHING, "row-5");
+  assert.deepEqual(picked, { focus: "row-5", chosen: "row-5" });
+  assert.deepEqual(afterPick(picked, "row-5"), { focus: "row-5", chosen: null });
+  assert.deepEqual(afterPick(picked, "row-6"), { focus: "row-6", chosen: "row-6" });
+});
+
+test("a chosen row stays chosen across answers while it exists, and goes with it", () => {
+  const chosen = { focus: "row-4", chosen: "row-4" };
+  assert.equal(settle(chosen, IDS), chosen, "the same selection, so nothing renders again");
+  assert.deepEqual(
+    settle(
+      chosen,
+      IDS.filter((id) => id !== "row-4"),
+    ),
+    NOTHING,
+  );
+});
+
+test("Enter or Space on the chosen row lets it go, as a second click does, and on another row chooses that one", () => {
+  for (const key of ["Enter", " "]) {
+    const chosen = press({ focus: "row-4", chosen: null }, key);
+    assert.deepEqual(chosen, { focus: "row-4", chosen: "row-4" }, key);
+    assert.deepEqual(press(chosen, key), { focus: "row-4", chosen: null }, key);
+    assert.deepEqual(press({ focus: "row-5", chosen: "row-4" }, key), { focus: "row-5", chosen: "row-5" }, key);
+  }
+});

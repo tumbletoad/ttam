@@ -1,0 +1,861 @@
+{
+  "schema_version": 8,
+  "captured_at_ms": 1794385800000,
+  "generation": 4,
+  "collection_ms": 31,
+  "host": "synthetic-host",
+  "load_average": [
+    0.42,
+    0.37,
+    0.31
+  ],
+  "homes": [
+    {
+      "id": "claude-b714bc28e4408efa",
+      "provider": "claude",
+      "label": "claude",
+      "path": "/home/synthetic/.claude",
+      "present": true
+    },
+    {
+      "id": "codex-cbd508d19f5b3b64",
+      "provider": "codex",
+      "label": "spare",
+      "path": "/home/synthetic/.codex-spare",
+      "present": false
+    },
+    {
+      "id": "codex-08ba4b466433fcbe",
+      "provider": "codex",
+      "label": "codex",
+      "path": "/home/synthetic/.codex",
+      "present": true
+    },
+    {
+      "id": "antigravity-2d0fccd0b24d4ef3",
+      "provider": "antigravity",
+      "label": "antigravity-cli",
+      "path": "/home/synthetic/.gemini/antigravity-cli",
+      "present": true
+    },
+    {
+      "id": "cursor-b921971811ae6f8a",
+      "provider": "cursor",
+      "label": "cursor",
+      "path": "/home/synthetic/.cursor",
+      "present": true
+    },
+    {
+      "id": "grok-681dce5fda1308be",
+      "provider": "grok",
+      "label": "grok",
+      "path": "/home/synthetic/.grok",
+      "present": true
+    }
+  ],
+  "agents": [
+    {
+      "row_id": "antigravity-2d0fccd0b24d4ef3:5c0ffee0-1234-4abc-8def-000000000001:6100:98765055@b5d474b94e6d",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "antigravity",
+      "home_id": "antigravity-2d0fccd0b24d4ef3",
+      "profile": "antigravity-cli",
+      "conversation": {
+        "provider": "antigravity",
+        "home_id": "antigravity-2d0fccd0b24d4ef3",
+        "session_id": "5c0ffee0-1234-4abc-8def-000000000001"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "Port the parser",
+      "owner": {
+        "pid": 6100,
+        "started": "98765055"
+      },
+      "shared_with": null,
+      "activity": "working",
+      "activity_source": "agy's newest step, a run_command call, is running",
+      "evidence": "open conversation database; native process start ticks verified",
+      "project": "/home/synthetic/projects/synthetic-project",
+      "surface": "acp",
+      "surface_source": "agy acp server; the program that started it is not known",
+      "model": "gemini-synthetic-flash",
+      "effort": null,
+      "version": null,
+      "agent_type": null,
+      "last_activity_ms": 1794385750000,
+      "last_tool": "run_command",
+      "started_at_ms": null,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 13400,
+        "context_capacity": null,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": null,
+        "context_source": "agy transcript: input and cache-read tokens of the newest model call",
+        "context_observed_at_ms": 1794385750000,
+        "output_since_start": 800,
+        "context_capacity_source": null
+      },
+      "notes": [
+        "When its process took up this session is recorded nowhere TTAM reads, so its uptime is unknown."
+      ]
+    },
+    {
+      "row_id": "claude-b714bc28e4408efa:11111111-2222-4333-8444-555555555555:4242:98765011@b5d474b94e6d",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "claude",
+      "home_id": "claude-b714bc28e4408efa",
+      "profile": "claude",
+      "conversation": {
+        "provider": "claude",
+        "home_id": "claude-b714bc28e4408efa",
+        "session_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "synthetic-project",
+      "owner": {
+        "pid": 4242,
+        "started": "98765011"
+      },
+      "shared_with": null,
+      "activity": "working",
+      "activity_source": "persisted session registration status",
+      "evidence": "Linux registration PID and exact start ticks",
+      "project": "/home/synthetic/projects/synthetic-project",
+      "surface": "cli",
+      "surface_source": "Claude session registration entrypoint \"cli\"",
+      "model": "claude-opus-5-5",
+      "effort": "high",
+      "version": "2.1.330",
+      "agent_type": null,
+      "last_activity_ms": 1794385798000,
+      "last_tool": "Edit",
+      "started_at_ms": 1794380400000,
+      "usage": {
+        "input_tokens": 715904,
+        "output_tokens": 37178,
+        "cache_read_tokens": 569830,
+        "cache_write_tokens": 146036,
+        "context_tokens": 183252,
+        "context_capacity": 1000000,
+        "stored_total_tokens": null,
+        "observed_at_ms": 1794385798000,
+        "source": "transcript per-message deduplicated request totals",
+        "context_source": "newest deduplicated assistant call: input + cache read + cache creation + output",
+        "context_observed_at_ms": 1794385798000,
+        "output_since_start": 12378,
+        "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
+      },
+      "notes": []
+    },
+    {
+      "row_id": "claude-b714bc28e4408efa:11111111-2222-4333-8444-555555555555:4242:98765011@b5d474b94e6d:a1b2c3d4e5f60718",
+      "parent_row_id": "claude-b714bc28e4408efa:11111111-2222-4333-8444-555555555555:4242:98765011@b5d474b94e6d",
+      "kind": "subagent",
+      "provider": "claude",
+      "home_id": "claude-b714bc28e4408efa",
+      "profile": "claude",
+      "conversation": {
+        "provider": "claude",
+        "home_id": "claude-b714bc28e4408efa",
+        "session_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "child_id": "a1b2c3d4e5f60718",
+      "liveness": "reported",
+      "name": "Survey the fixtures",
+      "owner": {
+        "pid": 4242,
+        "started": "98765011"
+      },
+      "shared_with": null,
+      "activity": "unknown",
+      "activity_source": "unknown",
+      "evidence": "native child transcript identity and current-incarnation run start",
+      "project": "/home/synthetic/projects/synthetic-project",
+      "surface": null,
+      "surface_source": null,
+      "model": "claude-opus-5-5",
+      "effort": null,
+      "version": null,
+      "agent_type": "Explore",
+      "last_activity_ms": 1794385440000,
+      "last_tool": "Read",
+      "started_at_ms": 1794385200000,
+      "usage": {
+        "input_tokens": 43314,
+        "output_tokens": 2600,
+        "cache_read_tokens": 18904,
+        "cache_write_tokens": 24400,
+        "context_tokens": 27010,
+        "context_capacity": 1000000,
+        "stored_total_tokens": null,
+        "observed_at_ms": 1794385440000,
+        "source": "transcript per-message deduplicated request totals",
+        "context_source": "newest deduplicated assistant call: input + cache read + cache creation + output",
+        "context_observed_at_ms": 1794385440000,
+        "output_since_start": 0,
+        "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
+      },
+      "notes": [
+        "The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.",
+        "native completion flag absent/false; activity is unknown"
+      ]
+    },
+    {
+      "row_id": "claude-b714bc28e4408efa:11111111-2222-4333-8444-555555555555:4242:98765011@b5d474b94e6d:b2c3d4e5f6071829",
+      "parent_row_id": "claude-b714bc28e4408efa:11111111-2222-4333-8444-555555555555:4242:98765011@b5d474b94e6d:a1b2c3d4e5f60718",
+      "kind": "subagent",
+      "provider": "claude",
+      "home_id": "claude-b714bc28e4408efa",
+      "profile": "claude",
+      "conversation": {
+        "provider": "claude",
+        "home_id": "claude-b714bc28e4408efa",
+        "session_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "child_id": "b2c3d4e5f6071829",
+      "liveness": "reported",
+      "name": "scout",
+      "owner": {
+        "pid": 4242,
+        "started": "98765011"
+      },
+      "shared_with": null,
+      "activity": "unknown",
+      "activity_source": "unknown",
+      "evidence": "native child transcript identity and current-incarnation run start",
+      "project": "/home/synthetic/projects/synthetic-project",
+      "surface": null,
+      "surface_source": null,
+      "model": "claude-haiku-5-5",
+      "effort": null,
+      "version": null,
+      "agent_type": "scout",
+      "last_activity_ms": 1794385620000,
+      "last_tool": "Grep",
+      "started_at_ms": 1794385560000,
+      "usage": {
+        "input_tokens": 9003,
+        "output_tokens": 450,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 9000,
+        "context_tokens": 9453,
+        "context_capacity": 1000000,
+        "stored_total_tokens": null,
+        "observed_at_ms": 1794385620000,
+        "source": "transcript per-message deduplicated request totals",
+        "context_source": "newest deduplicated assistant call: input + cache read + cache creation + output",
+        "context_observed_at_ms": 1794385620000,
+        "output_since_start": 0,
+        "context_capacity_source": "documented model table: claude-haiku-5-5 (2026-11)"
+      },
+      "notes": [
+        "The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.",
+        "native completion flag absent/false; activity is unknown"
+      ]
+    },
+    {
+      "row_id": "claude-b714bc28e4408efa:11111111-2222-4333-8444-555555555555:4242:98765011@b5d474b94e6d:wf_synthetic-0001/c3d4e5f60718293a",
+      "parent_row_id": "claude-b714bc28e4408efa:11111111-2222-4333-8444-555555555555:4242:98765011@b5d474b94e6d",
+      "kind": "workflow_agent",
+      "provider": "claude",
+      "home_id": "claude-b714bc28e4408efa",
+      "profile": "claude",
+      "conversation": {
+        "provider": "claude",
+        "home_id": "claude-b714bc28e4408efa",
+        "session_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "child_id": "c3d4e5f60718293a",
+      "liveness": "reported",
+      "name": "Check the build",
+      "owner": {
+        "pid": 4242,
+        "started": "98765011"
+      },
+      "shared_with": null,
+      "activity": "working",
+      "activity_source": "persisted unmatched workflow journal start (run has no summary yet)",
+      "evidence": "workflow run without a summary yet: unmatched journal (key, agentId) start, member transcript identity and a first record no older than the live parent process",
+      "project": "/home/synthetic/projects/synthetic-project",
+      "surface": null,
+      "surface_source": null,
+      "model": "claude-opus-5-5",
+      "effort": null,
+      "version": null,
+      "agent_type": null,
+      "last_activity_ms": 1794385760000,
+      "last_tool": "Bash",
+      "started_at_ms": 1794385755000,
+      "usage": {
+        "input_tokens": 12005,
+        "output_tokens": 600,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 12000,
+        "context_tokens": 12605,
+        "context_capacity": 1000000,
+        "stored_total_tokens": null,
+        "observed_at_ms": 1794385760000,
+        "source": "transcript per-message deduplicated request totals",
+        "context_source": "newest deduplicated assistant call: input + cache read + cache creation + output",
+        "context_observed_at_ms": 1794385760000,
+        "output_since_start": 0,
+        "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
+      },
+      "notes": [
+        "The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.",
+        "Workflow run has no summary yet; Claude Code writes it when the run ends."
+      ]
+    },
+    {
+      "row_id": "claude-b714bc28e4408efa:11111111-2222-4333-8444-555555555555:4343:98765022@b5d474b94e6d",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "claude",
+      "home_id": "claude-b714bc28e4408efa",
+      "profile": "claude",
+      "conversation": {
+        "provider": "claude",
+        "home_id": "claude-b714bc28e4408efa",
+        "session_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "synthetic-project",
+      "owner": {
+        "pid": 4343,
+        "started": "98765022"
+      },
+      "shared_with": {
+        "pid": 4242,
+        "started": "98765011"
+      },
+      "activity": "unknown",
+      "activity_source": "unknown",
+      "evidence": "live CLI --resume UUID (shared conversation may be ambiguous)",
+      "project": "/home/synthetic/projects/synthetic-project",
+      "surface": null,
+      "surface_source": null,
+      "model": null,
+      "effort": null,
+      "version": null,
+      "agent_type": null,
+      "last_activity_ms": null,
+      "last_tool": null,
+      "started_at_ms": 1794384600000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": null,
+        "context_capacity": null,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": null,
+        "context_source": null,
+        "context_observed_at_ms": null,
+        "output_since_start": null,
+        "context_capacity_source": null
+      },
+      "notes": [
+        "--resume links a shared conversation; concurrent owners may be ambiguous",
+        "Conversation transcript accounted to likely writer PID 4242."
+      ]
+    },
+    {
+      "row_id": "codex-08ba4b466433fcbe:019a0000-0000-7000-8000-000000000001:7700:98765033@b5d474b94e6d",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "codex",
+      "home_id": "codex-08ba4b466433fcbe",
+      "profile": "codex",
+      "conversation": {
+        "provider": "codex",
+        "home_id": "codex-08ba4b466433fcbe",
+        "session_id": "019a0000-0000-7000-8000-000000000001"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "API documentation",
+      "owner": {
+        "pid": 7700,
+        "started": "98765033"
+      },
+      "shared_with": null,
+      "activity": "working",
+      "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
+      "evidence": "open per-thread writer resource; native process start ticks verified",
+      "project": "/home/synthetic/projects/synthetic-project",
+      "surface": "t3-code",
+      "surface_source": "Codex thread row originator \"T3 Code\"",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "version": "0.167.1",
+      "agent_type": null,
+      "last_activity_ms": 1794385765000,
+      "last_tool": "commandExecution",
+      "started_at_ms": 1794367800000,
+      "usage": {
+        "input_tokens": 175000,
+        "output_tokens": 6550,
+        "cache_read_tokens": 138000,
+        "cache_write_tokens": 0,
+        "context_tokens": 67850,
+        "context_capacity": 400000,
+        "stored_total_tokens": 181550,
+        "observed_at_ms": 1794385750000,
+        "source": "Codex token_count cumulative snapshot (historical; best effort)",
+        "context_source": "Codex token_count.info.last_token_usage.total_tokens (latest call); timestamp verified against latest persisted turn start",
+        "context_observed_at_ms": 1794385750000,
+        "output_since_start": 1850,
+        "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
+      },
+      "notes": [
+        "Model provider: openai",
+        "History mode: paginated"
+      ]
+    },
+    {
+      "row_id": "codex-08ba4b466433fcbe:019a0000-0000-7000-8000-000000000002:7700:98765033@b5d474b94e6d",
+      "parent_row_id": "codex-08ba4b466433fcbe:019a0000-0000-7000-8000-000000000001:7700:98765033@b5d474b94e6d",
+      "kind": "session",
+      "provider": "codex",
+      "home_id": "codex-08ba4b466433fcbe",
+      "profile": "codex",
+      "conversation": {
+        "provider": "codex",
+        "home_id": "codex-08ba4b466433fcbe",
+        "session_id": "019a0000-0000-7000-8000-000000000002"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "Map endpoints",
+      "owner": {
+        "pid": 7700,
+        "started": "98765033"
+      },
+      "shared_with": null,
+      "activity": "working",
+      "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
+      "evidence": "open per-thread writer resource; native process start ticks verified",
+      "project": "/home/synthetic/projects/synthetic-project",
+      "surface": "t3-code",
+      "surface_source": "Codex thread row originator \"T3 Code\"",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "version": "0.167.1",
+      "agent_type": "explorer",
+      "last_activity_ms": 1794385780000,
+      "last_tool": "mcpToolCall",
+      "started_at_ms": 1794367800000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": null,
+        "context_capacity": null,
+        "stored_total_tokens": 22400,
+        "observed_at_ms": 1794385780000,
+        "source": "Codex threads.tokens_used stored cumulative snapshot; current context unknown",
+        "context_source": null,
+        "context_observed_at_ms": null,
+        "output_since_start": 0,
+        "context_capacity_source": null
+      },
+      "notes": [
+        "Role: explorer",
+        "Model provider: openai",
+        "History mode: paginated",
+        "Native context unknown: the newest token_count predates the latest persisted turn start, so the current turn has no completed model call yet. Stored tokens_used is cumulative and never shown as context."
+      ]
+    },
+    {
+      "row_id": "codex-08ba4b466433fcbe:019a0000-0000-7000-8000-000000000003:7700:98765033@b5d474b94e6d",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "codex",
+      "home_id": "codex-08ba4b466433fcbe",
+      "profile": "codex",
+      "conversation": {
+        "provider": "codex",
+        "home_id": "codex-08ba4b466433fcbe",
+        "session_id": "019a0000-0000-7000-8000-000000000003"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "Release checklist",
+      "owner": {
+        "pid": 7700,
+        "started": "98765033"
+      },
+      "shared_with": null,
+      "activity": "idle",
+      "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
+      "evidence": "open per-thread writer resource; native process start ticks verified",
+      "project": "/home/synthetic/projects/synthetic-project",
+      "surface": "app-server",
+      "surface_source": "Codex thread row source \"vscode\", which the app-server writes for every client; no originator",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "version": "0.167.1",
+      "agent_type": null,
+      "last_activity_ms": 1794383400000,
+      "last_tool": null,
+      "started_at_ms": 1794367800000,
+      "usage": {
+        "input_tokens": 49200,
+        "output_tokens": 800,
+        "cache_read_tokens": 41000,
+        "cache_write_tokens": 0,
+        "context_tokens": 50000,
+        "context_capacity": 400000,
+        "stored_total_tokens": 50000,
+        "observed_at_ms": 1794383370000,
+        "source": "Codex token_count cumulative snapshot (historical; best effort)",
+        "context_source": "Codex token_count.info.last_token_usage.total_tokens (latest call); timestamp verified against latest persisted turn start",
+        "context_observed_at_ms": 1794383370000,
+        "output_since_start": 0,
+        "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
+      },
+      "notes": [
+        "Model provider: openai",
+        "History mode: paginated"
+      ]
+    },
+    {
+      "row_id": "cursor-b921971811ae6f8a:c0ffee00-5678-4abc-8def-000000000003:9310:98765066@b5d474b94e6d",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "cursor",
+      "home_id": "cursor-b921971811ae6f8a",
+      "profile": "cursor",
+      "conversation": {
+        "provider": "cursor",
+        "home_id": "cursor-b921971811ae6f8a",
+        "session_id": "c0ffee00-5678-4abc-8def-000000000003"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "Sort the import queue",
+      "owner": {
+        "pid": 9310,
+        "started": "98765066"
+      },
+      "shared_with": null,
+      "activity": "unknown",
+      "activity_source": "TTAM does not yet read whether a Cursor chat is working or idle",
+      "evidence": "open chat store; native process start ticks verified",
+      "project": "/home/synthetic/projects/synthetic-project",
+      "surface": "cli",
+      "surface_source": "Cursor CLI process with a chat: no subcommand, or agent, ls or resume",
+      "model": "cursor-synthetic-high",
+      "effort": null,
+      "version": null,
+      "agent_type": null,
+      "last_activity_ms": null,
+      "last_tool": null,
+      "started_at_ms": 1794383100000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 12400,
+        "context_capacity": 256000,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": null,
+        "context_source": "Cursor chat store: the context tokens its root records",
+        "context_observed_at_ms": null,
+        "output_since_start": null,
+        "context_capacity_source": "Cursor chat store: the context window its root records"
+      },
+      "notes": []
+    }
+  ],
+  "helpers": [
+    {
+      "owner": {
+        "pid": 7690,
+        "started": "98765044"
+      },
+      "label": "Codex daemon supervisor",
+      "detail": null,
+      "provider": "codex",
+      "cpu_percent": 0.0,
+      "rss_bytes": 25165824
+    },
+    {
+      "owner": {
+        "pid": 9311,
+        "started": "98765077"
+      },
+      "label": "Cursor worker server",
+      "detail": null,
+      "provider": "cursor",
+      "cpu_percent": 0.3,
+      "rss_bytes": 123731968
+    },
+    {
+      "owner": {
+        "pid": 9330,
+        "started": "98765088"
+      },
+      "label": "Cursor CLI",
+      "detail": null,
+      "provider": "cursor",
+      "cpu_percent": 0.0,
+      "rss_bytes": 146800640
+    },
+    {
+      "owner": {
+        "pid": 4444,
+        "started": "98765099"
+      },
+      "label": "Claude CLI",
+      "detail": "no prompt seen, cli session",
+      "provider": "claude",
+      "cpu_percent": 0.0,
+      "rss_bytes": 199229440
+    }
+  ],
+  "resources": [
+    {
+      "owner": {
+        "pid": 4242,
+        "started": "98765011"
+      },
+      "cpu_percent": 23.5,
+      "rss_bytes": 432013312,
+      "cpu_history": [
+        23.5,
+        23.5,
+        23.5
+      ]
+    },
+    {
+      "owner": {
+        "pid": 4343,
+        "started": "98765022"
+      },
+      "cpu_percent": 0.0,
+      "rss_bytes": 398458880,
+      "cpu_history": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "owner": {
+        "pid": 7700,
+        "started": "98765033"
+      },
+      "cpu_percent": 6.8,
+      "rss_bytes": 356515840,
+      "cpu_history": [
+        6.8,
+        6.8,
+        6.8
+      ]
+    },
+    {
+      "owner": {
+        "pid": 6100,
+        "started": "98765055"
+      },
+      "cpu_percent": 3.1,
+      "rss_bytes": 304087040,
+      "cpu_history": [
+        3.1,
+        3.1,
+        3.1
+      ]
+    },
+    {
+      "owner": {
+        "pid": 9310,
+        "started": "98765066"
+      },
+      "cpu_percent": 2.4,
+      "rss_bytes": 325058560,
+      "cpu_history": [
+        2.4,
+        2.4,
+        2.4
+      ]
+    }
+  ],
+  "diagnostics": [
+    {
+      "severity": "info",
+      "source": "codex:spare",
+      "message": "Home directory is not present."
+    },
+    {
+      "severity": "info",
+      "source": "codex:codex",
+      "message": "Codex native turn/item tables expose no supported context token columns; only freshness-checked rollout telemetry can supply context."
+    },
+    {
+      "severity": "info",
+      "source": "codex:codex",
+      "message": "Codex native turn/item metadata has no supported pending-approval field; persisted inProgress does not distinguish working from approval waits."
+    },
+    {
+      "severity": "info",
+      "source": "codex:codex",
+      "message": "Native Codex context is unavailable without a fresh session-matched rollout token_count covering the latest persisted turn; startup snapshots and stored totals are excluded."
+    },
+    {
+      "severity": "info",
+      "source": "cursor:cursor",
+      "message": "1 Cursor CLI process shows no chat. A CLI holds no chat store before a new chat's first prompt, and a chat it resumed is looked for among the older chat stores and may not be found yet."
+    }
+  ],
+  "events": [
+    {
+      "at_ms": 1794385770000,
+      "message": "Observed Check the build",
+      "kind": "started",
+      "provider": "claude",
+      "label": "Check the build",
+      "row_id": "claude-b714bc28e4408efa:11111111-2222-4333-8444-555555555555:4242:98765011@b5d474b94e6d:wf_synthetic-0001/c3d4e5f60718293a"
+    },
+    {
+      "at_ms": 1794385740000,
+      "message": "No longer observed: Lint the workspace",
+      "kind": "ended",
+      "provider": "claude",
+      "label": "Lint the workspace",
+      "row_id": "claude-b714bc28e4408efa:11111111-2222-4333-8444-555555555555:4242:98765011@b5d474b94e6d:d4e5f60718293a4b"
+    }
+  ],
+  "account_usage": [
+    {
+      "provider": "claude",
+      "home_id": "claude-b714bc28e4408efa",
+      "profile": "claude",
+      "same_account": null,
+      "plan": "Claude Max",
+      "windows": [
+        {
+          "scope": null,
+          "kind": "session",
+          "label": null,
+          "used_percent": 6.0,
+          "window_minutes": 300,
+          "resets_at_ms": 1794394560000,
+          "limited": null,
+          "observed_at_ms": 1794385798000
+        },
+        {
+          "scope": "Synthetic model",
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 40.0,
+          "window_minutes": null,
+          "resets_at_ms": 1794558600000,
+          "limited": null,
+          "observed_at_ms": 1794385500000
+        }
+      ],
+      "observed_at_ms": 1794385798000,
+      "source": "live Claude statusline cache",
+      "note": "Timestamped statusline observation; plan and limit metadata can come from the local account cache.",
+      "status": {
+        "live": true,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": null
+    },
+    {
+      "provider": "codex",
+      "home_id": "codex-cbd508d19f5b3b64",
+      "profile": "spare",
+      "same_account": null,
+      "plan": null,
+      "windows": [],
+      "observed_at_ms": null,
+      "source": "cached Codex rollout rate_limits",
+      "note": "Home directory is missing: no usage reading, and no account query until it appears.",
+      "status": {
+        "live": false,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": null
+    },
+    {
+      "provider": "codex",
+      "home_id": "codex-08ba4b466433fcbe",
+      "profile": "codex",
+      "same_account": null,
+      "plan": "plus",
+      "windows": [
+        {
+          "scope": null,
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 100.0,
+          "window_minutes": 10080,
+          "resets_at_ms": 1794645000000,
+          "limited": "weekly",
+          "observed_at_ms": 1794385750000
+        },
+        {
+          "scope": "synthetic-bucket",
+          "kind": "session",
+          "label": null,
+          "used_percent": 100.0,
+          "window_minutes": 300,
+          "resets_at_ms": null,
+          "limited": "rate_limit_reached",
+          "observed_at_ms": 1794385680000
+        }
+      ],
+      "observed_at_ms": 1794385750000,
+      "source": "live Codex rollout rate_limits",
+      "note": "A Codex session wrote these rate limits less than five minutes ago.",
+      "status": {
+        "live": true,
+        "refreshing": false,
+        "limited": "weekly",
+        "credits": {
+          "has_credits": true,
+          "unlimited": false,
+          "balance": "1,200"
+        },
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": null
+    }
+  ]
+}

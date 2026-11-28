@@ -1,0 +1,24 @@
+  ◆    ◌ waiting 12 s for the folder /srv/share/a-home-with-a-long-name/.codex  
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                      ◌ Waiting for the first collection…                       
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+   q  quit    /  filter    p e h c  panes    E  events    s  settings    ?  help

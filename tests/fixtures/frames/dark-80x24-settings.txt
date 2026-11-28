@@ -1,0 +1,24 @@
+  ◆    agents 12    working 7    waiting 2    suspended 1           ● 08:30:00  
+ ╭ SETTINGS · saved at once ──────────────────────────────────────────────────╮ 
+ │ File  /home/demo/.ttam/config.toml                                         │ 
+ │       Edit it by hand or here. A change is saved at once and keeps         │ 
+ │       comments.                                                            │ 
+ │                                                                            │ 
+ │     interval_seconds  not set                                              │ 
+ │       Seconds between collections, 0.25 to 60. Not set: 1 s, or 3 s on     │ 
+ │       Windows. --interval overrides it. Applies at the next start. Now 1   │ 
+ │       s.                                                                   │ 
+ │                                                                            │ 
+ │ PANES · shown at start                                                     │ 
+ │     panes.plan      true                                                   │ 
+ │       PLAN, the account usage.                                             │ 
+ │     panes.events    true                                                   │ 
+ │       EVENTS, session starts and exits.                                    │ 
+ │ › ● panes.helpers   true                                                   │ 
+ │       default: false                                                       │ 
+ │       HELPERS, the helper processes.                                       │ 
+ │     panes.coverage  false                                                  │ 
+ │ ────────────────────────────────────────────────────────────────────────── │ 
+ │ Enter toggle  r reset to default  ↑↓ select                                │ 
+ ╰───────────────────────────────────────────────────────────── 6–19 of 95 ↕ ─╯ 
+   q  quit    s Esc  close    ?  help           ◐ 2 coverage gaps · scan 38 ms  

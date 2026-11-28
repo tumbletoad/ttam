@@ -1,0 +1,732 @@
+// The PLAN pane as the terminal writes it (src/ui/blocks.rs): a block per
+// account with its head, a line per limit, the account's own reached limit,
+// its extras and a reason. The lines are as the terminal writes them before
+// it fits them to a block; app.css lays the blocks out in columns.
+import { age, blank, clean, fixed, seg, trim } from "./cells.js";
+import { byCodePoint, homeName, meter, providerOf, severity } from "./agents.js";
+
+/** @typedef {import("./cells.js").Seg} Seg */
+/** @typedef {import("./wire.js").AccountUsage} AccountUsage */
+/** @typedef {import("./wire.js").UsageWindow} UsageWindow */
+/** @typedef {import("./wire.js").ProviderInfo} ProviderInfo */
+/** @typedef {import("./wire.js").Snapshot} Snapshot */
+/** @typedef {import("./wire.js").Home} Home */
+
+/** How a usage column tells windows apart. @typedef {{ kind: string, label: string | null, minutes: number | null }} Period */
+
+/** The kinds in the terminal's order. A kind this page does not know reads as other: a length or a name the provider gives. */
+const KINDS = ["session", "weekly", "monthly", "other"];
+/** @param {string} kind */
+const kindOf = (kind) => (KINDS.includes(kind) ? kind : "other");
+
+/** @type {Period} */
+const SESSION = { kind: "session", label: null, minutes: null };
+/** @type {Period} */
+const WEEK = { kind: "weekly", label: null, minutes: null };
+
+/** @param {UsageWindow} window @returns {Period} */
+function periodOf(window) {
+  const kind = kindOf(window.kind);
+  const other = kind === "other";
+  return { kind, label: other ? window.label : null, minutes: other ? window.window_minutes : null };
+}
+
+/** `null` before any value, as Rust orders an `Option`. @template T @param {T | null} a @param {T | null} b @param {(a: T, b: T) => number} by */
+const optional = (a, b, by) => (a === null ? (b === null ? 0 : -1) : b === null ? 1 : by(a, b));
+
+/** @param {Period} a @param {Period} b */
+function comparePeriods(a, b) {
+  return KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || optional(a.label, b.label, byCodePoint) || optional(a.minutes, b.minutes, (x, y) => x - y);
+}
+/** @param {Period} a @param {Period} b */
+const samePeriod = (a, b) => comparePeriods(a, b) === 0;
+
+/** `5h`, `2d`, `1w`. @param {number} minutes */
+function windowLabel(minutes) {
+  if (minutes === 0) return "";
+  if (minutes % 10_080 === 0) return `${minutes / 10_080}w`;
+  if (minutes % 1440 === 0) return `${minutes / 1440}d`;
+  if (minutes % 60 === 0) return `${minutes / 60}h`;
+  return `${minutes}m`;
+}
+
+/** @param {Period} period */
+function periodName(period) {
+  if (period.kind === "session") return "5h";
+  if (period.kind === "weekly") return "week";
+  if (period.kind === "monthly") return "month";
+  const label = period.label === null ? "" : clean(trim(period.label));
+  if (label !== "") return label;
+  return period.minutes !== null && period.minutes > 0 ? windowLabel(period.minutes) : "other";
+}
+
+/** The name, with the length when another of `peers` has the same name. @param {Period} period @param {readonly Period[]} peers */
+function nameAmong(period, peers) {
+  const name = periodName(period);
+  const length = period.minutes !== null && period.minutes > 0 ? windowLabel(period.minutes) : null;
+  if (length !== null && length !== name && peers.some((p) => !samePeriod(p, period) && periodName(p) === name)) return `${name} ${length}`;
+  return name;
+}
+
+/** A session or weekly window's length when it is not the usual one. @param {UsageWindow} window */
+function oddLength(window) {
+  const kind = periodOf(window).kind;
+  const usual = kind === "session" ? 300 : kind === "weekly" ? 10_080 : null;
+  const minutes = window.window_minutes;
+  return usual === null || minutes === null || minutes === 0 || minutes === usual ? null : windowLabel(minutes);
+}
+
+/** @param {string} text */
+const asciiLower = (text) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
+/** Scopes compare trimmed and without ASCII case. @param {string | null} a @param {string | null} b */
+const sameScope = (a, b) => (a === null || b === null ? a === null && b === null : asciiLower(trim(a)) === asciiLower(trim(b)));
+/** @param {UsageWindow} window */
+const scopeOf = (window) => (window.scope === null ? null : clean(trim(window.scope)));
+
+/** @param {AccountUsage} account @param {string | null} scope */
+const windowsOf = (account, scope) => account.windows.filter((window) => sameScope(scopeOf(window), scope));
+/** @param {AccountUsage} account @param {string | null} scope @param {Period} period */
+const windowFor = (account, scope, period) => windowsOf(account, scope).find((window) => samePeriod(periodOf(window), period)) ?? null;
+
+/** @param {AccountUsage} account */
+function scopes(account) {
+  /** @type {string[]} */
+  const found = [];
+  for (const window of account.windows) {
+    const scope = scopeOf(window);
+    if (scope !== null && !found.some((s) => sameScope(s, scope))) found.push(scope);
+  }
+  return found;
+}
+
+/** @param {AccountUsage} account @param {UsageWindow} window */
+function periodText(account, window) {
+  return oddLength(window) ?? nameAmong(periodOf(window), windowsOf(account, window.scope).map(periodOf));
+}
+
+/**
+ * A scope's first word, or its last where an earlier scope of the account
+ * begins with the same word (src/ui/plan.rs, scope_word).
+ * @param {AccountUsage} account @param {string} scope
+ */
+function scopeWord(account, scope) {
+  const words = (/** @type {string} */ s) => s.split(/\s+/).filter((w) => w !== "");
+  const first = (/** @type {string} */ s) => words(s)[0] ?? "";
+  const all = scopes(account);
+  const earlier = all.slice(0, all.findIndex((s) => sameScope(s, scope)));
+  return earlier.some((s) => first(s) === first(scope)) ? (words(scope).at(-1) ?? "") : first(scope);
+}
+
+/** A limit's label: its period, and for a scoped limit a word of the scope after it. @param {AccountUsage} account @param {UsageWindow} window */
+function limitLabel(account, window) {
+  const scope = scopeOf(window);
+  const period = periodText(account, window);
+  return scope === null ? period : `${period} · ${scopeWord(account, scope)}`;
+}
+
+/**
+ * The providers whose accounts have a five-hour and a weekly limit, which
+ * show as unknown while one is missing. The "every provider" case of
+ * cells.json fails when a provider's rule here and in src/ui.rs differ.
+ */
+const ACCOUNT_WIDE = new Set(["claude", "codex"]);
+
+/** The account-wide periods an account shows. @param {AccountUsage} account */
+function ownPeriods(account) {
+  const own = windowsOf(account, null).map(periodOf);
+  const usual = ACCOUNT_WIDE.has(account.provider) && (account.windows.length === 0 || own.some((p) => p.kind === "session" || p.kind === "weekly"));
+  const periods = usual ? [SESSION, WEEK] : [];
+  for (const period of own) if (!periods.some((p) => samePeriod(p, period))) periods.push(period);
+  return periods.sort(comparePeriods);
+}
+
+/**
+ * @typedef {{ kind: "missing" } | { kind: "invalid" } | { kind: "reset" } | { kind: "used", percent: number, resetIn: number | null }} WindowState
+ */
+
+/** Whether the window still runs at `atMs`. @param {UsageWindow} window @param {number} atMs */
+function current(window, atMs) {
+  const end = window.resets_at_ms ?? (window.window_minutes === null ? null : window.observed_at_ms + window.window_minutes * 60_000);
+  return end === null || end > atMs;
+}
+
+/** @param {UsageWindow | null} window @param {number} atMs @returns {WindowState} */
+function windowState(window, atMs) {
+  if (window === null) return { kind: "missing" };
+  const used = window.used_percent;
+  if (!Number.isFinite(used) || used < 0 || used > 100) return { kind: "invalid" };
+  if (!current(window, atMs)) return { kind: "reset" };
+  return { kind: "used", percent: used, resetIn: window.resets_at_ms === null ? null : window.resets_at_ms - atMs };
+}
+
+/** The period a reached limit's reason names (src/model.rs, Period::named_by). @param {string} reason @returns {Period | null} */
+function periodNamed(reason) {
+  const words = asciiLower(trim(reason));
+  const named = words.endsWith("_limit") ? words.slice(0, -"_limit".length) : words;
+  if (["weekly", "secondary", "seven_day", "week"].includes(named)) return WEEK;
+  if (["primary", "five_hour", "5h", "session"].includes(named)) return SESSION;
+  return null;
+}
+
+/** @param {string} reason */
+function limitText(reason) {
+  const text = clean(trim(reason));
+  const period = periodNamed(text);
+  if (period !== null) return period === WEEK ? "weekly limit" : "5h limit";
+  if (text === "") return "limit reached";
+  return text.replaceAll("_", " ");
+}
+
+/**
+ * A credit balance as the terminal shows it (src/ui.rs, credit_balance): a
+ * number rounded half away from zero on its written digits, with thousands
+ * separators from five digits; anything else as the provider wrote it.
+ * @param {string} text
+ */
+export function creditBalance(text) {
+  const raw = trim(text);
+  const negative = raw.startsWith("-");
+  const body = negative ? raw.slice(1) : raw.startsWith("+") ? raw.slice(1) : raw;
+  const e = body.search(/[eE]/);
+  const [mantissa, exponent] = e === -1 ? [body, null] : [body.slice(0, e), body.slice(e + 1)];
+  const point = mantissa.indexOf(".");
+  const [int, frac] = point === -1 ? [mantissa, ""] : [mantissa.slice(0, point), mantissa.slice(point + 1)];
+  const digits = (/** @type {string} */ s) => /^[0-9]*$/.test(s);
+  if ((int === "" && frac === "") || !digits(int) || !digits(frac)) return clean(raw);
+  let shift = 0;
+  if (exponent !== null) {
+    // The terminal parses the exponent as a 64-bit integer, leading zeros and
+    // all; every value it keeps is within ±1000, where a double is exact.
+    const unsigned = exponent.replace(/^[+-]/, "");
+    if (unsigned === "" || !digits(unsigned)) return clean(raw);
+    shift = Number(exponent);
+    if (!(shift >= -1000 && shift <= 1000)) return clean(raw);
+  }
+  const all = int + frac;
+  const at = int.length + shift;
+  let whole;
+  let next;
+  if (at <= 0) {
+    whole = ["0"];
+    next = at === 0 ? all[0] : undefined;
+  } else {
+    whole = Array.from(all.slice(0, at).padEnd(at, "0"));
+    next = all[at];
+  }
+  if (next !== undefined && next >= "5") {
+    let index = whole.length;
+    for (;;) {
+      if (index === 0) {
+        whole.unshift("1");
+        break;
+      }
+      index -= 1;
+      if (whole[index] === "9") whole[index] = "0";
+      else {
+        whole[index] = String(Number(whole[index]) + 1);
+        break;
+      }
+    }
+  }
+  const first = whole.findIndex((d) => d !== "0");
+  const kept = whole.slice(first === -1 ? whole.length - 1 : first).join("");
+  const long = kept.length > 4;
+  let grouped = "";
+  Array.from(kept).forEach((c, index) => {
+    if (long && index > 0 && (kept.length - index) % 3 === 0) grouped += ",";
+    grouped += c;
+  });
+  return !negative || kept === "0" ? grouped : `-${grouped}`;
+}
+
+/** @param {AccountUsage} account */
+function creditsCell(account) {
+  const credits = account.status.credits;
+  if (credits === null) return null;
+  if (credits.unlimited) return "unlimited";
+  const balance = credits.balance === null ? "" : trim(credits.balance);
+  if (balance !== "") return creditBalance(balance);
+  return credits.has_credits ? "yes" : null;
+}
+
+/** @param {AccountUsage} account */
+const canSpend = (account) => account.status.credits !== null && (account.status.credits.has_credits || account.status.credits.unlimited);
+
+/**
+ * A Claude account's resets item (src/ui/plan.rs, ResetsCell): the resets it can
+ * use and how long until the first ends, while the count read still holds.
+ * `kept` when the latest read failed or asked nothing.
+ * @param {AccountUsage} account @param {number} atMs
+ * @returns {{ count: number, ends: string | null, kept: boolean } | null}
+ */
+function resetsCell(account, atMs) {
+  const resets = account.reset_credits;
+  const reading = resets?.reading ?? null;
+  if (resets === null || reading === null) return null;
+  const end = reading.next_expires_at_ms;
+  // Once the next one has expired, the count read before can be too high.
+  if (end !== null && end <= atMs) return null;
+  const count = reading.available;
+  return { count, ends: end === null || count === 0 ? null : ` · ${age(end - atMs)}`, kept: resets.error !== null || resets.unavailable !== null };
+}
+
+/** @param {NonNullable<ReturnType<typeof resetsCell>>} cell @returns {Seg[]} */
+function resetsSegs(cell) {
+  const role = cell.kept ? "dim" : cell.count === 0 ? "subtle" : "green";
+  return [seg(String(cell.count), role), ...(cell.ends === null ? [] : [seg(cell.ends, "dim")])];
+}
+
+/** @param {AccountUsage} account */
+function extraCell(account) {
+  if (account.status.extra_usage === null) return null;
+  const extra = clean(trim(account.status.extra_usage));
+  const short = extra.startsWith("extra usage ") ? extra.slice("extra usage ".length) : extra;
+  const text = short === "enabled" ? "on" : short === "disabled" ? "off" : short;
+  return text === "" ? null : text;
+}
+
+/** What Rust's `f64::from_str` reads. */
+const RUST_FLOAT = /^[+-]?(?:(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|inf|infinity|nan)$/i;
+
+/** A share used by severity, like the meters. @param {string} text */
+function extraRole(text) {
+  if (text === "off") return "shade";
+  if (text === "on") return "green";
+  const number = text.endsWith("%") ? text.slice(0, -1) : null;
+  if (number === null || !RUST_FLOAT.test(number)) return "subtle";
+  const lower = number.toLowerCase().replace(/^\+/, "");
+  const value = lower.endsWith("nan") ? NaN : lower.endsWith("inf") || lower.endsWith("infinity") ? (lower.startsWith("-") ? -Infinity : Infinity) : Number(number);
+  return severity(value / 100);
+}
+
+/** @param {string | null} plan */
+function tierLabel(plan) {
+  const text = plan === null ? "" : trim(plan);
+  if (text === "") return "—";
+  const lower = text.toLowerCase();
+  if (["prolite", "pro_lite", "pro-lite"].includes(lower)) return "Pro Lite";
+  if (["plus", "pro", "team", "business", "enterprise", "free", "edu", "max"].includes(lower)) return lower[0]?.toUpperCase() + lower.slice(1);
+  return clean(text);
+}
+
+/**
+ * Each state of a home's reading (src/ui/plan.rs, State): its mark and role,
+ * and its word in full and compact. A sign-in this page does not know is
+ * still one TTAM did not use.
+ */
+const STATES = {
+  live: { mark: "●", role: "green", full: "live", short: "live" },
+  unseen: { mark: "!", role: "yellow", full: "unseen", short: "unseen" },
+  refused: { mark: "!", role: "yellow", full: "refused", short: "refused" },
+  failed: { mark: "!", role: "yellow", full: "failed", short: "failed" },
+  expired: { mark: "⊘", role: "dim", full: "expired", short: "expired" },
+  no_account: { mark: "⊘", role: "dim", full: "no account", short: "no account" },
+  not_used: { mark: "⊘", role: "dim", full: "not used", short: "not used" },
+  cached: { mark: "○", role: "dim", full: "cached", short: "" },
+  no_plan: { mark: "⊘", role: "dim", full: "no plan usage", short: "no plan" },
+  asking: { mark: "◌", role: "dim", full: "asking", short: "asking" },
+  not_read: { mark: "—", role: "shade", full: "not read", short: "not read" },
+};
+/** @typedef {keyof typeof STATES} State */
+
+/** The first state that holds, in this order. @param {AccountUsage} entry @param {readonly Home[]} homes @returns {State} */
+function stateOf(entry, homes) {
+  const { status } = entry;
+  if (status.live) return "live";
+  if (homes.some((home) => home.id === entry.home_id && home.present === null)) return "unseen";
+  if (status.retry_at_ms !== null) return "refused";
+  if (status.error !== null) return "failed";
+  const why = status.unusable_sign_in;
+  if (why !== null) return why === "expired" ? "expired" : why === "names_no_account" ? "no_account" : "not_used";
+  if (entry.observed_at_ms !== null) return "cached";
+  if (status.unavailable !== null) return "no_plan";
+  return status.refreshing ? "asking" : "not_read";
+}
+
+/** The state in full or compact words, with the reading's age where it has one. @param {State} state @param {number | null} readMs @param {boolean} full @returns {Seg[]} */
+function stateSegs(state, readMs, full) {
+  const { mark, role, full: long, short } = STATES[state];
+  const word = full ? long : short;
+  /** @type {Seg[]} */
+  const segs = [seg(mark, role)];
+  if (word !== "" && !(state === "live" && readMs !== null)) segs.push(seg(` ${word}`, role));
+  if (readMs !== null) segs.push(seg(`${full && state !== "live" && state !== "cached" ? " · cached " : " "}${readAge(readMs)}`, "dim"));
+  return segs;
+}
+
+/** A reading's age beside its state, in whole minutes. @param {number} ms */
+const readAge = (ms) => (ms < 60_000 ? "0m" : age(ms));
+
+/**
+ * One account (src/ui/plan.rs, Account): its homes in listed order with
+ * their states, and the one read most recently, whose entry it shows.
+ * @typedef {{ homes: { entry: AccountUsage, state: State }[], shown: number }} Account
+ */
+
+/** @param {Account} account */
+const shownOf = (account) => /** @type {{ entry: AccountUsage, state: State }} */ (account.homes[account.shown]);
+
+/** Entries with the same `same_account` are one account, at the place of the first. @param {readonly AccountUsage[]} entries @param {readonly Home[]} homes @returns {Account[]} */
+function accountsOf(entries, homes) {
+  /** @type {Account[]} */
+  const accounts = [];
+  for (const entry of entries) {
+    const home = { entry, state: stateOf(entry, homes) };
+    const same = entry.same_account;
+    const joint = same === null ? undefined : accounts.find((a) => a.homes[0]?.entry.same_account === same);
+    if (joint === undefined) {
+      accounts.push({ homes: [home], shown: 0 });
+      continue;
+    }
+    if (optional(entry.observed_at_ms, shownOf(joint).entry.observed_at_ms, (x, y) => x - y) > 0) joint.shown = joint.homes.length;
+    joint.homes.push(home);
+  }
+  return accounts;
+}
+
+/** A window read this long or longer before its entry's reading is older than the entry's state says. */
+const OLDER_MS = 5 * 60_000;
+
+/** When a window was read well before the entry's reading, its own read time. @param {AccountUsage} entry @param {UsageWindow} window */
+function windowLag(entry, window) {
+  const read = entry.observed_at_ms;
+  return read !== null && window.observed_at_ms + OLDER_MS <= read ? window.observed_at_ms : null;
+}
+
+/**
+ * A limit line's mark: reached while the window runs, with the reason, else
+ * older, with the window's own read time.
+ * @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs
+ * @returns {{ kind: "reached", reason: string } | { kind: "older", at: number } | null}
+ */
+function markOf(entry, window, atMs) {
+  const limited = entry.status.limited;
+  const named = limited === null || window.scope !== null ? null : periodNamed(limited);
+  const reason = window.limited ?? (named !== null && samePeriod(named, periodOf(window)) ? limited : null);
+  if (reason !== null && current(window, atMs)) return { kind: "reached", reason };
+  const at = windowLag(entry, window);
+  return at === null ? null : { kind: "older", at };
+}
+
+/** The entry's reached limit that is no window's: it repeats the reason of an account-wide window that runs. @param {AccountUsage} entry */
+function ownLimit(entry) {
+  const reason = entry.status.limited;
+  if (reason === null) return null;
+  const named = periodNamed(reason);
+  return windowsOf(entry, null).some((w) => w.limited === reason || (named !== null && samePeriod(periodOf(w), named))) ? null : reason;
+}
+
+const METER = 10;
+
+/** How every reason for an expired sign-in begins (src/token_usage.rs, EXPIRED). */
+const EXPIRED = "Sign-in expired";
+
+/** What an unusable sign-in's state says on one line (src/ui/plan.rs, unusable_text). @param {AccountUsage} entry */
+function unusableText(entry) {
+  const why = entry.status.unusable_sign_in;
+  if (why === "names_no_account") return "sign-in names no account, so it is not asked";
+  if (why !== "expired") return null;
+  // An expired sign-in's reason says what renews it in its first sentence
+  // (src/token_usage.rs, expired_clause).
+  const reason = entry.status.unavailable ?? entry.note;
+  const clause = reason !== null && reason.startsWith(EXPIRED) ? (reason.split(". ")[0] ?? EXPIRED).replace(/\.+$/, "") : EXPIRED;
+  return clean(`s${clause.slice(1)}`);
+}
+
+/**
+ * The reason line (src/ui/blocks.rs, reason): why the home could not be
+ * looked at or its sign-in is not used, and for an entry without a reading
+ * why it has none.
+ * @param {AccountUsage} entry @param {State} state @param {number} atMs
+ */
+function reasonOf(entry, state, atMs) {
+  const text = (/** @type {string | null} */ t) => (t === null || clean(trim(t)) === "" ? null : clean(trim(t)));
+  const error = text(entry.status.error);
+  if (state === "unseen") return error ?? text(entry.note);
+  if (state === "expired" || state === "no_account" || state === "not_used") return unusableText(entry);
+  if (entry.observed_at_ms !== null) return null;
+  if (state === "refused") {
+    const at = entry.status.retry_at_ms;
+    const parts = [...(at !== null && at >= atMs + 1000 ? [`May ask again in ${age(at - atMs)}`] : []), ...(error === null ? [] : [error])];
+    return parts.length === 0 ? null : parts.join(" · ");
+  }
+  if (state === "failed") return error;
+  if (state === "no_plan") return text(entry.status.unavailable);
+  return text(entry.note);
+}
+
+/** `title` names a scoped limit whole. @typedef {{ mark: Seg, label: string, title: string | null, figure: Seg[] }} Limit */
+
+/** A limit line before its label is fitted. @param {AccountUsage} entry @param {string} label @param {string | null} title @param {UsageWindow | null} window @param {number} atMs @returns {Limit} */
+function limitOf(entry, label, title, window, atMs) {
+  const mark = window === null ? null : markOf(entry, window, atMs);
+  const state = windowState(window, atMs);
+  const dashed = seg("╌".repeat(METER), "track", "drawn");
+  /** @type {[Seg[], Seg, Seg]} */
+  let parts;
+  if (state.kind === "used") {
+    const share = `${fixed(state.percent, 0)}%`.padStart(4);
+    parts = [meter(state.percent / 100, METER), mark?.kind === "reached" ? seg(share, "text", "bold") : seg(share, "text"), seg((state.resetIn === null ? "" : age(state.resetIn)).padEnd(5), "dim")];
+  } else if (state.kind === "reset") parts = [[seg("━".repeat(METER), "track", "drawn")], seg("   –", "shade"), seg("reset", "shade")];
+  else parts = [[dashed], state.kind === "missing" ? seg("   —", "shade") : seg("   ?", "dim"), blank("     ")];
+  const marked = state.kind === "used" || state.kind === "invalid";
+  const shown = marked ? mark : null;
+  return {
+    mark: shown?.kind === "reached" ? seg("✗ ", "red", "bold") : shown?.kind === "older" ? seg("○ ", "dim") : blank("  "),
+    label,
+    title,
+    figure: [blank(" "), ...parts[0], blank(" "), parts[1], blank(" "), parts[2]],
+  };
+}
+
+/**
+ * One account's block (src/ui/blocks.rs, Block): its head's parts, a line
+ * per limit, the account's own reached limit, its extras and its reason.
+ * @param {Account} account @param {readonly ProviderInfo[]} providers @param {number} atMs
+ */
+function blockOf(account, providers, atMs) {
+  const { entry, state } = shownOf(account);
+  const read = entry.observed_at_ms;
+  /** @type {{ period: Period, limit: Limit }[]} */
+  const limits = [];
+  if (read !== null) {
+    for (const period of ownPeriods(entry)) {
+      const window = windowFor(entry, null, period);
+      limits.push({ period, limit: limitOf(entry, window === null ? periodName(period) : limitLabel(entry, window), null, window, atMs) });
+    }
+    for (const scope of scopes(entry)) {
+      for (const window of windowsOf(entry, scope)) {
+        limits.push({ period: periodOf(window), limit: limitOf(entry, limitLabel(entry, window), `${scope} ${periodText(entry, window)}`, window, atMs) });
+      }
+    }
+    // Stable: within a period the account-wide limit, then the scopes in their order.
+    limits.sort((a, b) => comparePeriods(a.period, b.period));
+  }
+  /** @type {Seg[][]} */
+  const extras = [];
+  const resets = resetsCell(entry, atMs);
+  if (resets !== null) extras.push([seg("resets ", "dim"), ...resetsSegs(resets)]);
+  const extra = extraCell(entry);
+  if (extra !== null) extras.push([seg("extra ", "dim"), seg(extra, extraRole(extra))]);
+  const credits = creditsCell(entry);
+  if (credits !== null) extras.push([seg("credits ", "dim"), seg(credits, canSpend(entry) ? "green" : "subtle")]);
+  const own = ownLimit(entry);
+  const names = account.homes.map((home) => homeName(providerOf(providers, home.entry.provider), home.entry.profile));
+  return {
+    /** The block's own name across snapshots: its homes' ids. */
+    key: JSON.stringify(account.homes.map((home) => home.entry.home_id)),
+    provider: entry.provider,
+    names,
+    plan: entry.plan === null || trim(entry.plan) === "" ? null : tierLabel(entry.plan),
+    asking: state !== "asking" && account.homes.some((home) => home.entry.status.refreshing),
+    state: stateSegs(state, read === null ? null : Math.max(atMs - read, 0), true),
+    /** The state in words, for a screen reader. */
+    spoken: `${STATES[state].full}${read === null ? "" : `, read ${readAge(Math.max(atMs - read, 0))} ago`}`,
+    lines: limits.map((l) => l.limit),
+    own: own === null ? null : limitText(own),
+    extras,
+    reason: reasonOf(entry, state, atMs),
+    /** What the terminal's `U` panel says of the account, which the block shows when it is open. */
+    details: detailsOf(account, providers, atMs),
+  };
+}
+
+/** @typedef {ReturnType<typeof blockOf>} Block */
+
+/** PLAN: each account's block. @param {Snapshot} snapshot @param {readonly ProviderInfo[]} providers @param {number} atMs */
+export function planPane(snapshot, providers, atMs) {
+  return { blocks: accountsOf(snapshot.account_usage, snapshot.homes).map((account) => blockOf(account, providers, atMs)) };
+}
+
+/**
+ * The main limit of an account (src/ui/plan.rs, main_window): the week, then
+ * the month, then any other period, then five hours, the account-wide window
+ * before a scoped one, and among scoped ones the provider's first.
+ * @param {AccountUsage} entry
+ */
+function mainWindow(entry) {
+  const rank = (/** @type {UsageWindow} */ w) => ["weekly", "monthly", "other", "session"].indexOf(kindOf(w.kind));
+  /** @param {UsageWindow} a @param {UsageWindow} b */
+  const compare = (a, b) => rank(a) - rank(b) || Number(a.scope !== null) - Number(b.scope !== null) || (kindOf(a.kind) === "other" ? comparePeriods(periodOf(a), periodOf(b)) : 0);
+  return entry.windows.reduce((/** @type {UsageWindow | null} */ best, w) => (best === null || compare(w, best) < 0 ? w : best), null);
+}
+
+/**
+ * What a group line of AGENTS says of its home's account (src/ui/plan.rs,
+ * GroupUsage): the main limit's label, its share and reset, the state, the
+ * other reached limits, and the account's other homes.
+ * @param {Account} account @param {string} homeId @param {readonly ProviderInfo[]} providers @param {number} atMs
+ */
+function groupUsageOf(account, homeId, providers, atMs) {
+  const { entry, state: own } = shownOf(account);
+  const main = mainWindow(entry);
+  const reached = main !== null && markOf(entry, main, atMs)?.kind === "reached";
+  const state = windowState(main, atMs);
+  /** @type {[Seg, Seg]} */
+  let figure;
+  if (state.kind === "used") {
+    const role = severity(state.percent / 100);
+    const share = `${fixed(state.percent, 0)}%`.padStart(4);
+    figure = [reached ? seg(share, role, "bold") : seg(share, role), seg((state.resetIn === null ? "" : age(state.resetIn)).padEnd(5), "dim")];
+  } else if (state.kind === "reset") figure = [seg("   –", "shade"), seg("reset", "shade")];
+  else figure = [state.kind === "invalid" ? seg("   ?", "dim") : blank("    "), blank("     ")];
+  // A main limit read well before the reading is as old as itself, also where it is reached.
+  const lag = main === null ? null : windowLag(entry, main);
+  const [shown, readAt] = lag === null ? [own, entry.observed_at_ms] : [/** @type {State} */ ("cached"), lag];
+  const readMs = readAt === null ? null : Math.max(atMs - readAt, 0);
+  const asking = own !== "asking" && account.homes.some((home) => home.entry.status.refreshing);
+  /** @type {string[]} */
+  const limits = [];
+  const others = entry.windows.filter((w) => w !== main && markOf(entry, w, atMs)?.kind === "reached").map((w) => scopeOf(w) ?? periodText(entry, w));
+  const ownReason = ownLimit(entry);
+  for (const name of [...others, ...(ownReason === null ? [] : [limitText(ownReason)])]) if (!limits.includes(name)) limits.push(name);
+  const homes = account.homes.filter((home) => home.entry.home_id !== homeId).map((home) => homeName(providerOf(providers, home.entry.provider), home.entry.profile));
+  const [first] = homes;
+  return {
+    label: main === null ? null : { reached, text: limitLabel(entry, main) },
+    share: figure[0],
+    reset: figure[1],
+    state: [...(asking ? [seg("◌ ", "dim")] : []), ...stateSegs(shown, readMs, true)],
+    note: limits.length === 0 ? [] : [seg(`✗ ${limits[0]}`, "red", "bold"), ...(limits.length > 1 ? [seg(` +${limits.length - 1}`, "dim")] : [])],
+    cue: first === undefined ? null : homes.length === 1 ? `also ${first}` : `also ${first} +${homes.length - 1}`,
+  };
+}
+
+/** @typedef {ReturnType<typeof groupUsageOf>} GroupUsage */
+
+/** Each home's group line usage, by home id. @param {Snapshot} snapshot @param {readonly ProviderInfo[]} providers @param {number} atMs @returns {Map<string, GroupUsage>} */
+export function groupUsages(snapshot, providers, atMs) {
+  const accounts = accountsOf(snapshot.account_usage, snapshot.homes);
+  /** @type {Map<string, GroupUsage>} */
+  const usages = new Map();
+  for (const { home_id: home } of snapshot.account_usage) {
+    const account = accounts.find((a) => a.homes.some((h) => h.entry.home_id === home));
+    if (account !== undefined && !usages.has(home)) usages.set(home, groupUsageOf(account, home, providers, atMs));
+  }
+  return usages;
+}
+
+/** The last instant the terminal's calendar dates: 9999-12-31 23:59:59.999 UTC. */
+const LAST_DATED_MS = 253_402_300_799_999;
+
+/** `2026-11-14 02:30 UTC`. @param {number} ms */
+function absoluteUtc(ms) {
+  if (ms > LAST_DATED_MS) return "unknown time";
+  const at = new Date(ms);
+  const two = (/** @type {number} */ n) => String(n).padStart(2, "0");
+  return `${String(at.getUTCFullYear()).padStart(4, "0")}-${two(at.getUTCMonth() + 1)}-${two(at.getUTCDate())} ${two(at.getUTCHours())}:${two(at.getUTCMinutes())} UTC`;
+}
+
+/**
+ * What is known of a Claude account's usage resets, in words (src/ui/plan.rs,
+ * resets_text, as the `U` panel asks it).
+ * @param {AccountUsage} account @param {number} atMs
+ */
+function resetsText(account, atMs) {
+  const resets = account.reset_credits;
+  if (resets === null) return null;
+  const words = (/** @type {string} */ t) => clean(trim(t));
+  const { reading, error, unavailable } = resets;
+  if (reading === null) return error !== null ? `unknown: ${words(error)}` : unavailable !== null ? words(unavailable) : null;
+  const end = reading.next_expires_at_ms;
+  let text;
+  if (end !== null && end <= atMs) text = `${reading.available} available when read, one has expired since`;
+  else if (reading.available === 0) text = "none available";
+  else text = `${reading.available} available${end === null ? "" : `, the next expires in ${age(end - atMs)} at ${absoluteUtc(end)}`}`;
+  text += `, read ${age(atMs - reading.observed_at_ms)} ago`;
+  if (error !== null) text += `; refresh failed: ${words(error)}`;
+  else if (unavailable !== null) text += `; now: ${words(unavailable)}`;
+  return text;
+}
+
+/**
+ * The reached limits after a state: ` · ✗ weekly limit` for each of the
+ * windows' and the account's own, each once.
+ * @param {AccountUsage} entry @param {number} atMs @returns {Seg[]}
+ */
+function reachedSegs(entry, atMs) {
+  /** @type {string[]} */
+  const texts = [];
+  const reasons = entry.windows.flatMap((w) => {
+    const mark = markOf(entry, w, atMs);
+    return mark?.kind === "reached" ? [mark.reason] : [];
+  });
+  const own = ownLimit(entry);
+  for (const reason of [...reasons, ...(own === null ? [] : [own])]) {
+    const text = limitText(reason);
+    if (!texts.includes(text)) texts.push(text);
+  }
+  return texts.flatMap((text) => [seg(" · ", "dim"), seg(`✗ ${text}`, "red", "bold")]);
+}
+
+/**
+ * What the terminal's `U` panel says of one account (src/ui/plan.rs,
+ * account_details): each line's label, `null` for a line of its own, and
+ * its segments.
+ * @param {Account} account @param {readonly ProviderInfo[]} providers @param {number} atMs
+ * @returns {[string | null, Seg[]][]}
+ */
+function detailsOf(account, providers, atMs) {
+  const { entry, state } = shownOf(account);
+  const stamp = (/** @type {number} */ at) => `${age(atMs - at)} ago (${absoluteUtc(at)})`;
+  const nameOf = (/** @type {AccountUsage} */ e) => homeName(providerOf(providers, e.provider), e.profile);
+  /** @type {[string | null, Seg[]][]} */
+  const lines = [[null, [seg(account.homes.map((home) => nameOf(home.entry)).join(" + "), "bright"), seg(`  ${tierLabel(entry.plan)}`, "subtle")]]];
+  const asking = state !== "asking" && account.homes.some((home) => home.entry.status.refreshing);
+  // The read line gives a live reading's age.
+  const read = entry.observed_at_ms;
+  const readMs = read === null || state === "live" ? null : Math.max(atMs - read, 0);
+  lines.push(["status", [...(asking ? [seg("◌ ", "dim")] : []), ...stateSegs(state, readMs, true), ...reachedSegs(entry, atMs)]]);
+  const field = (/** @type {string} */ label, /** @type {string} */ text, /** @type {string} */ role) => lines.push([label, [seg(text, role)]]);
+  const error = entry.status.error === null ? null : clean(trim(entry.status.error));
+  const retry = entry.status.retry_at_ms;
+  const again = retry === null ? null : `TTAM may ask again from ${absoluteUtc(retry)}, in ${age(retry - atMs)}.`;
+  if (error !== null) field("error", again === null ? error : `${error} ${again}`, "yellow");
+  else if (again !== null) field("retry", again, "yellow");
+  const windowLine = (/** @type {string} */ label, /** @type {UsageWindow | null} */ window) => {
+    const shown = windowState(window, atMs);
+    const resetAt = window?.resets_at_ms ?? null;
+    const at = resetAt === null ? "" : absoluteUtc(resetAt);
+    let text;
+    if (shown.kind === "missing") text = "no reading";
+    else if (shown.kind === "invalid") text = "unreadable percentage";
+    else if (shown.kind === "reset") text = `window restarted at ${at}; the cached figure no longer applies`;
+    else text = shown.resetIn === null ? `${fixed(shown.percent, 1)}% used · reset time unknown` : `${fixed(shown.percent, 1)}% used · resets in ${age(shown.resetIn)} (${at})`;
+    const mark = window === null ? null : markOf(entry, window, atMs);
+    if (mark?.kind === "reached") text += ` · limited: ${limitText(mark.reason)}`;
+    if (mark?.kind === "older") text += ` · read ${stamp(mark.at)}, before the account's reading`;
+    field(label, text, "text");
+  };
+  for (const period of ownPeriods(entry)) {
+    const window = windowFor(entry, null, period);
+    windowLine(window === null ? periodName(period) : periodText(entry, window), window);
+  }
+  for (const scope of scopes(entry)) {
+    lines.push([null, [seg(scope, "subtle")]]);
+    for (const window of windowsOf(entry, scope)) windowLine(`  ${periodText(entry, window)}`, window);
+  }
+  if (read !== null) field("read", stamp(read), "subtle");
+  field("source", clean(entry.source), "subtle");
+  // Each home of a shared account, with its own state, time and source.
+  if (account.homes.length > 1) {
+    account.homes.forEach((home, index) => {
+      const said = stateSegs(home.state, null, true)
+        .map((s) => s[0])
+        .join("");
+      const at = home.entry.observed_at_ms;
+      field(index === 0 ? "homes" : "", `${nameOf(home.entry)} · ${said}${at === null ? "" : ` · read ${stamp(at)}`} · ${clean(home.entry.source)}`, "subtle");
+    });
+  }
+  const credits = creditsCell(entry);
+  if (credits !== null) field("credits", credits, "subtle");
+  const resets = resetsText(entry, atMs);
+  if (resets !== null) field("resets", resets, "subtle");
+  if (entry.status.extra_usage !== null) {
+    const extra = clean(trim(entry.status.extra_usage));
+    field("extra", extra.startsWith("extra usage ") ? extra.slice("extra usage ".length) : extra, "subtle");
+  }
+  // Why an account without a reading has none, which the status line only names.
+  const note = entry.note ?? entry.status.unavailable;
+  if (note !== null) field("note", clean(note), "dim");
+  return lines;
+}

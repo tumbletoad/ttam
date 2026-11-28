@@ -1,0 +1,40 @@
+  ◆    agents 12    working 7    waiting 2    idle 4    suspended 1    subagents 5    │    cpu 38.6%        ● 08:30:00  
+ ╭ SETTINGS · saved at once ──────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ File  /home/demo/.ttam/config.toml                                                                                 │ 
+ │       Edit it by hand or here. A change is saved at once and keeps comments.                                       │ 
+ │                                                                                                                    │ 
+ │ GENERAL                                                                                                            │ 
+ │ › ● theme             dark                                                                                         │ 
+ │       default: auto                                                                                                │ 
+ │       Colors. auto follows the terminal background. ansi uses the terminal's own palette. Now dark (export).       │ 
+ │     interval_seconds  not set                                                                                      │ 
+ │       Seconds between collections, 0.25 to 60. Not set: 1 s, or 3 s on Windows. --interval overrides it. Applies   │ 
+ │       at the next start. Now 1 s.                                                                                  │ 
+ │                                                                                                                    │ 
+ │ PANES · shown at start                                                                                             │ 
+ │     panes.plan      true                                                                                           │ 
+ │       PLAN, the account usage.                                                                                     │ 
+ │     panes.events    true                                                                                           │ 
+ │       EVENTS, session starts and exits.                                                                            │ 
+ │   ● panes.helpers   true                                                                                           │ 
+ │       default: false                                                                                               │ 
+ │       HELPERS, the helper processes.                                                                               │ 
+ │     panes.coverage  false                                                                                          │ 
+ │       COVERAGE notes.                                                                                              │ 
+ │                                                                                                                    │ 
+ │ LAYOUT                                                                                                             │ 
+ │     layout.order                   plan, agents, details, events, helpers, coverage                                │ 
+ │       Panes from top to bottom.                                                                                    │ 
+ │     layout.priority                agents, plan, events, details, helpers, coverage                                │ 
+ │       Panes kept longest first when the terminal is too short.                                                     │ 
+ │     layout.two_columns_width       150                                                                             │ 
+ │       Terminal columns from which EVENTS, HELPERS and COVERAGE share a row in two columns, 40 to 1000.             │ 
+ │     layout.three_columns_width     240                                                                             │ 
+ │       Terminal columns from which they may use three columns, 40 to 1000 and not below the two-column width.       │ 
+ │     layout.stack_helpers_coverage  true                                                                            │ 
+ │       Stack HELPERS and COVERAGE in one column when there is room.                                                 │ 
+ │     layout.spacing                 +1                                                                              │ 
+ │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │ Enter next: light  r reset to default  ↑↓ select                                                                   │ 
+ ╰───────────────────────────────────────────────────────────────────────────────────────────────────── 1–31 of 80 ↓ ─╯ 
+   q  quit    s Esc  close    ?  help                                                   ◐ 2 coverage gaps · scan 38 ms  

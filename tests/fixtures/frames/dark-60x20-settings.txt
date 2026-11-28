@@ -1,0 +1,20 @@
+  ◆    agents 12    working 7    waiting 2      ● 08:30:00  
+ ╭ SETTINGS · demo, not saved ────────────────────────────╮ 
+ │ File  none                                             │ 
+ │       Demo: changes apply to this session and are      │ 
+ │       never saved.                                     │ 
+ │                                                        │ 
+ │     panes.events    true                               │ 
+ │       EVENTS, session starts and exits.                │ 
+ │     panes.helpers   false                              │ 
+ │       HELPERS, the helper processes.                   │ 
+ │ › ● panes.coverage  true                               │ 
+ │       default: false                                   │ 
+ │       COVERAGE notes.                                  │ 
+ │                                                        │ 
+ │ ────────────────────────────────────────────────────── │ 
+ │ panes.coverage changed for this session. The demo      │ 
+ │ saves nothing.                                         │ 
+ │ Enter toggle  r reset to default  ↑↓ select            │ 
+ ╰─────────────────────────────────────── 15–22 of 112 ↕ ─╯ 
+   q  quit   s Esc  close   ?  help               ◐ 2 gaps  

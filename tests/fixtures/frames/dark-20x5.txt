@@ -1,0 +1,5 @@
+ 12 work 7 wait 2 ● 
+     AGENT          
+ ──── 1–1 of 21 ↓ ─ 
+ ▍CLAUDE CODE   5…  
+  q  quit   ?  help 

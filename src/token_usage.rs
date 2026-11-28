@@ -1,0 +1,1008 @@
+//! Plan usage that TTAM asks a provider's own usage endpoint for, with a
+//! home's saved sign-in, where no executable of the provider can answer
+//! without the risk of a model turn. The rules are the same for every such
+//! provider and live here: a request goes only with a token that can be used
+//! now, of the very account a sign-in check saw, and the token serves that
+//! one request. It is never refreshed, kept or shown. The time bound is the
+//! request's own ([`crate::http`]): the reads of the sign-in before and
+//! after it are bounded in size, not in time, and a query cancelled during
+//! the first builds no request.
+
+use crate::http::{Bearer, Cancel, HttpError};
+use crate::model::{Unusable, UsageWindow};
+use crate::sign_in::{Account, AccountId};
+use std::fmt;
+use std::time::Duration;
+
+/// What a home's saved sign-in says, as a provider's reader reads it. `K`
+/// is what the provider's route needs to know of a usable sign-in besides
+/// its token.
+pub enum Saved<K> {
+    Valid(SignIn<K>),
+    /// The token's saved expiry has come. The provider's own tool renews
+    /// it. TTAM never does.
+    Expired {
+        account: AccountId,
+    },
+    /// A sign-in with plan usage that names no account. Whose usage its
+    /// token would read cannot be told, so it is not used.
+    Unnamed,
+    /// A sign-in whose token cannot read plan usage, such as an API key.
+    WithoutQuota {
+        account: Account,
+    },
+    /// No sign-in is saved.
+    Missing,
+    /// The provider's own tool signed out, which the saved sign-in says.
+    SignedOut,
+    /// The sign-in may be kept where TTAM does not read it, such as a
+    /// keyring it does not read on this platform.
+    NotReadableHere,
+    /// Something is saved but cannot be used. With what it says of its
+    /// account when a sign-in check reads that from it, so that both agree.
+    Unreadable {
+        account: Option<Account>,
+    },
+}
+
+impl<K> Saved<K> {
+    /// What it says of its account, as a sign-in check reads it. `None`
+    /// when that cannot be told now.
+    pub(crate) fn account(&self) -> Option<Account> {
+        match self {
+            Self::Valid(sign_in) => Some(Account::Named(sign_in.account)),
+            Self::Expired { account } => Some(Account::Named(*account)),
+            Self::Unnamed => Some(Account::Unnamed),
+            Self::WithoutQuota { account } => Some(*account),
+            Self::Missing | Self::SignedOut => Some(Account::Absent),
+            Self::NotReadableHere => Some(Account::NotRead),
+            Self::Unreadable { account } => *account,
+        }
+    }
+}
+
+impl<K: fmt::Debug> fmt::Debug for Saved<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Valid(sign_in) => f.debug_tuple("Valid").field(sign_in).finish(),
+            Self::Expired { account } => {
+                f.debug_struct("Expired").field("account", account).finish()
+            }
+            Self::Unnamed => f.write_str("Unnamed"),
+            Self::WithoutQuota { account } => f
+                .debug_struct("WithoutQuota")
+                .field("account", account)
+                .finish(),
+            Self::Missing => f.write_str("Missing"),
+            Self::SignedOut => f.write_str("SignedOut"),
+            Self::NotReadableHere => f.write_str("NotReadableHere"),
+            Self::Unreadable { account } => f
+                .debug_struct("Unreadable")
+                .field("account", account)
+                .finish(),
+        }
+    }
+}
+
+/// A sign-in whose token can be used now.
+pub struct SignIn<K> {
+    pub token: Bearer,
+    pub expires_at_ms: u64,
+    pub kind: K,
+    /// From a hash of what names the account, which is never kept.
+    pub account: AccountId,
+}
+
+impl<K: fmt::Debug> fmt::Debug for SignIn<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignIn")
+            .field("token", &"<hidden>")
+            .field("expires_at_ms", &self.expires_at_ms)
+            .field("kind", &self.kind)
+            .field("account", &self.account)
+            .finish()
+    }
+}
+
+/// What one query found of the home's saved sign-in, and what came of it.
+/// `R` is what the provider's answer is read as.
+#[derive(Debug)]
+pub enum Query<R = Reading> {
+    /// The sign-in could not be read, so nothing was asked.
+    Unreadable(Failure),
+    /// The sign-in names this account, the one asked for: what the provider
+    /// answered, or why no answer came.
+    Asked(AccountId, Result<R, Failure>),
+    /// The sign-in says this of its account, and nothing was asked.
+    NotAsked(Account, NotAsked),
+}
+
+/// Why a sign-in that was read was not asked with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotAsked {
+    Unavailable(Unavailable),
+    Expired,
+    Unnamed,
+    /// It says what its account is, but the rest cannot be used.
+    Damaged,
+    /// It names another account than the one asked for.
+    Other,
+}
+
+/// Why a home has no plan usage to read. Not an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unavailable {
+    NoSignIn,
+    SignedOut,
+    WithoutQuota,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    SignInUnreadable,
+    /// Where the sign-in may be kept, such as a keyring, is not read on this
+    /// platform or not known: whether a sign-in is saved is unknown.
+    NotReadHere,
+    /// No answer in time, or the connection failed.
+    Unreachable,
+    /// The provider refused the token: a 401.
+    Rejected,
+    /// A 403, which a provider may also answer to a request it refuses for
+    /// another reason than the sign-in.
+    Forbidden,
+    /// The service turned the request away for now, as `seen` shows, and
+    /// asked to wait what `retry_after` says, when it says something. Not a
+    /// failure of the sign-in or the network.
+    Refused {
+        seen: TurnedAway,
+        retry_after: Option<Duration>,
+    },
+    /// Another error status.
+    Status,
+    /// An answer that is not the usage report asked for.
+    Answer,
+    /// A usage report without one usable limit.
+    NoWindows,
+    /// One of the caller's cancel flags was set.
+    Cancelled,
+}
+
+/// What a service turned a request away with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnedAway {
+    /// A 429, or for Claude an answer that holds a `rate_limit_error`.
+    RateLimit,
+    /// A 503 that says when to ask again.
+    ServiceUnavailable,
+    /// A 403, which Claude Code waits after as after a rate limit.
+    Forbidden,
+}
+
+impl Failure {
+    pub fn of(error: HttpError) -> Self {
+        match error {
+            HttpError::Cancelled => Self::Cancelled,
+            HttpError::TimedOut | HttpError::Connection | HttpError::Unreachable => {
+                Self::Unreachable
+            }
+            HttpError::Status { status: 401, .. } => Self::Rejected,
+            HttpError::Status { status: 403, .. } => Self::Forbidden,
+            HttpError::Status {
+                status: 429,
+                retry_after,
+            } => Self::Refused {
+                seen: TurnedAway::RateLimit,
+                retry_after,
+            },
+            // Without a time a 503 is an outage like any other.
+            HttpError::Status {
+                status: 503,
+                retry_after: Some(retry_after),
+            } => Self::Refused {
+                seen: TurnedAway::ServiceUnavailable,
+                retry_after: Some(retry_after),
+            },
+            HttpError::Status { .. } => Self::Status,
+            HttpError::OriginNotAllowed
+            | HttpError::Redirected
+            | HttpError::TooLarge
+            | HttpError::Unfinished
+            | HttpError::Protocol => Self::Answer,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Reading {
+    pub windows: Vec<UsageWindow>,
+    pub observed_at_ms: u64,
+}
+
+/// How a provider's rows say what its reader found. Each is one sentence
+/// that names the provider and holds nothing read from the sign-in.
+pub struct Words {
+    /// Its first sentence is [`EXPIRED`] and what to do, so that it fits a
+    /// line of a PLAN block: see [`expired_clause`].
+    pub expired: &'static str,
+    pub unnamed: &'static str,
+    pub no_sign_in: &'static str,
+    pub signed_out: &'static str,
+    pub without_quota: &'static str,
+    pub sign_in_unreadable: &'static str,
+    pub not_read_here: &'static str,
+    pub unreachable: &'static str,
+    pub rejected: &'static str,
+    pub forbidden: &'static str,
+    /// That the service turned the request away for now with a rate limit,
+    /// without the wait.
+    pub rate_limit: &'static str,
+    /// That the service turned the request away for now with a 503, without
+    /// the wait.
+    pub service_unavailable: &'static str,
+    pub status: &'static str,
+    pub answer: &'static str,
+    pub no_windows: &'static str,
+    pub cancelled: &'static str,
+    /// What a reading's figures are shares of, where the lines alone leave
+    /// it open.
+    pub shares: Option<&'static str>,
+}
+
+/// How every reason for an expired sign-in begins.
+pub const EXPIRED: &str = "Sign-in expired";
+
+/// What one line says of a sign-in found expired for `reason`: the reason's
+/// first sentence, which says what renews it in at most 40 cells, or only
+/// that it expired.
+pub fn expired_clause(reason: Option<&str>) -> String {
+    let clause = reason
+        .filter(|reason| reason.starts_with(EXPIRED))
+        .and_then(|reason| reason.split(". ").next())
+        .unwrap_or(EXPIRED)
+        .trim_end_matches('.');
+    // The sentence's capital, mid-line.
+    format!("s{}", &clause[1..])
+}
+
+impl fmt::Debug for Words {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Words").finish_non_exhaustive()
+    }
+}
+
+impl Words {
+    /// The words of `provider` when TTAM asks it with a saved sign-in, and
+    /// `None` when only its own executable answers.
+    pub fn of(provider: crate::model::Provider) -> Option<&'static Self> {
+        use crate::model::Provider;
+        match provider {
+            Provider::Claude => Some(&crate::claude_usage::WORDS),
+            Provider::Codex => None,
+            Provider::Antigravity => Some(&crate::antigravity_usage::WORDS),
+            Provider::Cursor => Some(&crate::cursor_usage::WORDS),
+            Provider::Grok => Some(&crate::grok_usage::WORDS),
+        }
+    }
+
+    pub fn failure(&self, failure: Failure) -> &'static str {
+        match failure {
+            Failure::SignInUnreadable => self.sign_in_unreadable,
+            Failure::NotReadHere => self.not_read_here,
+            Failure::Unreachable => self.unreachable,
+            Failure::Rejected => self.rejected,
+            Failure::Forbidden => self.forbidden,
+            Failure::Refused { seen, .. } => self.turned_away(seen),
+            Failure::Status => self.status,
+            Failure::Answer => self.answer,
+            Failure::NoWindows => self.no_windows,
+            Failure::Cancelled => self.cancelled,
+        }
+    }
+
+    pub fn turned_away(&self, seen: TurnedAway) -> &'static str {
+        match seen {
+            TurnedAway::RateLimit => self.rate_limit,
+            TurnedAway::ServiceUnavailable => self.service_unavailable,
+            TurnedAway::Forbidden => self.forbidden,
+        }
+    }
+
+    pub fn unavailable(&self, why: Unavailable) -> &'static str {
+        match why {
+            Unavailable::NoSignIn => self.no_sign_in,
+            Unavailable::SignedOut => self.signed_out,
+            Unavailable::WithoutQuota => self.without_quota,
+        }
+    }
+
+    pub fn unusable(&self, why: Unusable) -> &'static str {
+        match why {
+            Unusable::Expired => self.expired,
+            Unusable::Unnamed => self.unnamed,
+        }
+    }
+}
+
+/// What a query does with `saved`, when a check saw `expected` signed in:
+/// it asks, through `ask`, only with a usable token of that very account,
+/// unless `cancel` was set while the sign-in was read. The token is dropped,
+/// and zeroed, before the sign-in is read `again`, once a reading came.
+///
+/// The reading is taken only when that read is a usable sign-in of the
+/// account asked with. A check knows a change of the sign-in only by its
+/// stamp, which can keep a change from it: a rewrite in place within one
+/// step of the system clock, or Antigravity's keyring entry with its size
+/// and write time kept. So without this read a reading could go to the
+/// account before, or be shown for a sign-in that can no longer be used.
+/// Otherwise the reading is dropped, and the query says what that read
+/// found, as if it had been the first.
+pub fn query<K, R>(
+    saved: Saved<K>,
+    expected: Account,
+    cancel: Cancel<'_>,
+    ask: impl FnOnce(SignIn<K>) -> Result<R, Failure>,
+    again: impl FnOnce() -> Saved<K>,
+) -> Query<R> {
+    match saved {
+        Saved::Valid(sign_in) if Account::Named(sign_in.account) == expected => {
+            let account = sign_in.account;
+            if crate::http::cancelled(cancel) {
+                return Query::Asked(account, Err(Failure::Cancelled));
+            }
+            match ask(sign_in) {
+                Ok(reading) => match again() {
+                    Saved::Valid(now) if now.account == account => {
+                        Query::Asked(account, Ok(reading))
+                    }
+                    now => not_asked(now),
+                },
+                failed => Query::Asked(account, failed),
+            }
+        }
+        saved => not_asked(saved),
+    }
+}
+
+/// What `saved` says when nothing is asked with it.
+pub(crate) fn not_asked<K, R>(saved: Saved<K>) -> Query<R> {
+    let (account, why) = match saved {
+        Saved::Valid(sign_in) => (Account::Named(sign_in.account), NotAsked::Other),
+        Saved::Expired { account } => (Account::Named(account), NotAsked::Expired),
+        Saved::Unnamed => (Account::Unnamed, NotAsked::Unnamed),
+        Saved::WithoutQuota { account } => {
+            (account, NotAsked::Unavailable(Unavailable::WithoutQuota))
+        }
+        Saved::Missing => (
+            Account::Absent,
+            NotAsked::Unavailable(Unavailable::NoSignIn),
+        ),
+        Saved::SignedOut => (
+            Account::Absent,
+            NotAsked::Unavailable(Unavailable::SignedOut),
+        ),
+        // A file that could not be read names no account, also not another.
+        Saved::Unreadable {
+            account: None | Some(Account::NotRead),
+        } => return Query::Unreadable(Failure::SignInUnreadable),
+        Saved::Unreadable {
+            account: Some(account),
+        } => (account, NotAsked::Damaged),
+        Saved::NotReadableHere => return Query::Unreadable(Failure::NotReadHere),
+    };
+    Query::NotAsked(account, why)
+}
+
+/// A JSON object read from `bytes`. serde would also fill a struct from a
+/// list, and reading into a value first would copy a token into memory that
+/// is not zeroed.
+pub(crate) fn object<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+    (bytes.trim_ascii_start().first() == Some(&b'{'))
+        .then(|| serde_json::from_slice(bytes).ok())
+        .flatten()
+}
+
+/// An access token, copied straight from the zeroed buffer it was read into
+/// into a [`Bearer`]. Reading fails for one that is not visible ASCII or
+/// that was saved with a JSON escape: such a string reaches the visitor
+/// unescaped in the parser's own buffer, which is freed without being
+/// zeroed. The providers' tools write none.
+pub(crate) struct Token(pub(crate) Bearer);
+
+impl<'de> serde::Deserialize<'de> for Token {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Token;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("an access token")
+            }
+            fn visit_borrowed_str<E: serde::de::Error>(self, value: &'de str) -> Result<Token, E> {
+                Bearer::copy_from(value)
+                    .map(Token)
+                    .ok_or_else(|| E::custom("the access token is not visible ASCII"))
+            }
+            fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Token, E> {
+                Err(E::custom("the access token holds a JSON escape"))
+            }
+        }
+        deserializer.deserialize_str(Visitor)
+    }
+}
+
+/// What an access token's own claims say of it. The token's signature is
+/// not checked: TTAM only presents the token to its provider.
+pub(crate) struct Claims {
+    /// A hash of the subject: `Named`, or `Unnamed` without a string one.
+    pub(crate) subject: Account,
+    pub(crate) expiry: Expiry,
+}
+
+/// What a token's own `exp` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Expiry {
+    /// The claims hold none.
+    Missing,
+    /// In Unix milliseconds. A time before the epoch is the epoch: it has
+    /// come all the same.
+    At(u64),
+    /// One that is not a number of seconds TTAM can tell.
+    Unusable,
+}
+
+impl Expiry {
+    fn of(exp: Option<serde_json::Value>) -> Self {
+        let Some(exp) = exp else {
+            return Self::Missing;
+        };
+        exp.as_f64()
+            .filter(|exp| exp.is_finite() && *exp < (u64::MAX / 1000) as f64)
+            .map_or(Self::Unusable, |exp| {
+                Self::At((exp.max(0.0) * 1000.0) as u64)
+            })
+    }
+}
+
+impl Claims {
+    /// The claims of `token`. `None` unless its second dot-separated part
+    /// is a JSON object, which every JWT has.
+    pub(crate) fn of(token: &str) -> Option<Self> {
+        #[derive(serde::Deserialize)]
+        struct Json {
+            #[serde(default)]
+            sub: Subject,
+            #[serde(default, deserialize_with = "stated")]
+            exp: Option<serde_json::Value>,
+        }
+        let claims: Json = payload(token)?;
+        Some(Self {
+            subject: claims.sub.0,
+            expiry: Expiry::of(claims.exp),
+        })
+    }
+}
+
+/// The claims of `token` read as `T`, decoded into memory that is zeroed.
+pub(crate) fn payload<T: serde::de::DeserializeOwned>(token: &str) -> Option<T> {
+    let payload = token.split('.').nth(1)?;
+    let claims = crate::secret::Secret::decoded(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD_INDIFFERENT,
+        payload.as_bytes(),
+    )?;
+    object(claims.bytes())
+}
+
+/// A claim that is there, `null` too, with `#[serde(default)]` for one that
+/// is not. Only for claims that hold no secret: the value is copied into
+/// memory that is not zeroed.
+pub(crate) fn stated<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<serde_json::Value>, D::Error> {
+    use serde::Deserialize;
+    serde_json::Value::deserialize(deserializer).map(Some)
+}
+
+/// The account of a token's subject, which is hashed as it is read and never
+/// kept. Anything but a string names no account.
+struct Subject(Account);
+
+impl Default for Subject {
+    fn default() -> Self {
+        Self(Account::Unnamed)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Subject {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer
+            .deserialize_any(StrOr(
+                |value: &str| Account::of(Some(value)),
+                Account::Unnamed,
+            ))
+            .map(Subject)
+    }
+}
+
+/// An RFC 3339 time, as Go and Rust write a token's expiry and a provider a
+/// reset, in Unix milliseconds.
+pub(crate) fn unix_ms(text: &str) -> Option<u64> {
+    let at =
+        time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339).ok()?;
+    u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
+}
+
+/// Maps a string with its function, and any other value, skipped, to its
+/// fallback.
+pub(crate) struct StrOr<F, T>(pub(crate) F, pub(crate) T);
+
+impl<'de, T, F: FnOnce(&str) -> T> serde::de::Visitor<'de> for StrOr<F, T> {
+    type Value = T;
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("any value")
+    }
+    fn visit_str<E>(self, value: &str) -> Result<T, E> {
+        Ok((self.0)(value))
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<T, E> {
+        Ok(self.1)
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<T, E> {
+        Ok(self.1)
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<T, E> {
+        Ok(self.1)
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<T, E> {
+        Ok(self.1)
+    }
+    fn visit_unit<E>(self) -> Result<T, E> {
+        Ok(self.1)
+    }
+    fn visit_none<E>(self) -> Result<T, E> {
+        Ok(self.1)
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<T, A::Error> {
+        while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+        Ok(self.1)
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<T, A::Error> {
+        while map
+            .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+            .is_some()
+        {}
+        Ok(self.1)
+    }
+}
+
+/// A structured part of a sign-in or an answer, read as `T` when it is an
+/// object and as `None` when it is anything else. A derived `T` would also
+/// be filled from a list by position, and would fail on another type with a
+/// message that quotes the value in memory that is not zeroed.
+pub(crate) struct Object<T>(pub(crate) Option<T>);
+
+impl<T> Default for Object<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for Object<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor<T>(std::marker::PhantomData<T>);
+        impl<'de, T: serde::Deserialize<'de>> serde::de::Visitor<'de> for ObjectVisitor<T> {
+            type Value = Object<T>;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("any value")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<Object<T>, A::Error> {
+                T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+                    .map(|value| Object(Some(value)))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Object<T>, E> {
+                Ok(Object(None))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Object<T>, E> {
+                Ok(Object(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Object<T>, E> {
+                Ok(Object(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Object<T>, E> {
+                Ok(Object(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Object<T>, E> {
+                Ok(Object(None))
+            }
+            fn visit_unit<E>(self) -> Result<Object<T>, E> {
+                Ok(Object(None))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Object<T>, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(Object(None))
+            }
+        }
+        deserializer.deserialize_any(ObjectVisitor(std::marker::PhantomData))
+    }
+}
+
+/// What [`lenient`] reads: a value without parts. A structured part is an
+/// [`Object`] or a [`crate::account_usage::lenient_list`], so that it is
+/// never filled from a list by position.
+pub(crate) trait Leaf: serde::de::DeserializeOwned {}
+
+impl Leaf for String {}
+impl Leaf for bool {}
+impl Leaf for u64 {}
+impl Leaf for f64 {}
+
+/// A field of an unexpected type reads as absent, so that a change elsewhere
+/// in an answer does not hide the parts that still read. Only for fields
+/// that hold no secret: the value passes through a copy that is not zeroed.
+pub(crate) fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Leaf,
+{
+    use serde::Deserialize;
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(T::deserialize(value).ok())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::http::{Cancel, Request, Response, Transport};
+    use std::sync::Mutex;
+
+    /// What a reader runs before each read of the sign-in, so that a test
+    /// can change it then.
+    pub(crate) type Hook = dyn Fn(Cancel<'_>) + Send + Sync;
+
+    pub(crate) const SIGNATURE: &str = "c3ludGhldGljLXNpZ25hdHVyZQ";
+
+    /// A PLAN block's line holds about 45 cells: one line says what renews
+    /// an expired sign-in in full, for every reason a row can give.
+    #[test]
+    fn every_expired_reason_says_what_renews_it_within_a_line() {
+        use crate::model::Provider;
+        let reasons = Provider::ALL
+            .into_iter()
+            .filter_map(Words::of)
+            .map(|words| words.expired)
+            .chain([
+                crate::claude_usage::NOT_RENEWED,
+                crate::claude_usage::NOT_RENEWED_OFFLINE,
+                crate::antigravity_usage::NOT_RENEWED,
+            ]);
+        for reason in reasons {
+            let clause = expired_clause(Some(reason));
+            assert!(clause.starts_with("sign-in expired: "), "{clause}");
+            assert!(clause.chars().count() <= 40, "{clause}");
+            assert!(reason.len() > clause.len() + 2, "{reason}");
+        }
+        assert_eq!(
+            expired_clause(Some("Retaining the timestamped previous reading.")),
+            "sign-in expired"
+        );
+        assert_eq!(expired_clause(None), "sign-in expired");
+    }
+
+    pub(crate) fn url(text: &str) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(text)
+    }
+
+    /// An invented JWT with these claims, in the shape a provider's tokens
+    /// have.
+    pub(crate) fn jwt(claims: &str) -> String {
+        format!(
+            "{}.{}.{SIGNATURE}",
+            url(r#"{"alg":"HS256","typ":"JWT"}"#),
+            url(claims)
+        )
+    }
+
+    /// Tokens whose requests [`Offline`] counts, with the count.
+    static WATCHED: Mutex<Vec<(&'static str, usize)>> = Mutex::new(Vec::new());
+
+    /// The transport of every real reader in tests, so that no test reaches
+    /// a provider.
+    pub(crate) struct Offline;
+
+    impl Transport for Offline {
+        fn send(&self, request: Request, _: Cancel<'_>) -> Result<Response, HttpError> {
+            for (token, asked) in WATCHED.lock().unwrap().iter_mut() {
+                if request.bearer.is(token) {
+                    *asked += 1;
+                }
+            }
+            Err(HttpError::Connection)
+        }
+    }
+
+    /// Count the requests the real readers make with `token` from now on.
+    pub(crate) fn watch(token: &'static str) {
+        WATCHED.lock().unwrap().push((token, 0));
+    }
+
+    /// The requests the real readers made with a watched `token`.
+    pub(crate) fn asked_with(token: &str) -> usize {
+        WATCHED
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(watched, _)| *watched == token)
+            .map(|(_, asked)| asked)
+            .sum()
+    }
+
+    fn named(name: &str) -> AccountId {
+        let Account::Named(id) = Account::of(Some(name)) else {
+            unreachable!("a name names its account");
+        };
+        id
+    }
+
+    fn valid(name: &str) -> Saved<()> {
+        Saved::Valid(SignIn {
+            token: Bearer::copy_from("synthetic-token-0001").unwrap(),
+            expires_at_ms: u64::MAX,
+            kind: (),
+            account: named(name),
+        })
+    }
+
+    fn running() -> [std::sync::Arc<std::sync::atomic::AtomicBool>; 1] {
+        [Default::default()]
+    }
+
+    #[test]
+    fn a_query_cancelled_while_it_read_the_sign_in_builds_no_request() {
+        let one = Account::Named(named("one"));
+        let cancelled = running();
+        cancelled[0].store(true, std::sync::atomic::Ordering::Relaxed);
+        let query = super::query::<(), Reading>(
+            valid("one"),
+            one,
+            &cancelled,
+            |_| panic!("asked"),
+            || panic!("read again"),
+        );
+        assert!(
+            matches!(query, Query::Asked(account, Err(Failure::Cancelled)) if account == named("one")),
+            "{query:?}"
+        );
+    }
+
+    fn reading() -> Result<Reading, Failure> {
+        Ok(Reading {
+            windows: Vec::new(),
+            observed_at_ms: 1,
+        })
+    }
+
+    #[test]
+    fn only_a_usable_sign_in_of_the_account_checked_is_asked_with() {
+        let one = Account::Named(named("one"));
+        let mut asked = 0;
+        let query = super::query(
+            valid("one"),
+            one,
+            &running(),
+            |_| {
+                asked += 1;
+                reading()
+            },
+            || valid("one"),
+        );
+        assert!(matches!(query, Query::Asked(account, Ok(_)) if account == named("one")));
+        assert_eq!(asked, 1);
+        let cases: [(Saved<()>, Account); 10] = [
+            (valid("two"), one),
+            (valid("one"), Account::Unnamed),
+            (valid("one"), Account::Absent),
+            (valid("one"), Account::NotRead),
+            (
+                Saved::Expired {
+                    account: named("one"),
+                },
+                one,
+            ),
+            (Saved::Unnamed, Account::Unnamed),
+            (Saved::WithoutQuota { account: one }, one),
+            (Saved::Missing, Account::Absent),
+            (Saved::SignedOut, Account::Absent),
+            (Saved::Unreadable { account: Some(one) }, one),
+        ];
+        for (saved, expected) in cases {
+            let shown = format!("{saved:?} for {expected:?}");
+            let query = super::query::<(), Reading>(
+                saved,
+                expected,
+                &running(),
+                |_| panic!("asked: {shown}"),
+                || panic!("read again: {shown}"),
+            );
+            assert!(matches!(query, Query::NotAsked(..)), "{shown}: {query:?}");
+        }
+        for (saved, failure) in [
+            (
+                Saved::Unreadable { account: None },
+                Failure::SignInUnreadable,
+            ),
+            (Saved::NotReadableHere, Failure::NotReadHere),
+        ] {
+            let query = super::query::<(), Reading>(
+                saved,
+                one,
+                &running(),
+                |_| panic!("asked"),
+                || panic!("read again"),
+            );
+            assert!(matches!(query, Query::Unreadable(found) if found == failure));
+        }
+    }
+
+    /// A reading counts only when the sign-in read once it came is still a
+    /// usable one of the account asked with: a check may not have seen it
+    /// change. Otherwise that read is reported as the first would be.
+    #[test]
+    fn a_reading_is_taken_only_while_the_sign_in_is_still_a_usable_one_of_its_account() {
+        let one = Account::Named(named("one"));
+        type Again = fn() -> Saved<()>;
+        let query =
+            |again: Again| super::query(valid("one"), one, &running(), |_| reading(), again);
+        assert!(
+            matches!(query(|| valid("one")), Query::Asked(account, Ok(_)) if account == named("one"))
+        );
+        let two = Account::Named(named("two"));
+        let cases: [(Again, Account, NotAsked); 5] = [
+            (|| valid("two"), two, NotAsked::Other),
+            // Damaged, or expired, while it still names the same account.
+            (
+                || Saved::Unreadable {
+                    account: Some(Account::Named(named("one"))),
+                },
+                one,
+                NotAsked::Damaged,
+            ),
+            (
+                || Saved::Expired {
+                    account: named("one"),
+                },
+                one,
+                NotAsked::Expired,
+            ),
+            (
+                || Saved::WithoutQuota {
+                    account: Account::Named(named("one")),
+                },
+                one,
+                NotAsked::Unavailable(Unavailable::WithoutQuota),
+            ),
+            (
+                || Saved::Missing,
+                Account::Absent,
+                NotAsked::Unavailable(Unavailable::NoSignIn),
+            ),
+        ];
+        for (again, now, reported) in cases {
+            let query = query(again);
+            assert!(
+                matches!(query, Query::NotAsked(account, why) if account == now && why == reported),
+                "{query:?}"
+            );
+        }
+        for (again, failure) in [
+            (
+                (|| Saved::Unreadable { account: None }) as Again,
+                Failure::SignInUnreadable,
+            ),
+            (|| Saved::NotReadableHere, Failure::NotReadHere),
+        ] {
+            assert!(matches!(query(again), Query::Unreadable(found) if found == failure));
+        }
+        // A failure shows nothing of the account, so nothing is read again.
+        let failed = super::query::<(), Reading>(
+            valid("one"),
+            one,
+            &running(),
+            |_| Err(Failure::Status),
+            || panic!("read again"),
+        );
+        assert!(matches!(failed, Query::Asked(_, Err(Failure::Status))));
+    }
+
+    fn status(status: u16, retry_after: Option<u64>) -> HttpError {
+        HttpError::Status {
+            status,
+            retry_after: retry_after.map(Duration::from_secs),
+        }
+    }
+
+    #[test]
+    fn only_a_401_blames_the_sign_in() {
+        assert_eq!(Failure::of(status(401, None)), Failure::Rejected);
+        assert_eq!(Failure::of(status(403, Some(30))), Failure::Forbidden);
+        for code in [400, 404, 500, 503] {
+            assert_eq!(Failure::of(status(code, None)), Failure::Status);
+        }
+        assert_eq!(Failure::of(status(500, Some(30))), Failure::Status);
+        assert_eq!(Failure::of(HttpError::TimedOut), Failure::Unreachable);
+        assert_eq!(Failure::of(HttpError::Redirected), Failure::Answer);
+        assert_eq!(Failure::of(HttpError::Cancelled), Failure::Cancelled);
+    }
+
+    /// A 429 is a refusal with or without a time, a 503 only with one.
+    #[test]
+    fn a_service_that_asks_to_wait_refuses_rather_than_fails() {
+        let thirty = Some(Duration::from_secs(30));
+        assert_eq!(
+            Failure::of(status(429, Some(30))),
+            Failure::Refused {
+                seen: TurnedAway::RateLimit,
+                retry_after: thirty
+            }
+        );
+        assert_eq!(
+            Failure::of(status(429, None)),
+            Failure::Refused {
+                seen: TurnedAway::RateLimit,
+                retry_after: None
+            }
+        );
+        assert_eq!(
+            Failure::of(status(503, Some(30))),
+            Failure::Refused {
+                seen: TurnedAway::ServiceUnavailable,
+                retry_after: thirty
+            }
+        );
+        assert_eq!(Failure::of(status(503, None)), Failure::Status);
+    }
+
+    /// Only a missing `exp` leaves another expiry to decide: one that is
+    /// stated and not in the future has come.
+    #[test]
+    fn a_tokens_own_expiry_is_missing_a_time_or_unusable() {
+        for (exp, expiry) in [
+            (None, Expiry::Missing),
+            (Some("4000000000"), Expiry::At(4_000_000_000_000)),
+            (Some("4000000000.5"), Expiry::At(4_000_000_000_500)),
+            (Some("0"), Expiry::At(0)),
+            (Some("-1"), Expiry::At(0)),
+            (Some("-1e300"), Expiry::At(0)),
+            (Some("1e300"), Expiry::Unusable),
+            (Some(r#""4000000000""#), Expiry::Unusable),
+            (Some("null"), Expiry::Unusable),
+            (Some("[4000000000]"), Expiry::Unusable),
+        ] {
+            let claims = match exp {
+                Some(exp) => format!(r#"{{"sub":"synthetic","exp":{exp}}}"#),
+                None => r#"{"sub":"synthetic"}"#.into(),
+            };
+            let claims = Claims::of(&jwt(&claims)).expect("a JWT");
+            assert_eq!(claims.expiry, expiry, "{exp:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_json_object_is_read_as_one() {
+        #[derive(serde::Deserialize)]
+        struct Fields {
+            #[serde(default, deserialize_with = "lenient")]
+            name: Option<String>,
+        }
+        let read = |json: &str| object::<Fields>(json.as_bytes()).map(|fields| fields.name);
+        assert_eq!(read(r#" {"name":"a"}"#), Some(Some("a".into())));
+        assert_eq!(read(r#"{"name":7}"#), Some(None));
+        assert_eq!(read(r#"["a"]"#), None);
+        assert_eq!(read("null"), None);
+        assert_eq!(read("<html>"), None);
+    }
+}

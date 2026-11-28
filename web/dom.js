@@ -1,0 +1,632 @@
+// Writes what view.js says into the page as elements and text, never as
+// HTML. A row keeps its element across answers, keyed by its row id; a cell
+// or a line that says what it said before keeps its element, and only a
+// changed one is put in its place, so a screen reader, the keyboard's focus
+// and a text selection are not disturbed by the 1 s tick.
+import { providerRole } from "./agents.js";
+import { tabStop } from "./selection.js";
+
+/** @typedef {import("./cells.js").Seg} Seg */
+/** @typedef {import("./agents.js").RowView} RowView */
+/** @typedef {import("./agents.js").HostParts} HostParts */
+/** @typedef {import("./plan.js").GroupUsage} GroupUsage */
+/** @typedef {import("./plan.js").Block} Block */
+/** @typedef {import("./view.js").Text} Text */
+/** @typedef {import("./selection.js").Selection} Selection */
+
+/**
+ * A child element by its key, what it says, and how to make it anew.
+ * @typedef {{ key: string, said: string, make: () => HTMLElement }} Child
+ * @typedef {Map<string, { node: HTMLElement, said: string }>} Shown
+ */
+
+/** Columns whose text the browser may cut, which keep the whole text as a title. */
+const CUT = new Set(["surface", "agent", "project", "model", "last"]);
+/** The terminal's mark of a value it does not know. */
+const UNKNOWN = /^\s*[—?]\s*$/u;
+/** What a limit line's mark says to a screen reader. @type {Readonly<Partial<Record<string, string>>>} */
+const MARKS = { "✗ ": "reached", "○ ": "read earlier" };
+
+/**
+ * `parent`'s children made `children`: one whose key and text are as shown
+ * before keeps its element where it is, and only the others are put in or
+ * taken out. The child that holds `focused` is never moved: a browser drops
+ * the focus of an element it takes out, also to put it back at once, so the
+ * others move around it.
+ * @param {HTMLElement} parent
+ * @param {Shown} shown
+ * @param {readonly Child[]} children
+ * @param {Element | null} focused
+ * @returns {Shown}
+ */
+function place(parent, shown, children, focused) {
+  /** @type {Shown} */
+  const next = new Map();
+  for (const child of children) {
+    const kept = shown.get(child.key);
+    next.set(child.key, { node: kept !== undefined && kept.said === child.said ? kept.node : child.make(), said: child.said });
+  }
+  const after = [...next.values()].map((entry) => entry.node);
+  const staying = new Set(after);
+  for (const { node } of shown.values()) if (!staying.has(node)) node.remove();
+  const pinned = focused === null ? undefined : after.find((node) => node.contains(focused));
+  let at = parent.firstChild;
+  for (const node of after) {
+    if (node === at) at = node.nextSibling;
+    else if (node === pinned) {
+      // Every child between here and it belongs after it, in the order it is in.
+      const between = [];
+      for (let child = at; child !== null && child !== pinned; child = child.nextSibling) between.push(child);
+      const end = pinned.nextSibling;
+      for (const child of between) parent.insertBefore(child, end);
+      at = pinned.nextSibling;
+    } else parent.insertBefore(node, at);
+  }
+  return next;
+}
+
+/** @param {HTMLElement} node @param {string} name @param {string | null} value */
+function setData(node, name, value) {
+  if ((node.dataset[name] ?? null) === value) return;
+  if (value === null) delete node.dataset[name];
+  else node.dataset[name] = value;
+}
+
+/** @param {HTMLElement} node @param {boolean} hidden */
+function setHidden(node, hidden) {
+  if (node.hidden !== hidden) node.hidden = hidden;
+}
+
+/**
+ * Where the page writes each pane.
+ * @typedef {object} Places
+ * @property {HTMLElement} barLeft
+ * @property {HTMLElement} barRight
+ * @property {HTMLElement} agents
+ * @property {HTMLElement} pane
+ * @property {HTMLElement} planPane
+ * @property {HTMLElement} plan
+ * @property {HTMLElement} detailsPane
+ * @property {HTMLElement} detailsTitle
+ * @property {HTMLElement} details
+ * @property {HTMLElement} eventsPane
+ * @property {HTMLElement} eventsTitle
+ * @property {HTMLElement} events
+ * @property {HTMLElement} helpersPane
+ * @property {HTMLElement} helpersTitle
+ * @property {HTMLElement} helpers
+ * @property {HTMLElement} coveragePane
+ * @property {HTMLElement} coverageTitle
+ * @property {HTMLElement} coverage
+ */
+
+/**
+ * @param {Pick<Document, "createElement" | "activeElement">} doc
+ * @param {Places} at
+ */
+export function createDom(doc, at) {
+  /** @param {HTMLElement} parent @param {Shown} shown @param {readonly Child[]} children */
+  const sync = (parent, shown, children) => place(parent, shown, children, doc.activeElement);
+  /** @param {string} tag @param {string} className @param {string} [role] */
+  const element = (tag, className, role) => {
+    const node = doc.createElement(tag);
+    node.className = className;
+    if (role !== undefined) node.setAttribute("role", role);
+    return node;
+  };
+  /** A mark that a screen reader says as `spoken`. @param {HTMLElement} node @param {string} text @param {string} spoken */
+  const speak = (node, text, spoken) => {
+    const mark = doc.createElement("span");
+    mark.setAttribute("aria-hidden", "true");
+    mark.textContent = text;
+    const word = element("span", "visually-hidden");
+    word.textContent = spoken;
+    node.replaceChildren(mark, word);
+    return node;
+  };
+  /** @param {Seg} seg @param {string} [spoken] What a screen reader says in place of the text. */
+  const span = (seg, spoken) => {
+    const [text, role] = seg;
+    const flags = /** @type {readonly import("./cells.js").Flag[]} */ (seg.slice(2));
+    const node = doc.createElement("span");
+    if (role !== undefined) {
+      const provider = role.startsWith("provider-") ? role.slice("provider-".length) : null;
+      node.className = [provider === null ? `r-${role}` : "r-provider", ...flags.filter((flag) => flag !== "drawn")].join(" ");
+      if (provider !== null) node.dataset["provider"] = provider;
+    }
+    if (spoken !== undefined) return speak(node, text, spoken);
+    // A screen reader says what the mark means.
+    if (role === "shade" && UNKNOWN.test(text)) return speak(node, text, "unknown");
+    // Meters, sparklines and lines: the numbers and the rows' order say it.
+    if (flags.includes("drawn")) node.setAttribute("aria-hidden", "true");
+    node.textContent = text;
+    return node;
+  };
+  /** @param {string} tag @param {string} className @param {readonly Seg[]} segs @param {string} [role] */
+  const holding = (tag, className, segs, role) => {
+    const node = element(tag, className, role);
+    node.replaceChildren(...segs.map((seg) => span(seg)));
+    return node;
+  };
+  /** A cell in its column, numbered as the header numbers it. @param {readonly Seg[]} segs @param {string} column @param {string} align @param {number} index */
+  const cellAt = (segs, column, align, index) => {
+    const cell = holding("div", `cell c-${column} a-${align}`, segs, "gridcell");
+    cell.setAttribute("aria-colindex", String(index + 1));
+    return cell;
+  };
+  /** @param {readonly Seg[]} segs */
+  const textOf = (segs) => segs.map((seg) => seg[0]).join("");
+  /**
+   * `full` and its short form, of which app.css shows one by the table's width.
+   * @param {HTMLElement} node @param {readonly Seg[]} full @param {readonly Seg[]} short
+   */
+  const forms = (node, full, short) => {
+    node.replaceChildren(holding("span", "full", full), holding("span", "short", short));
+    return node;
+  };
+
+  /** @type {Shown} */
+  let left = new Map();
+  /** @type {Shown} */
+  let right = new Map();
+  /** @type {Map<string, { node: HTMLElement, cells: Shown }>} */
+  let rows = new Map();
+  /** @type {Shown} */
+  let lines = new Map();
+  /** @type {Shown} */
+  let plan = new Map();
+  /** @type {Map<string, { node: HTMLElement, head: HTMLElement, parts: Shown, lines: Shown, details: HTMLElement, facts: Shown }>} */
+  let planBlocks = new Map();
+  /** @type {Shown} */
+  let detailsTitle = new Map();
+  /** @type {Shown} */
+  let details = new Map();
+  /** @type {Shown} */
+  let eventsTitle = new Map();
+  /** @type {Shown} */
+  let events = new Map();
+  /** @type {Shown} */
+  let helpersTitle = new Map();
+  /** @type {Shown} */
+  let helpers = new Map();
+  /** @type {Shown} */
+  let coverageTitle = new Map();
+  /** @type {Shown} */
+  let coverage = new Map();
+
+  /** @param {NonNullable<Text["bar"]>["left"]} items @returns {Child[]} */
+  const barItems = (items) =>
+    items.map((item) => ({
+      key: item.key,
+      said: JSON.stringify(item.segs),
+      make: () => {
+        const node = holding("span", "item", item.segs);
+        node.dataset["key"] = item.key;
+        return node;
+      },
+    }));
+
+  /** @param {NonNullable<Text["pane"]>["columns"]} columns @returns {Child} */
+  const header = (columns) => ({
+    key: "head",
+    said: JSON.stringify(columns),
+    make: () => {
+      const node = element("div", "head", "row");
+      node.replaceChildren(
+        ...columns.map((column, index) => {
+          const cell = element("div", `cell c-${column.id} a-${column.align}`, "columnheader");
+          cell.setAttribute("aria-colindex", String(index + 1));
+          if (column.short === undefined) cell.textContent = column.label;
+          else forms(cell, [[column.label]], [[column.short]]);
+          return cell;
+        }),
+      );
+      return node;
+    },
+  });
+
+  /**
+   * A group's usage of its account: `✗ week 100% 5d15h  ● 1m  ✗ 5h  also
+   * codex-ci`.
+   * @param {GroupUsage} usage
+   * @returns {{ node: HTMLElement, text: string }} The usage, and its text in full words.
+   */
+  function usageOf(usage) {
+    const { label, cue } = usage;
+    // Without the padding that lines the figures up in the terminal's column.
+    const bare = (/** @type {Seg} */ [text, ...roles]) => /** @type {Seg} */ ([text.trim(), ...roles]);
+    const reset = bare(usage.reset);
+    /** @type {Seg[]} */
+    const limit = label === null ? [] : [[label.text, "dim"], [" "], bare(usage.share), ...(reset[0] === "" ? [] : [/** @type {Seg} */ ([" "]), reset]), ["  "]];
+    /** @type {Seg[]} */
+    const note = usage.note.length > 0 ? [["  "], ...usage.note] : [];
+    const said = element("span", "said");
+    said.replaceChildren(
+      ...(label?.reached ? [span(["✗ ", "red", "bold"], "reached")] : []),
+      ...limit.map((seg) => span(seg)),
+      ...usage.state.map((seg) => span(seg)),
+      ...note.map((seg) => span(seg)),
+      ...(cue === null ? [] : [span([`  ${cue}`, "dim"])]),
+    );
+    const node = element("span", "usage");
+    node.replaceChildren(said);
+    const mark = label?.reached ? "✗ " : "";
+    return { node, text: `${mark}${textOf([...limit, ...usage.state, ...note])}${cue === null ? "" : `  ${cue}`}` };
+  }
+
+  /**
+   * A group's or a host's title cell: the group's usage after its title,
+   * `host · 3 threads` before CPU, across every column before CPU. What no
+   * longer fits beside the title wraps onto a line the cell hides.
+   * @param {readonly Seg[]} title @param {HostParts} parts @param {number} across @param {GroupUsage | undefined} usage
+   */
+  function titleCell(title, parts, across, usage) {
+    const cell = element("div", "cell c-title", "gridcell");
+    cell.setAttribute("aria-colindex", "1");
+    cell.setAttribute("aria-colspan", String(across));
+    const children = [holding("span", "title", title)];
+    const [host, ...note] = parts.label ?? [];
+    // The whole heading, without its drawn mark, for where the browser cuts it.
+    const whole = [textOf(title.filter((seg) => !seg.slice(2).includes("drawn")))];
+    if (usage !== undefined) {
+      const { node, text } = usageOf(usage);
+      children.push(node);
+      whole.push(text);
+    }
+    if (host !== undefined) {
+      // The host's PID, which app.css shows while the table has no PID column.
+      const pid = holding("span", "l-pid", [[" "], ...(parts.pid ?? [])]);
+      const label = element("span", "label");
+      label.replaceChildren(span(host), pid, ...note.map((seg) => span(seg)));
+      children.push(label);
+      whole.push(textOf([host, [" "], ...(parts.pid ?? []), ...note]));
+    }
+    cell.title = whole.filter((text) => text !== "").join("  ");
+    cell.replaceChildren(...children);
+    return cell;
+  }
+
+  /** What a row's cells say, each with how to make it. @param {RowView} row @param {readonly string[]} ids @returns {Child[]} */
+  function cellsOf(row, ids) {
+    if (row.kind !== "agent") {
+      const title = row.kind === "group" ? row.title : [];
+      const usage = row.kind === "group" ? row.usage : undefined;
+      const before = ids.indexOf("cpu");
+      const across = before === -1 ? ids.length : before;
+      /** @type {Child[]} */
+      const cells = [{ key: "title", said: JSON.stringify([title, usage, row.label, row.pid, across]), make: () => titleCell(title, row, across, usage) }];
+      for (const column of /** @type {const} */ (["cpu", "mem", "pid"])) {
+        const segs = row[column];
+        const index = ids.indexOf(column);
+        if (segs !== undefined) cells.push({ key: column, said: JSON.stringify([segs, index]), make: () => cellAt(segs, column, "right", index) });
+      }
+      return cells;
+    }
+    return Object.entries(row.cells).map(([column, value]) => {
+      const index = ids.indexOf(column);
+      return {
+        key: column,
+        said: JSON.stringify([value, index]),
+        make: () => {
+          const cell = cellAt(value.segs, column, value.align, index);
+          if (value.short !== undefined) forms(cell, value.segs, value.short);
+          // AGENT's title is the name without its tree connectors.
+          if (CUT.has(column)) cell.title = textOf(column === "agent" ? value.segs.slice(1) : value.segs).trim();
+          return cell;
+        },
+      };
+    });
+  }
+
+  /** @param {NonNullable<Text["pane"]>} shown @param {Selection} selection @param {readonly string[]} order */
+  function writePane(shown, selection, order) {
+    const ids = shown.columns.map((column) => column.id);
+    const stop = tabStop(selection, order);
+    /** @type {typeof rows} */
+    const next = new Map();
+    /** @param {string} key @param {string} kind @param {Child[]} cells */
+    const line = (key, kind, cells) => {
+      const kept = rows.get(key) ?? { node: element("div", kind, "row"), cells: new Map() };
+      kept.cells = sync(kept.node, kept.cells, cells);
+      next.set(key, kept);
+      return kept.node;
+    };
+    /** @type {Child[]} */
+    const children = [header(shown.columns)];
+    for (const row of shown.rows) {
+      const node = line(row.key, row.kind, cellsOf(row, ids));
+      setData(node, "provider", row.provider);
+      if (row.kind === "agent") {
+        setData(node, "rowId", row.row_id);
+        setData(node, "state", row.shown);
+        const chosen = selection.chosen === row.row_id;
+        setData(node, "chosen", chosen ? "" : null);
+        if (node.getAttribute("aria-selected") !== String(chosen)) node.setAttribute("aria-selected", String(chosen));
+        const tab = row.row_id === stop ? "0" : "-1";
+        if (node.getAttribute("tabindex") !== tab) node.setAttribute("tabindex", tab);
+      }
+      children.push({ key: row.key, said: "", make: () => node });
+    }
+    const empty = shown.empty;
+    if (empty !== null) {
+      const make = () => {
+        const cell = element("div", "cell c-all", "gridcell");
+        cell.textContent = empty;
+        return cell;
+      };
+      const node = line("empty", "empty", [{ key: "all", said: empty, make }]);
+      children.push({ key: "empty", said: "", make: () => node });
+    }
+    rows = next;
+    // A row's element is the one kept above under its key, so sync only puts
+    // the rows in order.
+    lines = sync(at.agents, lines, children);
+  }
+
+  /**
+   * A block head's parts: the names and plan, the state, and the mark of
+   * whether the block is open.
+   * @param {Block} block @param {boolean} open @returns {Child[]}
+   */
+  function headParts(block, open) {
+    const role = providerRole(block.provider);
+    const [first, ...others] = block.names;
+    /** @type {Seg[]} */
+    const names = [["▍", role, "drawn"], [first ?? "", role, "bold"]];
+    if (others.length > 0) names.push([` + ${others.join(" + ")}`, role]);
+    if (block.plan !== null) names.push([`  ${block.plan}`, "subtle"]);
+    return [
+      { key: "names", said: JSON.stringify(names), make: () => holding("span", "b-names", names) },
+      {
+        key: "state",
+        said: JSON.stringify([block.asking, block.state, open]),
+        make: () => {
+          const state = element("span", "b-state");
+          const asking = span(block.asking ? ["◌ ", "dim"] : ["  "], block.asking ? "asking" : undefined);
+          state.replaceChildren(asking, ...block.state.map((seg) => span(seg)), span([open ? " ▾" : " ▸", "dim", "drawn"]));
+          return state;
+        },
+      },
+    ];
+  }
+
+  /**
+   * What the terminal's `U` panel says of the block's account, a line each:
+   * a label column, and a line of its own where a line has no label.
+   * @param {Block} block @returns {Child[]}
+   */
+  const factsOf = (block) =>
+    block.details.map(([label, segs], index) => ({
+      key: String(index),
+      said: JSON.stringify([label, segs]),
+      make: () => {
+        if (label === null) return holding("div", "b-line", segs);
+        const field = element("div", "b-field");
+        field.replaceChildren(holding("span", "b-key", [[label, "dim"]]), holding("span", "b-value", segs));
+        return field;
+      },
+    }));
+
+  /**
+   * A block's lines after its head, each with how to make it: a line per
+   * limit, the account's own reached limit, its extras and its reason.
+   * @param {Block} block @returns {Child[]}
+   */
+  function blockLines(block) {
+    /** @type {Child[]} */
+    const lines = [];
+    block.lines.forEach((limit, index) => {
+      lines.push({
+        key: `limit ${index}`,
+        said: JSON.stringify(limit),
+        make: () => {
+          const line = element("div", "b-limit");
+          const label = holding("span", "b-label", [[limit.label, "subtle"]]);
+          if (limit.title !== null) label.title = limit.title;
+          line.replaceChildren(span(limit.mark, MARKS[limit.mark[0]]), label, holding("span", "b-figure", limit.figure));
+          return line;
+        },
+      });
+    });
+    if (block.own !== null) {
+      const own = block.own;
+      lines.push({
+        key: "own",
+        said: own,
+        make: () => {
+          const line = element("div", "b-limit b-own");
+          line.replaceChildren(span(["✗ ", "red", "bold"], "reached"), span([own, "red", "bold"]));
+          return line;
+        },
+      });
+    }
+    if (block.extras.length > 0) {
+      lines.push({
+        key: "extras",
+        said: JSON.stringify(block.extras),
+        make: () => {
+          const line = element("div", "b-extras");
+          line.replaceChildren(...block.extras.map((item) => holding("span", "b-item", item)));
+          return line;
+        },
+      });
+    }
+    if (block.reason !== null) {
+      const reason = block.reason;
+      lines.push({ key: "reason", said: reason, make: () => holding("div", "b-reason", [[reason, "dim"]]) });
+    }
+    return lines;
+  }
+
+  /**
+   * PLAN's blocks. A block's head is a button that keeps its element, and so
+   * the keyboard's focus, while what it says changes; an open block ends
+   * with its account's details.
+   * @param {NonNullable<Text["plan"]>} pane @param {ReadonlySet<string>} open
+   */
+  function writePlan(pane, open) {
+    /** @type {typeof planBlocks} */
+    const next = new Map();
+    const children = pane.blocks.map((block) => {
+      const { key } = block;
+      const kept = planBlocks.get(key) ?? { node: element("article", "block"), head: element("button", "b-head"), parts: new Map(), lines: new Map(), details: element("div", "b-details"), facts: new Map() };
+      const shown = open.has(key);
+      setData(kept.node, "block", key);
+      const label = `${block.names.join(" + ")}${block.plan === null ? "" : `, ${block.plan}`}: ${block.asking ? "refreshing, " : ""}${block.spoken}`;
+      if (kept.head.getAttribute("aria-label") !== label) kept.head.setAttribute("aria-label", label);
+      if (kept.head.getAttribute("aria-expanded") !== String(shown)) kept.head.setAttribute("aria-expanded", String(shown));
+      kept.parts = sync(kept.head, kept.parts, headParts(block, shown));
+      const head = { key: "head", said: "", make: () => kept.head };
+      if (shown) kept.facts = sync(kept.details, kept.facts, factsOf(block));
+      const details = { key: "details", said: "", make: () => kept.details };
+      kept.lines = sync(kept.node, kept.lines, [head, ...blockLines(block), ...(shown ? [details] : [])]);
+      next.set(key, kept);
+      return { key, said: "", make: () => kept.node };
+    });
+    planBlocks = next;
+    plan = sync(at.plan, plan, children);
+  }
+
+  /** @param {Text["details"]} shown */
+  function writeDetails(shown) {
+    setHidden(at.detailsPane, shown === null);
+    if (shown === null) {
+      detailsTitle = sync(at.detailsTitle, detailsTitle, []);
+      details = sync(at.details, details, []);
+      return;
+    }
+    detailsTitle = sync(at.detailsTitle, detailsTitle, shown.title.map((seg, index) => ({ key: String(index), said: JSON.stringify(seg), make: () => span(seg) })));
+    details = sync(
+      at.details,
+      details,
+      shown.sections.map((section) => ({
+        key: section.title,
+        said: JSON.stringify(section),
+        make: () => {
+          const node = element("section", "d-section");
+          const title = element("h3", "d-title r-subtle bold");
+          title.textContent = section.title;
+          const list = element("dl", "d-fields");
+          list.replaceChildren(
+            ...section.fields.map(([label, value, role]) => {
+              const field = element("div", "d-field");
+              const name = element("dt", "r-dim");
+              name.textContent = label;
+              const said = element("dd", "");
+              said.replaceChildren(span([value, role]));
+              field.replaceChildren(name, said);
+              return field;
+            }),
+          );
+          node.replaceChildren(title, list);
+          return node;
+        },
+      })),
+    );
+  }
+
+  /** @param {HTMLElement} place @param {Shown} shown @param {readonly Seg[]} title */
+  const titled = (place, shown, title) => sync(place, shown, title.map((seg, index) => ({ key: String(index), said: JSON.stringify(seg), make: () => span(seg) })));
+
+  /** @param {Text} text */
+  function writeCards(text) {
+    setHidden(at.eventsPane, text.events === null);
+    setHidden(at.helpersPane, text.helpers === null);
+    setHidden(at.coveragePane, text.coverage === null);
+    eventsTitle = titled(at.eventsTitle, eventsTitle, text.events?.title ?? []);
+    const shownEvents = text.events;
+    /** @type {Child[]} */
+    const eventItems =
+      shownEvents === null
+        ? []
+        : shownEvents.empty !== null
+          ? [{ key: "empty", said: JSON.stringify(shownEvents.empty), make: () => holding("li", "event empty", [/** @type {Seg} */ (shownEvents.empty)]) }]
+          : shownEvents.lines.map((segs, index) => ({
+              key: String(index),
+              said: JSON.stringify(segs),
+              make: () => {
+                const [when, mark, ...what] = segs;
+                const node = element("li", "event");
+                const parts = [];
+                if (when !== undefined) parts.push(holding("span", "e-age", [when]));
+                if (mark !== undefined) parts.push(holding("span", "e-mark", [mark]));
+                parts.push(holding("span", "e-what", what));
+                node.replaceChildren(...parts);
+                return node;
+              },
+            }));
+    events = sync(at.events, events, eventItems);
+    helpersTitle = titled(at.helpersTitle, helpersTitle, text.helpers?.title ?? []);
+    helpers = sync(
+      at.helpers,
+      helpers,
+      (text.helpers?.lines ?? []).map((segs, index) => ({
+        key: String(index),
+        said: JSON.stringify(segs),
+        make: () => {
+          const [mark, label, detail, mem, pid] = segs;
+          const node = element("tr", "helper");
+          /** @param {string} className @param {(Seg | undefined)[]} parts */
+          const cell = (className, parts) => {
+            const kept = /** @type {Seg[]} */ (parts.filter((part) => part !== undefined));
+            const node = holding("td", `cell ${className}`, kept);
+            return node;
+          };
+          const named = cell("h-label", [mark, label]);
+          // The browser cuts a long label or detail: the title keeps it whole.
+          named.title = textOf(label === undefined ? [] : [label]);
+          const told = cell("h-detail", [detail]);
+          told.title = textOf(detail === undefined ? [] : [detail]);
+          node.replaceChildren(named, told, cell("h-mem a-right", [mem]), cell("h-pid a-right", [pid]));
+          return node;
+        },
+      })),
+    );
+    coverageTitle = titled(at.coverageTitle, coverageTitle, text.coverage?.title ?? []);
+    coverage = sync(
+      at.coverage,
+      coverage,
+      (text.coverage?.lines ?? []).map((line, index) => ({
+        key: String(index),
+        said: JSON.stringify(line),
+        make: () => {
+          const [mark, ...rest] = line.segs;
+          const node = element("li", "note");
+          /** @type {HTMLElement[]} */
+          const parts = [];
+          if (mark !== undefined) {
+            // The mark says the note's severity, and a space may follow it.
+            const glyph = mark[0].trimEnd();
+            parts.push(span(/** @type {Seg} */ (/** @type {unknown} */ ([glyph, ...mark.slice(1)])), line.spoken));
+            if (glyph !== mark[0]) parts.push(span([mark[0].slice(glyph.length)]));
+          }
+          node.replaceChildren(...parts, ...rest.map((seg) => span(seg)));
+          return node;
+        },
+      })),
+    );
+  }
+
+  return {
+    /**
+     * @param {Text} text
+     * @param {Selection} selection
+     * @param {ReadonlySet<string>} [open] The keys of the PLAN blocks open to their account's details.
+     */
+    render(text, selection, open = new Set()) {
+      left = sync(at.barLeft, left, barItems(text.bar?.left ?? []));
+      right = sync(at.barRight, right, barItems(text.bar?.right ?? []));
+      setHidden(at.pane, text.pane === null);
+      setData(at.pane, "stale", text.stale ? "" : null);
+      if (text.pane !== null) writePane(text.pane, selection, text.ids);
+      setHidden(at.planPane, text.plan === null);
+      if (text.plan !== null) writePlan(text.plan, open);
+      writeDetails(text.details);
+      writeCards(text);
+    },
+    /** The element of an agent row, to give it the keyboard's focus. @param {string} id */
+    row(id) {
+      return rows.get(`agent ${id}`)?.node ?? null;
+    },
+  };
+}

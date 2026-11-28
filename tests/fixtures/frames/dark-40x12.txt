@@ -1,0 +1,12 @@
+ ◆    12    work 7    wait 2    ● 08:30 
+ STATE         AGENT               LAST 
+ ──────────────────────── 1–8 of 21 ↓ ─ 
+ ▍CLAUDE CODE   5 sessions · 3 subagen… 
+ ○ idle        dev-72               12h 
+ ‖ suspended   notes               2h00 
+ ⠦ working     ttam-ui               3s 
+ … quiet       ├─ general-purpo…    18m 
+ ⠼ working     └─ Explore · Aud…     1s 
+ ⠏ working        └─ scout · sc…     1s 
+ ◆ waiting     sdk-docs-6f           8s 
+ q quit  ↑↓ select  ? help     ◐ 2 gaps 

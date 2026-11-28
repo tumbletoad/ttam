@@ -1,0 +1,52 @@
+{
+  "description": "Synthetic Codex 0.167.2 paginated rollouts in the record shapes observed on 2026-11-14 (hosted vscode root thread and a subagent child). IDs, token counts, usage limits, timestamps, latencies and all content are invented. session_meta carries both id (thread) and session_id (root session).",
+  "threads": [
+    {
+      "id": "019a0000-0000-7000-8000-00000000a001",
+      "rollout": "root.jsonl",
+      "source": "vscode",
+      "cli_version": "0.167.2",
+      "history_mode": "paginated",
+      "model": "synthetic-model",
+      "tokens_used": 999999,
+      "updated_at_ms": 1794377413000
+    },
+    {
+      "id": "019a0000-0000-7000-8000-00000000c001",
+      "rollout": "child.jsonl",
+      "source": "subagent",
+      "cli_version": "0.167.2",
+      "history_mode": "paginated",
+      "model": "synthetic-model",
+      "tokens_used": 54250,
+      "updated_at_ms": 1794377409500,
+      "parent": "019a0000-0000-7000-8000-00000000a001"
+    }
+  ],
+  "turns": [
+    {
+      "thread": "019a0000-0000-7000-8000-00000000a001",
+      "turn_id": "019a0000-0000-7000-8000-000000001001",
+      "ordinal": 1,
+      "status": "completed",
+      "started_at": 1794376800,
+      "completed_at": 1794376811
+    },
+    {
+      "thread": "019a0000-0000-7000-8000-00000000a001",
+      "turn_id": "019a0000-0000-7000-8000-000000001002",
+      "ordinal": 30,
+      "status": "completed",
+      "started_at": 1794377400,
+      "completed_at": 1794377413
+    },
+    {
+      "thread": "019a0000-0000-7000-8000-00000000c001",
+      "turn_id": "019a0000-0000-7000-8000-000000002001",
+      "ordinal": 1,
+      "status": "completed",
+      "started_at": 1794377406,
+      "completed_at": 1794377409
+    }
+  ]
+}

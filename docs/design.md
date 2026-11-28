@@ -1,0 +1,733 @@
+# Design notes
+
+What the code cannot say: how each provider behaves, as observed, with its version and date, and why
+TTAM's rules are what they are. What a user sees is in the [guide](guide.md), when and how TTAM asks
+for account usage in [account usage](account-usage.md).
+
+- [Identity and truth](#identity-and-truth)
+- [Runtime](#runtime)
+- [Provider homes](#provider-homes)
+- [Claude Code](#claude-code)
+- [Codex](#codex)
+- [Antigravity](#antigravity)
+- [Cursor CLI](#cursor-cli)
+- [Grok](#grok)
+- [Plan usage across providers](#plan-usage-across-providers)
+- [Platforms](#platforms)
+- [Provider databases](#provider-databases)
+- [Configuration](#configuration)
+- [Ending a session](#ending-a-session)
+- [The machine interface](#the-machine-interface)
+- [The web view](#the-web-view)
+- [Terminal UI](#terminal-ui)
+
+## Identity and truth
+
+- **A process** is its PID plus its native creation token. Creation tokens are decimal strings,
+  because a Windows FILETIME exceeds JavaScript's exact integer range.
+- **A home** has a stable ID derived from its provider and path, never from its label.
+- **TTAM's own usage queries.** TTAM's own usage query sends only the `initialize` and `get_usage`
+  control requests, never a user message, so it has no turn. Nothing in its registration tells it
+  from a session that has had none. So its process gets `TTAM_USAGE_QUERY=1` in its environment.
+  The mark shows what the process was given, not who started it.
+
+## Runtime
+
+No hung network share, credential store or redirected folder has been observed (2026-11-24). Every
+statement here about how an operating system waits is an inference:
+
+- A metadata call or a read on an SMB share whose server stopped answering is expected to wait for
+  the client's session timeout: tens of seconds on Windows, and without end on a Linux NFS or CIFS
+  mount with hard semantics.
+- Such a call cannot be interrupted from another thread, so a pass that makes it waits with it. TTAM
+  therefore only says what a pass waits for (`src/watch.rs`; the
+  [guide](guide.md#a-home-that-does-not-answer) says what a user sees).
+
+A pass stands still once the innermost mark has stayed the same for 5 seconds. That is twice the
+longest healthy single call on record, one ownership question of 2.24 s under full load (see [the
+machine interface](#the-machine-interface)).
+
+## Provider homes
+
+`src/homes.rs` finds the homes. Only names are looked at: no file in a home is opened to decide.
+What marks each provider's home is in its section.
+
+- A home that went and is used again is a new home, whose sign-in begins when TTAM reads it then:
+  what the folder held before, such as a Codex rollout, which names no account, may be another
+  account's.
+- On Windows 11 with Rust 1.99 (2026-11-23) a missing drive gave `ERROR_PATH_NOT_FOUND`, a missing
+  share `ERROR_BAD_NET_NAME` and an unreachable host `ERROR_BAD_NETPATH`, after 42 s, all for the
+  home and its parent alike. So a home is taken as gone only while the folder that should hold it
+  could be looked at and is there; which homes then leave is in the
+  [guide](guide.md#provider-homes).
+
+### A process's home
+
+A running Claude Code or Codex process names its home in `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, else
+uses the default home in its own home directory (`src/platform/mod.rs`). Codex uses the Rust `dirs`
+home: on Windows the profile folder of the process's user, whatever `USERPROFILE` says. The 0.169.0
+binary links `SHGetKnownFolderPath`. How the variables are read is under [Process
+environments](#process-environments), and a Cursor CLI process's folder under [The Cursor
+home](#the-cursor-home).
+
+## Claude Code
+
+### Registrations and homes
+
+- Claude root registrations require an exact native creation identity: `procStart` equals Linux
+  start ticks, or on Windows the decimal process creation FILETIME (qualified 2026-11-13 against
+  `GetProcessTimes` on live Claude Code 2.1.322/2.1.323).
+- A present `pidDomain` must name this operating system, machine ID or host, and PID namespace.
+  Otherwise a single `--session-id` or `--resume` UUID in the live CLI's arguments is the documented
+  fallback.
+- Claude's Windows self-update renames the running image to `claude.exe.old.<ms>.<pid>`; such a
+  process is still a CLI candidate.
+- One Claude Code process incarnation belongs to exactly one home. A copy of a home followed by an
+  in-process resume leaves the old session registered in the copy, which is why the session ID
+  plays no part.
+- Claude Code 2.1.325 (Windows, 2026-11-16) keeps its account file `.claude.json`, with the usage
+  cache, inside a home selected with `CLAUDE_CONFIG_DIR`, and beside the default home
+  (`~/.claude.json`), not in it. So `.claude.json` marks a sibling `~/.claude-*` as a home, while a
+  copy of the default home, such as a backup, has none and is passed over.
+
+### Registrations and transcripts
+
+Claude Code 2.1.330:
+
+- It registers a `--print` process in `sessions/<pid>.json` as it does an interactive one, also
+  under `--no-session-persistence`: kind `interactive`, its exact `procStart`, and the entrypoint
+  `sdk-cli` or one that its environment names, such as `t3-code` (Windows 11, 2026-11-23).
+- The registration holds `idle` from the process's start, with `statusUpdatedAt` 5 to 7 ms before
+  `startedAt`. A turn sets `busy`, with `statusUpdatedAt` at the moment the prompt arrived, and its
+  end sets `idle` again, with the time of that end (Windows 11, 2026-11-23).
+- When `/clear` gives a process another session, it merges only `sessionId` and `updatedAt` into the
+  registration and keeps `status` and `statusUpdatedAt`. It writes the status again, with a fresh
+  `statusUpdatedAt`, when a dialog opens or closes (read in its program text, 2026-11-24).
+- It writes a transcript's `user` record also for meta lines, local commands and their output, tool
+  results and compaction summaries, so a `user` record shows no prompt.
+- It writes an `api-request` record as a request of the main thread or a subagent starts, where its
+  request recording is on, and its own messages and API-error placeholders as `assistant` records
+  with the model `<synthetic>`.
+- A process started with `--no-session-persistence` keeps no transcript; `/clear` is allowed in
+  print mode with stream-json input, so such a process too can give itself another session (read in
+  its program text, 2026-11-24).
+
+A `--resume` shows nothing by itself: Claude Code may fail to load the conversation it names. Claude
+Code appends to transcripts and does not rewrite them.
+
+### Workflow members
+
+- Claude Code 2.1.323 (observed 2026-11-14) writes a run's summary only when the run ends:
+  completed, or killed with unmatched starts and members in state `progress`. Journal records
+  (`launched`, `started`, `result`) carry no timestamps.
+- The workflow engine runs inside the Claude process, so a member that an earlier incarnation
+  started is history, also after a resume.
+- The creation instant comes from the native token, not sysinfo's whole seconds: a Windows FILETIME
+  fixes it to the millisecond, and Linux start ticks plus the whole-second `/proc/stat` `btime`
+  bound it to about one second.
+
+### Context windows
+
+- Claude context windows come from the session's status line export (see [Account
+  usage](account-usage.md#claude-codes-status-line-export)), else from `src/claude_models.rs`, which
+  follows Anthropic's model table as cached on 2026-11-03; the `[1m]` suffix means 1,000,000.
+- Transcripts record the API model ID, never the `[1m]` alias, and SDK-hosted sessions never run a
+  status line, so the table is the usual source there.
+- Claude Code transcripts record no context window: none of three sessions' transcripts named the
+  model's capacity (Windows, 2026-11-22; the Claude Code version was not recorded).
+- Status line records name no account or home, so only the default Claude home uses them.
+
+### Claude plan usage
+
+Unless a line says otherwise, what follows was observed or read on Windows on 2026-11-23 with Claude
+Code 2.1.330.
+
+#### The saved sign-in
+
+- Claude Code keeps its sign-in in `.credentials.json` in its configuration directory, which is the
+  home: `~/.claude/.credentials.json` for the default home, whose account file `~/.claude.json` lies
+  beside it, and `<home>/.credentials.json` for a home that `CLAUDE_CONFIG_DIR` selects.
+- The file is one object with `claudeAiOauth`: `accessToken` (not a JWT), `refreshToken`,
+  `expiresAt` and `refreshTokenExpiresAt` in Unix milliseconds, `scopes`, `subscriptionType`,
+  `subscriptionTypeSource` and `rateLimitTier`. Every Claude access token observed lived eight
+  hours.
+- On Windows Claude Code keeps the sign-in in Windows Credential Manager when
+  `CLAUDE_CODE_FORCE_WINDOWS_CREDMAN` is `1` or the switch `tengu_windows_credman` is true in the
+  feature flags it caches in its account file. On macOS it keeps it in the keychain (not observed).
+
+#### Whose sign-in it is
+
+- The token itself names no account. One credentials file observed also held `accountUuid` and
+  `organizationUuid`; two others, saved the same day, held neither.
+- Claude Code 2.1.330 asks whose a token is with `GET https://api.anthropic.com/api/oauth/profile`
+  (read in its program text). For every account observed, `account.uuid` and `organization.uuid`
+  equalled the account file's `oauthAccount` IDs, also where the credentials named neither.
+- One account signs in to several organizations, and its plan, limits and resets are the
+  organization's. So a Claude home's sign-in is the account together with the organization, and
+  TTAM takes a usage answer only when its `anthropic-organization-id` header names the proven
+  organization.
+
+#### The usage service
+
+- Claude Code asks `GET https://api.anthropic.com/api/oauth/usage` itself in several modes, among
+  them `?cedar_ember=1&skip_spend=1`, and sends the beta `oauth-2025-04-20` with an OAuth token
+  (read in its program text). It lets its client renew an expired token for that request.
+- It asks only when the sign-in holds both the `user:inference` and the `user:profile` scope.
+- Whether `skip_spend=1` keeps `extra_usage` was not observed, so TTAM asks without it.
+- The answer's top level holds `five_hour` and `seven_day` (`utilization` a float, `resets_at` an
+  RFC 3339 string; `five_hour` is `null` outside a five-hour window), further scoped and code-named
+  windows, `extra_usage`, `limits[]`, `spend` and `cedar_ember`, the resets programme.
+- Claude Code 2.1.329 (observed 2026-11-22) names a limit's period in `limits[].group` (`weekly`)
+  and in its `kind` (`weekly_all` without a scope, `weekly_scoped` with a model scope).
+- Claude Code 2.1.330 turns a `resets_at` in Unix seconds into an RFC 3339 string when it builds
+  `model_scoped` from `limits[]` (read in its program text). TTAM reads both forms.
+
+#### Usage resets
+
+- An answer with `eligible` false and `ineligible_reason` `unavailable` is one the service could not
+  give: 2.1.330 keeps nothing of it (read in its bundle), and TTAM takes it as a failed read.
+- With TTAM's user agent, `cedar_ember` answered `eligible: false` with `ineligible_reason:
+  "surface"` for every account observed (Claude Code 2.1.330, Windows, 2026-11-23 and 2026-11-24).
+  Whether Claude Code's own client gets another answer was not tested.
+- The saved answer in every account file observed on Windows on 2026-11-24 had `cedar_ember` `null`:
+  it holds no resets, which only a request of TTAM's own reads.
+
+#### Refusals
+
+- Claude's usage service turns a request away with a 429 whose body is
+  `{"error":{"type":"rate_limit_error",…}}` and whose `Retry-After` is `0`: once 0.3 s after
+  another request with the same token.
+- A request of TTAM's own succeeded when nothing had asked for that account for 96 to 115 s, and was
+  refused when it came 60 s after its own successful request: the service allows less than one
+  request a minute per account, whoever asks (Windows, 2026-11-24). So TTAM asks a Claude home
+  itself every five minutes at most.
+
+#### Claude Code's saved answer
+
+- Claude Code 2.1.330 caches its usage answer in the account file as `cachedUsageUtilization` with
+  `fetchedAtMs` and `accountUuid` and no organization.
+- It answers a usage query from that saved reading, for the same account whichever organization.
+  So another organization's figures of the same account can show as live for up to five minutes
+  after a switch that TTAM did not witness.
+
+#### Which account file Claude Code reads
+
+- Claude Code 2.1.330 picks its account file once per run (read in its program text):
+  `.claude.json` beside the default home or inside a home that `CLAUDE_CONFIG_DIR` names,
+  `.claude-custom-oauth.json` under `CLAUDE_CODE_CUSTOM_OAUTH_URL`, or a legacy `.config.json` in
+  the home.
+- TTAM takes `.claude.json` when nothing in the home has that name or only a folder does, and
+  `.config.json` when it is a non-empty file that the home lists under exactly that name. It does
+  not work out the rest: there the home's sign-in is unknown.
+
+#### Other ways Claude Code signs in
+
+Claude Code 2.1.330 can sign in with something other than the home's `.credentials.json` (read in
+its program text):
+
+- a token, a key or an account handed over in its environment (also as a header in
+  `ANTHROPIC_CUSTOM_HEADERS`) or on a file descriptor;
+- another provider (Bedrock, Vertex, Foundry and others) or service address;
+- a profile or a federation;
+- its plain mode (`--bare`, `CLAUDE_CODE_SIMPLE`), which reads no saved login;
+- another folder for its saved sign-in, a forced Windows Credential Manager, another sign-in address
+  (under which its account file carries another name), or a host that manages its sign-in;
+- on Linux, a token or a key from `/home/claude/.claude/remote/` when a file of it is there;
+- a legacy `.config.json` in the home, which may be the account file it reads.
+
+TTAM does not work out which sign-in it would use. Where a variable of one of those families is set
+in TTAM's own environment, which Claude Code would inherit, or one of those files is there or cannot
+be looked for, it reads no sign-in and asks nothing. A family goes by the start of its variables'
+names (`src/claude_sign_in.rs`), so that a variable Claude Code adds to it later is covered, in any
+letter case, since Windows finds a variable under any case of its name.
+
+## Codex
+
+- Codex 0.167 uses indexed SQLite history. A per-thread writer lock resource can remain owned after
+  a turn completes. Load state comes from exact process ownership; latest turn state comes from
+  `thread_turns`.
+- Spawn edge `open`, file existence, mtime and history rows alone do not prove liveness.
+- Current native schemas have no inspected passive approval-state column, so an in-progress turn is
+  not proof that no approval is pending.
+- Codex 0.171.0 (Windows 11, 2026-11-23), started with no prompt, held its new thread's writer lock
+  for 20 s while the state database had no row for the thread, the turn history no turn and the
+  sessions folder no rollout. A thread with a prompt has all three.
+- Its `threads.has_user_event` was 0 on a thread that had a first user message and a turn, so it is
+  not read.
+
+### Rollouts and context
+
+- The native tables hold no token counters. Paginated rollouts (observed on 0.150 to 0.167.2) still
+  append a `token_count` per model call, but a rollout can stop updating. So the rollout tail may
+  supply context only when its measurement is at or after the latest persisted turn start.
+- Context (`last_token_usage.total_tokens`), capacity (`model_context_window`) and the cumulative
+  output behind the output delta all come from that one newest `token_count`.
+- A rollout's identity is `session_meta.payload.id`, the thread. Since 0.150 the payload also
+  carries `session_id`, the root session, which for a subagent is its parent.
+
+### Plan usage and homes
+
+- Codex reports `primary` and `secondary` windows per rate-limit bucket. Without
+  `windowDurationMins`, T3 Code (read at `755de001f2`, 2026-11-21) takes `primary` for the
+  five-hour window, or the month on the Free and Go plans, and `secondary` for the week. TTAM
+  follows that rule where the reply or record names the plan. No Free or Go account was at hand to
+  observe it.
+- Codex 0.169.0 (Windows, 2026-11-16) keeps `config.toml`, `installation_id`, `sessions/` and its
+  state databases in its home. A sibling `~/.codex-*` is a home when it holds `config.toml`,
+  `installation_id` or `sessions/`.
+- Codex 0.171.0 (Windows) can keep its sign-in in the OS keyring instead of `auth.json`
+  (`cli_auth_credentials_store`), so a home without `auth.json` does not name its account: an
+  account switch in the keyring is not seen.
+
+## Antigravity
+
+Unless a line says otherwise, what follows was observed with agy 1.5.14 on Windows 11 on 2026-11-22.
+
+### Conversations and the processes that hold them
+
+agy keeps each conversation in `conversations/<id>.db`, a SQLite database in WAL mode. The process
+that runs a conversation holds its database open while the conversation is loaded: the CLI, `agy
+acp` for each session it serves (whose ACP session ID is the conversation ID), and with
+`--process-per-session` the session's worker.
+
+- About 30 seconds after a conversation's last step, also for one that never had a prompt, agy
+  checkpoints the database, closes it and removes its `-wal` and `-shm`, while the process runs on.
+- The CLI holds `presence/<id>.lock` from its start until it exits, also while the conversation is
+  not loaded. ACP writes no presence lock, so an idle ACP session leaves nothing that ties it to its
+  process.
+- A forced stop of a loaded conversation leaves its `-wal`, its `-shm`, its lock file and a RUNNING
+  summary row with `killed` 0; none of them is evidence.
+- Every agy process, `agy models` too, holds `conversation_summaries.db` while it works and lets it
+  go when idle, so it ties no process to a conversation.
+- The ACP client's name from `initialize` is recorded nowhere, so an ACP session's surface comes
+  from the executable name of the process that started its server, where that is proven. Linux
+  gives a process whose parent exits another parent, a subreaper or PID 1, and records the first one
+  nowhere, so there the surface is always `acp`.
+
+### State, transcript and context
+
+- An agy turn showed this order: the newest row of `steps` by `idx` changes first, and the summary's
+  `status` follows within about a second.
+- `CASCADE_RUN_STATUS_IDLE` with `not_fully_idle` 1 came for three seconds between two model calls
+  of the turn and is working; with `not_fully_idle` 0 it is idle.
+- The transcript `brain/<id>/.system_generated/logs/transcript.jsonl` has one record per step. A
+  tool step is written there as `GENERIC`, and its status changes only when a later step is
+  written, so the transcript does not give the state.
+- Context is the newest planner response's `input_tokens` plus `cache_read_tokens`: input excludes
+  the cached part (inferred). No source names a context window for the model IDs the CLI records.
+- A subagent's summary names its parent in `parent_conversation_id` (read in T3 Code at
+  `755de001f2`; no subagent ran here). The table `conversation_parents` was empty, as was every
+  `parent_conversation_id`, and TTAM reads only the column.
+
+### Antigravity plan usage
+
+- `agy -p=/usage` answers without a turn today, but a slash command the CLI does not know is sent to
+  the model as a prompt, a real turn (agy 1.5.14, Windows, 2026-11-22). So
+  TTAM never asks Antigravity's usage through `agy -p`.
+- The default home keeps its sign-in in the Credential Manager generic credential
+  `gemini:antigravity`, plain JSON with `token`, `auth_method` and `id_token_email`. A home a host
+  passes as `--gemini-dir <profile> --app-data-dir <dir>` keeps the same JSON in
+  `<profile>/<dir>/antigravity-oauth-token`, and the default home keeps it in its own
+  `antigravity-oauth-token` when the CLI believes it runs over SSH. On Linux the keyring is the
+  Secret Service, which is not read.
+- The access token lives an hour, and any agy launch that signs in renews it, `agy models` among
+  them, without a model turn. With agy 1.5.15 on Windows (2026-11), `agy models` signed out ended in
+  0.6 seconds with exit code 1 and opened no browser.
+- `POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` with the body
+  `{}` is agy's own route. Google answers 403 to a user agent without the word `antigravity`, and
+  the Gemini groups come only with the product token `antigravity/hub/<version>` (2.24.0, the
+  version T3 Code sends).
+- A personal sign-in is metered on the daily host; `cloudcode-pa.googleapis.com` answered it with
+  every bucket unused. T3 Code asks `cloudcode-pa.googleapis.com` for a business sign-in, and so
+  does TTAM; none was at hand.
+- An unused bucket has no `resetTime`, or one exactly one window after the request, which moves with
+  every request and is not shown.
+
+## Cursor CLI
+
+Unless a line says otherwise, what follows was observed with the Cursor CLI 2026.11.22-e9042b2 on
+Windows 11 on 2026-11-22 and 2026-11-23. "Read in the bundle" marks what was read in the CLI's
+program rather than seen. No Cursor CLI was observed on Linux.
+
+### Processes and chats
+
+- The CLI runs as the Node of its version folder,
+  `<install>/cursor-agent/versions/<version>/node.exe index.js`. Of its subcommands (read in its
+  bundle) `agent`, `ls` and `resume` run a chat, and `worker-server`, `acp`, `status`, `about`,
+  `create-chat`, `mcp` and the others do not.
+- A chat lives in `chats/<bucket>/<id>/`, the bucket being the MD5 of the working directory in hex,
+  with `meta.json`, `prompt_history.json`, and `store.db` from the first prompt on. The interactive
+  CLI writes the folder and its `meta.json` about three seconds after it starts, before any prompt.
+- `store.db` is SQLite in WAL mode. The CLI's process holds it open from a new chat's first prompt,
+  and a resumed chat's from 1.3 to 2.3 s after the CLI starts, until it exits, also while the chat
+  is idle and while a tool call runs or waits.
+- A forced stop during a tool call left the `-wal` and the `-shm`, which no process held then. A
+  chat resumed after a forced stop opens the `-wal` and `-shm` that stayed, so its folder need not
+  change.
+
+### The root and the transcript
+
+- Row `0` of `meta` is hex-encoded JSON that names the chat's newest root blob (`latestRootBlobId`),
+  a protobuf message; `src/providers/cursor.rs` gives its fields.
+- The transcript is `projects/<folder>/agent-transcripts/<id>/<id>.jsonl`, the folder being the
+  working directory with each character that is not an ASCII letter or digit a `-`, runs of them one
+  and none at either end (`workspace-paths.js` in the bundle). It carries no model or token count,
+  and no time but the prompt's, to the minute.
+- At the next turn's first write of the root the CLI rewrites the whole transcript in place, in 1 MB
+  pieces, not through a rename (read in the bundle), so a reader can meet a partial file.
+
+### Why a Cursor row has no working or idle state
+
+TTAM does not infer whether a Cursor chat is working or idle, because the CLI 2026.11.22 leaves
+nothing that proves either (observed):
+
+- The CLI stores a prompt as a blob 0.35 to 0.65 s after it is sent, without moving the root. Until
+  then no file of the chat changes but `prompt_history.json`, which is also written for slash
+  commands.
+- It writes the root only when a tool call starts, when its result arrives and when the turn ends,
+  never while the model streams. So a turn that only answers writes nothing to the root or the
+  transcript until it ends.
+- An approval wait starts no child and uses no more CPU than an idle chat, like a tool that runs
+  inside the CLI, such as a read or an edit.
+- Ctrl+C while a shell command runs ends the command and the turn and leaves the pending tool call
+  in field 4, where it stayed through `/quit` and a resume, so a resumed, idle chat looks like a
+  turn with a tool running.
+- File times tell neither which turn changed nor who wrote it: a checkpoint rewrites the database
+  with the same root, and every process that holds the store writes it.
+- The root's schema in the bundle has `turn_timings` (field 14) and `last_run` (field 52), which
+  could tell a running turn from an idle chat. 2026.11.22 wrote neither in any root observed.
+
+Nothing the CLI writes counts output over a turn, and only a prompt is dated, so a Cursor row has no
+output since start and no last activity.
+
+### The Cursor home
+
+- The Cursor CLI 2026.11.22 (observed 2026-11-23) keeps `cli-config.json`, `chats/` and
+  `agent-cli-state.json` in `~/.cursor`, which the Cursor IDE uses too. So `~/.cursor` is a home
+  only when it holds `cli-config.json` or `chats/`.
+- The CLI keeps its chats in `$CURSOR_CONFIG_DIR`, else in `cursor` beneath `$XDG_CONFIG_HOME`, else
+  in `~/.cursor`, and its transcripts in `$CURSOR_DATA_DIR`, else in `~/.cursor` (read in the
+  bundle).
+- The Cursor IDE keeps its composers as rows of a database that its main process holds for all of
+  its windows, so nothing ties a live process to one composer.
+
+### Cursor plan usage
+
+Observed on Windows on 2026-11-22 with CLI 2026.11.19 and 2026.11.22.
+
+- The CLI keeps one sign-in per user, outside the directory `CURSOR_CONFIG_DIR` moves:
+  `%APPDATA%\Cursor\auth.json` on Windows and, read in its bundle,
+  `$XDG_CONFIG_HOME/cursor/auth.json` or `~/.config/cursor/auth.json` elsewhere.
+- On its first run 2026.11.22 moved the tokens into `auth.dpapi` beside it, `{version: 1, dpapi:
+  <base64>}` decrypted with `CryptUnprotectData` for the current user and no entropy, and left
+  `auth.json` as `{"storedIn":"os-secret-store"}`.
+- The access token is a JWT whose claims hold `sub`, which names the account, and `exp`.
+- `POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage` with the body
+  `{}`, `Content-Type: application/json` and `connect-protocol-version: 1` answered 200. The answer
+  gives `billingCycleStart` and `billingCycleEnd` as decimal strings of Unix milliseconds, and
+  `planUsage` with `totalPercentUsed`, `autoPercentUsed` and `apiPercentUsed`.
+
+#### Where the CLI reads its sign-in
+
+The Cursor CLI 2026.11.22 reads its sign-in in this order (read in its bundle, the `cli-credentials`
+module and `credential-manager.ts`, on 2026-11-23):
+
+1. `AGENT_CLI_CREDENTIAL_STORE=memory` keeps it in the process alone, and
+   `AGENT_CLI_CREDENTIAL_STORE=file` in `auth.json` alone. On macOS any other value keeps it in the
+   Keychain alone, with no file.
+2. Otherwise `auth.json` comes first when it holds a credential: a non-empty `accessToken`,
+   `refreshToken` or `apiKey`, or `bedrockCredentials` whose `accessKey` and `secretKey` are both
+   strings and not both empty. A file that is not a JSON object counts as none.
+3. Then `"signedOut": true` in it means signed out, whatever the store holds.
+4. Then the store: on Windows the Credential Manager when `CURSOR_CLI_WINDOWS_CREDENTIAL_MANAGER` is
+   `1`, and `auth.dpapi` otherwise; on Linux the Secret Service through `secret-tool`, when its
+   environment has a session bus and `DISPLAY` or `WAYLAND_DISPLAY`, and none without them. The
+   `storedIn` marker plays no part in this, and a store that fails to read counts as empty.
+
+TTAM follows that order and reads only `auth.json` and `auth.dpapi`. It cannot tell whether the CLI
+has a session bus and a display, so on Linux a sign-in that is not in `auth.json` is not read and
+its state is unknown.
+
+## Grok
+
+TTAM shows no Grok sessions yet; what was observed for them is on the planning page [Grok
+sessions](planning/grok-sessions.md). What follows was observed on Windows on 2026-11-22 with the
+Grok CLI 1.0.92 and a free account.
+
+- The CLI keeps `auth.json`, `config.toml`, `sessions/`, `logs/` and its own `bin/` in `~/.grok`,
+  and its documentation says `GROK_HOME` moves that directory. A sibling `~/.grok-*` is a home when
+  it holds `auth.json`, `config.toml` or `sessions/`.
+- `auth.json` is one object that holds each login under its scope, the issuer and the CLI's OAuth
+  client ID joined by `::`. The CLI's own login is
+  `https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828`.
+- Its fields include `key` (the access token, a JWT), `expires_at`, `auth_mode` (`oidc`), `user_id`,
+  which equals the token's `sub`, `principal_type`, `principal_id` and `team_id`.
+- The documentation tells a personal login, a user's login on a shared team and an organization's
+  login apart, so TTAM takes a login's account to be its user within its team and principal. Which
+  claims the token carries besides `sub` and `exp` was not recorded.
+- `grok usage --json` refuses on this install, without a request: its help says the plan's usage
+  needs Grok's background service.
+- `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` with the bearer token and `Accept:
+  application/json` answered 200 to a user agent that names neither Grok nor its CLI. The CLI
+  fetches the same billing answer itself when a session starts and after each turn.
+- The first request answered 503 after 5.2 seconds with a body that named a failed billing snapshot;
+  the next ones answered.
+- The answer is `config` with `currentPeriod` (`type` `USAGE_PERIOD_TYPE_WEEKLY`, `start` and `end`
+  in RFC 3339), `creditUsagePercent` and `productUsage[]`. Before its first turn the answer left out
+  `creditUsagePercent` and `productUsage`, as protobuf's JSON leaves out a zero.
+
+### Other ways the Grok CLI signs in
+
+The Grok CLI 1.0.92's documentation (`~/.grok/docs/user-guide`, read on 2026-11-23) names the
+settings that make the CLI sign in with something else than the default saved xAI login, and while
+one applies TTAM does not read the login:
+
+- Variables of four families: `GROK_AUTH` and every `GROK_AUTH_*`, every `GROK_OIDC_*`, every
+  `GROK_OAUTH2_*`, and every `GROK_FORCE_LOGIN_*`. TTAM goes by the family, so a variable the CLI
+  adds to one later counts too.
+- The tables `[auth]` and `[grok_com_config]`, its alias, of the configuration files
+  `config.toml`, `managed_config.toml` and `requirements.toml` of the home, and on Unix
+  `/etc/grok/managed_config.toml` and `/etc/grok/requirements.toml`.
+- `CURSOR_API_KEY`, the key of a session that signs in through Cursor without a Grok login.
+
+`XAI_API_KEY` plays no part: the session token wins over it.
+
+## Plan usage across providers
+
+### Several reports of one limit
+
+Where several records of one sign-in report one limit, such as Claude Code's saved answer and the
+status line files, or several Codex rollout records, the newest report is shown. Choosing between
+the reports by share or by an inferred cycle needs rules that the common case does not. So a newer
+report that is partial can show a lower share than an earlier, fuller one.
+
+### Sign-in checks
+
+A sign-in check reads a saved sign-in file again only when its stamp changed, which includes when
+it last changed (`ctime` on Unix, `ChangeTime` on Windows).
+
+- The change time moves with the system clock's tick. On Windows 11 that tick follows the timer
+  resolution in use, which other programs change, and is about 15.6 ms at the default resolution.
+  With a finer resolution set, the change time of back-to-back NTFS writes in place moved in steps
+  from under a millisecond up (measured 2026-11-23). The tick on Linux was not measured.
+- So a rewrite in place within one step of the change before it, with size and write time kept, is
+  not seen by the check.
+
+## Platforms
+
+### Who holds a file
+
+On Windows the kernel lists the processes that hold a file open (`NtQueryInformationFile` with
+`FileProcessIdsUsingFileInformation`), asked through a handle with attribute access only and full
+sharing (Windows 11 build 26300, NTFS, observed 2026-11-22):
+
+- Such a handle never makes another open fail with a sharing violation, an exclusive one included.
+- It does keep the file object alive: a delete through the classic disposition
+  (`FileDispositionInfo`) stays pending while the query's handle is open, and re-creating the path
+  fails with access denied until that handle closes. `DeleteFileW` and the POSIX disposition
+  (`FileDispositionInfoEx`) remove the name at once.
+- A query costs 15 to 20 ms of kernel time per file, held or not, and grows with the number of
+  processes.
+
+On Linux TTAM matches a descriptor in `/proc` to a file by device and inode, since a process in
+another mount namespace, such as a container, can hold another file at the same path.
+
+sysinfo 0.40.1 lists no process when it cannot read the process table, and says so in no other way,
+so an inventory that does not list TTAM's own process failed.
+
+### Process environments
+
+Qualified 2026-11-16 with Claude Code 2.1.325 and Codex 0.169.0 hosted by T3 Code, Windows 11, and
+with spawned test processes on Windows and Linux (WSL):
+
+- **Linux.** `/proc/<pid>/environ` is the environment at exec. It is empty while the process is
+  still inside exec, and a process read between fork and exec reports its parent's environment.
+- **Windows.** The current environment block is copied out of the process's memory through its PEB
+  (`PROCESS_QUERY_LIMITED_INFORMATION` and `PROCESS_VM_READ`). The process can replace or edit the
+  block while it is copied, so a copy counts only when two copies agree.
+- The profile folder comes from the process's token (`GetUserProfileDirectoryW`).
+
+### Command lines and CPU time
+
+- sysinfo 0.40.1 drops empty arguments on Linux and keeps an earlier list when a read gives none, so
+  TTAM reads an agy, a native codex or a Cursor CLI process's arguments itself from
+  `/proc/<pid>/cmdline`, and takes them only when a second read gives the same list.
+- On Windows sysinfo 0.40.1 updates its entry for a PID without comparing the creation time, and
+  keeps the earlier command line once it has dropped its handle to the process (read in its
+  source). So TTAM reads the command line (`ProcessCommandLineInformation`) and the working
+  directory itself through the handle on which it reads the process's creation time.
+- TTAM takes no CPU figure from sysinfo 0.40.1. Its first rate for a new entry on Windows is the
+  process's CPU time since it started over the system's since boot, and it keeps a counter of 0
+  when `GetProcessTimes` fails (read in its source).
+
+## Provider databases
+
+`src/providers/database.rs` opens every provider database, and clippy refuses any other open
+(`clippy.toml`). What a user can rely on is in the [guide](guide.md#what-ttam-reads).
+
+SQLite's own read-only open changes a database in WAL mode and makes its writer wait. Observed with
+the bundled SQLite 3.54.1 on Windows 11 build 26300 (2026-11-23):
+
+- With the writer open and idle, a read changed a read mark (one byte) in the `-shm`.
+- After the writer closed, a read created a `-wal` and a `-shm` and left them.
+- A read transaction made the writer's `wal_checkpoint(TRUNCATE)` wait out its whole one-second busy
+  timeout.
+
+So SQLite opens a provider database through a VFS of TTAM's own that opens the database and its
+`-wal` read-only with full sharing, takes no lock, never opens the `-shm`, and refuses every create,
+write, truncate and delete. Its connection runs in SQLite's exclusive locking mode, in which SQLite
+keeps the WAL index in the connection's own memory.
+
+| Provider | Databases in WAL mode | Evidence |
+|---|---|---|
+| agy 1.5.14 | its conversation databases and `conversation_summaries.db` | both had a `-wal` while loaded (Windows 11, 2026-11-22) |
+| Codex | its state and history databases | a `-shm` beside them while Codex ran (2026-11-23, version not recorded), so WAL mode is inferred |
+| Cursor CLI 2026.11.22 | each chat's `store.db` | bytes 18 and 19 of its header are 2 (Windows 11, 2026-11-23) |
+
+### What the check proves
+
+`src/providers/database.rs` says what the check compares and why only WAL mode is read.
+
+- SQLite's recovery (`walIndexRecover`) reads a `-wal` only when it is longer than its 32-byte
+  header, and then every whole frame up to the first one that is not valid. A commit writes its
+  frame after the last frame in the log, never over an earlier one (`walFrames`), or starts the log
+  again (`walRestartHdr`) with a new salt (read in the source of SQLite 3.54.1).
+- A valid commit frame is not proof that the provider's COMMIT returned: with the bundled SQLite
+  3.54.1 (2026-11-23), a writer with `synchronous=FULL` paused at its flush of the `-wal` had TTAM
+  return the new value while an ordinary SQLite reader returned the old one.
+- A `-wal` that is missing, empty or no longer than its header gives nothing that counts commits.
+  Only the stamps tell. On Windows 11 build 26300 (NTFS) and on Ubuntu 24.04.5 (kernel 7.0, ext4),
+  2026-11-23, both times of the file written moved at each of 20 commits and at each of 20
+  checkpoints in each of the modes PASSIVE, FULL, RESTART and TRUNCATE.
+- So a provider that, during one read, changes the database and changes it back to the same bytes is
+  not seen when its last write falls in the same step of the file clock as its last write before the
+  read began. TTAM takes no lock that would rule that out; the next pass reads again.
+
+### What a read does to the provider's writer
+
+- On Windows an open of a `-wal` was refused with access denied for a moment while the writer closed
+  and reopened without pause, as for a deleted file that another handle still holds. The status
+  behind the code, `STATUS_DELETE_PENDING` (`RtlGetLastNtStatus`), tells that from a file whose
+  access list refuses the open.
+- When SQLite's Windows VFS cannot open a file for a reason that may pass, access denied among them,
+  it tries again after 25 ms, then 50, 75 and so on up to 250 ms, 11 tries over 1,375 ms, and then
+  fails the open (`winRetryIoerr` in SQLite 3.54.1; a provider's own build can set other values).
+- A read that nothing holds up lets go of the files by its pass's deadline, well within those
+  tries. The deadline releases no handle, though: a file call of TTAM's that stalls can hold the old
+  `-wal` past the 1,375 ms, and the provider's open then fails.
+- On Windows a rename over the database file (`MoveFileEx` with `MOVEFILE_REPLACE_EXISTING`) fails
+  with access denied while a read holds the file; a delete does not. Neither SQLite, Codex nor agy
+  is known to replace its database that way (observed 2026-11-23).
+- A read costs about 0.9 ms for each MiB of valid frames in the `-wal`, every time, since the index
+  is built anew (release build, Windows 11, 2026-11-23). So a Codex pass reads the history once, for
+  all the threads whose context it shows.
+
+## Configuration
+
+- The settings page edits the file through `toml_edit`, which stores everything since the previous
+  item as a key's prefix. So a comment written after a list element belongs to the next element, and
+  a reordered list keeps its comments by position.
+
+## Ending a session
+
+What it refuses is in the [guide](guide.md#what-it-refuses); the reasons the code cannot show
+follow.
+
+- A number is only ever a PID, because all-digit strings are also valid session prefixes and could
+  name another process.
+- A Codex or agy process whose whole argument list is not known is refused: Windows gives an empty
+  list for a process whose command line it cannot read. A process can also rewrite its command line
+  while it runs, so kill reads it again right before it acts.
+- Only no subcommand, `exec`, `e`, `resume` or `fork` counts as the Codex CLI. An argument that
+  reads as no subcommand word does not end the search for one, because it may be the value of an
+  option TTAM does not know: codex-cli 0.171.0 takes `codex --enable shell_snapshot app-server` for
+  its app server (its help text, Windows, 2026-11-23).
+- Windows reports a parent PID even after the parent exited, so a stale entry can widen the refusal
+  of TTAM's ancestors but never narrow it.
+- **Windows.** An open handle keeps the process object and its PID, so PID reuse cannot redirect a
+  `TerminateProcess` on the handle whose `GetProcessTimes` matched.
+- **Linux.** The pidfd names the process that held the PID when it was opened. If the start ticks
+  still match afterwards, that process has held the PID all along, so the signal cannot reach
+  another one. `/proc/self` must name this process's own PID, else `/proc` belongs to another PID
+  namespace. Without pidfd a check followed by `kill(2)` would leave a window in which a reused PID
+  receives the signal, so nothing is sent.
+
+## The machine interface
+
+Measured on Windows 11 build 26300 (release build, 2026-11-22):
+
+- Asking the kernel which processes hold one Codex writer lock cannot be interrupted. Over 300
+  questions with about 710 processes at full load: median 193 ms, 99th percentile 2.07 s, longest
+  2.24 s. So the end does not wait for the pass: the process exits a quarter of a second after it,
+  as the [reference](json-schema.md#rules-of-the-conversation) says.
+- With output that is not read, the exit came 251 to 270 ms after the end. The exit overshoots the
+  quarter second by the system's timer tick, which ends the last timed wait, and on a loaded machine
+  by the scheduler.
+
+## The web view
+
+`ttam web` makes a token and a mark for the run, each of 32 random bytes. Its link's fragment holds
+the token and the fingerprint of the mark: the SHA-256 of its 64 hex digits. What a user can rely
+on is in the [guide](guide.md#the-browser-view).
+
+- **The token** keeps out every program that lacks it, web pages in the same browser included: no
+  answer grants CORS, so another page can neither send the `Authorization` header nor read an
+  answer.
+- **The owner check** keeps out other users, who can read the token from the browser's command line
+  in `/proc` on Linux, or on Windows from a log an administrator turned on, such as event 4688 with
+  command-line auditing.
+- **Ending a session** takes only a `Content-Type` of exactly `application/json`, which a cross-site
+  form or simple request cannot send without a preflight that no answer grants. A confirm needs a
+  ticket from an earlier answer, since the owner check proves who receives an answer, not who sent
+  bytes queued on a connection.
+
+### The run's mark
+
+The run's mark keeps a page opened from the link from taking another program's answers for the
+run's. The run sends the mark, in the `Ttam-Run` header, only with answers to requests that passed
+the token check, and the fingerprint gives no way back to the mark. So a link seen only after its
+run ended does not let a program that takes the port pass as the run. What it does not give: whoever
+holds the link while the run lives and can connect to it as the same user can ask for the mark, and
+later pass as the run once it has ended.
+
+### The owner check on Linux
+
+The client socket's owner is asked of the kernel's socket diagnostics (`NETLINK_SOCK_DIAG`, as `ss`
+does) by the socket's four addresses. Reading it from `/proc/net/tcp` instead walks the kernel's
+whole connection hash for each connection: on a WSL 2 kernel 6.18 with 131,072 hash entries
+(2026-11-23), each lookup took 4.4 ms. A client whose socket is bound to a device
+(`SO_BINDTODEVICE`) is refused, because the lookup names no interface.
+
+### The owner check on Windows
+
+- The client's row is taken from the IPv4 owner-module connection table (`GetExtendedTcpTable` with
+  `TCP_TABLE_OWNER_MODULE_CONNECTIONS`). It names the process that bound the socket and when the
+  endpoint was created
+  ([MIB_TCPROW_OWNER_MODULE](https://learn.microsoft.com/en-us/windows/win32/api/tcpmib/ns-tcpmib-mib_tcprow_owner_module)).
+- That process's creation time must be no later than the endpoint's, so a PID that went to another
+  process is refused, and its token's user must be this process's. This proves the user and nothing
+  finer.
+- No documented call names the process or user behind a TCP peer from the socket alone, and no call
+  looks up one row, so a lookup copies the whole IPv4 table, at 0.6 to 0.9 µs a row.
+- Headless Edge 158 connects from its network service process and Firefox 160 from its main process,
+  both as the user (Windows 11 build 26300, 2026-11-23).
+
+Elsewhere `ttam web` does not start: no owner check runs there, and on other Unix systems `ps` shows
+every user's command lines.
+
+### The page
+
+- The confirm dwell lives in the page only: a server clock cannot know when the dialog appeared.
+- In headless Edge 158 on Windows (2026-11-23) a pointer pressed on the stand-in and let go on the
+  button gave no click at all, while a touch begun on the stand-in and lifted after the swap gave
+  the new button a click. So the button takes a pointer's click only when that pointer went down on
+  it.
+- Text that agents and repositories write reaches the page on every pass: the content security
+  policy with Trusted Types `'none'` and the page's lint against HTML strings are what keep it text.
+
+## Terminal UI
+
+The golden frames in `tests/fixtures/frames/` are the visual reference. The session table outranks
+every card, and cards never take a fixed share of the screen. Narrow and short layouts drop whole
+columns, cards and summary items in a defined order, never by accident. Unknown looks unknown: `—`
+or `?` in the same slot, never a guessed number. Greys dominate; colour marks values (`src/ui.rs`).

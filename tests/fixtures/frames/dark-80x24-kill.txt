@@ -1,0 +1,24 @@
+  ◆    agents 12    working 7    waiting 2    suspended 1           ● 08:30:00  
+ ╭────────────────────────────────────────────────────────────────────────────╮ 
+ │ STATE         AGENT                        CONTEXT      LAST ACTIVITY      │ 
+ │ ────────────────────────────────────────────────────────────────────────── │ 
+ │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m       │ 
+ │ ○ idle        dev-72                        646k  65%    12h  Bash         │ 
+ │ ‖ susp ╭ KILL ────────────────────────────────────────────────────╮        │ 
+ │›⠦ work │ End this agent's process?                                │        │ 
+ │ … quie │                                                          │        │ 
+ │ ⠼ work │ Agent      ttam-ui                                       │        │ 
+ │ ⠏ work │ Provider   Claude                                        │        │ 
+ │ ◆ wait │ Project    ~/Projects/ttam                               │ ight·… │ 
+ │ ○ idle │ PID        41230, up 1h12                                │        │ 
+ │ ▍CODEX │ Also ends  3 subagents                                   │ hreads │ 
+ │ ? unkn │ Stop       SIGTERM (graceful)                            │        │ 
+ │ ○ idle │                                                          │        │ 
+ │ ⠹ work │  y  kill    any other key  cancel                        │        │ 
+ │ ⠦ work ╰──────────────────────────────────────────────────────────╯        │ 
+ │ ❯ shell       Release checklist             372k  93%     1s  shell        │ 
+ │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m       │ 
+ │ ◆ waiting     Garden planner                 80k    ?    40s  apply_patch  │ 
+ │ ▍ANTIGRAVITY   2 sessions             week · Gemini  30% 6d     ● 0m       │ 
+ ╰───────────────────────────────────────────────────────────── 1–18 of 21 ↓ ─╯ 
+   y  kill    any other key  cancel             ◐ 2 coverage gaps · scan 38 ms  

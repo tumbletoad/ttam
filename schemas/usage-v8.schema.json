@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tumbletoad/ttam/raw/main/schemas/usage-v8.schema.json",
+  "title": "TTAM usage report",
+  "description": "The plan usage of each Claude and Codex account, as printed by `ttam usage --json`. Same rules as the snapshot schema: every listed field is present, integers are at most 2^53-1, unknown fields and enum values are tolerated. Field reference: docs/json-schema.md.",
+  "type": "object",
+  "required": ["schema_version", "captured_at_ms", "homes", "account_usage", "diagnostics"],
+  "properties": {
+    "schema_version": { "const": 8 },
+    "captured_at_ms": {
+      "$ref": "snapshot-v8.schema.json#/$defs/SafeUInt",
+      "description": "When the readings were collected, Unix epoch milliseconds."
+    },
+    "homes": {
+      "type": "array",
+      "items": { "$ref": "snapshot-v8.schema.json#/$defs/Home" },
+      "description": "Every provider home, as in a snapshot."
+    },
+    "account_usage": {
+      "type": "array",
+      "items": { "$ref": "snapshot-v8.schema.json#/$defs/AccountUsage" },
+      "description": "One entry per home, from caches or live account queries. An entry without observed_at_ms has no reading; its status.unavailable, status.error or note says why."
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": { "$ref": "snapshot-v8.schema.json#/$defs/Diagnostic" },
+      "description": "Coverage gaps: the configuration, the process scan that finds homes, and the account readers."
+    }
+  }
+}

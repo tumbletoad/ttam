@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { clock } from "../cells.js";
+import { readSetup, readSnapshotAnswer } from "../reader.js";
+import { present } from "../view.js";
+import { SETUP, START_MS, snapshotBody } from "./fakes.js";
+
+const UTC = () => 0;
+
+function setup() {
+  const read = readSetup(SETUP);
+  assert.ok(read.ok);
+  return read.value;
+}
+
+/** @param {{ captured_at_ms: number }} at @param {(snapshot: any) => void} [change] */
+function line(at, change = () => {}) {
+  const body = JSON.parse(snapshotBody(at));
+  change(body.snapshot);
+  const read = readSnapshotAnswer(JSON.stringify(body));
+  assert.ok(read.ok, read.ok ? "" : read.error);
+  return read.value;
+}
+
+/** The text of a row's cell, or of a group's title. @param {any} row @param {string} [column] */
+const textOf = (row, column) => (column === undefined ? row.title : row.cells[column].segs).map((/** @type {any} */ seg) => seg[0]).join("");
+
+/** @type {import("../client.js").Shown[]} */
+const STATES = ["no_token", "stopped", "unreadable", "disconnected", "connecting", "stale", "settling", "live"];
+
+test("each state says what it is, and a held snapshot stays dated in every state", () => {
+  const held = line({ captured_at_ms: START_MS });
+  const texts = new Set();
+  for (const state of STATES) {
+    const text = present({ state, line: held, setup: setup(), now_ms: START_MS }, UTC);
+    assert.equal(text.state, state);
+    texts.add(text.status);
+    assert.equal(text.captured, "Snapshot of 08:30:00", state);
+    assert.ok((text.pane?.rows.length ?? 0) > 0, state);
+  }
+  assert.equal(texts.size, STATES.length);
+  assert.equal(present({ state: "no_token", line: null, setup: null, now_ms: START_MS }, UTC).status, "Open the link printed by ttam web.");
+});
+
+test("the version names the build and the demo, and nothing shows before a snapshot", () => {
+  const text = present({ state: "live", line: null, setup: setup(), now_ms: START_MS }, UTC);
+  assert.equal(text.version, "ttam 0.1.0 (0123456789ab), demo");
+  assert.equal(text.captured, "");
+  assert.equal(text.bar, null);
+  assert.equal(text.pane, null);
+  assert.equal(present({ state: "connecting", line: null, setup: null, now_ms: START_MS }, UTC).version, "");
+});
+
+test("a snapshot older than the setup's bound reads stale, with its age in place of the clock", () => {
+  const held = line({ captured_at_ms: START_MS });
+  const fresh = present({ state: "live", line: held, setup: setup(), now_ms: START_MS + 3000 }, UTC);
+  assert.equal(fresh.stale, false);
+  assert.deepEqual(fresh.bar?.right.at(-1)?.segs, [["●", "green"], [" 08:30:03", "bright", "bold"]]);
+  const old = present({ state: "stale", line: held, setup: setup(), now_ms: START_MS + 3001 }, UTC);
+  assert.equal(old.stale, true);
+  assert.deepEqual(old.bar?.right.at(-1)?.segs, [["● stale 3s", "red", "bold"]]);
+});
+
+test("a provider the page does not know keeps its raw id, after the known ones", () => {
+  const held = line({ captured_at_ms: START_MS }, (snapshot) => {
+    for (const agent of snapshot.agents) {
+      if (agent.row_id === "codex-personal-garden") {
+        agent.provider = "gemini";
+        agent.conversation.provider = "gemini";
+        agent.profile = "gemini";
+      }
+    }
+  });
+  const pane = present({ state: "live", line: held, setup: setup(), now_ms: START_MS }, UTC).pane;
+  assert.ok(pane !== null);
+  const groups = pane.rows.filter((row) => row.kind === "group");
+  assert.equal(groups.at(-1)?.provider, "gemini");
+  assert.deepEqual(groups.at(-1)?.kind === "group" && groups.at(-1)?.title.slice(0, 2), [
+    ["▍", "provider-gemini", "drawn"],
+    ["gemini", "provider-gemini", "bold"],
+  ]);
+  const garden = pane.rows.find((row) => row.kind === "agent" && row.row_id === "codex-personal-garden");
+  assert.equal(garden?.provider, "gemini");
+});
+
+test("PROJECT holds a long path whole, under the home as `~`, for the browser to cut at its start", () => {
+  const held = line({ captured_at_ms: START_MS }, (snapshot) => {
+    for (const agent of snapshot.agents) {
+      if (agent.row_id === "claude-ttam-ui") agent.project = "/home/demo/Dev/Bookstore/docs/sdk/a-long-section/reference";
+    }
+  });
+  const pane = present({ state: "live", line: held, setup: setup(), now_ms: START_MS }, UTC).pane;
+  const row = pane?.rows.find((row) => row.kind === "agent" && row.row_id === "claude-ttam-ui");
+  assert.ok(row?.kind === "agent");
+  assert.equal(textOf(row, "project"), "~/Dev/Bookstore/docs/sdk/a-long-section/reference");
+});
+
+test("the clock is local time on a 24-hour face", () => {
+  assert.equal(clock(START_MS, UTC), "08:30:00");
+  assert.equal(clock(START_MS + 59_999, () => 90), "10:00:59");
+  assert.equal(clock(START_MS, () => -600), "22:30:00");
+  assert.equal(clock(START_MS - 8.5 * 3_600_000, UTC), "00:00:00");
+});
+
+test("every pane shows, HELPERS and COVERAGE too", () => {
+  const held = line({ captured_at_ms: START_MS });
+  assert.ok(held.snapshot.helpers.length > 0, "the demo has helpers");
+  const shown = present({ state: "live", line: held, setup: setup(), now_ms: START_MS }, UTC);
+  assert.ok(shown.pane !== null && shown.plan !== null && shown.events !== null && shown.helpers !== null && shown.coverage !== null);
+});
+
+test("what the pass waits for shows in the status, also before a snapshot, and in the bar in place of the clock", () => {
+  const waiting = { subject: "codex:spare", since_ms: START_MS - 12_400 };
+  const before = present({ state: "connecting", line: null, setup: setup(), now_ms: START_MS, actions: false, waiting }, UTC);
+  assert.equal(before.status, "Connecting to ttam web. The pass is waiting 12 s for codex:spare.");
+  const held = line({ captured_at_ms: START_MS - 9000 });
+  const text = present({ state: "stale", line: held, setup: setup(), now_ms: START_MS, actions: false, waiting }, UTC);
+  const right = (text.bar?.right ?? []).flatMap((item) => item.segs.map((seg) => seg[0])).join("");
+  assert.equal(right.endsWith("◌ waiting 12 s for codex:spare"), true, right);
+  assert.equal(text.stale, true, "the rows stay, dated");
+});

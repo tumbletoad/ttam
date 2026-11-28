@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json",
+  "title": "TTAM web page answers",
+  "description": "What `ttam web` answers its own page beside the snapshot line of schemas/lines-v8.schema.json. Private to the page: no other consumer may rely on it.",
+  "$defs": {
+    "Setup": {
+      "type": "object",
+      "description": "The answer to GET /api/setup: what the page needs before its first snapshot. Like every answer to a request that passed the token check, it carries the run's mark in its Ttam-Run header, whose SHA-256 the printed link carries.",
+      "required": [
+        "hello",
+        "demo",
+        "interval_ms",
+        "stale_after_ms",
+        "quiet_after_ms",
+        "home",
+        "live_usage",
+        "providers",
+        "graceful"
+      ],
+      "properties": {
+        "hello": { "$ref": "../schemas/lines-v8.schema.json#/$defs/Hello" },
+        "demo": { "type": "boolean", "description": "Whether the snapshots are the invented demo." },
+        "interval_ms": {
+          "$ref": "../schemas/snapshot-v8.schema.json#/$defs/SafeUInt",
+          "description": "The collection interval."
+        },
+        "stale_after_ms": {
+          "$ref": "../schemas/snapshot-v8.schema.json#/$defs/SafeUInt",
+          "description": "A snapshot captured longer ago than this is stale."
+        },
+        "quiet_after_ms": {
+          "$ref": "../schemas/snapshot-v8.schema.json#/$defs/SafeUInt",
+          "description": "How long without activity makes a row quiet."
+        },
+        "home": {
+          "$ref": "../schemas/snapshot-v8.schema.json#/$defs/NullableString",
+          "description": "The user's home directory, for shortening paths. null when it is not known."
+        },
+        "live_usage": { "$ref": "#/$defs/LiveUsage" },
+        "providers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ProviderInfo" },
+          "description": "Every provider this build knows, in its display order."
+        },
+        "graceful": {
+          "type": "boolean",
+          "description": "Whether this system can stop a process gracefully. Where it cannot, every stop is forced."
+        }
+      }
+    },
+    "Waiting": {
+      "type": "object",
+      "description": "The value of the Ttam-Waiting header of an answer to GET /api/snapshot, a refusal included, while the server's pass has stood still for 5 seconds: the fields of the waiting line of schemas/lines-v8.schema.json, every character past ASCII escaped. An answer without the header says the pass does not stand still.",
+      "required": ["subject", "since_ms"],
+      "properties": {
+        "subject": { "type": "string", "description": "As the waiting line's." },
+        "since_ms": { "$ref": "../schemas/snapshot-v8.schema.json#/$defs/SafeUInt", "description": "As the waiting line's." }
+      }
+    },
+    "LiveUsage": {
+      "type": "object",
+      "description": "Whose account usage the collector queries live.",
+      "required": ["on", "enabled"],
+      "properties": {
+        "on": { "type": "boolean", "description": "The master switch." },
+        "enabled": {
+          "type": "object",
+          "additionalProperties": { "type": "boolean" },
+          "description": "Each provider's own switch, by provider id."
+        }
+      }
+    },
+    "ProviderInfo": {
+      "type": "object",
+      "required": ["id", "label", "product", "title", "default_aliases", "sessions"],
+      "properties": {
+        "id": { "$ref": "../schemas/snapshot-v8.schema.json#/$defs/Provider" },
+        "label": { "type": "string", "description": "The short name." },
+        "product": { "type": "string", "description": "The product a user runs." },
+        "title": { "type": "string", "description": "The agents pane's group title." },
+        "default_aliases": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Home labels that read as the default home besides the id, `default` and an empty label. Lowercase."
+        },
+        "sessions": {
+          "type": "boolean",
+          "description": "Whether TTAM collects this provider's sessions, or only its plan usage."
+        }
+      }
+    },
+    "EndAsk": {
+      "type": "object",
+      "description": "The body of an offer to end a session: the row, its owner as the snapshot names it, and whether to force the stop. Where the system can only force, every stop is forced. A field the server does not know refuses the request.",
+      "required": ["row_id", "owner", "force"],
+      "properties": {
+        "row_id": { "type": "string" },
+        "owner": { "$ref": "../schemas/snapshot-v8.schema.json#/$defs/ProcessKey" },
+        "force": { "type": "boolean" }
+      }
+    },
+    "EndOfferAnswer": {
+      "description": "The body of a 200 answer to POST /api/end/offer: what a confirm would end, or why the row cannot be ended. A refused request answers with a Refusal instead.",
+      "anyOf": [{ "$ref": "#/$defs/EndOffer" }, { "$ref": "#/$defs/EndRefused" }]
+    },
+    "EndOffer": {
+      "type": "object",
+      "description": "The answer to an offer for a row the server can end: what a confirm would end, in the terminal's words, and the ticket a confirm spends. The ticket is good for one confirm within 60 seconds, and only until a later offer for the same row replaces it. At most eight tickets are open: an offer for a ninth row ends the oldest.",
+      "required": ["ticket", "facts", "forced", "demo"],
+      "properties": {
+        "ticket": { "$ref": "#/$defs/Ticket" },
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": { "type": "string" },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "Label and value, in the order the terminal shows them."
+        },
+        "forced": { "type": "boolean", "description": "Whether the stop is forced." },
+        "demo": { "type": "boolean", "description": "Whether the data is the demo's, where confirming does nothing." }
+      }
+    },
+    "EndRefused": {
+      "type": "object",
+      "description": "The answer to an offer for a row the server will not end, in the terminal's words.",
+      "required": ["refused", "reason"],
+      "properties": {
+        "refused": { "type": "string", "description": "The reason in a few words." },
+        "reason": { "type": "string", "description": "The reason in full." }
+      }
+    },
+    "EndConfirm": {
+      "type": "object",
+      "description": "The body of a confirm. It spends the ticket whatever its answer. The server acts only on a pass that began after the confirm arrived, on which the row shows what the offer did.",
+      "required": ["ticket"],
+      "properties": {
+        "ticket": { "$ref": "#/$defs/Ticket" }
+      }
+    },
+    "EndOutcome": {
+      "type": "object",
+      "description": "The body of a 200 answer to POST /api/end/confirm, which reached the action, in the terminal's words. A confirm that did not reach it answers with a Refusal.",
+      "required": ["ok", "brief", "text"],
+      "properties": {
+        "ok": { "type": "boolean", "description": "Whether the process was stopped or the stop was sent." },
+        "brief": { "type": "string", "description": "The result in a few words." },
+        "text": { "type": "string", "description": "The result in one sentence." }
+      }
+    },
+    "Ticket": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "A single-use secret of 32 random bytes in lowercase hex."
+    },
+    "Refusal": {
+      "description": "The whole body of a refused request. Open set.",
+      "anyOf": [
+        {
+          "enum": [
+            "timeout",
+            "too_large",
+            "shutting_down",
+            "starting",
+            "version",
+            "bad_request",
+            "host",
+            "method",
+            "origin",
+            "fetch_site",
+            "token",
+            "content_type",
+            "body",
+            "not_found",
+            "ticket",
+            "busy",
+            "changed"
+          ]
+        },
+        { "type": "string", "pattern": "^[a-z][a-z_]{0,63}$" }
+      ]
+    }
+  }
+}

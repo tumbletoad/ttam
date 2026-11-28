@@ -1,0 +1,10 @@
+ ◆    agents 12    working 7    waiting 2        ● 08:30:00 
+ STATE         AGENT                      CONTEXT      LAST 
+ ──────────────────────────────────────────── 1–6 of 21 ↓ ─ 
+ ▍CLAUDE CODE   5 sessions                  week  36%  ● 0m 
+ ○ idle        dev-72                      646k  65%    12h 
+ ‖ suspended   notes                        12k   6%   2h00 
+ ⠦ working     ttam-ui                     182k  18%     3s 
+ … quiet       ├─ general-purpose · Ch…     41k   4%    18m 
+ ⠼ working     └─ Explore · Audit rend…     64k   6%     1s 
+ q quit  ↑↓ select  / filter  E events  ? help     ◐ 2 gaps 

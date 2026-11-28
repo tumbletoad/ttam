@@ -1,0 +1,24 @@
+  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ STATE         AGENT                                CONTEXT                  LAST ACTIVITY      │ 
+ │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │ 
+ │ ○ idle        dev-72                               ━━━━━  646k  65%          12h  Bash         │ 
+ │ ‖ suspended   notes                                ━━━━━   12k   6%         2h00  Write        │ 
+ │ ⠦ working     ttam-ui                              ━━━━━  182k  18% +12k      3s  Edit         │ 
+ │ … quiet       ├─ general-purpose · Check resize…   ━━━━━   41k   4%          18m  Bash         │ 
+ │ ⠼ working     └─ Explore · Audit renderer parity   ━━━━━   64k   6% +3.1k     1s  Read         │ 
+ │ ⠏ working        └─ scout · scan fixtures          ━━━━━   18k   9% +900      1s  Grep         │ 
+ ╰────────────────────────────────────────────────────────────────────────────────── 1–7 of 21 ↓ ─╯ 
+ ╭ EVENTS · 10 newest first · E closes ───────────────────────────────────────────────────────────╮ 
+ │   1s  ▲  Claude · scan fixtures started                                                        │ 
+ │   3m  ▲  Antigravity · Review the cache eviction started                                       │ 
+ │   4m  ▲  Claude · Audit renderer parity started                                                │ 
+ │   7m  ▲  Codex · Release checklist started                                                     │ 
+ │   9m  ▼  Antigravity · Draft the tile format notes ended                                       │ 
+ │  12m  ◆  Claude · sdk-docs-6f waiting                                                          │ 
+ │  15m  ▼  Claude · Lint the workspace ended                                                     │ 
+ │  30m  ▲  Claude · dev-72 started                                                               │ 
+ │  50m  ◆  Codex · Garden planner waiting                                                        │ 
+ ╰────────────────────────────────────────────────────────────────────────────────── 1–9 of 10 ↓ ─╯ 
+   q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  

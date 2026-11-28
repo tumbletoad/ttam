@@ -1,0 +1,122 @@
+# TTAM
+
+If the git-ignored `local/AGENTS.md` exists, read it first: it holds this checkout's own setup.
+
+TTAM is a terminal monitor for local coding agent sessions, written in Rust. The name TTAM, the
+command and repository `ttam`, the subtitle "Your coding agents at a glance" and the publisher
+TumbleToad are the owner's decision. Inside the app it is TTAM or Agent Monitor. These notes are
+for people and coding agents alike.
+
+## What to read
+- The code and its tests. They are the source of truth for how things work.
+- `README.md`: what TTAM is, how to install and run it, what it reads and sends, and links. It
+  stays short; detail goes to the guide.
+- `docs/guide.md`: what a user sees, configures and can rely on.
+- `docs/account-usage.md`: when and how TTAM asks each provider for account usage.
+- `docs/design.md`: what the code cannot say. Mostly facts about how each provider behaves, with
+  the version and date they were observed.
+- `docs/json-schema.md` and `schemas/`: the JSON wire contract.
+- `docs/planning/`: what is planned and not yet built.
+
+## Product
+- One app: one Rust codebase, one install and one shared backend (the collector), with several
+  entry points. `ttam` (terminal), `ttam explain` (why a session is shown, hidden or unknown),
+  `ttam kill` (end one session's process after confirmation), `ttam query` and `ttam stream` (the
+  JSON Lines machine interface) and `ttam web` (the browser view, which can end a session).
+- `ttam query` and `ttam stream` are the public machine interface for other tools. Keep them
+  generic: no logic for one particular consumer.
+- Linux first, Windows supported where validated. Sessions of Claude Code, Codex, Antigravity and
+  the Cursor CLI, hosted, nested and workflow agents included, and the plan usage of Claude,
+  Codex, Antigravity, Cursor and Grok accounts.
+- Monitoring first, with deliberate management actions. Ending a session is the first action.
+  Every action needs explicit user confirmation, verifies the exact process identity (PID plus
+  native creation time) immediately before it acts, and never runs from a passive mode (`--once`,
+  `--json`, `doctor`, `explain`, `query`, `stream`). Launching agents, approval controls, hooks
+  and agent configuration edits stay out unless the owner decides otherwise.
+- What is shown must be true. Identity, liveness, activity and historical metadata are distinct.
+  Never infer a live agent from an mtime, a stale PID file, a process name alone, unfinished
+  metadata or an open spawn edge. Show unknowns and coverage diagnostics when evidence is missing.
+  Cumulative usage is never current context, and context capacity stays unknown without a
+  recorded source.
+- Local by default: no telemetry, no daemon and no model calls, and TTAM writes nothing to an
+  agent's files. The only network listener allowed is the explicit foreground `ttam web`, bound to
+  127.0.0.1 with a token.
+- Live usage asks the provider, at the least cost that stays true. Where TTAM can read a home's
+  saved sign-in and tie it to the home's account, it calls that provider's own usage endpoint at
+  a fixed address. Otherwise the provider's own executable answers in a private short-lived
+  process that never sends a user message and never connects to a running agent; the same
+  process may be started only so that the provider renews an expired sign-in, and its answer is
+  then not used. A token serves only those requests: it is never written, refreshed, logged,
+  stored, shown or put into JSON output. One-shot modes query only when asked, and usage queries
+  can be turned off, as a whole and per provider.
+
+## Design
+- Top info bar: generous gaps between items, with labels dim and values coloured.
+- Colours are vibrant and distinct, on many elements: model, output deltas, CPU, usage and more.
+- Context column: tokens, percentage and output delta, for example `59k 6% +3.4k`.
+- Agents pane columns, in exactly this order: STATE, SURFACE, AGENT, PROJECT, MODEL, CONTEXT,
+  LAST ACTIVITY, UP, CPU, MEM, PID. The surface has its own column and never joins the agent
+  name. The golden frames in `tests/fixtures/frames/` are the reference for the current look.
+
+## How we work
+- Build the best solution you can defend. When a document, a rule, a comment, a test or existing
+  code stands in the way of a better product, say so. Change it when it is yours to change.
+  Propose it in your pull request when it is outside your task, also for code written earlier.
+- Fix the cause. A workaround with a comment that explains it is still a defect.
+- When a mistake keeps coming back, make it impossible, or make a type, a clippy lint or a test
+  catch it. A written rule is the last resort.
+- When a second review finds more of the same kind of defect, change the design. After a second
+  failed fix, ask whether the feature or the cleverness is needed at all.
+- Fewer concepts, fewer settings, fewer warnings. Before you add one that a user meets, ask who
+  it helps and what it costs everyone else.
+- Until 1.0.0 nothing is kept for backwards compatibility: no legacy code, fallbacks or old
+  paths. Remove what is replaced. From 1.0.0 on, compatibility holds within a major version.
+
+## Writing things down
+- Behaviour lives in code and tests. Do not describe in a document what the code already says.
+- Write prose for what code cannot say: an observed fact about a provider (with its version and
+  date), a promise to the user, a limit, or how something should look and feel. One place per
+  fact, current state only, no history.
+- A comment says why, when the code cannot: an invariant, a provider quirk, a constraint that is
+  not obvious. No history and no restating the code. Remove comments that fail this in the files
+  you touch.
+- A test checks behaviour a user or a consumer of the JSON depends on, and survives a refactor
+  that keeps that behaviour. A test that pins a detail of the implementation or a rule that no
+  longer makes sense holds the product back: change or remove it and say so in the pull request.
+  Never weaken a test to hide a real defect.
+
+## Engineering
+- Input and rendering stay responsive independently of collection. Bound reads, caches, discovery
+  and SQLite work.
+- Preserve the user's terminal state on normal exits, errors and panics.
+- CPU and memory of a shared process are counted once, never once per session.
+- JSON output is a wire contract. A field or enum change updates the schema, the reference and
+  the samples (`TTAM_BLESS=1 cargo test json_samples`) in the same change. Every integer stays
+  within JavaScript's safe range. Identities that might not fit are decimal strings.
+- The debug toolkit in `tools/debug/` probes raw sources and writes sanitised captures. A capture
+  is local diagnostic material. A committed fixture is rebuilt by hand from invented values.
+- Measure performance on the release build and say which OS it ran on.
+
+## Verify and merge
+- `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`,
+  `cargo test --locked --all-targets` and `cargo build --locked --release` pass on Windows and
+  Linux, after `npm ci --ignore-scripts`. CI runs them on Ubuntu and Windows. With Node on PATH,
+  `cargo test` also type-checks the web page and runs its tests; without Node those are skipped.
+- A web page change passes `node scripts/web-smoke.mjs`, which drives the page in a headless Edge
+  or Chrome with a temporary profile.
+- On Linux, `python3 scripts/terminal-smoke.py target/release/ttam` checks real PTY input, resize,
+  quit and terminal restoration.
+- A UI change shows its evidence: rendered, populated frames at several sizes
+  (`cargo run --example render_frames`, `scripts/ui-review.ps1`), looked at, and compared by an
+  independent reviewer. After an intended change, refresh the golden frames
+  (`TTAM_BLESS=1 cargo test golden`) and review the diff.
+- Substantial changes get an independent review before merging.
+- Work on branches and merge through pull requests. Name the files in every commit: never
+  `git add -A`.
+
+## Never
+- push directly to main or rewrite published history;
+- commit real transcripts, session data, databases, credentials, private paths, machine or
+  personal facts, or names of real people, employers or customers. Tests use synthetic fixtures;
+- publish packages or change the repository's visibility without the owner's decision;
+- run a termination against a real process in tests. Tests stop only processes they started.

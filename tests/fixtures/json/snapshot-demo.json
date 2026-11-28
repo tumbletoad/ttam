@@ -1,0 +1,1485 @@
+{
+  "schema_version": 8,
+  "captured_at_ms": 1794385800000,
+  "generation": 1834,
+  "collection_ms": 38,
+  "host": "demo-host",
+  "load_average": [
+    1.34,
+    2.31,
+    6.54
+  ],
+  "homes": [
+    {
+      "id": "claude-0a9f66380f8f74f2",
+      "provider": "claude",
+      "label": "claude",
+      "path": "/home/demo/.claude",
+      "present": true
+    },
+    {
+      "id": "codex-927ea2de9834d4ce",
+      "provider": "codex",
+      "label": "codex-work",
+      "path": "/home/demo/.codex-work",
+      "present": true
+    },
+    {
+      "id": "codex-83b24455d2733963",
+      "provider": "codex",
+      "label": "codex-personal",
+      "path": "/home/demo/.codex-personal",
+      "present": true
+    },
+    {
+      "id": "antigravity-6eac5ba6dc275c5f",
+      "provider": "antigravity",
+      "label": "antigravity-cli",
+      "path": "/home/demo/.gemini/antigravity-cli",
+      "present": true
+    }
+  ],
+  "agents": [
+    {
+      "row_id": "claude-ttam-ui",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "claude",
+      "home_id": "claude-0a9f66380f8f74f2",
+      "profile": "claude",
+      "conversation": {
+        "provider": "claude",
+        "home_id": "claude-0a9f66380f8f74f2",
+        "session_id": "c8236dc5b8ad-demo-4c1e-9a7b-60534be7e98c"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "ttam-ui",
+      "owner": {
+        "pid": 41230,
+        "started": "48230"
+      },
+      "shared_with": null,
+      "activity": "working",
+      "activity_source": "persisted session registration status",
+      "evidence": "exact process start identity and session registration (synthetic)",
+      "project": "~/Projects/ttam",
+      "surface": "t3-code",
+      "surface_source": "Claude session registration entrypoint \"t3-code\"",
+      "model": "claude-opus-5-5",
+      "effort": "high",
+      "version": "2.1.311",
+      "agent_type": null,
+      "last_activity_ms": 1794385797000,
+      "last_tool": "Edit",
+      "started_at_ms": 1794381480000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 182400,
+        "context_capacity": 1000000,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": "transcript per-message deduplicated request totals",
+        "context_source": "newest assistant call in the transcript",
+        "context_observed_at_ms": 1794385797000,
+        "output_since_start": 12400,
+        "context_capacity_source": "statusline cache context_window_size for this session"
+      },
+      "notes": [
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "claude-ttam-ui-explore",
+      "parent_row_id": "claude-ttam-ui",
+      "kind": "subagent",
+      "provider": "claude",
+      "home_id": "claude-0a9f66380f8f74f2",
+      "profile": "claude",
+      "conversation": {
+        "provider": "claude",
+        "home_id": "claude-0a9f66380f8f74f2",
+        "session_id": "c8236dc5b8ad-demo-4c1e-9a7b-60534be7e98c"
+      },
+      "child_id": "a0000e0a3dcc1daef",
+      "liveness": "reported",
+      "name": "Audit renderer parity",
+      "owner": {
+        "pid": 41230,
+        "started": "48230"
+      },
+      "shared_with": null,
+      "activity": "working",
+      "activity_source": "provider-reported subagent transcript",
+      "evidence": "provider subagent metadata under a verified parent (synthetic)",
+      "project": "~/Projects/ttam",
+      "surface": null,
+      "surface_source": null,
+      "model": "claude-opus-5-5",
+      "effort": "high",
+      "version": "2.1.311",
+      "agent_type": "Explore",
+      "last_activity_ms": 1794385799000,
+      "last_tool": "Read",
+      "started_at_ms": 1794385200000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 64000,
+        "context_capacity": 1000000,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": "transcript per-message deduplicated request totals",
+        "context_source": "newest assistant call in the transcript",
+        "context_observed_at_ms": 1794385799000,
+        "output_since_start": 3100,
+        "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
+      },
+      "notes": [
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "claude-ttam-ui-scout",
+      "parent_row_id": "claude-ttam-ui-explore",
+      "kind": "subagent",
+      "provider": "claude",
+      "home_id": "claude-0a9f66380f8f74f2",
+      "profile": "claude",
+      "conversation": {
+        "provider": "claude",
+        "home_id": "claude-0a9f66380f8f74f2",
+        "session_id": "c8236dc5b8ad-demo-4c1e-9a7b-60534be7e98c"
+      },
+      "child_id": "a00003eb7c34ea1e2",
+      "liveness": "reported",
+      "name": "scan fixtures",
+      "owner": {
+        "pid": 41230,
+        "started": "48230"
+      },
+      "shared_with": null,
+      "activity": "working",
+      "activity_source": "provider-reported subagent transcript",
+      "evidence": "provider subagent metadata under a verified parent (synthetic)",
+      "project": "~/Projects/ttam",
+      "surface": null,
+      "surface_source": null,
+      "model": "claude-haiku-5-5",
+      "effort": "low",
+      "version": "2.1.311",
+      "agent_type": "scout",
+      "last_activity_ms": 1794385799000,
+      "last_tool": "Grep",
+      "started_at_ms": 1794385560000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 18200,
+        "context_capacity": 200000,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": "transcript per-message deduplicated request totals",
+        "context_source": "newest assistant call in the transcript",
+        "context_observed_at_ms": 1794385799000,
+        "output_since_start": 900,
+        "context_capacity_source": "statusline cache context_window_size for this session"
+      },
+      "notes": [
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "claude-ttam-ui-general",
+      "parent_row_id": "claude-ttam-ui",
+      "kind": "subagent",
+      "provider": "claude",
+      "home_id": "claude-0a9f66380f8f74f2",
+      "profile": "claude",
+      "conversation": {
+        "provider": "claude",
+        "home_id": "claude-0a9f66380f8f74f2",
+        "session_id": "c8236dc5b8ad-demo-4c1e-9a7b-60534be7e98c"
+      },
+      "child_id": "a0000a3482957b408",
+      "liveness": "reported",
+      "name": "Check resize behaviour",
+      "owner": {
+        "pid": 41230,
+        "started": "48230"
+      },
+      "shared_with": null,
+      "activity": "working",
+      "activity_source": "provider-reported subagent transcript",
+      "evidence": "provider subagent metadata under a verified parent (synthetic)",
+      "project": "~/Projects/ttam",
+      "surface": null,
+      "surface_source": null,
+      "model": "claude-opus-5-5",
+      "effort": "high",
+      "version": "2.1.311",
+      "agent_type": "general-purpose",
+      "last_activity_ms": 1794384720000,
+      "last_tool": "Bash",
+      "started_at_ms": 1794384300000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 41000,
+        "context_capacity": 1000000,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": "transcript per-message deduplicated request totals",
+        "context_source": "newest assistant call in the transcript",
+        "context_observed_at_ms": 1794384720000,
+        "output_since_start": null,
+        "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
+      },
+      "notes": [
+        "Native completion flag absent; the provider still lists this run.",
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "claude-dev-72",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "claude",
+      "home_id": "claude-0a9f66380f8f74f2",
+      "profile": "claude",
+      "conversation": {
+        "provider": "claude",
+        "home_id": "claude-0a9f66380f8f74f2",
+        "session_id": "67b982463f2d-demo-4c1e-9a7b-309192b2a10a"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "dev-72",
+      "owner": {
+        "pid": 3812,
+        "started": "10812"
+      },
+      "shared_with": null,
+      "activity": "idle",
+      "activity_source": "persisted session registration status",
+      "evidence": "exact process start identity and session registration (synthetic)",
+      "project": "~/Dev",
+      "surface": "cli",
+      "surface_source": "Claude session registration entrypoint \"cli\"",
+      "model": "claude-opus-5-5",
+      "effort": "high",
+      "version": "2.1.311",
+      "agent_type": null,
+      "last_activity_ms": 1794342600000,
+      "last_tool": "Bash",
+      "started_at_ms": 1794288600000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 646000,
+        "context_capacity": 1000000,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": "transcript per-message deduplicated request totals",
+        "context_source": "newest assistant call in the transcript",
+        "context_observed_at_ms": 1794342600000,
+        "output_since_start": null,
+        "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
+      },
+      "notes": [
+        "Registration status is older than 5 minutes; it is not generation telemetry.",
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "claude-sdk-docs",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "claude",
+      "home_id": "claude-0a9f66380f8f74f2",
+      "profile": "claude",
+      "conversation": {
+        "provider": "claude",
+        "home_id": "claude-0a9f66380f8f74f2",
+        "session_id": "2a6d97f649ae-demo-4c1e-9a7b-586544afe7ec"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "sdk-docs-6f",
+      "owner": {
+        "pid": 5520,
+        "started": "12520"
+      },
+      "shared_with": null,
+      "activity": "waiting",
+      "activity_source": "persisted session registration status",
+      "evidence": "exact process start identity and session registration (synthetic)",
+      "project": "~/Dev/Bookstore/docs/sdk/reference",
+      "surface": "sdk-ts",
+      "surface_source": "Claude session registration entrypoint \"sdk-ts\"",
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "version": "2.1.311",
+      "agent_type": null,
+      "last_activity_ms": 1794385792000,
+      "last_tool": "mcp__playwright__browser_snapshot",
+      "started_at_ms": 1794383100000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 185000,
+        "context_capacity": 1000000,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": "transcript per-message deduplicated request totals",
+        "context_source": "newest assistant call in the transcript",
+        "context_observed_at_ms": 1794385792000,
+        "output_since_start": 2200,
+        "context_capacity_source": "statusline cache context_window_size for this session"
+      },
+      "notes": [
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "claude-notes",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "claude",
+      "home_id": "claude-0a9f66380f8f74f2",
+      "profile": "claude",
+      "conversation": {
+        "provider": "claude",
+        "home_id": "claude-0a9f66380f8f74f2",
+        "session_id": "d520a43ba8db-demo-4c1e-9a7b-6c71b95bdbaa"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "notes",
+      "owner": {
+        "pid": 5120,
+        "started": "12120"
+      },
+      "shared_with": null,
+      "activity": "suspended",
+      "activity_source": "process stopped (SIGSTOP)",
+      "evidence": "exact process start identity and session registration (synthetic)",
+      "project": "~/notes",
+      "surface": "cli",
+      "surface_source": "Claude session registration entrypoint \"cli\"",
+      "model": "claude-haiku-5-5",
+      "effort": "low",
+      "version": "2.1.311",
+      "agent_type": null,
+      "last_activity_ms": 1794378600000,
+      "last_tool": "Write",
+      "started_at_ms": 1794376800000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 12000,
+        "context_capacity": 200000,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": "transcript per-message deduplicated request totals",
+        "context_source": "newest assistant call in the transcript",
+        "context_observed_at_ms": 1794378600000,
+        "output_since_start": null,
+        "context_capacity_source": "statusline cache context_window_size for this session"
+      },
+      "notes": [
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "claude-dev-72-reader",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "claude",
+      "home_id": "claude-0a9f66380f8f74f2",
+      "profile": "claude",
+      "conversation": {
+        "provider": "claude",
+        "home_id": "claude-0a9f66380f8f74f2",
+        "session_id": "67b982463f2d-demo-4c1e-9a7b-309192b2a10a"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "dev-72",
+      "owner": {
+        "pid": 6001,
+        "started": "13001"
+      },
+      "shared_with": {
+        "pid": 3812,
+        "started": "10812"
+      },
+      "activity": "idle",
+      "activity_source": "persisted session registration status",
+      "evidence": "exact process start identity and session registration (synthetic)",
+      "project": "~/Dev",
+      "surface": "cli",
+      "surface_source": "Claude session registration entrypoint \"cli\"",
+      "model": "claude-opus-5-5",
+      "effort": "high",
+      "version": "2.1.311",
+      "agent_type": null,
+      "last_activity_ms": null,
+      "last_tool": null,
+      "started_at_ms": 1794384000000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": null,
+        "context_capacity": null,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": null,
+        "context_source": null,
+        "context_observed_at_ms": null,
+        "output_since_start": null,
+        "context_capacity_source": null
+      },
+      "notes": [
+        "Conversation transcript accounted to likely writer PID 3812.",
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "codex-personal-garden",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "codex",
+      "home_id": "codex-83b24455d2733963",
+      "profile": "codex-personal",
+      "conversation": {
+        "provider": "codex",
+        "home_id": "codex-83b24455d2733963",
+        "session_id": "a9d2afd97d47-demo-4c1e-9a7b-a6d32537ddb0"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "Garden planner",
+      "owner": {
+        "pid": 9001,
+        "started": "16001"
+      },
+      "shared_with": null,
+      "activity": "waiting",
+      "activity_source": "rollout approval request",
+      "evidence": "exact process start identity and session registration (synthetic)",
+      "project": "~/Projects/garden",
+      "surface": "cli",
+      "surface_source": "Codex thread row originator \"codex-tui\"",
+      "model": "gpt-6.1",
+      "effort": "medium",
+      "version": "0.167.0",
+      "agent_type": null,
+      "last_activity_ms": 1794385760000,
+      "last_tool": "apply_patch",
+      "started_at_ms": 1794382800000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 80000,
+        "context_capacity": null,
+        "stored_total_tokens": 720000,
+        "observed_at_ms": null,
+        "source": "Codex threads.tokens_used stored cumulative total",
+        "context_source": "rollout token_count last_token_usage",
+        "context_observed_at_ms": 1794385760000,
+        "output_since_start": null,
+        "context_capacity_source": null
+      },
+      "notes": [
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "codex-work-api",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "codex",
+      "home_id": "codex-927ea2de9834d4ce",
+      "profile": "codex-work",
+      "conversation": {
+        "provider": "codex",
+        "home_id": "codex-927ea2de9834d4ce",
+        "session_id": "bec52882d4eb-demo-4c1e-9a7b-ea70f49744c1"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "API documentation",
+      "owner": {
+        "pid": 7801,
+        "started": "14801"
+      },
+      "shared_with": null,
+      "activity": "working",
+      "activity_source": "rollout turn events",
+      "evidence": "exact process start identity and session registration (synthetic)",
+      "project": "~/Dev/api",
+      "surface": "t3-code",
+      "surface_source": "Codex thread row originator \"T3 Code\"",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "version": "0.167.0",
+      "agent_type": null,
+      "last_activity_ms": 1794385798000,
+      "last_tool": "fileChange",
+      "started_at_ms": 1794380400000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 121000,
+        "context_capacity": 400000,
+        "stored_total_tokens": 1089000,
+        "observed_at_ms": null,
+        "source": "Codex threads.tokens_used stored cumulative total",
+        "context_source": "rollout token_count last_token_usage",
+        "context_observed_at_ms": 1794385798000,
+        "output_since_start": 8700,
+        "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
+      },
+      "notes": [
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "codex-work-api-explorer",
+      "parent_row_id": "codex-work-api",
+      "kind": "session",
+      "provider": "codex",
+      "home_id": "codex-927ea2de9834d4ce",
+      "profile": "codex-work",
+      "conversation": {
+        "provider": "codex",
+        "home_id": "codex-927ea2de9834d4ce",
+        "session_id": "da966649156d-demo-4c1e-9a7b-806a261d514f"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "Map endpoints",
+      "owner": {
+        "pid": 7801,
+        "started": "14801"
+      },
+      "shared_with": null,
+      "activity": "working",
+      "activity_source": "rollout turn events",
+      "evidence": "exact process start identity and session registration (synthetic)",
+      "project": "~/Dev/api",
+      "surface": "t3-code",
+      "surface_source": "Codex thread row originator \"T3 Code\"",
+      "model": "gpt-6.1-sol",
+      "effort": "medium",
+      "version": "0.167.0",
+      "agent_type": "explorer",
+      "last_activity_ms": 1794385796000,
+      "last_tool": "commandExecution",
+      "started_at_ms": 1794385500000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 33000,
+        "context_capacity": 400000,
+        "stored_total_tokens": 297000,
+        "observed_at_ms": null,
+        "source": "Codex threads.tokens_used stored cumulative total",
+        "context_source": "rollout token_count last_token_usage",
+        "context_observed_at_ms": 1794385796000,
+        "output_since_start": null,
+        "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
+      },
+      "notes": [
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "codex-work-bluetooth",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "codex",
+      "home_id": "codex-927ea2de9834d4ce",
+      "profile": "codex-work",
+      "conversation": {
+        "provider": "codex",
+        "home_id": "codex-927ea2de9834d4ce",
+        "session_id": "31b8e9f43b79-demo-4c1e-9a7b-07f3d0b03402"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "Debug Bluetooth pairing",
+      "owner": {
+        "pid": 7700,
+        "started": "14700"
+      },
+      "shared_with": null,
+      "activity": "idle",
+      "activity_source": "rollout turn events",
+      "evidence": "exact process start identity and session registration (synthetic)",
+      "project": "~/Dev/firmware",
+      "surface": "cli",
+      "surface_source": "Codex thread row originator \"codex-tui\"",
+      "model": "gpt-6.1-sol",
+      "effort": "xhigh",
+      "version": "0.167.0",
+      "agent_type": null,
+      "last_activity_ms": 1794371580000,
+      "last_tool": "commandExecution",
+      "started_at_ms": 1794370800000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 50000,
+        "context_capacity": 400000,
+        "stored_total_tokens": 450000,
+        "observed_at_ms": null,
+        "source": "Codex threads.tokens_used stored cumulative total",
+        "context_source": "rollout token_count last_token_usage",
+        "context_observed_at_ms": 1794371580000,
+        "output_since_start": 5100,
+        "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
+      },
+      "notes": [
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "codex-work-release",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "codex",
+      "home_id": "codex-927ea2de9834d4ce",
+      "profile": "codex-work",
+      "conversation": {
+        "provider": "codex",
+        "home_id": "codex-927ea2de9834d4ce",
+        "session_id": "bd48a825fe32-demo-4c1e-9a7b-a253276f97a6"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "Release checklist",
+      "owner": {
+        "pid": 7700,
+        "started": "14700"
+      },
+      "shared_with": null,
+      "activity": "shell",
+      "activity_source": "rollout user shell command",
+      "evidence": "exact process start identity and session registration (synthetic)",
+      "project": "~/Dev/release",
+      "surface": "exec",
+      "surface_source": "Codex thread row originator \"codex_exec\"",
+      "model": "gpt-6.1-sol",
+      "effort": "medium",
+      "version": "0.167.0",
+      "agent_type": null,
+      "last_activity_ms": 1794385799000,
+      "last_tool": "commandExecution",
+      "started_at_ms": 1794385380000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 372000,
+        "context_capacity": 400000,
+        "stored_total_tokens": 3348000,
+        "observed_at_ms": null,
+        "source": "Codex threads.tokens_used stored cumulative total",
+        "context_source": "rollout token_count last_token_usage",
+        "context_observed_at_ms": 1794385799000,
+        "output_since_start": null,
+        "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
+      },
+      "notes": [
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "codex-work-migration",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "codex",
+      "home_id": "codex-927ea2de9834d4ce",
+      "profile": "codex-work",
+      "conversation": {
+        "provider": "codex",
+        "home_id": "codex-927ea2de9834d4ce",
+        "session_id": "76a302d6dfa7-demo-4c1e-9a7b-371fb03fd37d"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "Old migration plan",
+      "owner": {
+        "pid": 7700,
+        "started": "14700"
+      },
+      "shared_with": null,
+      "activity": "unknown",
+      "activity_source": "exact live owner; turn state unavailable",
+      "evidence": "exact process start identity and session registration (synthetic)",
+      "project": "~/Dev/api",
+      "surface": "app-server",
+      "surface_source": "Codex thread row source \"vscode\", which the app-server writes for every client; no originator",
+      "model": "gpt-6.1-sol",
+      "effort": "high",
+      "version": "0.167.0",
+      "agent_type": null,
+      "last_activity_ms": 1794299400000,
+      "last_tool": null,
+      "started_at_ms": 1794295800000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": null,
+        "context_capacity": null,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": "Codex threads.tokens_used stored cumulative total",
+        "context_source": null,
+        "context_observed_at_ms": null,
+        "output_since_start": null,
+        "context_capacity_source": null
+      },
+      "notes": [
+        "No persisted turn state for this thread; activity is unknown.",
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "agy-uploader",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "antigravity",
+      "home_id": "antigravity-6eac5ba6dc275c5f",
+      "profile": "antigravity-cli",
+      "conversation": {
+        "provider": "antigravity",
+        "home_id": "antigravity-6eac5ba6dc275c5f",
+        "session_id": "e78e3595af25-demo-4c1e-9a7b-05d61a99b371"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "Fix the flaky upload test",
+      "owner": {
+        "pid": 8420,
+        "started": "15420"
+      },
+      "shared_with": null,
+      "activity": "idle",
+      "activity_source": "agy summary status \"CASCADE_RUN_STATUS_IDLE\", not_fully_idle 0, killed 0; newest step done",
+      "evidence": "open presence lock and exact process start identity (synthetic)",
+      "project": "~/Dev/uploader",
+      "surface": "cli",
+      "surface_source": "agy process without a subcommand",
+      "model": "gemini-4-pro",
+      "effort": null,
+      "version": null,
+      "agent_type": null,
+      "last_activity_ms": 1794385440000,
+      "last_tool": "run_command",
+      "started_at_ms": 1794376200000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 58000,
+        "context_capacity": null,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": null,
+        "context_source": "agy transcript: input and cache-read tokens of the newest model call",
+        "context_observed_at_ms": 1794385440000,
+        "output_since_start": 2600,
+        "context_capacity_source": null
+      },
+      "notes": [
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "agy-atlas",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "antigravity",
+      "home_id": "antigravity-6eac5ba6dc275c5f",
+      "profile": "antigravity-cli",
+      "conversation": {
+        "provider": "antigravity",
+        "home_id": "antigravity-6eac5ba6dc275c5f",
+        "session_id": "4e588f647e-demo-4c1e-9a7b-3b30dc63104c"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "Port the tile cache to Rust",
+      "owner": {
+        "pid": 8810,
+        "started": "15810"
+      },
+      "shared_with": null,
+      "activity": "working",
+      "activity_source": "agy's newest step is running",
+      "evidence": "open conversation database and exact process start identity (synthetic)",
+      "project": "~/Projects/atlas",
+      "surface": "t3-code",
+      "surface_source": "agy acp server started by \"t3-code\"",
+      "model": "gemini-4-pro",
+      "effort": null,
+      "version": null,
+      "agent_type": null,
+      "last_activity_ms": 1794385788000,
+      "last_tool": "run_command",
+      "started_at_ms": null,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 96400,
+        "context_capacity": null,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": null,
+        "context_source": "agy transcript: input and cache-read tokens of the newest model call",
+        "context_observed_at_ms": 1794385788000,
+        "output_since_start": 4300,
+        "context_capacity_source": null
+      },
+      "notes": [
+        "When its process took up this session is recorded nowhere TTAM reads, so its uptime is unknown.",
+        "Synthetic demo row."
+      ]
+    },
+    {
+      "row_id": "agy-atlas-reviewer",
+      "parent_row_id": "agy-atlas",
+      "kind": "session",
+      "provider": "antigravity",
+      "home_id": "antigravity-6eac5ba6dc275c5f",
+      "profile": "antigravity-cli",
+      "conversation": {
+        "provider": "antigravity",
+        "home_id": "antigravity-6eac5ba6dc275c5f",
+        "session_id": "a18f262315a6-demo-4c1e-9a7b-e780098454f1"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "Review the cache eviction",
+      "owner": {
+        "pid": 8810,
+        "started": "15810"
+      },
+      "shared_with": null,
+      "activity": "working",
+      "activity_source": "agy's newest step, a run_command call, is running",
+      "evidence": "open conversation database and exact process start identity (synthetic)",
+      "project": "~/Projects/atlas",
+      "surface": "t3-code",
+      "surface_source": "agy acp server started by \"t3-code\"",
+      "model": "gemini-4-flash",
+      "effort": null,
+      "version": null,
+      "agent_type": "Reviewer",
+      "last_activity_ms": 1794385798000,
+      "last_tool": "run_command",
+      "started_at_ms": 1794385620000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 31800,
+        "context_capacity": null,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": null,
+        "context_source": "agy transcript: input and cache-read tokens of the newest model call",
+        "context_observed_at_ms": 1794385798000,
+        "output_since_start": 1200,
+        "context_capacity_source": null
+      },
+      "notes": [
+        "Synthetic demo row."
+      ]
+    }
+  ],
+  "helpers": [
+    {
+      "owner": {
+        "pid": 7802,
+        "started": "14802"
+      },
+      "label": "Codex app server",
+      "detail": "VS Code · no loaded threads",
+      "provider": "codex",
+      "cpu_percent": 0.0,
+      "rss_bytes": 272629760
+    },
+    {
+      "owner": {
+        "pid": 7690,
+        "started": "14690"
+      },
+      "label": "Codex daemon supervisor",
+      "detail": null,
+      "provider": "codex",
+      "cpu_percent": 0.0,
+      "rss_bytes": 25165824
+    },
+    {
+      "owner": {
+        "pid": 7740,
+        "started": "14740"
+      },
+      "label": "Codex node launcher",
+      "detail": null,
+      "provider": "codex",
+      "cpu_percent": 0.0,
+      "rss_bytes": 54525952
+    },
+    {
+      "owner": {
+        "pid": 4410,
+        "started": "11410"
+      },
+      "label": "Claude CLI",
+      "detail": "no session registration",
+      "provider": "claude",
+      "cpu_percent": 0.0,
+      "rss_bytes": 100663296
+    },
+    {
+      "owner": {
+        "pid": 4420,
+        "started": "11420"
+      },
+      "label": "Claude CLI",
+      "detail": "no prompt seen, sdk-cli session",
+      "provider": "claude",
+      "cpu_percent": 0.0,
+      "rss_bytes": 197132288
+    }
+  ],
+  "resources": [
+    {
+      "owner": {
+        "pid": 41230,
+        "started": "48230"
+      },
+      "cpu_percent": 23.4,
+      "rss_bytes": 432013312,
+      "cpu_history": [
+        3.0,
+        8.0,
+        12.0,
+        30.0,
+        22.0,
+        18.0,
+        26.0,
+        40.0,
+        31.0,
+        24.0,
+        19.0,
+        23.4
+      ]
+    },
+    {
+      "owner": {
+        "pid": 3812,
+        "started": "10812"
+      },
+      "cpu_percent": 0.0,
+      "rss_bytes": 398458880,
+      "cpu_history": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "owner": {
+        "pid": 5520,
+        "started": "12520"
+      },
+      "cpu_percent": 2.1,
+      "rss_bytes": 304087040,
+      "cpu_history": [
+        1.0,
+        4.0,
+        2.0,
+        2.0,
+        3.0,
+        1.0,
+        2.1
+      ]
+    },
+    {
+      "owner": {
+        "pid": 5120,
+        "started": "12120"
+      },
+      "cpu_percent": 0.0,
+      "rss_bytes": 157286400,
+      "cpu_history": [
+        0.4,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "owner": {
+        "pid": 6001,
+        "started": "13001"
+      },
+      "cpu_percent": 0.1,
+      "rss_bytes": 220200960,
+      "cpu_history": [
+        0.0,
+        0.1
+      ]
+    },
+    {
+      "owner": {
+        "pid": 9001,
+        "started": "16001"
+      },
+      "cpu_percent": 0.4,
+      "rss_bytes": 178257920,
+      "cpu_history": [
+        0.0,
+        1.0,
+        0.4
+      ]
+    },
+    {
+      "owner": {
+        "pid": 7801,
+        "started": "14801"
+      },
+      "cpu_percent": 6.8,
+      "rss_bytes": 230686720,
+      "cpu_history": [
+        2.0,
+        5.0,
+        9.0,
+        4.0,
+        7.0,
+        8.0,
+        6.8
+      ]
+    },
+    {
+      "owner": {
+        "pid": 7700,
+        "started": "14700"
+      },
+      "cpu_percent": 1.2,
+      "rss_bytes": 356515840,
+      "cpu_history": [
+        0.8,
+        1.5,
+        3.9,
+        1.1,
+        1.2
+      ]
+    },
+    {
+      "owner": {
+        "pid": 8420,
+        "started": "15420"
+      },
+      "cpu_percent": 0.0,
+      "rss_bytes": 167772160,
+      "cpu_history": [
+        0.3,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "owner": {
+        "pid": 8810,
+        "started": "15810"
+      },
+      "cpu_percent": 4.6,
+      "rss_bytes": 283115520,
+      "cpu_history": [
+        1.2,
+        3.4,
+        5.8,
+        4.1,
+        6.2,
+        4.6
+      ]
+    }
+  ],
+  "diagnostics": [
+    {
+      "severity": "info",
+      "source": "demo",
+      "message": "Synthetic data. No agent files or processes were read."
+    },
+    {
+      "severity": "warning",
+      "source": "claude",
+      "message": "1 workflow member has an unverified transcript identity; it is omitted."
+    },
+    {
+      "severity": "warning",
+      "source": "codex:codex-work",
+      "message": "1 loaded thread has no persisted turn state; its activity is unknown."
+    },
+    {
+      "severity": "info",
+      "source": "account_usage",
+      "message": "Live usage is off here; this reading comes from cached usage."
+    },
+    {
+      "severity": "info",
+      "source": "antigravity:antigravity-cli",
+      "message": "Idle sessions of 1 agy acp process are not shown: agy lets an idle conversation go after about 30 seconds, and an ACP session leaves nothing else that ties it to its process."
+    }
+  ],
+  "events": [
+    {
+      "at_ms": 1794385799000,
+      "message": "Observed scan fixtures",
+      "kind": "started",
+      "provider": "claude",
+      "label": "scan fixtures",
+      "row_id": "claude-ttam-ui-scout"
+    },
+    {
+      "at_ms": 1794385620000,
+      "message": "Observed Review the cache eviction",
+      "kind": "started",
+      "provider": "antigravity",
+      "label": "Review the cache eviction",
+      "row_id": "agy-atlas-reviewer"
+    },
+    {
+      "at_ms": 1794385560000,
+      "message": "Observed Audit renderer parity",
+      "kind": "started",
+      "provider": "claude",
+      "label": "Audit renderer parity",
+      "row_id": "claude-ttam-ui-explore"
+    },
+    {
+      "at_ms": 1794385380000,
+      "message": "Observed Release checklist",
+      "kind": "started",
+      "provider": "codex",
+      "label": "Release checklist",
+      "row_id": "codex-work-release"
+    },
+    {
+      "at_ms": 1794385260000,
+      "message": "No longer observed: Draft the tile format notes",
+      "kind": "ended",
+      "provider": "antigravity",
+      "label": "Draft the tile format notes",
+      "row_id": null
+    },
+    {
+      "at_ms": 1794385080000,
+      "message": "sdk-docs-6f: waiting",
+      "kind": "state",
+      "provider": "claude",
+      "label": "sdk-docs-6f",
+      "row_id": "claude-sdk-docs"
+    },
+    {
+      "at_ms": 1794384900000,
+      "message": "No longer observed: Lint the workspace",
+      "kind": "ended",
+      "provider": "claude",
+      "label": "Lint the workspace",
+      "row_id": null
+    },
+    {
+      "at_ms": 1794384000000,
+      "message": "Observed dev-72",
+      "kind": "started",
+      "provider": "claude",
+      "label": "dev-72",
+      "row_id": "claude-dev-72"
+    },
+    {
+      "at_ms": 1794382800000,
+      "message": "Garden planner: waiting",
+      "kind": "state",
+      "provider": "codex",
+      "label": "Garden planner",
+      "row_id": "codex-personal-garden"
+    },
+    {
+      "at_ms": 1794377520000,
+      "message": "No longer observed: Nightly import",
+      "kind": "ended",
+      "provider": "codex",
+      "label": "Nightly import",
+      "row_id": null
+    }
+  ],
+  "account_usage": [
+    {
+      "provider": "claude",
+      "home_id": "claude-0a9f66380f8f74f2",
+      "profile": "claude",
+      "same_account": null,
+      "plan": "Max 20x",
+      "windows": [
+        {
+          "scope": null,
+          "kind": "session",
+          "label": null,
+          "used_percent": 6.0,
+          "window_minutes": 300,
+          "resets_at_ms": 1794394560000,
+          "limited": null,
+          "observed_at_ms": 1794385798000
+        },
+        {
+          "scope": null,
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 36.0,
+          "window_minutes": 10080,
+          "resets_at_ms": 1794623400000,
+          "limited": null,
+          "observed_at_ms": 1794385798000
+        },
+        {
+          "scope": "Fable",
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 58.0,
+          "window_minutes": 10080,
+          "resets_at_ms": 1794623400000,
+          "limited": null,
+          "observed_at_ms": 1794385798000
+        }
+      ],
+      "observed_at_ms": 1794385798000,
+      "source": "live Claude usage service",
+      "note": null,
+      "status": {
+        "live": true,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": "extra usage 12%",
+        "unusable_sign_in": null
+      },
+      "reset_credits": {
+        "reading": {
+          "available": 2,
+          "next_expires_at_ms": 1794753000000,
+          "observed_at_ms": 1794385760000
+        },
+        "error": null,
+        "unavailable": null
+      }
+    },
+    {
+      "provider": "codex",
+      "home_id": "codex-927ea2de9834d4ce",
+      "profile": "codex-work",
+      "same_account": null,
+      "plan": "business",
+      "windows": [
+        {
+          "scope": null,
+          "kind": "session",
+          "label": null,
+          "used_percent": 88.0,
+          "window_minutes": 300,
+          "resets_at_ms": 1794384600000,
+          "limited": null,
+          "observed_at_ms": 1794375000000
+        },
+        {
+          "scope": null,
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 71.0,
+          "window_minutes": 10080,
+          "resets_at_ms": 1794731400000,
+          "limited": null,
+          "observed_at_ms": 1794375000000
+        }
+      ],
+      "observed_at_ms": 1794375000000,
+      "source": "cached Codex rollout rate_limits",
+      "note": "Cached observation; current limits may differ.",
+      "status": {
+        "live": false,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": null
+    },
+    {
+      "provider": "codex",
+      "home_id": "codex-83b24455d2733963",
+      "profile": "codex-personal",
+      "same_account": null,
+      "plan": "plus",
+      "windows": [
+        {
+          "scope": null,
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 100.0,
+          "window_minutes": 10080,
+          "resets_at_ms": 1794871800000,
+          "limited": null,
+          "observed_at_ms": 1794385740000
+        }
+      ],
+      "observed_at_ms": 1794385740000,
+      "source": "live Codex app-server account query",
+      "note": null,
+      "status": {
+        "live": true,
+        "refreshing": false,
+        "limited": "weekly",
+        "credits": {
+          "has_credits": true,
+          "unlimited": false,
+          "balance": "1,200"
+        },
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": null
+    },
+    {
+      "provider": "antigravity",
+      "home_id": "antigravity-6eac5ba6dc275c5f",
+      "profile": "antigravity-cli",
+      "same_account": null,
+      "plan": null,
+      "windows": [
+        {
+          "scope": "Gemini Models",
+          "kind": "session",
+          "label": null,
+          "used_percent": 15.0,
+          "window_minutes": 300,
+          "resets_at_ms": 1794397200000,
+          "limited": null,
+          "observed_at_ms": 1794385780000
+        },
+        {
+          "scope": "Gemini Models",
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 30.0,
+          "window_minutes": 10080,
+          "resets_at_ms": 1794904200000,
+          "limited": null,
+          "observed_at_ms": 1794385780000
+        },
+        {
+          "scope": "Claude and GPT models",
+          "kind": "session",
+          "label": null,
+          "used_percent": 0.0,
+          "window_minutes": 300,
+          "resets_at_ms": null,
+          "limited": null,
+          "observed_at_ms": 1794385780000
+        },
+        {
+          "scope": "Claude and GPT models",
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 0.0,
+          "window_minutes": 10080,
+          "resets_at_ms": null,
+          "limited": null,
+          "observed_at_ms": 1794385780000
+        },
+        {
+          "scope": "Gemini 4 Argon",
+          "kind": "weekly",
+          "label": null,
+          "used_percent": 0.0,
+          "window_minutes": 10080,
+          "resets_at_ms": null,
+          "limited": null,
+          "observed_at_ms": 1794385780000
+        }
+      ],
+      "observed_at_ms": 1794385780000,
+      "source": "live Antigravity quota summary",
+      "note": null,
+      "status": {
+        "live": true,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": null,
+        "extra_usage": null,
+        "unusable_sign_in": null
+      },
+      "reset_credits": null
+    }
+  ]
+}

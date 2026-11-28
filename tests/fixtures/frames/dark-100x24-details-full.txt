@@ -1,0 +1,24 @@
+  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
+ ╭ DETAILS · Debug Bluetooth pairing ─────────────────────────────────────────────────────────────╮ 
+ │ IDENTITY                                                                                       │ 
+ │ liveness  verified · exact live process identity                                               │ 
+ │ pid       7700 · host shared by 3 threads                                                      │ 
+ │ session   31b8e9f4…                                                                            │ 
+ │ version   0.167.0                                                                              │ 
+ │ surface   CLI · Codex thread row originator "codex-tui"                                        │ 
+ │ uptime    4h10                                                                                 │ 
+ │ evidence  exact process start identity and session registration (synthetic)                    │ 
+ │                                                                                                │ 
+ │ ACTIVITY                                                                                       │ 
+ │ state     idle                                                                                 │ 
+ │ source    rollout turn events                                                                  │ 
+ │ last      3h57 ago · shell                                                                     │ 
+ │ model     gpt-6.1-sol                                                                          │ 
+ │ effort    xhigh                                                                                │ 
+ │ project   ~/Dev/firmware                                                                       │ 
+ │                                                                                                │ 
+ │ RESOURCES AND USAGE                                                                            │ 
+ │ cpu/mem   host 7700 · 1.2% · 340M · counted once for 3 threads                                 │ 
+ │ context   50k of 400k (12%) · rollout token_count last_token_usage · 3h57 ago                  │ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 25 ↓ ─╯ 
+   q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  

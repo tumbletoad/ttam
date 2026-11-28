@@ -1,0 +1,62 @@
+name: check
+
+# A draft pull request runs nothing: drafts are pushed to often, and a run on each push would only
+# queue. A pull request is checked when it is opened ready, marked ready, and on every push after
+# that. Main is checked on every push.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run. Runs on main all finish, so every commit on
+# main gets a completed check.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # A cold build of the bundled SQLite and the test suite take a few minutes on the slower
+    # Windows runner. The limit only stops a hung run.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The toolchain, with rustfmt and clippy, comes from rust-toolchain.toml. Without arguments
+      # rustup installs exactly that toolchain, so CI builds with the same compiler as a checkout.
+      # The version lines show in the log what ran.
+      - run: rustup toolchain install
+      - run: rustc --version && cargo fmt --version && cargo clippy --version
+
+      # Caches the cargo registry and the target directory, keyed by the toolchain and Cargo.lock.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # The web page's checks in cargo test (tests/web_page.rs) need Node and TypeScript, the one
+      # package of package-lock.json, installed without running any package's scripts.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+
+      # cargo fmt resolves no dependencies, so it takes no --locked. Every other step does:
+      # Cargo.lock is committed, and a build that would change it fails.
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked --all-targets
+      - run: cargo build --locked --release
+
+      # The capture sanitiser must never let an input value through: standard library only.
+      - run: python tools/debug/test_capture.py

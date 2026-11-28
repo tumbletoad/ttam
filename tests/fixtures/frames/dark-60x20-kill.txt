@@ -1,0 +1,20 @@
+  ◆    agents 12    working 7    waiting 2      ● 08:30:00  
+ ╭────────────────────────────────────────────────────────╮ 
+ │ STATE         AGENT                  CONTEXT      LAST │ 
+ │ ────────────────────────────────────────────────────── │ 
+ │ ╭ KILL ──────────────────────────────────────────────╮ │ 
+ │ │ End this agent's process?                          │ │ 
+ │ │                                                    │ │ 
+ │ │ Agent      Garden planner                          │ │ 
+ │ │ Provider   Codex                                   │ │ 
+ │ │ Project    ~/Projects/garden                       │ │ 
+ │ │ PID        9001, up 50m                            │ │ 
+ │ │ Also ends  nothing else                            │ │ 
+ │ │ Stop       SIGTERM (graceful)                      │ │ 
+ │ │                                                    │ │ 
+ │ │  y  kill    any other key  cancel                  │ │ 
+ │ ╰────────────────────────────────────────────────────╯ │ 
+ │ ▍CODEX · codex-personal     ✗ week 100%  ● 1m          │ 
+ │›◆ waiting     Garden planner           80k    ?    40s │ 
+ ╰───────────────────────────────────────── 5–17 of 21 ↕ ─╯ 
+   y  kill   any other key  cancel                ◐ 2 gaps  

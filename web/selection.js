@@ -1,0 +1,72 @@
+// Which row of AGENTS has the keyboard's focus and which one is chosen, the
+// one thing a person changes on this page. Choosing a row shows its DETAILS:
+// it sends nothing and is kept nowhere but in the page's memory.
+
+/**
+ * `focus` is the row the keys move from, `chosen` the row DETAILS shows.
+ * @typedef {{ readonly focus: string | null, readonly chosen: string | null }} Selection
+ */
+
+/** @type {Selection} */
+export const NOTHING = { focus: null, chosen: null };
+
+/** Rows that PageUp and PageDown move by. */
+export const PAGE = 10;
+
+/**
+ * The selection after a key, over the agent rows in their order, or null for
+ * a key the table leaves to the browser. While a row is chosen, the choice
+ * follows the focus, as the terminal's DETAILS follows its selection. Enter
+ * and Space pick the focused row as a click does.
+ * @param {Selection} selection
+ * @param {readonly string[]} ids
+ * @param {string} key
+ * @returns {Selection | null}
+ */
+export function afterKey(selection, ids, key) {
+  if (key === "Escape") return selection.chosen === null ? null : { ...selection, chosen: null };
+  if (key === "Enter" || key === " ") {
+    const focus = selection.focus ?? ids[0] ?? null;
+    return focus === null ? null : afterPick(selection, focus);
+  }
+  const steps = { ArrowDown: 1, ArrowUp: -1, PageDown: PAGE, PageUp: -PAGE, Home: -Infinity, End: Infinity };
+  if (!Object.hasOwn(steps, key) || ids.length === 0) return null;
+  const at = selection.focus === null ? -1 : ids.indexOf(selection.focus);
+  const step = steps[/** @type {keyof typeof steps} */ (key)];
+  const index = at === -1 ? (step > 0 ? 0 : ids.length - 1) : Math.min(Math.max(at + step, 0), ids.length - 1);
+  const focus = /** @type {string} */ (ids[index]);
+  return { focus, chosen: selection.chosen === null ? null : focus };
+}
+
+/**
+ * The selection after a pointer picks a row: the row is chosen, or no longer
+ * chosen when it was.
+ * @param {Selection} selection
+ * @param {string} id
+ * @returns {Selection}
+ */
+export function afterPick(selection, id) {
+  return { focus: id, chosen: selection.chosen === id ? null : id };
+}
+
+/**
+ * The selection over a new answer's rows: a row that is gone is neither
+ * focused nor chosen.
+ * @param {Selection} selection
+ * @param {readonly string[]} ids
+ * @returns {Selection}
+ */
+export function settle(selection, ids) {
+  const keep = (/** @type {string | null} */ id) => (id !== null && ids.includes(id) ? id : null);
+  const next = { focus: keep(selection.focus), chosen: keep(selection.chosen) };
+  return next.focus === selection.focus && next.chosen === selection.chosen ? selection : next;
+}
+
+/**
+ * The row that Tab lands on: the focused one, the chosen one, else the first.
+ * @param {Selection} selection
+ * @param {readonly string[]} ids
+ */
+export function tabStop(selection, ids) {
+  return selection.focus ?? selection.chosen ?? ids[0] ?? null;
+}

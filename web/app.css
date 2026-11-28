@@ -1,0 +1,728 @@
+/* The top bar and the panes. The browser sizes them; a narrow page leaves
+   out what matters least, in the terminal's order. Every colour is a role of
+   /theme.css. */
+
+body {
+  font-variant-ligatures: none;
+}
+
+/* A cell's text in its terminal role. */
+.r-bright { color: var(--fg-bright); }
+.r-text { color: var(--fg-text); }
+.r-soft { color: var(--fg-soft); }
+.r-subtle { color: var(--fg-subtle); }
+.r-dim { color: var(--fg-dim); }
+.r-faint { color: var(--fg-faint); }
+.r-shade { color: var(--fg-shade); }
+.r-track { color: var(--line-track); }
+.r-rule { color: var(--line-rule); }
+.r-accent { color: var(--fg-accent); }
+.r-green { color: var(--fg-green); }
+.r-yellow { color: var(--fg-yellow); }
+.r-red { color: var(--fg-red); }
+.r-purple { color: var(--fg-purple); }
+.r-orange { color: var(--fg-orange); }
+.r-provider { color: var(--provider); }
+.bold { font-weight: bold; }
+.italic { font-style: italic; }
+/* A reported row's state keeps its hue here: the terminal's paler blend
+   falls under 4.5:1 on the light page, and the italic word still marks it. */
+
+/* The top bar's items in order, on as many lines as they need, the host and
+   the clock together at the right end of the last. A narrow bar leaves out
+   the title's words, the machine's figures and the host, and cuts an item
+   longer than a line. */
+header {
+  container: bar / inline-size;
+}
+
+#bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 0 3ch;
+  padding: 0 1ch 4px;
+  white-space: pre;
+}
+
+#bar-left {
+  display: contents;
+}
+
+#bar-right {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 3ch;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+
+#bar .item {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container bar (width < 64ch) {
+  #bar,
+  #bar-right {
+    column-gap: 2ch;
+  }
+
+  [data-key="title"] > :not(:first-child),
+  [data-key="rule"],
+  [data-key="cpu"],
+  [data-key="mem"],
+  [data-key="load"],
+  [data-key="host"] {
+    display: none;
+  }
+}
+
+/* Every pane one under the other, at every width: a person scrolls. */
+main {
+  display: flex;
+  flex-direction: column;
+  gap: 1lh;
+}
+
+.pane {
+  position: relative;
+  border: 1px solid var(--line-track);
+  border-radius: 6px;
+  padding: 0 1ch;
+  min-width: 0;
+}
+
+.pane[data-stale] {
+  border-color: var(--fg-red);
+}
+
+/* A card's title sits in its top border, as the terminal's does. */
+.card {
+  padding-block: 0.25lh 0.5lh;
+}
+
+.card-title {
+  position: absolute;
+  top: -0.75lh;
+  left: 1ch;
+  margin: 0;
+  padding: 0 1ch;
+  font: inherit;
+  background: var(--bg-page);
+  white-space: pre;
+  max-width: calc(100% - 2ch);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card > :not(.card-title) {
+  margin-top: 0.5lh;
+}
+
+/* PLAN: a block per account, in as many columns as hold the terminal's
+   narrowest block (a 20-cell label and the figures' 24, with its padding
+   and rule), one per block at most, which share the pane's width. A longer
+   label is cut where its block has no room, and its title names it. Below
+   35 cells the pane scrolls sideways. The rules between blocks are their
+   borders; the first column's and band's lie outside. The pane clips
+   what a screen reader alone hears, too. */
+#plan-body {
+  position: relative;
+  overflow-x: auto;
+}
+
+#plan {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(47ch + 1px)), 1fr));
+  margin: -1px 0 0 -1px;
+}
+
+.block {
+  min-width: 35ch;
+  padding: 0.25lh 1.5ch;
+  border-block-start: 1px solid var(--line-track);
+  border-inline-start: 1px solid var(--line-track);
+  cursor: pointer;
+}
+
+/* The head is the block's button. The state goes to a line of its own
+   where the names leave it no room. */
+.b-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 1ch;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: inherit;
+}
+
+.b-head:focus-visible {
+  outline: 2px dashed var(--fg-accent);
+  outline-offset: 0;
+}
+
+/* An open block's details, as the terminal's U panel writes them: labels
+   in a column as wide as the longest, text that wraps after it. Their text
+   is for reading and selecting, not a place to close the block. */
+.b-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 2ch;
+  margin-block-start: 0.25lh;
+  padding-block: 0.25lh;
+  border-block-start: 1px dashed var(--line-track);
+  cursor: auto;
+}
+
+.b-line,
+.b-field {
+  grid-column: 1 / -1;
+}
+
+.b-field {
+  display: grid;
+  grid-template-columns: subgrid;
+}
+
+.b-key {
+  white-space: pre;
+}
+
+.b-line,
+.b-value {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.b-names,
+.b-reason {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.b-state,
+.b-item {
+  white-space: pre;
+}
+
+/* Mark, label and figures in the terminal's slots: the figures keep their
+   22 cells and the label takes the rest. */
+.b-limit {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr) 22ch;
+  white-space: pre;
+}
+
+.b-own {
+  grid-template-columns: 2ch auto;
+}
+
+.b-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.b-extras {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 3ch;
+}
+
+.b-extras,
+.b-reason {
+  padding-inline-start: 2ch;
+}
+
+/* One track per column in the terminal's order. The columns the terminal
+   narrows give way down to the narrowest width their cells allow, and the
+   browser cuts their text. A column with no cell shown takes no room. */
+#agents-pane {
+  container: agents / inline-size;
+}
+
+#agents {
+  display: grid;
+  grid-template-columns:
+    [state] max-content
+    [surface] minmax(auto, max-content)
+    [agent] minmax(auto, max-content)
+    [project] minmax(auto, max-content)
+    [model] minmax(auto, max-content)
+    [context] max-content
+    [last] minmax(auto, max-content)
+    [up] max-content
+    [cpu] max-content
+    [mem] max-content
+    [pid] max-content
+    [end];
+  justify-content: start;
+  overflow-x: auto;
+}
+
+#agents > [role="row"] {
+  display: grid;
+  grid-column: state / end;
+  grid-template-columns: subgrid;
+}
+
+/* A chosen row has a 2 px outline, the focused one a dashed one. */
+#agents > [data-row-id] {
+  cursor: pointer;
+  outline-offset: -2px;
+}
+
+#agents > [data-chosen] {
+  outline: 2px solid var(--fg-dim);
+}
+
+#agents > [data-row-id]:focus-visible {
+  outline: 2px dashed var(--fg-accent);
+}
+
+#agents > [data-chosen]:focus-visible {
+  outline-style: double;
+  outline-width: 3px;
+}
+
+.cell {
+  min-width: 0;
+  overflow: hidden;
+  padding-inline-start: 2ch;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+.a-right {
+  text-align: right;
+}
+
+.head {
+  color: var(--fg-dim);
+  border-bottom: 1px solid var(--line-rule);
+}
+
+.c-state { grid-column: state; padding-inline-start: 0; }
+/* The terminal's narrowest width for a column it narrows, and the gap. A
+   long path keeps its end, where the project's name is. */
+.c-surface { grid-column: surface; min-width: 6ch; }
+.c-agent { grid-column: agent; min-width: 18ch; }
+.c-project { grid-column: project; min-width: 9ch; direction: rtl; text-align: left; }
+.c-project > * { direction: ltr; unicode-bidi: isolate; }
+.c-model { grid-column: model; min-width: 7ch; }
+.c-context { grid-column: context; }
+.c-last { grid-column: last; min-width: 6ch; }
+.c-up { grid-column: up; }
+.c-cpu { grid-column: cpu; }
+.c-mem { grid-column: mem; }
+.c-pid { grid-column: pid; }
+.c-all { grid-column: state / end; padding-inline-start: 0; color: var(--fg-dim); }
+
+/* A group's line and a shared host's: the title from the start, the
+   group's usage 3 cells after it, the host's label just before its CPU,
+   MEM and PID. The title takes the room the columns leave it and sizes
+   none of them, as in the terminal: a hidden column's track would
+   otherwise grow to hold it. A label that does not fit beside the title
+   wraps onto a second line, which the cell's one line hides. The usage
+   takes the room the title and the label leave, as in the terminal, and
+   shows whole or not at all: after the empty item before it, what does not
+   fit wraps onto its own hidden line. */
+.c-title {
+  contain: inline-size;
+  grid-column: state / cpu;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2ch;
+  height: 1lh;
+  padding-inline-start: 0;
+}
+
+.c-title .usage {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  height: 1lh;
+  overflow: hidden;
+}
+
+.c-title .usage::before {
+  content: "";
+  height: 1lh;
+}
+
+.c-title .said {
+  flex: none;
+  margin-inline-start: 1ch;
+}
+
+.c-title .title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.c-title .label {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.l-pid,
+.short {
+  display: none;
+}
+
+.group {
+  margin-top: 1lh;
+}
+
+.head + .group {
+  margin-top: 0;
+}
+
+/* A narrower table leaves columns out in the terminal's order, first PID,
+   last LAST ACTIVITY, at widths that leave each kept column its narrowest
+   width. A shared host's PID then joins its label. Below 64 cells CONTEXT and LAST take their short
+   forms, and below 36 STATE keeps its glyph, its word still heard. */
+@container agents (width < 150ch) {
+  .c-pid,
+  .c-up,
+  .c-mem {
+    display: none;
+  }
+
+  .l-pid {
+    display: inline;
+  }
+}
+
+@container agents (width < 128ch) {
+  .c-project,
+  .c-surface {
+    display: none;
+  }
+}
+
+@container agents (width < 100ch) {
+  .c-model,
+  .c-cpu {
+    display: none;
+  }
+}
+
+@container agents (width < 64ch) {
+  .full {
+    display: none;
+  }
+
+  .short {
+    display: inline;
+  }
+}
+
+@container agents (width < 48ch) {
+  .c-context {
+    display: none;
+  }
+}
+
+@container agents (width < 36ch) {
+  .c-last {
+    display: none;
+  }
+
+  .c-state > :nth-child(2),
+  .head .c-state {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* DETAILS: three columns when wide, two at medium widths, else one, at the
+   terminal's widths; a long value wraps where the terminal's card cuts it. */
+#details-pane {
+  container: details / inline-size;
+}
+
+#details {
+  display: grid;
+  gap: 1lh 3ch;
+}
+
+@container details (width >= 112ch) {
+  #details {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container details (76ch <= width < 112ch) {
+  #details {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #details > :nth-child(3) {
+    grid-column: 2;
+  }
+}
+
+.d-title {
+  margin: 0;
+  font: inherit;
+  font-weight: bold;
+}
+
+.d-fields {
+  margin: 0;
+}
+
+.d-field {
+  display: grid;
+  grid-template-columns: 10ch minmax(0, 1fr);
+}
+
+.d-field dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+#events,
+#coverage {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.event {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr);
+}
+
+.e-age,
+.e-mark {
+  white-space: pre;
+}
+
+.e-what,
+.note {
+  overflow-wrap: anywhere;
+}
+
+/* A note's wrapped lines start under its text, not under its mark. */
+.note {
+  padding-inline-start: 2ch;
+  text-indent: -2ch;
+}
+
+/* The label takes at most 26 cells and half the card, as in the terminal;
+   the detail takes the rest, and the browser cuts either. */
+#helpers {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+#helpers td {
+  padding: 0 0 0 2ch;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#helpers .h-label {
+  width: min(28ch, 50%);
+  padding-inline-start: 0;
+}
+
+#helpers .h-mem {
+  width: 7ch;
+}
+
+#helpers .h-pid {
+  width: 9ch;
+}
+
+/* A narrow screen gives the cells every pixel it can: smaller type, a
+   narrower margin and panes that run edge to edge, so that a phone keeps
+   STATE, AGENT, CONTEXT and LAST. */
+@media (width < 600px) {
+  html {
+    font-size: 13px;
+  }
+
+  body {
+    padding: 8px 0;
+  }
+
+  header {
+    padding-inline: 8px;
+  }
+
+  .pane {
+    border-inline: none;
+    border-radius: 0;
+    padding-inline: 8px;
+  }
+
+  #bar {
+    padding-inline: 0;
+  }
+
+  /* A touch screen has no pointer to show a cut label's whole text. */
+  #helpers .h-label,
+  #helpers .h-detail {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (forced-colors: active) {
+  /* A meter's empty part and its filled part must not read as one line. */
+  .r-track {
+    forced-color-adjust: none;
+    color: GrayText;
+  }
+
+  #agents > [data-chosen] {
+    outline-color: Highlight;
+  }
+
+  #agents > [data-row-id]:focus-visible {
+    outline-color: CanvasText;
+  }
+
+  .pane,
+  .card-title {
+    forced-color-adjust: auto;
+  }
+}
+
+/* Ending a session: the openers at the foot of DETAILS, the message line
+   above it, which outlives the row, and the dialog. A phone's buttons are
+   at least 44 px tall. */
+#end-message:empty {
+  display: contents;
+}
+
+#end-message {
+  padding: 0 1ch;
+  color: var(--fg-subtle);
+  overflow-wrap: anywhere;
+}
+
+#end-message[data-role="yellow"] { color: var(--fg-yellow); }
+#end-message[data-role="green"] { color: var(--fg-green); }
+#end-message[data-role="red"] { color: var(--fg-red); }
+
+#end-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5lh 2ch;
+}
+
+#end-actions button,
+#end-buttons button,
+#end-wait {
+  font: inherit;
+  color: var(--fg-bright);
+  background: var(--bg-page);
+  border: 1px solid var(--line-track);
+  border-radius: 4px;
+  padding: 0.25lh 2ch;
+  cursor: pointer;
+}
+
+#end-actions button[aria-busy="true"] {
+  cursor: progress;
+  color: var(--fg-dim);
+}
+
+#end-dialog {
+  width: min(64ch, 100% - 32px);
+  max-width: none;
+  color: var(--fg-text);
+  background: var(--bg-page);
+  border: 1px solid var(--line-track);
+  border-radius: 6px;
+  padding: 0.5lh 2ch;
+}
+
+#end-dialog::backdrop {
+  background: var(--bg-page);
+  opacity: 0.85;
+}
+
+#end-heading {
+  margin: 0 0 0.5lh;
+  font: inherit;
+  font-weight: bold;
+  color: var(--fg-bright);
+}
+
+#end-note {
+  color: var(--fg-subtle);
+  margin-bottom: 0.5lh;
+}
+
+#end-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 2ch;
+  margin: 0 0 1lh;
+}
+
+#end-facts dt {
+  color: var(--fg-dim);
+}
+
+#end-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+#end-buttons {
+  display: flex;
+  justify-content: end;
+  gap: 0.5lh 2ch;
+}
+
+#end-buttons #end-confirm {
+  color: var(--fg-red);
+  border-color: var(--fg-red);
+}
+
+#end-buttons [data-forced="true"] {
+  font-weight: bold;
+}
+
+/* The confirm button's stand-in until the dialog is ready, in its place
+   and size: text, not a control. */
+#end-wait {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-dim);
+  cursor: not-allowed;
+}
+
+@media (width < 600px) {
+  #end-actions button,
+  #end-buttons button,
+  #end-wait {
+    min-height: 44px;
+  }
+
+  #end-buttons {
+    flex-direction: column;
+  }
+}

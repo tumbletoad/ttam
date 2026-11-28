@@ -1,0 +1,602 @@
+// The AGENTS pane as the terminal view builds it (src/ui.rs, View::build and
+// cell): groups per provider and home, each session's tree of subagents, who
+// owns which process, and every cell's text and role, at a width where
+// nothing is cut. app.css sizes the columns, cuts their text and leaves
+// columns out on a narrow page; CONTEXT and LAST also carry the short form a
+// narrow table shows.
+import { age, blank, bytes, clean, f32, fixed, outTokens, percent, plural, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, tokens, toolLabel, trim } from "./cells.js";
+
+/** @typedef {import("./cells.js").Seg} Seg */
+/** @typedef {import("./wire.js").Snapshot} Snapshot */
+/** @typedef {import("./wire.js").Agent} Agent */
+/** @typedef {import("./wire.js").ProcessKey} ProcessKey */
+/** @typedef {import("./wire.js").ResourceUsage} ResourceUsage */
+/** @typedef {import("./wire.js").ProviderInfo} ProviderInfo */
+/** @typedef {import("./plan.js").GroupUsage} GroupUsage */
+
+/** @typedef {"state" | "surface" | "agent" | "project" | "model" | "context" | "last" | "up" | "cpu" | "mem" | "pid"} Column */
+
+/** AGENTS.md fixes this order; whatever is shown keeps it. @type {readonly Column[]} */
+const COLUMN_ORDER = ["state", "surface", "agent", "project", "model", "context", "last", "up", "cpu", "mem", "pid"];
+
+/** Each column's header, and the short one a narrow table writes. @type {Readonly<Record<Column, { label: string, short?: string, align: "left" | "right" }>>} */
+const HEADERS = {
+  state: { label: "STATE", align: "left" },
+  surface: { label: "SURFACE", align: "left" },
+  agent: { label: "AGENT", align: "left" },
+  project: { label: "PROJECT", align: "left" },
+  model: { label: "MODEL", align: "left" },
+  context: { label: "CONTEXT", align: "left" },
+  last: { label: "LAST ACTIVITY", short: "LAST", align: "left" },
+  up: { label: "UP", align: "right" },
+  cpu: { label: "CPU", align: "left" },
+  mem: { label: "MEM", align: "right" },
+  pid: { label: "PID", align: "right" },
+};
+
+/** What a row's STATE says, from its activity and how long it has been silent. */
+export const SHOWN = {
+  working: { label: "working", glyph: "⠹", role: "green" },
+  waiting: { label: "waiting", glyph: "◆", role: "yellow" },
+  shell: { label: "shell", glyph: "❯", role: "accent" },
+  idle: { label: "idle", glyph: "○", role: "dim" },
+  suspended: { label: "suspended", glyph: "‖", role: "purple" },
+  quiet: { label: "quiet", glyph: "…", role: "orange" },
+  unknown: { label: "unknown", glyph: "?", role: "shade" },
+};
+/** @typedef {keyof typeof SHOWN} Shown */
+
+/** The activities the wire writes today. @type {ReadonlySet<string>} */
+const ACTIVITIES = new Set(["working", "waiting", "shell", "idle", "suspended", "unknown"]);
+
+/**
+ * The state a row shows. An activity this page does not know is unknown, and
+ * no rule of the terminal reads it: the quiet rule knows only the values the
+ * terminal applies it to.
+ * @param {Agent} agent
+ * @param {number} atMs
+ * @param {number} quietAfterMs
+ * @returns {Shown}
+ */
+export function shownOf(agent, atMs, quietAfterMs) {
+  const { activity } = agent;
+  if (!ACTIVITIES.has(activity)) return "unknown";
+  const silent = agent.last_activity_ms !== null && atMs - agent.last_activity_ms >= quietAfterMs;
+  // Display only: liveness and the counts of verified rows never change.
+  if ((activity === "working" || activity === "unknown") && agent.liveness === "reported" && silent) return "quiet";
+  return /** @type {Shown} */ (activity);
+}
+
+/**
+ * What the page knows of a provider. One this build of the page does not
+ * know is named by its raw id.
+ * @param {readonly ProviderInfo[]} providers
+ * @param {string} id
+ */
+export function providerOf(providers, id) {
+  const index = providers.findIndex((p) => p.id === id);
+  const info = providers[index];
+  return info === undefined
+    ? { rank: providers.length, id, label: id, product: id, title: id, aliases: /** @type {readonly string[]} */ ([]) }
+    : { rank: index, id, label: info.label, product: info.product, title: info.title, aliases: info.default_aliases };
+}
+
+/** Whether a home label reads as the provider's default home. @param {ReturnType<typeof providerOf>} provider @param {string} label */
+export function isDefaultLabel(provider, label) {
+  const reads = (/** @type {string} */ text) => {
+    const lower = trim(text).toLowerCase();
+    return lower === "" || lower === "default" || lower === provider.id || provider.aliases.includes(lower);
+  };
+  return reads(label) || reads(labelRest(provider.label, label));
+}
+
+/**
+ * A home's name in the views: the product for the default home, else the
+ * home's label, after the provider unless the label begins with it.
+ * @param {ReturnType<typeof providerOf>} provider
+ * @param {string} label
+ */
+export function homeName(provider, label) {
+  if (isDefaultLabel(provider, label)) return provider.product;
+  const cleaned = clean(trim(label));
+  return labelRest(provider.label, cleaned) === cleaned ? `${provider.label} · ${cleaned}` : cleaned;
+}
+
+/** A name without the provider's name in front (`codex-work` gives `work`), else the whole name. @param {string} label @param {string} name */
+export function labelRest(label, name) {
+  const head = name.slice(0, label.length);
+  if (head.length !== label.length || head.toLowerCase() !== label.toLowerCase()) return name;
+  const rest = name.slice(label.length);
+  if (!/^[-_ ·]/u.test(rest)) return name;
+  const kept = rest.replace(/^[-_ ·]+/u, "");
+  return kept === "" ? name : kept;
+}
+
+/** Strings in the byte order of their UTF-8, as Rust sorts them. @param {string} a @param {string} b */
+export function byCodePoint(a, b) {
+  const x = Array.from(a, (c) => /** @type {number} */ (c.codePointAt(0)));
+  const y = Array.from(b, (c) => /** @type {number} */ (c.codePointAt(0)));
+  for (let i = 0; i < Math.min(x.length, y.length); i += 1) {
+    if (x[i] !== y[i]) return /** @type {number} */ (x[i]) - /** @type {number} */ (y[i]);
+  }
+  return x.length - y.length;
+}
+
+/** @param {ProcessKey} key */
+const keyOf = (key) => `${key.pid}:${key.started}`;
+
+/** Process keys in the terminal's order: by PID, then by creation identity. @param {ProcessKey} a @param {ProcessKey} b */
+function byProcess(a, b) {
+  if (a.pid !== b.pid) return a.pid - b.pid;
+  const [x, y] = [BigInt(a.started), BigInt(b.started)];
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/** Ancestor levels whose lines a row draws: a deeper row draws the last one only. */
+const DRAWN_LEVELS = 5;
+
+/**
+ * @typedef {object} TreeRow
+ * @property {number} index The agent's index in the snapshot.
+ * @property {number} depth
+ * @property {readonly boolean[]} lines For the nearest ancestor levels below the root, at most DRAWN_LEVELS: whether its line continues.
+ * @property {boolean} last
+ */
+
+/** A row's tree connectors: `├─ └─ │`. @param {TreeRow} row */
+function treePrefix(row) {
+  if (row.depth === 0) return "";
+  /** @type {string[]} */
+  const parts = row.lines.map((more) => (more ? "│  " : "   "));
+  parts.push(row.last ? "└─ " : "├─ ");
+  // Keep the last two levels; never show a deep row at a shallow depth.
+  return row.depth > DRAWN_LEVELS + 1 ? `…${parts.slice(-2).join("")}` : parts.join("");
+}
+
+/**
+ * Each root with its subtree, depth first, without a cycle's repeats.
+ * @param {readonly number[]} roots
+ * @param {ReadonlyMap<number, number[]>} children
+ * @param {Set<number>} visited
+ * @param {TreeRow[]} rows
+ */
+function appendTree(roots, children, visited, rows) {
+  // A stack, not recursion: a long parent chain must not overflow it.
+  /** @type {TreeRow[]} */
+  const pending = [...roots].reverse().map((index) => ({ index, depth: 0, lines: [], last: true }));
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const { index, depth, lines, last } = next;
+    if (visited.has(index)) continue;
+    visited.add(index);
+    const kids = (children.get(index) ?? []).filter((kid) => !visited.has(kid));
+    const childLines = depth === 0 ? lines : [...lines.slice(1 - DRAWN_LEVELS), !last];
+    rows.push(next);
+    for (let n = kids.length - 1; n >= 0; n -= 1) {
+      pending.push({ index: /** @type {number} */ (kids[n]), depth: depth + 1, lines: childLines, last: n + 1 === kids.length });
+    }
+  }
+}
+
+/**
+ * @typedef {{ kind: "group", provider: string, home: string, profile: string, sessions: number, subagents: number, hosts: ProcessKey[] }
+ *   | { kind: "host", provider: string, home: string, host: ProcessKey }
+ *   | { kind: "agent", row: TreeRow }} Line
+ */
+
+/**
+ * The snapshot as the terminal's table sees it.
+ * @param {Snapshot} snapshot
+ * @param {readonly ProviderInfo[]} providers
+ * @param {number} atMs
+ * @param {number} quietAfterMs
+ */
+export function tableOf(snapshot, providers, atMs, quietAfterMs) {
+  const agents = snapshot.agents;
+  const shown = agents.map((agent) => shownOf(agent, atMs, quietAfterMs));
+  const byId = new Map(agents.map((agent, index) => [agent.row_id, index]));
+  /** @param {number} index */
+  const parentOf = (index) => {
+    const id = /** @type {Agent} */ (agents[index]).parent_row_id;
+    const parent = id === null ? undefined : byId.get(id);
+    return parent === index ? undefined : parent;
+  };
+  const agentAt = (/** @type {number} */ index) => /** @type {Agent} */ (agents[index]);
+  const isRoot = agents.map((_, index) => parentOf(index) === undefined);
+  const parentOwner = agents.map((_, index) => {
+    const parent = parentOf(index);
+    return parent === undefined ? null : keyOf(agentAt(parent).owner);
+  });
+  /** Rows a process hosts that are not an in-process subagent of another of its rows. */
+  const hostRoots = new Map();
+  agents.forEach((agent, index) => {
+    const owner = keyOf(agent.owner);
+    if (parentOwner[index] !== owner) hostRoots.set(owner, (hostRoots.get(owner) ?? 0) + 1);
+  });
+  const resources = new Map(snapshot.resources.map((r) => [keyOf(r.owner), r]));
+  // A child repeats no surface: it shows one only when it differs from its parent's.
+  const surface = agents.map((agent, index) => {
+    const own = surfaceText(agent.surface);
+    const parent = parentOf(index);
+    return own !== null && parent !== undefined && surfaceText(agentAt(parent).surface) === own ? null : own;
+  });
+
+  // A group per home, in the order of `homes`, where PLAN lists the accounts.
+  // A home that is not listed follows its provider's listed homes, by label.
+  const listed = new Map(snapshot.homes.map((home, at) => [home.id, at]));
+  /** @type {Map<string, { rank: number, id: string, home: string, at: number, profile: string, members: number[] }>} */
+  const groups = new Map();
+  agents.forEach((agent, index) => {
+    const group = groups.get(agent.home_id) ?? {
+      ...providerOf(providers, agent.provider),
+      home: agent.home_id,
+      at: listed.get(agent.home_id) ?? Infinity,
+      profile: agent.profile,
+      members: [],
+    };
+    group.members.push(index);
+    groups.set(agent.home_id, group);
+  });
+  const ordered = [...groups.values()].sort(
+    (a, b) => a.rank - b.rank || byCodePoint(a.id, b.id) || (a.at === b.at ? 0 : a.at < b.at ? -1 : 1) || byCodePoint(a.profile, b.profile) || byCodePoint(a.home, b.home),
+  );
+  /** @type {Line[]} */
+  const lines = [];
+  for (const group of ordered) {
+    const members = group.members.sort((a, b) => {
+      const [x, y] = [agentAt(a).started_at_ms ?? Infinity, agentAt(b).started_at_ms ?? Infinity];
+      return x !== y ? (x < y ? -1 : 1) : byCodePoint(agentAt(a).row_id, agentAt(b).row_id);
+    });
+    const inGroup = new Set(members);
+    /** @type {Map<number, number[]>} */
+    const children = new Map();
+    for (const index of members) {
+      const parent = parentOf(index);
+      if (parent === undefined || !inGroup.has(parent)) continue;
+      const kids = children.get(parent);
+      if (kids === undefined) children.set(parent, [index]);
+      else kids.push(index);
+    }
+    /** @type {TreeRow[]} */
+    const tree = [];
+    const visited = new Set();
+    const top = members.filter((index) => {
+      const parent = parentOf(index);
+      return parent === undefined || !inGroup.has(parent);
+    });
+    appendTree(top, children, visited, tree);
+    // Malformed cycles stay visible as top-level rows.
+    appendTree(members.filter((index) => !visited.has(index)), children, visited, tree);
+    const sessions = tree.filter((row) => row.depth === 0).length;
+    /** @type {Map<string, ProcessKey>} */
+    const shared = new Map();
+    for (const row of tree) {
+      const owner = agentAt(row.index).owner;
+      if ((hostRoots.get(keyOf(owner)) ?? 0) >= 2) shared.set(keyOf(owner), owner);
+    }
+    const hosts = [...shared.values()].sort(byProcess);
+    lines.push({ kind: "group", provider: group.id, home: group.home, profile: group.profile, sessions, subagents: tree.length - sessions, hosts });
+    for (const host of hosts.slice(1)) lines.push({ kind: "host", provider: group.id, home: group.home, host });
+    for (const row of tree) lines.push({ kind: "agent", row });
+  }
+
+  /**
+   * Where a row's process numbers come from: its own process, a host that
+   * several rows share and whose numbers show once on the group's line, or
+   * the row above, whose in-process subagent it is.
+   * @param {number} index
+   * @returns {{ kind: "own", resource: ResourceUsage | null } | { kind: "hosted", host: ProcessKey } | { kind: "in_parent" }}
+   */
+  const owned = (index) => {
+    const agent = agentAt(index);
+    const owner = keyOf(agent.owner);
+    if (parentOwner[index] === owner) return { kind: "in_parent" };
+    if ((hostRoots.get(owner) ?? 0) >= 2) return { kind: "hosted", host: agent.owner };
+    return { kind: "own", resource: resources.get(owner) ?? null };
+  };
+
+  return { snapshot, providers, shown, isRoot, hostRoots, resources, surface, lines, owned };
+}
+
+/** @typedef {ReturnType<typeof tableOf>} Table */
+
+/** The top bar's counts. @param {Table} table */
+export function countsOf(table) {
+  const counts = { agents: 0, subagents: 0, working: 0, waiting: 0, shell: 0, idle: 0, suspended: 0, quiet: 0, unknown: 0 };
+  table.shown.forEach((shown, index) => {
+    if (table.isRoot[index]) counts.agents += 1;
+    else counts.subagents += 1;
+    counts[shown] += 1;
+  });
+  return counts;
+}
+
+/**
+ * What the table holds: which columns some value fills, and the form of
+ * CONTEXT, without the meter where no row has a capacity and without the
+ * output where no row has one.
+ * @param {Table} table
+ */
+function planOf(table) {
+  const { snapshot } = table;
+  /** @type {Record<Column, boolean>} */
+  const present = { state: true, surface: false, agent: true, project: false, model: false, context: false, last: false, up: false, cpu: false, mem: false, pid: false };
+  let [out, meter] = [false, false];
+  for (const line of table.lines) {
+    if (line.kind === "group") {
+      // Shared hosts draw their CPU, memory and PID in the table's own columns.
+      for (const host of line.hosts) {
+        present.cpu = present.pid = true;
+        present.mem ||= table.resources.has(keyOf(host));
+      }
+      continue;
+    }
+    if (line.kind !== "agent") continue;
+    const { index, depth } = line.row;
+    const agent = /** @type {Agent} */ (snapshot.agents[index]);
+    present.last ||= agent.last_activity_ms !== null || agent.last_tool !== null;
+    present.context ||= agent.usage.context_tokens !== null || agent.shared_with !== null;
+    out ||= (agent.usage.output_since_start ?? 0) > 0;
+    meter ||= agent.usage.context_tokens !== null && (agent.usage.context_capacity ?? 0) > 0;
+    present.model ||= agent.model !== null;
+    present.up ||= agent.started_at_ms !== null;
+    const owned = table.owned(index);
+    if (owned.kind === "own") {
+      present.cpu ||= owned.resource !== null;
+      present.mem ||= owned.resource !== null;
+      present.pid = true;
+    } else if (owned.kind === "hosted") present.cpu = true;
+    present.project ||= depth === 0 && (agent.project ?? "") !== "";
+    present.surface ||= (table.surface[index] ?? "") !== "";
+  }
+  return {
+    columns: COLUMN_ORDER.filter((column) => present[column]),
+    context: /** @type {"full" | "no_out" | "no_meter"} */ (!meter ? "no_meter" : out ? "full" : "no_out"),
+  };
+}
+
+/** @typedef {ReturnType<typeof planOf>} Plan */
+
+/** A row's name, after its kind for a subagent whose kind says more. @param {Agent} agent @param {number} depth */
+function nameText(agent, depth) {
+  const name = clean(trim(agent.name));
+  const kind = agent.agent_type === null ? null : trim(agent.agent_type);
+  return depth > 0 && kind !== null && kind !== "" && kind !== name ? `${clean(kind)} · ${name}` : name;
+}
+
+/** @param {number} ago */
+const lastAgeRole = (ago) => (ago < 10_000 ? "green" : ago < 300_000 ? "text" : "subtle");
+/** CPU percentages under 1% recede. @param {number} cpu An f32. */
+const cpuRole = (cpu) => (cpu >= 1 ? "text" : "dim");
+
+/** @param {string} provider */
+export const providerRole = (provider) => `provider-${provider}`;
+
+/** Green below 60%, yellow from 60%, red from 90%. @param {number} fraction */
+export const severity = (fraction) => (fraction >= 0.9 ? "red" : fraction >= 0.6 ? "yellow" : "green");
+
+/** A heavy-line meter: the filled part in its severity on an empty track. @param {number} fraction @param {number} cells @returns {Seg[]} */
+export function meter(fraction, cells) {
+  const share = Math.min(Math.max(fraction, 0), 1);
+  let filled = Math.round(share * cells);
+  if (share > 0) filled = Math.max(filled, 1);
+  return [seg("━".repeat(filled), severity(share), "drawn"), seg("━".repeat(cells - filled), "track", "drawn")];
+}
+
+const SPARK = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+
+/** CPU history, newest on the right, scaled to at least 25%. @param {readonly number[]} values @param {string} role @returns {Seg[]} */
+function sparkline(values, role) {
+  const shown = values.slice(Math.max(values.length - 7, 0)).map(f32);
+  const top = shown.reduce((a, b) => Math.max(a, b), 25);
+  return shown.map((value) => {
+    const level = Math.min(Math.round(f32(f32(Math.max(value, 0) / top) * (SPARK.length - 1))), SPARK.length - 1);
+    return seg(/** @type {string} */ (SPARK[level]), level === 0 ? "track" : role, "drawn");
+  });
+}
+
+/** A process's CPU cell: its sparkline in seven cells and its percentage. @param {ResourceUsage} r @param {string} provider @returns {Seg[]} */
+function cpuSegs(r, provider) {
+  const spark = sparkline(r.cpu_history, providerRole(provider));
+  /** @type {Seg[]} */
+  const segs = spark.length < 7 ? [blank(" ".repeat(7 - spark.length))] : [];
+  segs.push(...spark);
+  segs.push(r.cpu_percent === null ? seg(`    —`, "shade") : seg(` ${percent(r.cpu_percent).padStart(4)}`, cpuRole(f32(r.cpu_percent))));
+  return segs;
+}
+
+/** Fixed slots: `bar(5) tokens(5) percent(4) +output`. @param {Agent} agent @param {"full" | "no_out" | "no_meter"} mode @returns {Seg[]} */
+function contextSegs(agent, mode) {
+  // Without a meter the cell is ten cells wide, too narrow for the word.
+  if (agent.shared_with !== null) return [seg(mode === "no_meter" ? `↳ ${agent.shared_with.pid}` : `↳ shared ${agent.shared_with.pid}`, "shade")];
+  const meterOn = mode !== "no_meter";
+  const { context_tokens: used, context_capacity: capacity, output_since_start: output } = agent.usage;
+  /** @type {Seg[]} */
+  const segs = [];
+  if (used !== null && capacity !== null && capacity > 0) {
+    const fraction = used / capacity;
+    if (meterOn) segs.push(...meter(fraction, 5), blank(" "));
+    segs.push(seg(tokens(used).padStart(5), "text"), seg(` ${`${fixed(fraction * 100, 0)}%`.padStart(4)}`, "dim"));
+  } else if (used !== null) {
+    // No recorded capacity: the window's size and share stay unknown.
+    if (meterOn) segs.push(seg("╌╌╌╌╌", "track", "drawn"), blank(" "));
+    segs.push(seg(tokens(used).padStart(5), "text"), seg("    ?", "shade"));
+  } else {
+    segs.push(seg(`${" ".repeat(meterOn ? 6 : 0)}${"—".padStart(5)}`, "shade"));
+  }
+  if (mode === "full" && used !== null && output !== null && output > 0) segs.push(seg(` ${outTokens(output)}`, "green"));
+  return segs;
+}
+
+/**
+ * One cell of an agent row, how it aligns, and the short form of CONTEXT and
+ * LAST, the terminal's narrowest: without the meter, the output and the tool.
+ * @param {Table} table
+ * @param {Plan} plan
+ * @param {TreeRow} row
+ * @param {Column} column
+ * @param {{ atMs: number, home: string | null, still: boolean }} at
+ * @returns {Cell}
+ */
+function cellOf(table, plan, row, column, at) {
+  const agent = /** @type {Agent} */ (table.snapshot.agents[row.index]);
+  const shown = /** @type {Shown} */ (table.shown[row.index]);
+  const dash = () => [seg("—", "shade")];
+  // A stopped process recedes: its name, project and model turn dim.
+  const stopped = shown === "suspended";
+  const left = (/** @type {Seg[]} */ segs) => ({ align: /** @type {const} */ ("left"), segs });
+  const right = (/** @type {Seg[]} */ segs) => ({ align: /** @type {const} */ ("right"), segs });
+  switch (column) {
+    case "state": {
+      const { label, glyph, role } = SHOWN[shown];
+      // A reported row's hue blends toward the shade, which leaves a shade state as it is.
+      const reported = agent.liveness === "reported" && role !== "shade";
+      // Under reduced motion the spinner rests on its own glyph.
+      const mark = shown === "working" && !at.still ? spinner(agent.row_id, at.atMs) : glyph;
+      const italic = agent.liveness === "reported";
+      const markSeg = reported ? seg(mark, role, "soft") : seg(mark, role);
+      return left([markSeg, seg(` ${label}`, role, ...(italic ? /** @type {const} */ (["italic"]) : []), ...(reported ? /** @type {const} */ (["soft"]) : []))]);
+    }
+    case "agent": {
+      const segs = [seg(treePrefix(row), "track", "drawn")];
+      const name = clean(trim(agent.name));
+      const text = nameText(agent, row.depth);
+      if (text !== name) {
+        segs.push(seg(text.slice(0, -name.length - " · ".length), providerRole(agent.provider)), seg(" · ", "dim"));
+      }
+      segs.push(stopped ? seg(name, "dim") : row.depth === 0 ? seg(name, "bright", "bold") : seg(name, "text"));
+      return left(segs);
+    }
+    case "surface": {
+      const surface = table.surface[row.index] ?? null;
+      if (surface !== null) return left([seg(surface, stopped ? "dim" : "subtle")]);
+      return left(row.depth === 0 ? dash() : []);
+    }
+    case "last": {
+      /** @type {Seg[]} */
+      const segs =
+        agent.last_activity_ms === null
+          ? [seg("   —", "shade")]
+          : [seg(age(at.atMs - agent.last_activity_ms).padStart(4), lastAgeRole(Math.max(at.atMs - agent.last_activity_ms, 0)))];
+      if (agent.last_tool === null) return left(segs);
+      return { ...left([...segs, blank("  "), seg(toolLabel(agent.last_tool), shown === "working" ? "purple" : "subtle")]), short: segs };
+    }
+    case "context":
+      return plan.context === "no_meter" ? left(contextSegs(agent, "no_meter")) : { ...left(contextSegs(agent, plan.context)), short: contextSegs(agent, "no_meter") };
+    case "model": {
+      if (agent.model === null) return left(dash());
+      const role = stopped ? "dim" : "accent";
+      const segs = [seg(shortModel(agent.model), role)];
+      if (agent.effort !== null && trim(agent.effort) !== "") segs.push(seg("·", "dim"), seg(shortEffort(agent.effort), role));
+      return left(segs);
+    }
+    case "cpu": {
+      const owned = table.owned(row.index);
+      if (owned.kind === "own") return right(owned.resource === null ? dash() : cpuSegs(owned.resource, agent.provider));
+      if (owned.kind === "hosted") return left([seg(`↳ ${owned.host.pid}`, "dim")]);
+      return left([]);
+    }
+    case "project":
+      if (agent.project === null || row.depth !== 0) return left([]);
+      return left([seg(shortPath(agent.project, at.home), stopped ? "dim" : "soft")]);
+    case "mem": {
+      const owned = table.owned(row.index);
+      return right(owned.kind === "own" && owned.resource !== null ? [seg(bytes(owned.resource.rss_bytes), "soft")] : []);
+    }
+    case "up":
+      return right(agent.started_at_ms === null ? dash() : [seg(age(at.atMs - agent.started_at_ms), "subtle")]);
+    case "pid":
+      return right(table.owned(row.index).kind === "own" ? [seg(String(agent.owner.pid), "faint")] : []);
+  }
+}
+
+/** The group's title: the provider in bold, a named home in the same hue. @param {ReturnType<typeof providerOf>} provider @param {string} profile @returns {Seg[]} */
+function groupTitle(provider, profile) {
+  const role = providerRole(provider.id);
+  const title = isDefaultLabel(provider, profile) ? provider.title : `${provider.title} · ${clean(profile)}`;
+  const at = title.indexOf(" · ");
+  return at === -1
+    ? [seg("▍", role, "drawn"), seg(title, role, "bold")]
+    : [seg("▍", role, "drawn"), seg(title.slice(0, at), role, "bold"), seg(title.slice(at), role)];
+}
+
+/**
+ * A shared host's numbers: CPU, memory and PID in the table's own columns,
+ * and `host · 3 threads` before them (src/ui.rs, host_line).
+ * @param {Table} table
+ * @param {string} provider
+ * @param {ProcessKey} host
+ * @returns {HostParts}
+ */
+function hostParts(table, provider, host) {
+  const resource = table.resources.get(keyOf(host)) ?? null;
+  return {
+    label: [seg("host", "dim"), seg(` · ${plural(table.hostRoots.get(keyOf(host)) ?? 0, "thread", "threads")}`, "dim")],
+    cpu: resource === null ? [seg("—", "shade")] : cpuSegs(resource, provider),
+    ...(resource === null ? {} : { mem: [seg(bytes(resource.rss_bytes), "soft")] }),
+    pid: [seg(String(host.pid), "faint")],
+  };
+}
+
+/**
+ * A line of the pane. A group's or a host's parts sit in the CPU, MEM and
+ * PID columns, its title and label before them.
+ * @typedef {{ label?: Seg[], cpu?: Seg[], mem?: Seg[], pid?: Seg[] }} HostParts
+ * @typedef {{ align: "left" | "right", segs: Seg[], short?: Seg[] }} Cell
+ * @typedef {({ kind: "group", provider: string, key: string, title: Seg[], usage?: GroupUsage } & HostParts)
+ *   | ({ kind: "host", provider: string, key: string } & HostParts)
+ *   | { kind: "agent", provider: string, key: string, row_id: string, shown: Shown, cells: Partial<Record<Column, Cell>> }} RowView
+ */
+
+/**
+ * The AGENTS pane of a snapshot: its columns, every row's cells, and what it
+ * says without a row.
+ * @param {Snapshot} snapshot
+ * @param {{ providers: readonly ProviderInfo[], home: string | null, quiet_after_ms: number }} setup
+ * @param {number} atMs
+ * @param {boolean} [still] Whether a working row's spinner stays still.
+ * @param {ReadonlyMap<string, GroupUsage>} [usages] What each home's group line says of its account (plan.js, groupUsages).
+ */
+export function agentsPane(snapshot, setup, atMs, still = false, usages = new Map()) {
+  const table = tableOf(snapshot, setup.providers, atMs, setup.quiet_after_ms);
+  const plan = planOf(table);
+  const at = { atMs, home: setup.home, still };
+  /** @type {RowView[]} */
+  const rows = table.lines.map((line) => {
+    if (line.kind === "agent") {
+      const agent = /** @type {Agent} */ (snapshot.agents[line.row.index]);
+      /** @type {Partial<Record<Column, Cell>>} */
+      const cells = {};
+      for (const column of plan.columns) cells[column] = cellOf(table, plan, line.row, column, at);
+      const shown = /** @type {Shown} */ (table.shown[line.row.index]);
+      return { kind: "agent", provider: agent.provider, key: `agent ${agent.row_id}`, row_id: agent.row_id, shown, cells };
+    }
+    if (line.kind === "host") {
+      // Two homes can share a host: each group draws its own line for it.
+      const key = `host ${JSON.stringify([line.home, keyOf(line.host)])}`;
+      return { kind: "host", provider: line.provider, key, ...hostParts(table, line.provider, line.host) };
+    }
+    const provider = providerOf(setup.providers, line.provider);
+    const title = [...groupTitle(provider, line.profile), blank("   "), seg(plural(line.sessions, "session", "sessions"), "dim")];
+    if (line.subagents > 0) title.push(seg(" · ", "dim"), seg(plural(line.subagents, "subagent", "subagents"), "dim"));
+    const host = line.hosts[0];
+    const key = `group ${JSON.stringify(line.home)}`;
+    const usage = usages.get(line.home);
+    return {
+      kind: "group",
+      provider: line.provider,
+      key,
+      title,
+      ...(usage === undefined ? {} : { usage }),
+      ...(host === undefined ? {} : hostParts(table, line.provider, host)),
+    };
+  });
+  const labels = setup.providers.filter((p) => p.sessions).map((p) => p.label);
+  const named = labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`;
+  return {
+    table,
+    plan,
+    columns: plan.columns.map((id) => ({ id, ...HEADERS[id] })),
+    rows,
+    empty: snapshot.agents.length === 0 ? `No ${named} session found.` : null,
+  };
+}

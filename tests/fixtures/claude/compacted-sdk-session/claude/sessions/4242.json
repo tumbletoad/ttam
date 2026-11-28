@@ -1,0 +1,13 @@
+{
+  "pid": 4242,
+  "sessionId": "11111111-2222-4333-8444-555555555555",
+  "cwd": "/synthetic/project",
+  "procStart": "123456",
+  "pidDomain": "linux:synthetic-machine:pid:[1]",
+  "kind": "interactive",
+  "entrypoint": "sdk-cli",
+  "status": "idle",
+  "version": "2.1.318",
+  "startedAt": 1767139200000,
+  "statusUpdatedAt": 1767225600000
+}

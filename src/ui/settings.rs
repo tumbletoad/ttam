@@ -1,0 +1,2049 @@
+//! The settings page (`s`): every setting of the configuration file with its
+//! key, value, description and default. A change applies to the running view
+//! where it can and is saved at once through [`config::save_setting`], which
+//! keeps the file's comments and layout.
+
+use super::*;
+use crate::config::{self, Config, ConfigFile, ConfigOrigin, FileSettings, SettingValue};
+use std::path::PathBuf;
+
+/// What the settings page starts from.
+#[derive(Clone, Debug, Default)]
+pub struct SettingsSource {
+    pub file: ConfigFile,
+    /// The absolute path a change is saved to. `None` saves nothing, as in
+    /// the demo.
+    pub save_path: Option<PathBuf>,
+    /// Whether the file existed at start.
+    pub exists: bool,
+}
+
+impl SettingsSource {
+    pub fn of(config: &Config) -> Self {
+        Self {
+            file: config.file.clone(),
+            save_path: config
+                .save_path
+                .as_ref()
+                .map(|path| std::path::absolute(path).unwrap_or_else(|_| path.clone())),
+            exists: config.loaded_from.is_some(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Bool,
+    /// Enter cycles through the values.
+    Choice(&'static [&'static str]),
+    Number {
+        min: f64,
+        max: f64,
+        step: f64,
+        whole: bool,
+    },
+    /// A permutation of the panes.
+    List,
+    /// A path. Empty means not set.
+    Path,
+    /// Shown only. Edited by hand in the file.
+    ReadOnly,
+}
+
+struct Def {
+    section: &'static str,
+    key: String,
+    kind: Kind,
+    about: String,
+    /// Applied to the running view. Otherwise it applies at the next start.
+    live: bool,
+}
+
+const THEMES: &[&str] = &["auto", "dark", "light", "ansi"];
+const LIVE_USAGE: &[&str] = &[NOT_SET, "on", "off"];
+/// `layout.spacing` as the page shows it, one per value of [`config::SPACING`].
+const SPACINGS: &[&str] = &["+0", "+1", "+2"];
+/// How a key that is not set is shown.
+const NOT_SET: &str = "not set";
+const WIDTH: Kind = Kind::Number {
+    min: *config::COLUMN_WIDTHS.start() as f64,
+    max: *config::COLUMN_WIDTHS.end() as f64,
+    step: 10.0,
+    whole: true,
+};
+
+fn def(
+    section: &'static str,
+    key: impl Into<String>,
+    kind: Kind,
+    live: bool,
+    about: impl Into<String>,
+) -> Def {
+    Def {
+        section,
+        key: key.into(),
+        kind,
+        about: about.into(),
+        live,
+    }
+}
+
+/// Every setting in page order: the general ones, then a section per
+/// provider, built from its spec.
+static DEFS: std::sync::LazyLock<Vec<Def>> = std::sync::LazyLock::new(|| {
+    let mut defs = vec![
+        def(
+            "GENERAL",
+            "theme",
+            Kind::Choice(THEMES),
+            true,
+            "Colors. auto follows the terminal background. ansi uses the terminal's own palette.",
+        ),
+        def(
+            "GENERAL",
+            "interval_seconds",
+            Kind::Number {
+                min: *config::INTERVAL_SECONDS.start(),
+                max: *config::INTERVAL_SECONDS.end(),
+                step: 0.25,
+                whole: false,
+            },
+            false,
+            "Seconds between collections, 0.25 to 60. Not set: 1 s, or 3 s on Windows. --interval overrides it.",
+        ),
+        def(
+            "PANES",
+            "panes.plan",
+            Kind::Bool,
+            true,
+            "PLAN, the account usage.",
+        ),
+        def(
+            "PANES",
+            "panes.events",
+            Kind::Bool,
+            true,
+            "EVENTS, session starts and exits.",
+        ),
+        def(
+            "PANES",
+            "panes.helpers",
+            Kind::Bool,
+            true,
+            "HELPERS, the helper processes.",
+        ),
+        def(
+            "PANES",
+            "panes.coverage",
+            Kind::Bool,
+            true,
+            "COVERAGE notes.",
+        ),
+        def(
+            "LAYOUT",
+            "layout.order",
+            Kind::List,
+            true,
+            "Panes from top to bottom.",
+        ),
+        def(
+            "LAYOUT",
+            "layout.priority",
+            Kind::List,
+            true,
+            "Panes kept longest first when the terminal is too short.",
+        ),
+        def(
+            "LAYOUT",
+            "layout.two_columns_width",
+            WIDTH,
+            true,
+            "Terminal columns from which EVENTS, HELPERS and COVERAGE share a row in two columns, 40 to 1000.",
+        ),
+        def(
+            "LAYOUT",
+            "layout.three_columns_width",
+            WIDTH,
+            true,
+            "Terminal columns from which they may use three columns, 40 to 1000 and not below the two-column width.",
+        ),
+        def(
+            "LAYOUT",
+            "layout.stack_helpers_coverage",
+            Kind::Bool,
+            true,
+            "Stack HELPERS and COVERAGE in one column when there is room.",
+        ),
+        def(
+            "LAYOUT",
+            "layout.spacing",
+            Kind::Choice(SPACINGS),
+            true,
+            "Extra spaces between the columns of AGENTS, HELPERS and DETAILS and between the items of the top bar.",
+        ),
+        def(
+            "USAGE",
+            "usage.live",
+            Kind::Choice(LIVE_USAGE),
+            false,
+            format!(
+                "Live {} account queries. Not set: on in the live view and off in one-shot modes.",
+                crate::providers::joined(|spec| spec.label, "and")
+            ),
+        ),
+    ];
+    for provider in Provider::ALL {
+        let spec = provider.spec();
+        let (id, product) = (spec.id, spec.product);
+        defs.push(def(
+            spec.title,
+            format!("{id}.usage"),
+            Kind::Bool,
+            false,
+            format!(
+                "Live account queries for {product}. false turns them off, also when usage.live is on."
+            ),
+        ));
+        if provider == Provider::Claude {
+            defs.push(def(
+                spec.title,
+                format!("{id}.reset_credits"),
+                Kind::Bool,
+                false,
+                "Ask Claude's usage service for each account's usage resets with the home's saved sign-in. false keeps the usage and reads no Claude sign-in.",
+            ));
+        }
+        if spec.executable.is_some() {
+            defs.push(def(
+                spec.title,
+                format!("{id}.binary"),
+                Kind::Path,
+                false,
+                format!("Native {product} executable for live usage. Not set: found on PATH."),
+            ));
+        }
+        if !spec.takes_homes() {
+            continue;
+        }
+        let mut found = vec![spec.default_home.shown()];
+        found.extend(spec.home_variable.map(str::to_owned));
+        if let crate::providers::DefaultHome::WithSiblings(dir) = spec.default_home {
+            found.push(format!("~/{dir}-*"));
+        }
+        if provider.sessions_collected() {
+            found.push(format!("the homes of running {product}"));
+        }
+        defs.push(def(
+            spec.title,
+            format!("{id}.homes"),
+            Kind::ReadOnly,
+            false,
+            format!(
+                "{} homes to add, label = path. Found without it: {}.",
+                spec.label,
+                crate::providers::sentence(&found, "and"),
+            ),
+        ));
+    }
+    defs
+});
+
+fn section_note(section: &str) -> &'static str {
+    match section {
+        "PANES" => " · shown at start",
+        _ => "",
+    }
+}
+
+/// A provider's setting: its provider and the key in its table.
+fn provider_setting(key: &str) -> Option<(Provider, &str)> {
+    let (id, name) = key.split_once('.')?;
+    Some((Provider::from_id(id)?, name))
+}
+
+fn def_of(key: &str) -> &'static Def {
+    DEFS.iter()
+        .find(|def| def.key == key)
+        .expect("a known setting")
+}
+
+/// A setting's value, with the default for a key that is not set.
+fn value_of(key: &str, s: &FileSettings) -> SettingValue {
+    use SettingValue::*;
+    let path = |path: &Option<PathBuf>| {
+        Text(
+            path.as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+        )
+    };
+    let names = |panes: &[Pane; 6]| List(panes.iter().map(|p| p.name().to_owned()).collect());
+    let homes = |homes: &[(String, PathBuf)]| {
+        List(
+            homes
+                .iter()
+                .map(|(label, path)| format!("{label} = {}", path.display()))
+                .collect(),
+        )
+    };
+    let layout = &s.layout;
+    if let Some(pane) = key.strip_prefix("panes.").and_then(Pane::from_name) {
+        return Bool(layout.panes.shown(pane));
+    }
+    if let Some((provider, name)) = provider_setting(key) {
+        return match name {
+            "usage" => Bool(s.queries[provider].enabled),
+            "reset_credits" => Bool(s.queries[provider].reset_credits),
+            "binary" => path(&s.queries[provider].binary),
+            "homes" => homes(&s.homes[provider]),
+            _ => Text(String::new()),
+        };
+    }
+    match key {
+        "theme" => Text(s.theme.clone().unwrap_or_else(|| "auto".into())),
+        // The default differs by platform, so it is described, not shown.
+        "interval_seconds" => match s.interval_seconds {
+            Some(seconds) => Float(seconds),
+            None => Text(String::new()),
+        },
+        "layout.order" => names(&layout.order),
+        "layout.priority" => names(&layout.priority),
+        "layout.two_columns_width" => Integer(layout.two_columns_width.into()),
+        "layout.three_columns_width" => Integer(layout.three_columns_width.into()),
+        "layout.stack_helpers_coverage" => Bool(layout.stack_helpers_coverage),
+        "layout.spacing" => Text(format!("+{}", layout.spacing)),
+        "usage.live" => Text(
+            match s.live_usage {
+                None => NOT_SET,
+                Some(true) => "on",
+                Some(false) => "off",
+            }
+            .into(),
+        ),
+        _ => Text(String::new()),
+    }
+}
+
+fn show(value: &SettingValue) -> String {
+    match value {
+        SettingValue::Bool(value) => value.to_string(),
+        SettingValue::Integer(value) => value.to_string(),
+        SettingValue::Float(value) => value.to_string(),
+        SettingValue::Text(value) if value.is_empty() => NOT_SET.into(),
+        SettingValue::Text(value) => clean(value),
+        SettingValue::List(items) if items.is_empty() => NOT_SET.into(),
+        SettingValue::List(items) => clean(&items.join(", ")),
+    }
+}
+
+/// A number setting's value. A collection interval that is not set is the
+/// platform's default.
+fn number(value: &SettingValue) -> f64 {
+    match value {
+        SettingValue::Integer(value) => *value as f64,
+        SettingValue::Float(value) => *value,
+        _ => config::default_interval_seconds(),
+    }
+}
+
+/// What a choice writes to the file. `not set` removes the key.
+fn choice_value(key: &str, choice: &str) -> Option<SettingValue> {
+    match (key, choice) {
+        ("usage.live", NOT_SET) => None,
+        ("usage.live", choice) => Some(SettingValue::Bool(choice == "on")),
+        ("layout.spacing", choice) => choice
+            .trim_start_matches('+')
+            .parse()
+            .ok()
+            .map(SettingValue::Integer),
+        (_, choice) => Some(SettingValue::Text(choice.into())),
+    }
+}
+
+/// Error text on one line: TOML errors span several.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A save error with its cause first, so a long path in the context is what
+/// a short page cuts off.
+fn reason_first(error: &anyhow::Error) -> String {
+    let reason = one_line(&error.root_cause().to_string());
+    let context = one_line(&error.to_string());
+    if context == reason {
+        reason
+    } else {
+        format!("{reason} ({context})")
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Edit {
+    #[default]
+    None,
+    Number(String),
+    List {
+        items: Vec<String>,
+        cursor: usize,
+    },
+    Path(String),
+}
+
+/// The settings page and this session's settings.
+#[derive(Debug, Default)]
+pub(super) struct SettingsPage {
+    pub(super) open: bool,
+    selected: usize,
+    scroll: usize,
+    edit: Edit,
+    source: SettingsSource,
+    /// The file's text as last read or written, or the demo's own.
+    text: String,
+    values: FileSettings,
+    /// The settings this process started with.
+    start: FileSettings,
+    exists: bool,
+    /// The outcome of the last change.
+    status: Option<(String, Role)>,
+    /// Why the loaded file fails the page's checks, which can happen when a
+    /// command-line option overrode the bad value at start. The page then
+    /// shows no values and changes nothing.
+    broken: Option<String>,
+    /// The next digit replaces the number being edited.
+    fresh: bool,
+    /// A theme the page changed, for the view to apply.
+    pub(super) theme: Option<String>,
+}
+
+impl SettingsPage {
+    pub(super) fn new(source: SettingsSource) -> Self {
+        let (values, broken) = match FileSettings::parse(&source.file.text) {
+            Ok(values) => (values, None),
+            Err(error) => (
+                FileSettings::default(),
+                Some(
+                    one_line(&format!("{error:#}"))
+                        .trim_end_matches('.')
+                        .to_owned(),
+                ),
+            ),
+        };
+        Self {
+            text: source.file.text.clone(),
+            start: values.clone(),
+            values,
+            exists: source.exists,
+            broken,
+            source,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn editing(&self) -> bool {
+        self.edit != Edit::None
+    }
+
+    /// Typing text, so `q` is a letter.
+    pub(super) fn typing(&self) -> bool {
+        matches!(self.edit, Edit::Path(_))
+    }
+
+    fn select(&mut self, delta: isize) {
+        self.selected = self
+            .selected
+            .saturating_add_signed(delta)
+            .min(DEFS.len() - 1);
+        self.status = None;
+    }
+}
+
+impl UiState {
+    pub(super) fn open_settings(&mut self) {
+        self.settings.open = true;
+        self.settings.edit = Edit::None;
+        self.settings.status = None;
+    }
+
+    pub(super) fn settings_key(&mut self, key: KeyEvent) -> InputResult {
+        let def = &DEFS[self.settings.selected];
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        // Windows reports AltGr as Ctrl+Alt, and many layouts need it for
+        // characters such as \ and ~.
+        let chord = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        let typing = !key.modifiers.intersects(chord) || key.modifiers.contains(chord);
+        let fresh = std::mem::take(&mut self.settings.fresh);
+        match std::mem::take(&mut self.settings.edit) {
+            Edit::None => self.settings_browse(key, def),
+            Edit::Number(mut buffer) => {
+                let whole = matches!(def.kind, Kind::Number { whole: true, .. });
+                match key.code {
+                    KeyCode::Esc => return InputResult::Changed,
+                    KeyCode::Char('q') => return InputResult::Quit,
+                    KeyCode::Enter => {
+                        let parsed = if whole {
+                            buffer.parse::<i64>().ok().map(SettingValue::Integer)
+                        } else {
+                            buffer
+                                .parse::<f64>()
+                                .ok()
+                                .filter(|value| value.is_finite())
+                                .map(SettingValue::Float)
+                        };
+                        match parsed {
+                            Some(value) => {
+                                if self.commit(&def.key, Some(value)) {
+                                    return InputResult::Changed;
+                                }
+                            }
+                            None => {
+                                let what = if whole { "a whole number" } else { "a number" };
+                                self.settings.status =
+                                    Some((format!("{} needs {what}", def.key), Role::Red));
+                            }
+                        }
+                    }
+                    KeyCode::Backspace => {
+                        buffer.pop();
+                    }
+                    KeyCode::Char(c) if typing && (c.is_ascii_digit() || (c == '.' && !whole)) => {
+                        if fresh {
+                            buffer.clear();
+                        }
+                        if buffer.len() < 12 {
+                            buffer.push(c);
+                        }
+                    }
+                    _ => {
+                        self.settings.edit = Edit::Number(buffer);
+                        self.settings.fresh = fresh;
+                        return InputResult::Ignored;
+                    }
+                }
+                self.settings.edit = Edit::Number(buffer);
+                InputResult::Changed
+            }
+            Edit::List {
+                mut items,
+                mut cursor,
+            } => {
+                let last = items.len().saturating_sub(1);
+                match (key.code, shift) {
+                    (KeyCode::Esc, _) => return InputResult::Changed,
+                    (KeyCode::Char('q'), _) => return InputResult::Quit,
+                    (KeyCode::Enter, _) => {
+                        if self.commit(&def.key, Some(SettingValue::List(items.clone()))) {
+                            return InputResult::Changed;
+                        }
+                    }
+                    (KeyCode::Up, true) | (KeyCode::Char('K'), _) => {
+                        if cursor > 0 {
+                            items.swap(cursor, cursor - 1);
+                            cursor -= 1;
+                        }
+                    }
+                    (KeyCode::Down, true) | (KeyCode::Char('J'), _) => {
+                        if cursor < last {
+                            items.swap(cursor, cursor + 1);
+                            cursor += 1;
+                        }
+                    }
+                    (KeyCode::Up | KeyCode::Char('k'), _) => cursor = cursor.saturating_sub(1),
+                    (KeyCode::Down | KeyCode::Char('j'), _) => cursor = (cursor + 1).min(last),
+                    (KeyCode::Home, _) => cursor = 0,
+                    (KeyCode::End, _) => cursor = last,
+                    _ => {
+                        self.settings.edit = Edit::List { items, cursor };
+                        return InputResult::Ignored;
+                    }
+                }
+                self.settings.edit = Edit::List { items, cursor };
+                InputResult::Changed
+            }
+            Edit::Path(mut text) => {
+                match key.code {
+                    KeyCode::Esc => return InputResult::Changed,
+                    KeyCode::Enter => {
+                        let path = text.trim();
+                        let value = (!path.is_empty()).then(|| SettingValue::Text(path.to_owned()));
+                        if self.commit(&def.key, value) {
+                            return InputResult::Changed;
+                        }
+                    }
+                    KeyCode::Backspace => {
+                        text.pop();
+                    }
+                    KeyCode::Char(c) if typing && !c.is_control() => {
+                        if text.chars().count() < 1024 {
+                            text.push(c);
+                        }
+                    }
+                    _ => {
+                        self.settings.edit = Edit::Path(text);
+                        return InputResult::Ignored;
+                    }
+                }
+                self.settings.edit = Edit::Path(text);
+                InputResult::Changed
+            }
+        }
+    }
+
+    fn settings_browse(&mut self, key: KeyEvent, def: &'static Def) -> InputResult {
+        let page = &mut self.settings;
+        let edits = matches!(
+            key.code,
+            KeyCode::Enter
+                | KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Delete
+                | KeyCode::Char(' ' | '-' | '+' | '=' | 'r')
+        );
+        if edits && page.broken.is_some() {
+            page.status = Some((
+                "Nothing is changed here until the file is fixed by hand and ttam restarts.".into(),
+                Role::Red,
+            ));
+            return InputResult::Changed;
+        }
+        match key.code {
+            KeyCode::Char('q') => return InputResult::Quit,
+            KeyCode::Char('?') => {
+                self.help = true;
+                self.help_scroll = 0;
+            }
+            KeyCode::Esc | KeyCode::Char('s') => {
+                page.open = false;
+                page.status = None;
+            }
+            KeyCode::Up | KeyCode::Char('k') => page.select(-1),
+            KeyCode::Down | KeyCode::Char('j') => page.select(1),
+            KeyCode::PageUp => page.select(-5),
+            KeyCode::PageDown => page.select(5),
+            KeyCode::Home => page.select(-(DEFS.len() as isize)),
+            KeyCode::End => page.select(DEFS.len() as isize),
+            KeyCode::Enter | KeyCode::Char(' ') => self.activate(def),
+            KeyCode::Left | KeyCode::Char('-') => self.step_number(def, -1.0),
+            KeyCode::Right | KeyCode::Char('+' | '=') => self.step_number(def, 1.0),
+            KeyCode::Delete | KeyCode::Char('r') => {
+                if def.kind == Kind::ReadOnly {
+                    self.read_only(def);
+                } else {
+                    self.commit(&def.key, None);
+                }
+            }
+            _ => return InputResult::Ignored,
+        }
+        InputResult::Changed
+    }
+
+    fn read_only(&mut self, def: &Def) {
+        self.settings.status = Some((
+            format!(
+                "{} is not edited here. Change it by hand in the file. It applies at the next start.",
+                def.key
+            ),
+            Role::Subtle,
+        ));
+    }
+
+    fn activate(&mut self, def: &'static Def) {
+        let value = value_of(&def.key, &self.settings.values);
+        match (def.kind, value) {
+            (Kind::Bool, SettingValue::Bool(on)) => {
+                self.commit(&def.key, Some(SettingValue::Bool(!on)));
+            }
+            (Kind::Choice(choices), SettingValue::Text(current)) => {
+                let index = choices.iter().position(|c| *c == current).unwrap_or(0);
+                let next = choices[(index + 1) % choices.len()];
+                self.commit(&def.key, choice_value(&def.key, next));
+            }
+            (Kind::Number { .. }, value) => {
+                self.settings.edit = Edit::Number(number(&value).to_string());
+                self.settings.fresh = true;
+                self.settings.status = None;
+            }
+            (Kind::List, SettingValue::List(items)) => {
+                self.settings.edit = Edit::List { items, cursor: 0 };
+                self.settings.status = None;
+            }
+            (Kind::Path, SettingValue::Text(text)) => {
+                self.settings.edit = Edit::Path(text);
+                self.settings.status = None;
+            }
+            (Kind::ReadOnly, _) => self.read_only(def),
+            _ => {}
+        }
+    }
+
+    /// Step a number by `direction` steps, within its range.
+    fn step_number(&mut self, def: &'static Def, direction: f64) {
+        let Kind::Number {
+            min,
+            max,
+            step,
+            whole,
+        } = def.kind
+        else {
+            return;
+        };
+        let current = number(&value_of(&def.key, &self.settings.values));
+        let next = ((current / step).round() + direction) * step;
+        let next = next.clamp(min, max);
+        if next == current {
+            return;
+        }
+        let value = if whole {
+            SettingValue::Integer(next as i64)
+        } else {
+            SettingValue::Float(next)
+        };
+        self.commit(&def.key, Some(value));
+    }
+
+    /// Make one change to the file as it is now, checked with the loader's
+    /// rules, save it, and apply what the file then says of `key` to this
+    /// session. Returns false, with the error on the page, when the value is
+    /// invalid or the file cannot be saved: then nothing changes.
+    fn commit(&mut self, key: &'static str, value: Option<SettingValue>) -> bool {
+        let page = &mut self.settings;
+        let saved = match &page.source.save_path {
+            None => config::edit_config_text(&page.text, key, value.as_ref()),
+            Some(path) => config::save_setting(path, key, value.as_ref()).map(|saved| {
+                page.exists = saved.exists;
+                saved.text
+            }),
+        };
+        let (values, text) = match saved.and_then(|text| Ok((FileSettings::parse(&text)?, text))) {
+            Ok(checked) => checked,
+            Err(error) => {
+                let reason = if page.source.save_path.is_some() {
+                    format!("✗ Not saved: {}", reason_first(&error))
+                } else {
+                    one_line(&format!("{error:#}"))
+                };
+                page.status = Some((reason, Role::Red));
+                return false;
+            }
+        };
+        let what = match value {
+            Some(_) => format!("{key} changed"),
+            None => format!("{key} reset to its default"),
+        };
+        let live = def_of(key).live;
+        page.status = Some(match (&page.source.save_path, live) {
+            (None, true) => (
+                format!("{what} for this session. The demo saves nothing."),
+                Role::Yellow,
+            ),
+            (None, false) => (
+                format!("{what}. It applies at the next start, and the demo saves nothing."),
+                Role::Yellow,
+            ),
+            (Some(_), true) => (format!("✓ Saved: {what}."), Role::Green),
+            (Some(_), false) => (
+                format!("✓ Saved: {what}. It applies at the next start."),
+                Role::Green,
+            ),
+        });
+        if key == "theme" {
+            page.theme = Some(values.theme.clone().unwrap_or_else(|| "auto".into()));
+        }
+        if key.starts_with("panes.") || key.starts_with("layout.") {
+            self.layout = values.layout.clone();
+        }
+        if let Some(pane) = key.strip_prefix("panes.").and_then(Pane::from_name) {
+            // A new default also shows or hides the pane now.
+            self.shown.set(pane, values.layout.panes.shown(pane));
+        }
+        let page = &mut self.settings;
+        page.text = text;
+        page.values = values;
+        true
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+const INDENT: usize = 6;
+
+fn indented(segs: Vec<Seg>, width: usize) -> Line<'static> {
+    let mut all = vec![seg(" ".repeat(INDENT), Style::default())];
+    all.extend(segs);
+    Line::from(fit(all, width, Align::Left))
+}
+
+/// Pack `key label` pairs into at most `max` lines.
+fn hint_lines(pairs: &[(&str, String)], width: usize, t: Theme, max: usize) -> Vec<Line<'static>> {
+    let mut lines: Vec<Vec<Seg>> = vec![vec![]];
+    for (key, label) in pairs {
+        let pair = if key.is_empty() {
+            vec![seg(label.clone(), t.s(Role::Subtle))]
+        } else {
+            vec![
+                seg(*key, t.bold(Role::Bright)),
+                seg(format!(" {label}"), t.s(Role::Subtle)),
+            ]
+        };
+        let line = lines.last_mut().expect("one line");
+        let gap = if line.is_empty() { 0 } else { 2 };
+        if !line.is_empty() && width_of(line) + gap + width_of(&pair) > width {
+            lines.push(pair);
+        } else {
+            if gap > 0 {
+                line.push(seg("  ", Style::default()));
+            }
+            line.extend(pair);
+        }
+    }
+    lines.truncate(max);
+    lines
+        .into_iter()
+        .map(|segs| Line::from(fit(segs, width, Align::Left)))
+        .collect()
+}
+
+/// A path in at most `max` lines of `width` cells. One that does not fit
+/// loses its middle, so the file name at its end stays.
+fn path_parts(path: &str, width: usize, max: usize) -> Vec<String> {
+    let max = max.max(1);
+    let parts = wrap(path, width);
+    if parts.len() <= max || width < 2 {
+        return parts.into_iter().take(max).collect();
+    }
+    let room = width * max - 1;
+    let (head, used) = take_width(path, room / 3);
+    let (tail, _) = take_width_end(&path[head.len()..], room - used);
+    let cut = format!("{head}…{tail}");
+    let mut rest = cut.as_str();
+    let mut lines = Vec::new();
+    while !rest.is_empty() && lines.len() < max {
+        let (line, used) = take_width(rest, width);
+        if used == 0 {
+            break;
+        }
+        rest = &rest[line.len()..];
+        lines.push(line);
+    }
+    lines
+}
+
+/// A value's color by its meaning. Not set is a placeholder.
+fn value_role(kind: Kind, value: &SettingValue) -> Role {
+    match (kind, value) {
+        (_, SettingValue::Text(text)) if text.is_empty() || text == NOT_SET => Role::Shade,
+        (_, SettingValue::List(items)) if items.is_empty() => Role::Shade,
+        (_, SettingValue::Bool(true)) => Role::Green,
+        (_, SettingValue::Bool(false)) => Role::Subtle,
+        (Kind::Choice(_), _) => Role::Purple,
+        (Kind::Number { .. }, _) => Role::Accent,
+        (Kind::List, _) => Role::Text,
+        _ => Role::Soft,
+    }
+}
+
+impl SettingsPage {
+    fn path_text(&self) -> String {
+        match &self.source.save_path {
+            Some(path) => crate::wire::display_path(path),
+            None => "none".into(),
+        }
+    }
+
+    fn file_note(&self) -> &'static str {
+        if self.source.save_path.is_none() {
+            return "Demo: changes apply to this session and are never saved.";
+        }
+        if !self.exists {
+            return "Not created yet. The first change creates it.";
+        }
+        match self.source.file.origin {
+            ConfigOrigin::Explicit => "Given with --config. Changes are saved here.",
+            ConfigOrigin::Default => {
+                "Edit it by hand or here. A change is saved at once and keeps comments."
+            }
+        }
+    }
+
+    /// The file's path in at most `max` lines.
+    fn path_lines(&self, t: Theme, width: usize, max: usize) -> Vec<Line<'static>> {
+        let label = "File  ";
+        path_parts(&self.path_text(), width.saturating_sub(tw(label)), max)
+            .into_iter()
+            .enumerate()
+            .map(|(index, part)| {
+                let head = if index == 0 { label } else { "      " };
+                Line::from(fit(
+                    vec![seg(head, t.s(Role::Dim)), seg(part, t.bold(Role::Bright))],
+                    width,
+                    Align::Left,
+                ))
+            })
+            .collect()
+    }
+
+    /// The note under the path. A file that fails the checks says why.
+    fn note_lines(&self, t: Theme, width: usize) -> Vec<Line<'static>> {
+        let (note, max, role) = match &self.broken {
+            Some(error) => (
+                format!(
+                    "This file does not pass the checks: {error}. Fix it by hand and restart. Until then no values are shown and nothing can be changed here."
+                ),
+                3,
+                Role::Red,
+            ),
+            None => (self.file_note().to_owned(), 2, Role::Dim),
+        };
+        let rest = width.saturating_sub(INDENT);
+        let mut parts = wrap(&note, rest);
+        if parts.len() > max {
+            parts.truncate(max);
+            if let Some(last) = parts.last_mut() {
+                *last = truncate(&format!("{last} …"), rest);
+            }
+        }
+        parts
+            .into_iter()
+            .map(|part| indented(vec![seg(part, t.s(role))], width))
+            .collect()
+    }
+
+    fn hints(&self) -> Vec<(&'static str, String)> {
+        let def = &DEFS[self.selected];
+        let select = ("↑↓", "select".to_owned());
+        if self.broken.is_some() {
+            return vec![("", "fix the file by hand".into()), select];
+        }
+        let mut pairs = match (&self.edit, def.kind) {
+            (
+                Edit::Number(_),
+                Kind::Number {
+                    min, max, whole, ..
+                },
+            ) => {
+                let what = if self.fresh { "replace" } else { "type" };
+                return vec![
+                    (
+                        if whole { "0-9" } else { "0-9 ." },
+                        format!("{what}, {min} to {max}"),
+                    ),
+                    ("Backspace", "erase".into()),
+                    ("Enter", "accept".into()),
+                    ("Esc", "cancel".into()),
+                ];
+            }
+            (Edit::List { .. }, _) => {
+                return vec![
+                    ("↑↓", "pick".into()),
+                    ("K J  Shift+↑↓", "move".into()),
+                    ("Enter", "accept".into()),
+                    ("Esc", "cancel".into()),
+                ];
+            }
+            (Edit::Path(_), _) => {
+                return vec![
+                    ("Backspace", "erase".into()),
+                    ("Enter", "accept, empty unsets".into()),
+                    ("Esc", "cancel".into()),
+                ];
+            }
+            (_, Kind::Bool) => vec![("Enter", "toggle".into())],
+            (_, Kind::Choice(choices)) => {
+                let current = value_of(&def.key, &self.values);
+                let index = choices
+                    .iter()
+                    .position(|c| SettingValue::Text((*c).into()) == current)
+                    .unwrap_or(0);
+                vec![(
+                    "Enter",
+                    format!("next: {}", choices[(index + 1) % choices.len()]),
+                )]
+            }
+            (_, Kind::Number { step, .. }) => {
+                vec![("Enter", "type".into()), ("← →", format!("step {step}"))]
+            }
+            (_, Kind::List) => vec![("Enter", "reorder".into())],
+            (_, Kind::Path) => vec![("Enter", "edit".into())],
+            (_, Kind::ReadOnly) => vec![("", "edit it by hand in the file".into())],
+        };
+        if def.kind != Kind::ReadOnly {
+            pairs.push(("r", "reset to default".into()));
+        }
+        pairs.push(select);
+        pairs
+    }
+
+    fn list_lines(&self, ctx: &ViewContext, width: usize) -> SettingLines {
+        let t = ctx.theme;
+        let defaults = FileSettings::default();
+        let mut lines = Vec::new();
+        let mut focus = 0..0;
+        let mut marked = Vec::new();
+        let mut starts = Vec::new();
+        let rest = width.saturating_sub(INDENT);
+        for (index, def) in DEFS.iter().enumerate() {
+            let first = index == 0 || DEFS[index - 1].section != def.section;
+            if first && index > 0 {
+                lines.push(Line::default());
+            }
+            // A section's first setting starts at its heading.
+            let start = lines.len();
+            starts.push(start);
+            if first {
+                lines.push(Line::from(fit(
+                    vec![
+                        seg(def.section, t.bold(Role::Accent)),
+                        seg(section_note(def.section), t.s(Role::Dim)),
+                    ],
+                    width,
+                    Align::Left,
+                )));
+            }
+            let key_w = DEFS
+                .iter()
+                .filter(|other| other.section == def.section)
+                .map(|other| tw(&other.key))
+                .max()
+                .unwrap_or(0)
+                + 2;
+            let selected = index == self.selected;
+            let value = value_of(&def.key, &self.values);
+            let default = value_of(&def.key, &defaults);
+            let broken = self.broken.is_some();
+            let differs = !broken && def.kind != Kind::ReadOnly && value != default;
+            let pending = !def.live && value != value_of(&def.key, &self.start);
+            let edit = if selected { &self.edit } else { &Edit::None };
+            let role = value_role(def.kind, &value);
+            let (value_text, value_style) = match edit {
+                Edit::Number(buffer) | Edit::Path(buffer) => {
+                    (format!("{}▏", clean(buffer)), t.bold(Role::Bright))
+                }
+                Edit::List { .. } => ("reordering".into(), t.s(Role::Yellow)),
+                Edit::None if broken => ("unknown".into(), t.s(Role::Shade)),
+                Edit::None if differs => (show(&value), t.bold(role)),
+                Edit::None => (show(&value), t.s(role)),
+            };
+            let mut head = vec![
+                seg(if selected { "› " } else { "  " }, t.bold(Role::Accent)),
+                seg(if differs { "● " } else { "  " }, t.s(Role::Accent)),
+                seg(
+                    format!("{:<key_w$}", def.key),
+                    if selected {
+                        t.bold(Role::Bright)
+                    } else {
+                        t.s(Role::Bright)
+                    },
+                ),
+            ];
+            if selected {
+                marked.push(lines.len());
+            }
+            if width_of(&head) + tw(&value_text) <= width {
+                head.push(seg(value_text, value_style));
+                lines.push(Line::from(fit(head, width, Align::Left)));
+            } else {
+                lines.push(Line::from(fit(head, width, Align::Left)));
+                for part in wrap(&value_text, rest) {
+                    lines.push(indented(vec![seg(part, value_style)], width));
+                }
+            }
+            if let Edit::List { items, cursor } = edit {
+                for (n, item) in items.iter().enumerate() {
+                    if n == *cursor {
+                        marked.push(lines.len());
+                    }
+                    lines.push(indented(
+                        vec![
+                            seg(if n == *cursor { "› " } else { "  " }, t.bold(Role::Accent)),
+                            seg(format!("{}  ", n + 1), t.s(Role::Dim)),
+                            seg(item.clone(), t.bold(Role::Bright)),
+                        ],
+                        width,
+                    ));
+                }
+            }
+            let mut flags = Vec::new();
+            if differs {
+                flags.push(seg("default: ", t.s(Role::Dim)));
+                flags.push(seg(show(&default), t.s(Role::Subtle)));
+            }
+            if pending {
+                if !flags.is_empty() {
+                    flags.push(seg(" · ", t.s(Role::Dim)));
+                }
+                flags.push(seg("restart to apply", t.s(Role::Yellow)));
+            }
+            if !flags.is_empty() {
+                lines.push(indented(flags, width));
+            }
+            let mut about = def.about.clone();
+            if !def.live {
+                about.push_str(" Applies at the next start.");
+            }
+            match def.key.as_str() {
+                "theme" => about.push_str(&format!(
+                    " Now {} ({}).",
+                    ctx.theme.palette.name(),
+                    ctx.theme_reason
+                )),
+                "interval_seconds" => {
+                    about.push_str(&format!(" Now {}.", interval_text(ctx.interval)))
+                }
+                "usage.live" => about.push_str(if ctx.live_usage.on {
+                    " Now on."
+                } else {
+                    " Now off."
+                }),
+                _ => {}
+            }
+            for part in wrap(&about, rest) {
+                lines.push(indented(vec![seg(part, t.s(Role::Dim))], width));
+            }
+            if selected {
+                focus = start..lines.len();
+            }
+        }
+        SettingLines {
+            lines,
+            focus,
+            marked,
+            starts,
+        }
+    }
+}
+
+struct SettingLines {
+    lines: Vec<Line<'static>>,
+    /// The selected setting's lines, kept in view.
+    focus: std::ops::Range<usize>,
+    /// Lines to highlight.
+    marked: Vec<usize>,
+    /// The first line of each setting.
+    starts: Vec<usize>,
+}
+
+/// The full-body settings page.
+pub(super) fn draw_settings(buf: &mut Buffer, body: Rect, state: &mut UiState, ctx: &ViewContext) {
+    let t = ctx.theme;
+    let page = &mut state.settings;
+    let title = card_title(
+        t,
+        "SETTINGS",
+        Some(
+            if page.source.save_path.is_some() {
+                "saved at once"
+            } else {
+                "demo, not saved"
+            }
+            .into(),
+        ),
+    );
+    let bordered = body.width >= 24 && body.height >= 5;
+    let (outer, content) = if bordered {
+        let margin = u16::from(body.width >= 40);
+        let outer = Rect::new(
+            body.x + margin,
+            body.y,
+            body.width - 2 * margin,
+            body.height,
+        );
+        (outer, card_inner(outer))
+    } else {
+        put(
+            buf,
+            body.x,
+            body.y,
+            body.width as usize,
+            title.clone(),
+            Align::Left,
+        );
+        let content = Rect::new(
+            body.x,
+            body.y + 1,
+            body.width,
+            body.height.saturating_sub(1),
+        );
+        (body, content)
+    };
+    let width = content.width as usize;
+    let height = content.height as usize;
+    let mut path = page.path_lines(t, width, 3);
+    let mut notes = page.note_lines(t, width);
+    notes.push(Line::default());
+    let mut status = match &page.status {
+        Some((text, role)) => wrap(text, width)
+            .into_iter()
+            .map(|part| Line::from(fit(vec![seg(part, t.s(*role))], width, Align::Left)))
+            .collect(),
+        None => Vec::new(),
+    };
+    if status.len() > 3 {
+        status.truncate(3);
+        if let Some(last) = status.last_mut() {
+            let text: String = last.spans.iter().map(|s| s.content.as_ref()).collect();
+            *last = Line::from(fit(
+                vec![seg(format!("{}…", text.trim_end()), t.s(Role::Red))],
+                width,
+                Align::Left,
+            ));
+        }
+    }
+    let mut rule = true;
+    let mut hints = hint_lines(&page.hints(), width, t, 2);
+    let SettingLines {
+        lines,
+        focus,
+        marked,
+        starts,
+    } = page.list_lines(ctx, width);
+    // Room for the selected setting first: drop the file note, the path's
+    // extra lines and the rule above the keys. Then keep at least three
+    // setting lines: also drop the status and the second line of keys. The
+    // first path line stays.
+    for need in [focus.len().max(3), 3] {
+        while path.len() + notes.len() + status.len() + usize::from(rule) + hints.len() + need
+            > height
+        {
+            if notes.pop().is_some() {
+            } else if path.len() > 1 {
+                path = page.path_lines(t, width, path.len() - 1);
+            } else if rule {
+                rule = false;
+            } else if need == 3 && status.pop().is_some() {
+            } else if need == 3 && hints.len() > 1 {
+                hints.pop();
+            } else {
+                break;
+            }
+        }
+    }
+    let top: Vec<Line> = path.into_iter().chain(notes).collect();
+    let mut bottom_lines = Vec::new();
+    if rule {
+        bottom_lines.push(Line::from(fit(
+            vec![seg("─".repeat(width), t.s(Role::Track))],
+            width,
+            Align::Left,
+        )));
+    }
+    bottom_lines.extend(status);
+    bottom_lines.extend(hints);
+    let bottom = bottom_lines.len();
+    let list_h = height.saturating_sub(top.len() + bottom);
+    let total = lines.len();
+    let mut scroll = page.scroll.min(total.saturating_sub(list_h));
+    if focus.len() > list_h || focus.start < scroll {
+        scroll = focus.start;
+        // A list being reordered keeps its cursor in view.
+        if let Some(&cursor) = marked.last()
+            && cursor >= scroll + list_h
+        {
+            scroll = cursor + 1 - list_h.max(1);
+        }
+    } else if focus.end > scroll + list_h {
+        scroll = focus.end - list_h;
+        // Start the view at a setting rather than in the middle of one.
+        if let Some(&next) = starts.iter().find(|&&start| start >= scroll)
+            && next <= focus.start
+        {
+            scroll = next;
+        }
+    }
+    page.scroll = scroll;
+    let end = content.y + content.height;
+    let below = end.saturating_sub(bottom as u16).max(content.y);
+    let listed = lines.iter().enumerate().skip(scroll).take(list_h);
+    let rows = top
+        .iter()
+        .map(|line| (None, line))
+        .chain(listed.map(|(n, line)| (Some(n), line)));
+    for (y, (index, line)) in (content.y..end).zip(rows) {
+        put_line(buf, content.x, y, width, line);
+        if index.is_some_and(|index| marked.contains(&index)) {
+            buf.set_style(Rect::new(content.x, y, content.width, 1), t.selected());
+        }
+    }
+    for (y, line) in (below..end).zip(&bottom_lines) {
+        put_line(buf, content.x, y, width, line);
+    }
+    if bordered {
+        let mut block = card_block(t, title, Role::Track);
+        let win = Window {
+            sticky: None,
+            start: scroll,
+            end: (scroll + list_h).min(total),
+        };
+        if let Some(note) = scroll_note(&win, total) {
+            block = block.title_bottom(bottom_note(t, note));
+        }
+        block.render(outer, buf);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use KeyCode::*;
+    use std::fs;
+
+    fn press_with(state: &mut UiState, code: KeyCode, modifiers: KeyModifiers) -> InputResult {
+        let keys = KeyContext {
+            live_usage: LiveUsage::default(),
+            refresh: None,
+            at_ms: crate::demo::FROZEN_NOW_MS,
+        };
+        state.key(KeyEvent::new(code, modifiers), &Snapshot::empty(), &keys)
+    }
+
+    fn press(state: &mut UiState, code: KeyCode) -> InputResult {
+        press_with(state, code, KeyModifiers::NONE)
+    }
+
+    fn typed(state: &mut UiState, text: &str) {
+        for c in text.chars() {
+            press(state, Char(c));
+        }
+    }
+
+    fn state_with(source: SettingsSource) -> UiState {
+        let mut state = UiState::new();
+        state.settings = SettingsPage::new(source);
+        state
+    }
+
+    /// The demo: nothing is saved.
+    fn opened() -> UiState {
+        let mut state = state_with(SettingsSource::default());
+        assert_eq!(press(&mut state, Char('s')), InputResult::Changed);
+        assert!(state.settings.open);
+        state
+    }
+
+    fn select(state: &mut UiState, key: &str) {
+        state.settings.selected = DEFS.iter().position(|def| def.key == key).unwrap();
+    }
+
+    fn status(state: &UiState) -> String {
+        state
+            .settings
+            .status
+            .as_ref()
+            .map(|(text, _)| text.clone())
+            .unwrap_or_default()
+    }
+
+    fn render(state: &mut UiState, w: u16, h: u16) -> String {
+        let ctx = export::context(Palette::Dark, LiveUsage::default());
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        let snapshot = crate::demo::snapshot_at(crate::demo::FROZEN_NOW_MS);
+        draw(
+            &mut buf,
+            area,
+            &snapshot,
+            state,
+            &ctx,
+            crate::demo::FROZEN_NOW_MS,
+        );
+        export::text(&buf)
+    }
+
+    #[test]
+    fn s_opens_the_page_and_s_esc_and_help_behave() {
+        let mut state = opened();
+        assert_eq!(press(&mut state, Char('s')), InputResult::Changed);
+        assert!(!state.settings.open);
+        press(&mut state, Char('s'));
+        press(&mut state, Esc);
+        assert!(!state.settings.open);
+
+        // Help opens over the page and any key returns to it.
+        press(&mut state, Char('s'));
+        press(&mut state, Char('?'));
+        assert!(state.help && state.settings.open);
+        press(&mut state, Char('x'));
+        assert!(!state.help && state.settings.open);
+        assert_eq!(press(&mut state, Char('q')), InputResult::Quit);
+        assert_eq!(
+            press_with(&mut state, Char('c'), KeyModifiers::CONTROL),
+            InputResult::Quit
+        );
+
+        // While typing a filter, s is a letter.
+        let mut state = state_with(SettingsSource::default());
+        press(&mut state, Char('/'));
+        press(&mut state, Char('s'));
+        assert!(!state.settings.open);
+        assert_eq!(state.filter, "s");
+    }
+
+    #[test]
+    fn arrows_and_j_k_select_a_setting() {
+        let mut state = opened();
+        assert_eq!(state.settings.selected, 0);
+        press(&mut state, Down);
+        press(&mut state, Char('j'));
+        assert_eq!(state.settings.selected, 2);
+        press(&mut state, Char('k'));
+        press(&mut state, Up);
+        press(&mut state, Up);
+        assert_eq!(state.settings.selected, 0);
+        press(&mut state, End);
+        assert_eq!(state.settings.selected, DEFS.len() - 1);
+        press(&mut state, Down);
+        assert_eq!(state.settings.selected, DEFS.len() - 1);
+        press(&mut state, Home);
+        press(&mut state, PageDown);
+        assert_eq!(state.settings.selected, 5);
+        assert_eq!(press(&mut state, Char('x')), InputResult::Ignored);
+    }
+
+    #[test]
+    fn enter_toggles_booleans_and_cycles_choices() {
+        let mut state = opened();
+        select(&mut state, "panes.helpers");
+        press(&mut state, Enter);
+        assert!(state.layout.panes.helpers);
+        assert!(state.shown.helpers, "a new default shows the pane now");
+        assert!(status(&state).contains("The demo saves nothing"));
+        press(&mut state, Char(' '));
+        assert!(!state.layout.panes.helpers && !state.shown.helpers);
+
+        select(&mut state, "layout.stack_helpers_coverage");
+        press(&mut state, Enter);
+        assert!(!state.layout.stack_helpers_coverage);
+
+        // Spacing is a choice of +0, +1 and +2 that applies at once. +1 is
+        // the default: only the other two carry the marker.
+        select(&mut state, "layout.spacing");
+        assert_eq!(state.layout.spacing, 1);
+        assert!(render(&mut state, 120, 40).contains("next: +2"));
+        for spacing in [2, 0, 1] {
+            press(&mut state, Enter);
+            assert_eq!(state.layout.spacing, spacing);
+            let page = render(&mut state, 120, 40);
+            let row = page
+                .lines()
+                .find(|line| line.contains("› ") && line.contains("layout.spacing"))
+                .unwrap_or_else(|| panic!("{page}"));
+            assert!(row.contains(&format!("+{spacing}")), "{page}");
+            assert_eq!(row.contains('●'), spacing != 1, "{page}");
+            if spacing != 1 {
+                assert!(page.contains("default: +1"), "{page}");
+            }
+        }
+        assert!(state.settings.text.contains("spacing = 1"));
+        press(&mut state, Char('r'));
+        assert!(!state.settings.text.contains("spacing"));
+
+        select(&mut state, "theme");
+        for theme in ["dark", "light", "ansi", "auto"] {
+            press(&mut state, Enter);
+            assert_eq!(state.settings.theme.take().as_deref(), Some(theme));
+        }
+
+        select(&mut state, "usage.live");
+        for live in [Some(true), Some(false), None] {
+            press(&mut state, Enter);
+            assert_eq!(state.settings.values.live_usage, live);
+        }
+        press(&mut state, Enter);
+        let page = render(&mut state, 120, 40);
+        assert!(page.contains("restart to apply"), "{page}");
+        // Restarting is what applies it: the session keeps its usage setting.
+        assert!(status(&state).contains("next start"));
+    }
+
+    #[test]
+    fn numbers_are_typed_stepped_and_checked() {
+        let mut state = opened();
+        select(&mut state, "layout.two_columns_width");
+        press(&mut state, Enter);
+        assert_eq!(state.settings.edit, Edit::Number("150".into()));
+        for _ in 0..3 {
+            press(&mut state, Backspace);
+        }
+        // Letters are not typed, and q quits only outside a text field.
+        typed(&mut state, "1a6x0");
+        assert_eq!(state.settings.edit, Edit::Number("160".into()));
+        press(&mut state, Enter);
+        assert_eq!(state.settings.edit, Edit::None);
+        assert_eq!(state.layout.two_columns_width, 160);
+
+        press(&mut state, Right);
+        press(&mut state, Char('+'));
+        assert_eq!(state.layout.two_columns_width, 180);
+        press(&mut state, Left);
+        press(&mut state, Char('-'));
+        assert_eq!(state.layout.two_columns_width, 160);
+
+        // An invalid value shows the loader's error and changes nothing.
+        press(&mut state, Enter);
+        for _ in 0..3 {
+            press(&mut state, Backspace);
+        }
+        typed(&mut state, "300");
+        press(&mut state, Enter);
+        assert!(
+            status(&state).contains("layout.two_columns_width (300) must not be larger"),
+            "{}",
+            status(&state)
+        );
+        assert_eq!(state.settings.edit, Edit::Number("300".into()));
+        assert_eq!(state.layout.two_columns_width, 160);
+        let page = render(&mut state, 80, 24);
+        assert!(page.contains("must not be larger"), "{page}");
+        // Esc cancels the edit, a second Esc closes the page.
+        press(&mut state, Esc);
+        assert_eq!(state.settings.edit, Edit::None);
+        assert!(state.settings.open);
+        assert_eq!(state.layout.two_columns_width, 160);
+
+        press(&mut state, Enter);
+        for _ in 0..3 {
+            press(&mut state, Backspace);
+        }
+        press(&mut state, Enter);
+        assert!(status(&state).contains("needs a whole number"));
+        press(&mut state, Esc);
+
+        // Steps stay in range.
+        select(&mut state, "layout.three_columns_width");
+        press(&mut state, Enter);
+        for _ in 0..3 {
+            press(&mut state, Backspace);
+        }
+        typed(&mut state, "1000");
+        press(&mut state, Enter);
+        press(&mut state, Right);
+        assert_eq!(state.layout.three_columns_width, 1000);
+
+        // The interval takes fractions and applies at the next start.
+        select(&mut state, "interval_seconds");
+        press(&mut state, Enter);
+        let Edit::Number(buffer) = state.settings.edit.clone() else {
+            panic!("number edit");
+        };
+        assert_eq!(buffer, config::default_interval_seconds().to_string());
+        for _ in 0..buffer.len() {
+            press(&mut state, Backspace);
+        }
+        typed(&mut state, "0.5");
+        press(&mut state, Enter);
+        assert_eq!(state.settings.values.interval_seconds, Some(0.5));
+        press(&mut state, Left);
+        assert_eq!(state.settings.values.interval_seconds, Some(0.25));
+        press(&mut state, Left);
+        assert_eq!(state.settings.values.interval_seconds, Some(0.25));
+        assert!(status(&state).contains("next start"));
+        press(&mut state, Esc);
+        assert!(!state.settings.open);
+    }
+
+    #[test]
+    fn a_typed_digit_replaces_the_number_and_the_keys_name_the_range() {
+        let mut state = opened();
+        select(&mut state, "layout.two_columns_width");
+        press(&mut state, Enter);
+        assert!(render(&mut state, 80, 24).contains("replace, 40 to 1000"));
+        typed(&mut state, "17");
+        assert_eq!(state.settings.edit, Edit::Number("17".into()));
+        assert!(render(&mut state, 80, 24).contains("type, 40 to 1000"));
+        press(&mut state, Char('0'));
+        press(&mut state, Enter);
+        assert_eq!(state.layout.two_columns_width, 170);
+        // Backspace first edits the value instead.
+        press(&mut state, Enter);
+        press(&mut state, Backspace);
+        press(&mut state, Char('5'));
+        assert_eq!(state.settings.edit, Edit::Number("175".into()));
+    }
+
+    #[test]
+    fn altgr_characters_are_typed_and_backspace_repeats_in_editors() {
+        let mut state = opened();
+        select(&mut state, "claude.binary");
+        press(&mut state, Enter);
+        // Windows reports AltGr as Ctrl+Alt.
+        let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        for c in ['~', '\\', '@'] {
+            press_with(&mut state, Char(c), altgr);
+        }
+        typed(&mut state, "x");
+        assert_eq!(state.settings.edit, Edit::Path("~\\@x".into()));
+        let keys = KeyContext {
+            live_usage: LiveUsage::default(),
+            refresh: None,
+            at_ms: crate::demo::FROZEN_NOW_MS,
+        };
+        let held = KeyEvent::new_with_kind(Backspace, KeyModifiers::NONE, KeyEventKind::Repeat);
+        for _ in 0..2 {
+            state.key(held, &Snapshot::empty(), &keys);
+        }
+        assert_eq!(state.settings.edit, Edit::Path("~\\".into()));
+    }
+
+    #[test]
+    fn a_file_that_fails_the_checks_shows_why_and_changes_nothing() {
+        // The loader accepts this file when --interval overrides the interval.
+        let text = "theme = 'light'\ninterval_seconds = 100\n";
+        let mut state = state_with(SettingsSource {
+            file: ConfigFile {
+                origin: ConfigOrigin::Default,
+                text: text.into(),
+            },
+            save_path: Some(PathBuf::from("/synthetic/.ttam/config.toml")),
+            exists: true,
+        });
+        press(&mut state, Char('s'));
+        let page = render(&mut state, 120, 40);
+        assert!(page.contains("does not pass the checks"), "{page}");
+        assert!(page.contains("interval must be"), "{page}");
+        let theme = page.lines().find(|line| line.contains("› ")).unwrap();
+        assert!(
+            theme.contains("theme") && theme.contains("unknown"),
+            "{page}"
+        );
+        press(&mut state, Enter);
+        press(&mut state, Char('r'));
+        assert!(
+            status(&state).contains("fixed by hand"),
+            "{}",
+            status(&state)
+        );
+        assert_eq!(state.settings.theme, None);
+        assert_eq!(state.settings.text, text);
+        assert!(state.settings.open && !state.settings.editing());
+    }
+
+    #[test]
+    fn a_reordered_list_keeps_its_cursor_in_view_in_a_short_body() {
+        for (w, h) in [(60, 14), (60, 12)] {
+            let mut state = opened();
+            select(&mut state, "layout.priority");
+            press(&mut state, Enter);
+            press(&mut state, End);
+            let page = render(&mut state, w, h);
+            assert!(
+                page.lines()
+                    .any(|line| line.contains("› 6") && line.contains("coverage")),
+                "{w}x{h}\n{page}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_long_path_loses_its_middle_and_keeps_the_file_name() {
+        let path = format!("/synthetic/{}/.ttam/config.toml", "deep/".repeat(40));
+        for max in [1, 2, 3] {
+            let parts = path_parts(&path, 30, max);
+            assert_eq!(parts.len(), max);
+            assert!(parts.iter().all(|part| tw(part) <= 30), "{parts:?}");
+            let joined = parts.concat();
+            assert!(joined.starts_with("/synth"), "{joined}");
+            assert!(joined.contains('…'), "{joined}");
+            assert!(joined.ends_with("/.ttam/config.toml"), "{joined}");
+        }
+        assert_eq!(
+            path_parts("/home/demo/config.toml", 30, 1),
+            ["/home/demo/config.toml"]
+        );
+    }
+
+    #[test]
+    fn lists_are_reordered_in_place() {
+        let mut state = opened();
+        select(&mut state, "layout.order");
+        press(&mut state, Enter);
+        press(&mut state, Down);
+        press(&mut state, Char('K'));
+        let Edit::List { items, cursor } = state.settings.edit.clone() else {
+            panic!("list edit");
+        };
+        assert_eq!(items[..2], ["agents", "plan"]);
+        assert_eq!(cursor, 0);
+        // Nothing moves above the top.
+        press(&mut state, Char('K'));
+        press_with(&mut state, Down, KeyModifiers::SHIFT);
+        press(&mut state, Char('J'));
+        press(&mut state, Up);
+        press(&mut state, Char('j'));
+        let page = render(&mut state, 80, 24);
+        assert!(page.contains("reordering"), "{page}");
+        press(&mut state, Enter);
+        assert_eq!(state.settings.edit, Edit::None);
+        assert_eq!(
+            state.layout.order.map(Pane::name),
+            ["plan", "details", "agents", "events", "helpers", "coverage"]
+        );
+
+        // Esc leaves the list as it was.
+        select(&mut state, "layout.priority");
+        press(&mut state, Enter);
+        press_with(&mut state, Down, KeyModifiers::SHIFT);
+        press(&mut state, Esc);
+        assert_eq!(state.layout.priority, LayoutSettings::default().priority);
+        assert!(state.settings.open);
+    }
+
+    #[test]
+    fn paths_are_typed_and_empty_unsets() {
+        let mut state = opened();
+        select(&mut state, "claude.binary");
+        press(&mut state, Enter);
+        assert_eq!(state.settings.edit, Edit::Path(String::new()));
+        typed(&mut state, "/opt/q/claude");
+        assert!(state.settings.typing());
+        press(&mut state, Enter);
+        assert_eq!(
+            state.settings.values.queries[Provider::Claude]
+                .binary
+                .as_deref(),
+            Some(std::path::Path::new("/opt/q/claude"))
+        );
+        press(&mut state, Enter);
+        for _ in 0.."/opt/q/claude".len() {
+            press(&mut state, Backspace);
+        }
+        press(&mut state, Enter);
+        assert_eq!(state.settings.values.queries[Provider::Claude].binary, None);
+        // Esc cancels typing.
+        press(&mut state, Enter);
+        typed(&mut state, "x");
+        press(&mut state, Esc);
+        assert_eq!(state.settings.values.queries[Provider::Claude].binary, None);
+    }
+
+    #[test]
+    fn r_and_delete_reset_and_homes_are_read_only() {
+        let mut state = opened();
+        select(&mut state, "panes.helpers");
+        press(&mut state, Enter);
+        press(&mut state, Char('r'));
+        assert!(!state.layout.panes.helpers);
+        assert!(status(&state).contains("reset to its default"));
+        select(&mut state, "layout.two_columns_width");
+        press(&mut state, Right);
+        press(&mut state, Delete);
+        assert_eq!(state.layout.two_columns_width, 150);
+        assert_eq!(state.settings.text, "[panes]\n\n[layout]\n");
+
+        // The homes to add are tables of labels, edited by hand.
+        for provider in Provider::ALL.into_iter().filter(|p| p.spec().takes_homes()) {
+            let key = format!("{}.homes", provider.id());
+            select(&mut state, &key);
+            let before = state.settings.text.clone();
+            press(&mut state, Char('r'));
+            assert!(status(&state).contains("by hand"), "{key}");
+            press(&mut state, Enter);
+            assert!(status(&state).contains("by hand"), "{key}");
+            assert_eq!(state.settings.text, before);
+        }
+    }
+
+    #[test]
+    fn each_provider_has_its_usage_binary_and_homes_in_its_own_section() {
+        let text = "[codex]\nhomes = { shared = \"/srv/synthetic/codex-shared\" }\n";
+        let mut state = state_with(SettingsSource {
+            file: ConfigFile {
+                origin: ConfigOrigin::Default,
+                text: text.into(),
+            },
+            save_path: None,
+            exists: true,
+        });
+        press(&mut state, Char('s'));
+        for provider in Provider::ALL {
+            let spec = provider.spec();
+            let keys: Vec<&str> = DEFS
+                .iter()
+                .filter(|def| def.section == spec.title)
+                .map(|def| def.key.as_str())
+                .collect();
+            let id = spec.id;
+            // A provider asked without an executable has no binary to name,
+            // and one with one home no homes to add.
+            let expected: Vec<String> = [
+                Some("usage"),
+                (provider == Provider::Claude).then_some("reset_credits"),
+                spec.executable.map(|_| "binary"),
+                spec.takes_homes().then_some("homes"),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|key| format!("{id}.{key}"))
+            .collect();
+            assert_eq!(keys, expected);
+            // Each key is shown under the provider's heading, after the
+            // previous provider's keys.
+            select(&mut state, keys.last().unwrap());
+            let page = render(&mut state, 120, 40);
+            let heading = page
+                .lines()
+                .position(|line| line.contains(&format!("│ {} ", spec.title)))
+                .unwrap_or_else(|| panic!("{page}"));
+            for key in &keys {
+                let row = page
+                    .lines()
+                    .position(|line| line.contains(&format!(" {key} ")))
+                    .unwrap_or_else(|| panic!("{key}\n{page}"));
+                assert!(row > heading, "{key}\n{page}");
+            }
+        }
+        let page = render(&mut state, 120, 40);
+        assert!(
+            page.contains("shared = /srv/synthetic/codex-shared"),
+            "{page}"
+        );
+
+        // usage is on unless switched off, and a change applies at the
+        // next start.
+        select(&mut state, "codex.usage");
+        assert!(state.settings.values.queries[Provider::Codex].enabled);
+        press(&mut state, Enter);
+        assert!(!state.settings.values.queries[Provider::Codex].enabled);
+        assert!(
+            state.settings.text.contains("usage = false"),
+            "{}",
+            state.settings.text
+        );
+        assert!(status(&state).contains("next start"), "{}", status(&state));
+        let page = render(&mut state, 120, 40);
+        assert!(page.contains("restart to apply"), "{page}");
+        press(&mut state, Char('r'));
+        assert_eq!(state.settings.text, text);
+    }
+
+    #[test]
+    fn changes_are_saved_at_once_and_a_failed_save_changes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("home").join(".ttam").join("config.toml");
+        let mut state = state_with(SettingsSource {
+            file: ConfigFile::default(),
+            save_path: Some(path.clone()),
+            exists: false,
+        });
+        press(&mut state, Char('s'));
+        let page = render(&mut state, 120, 40);
+        assert!(page.contains("Not created yet"), "{page}");
+        assert!(page.contains("config.toml"), "{page}");
+
+        // The first change creates the directory and the file.
+        select(&mut state, "panes.helpers");
+        press(&mut state, Enter);
+        assert!(status(&state).starts_with("✓ Saved"), "{}", status(&state));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "[panes]\nhelpers = true\n"
+        );
+        assert!(state.settings.exists);
+
+        // A file edited by hand meanwhile keeps the hand edit, and the page
+        // shows the file as saved.
+        let by_hand = "# by hand\n[panes]\nhelpers = true\nevents = false\n";
+        fs::write(&path, by_hand).unwrap();
+        select(&mut state, "layout.two_columns_width");
+        press(&mut state, Right);
+        assert!(status(&state).starts_with("✓ Saved"), "{}", status(&state));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with(by_hand), "{text}");
+        assert!(text.contains("two_columns_width = 160"), "{text}");
+        assert_eq!(state.settings.text, text);
+        assert!(!state.settings.values.layout.panes.events);
+
+        // A file that no longer parses is not written, and nothing changes.
+        let broken = "theme = [\n";
+        fs::write(&path, broken).unwrap();
+        select(&mut state, "panes.plan");
+        press(&mut state, Enter);
+        assert!(state.layout.panes.plan);
+        assert!(state.settings.values.layout.panes.plan);
+        assert!(status(&state).contains("Not saved"), "{}", status(&state));
+        assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+        let page = render(&mut state, 80, 24);
+        assert!(page.contains("Not saved"), "{page}");
+
+        // A restart-only setting says so once saved.
+        fs::write(&path, "").unwrap();
+        select(&mut state, "usage.live");
+        press(&mut state, Enter);
+        assert!(status(&state).contains("applies at the next start"));
+
+        // A save error gives its cause before the long path.
+        let blocker = tmp.path().join("blocker");
+        fs::write(&blocker, "").unwrap();
+        let deep = blocker
+            .join("x".repeat(80))
+            .join(".ttam")
+            .join("config.toml");
+        let mut state = state_with(SettingsSource {
+            file: ConfigFile::default(),
+            save_path: Some(deep),
+            exists: false,
+        });
+        press(&mut state, Char('s'));
+        select(&mut state, "panes.helpers");
+        press(&mut state, Enter);
+        let text = status(&state);
+        let cause = text.find("os error").expect("the cause");
+        // Windows fails creating the directory, Linux already reading the file.
+        let context = text.find("(Cannot").expect("the context");
+        assert!(cause < context, "{text}");
+        let page = render(&mut state, 80, 24);
+        assert!(page.contains("os error"), "{page}");
+    }
+
+    #[test]
+    fn saving_keeps_the_file_comments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let text =
+            "# synthetic\ntheme = 'light' # mine\n\n[layout]\n# wide\ntwo_columns_width = 170\n";
+        fs::write(&path, text).unwrap();
+        let mut state = state_with(SettingsSource {
+            file: ConfigFile {
+                origin: ConfigOrigin::Explicit,
+                text: text.into(),
+            },
+            save_path: Some(path.clone()),
+            exists: true,
+        });
+        press(&mut state, Char('s'));
+        assert!(render(&mut state, 80, 24).contains("Given with --config"));
+        select(&mut state, "theme");
+        press(&mut state, Enter);
+        assert_eq!(state.settings.theme.as_deref(), Some("ansi"));
+        select(&mut state, "layout.two_columns_width");
+        press(&mut state, Right);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "# synthetic\ntheme = \"ansi\" # mine\n\n[layout]\n# wide\ntwo_columns_width = 180\n"
+        );
+    }
+
+    #[test]
+    fn theme_and_layout_apply_to_the_running_view() {
+        let mono = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
+        let mut ctx = export::context(Palette::Dark, LiveUsage::default());
+        let mut auto = Some(Detected {
+            palette: Palette::Dark,
+            reason: "start",
+        });
+        for (theme, palette) in [
+            ("light", Palette::Light),
+            ("ansi", Palette::Ansi),
+            ("auto", Palette::Dark),
+            ("dark", Palette::Dark),
+        ] {
+            apply_theme(&mut ctx, theme, &mut auto);
+            // auto reuses the start's detection, which already saw NO_COLOR.
+            let expected = if mono && theme != "auto" {
+                Palette::Mono
+            } else {
+                palette
+            };
+            assert_eq!(ctx.theme.palette, expected, "{theme}");
+        }
+        apply_theme(&mut ctx, "auto", &mut auto);
+        assert_eq!(ctx.theme_reason, "start");
+
+        // EVENTS moved to the top shows above the session table at once.
+        let mut state = opened();
+        select(&mut state, "layout.order");
+        press(&mut state, Enter);
+        press(&mut state, End);
+        for _ in 0..2 {
+            press(&mut state, Up);
+        }
+        for _ in 0..3 {
+            press(&mut state, Char('K'));
+        }
+        press(&mut state, Enter);
+        assert_eq!(state.layout.order[0], Pane::Events);
+        press(&mut state, Esc);
+        let page = render(&mut state, 120, 40);
+        let row = |needle: &str| page.lines().position(|line| line.contains(needle));
+        assert!(row("EVENTS") < row("STATE"), "{page}");
+
+        // A pane turned off by default leaves the view at once.
+        press(&mut state, Char('s'));
+        select(&mut state, "panes.events");
+        press(&mut state, Enter);
+        press(&mut state, Esc);
+        let page = render(&mut state, 120, 40);
+        assert!(!page.contains("EVENTS"), "{page}");
+    }
+
+    #[test]
+    fn every_setting_and_mode_renders_at_review_sizes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = SettingsSource {
+            file: ConfigFile::default(),
+            save_path: Some(tmp.path().join("config.toml")),
+            exists: false,
+        };
+        for (w, h) in [(60, 20), (80, 24), (120, 40)] {
+            for (index, def) in DEFS.iter().enumerate() {
+                let mut state = state_with(source.clone());
+                press(&mut state, Char('s'));
+                state.settings.selected = index;
+                let page = render(&mut state, w, h);
+                for line in page.lines() {
+                    assert_eq!(tw(line), w as usize, "{w}x{h} {}\n{page}", def.key);
+                }
+                assert!(
+                    page.contains(def.key.as_str()),
+                    "{w}x{h} {}\n{page}",
+                    def.key
+                );
+                assert!(page.contains("SETTINGS"), "{page}");
+                assert!(page.contains("File  "), "{page}");
+                // Start each kind of edit and check its row stays in view.
+                press(&mut state, Enter);
+                let page = render(&mut state, w, h);
+                assert!(
+                    page.contains(def.key.as_str()),
+                    "{w}x{h} {} editing\n{page}",
+                    def.key
+                );
+                match def.kind {
+                    Kind::Number { .. } | Kind::Path => assert!(page.contains('▏'), "{page}"),
+                    Kind::List => assert!(page.contains("› 1"), "{page}"),
+                    _ => {}
+                }
+            }
+        }
+        // Short and narrow bodies never panic and keep every line in bounds.
+        for (w, h) in [(20, 4), (24, 6), (30, 8), (40, 12), (60, 10)] {
+            let mut state = state_with(source.clone());
+            press(&mut state, Char('s'));
+            press(&mut state, End);
+            let page = render(&mut state, w, h);
+            assert_eq!(page.lines().count(), h as usize);
+        }
+    }
+
+    #[test]
+    fn footer_and_help_name_the_settings_key() {
+        let mut state = state_with(SettingsSource::default());
+        let page = render(&mut state, 160, 40);
+        let footer = page.lines().last().unwrap().to_owned();
+        assert!(footer.contains("s  settings"), "{footer}");
+        let help: String = help_lines(&export::context(Palette::Dark, LiveUsage::default()), 70)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(help.contains("settings"), "{help}");
+        press(&mut state, Char('s'));
+        let page = render(&mut state, 80, 24);
+        let footer = page.lines().last().unwrap().to_owned();
+        assert!(footer.contains("close"), "{footer}");
+    }
+}

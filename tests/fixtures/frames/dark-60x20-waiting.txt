@@ -1,0 +1,20 @@
+  ◆ 12 work 7 wait 2        ◌ waiting 12 s for codex:spare  
+ ╭────────────────────────────────────────────────────────╮ 
+ │ STATE         AGENT                  CONTEXT      LAST │ 
+ │ ────────────────────────────────────────────────────── │ 
+ │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 
+ │ ○ idle        dev-72                  646k  65%    12h │ 
+ │ ‖ suspended   notes                    12k   6%   2h00 │ 
+ │ ⠋ working     ttam-ui                 182k  18%    15s │ 
+ │ … quiet       ├─ general-purpose…      41k   4%    18m │ 
+ │ ⠇ working     └─ Explore · Audit…      64k   6%    13s │ 
+ │ ⠸ working        └─ scout · scan…      18k   9%    13s │ 
+ │ ◆ waiting     sdk-docs-6f             185k  18%    20s │ 
+ │ ○ idle        dev-72                 ↳ 3812          — │ 
+ │ ▍CODEX · codex-work   4 sessions · 1 subagent          │ 
+ │ ? unknown     Old migration plan         —          1d │ 
+ │ ○ idle        Debug Bluetooth pai…     50k  12%   3h57 │ 
+ │ ⠦ working     API documentation       121k  30%    14s │ 
+ │ ⠋ working     └─ explorer · Map e…     33k   8%    16s │ 
+ ╰───────────────────────────────────────── 1–14 of 21 ↓ ─╯ 
+  q quit  ↑↓ select  / filter  E events  ? help   ◐ 2 gaps  

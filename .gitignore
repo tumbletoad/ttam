@@ -1,0 +1,22 @@
+# Local only, never committed: this checkout's private setup and workflow notes,
+# and archived records.
+/local/
+
+# Build output, including the review frames and screenshots that render_frames and
+# scripts/ui-review.ps1 write to target/ui-review.
+/target/
+
+# Agent worktrees and local agent state.
+.claude/
+
+# Live data never belongs in the repository. Synthetic fixtures are the exception.
+*.sqlite*
+*.jsonl
+!tests/fixtures/**/*.jsonl
+.env
+
+# Python bytecode from the debug scripts and their self-test.
+__pycache__/
+
+# TypeScript for the web page's checks, from `npm ci --ignore-scripts`.
+/node_modules/

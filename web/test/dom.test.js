@@ -1,0 +1,596 @@
+// The DOM writer against a stand-in document that records every write: rows
+// keep their elements across answers, an unchanged cell stays where it is,
+// and text only ever goes in as text.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { agentsPane } from "../agents.js";
+import { topBar } from "../bar.js";
+import { createDom } from "../dom.js";
+import { read, readSetup, readSnapshotAnswer } from "../reader.js";
+import { NOTHING } from "../selection.js";
+import { present } from "../view.js";
+import { SETUP, START_MS, fixture, snapshotBody } from "./fakes.js";
+
+/** `focused` is the document's active element. @typedef {{ writes: number, data: number, focused: Element | null }} Log */
+
+/** An element with only what the page may touch; anything else is undefined, and fails. */
+class Element {
+  /** @param {string} tag @param {Log} log */
+  constructor(tag, log) {
+    this.tag = tag;
+    this.log = log;
+    this.className = "";
+    this.title = "";
+    this.hidden = false;
+    /** @type {Record<string, string>} */
+    this.style = {};
+    /** @type {Record<string, string | undefined>} */
+    this.dataset = new Proxy(
+      {},
+      {
+        set(target, name, value) {
+          log.data += 1;
+          return Reflect.set(target, name, value);
+        },
+        deleteProperty(target, name) {
+          log.data += 1;
+          return Reflect.deleteProperty(target, name);
+        },
+      },
+    );
+    /** @type {Record<string, string>} */
+    this.attributes = {};
+    /** @type {Element[]} */
+    this.children = [];
+    /** @type {Element | null} */
+    this.parent = null;
+    this.text = "";
+  }
+  get firstChild() {
+    return this.children[0] ?? null;
+  }
+  get nextSibling() {
+    return this.parent?.children[this.parent.children.indexOf(this) + 1] ?? null;
+  }
+  /** Whether the element hangs under `root`. @param {Element} root */
+  under(root) {
+    for (let node = this.parent; node !== null; node = node.parent) if (node === root) return true;
+    return false;
+  }
+  /** @param {Element | null} other */
+  contains(other) {
+    return other !== null && (other === this || other.under(this));
+  }
+  focus() {
+    this.log.focused = this;
+  }
+  remove() {
+    if (this.parent === null) return;
+    // A browser drops the focus of an element taken out of the document,
+    // also when it is put back at once.
+    if (this.contains(this.log.focused)) this.log.focused = null;
+    this.log.writes += 1;
+    this.parent.children.splice(this.parent.children.indexOf(this), 1);
+    this.parent = null;
+  }
+  /** @param {Element} node @param {Element | null} before */
+  insertBefore(node, before) {
+    assert.ok(node instanceof Element, "an element, never a string of markup");
+    node.remove();
+    this.log.writes += 1;
+    const at = before === null ? this.children.length : this.children.indexOf(before);
+    assert.ok(at >= 0, "the reference is a child");
+    this.children.splice(at, 0, node);
+    node.parent = this;
+  }
+  get textContent() {
+    return this.children.length > 0 ? this.children.map((child) => child.textContent).join("") : this.text;
+  }
+  set textContent(text) {
+    this.log.writes += 1;
+    for (const child of this.children) child.parent = null;
+    this.children = [];
+    this.text = text;
+  }
+  /** @param {string} name @param {string} value */
+  setAttribute(name, value) {
+    assert.ok(["role", "aria-hidden", "aria-label", "aria-expanded", "aria-colindex", "aria-colspan", "aria-selected", "tabindex", "scope"].includes(name), name);
+    this.attributes[name] = value;
+  }
+  /** @param {string} name */
+  getAttribute(name) {
+    return this.attributes[name] ?? null;
+  }
+  /** @param {...Element} nodes */
+  append(...nodes) {
+    for (const node of nodes) this.insertBefore(node, null);
+  }
+  /** @param {...Element} nodes */
+  replaceChildren(...nodes) {
+    this.log.writes += 1;
+    for (const node of nodes) assert.ok(node instanceof Element, "an element, never a string of markup");
+    for (const child of this.children) child.parent = null;
+    for (const node of nodes) {
+      node.remove();
+      node.parent = this;
+    }
+    this.children = nodes;
+  }
+}
+
+const PLACES = ["barLeft", "barRight", "agents", "pane", "planPane", "plan", "detailsPane", "detailsTitle", "details", "eventsPane", "eventsTitle", "events", "helpersPane", "helpersTitle", "helpers", "coveragePane", "coverageTitle", "coverage"];
+
+/** A page of the demo, each snapshot changed by `change`. @param {(snapshot: any) => void} [change] */
+function page(change = () => {}) {
+  /** @type {Log} */
+  const log = { writes: 0, data: 0, focused: null };
+  const doc = {
+    createElement: (/** @type {string} */ tag) => new Element(tag, log),
+    get activeElement() {
+      return log.focused;
+    },
+  };
+  /** @type {Record<string, Element>} */
+  const at = Object.fromEntries(PLACES.map((name) => [name, new Element("div", log)]));
+  const dom = createDom(/** @type {any} */ (doc), /** @type {any} */ (at));
+  const setup = readSetup(SETUP);
+  assert.ok(setup.ok);
+  /** @param {number} now @param {number} [generation] @param {import("../selection.js").Selection} [selection] @param {ReadonlySet<string>} [open] */
+  const show = (now, generation = 1, selection = NOTHING, open = new Set()) => {
+    const body = JSON.parse(snapshotBody({ captured_at_ms: START_MS, generation }));
+    change(body.snapshot);
+    const line = readSnapshotAnswer(JSON.stringify(body));
+    assert.ok(line.ok);
+    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection), selection, open);
+  };
+  const blank = () => dom.render(present({ state: "connecting", line: null, setup: setup.value, now_ms: START_MS }, () => 0), NOTHING);
+  return { log, at: /** @type {Record<string, Element>} */ (at), show, blank, dom, setup: setup.value };
+}
+
+/** The rows of the table by their row id. @param {Element} agents */
+const byRowId = (agents) => new Map(agents.children.filter((row) => row.dataset["rowId"] !== undefined).map((row) => [row.dataset["rowId"], row]));
+
+/** A row's cell in a column. @param {Element | undefined} row @param {string} column */
+const cellIn = (row, column) => row?.children.find((cell) => cell.className.split(" ").includes(`c-${column}`));
+/** A cell's parts in its whole form. @param {Element | undefined} cell */
+const partsOf = (cell) => (cell?.children[0]?.className === "full" ? cell.children[0].children : cell?.children ?? []);
+/** A group's or a host's title cell's part by its class. @param {Element | undefined} row @param {string} part */
+const partIn = (row, part) => row?.children[0]?.children.find((node) => node.className === part);
+/** What a wide table shows of `node`: without the short forms and a host's PID in its label. @param {Element | undefined} node @returns {string} */
+const wide = (node) => (node === undefined || ["short", "l-pid"].includes(node.className) ? "" : node.children.length > 0 ? node.children.map(wide).join("") : node.textContent);
+
+test("a row keeps its element across answers, and a cell is written again only when it changed", () => {
+  const { log, at, show } = page();
+  // A second in: at the demo's own instant each reset is on a minute's edge.
+  show(START_MS + 1000);
+  const first = byRowId(at.agents);
+  assert.equal(first.size, JSON.parse(snapshotBody({ captured_at_ms: START_MS })).snapshot.agents.length);
+  const cells = new Map([...first].map(([id, row]) => [id, [...row.children]]));
+  const lines = [...at.agents.children];
+  // 200 ms on, only a working row's spinner has moved.
+  const before = log.writes;
+  show(START_MS + 1200, 2);
+  const second = byRowId(at.agents);
+  for (const [id, row] of first) assert.equal(second.get(id), row, id);
+  assert.deepEqual([...at.agents.children], lines, "the table's lines stay in place");
+  for (const [id, row] of second) {
+    const changed = row.children.filter((cell, index) => cell !== cells.get(id)?.[index]);
+    const expected = row.dataset["state"] === "working" ? ["cell c-state a-left"] : [];
+    assert.deepEqual(changed.map((cell) => cell.className), expected, id);
+  }
+  assert.ok(log.writes - before < 40, `${log.writes - before} writes`);
+});
+
+test("a cell that says the same stays the same attached element across a tick, so a selection in it holds", () => {
+  const { log, at, show } = page();
+  show(START_MS + 1000);
+  const row = byRowId(at.agents).get("claude-ttam-ui");
+  const name = cellIn(row, "agent");
+  assert.ok(row !== undefined && name !== undefined && row.dataset["state"] === "working");
+  const data = log.data;
+  // 200 ms on, the row's spinner has moved and its name has not.
+  show(START_MS + 1200, 2);
+  assert.equal(cellIn(row, "agent"), name);
+  assert.ok(name.under(at.agents), "the cell never left the table");
+  assert.equal(log.data, data, "no data attribute is written again with the same value");
+});
+
+test("a row with the keyboard's focus keeps it when a refresh moves it", () => {
+  // The second refresh starts claude-notes before every other Claude Code
+  // session, so it moves up past them.
+  let early = false;
+  const { log, at, show } = page((snapshot) => {
+    if (early) snapshot.agents.find((/** @type {any} */ a) => a.row_id === "claude-notes").started_at_ms = 1_794_200_000_000;
+  });
+  show(START_MS + 1000);
+  const order = () => [...byRowId(at.agents).keys()];
+  const before = order();
+  const notes = byRowId(at.agents).get("claude-notes");
+  assert.ok(notes !== undefined);
+  notes.focus();
+  early = true;
+  show(START_MS + 2000, 2);
+  assert.notDeepEqual(order(), before, "the refresh moved rows");
+  assert.equal(order()[0], "claude-notes");
+  assert.equal(byRowId(at.agents).get("claude-notes"), notes, "the same element");
+  assert.equal(log.focused, notes, "and it still holds the focus");
+  assert.deepEqual(order().toSorted(), before.toSorted());
+});
+
+test("the table reads as the terminal's: header, group lines and rows in order", () => {
+  const { at, show } = page();
+  show(START_MS);
+  const rows = at.agents.children;
+  assert.equal(rows[0]?.attributes["role"], "row");
+  assert.deepEqual(
+    rows[0]?.children.map(wide),
+    ["STATE", "SURFACE", "AGENT", "PROJECT", "MODEL", "CONTEXT", "LAST ACTIVITY", "UP", "CPU", "MEM", "PID"],
+  );
+  assert.equal(rows[1]?.className, "group");
+  assert.equal(wide(partIn(rows[1], "title")), "▍CLAUDE CODE   5 sessions · 3 subagents");
+  // After the heading, the account's main limit, its share and reset, and the reading's state.
+  assert.equal(wide(partIn(rows[1], "usage")), "week 36% 2d18h  ● 0m");
+  const work = rows.find((row) => row.className === "group" && row.dataset["provider"] === "codex" && row.textContent.includes("codex-work"));
+  assert.equal(wide(partIn(work, "usage")), "week 71% 4d  ○ cached 3h00");
+  // The PID column holds the host's PID.
+  assert.equal(wide(partIn(work, "label")), "host · 3 threads");
+  assert.deepEqual(
+    work?.children.slice(1).map((cell) => [cell.className, cell.textContent]),
+    [
+      ["cell c-cpu a-right", "  ▁▁▂▁▁  1.2"],
+      ["cell c-mem a-right", "340M"],
+      ["cell c-pid a-right", "7700"],
+    ],
+  );
+  const scout = byRowId(at.agents).get("claude-ttam-ui-scout");
+  assert.equal(cellIn(scout, "agent")?.textContent, "   └─ scout · scan fixtures");
+  assert.equal(cellIn(scout, "agent")?.title, "scout · scan fixtures");
+  const role = scout?.children[0]?.children[1];
+  assert.deepEqual([role?.className, role?.textContent], ["r-green italic soft", " working"]);
+  const spark = cellIn(byRowId(at.agents).get("claude-ttam-ui"), "cpu")?.children[0];
+  assert.deepEqual([spark?.className, spark?.dataset["provider"]], ["r-provider", "claude"]);
+});
+
+test("a group's heading carries its whole text as its title, and its host label follows the host's PID", () => {
+  let pid = 7700;
+  const { at, show } = page((snapshot) => Object.assign(snapshot, JSON.parse(JSON.stringify(snapshot).replaceAll('"pid":7700', `"pid":${pid}`))));
+  const heading = () => at.agents.children.find((row) => row.className === "group" && row.textContent.includes("codex-work"))?.children[0];
+  show(START_MS);
+  assert.equal(heading()?.title, "CODEX · codex-work   4 sessions · 1 subagent  week 71% 4d  ○ cached 3h00  host 7700 · 3 threads");
+  pid = 8800;
+  show(START_MS);
+  assert.equal(heading()?.children.find((part) => part.className === "label")?.children[1]?.textContent, " 8800");
+  assert.equal(heading()?.title, "CODEX · codex-work   4 sessions · 1 subagent  week 71% 4d  ○ cached 3h00  host 8800 · 3 threads");
+});
+
+test("an unknown value's mark is spoken as unknown, and a drawn meter is not spoken", () => {
+  const { at, show } = page();
+  show(START_MS);
+  const rows = byRowId(at.agents);
+  const unknown = partsOf(cellIn(rows.get("codex-work-migration"), "context"))[0];
+  assert.deepEqual(
+    unknown?.children.map((c) => [c.className, c.attributes["aria-hidden"], c.textContent]),
+    [
+      ["", "true", "          —"],
+      ["visually-hidden", undefined, "unknown"],
+    ],
+  );
+  const share = partsOf(cellIn(rows.get("codex-personal-garden"), "context"));
+  assert.deepEqual(
+    share?.map((c) => [c.attributes["aria-hidden"], c.textContent]),
+    [
+      ["true", "╌╌╌╌╌"],
+      [undefined, " "],
+      [undefined, "  80k"],
+      [undefined, "    ?unknown"],
+    ],
+  );
+  const meter = partsOf(cellIn(rows.get("claude-dev-72"), "context")).slice(0, 2);
+  assert.deepEqual(
+    meter?.map((c) => c.attributes["aria-hidden"]),
+    ["true", "true"],
+  );
+});
+
+test("a session named like a meter is read, while drawn runs are not", () => {
+  const { at, show } = page((snapshot) => {
+    for (const agent of snapshot.agents) if (agent.row_id === "claude-ttam-ui-explore") agent.name = "━━";
+  });
+  show(START_MS);
+  assert.deepEqual(
+    cellIn(byRowId(at.agents).get("claude-ttam-ui-explore"), "agent")?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]),
+    [
+      ["└─ ", "true"],
+      ["Explore", undefined],
+      [" · ", undefined],
+      ["━━", undefined],
+    ],
+  );
+  const title = at.agents.children.find((row) => row.className === "group")?.children[0]?.children[0];
+  assert.deepEqual(
+    title?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]),
+    [
+      ["▍", "true"],
+      ["CLAUDE CODE", undefined],
+      ["   ", undefined],
+      ["5 sessions", undefined],
+      [" · ", undefined],
+      ["3 subagents", undefined],
+    ],
+  );
+  const rule = at.barLeft.children.find((item) => item.dataset["key"] === "rule")?.children[0];
+  assert.equal(rule?.attributes["aria-hidden"], "true");
+});
+
+test("every cell names the column a screen reader reads it under, a shared host's numbers too", () => {
+  const { at, show } = page();
+  show(START_MS);
+  const [head, ...lines] = at.agents.children;
+  assert.ok(head !== undefined);
+  /** The header a cell's position names. @param {Element | undefined} cell */
+  const header = (cell) => head.children.find((h) => h.attributes["aria-colindex"] === cell?.attributes["aria-colindex"]);
+  const work = lines.find((row) => row.className === "group" && row.textContent.includes("codex-work"));
+  const [title, ...numbers] = work?.children ?? [];
+  assert.deepEqual(
+    numbers.map((cell) => header(cell)?.textContent),
+    ["CPU", "MEM", "PID"],
+  );
+  assert.deepEqual([title?.attributes["aria-colindex"], title?.attributes["aria-colspan"]], ["1", String(head.children.findIndex((h) => h.textContent === "CPU"))]);
+  for (const row of lines.filter((line) => line.dataset["rowId"] !== undefined)) {
+    for (const cell of row.children) assert.equal(header(cell)?.className, cell.className.replace(/ a-\w+$/u, header(cell)?.className.match(/ a-\w+$/u)?.[0] ?? ""), cell.className);
+  }
+});
+
+test("a cell with a short form holds both, for app.css to show one by the table's width; a host's label holds its PID", () => {
+  const { at, show } = page();
+  show(START_MS);
+  /** @param {Element | undefined} node */
+  const forms = (node) => node?.children.map((part) => [part.className, part.textContent]);
+  const head = at.agents.children[0];
+  assert.deepEqual(forms(head?.children.find((cell) => cell.className.includes("c-last "))), [
+    ["full", "LAST ACTIVITY"],
+    ["short", "LAST"],
+  ]);
+  // A phone keeps CONTEXT's figures and LAST's age.
+  const row = byRowId(at.agents).get("claude-dev-72");
+  assert.deepEqual(forms(cellIn(row, "context")), [
+    ["full", "━━━━━  646k  65%"],
+    ["short", " 646k  65%"],
+  ]);
+  assert.deepEqual(forms(cellIn(row, "last")), [
+    ["full", " 12h  Bash"],
+    ["short", " 12h"],
+  ]);
+  // STATE's word is a part of its own, which a very narrow table hides from sight alone.
+  assert.deepEqual(forms(cellIn(row, "state")), [
+    ["r-dim", "○"],
+    ["r-dim", " idle"],
+  ]);
+  const work = at.agents.children.find((line) => line.className === "group" && line.textContent.includes("codex-work"));
+  assert.deepEqual(forms(partIn(work, "label")), [
+    ["r-dim", "host"],
+    ["l-pid", " 7700"],
+    ["r-dim", " · 3 threads"],
+  ]);
+  const lone = page((snapshot) => {
+    snapshot.agents = snapshot.agents.filter((/** @type {any} */ a) => a.row_id === "claude-notes");
+    Object.assign(snapshot.agents[0], { surface: null, project: null, model: null, last_activity_ms: null, last_tool: null, started_at_ms: null });
+    snapshot.agents[0].usage.context_tokens = null;
+    snapshot.resources = [];
+  });
+  lone.show(START_MS);
+  assert.equal(lone.at.agents.children[0]?.textContent, "STATEAGENTPID", "a column no value fills takes no room");
+});
+
+test("the bar holds the terminal's items, and the pane shows only with a snapshot", () => {
+  const { at, show, blank } = page();
+  blank();
+  assert.equal(at.pane.hidden, true);
+  assert.equal(at.barLeft.children.length, 0);
+  show(START_MS);
+  assert.equal(at.pane.hidden, false);
+  assert.deepEqual(
+    at.barLeft.children.map((item) => item.dataset["key"]),
+    ["title", "agents", "working", "waiting", "shell", "idle", "suspended", "quiet", "unknown", "subagents", "rule", "cpu", "mem", "load"],
+  );
+  assert.equal(at.barRight.textContent, "demo-host● 08:30:00");
+  assert.equal(at.pane.dataset["stale"], undefined);
+  show(START_MS + 4000);
+  assert.equal(at.barRight.textContent, "demo-host● stale 4s");
+  assert.equal(at.pane.dataset["stale"], "");
+});
+
+/** @type {any} */
+const CELLS = JSON.parse(fixture("web/cells.json"));
+
+// The terminal's lines as the page draws them, not only as agents.js lists
+// them: two lines with one key would draw once.
+for (const at of CELLS.cases) {
+  test(`the table draws the terminal's lines, in its order: ${at.name}`, () => {
+    const { at: drawn, dom, setup } = page();
+    const value = at.snapshot.endsWith(".json") ? JSON.parse(fixture(at.snapshot)) : CELLS.snapshots[at.snapshot];
+    const snapshot = read("Snapshot", value);
+    assert.ok(snapshot.ok);
+    const shown = { ...setup, home: at.home, quiet_after_ms: at.quiet_after_ms };
+    const pane = agentsPane(snapshot.value, shown, at.now_ms);
+    const ids = pane.rows.flatMap((row) => (row.kind === "agent" ? [row.row_id] : []));
+    const text = { version: "", state: /** @type {const} */ ("live"), status: "", captured: "", bar: topBar(pane.table, shown, at.now_ms, () => 0), pane, plan: null, details: null, events: null, helpers: null, coverage: null, ids, stale: false };
+    dom.render(text, NOTHING);
+    const lines = drawn.agents.children.slice(1).filter((row) => row.className !== "empty");
+    assert.deepEqual(
+      lines.map((row) => [row.className, row.dataset["rowId"] ?? null, row.children.map((cell) => cell.className.split(" ")[1])]),
+      at.rows.map((/** @type {any} */ row) => [
+        row.kind,
+        row.row_id ?? null,
+        row.kind === "agent" ? at.columns.filter((/** @type {any} */ c) => c.id in row.cells).map((/** @type {any} */ c) => `c-${c.id}`) : ["c-title", ...["cpu", "mem", "pid"].filter((id) => row[id] !== undefined).map((id) => `c-${id}`)],
+      ]),
+    );
+  });
+}
+
+test("a chosen row is marked, Tab lands on it, and DETAILS shows it until it is no longer chosen", () => {
+  const { at, show } = page();
+  show(START_MS);
+  assert.equal(at.detailsPane.hidden, true);
+  const rows = byRowId(at.agents);
+  assert.equal(rows.get("claude-dev-72")?.attributes["tabindex"], "0", "with nothing chosen Tab lands on the first row");
+  assert.ok([...rows.values()].every((row) => row.attributes["aria-selected"] === "false"));
+  const chosen = { focus: "codex-work-bluetooth", chosen: "codex-work-bluetooth" };
+  show(START_MS, 1, chosen);
+  const row = byRowId(at.agents).get("codex-work-bluetooth");
+  assert.equal(row, rows.get("codex-work-bluetooth"), "choosing keeps the row's element");
+  assert.deepEqual([row?.attributes["aria-selected"], row?.attributes["tabindex"], row?.dataset["chosen"]], ["true", "0", ""]);
+  assert.equal(rows.get("claude-dev-72")?.attributes["tabindex"], "-1");
+  assert.equal(at.detailsPane.hidden, false);
+  assert.equal(at.detailsTitle.textContent, "DETAILS · Debug Bluetooth pairing");
+  assert.deepEqual(
+    at.details.children.map((section) => section.children[0]?.textContent),
+    ["IDENTITY", "ACTIVITY", "RESOURCES AND USAGE"],
+  );
+  const pid = at.details.children[0]?.children[1]?.children.find((field) => field.children[0]?.textContent === "pid");
+  assert.equal(pid?.children[1]?.textContent, "7700 · host shared by 3 threads");
+  show(START_MS, 1, { focus: "codex-work-bluetooth", chosen: null });
+  assert.equal(at.detailsPane.hidden, true);
+  assert.equal(byRowId(at.agents).get("codex-work-bluetooth")?.dataset["chosen"], undefined);
+});
+
+/** Each PLAN block's lines as they show, without what only a screen reader says. @param {Element} plan */
+function blocksOf(plan) {
+  const shown = (/** @type {Element} */ node) => (node.className === "visually-hidden" ? "" : node.children.length > 0 ? node.children.map(shown).join("") : node.textContent);
+  return plan.children.map((block) => block.children.map(shown));
+}
+
+test("PLAN shows a block per account, each closed until it is opened", () => {
+  const { at, show } = page();
+  show(START_MS);
+  assert.equal(at.planPane.hidden, false);
+  assert.equal(at.plan.children.length, 4);
+  assert.deepEqual(blocksOf(at.plan)[2], [
+    "▍codex-personal  Plus  ● 1m ▸",
+    "  5h ╌╌╌╌╌╌╌╌╌╌    —      ",
+    "✗ week ━━━━━━━━━━ 100% 5d15h",
+    "credits 1,200",
+  ]);
+  // Each block's head is its button, which names its account and state in
+  // words and says that it is closed; each mark says what it means.
+  const heads = at.plan.children.map((block) => block.children[0]);
+  assert.ok(heads.every((head) => head?.tag === "button"));
+  assert.deepEqual(
+    heads.map((head) => [head?.getAttribute("aria-label"), head?.getAttribute("aria-expanded")]),
+    [
+      ["Claude Code, Max 20x: live, read 0m ago", "false"],
+      ["codex-work, Business: cached, read 3h00 ago", "false"],
+      ["codex-personal, Plus: live, read 1m ago", "false"],
+      ["Antigravity: live, read 0m ago", "false"],
+    ],
+  );
+  const reached = at.plan.children[2]?.children[2]?.children[0];
+  assert.deepEqual(reached?.children.map((part) => part.textContent), ["✗ ", "reached"]);
+});
+
+test("an open block shows the terminal's usage details of its account, and its head keeps the focus while it opens, ticks and closes", () => {
+  const { at, show, log } = page();
+  show(START_MS);
+  const block = /** @type {Element} */ (at.plan.children[2]);
+  const key = block.dataset["block"] ?? "";
+  const head = /** @type {Element} */ (block.children[0]);
+  head.focus();
+  show(START_MS, 1, NOTHING, new Set([key]));
+  assert.equal(at.plan.children[2], block);
+  assert.equal(block.children[0], head);
+  assert.equal(log.focused, head);
+  assert.equal(head.getAttribute("aria-expanded"), "true");
+  assert.equal(blocksOf(at.plan)[2]?.[0], "▍codex-personal  Plus  ● 1m ▾");
+  const details = block.children.at(-1);
+  assert.equal(details?.className, "b-details");
+  assert.deepEqual(
+    details?.children.map((line) => line.children.map((part) => part.textContent)),
+    [
+      ["codex-personal", "  Plus"],
+      ["status", "● live · ✗ weekly limit"],
+      ["5h", "no reading"],
+      ["week", "100.0% used · resets in 5d15h (2026-11-16 23:30 UTC) · limited: weekly limit"],
+      ["read", "1m ago (2026-11-11 08:29 UTC)"],
+      ["source", "live Codex app-server account query"],
+      ["credits", "1,200"],
+    ],
+  );
+  // Another account's block stays closed, and a tick keeps this one open.
+  assert.equal(at.plan.children[1]?.children.at(-1)?.className, "b-limit");
+  // A line that says the same keeps its element, so a selection in it holds.
+  const source = details?.children[5];
+  show(START_MS + 60_000, 1, NOTHING, new Set([key]));
+  assert.equal(block.children.at(-1), details);
+  assert.equal(details?.children[5], source);
+  assert.equal(log.focused, head);
+  show(START_MS + 60_000);
+  assert.equal(head.getAttribute("aria-expanded"), "false");
+  assert.ok(block.children.every((line) => line.className !== "b-details"));
+  assert.equal(log.focused, head);
+});
+
+test("an open block stays open and keeps the focus when an account before it leaves PLAN", () => {
+  let gone = false;
+  const { at, show, log } = page((snapshot) => {
+    if (gone) snapshot.account_usage.shift();
+  });
+  show(START_MS);
+  const block = /** @type {Element} */ (at.plan.children[2]);
+  const head = /** @type {Element} */ (block.children[0]);
+  const open = new Set([block.dataset["block"] ?? ""]);
+  head.focus();
+  show(START_MS, 1, NOTHING, open);
+  gone = true;
+  show(START_MS, 2, NOTHING, open);
+  assert.equal(at.plan.children[1], block);
+  assert.equal(head.getAttribute("aria-expanded"), "true");
+  assert.equal(log.focused, head);
+});
+
+test("a PLAN head shows a long home label whole, and a scoped label is its period and a word, with its whole name as its title", () => {
+  // The longest label a home may have: 64 letters, digits, dots, underscores or hyphens.
+  const label = "a-home-label-of-the-longest-length-a-configuration-may-give-it.6";
+  assert.equal(label.length, 64);
+  const scope = "A model family with a long name that no block holds";
+  const { at, show } = page((snapshot) => {
+    const [claude, codex] = snapshot.account_usage;
+    codex.profile = label;
+    const fable = claude.windows.find((/** @type {any} */ w) => w.scope !== null);
+    codex.windows.push({ ...fable, scope });
+  });
+  show(START_MS);
+  const codex = /** @type {Element} */ (at.plan.children[1]);
+  assert.equal(codex.children[0]?.children[0]?.textContent, `▍Codex · ${label}  Business`);
+  const scoped = codex.children.map((line) => line.children[1]).find((part) => part?.title === `${scope} week`);
+  assert.equal(scoped?.textContent, "week · A");
+  const own = at.plan.children[0]?.children[1]?.children[1];
+  assert.equal(own?.textContent, "5h");
+  assert.ok(!own?.title, "an account-wide label names no scope");
+  // A head's bar and a missing window's dashed meter are drawings.
+  assert.equal(codex.children[0]?.children[0]?.children[0]?.attributes["aria-hidden"], "true");
+  const figures = at.plan.children.flatMap((block) => block.children.flatMap((line) => line.children[2]?.children ?? []));
+  const dashed = figures.filter((part) => part.textContent === "╌".repeat(10));
+  assert.ok(dashed.length > 0);
+  assert.ok(dashed.every((part) => part.attributes["aria-hidden"] === "true"));
+});
+
+test("EVENTS lists newest first, and each COVERAGE mark says its severity", () => {
+  const { at, show } = page();
+  show(START_MS);
+  assert.equal(at.eventsTitle.textContent, "EVENTS");
+  assert.equal(at.events.children[0]?.textContent, "  1s ▲ Claude · scan fixtures started");
+  assert.equal(at.helpersTitle.textContent, "HELPERS · not counted as agents");
+  assert.equal(at.coverageTitle.textContent, "COVERAGE · 2 gaps");
+  assert.deepEqual(
+    at.coverage.children.map((note) => note.children[0]?.children.map((part) => part.textContent)),
+    [
+      ["○", "note"],
+      ["◐", "warning"],
+      ["◐", "warning"],
+      ["○", "note"],
+      ["○", "note"],
+      ["○", "note"],
+    ],
+  );
+});
+

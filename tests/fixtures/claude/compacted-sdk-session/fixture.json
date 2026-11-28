@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "name": "compacted-sdk-session",
+  "description": "Linux SDK session after a manual compaction: the newest assistant usage and the compact boundary lie behind a large attachment tail. Built by hand in the shape of a tools/debug/capture.py fixture. Every count, size, time and identity is invented.",
+  "platform": "linux",
+  "process": {
+    "pid": 4242,
+    "started": 123456,
+    "started_at_ms": 1767139200000,
+    "executable": "/home/synthetic/.local/share/claude/versions/2.1.318",
+    "args": []
+  },
+  "registration_file": "claude/sessions/4242.json",
+  "transcript_file": "claude/projects/-synthetic-project/11111111-2222-4333-8444-555555555555.jsonl",
+  "statusline_file": null,
+  "pid_domain": {
+    "platform": "linux",
+    "host": "synthetic-machine",
+    "namespace": "pid:[1]"
+  },
+  "transcript": {
+    "history_skipped": true,
+    "kept_bytes": 127488,
+    "history_filler_bytes": 65536,
+    "records": 32,
+    "truncated": false
+  },
+  "registration_matched_live_process": true
+}
