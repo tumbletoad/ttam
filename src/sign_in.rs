@@ -937,16 +937,18 @@ pub(crate) mod tests {
         // A renewed token of the same account is the same generation.
         save("synthetic-grok-one", 4_000_003_601);
         assert_eq!(check().unwrap().1, first);
-        save("synthetic-grok-two", 4_000_003_600);
+        // Another length than the sign-in before it: a rewrite of the same size within one
+        // step of the file clock is not seen, and this test does not wait for the clock.
+        save("synthetic-grok-second", 4_000_003_600);
         let (two, second) = check().unwrap();
-        assert_eq!(two, of_user("synthetic-grok-two"));
+        assert_eq!(two, of_user("synthetic-grok-second"));
         assert_ne!(second, first);
         // The same user signed in for another team is another sign-in.
         std::fs::write(
             &file,
             saved(&login(
-                &token_of("synthetic-grok-two", 4_000_003_600),
-                "synthetic-grok-two",
+                &token_of("synthetic-grok-second", 4_000_003_600),
+                "synthetic-grok-second",
                 EXPIRY,
             ))
             .replace("synthetic-team", "synthetic-team-two"),
