@@ -1,5 +1,4 @@
-  ◆    agents 13    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
-                                                                                                    
+  ◆    agents 14    working 8    waiting 2    suspended 1    subagents 5                ● 08:30:00  
  ╭────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ STATE         AGENT                                CONTEXT                  LAST ACTIVITY      │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
@@ -26,5 +25,6 @@
  │ ⠧ working     └─ Reviewer · Review the cache ev…   ╌╌╌╌╌   32k    ? +1.2k     2s  run_command  │ 
  │ ▍CURSOR   1 session                           month  34% 19d    ● 0m                           │ 
  │ ? unknown     Tidy the billing exports             ━━━━━   41k  16%            —               │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ │ ▍GROK   1 session                              week  22% 5d     ● 0m                           │ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–24 of 25 ↓ ─╯ 
   q quit  ↑↓ select  / filter  p e h c panes  E events  u usage  s settings  ? help       ◐ 2 gaps  

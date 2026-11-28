@@ -590,7 +590,7 @@ export function agentsPane(snapshot, setup, atMs, still = false, usages = new Ma
       ...(host === undefined ? {} : hostParts(table, line.provider, host)),
     };
   });
-  const labels = setup.providers.filter((p) => p.sessions).map((p) => p.label);
+  const labels = setup.providers.map((p) => p.label);
   const named = labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`;
   return {
     table,

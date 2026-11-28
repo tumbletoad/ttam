@@ -230,9 +230,7 @@ static DEFS: std::sync::LazyLock<Vec<Def>> = std::sync::LazyLock::new(|| {
         if let crate::providers::DefaultHome::WithSiblings(dir) = spec.default_home {
             found.push(format!("~/{dir}-*"));
         }
-        if provider.sessions_collected() {
-            found.push(format!("the homes of running {product}"));
-        }
+        found.push(format!("the homes of running {product}"));
         defs.push(def(
             spec.title,
             format!("{id}.homes"),

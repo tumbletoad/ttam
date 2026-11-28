@@ -185,6 +185,14 @@ pub const CURSOR: Refusal = Refusal::Unverified(
     "a Cursor CLI may hold other chats",
 );
 
+/// A Grok process may hold a session besides the one shown, as after
+/// `/new`, and TTAM learns which sessions a process holds one file at a
+/// time, never at the moment it acts.
+pub const GROK: Refusal = Refusal::Unverified(
+    "TTAM cannot establish, at the moment it acts, that a Grok process holds only the session shown; quit the session in Grok instead",
+    "a Grok process may hold other sessions",
+);
+
 /// One agent row whose process can be ended. Its text is the row's own, so
 /// that two targets compare by every character: [`facts`] and the outcomes
 /// write it for display.
@@ -313,11 +321,7 @@ impl fmt::Display for Refusal {
                 None => write!(
                     f,
                     "pid {pid} is not a detected {} agent session",
-                    crate::providers::joined_where(
-                        Provider::sessions_collected,
-                        |spec| spec.product,
-                        "or"
-                    )
+                    crate::providers::joined(|spec| spec.product, "or")
                 ),
             },
         }
@@ -489,7 +493,8 @@ pub fn check_row(snapshot: &Snapshot, row_id: &str, lineage: &[u32]) -> Result<T
     };
     match agent.provider {
         Provider::Cursor => return Err(CURSOR),
-        Provider::Claude | Provider::Codex | Provider::Antigravity | Provider::Grok => {}
+        Provider::Grok => return Err(GROK),
+        Provider::Claude | Provider::Codex | Provider::Antigravity => {}
     }
     let parent_name = || {
         agent

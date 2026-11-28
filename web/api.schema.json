@@ -73,7 +73,7 @@
     },
     "ProviderInfo": {
       "type": "object",
-      "required": ["id", "label", "product", "title", "default_aliases", "sessions"],
+      "required": ["id", "label", "product", "title", "default_aliases"],
       "properties": {
         "id": { "$ref": "../schemas/snapshot-v8.schema.json#/$defs/Provider" },
         "label": { "type": "string", "description": "The short name." },
@@ -83,10 +83,6 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "Home labels that read as the default home besides the id, `default` and an empty label. Lowercase."
-        },
-        "sessions": {
-          "type": "boolean",
-          "description": "Whether TTAM collects this provider's sessions, or only its plan usage."
         }
       }
     },

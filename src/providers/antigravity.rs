@@ -279,7 +279,7 @@ fn surface(process: &ProcessInfo, processes: &[ProcessInfo]) -> (Option<String>,
 /// A program's executable name as a surface: without its extension and a
 /// trailing note in parentheses, lowercase, words joined by `-`
 /// (`T3 Code (Beta).exe` gives `t3-code`). Also the cleaned name.
-fn host_name(name: &str) -> Option<(String, String)> {
+pub(crate) fn host_name(name: &str) -> Option<(String, String)> {
     let name: String = crate::model::clean_text(name.trim())
         .chars()
         .take(64)

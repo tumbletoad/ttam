@@ -577,6 +577,56 @@
         "context_capacity_source": "Cursor chat store: the context window its root records"
       },
       "notes": []
+    },
+    {
+      "row_id": "grok-ef6863a51e459035:01a20000-9abc-7def-8123-000000000004:9410:134388558000000110",
+      "parent_row_id": null,
+      "kind": "session",
+      "provider": "grok",
+      "home_id": "grok-ef6863a51e459035",
+      "profile": "grok",
+      "conversation": {
+        "provider": "grok",
+        "home_id": "grok-ef6863a51e459035",
+        "session_id": "01a20000-9abc-7def-8123-000000000004"
+      },
+      "child_id": null,
+      "liveness": "confirmed",
+      "name": "Write the changelog",
+      "owner": {
+        "pid": 9410,
+        "started": "134388558000000110"
+      },
+      "shared_with": null,
+      "activity": "idle",
+      "activity_source": "events.jsonl: the newest turn ended",
+      "evidence": "open session events file; PID and creation FILETIME verified",
+      "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
+      "surface": "cli",
+      "surface_source": "grok process without a subcommand",
+      "model": "grok-synthetic-build",
+      "effort": "high",
+      "version": null,
+      "agent_type": null,
+      "last_activity_ms": 1794383460000,
+      "last_tool": null,
+      "started_at_ms": 1794383400000,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "context_tokens": 18400,
+        "context_capacity": 256000,
+        "stored_total_tokens": null,
+        "observed_at_ms": null,
+        "source": null,
+        "context_source": "Grok signals.json: the context at the newest turn's end",
+        "context_observed_at_ms": null,
+        "output_since_start": null,
+        "context_capacity_source": "Grok signals.json: the context window at the newest turn's end"
+      },
+      "notes": []
     }
   ],
   "helpers": [
@@ -689,6 +739,19 @@
         2.4,
         2.4,
         2.4
+      ]
+    },
+    {
+      "owner": {
+        "pid": 9410,
+        "started": "134388558000000110"
+      },
+      "cpu_percent": 4.2,
+      "rss_bytes": 272629760,
+      "cpu_history": [
+        4.2,
+        4.2,
+        4.2
       ]
     }
   ],
