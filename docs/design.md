@@ -64,12 +64,12 @@ What marks each provider's home is in its section.
 
 ### A process's home
 
-A running Claude Code or Codex process names its home in `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, else
-uses the default home in its own home directory (`src/platform/mod.rs`). Codex uses the Rust `dirs`
-home: on Windows the profile folder of the process's user, whatever `USERPROFILE` says. The 0.169.0
-binary links `SHGetKnownFolderPath`. How the variables are read is under [Process
-environments](#process-environments), and a Cursor CLI process's folder under [The Cursor
-home](#the-cursor-home).
+A running Claude Code, Codex or Grok process names its home in `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or
+`GROK_HOME`, else uses the default home in its own home directory (`src/platform/mod.rs`). Codex
+uses the Rust `dirs` home: on Windows the profile folder of the process's user, whatever
+`USERPROFILE` says. The 0.169.0 binary links `SHGetKnownFolderPath`. How the variables are read is
+under [Process environments](#process-environments), and a Cursor CLI process's folder under [The
+Cursor home](#the-cursor-home).
 
 ## Claude Code
 
@@ -451,9 +451,78 @@ its state is unknown.
 
 ## Grok
 
-TTAM shows no Grok sessions yet; what was observed for them is on the planning page [Grok
-sessions](planning/grok-sessions.md). What follows was observed on Windows on 2026-11-22 with the
-Grok CLI 1.0.92 and a free account.
+Unless a line says otherwise, what follows was observed with the Grok CLI 1.0.92 on Windows 11: the
+sessions in 2026-11 with a free account, TUI and `agent stdio` (ACP) sessions driven by hand, on
+2026-11-28 the folders of five single-turn ACP sessions that T3 Code started in its worktrees, and
+the same day a live T3 Code session with tool calls. No Grok CLI was observed on Linux, where TTAM
+reads `/proc/<pid>/fd` as for the other providers.
+
+### Processes and sessions
+
+- One `grok.exe` runs per TUI window, and one for `grok agent stdio`. Its children are each
+  configured MCP server, a `git` refresh of the plugin marketplace at start, and one PowerShell per
+  shell tool call. A forced stop of `grok.exe` ended every child within 0.4 s. No leader, daemon,
+  socket or PID file runs by default.
+- The CLI installs `grok.exe` and `agent.exe`, the same program, in `~/.grok/bin`. The Cursor CLI
+  installs an `agent` too, which runs as Node, so TTAM takes an `agent` for Grok's only in a
+  `.grok/bin` folder.
+- A session lives in `sessions/<folder>/<id>/`, the folder being the URL-encoded working directory
+  (a `.cwd` file holds it when the name would pass 255 bytes) and the ID a UUIDv7. Beside the
+  folders `sessions/` holds `session_search.sqlite`, and each folder a `prompt_history.jsonl`.
+- The session folder and its `events.jsonl` exist within 0.5 s of the process start, before any
+  prompt, except in a folder with project configuration, where the trust prompt comes first and
+  they appear only after the answer. `updates.jsonl` appears at the first prompt.
+- A process holds `events.jsonl` open from the session's creation to its exit, in every phase, TUI
+  and ACP alike, and lets it go within 0.4 s of every kind of exit: `/quit`, a closed console and
+  a forced stop. One process holds several after `/new`. Every Grok process holds
+  `logs/unified.jsonl` and `logs/mcp/<server>.stderr.log` for its whole life, a
+  `memtrace/<start-unix-s>-<pid>.jsonl` from about 30 s after start, and
+  `<id>/terminal/call-<id>-<n>.log` while that shell tool runs. Every other session file is written
+  and closed.
+- A process that holds no `events.jsonl` is a short command (`models`, `usage`, `sessions`, a
+  host's poll) or a TUI at the trust prompt.
+- T3 Code starts `grok agent --always-approve stdio` and ended that process once the thread's
+  turn completed (2026-11-28).
+- `active_sessions.json` lists `{session_id, pid, cwd, opened_at}`. Only the TUI writes it, without
+  the process's start time, and a forced stop or a closed console leaves the row until the next TUI
+  launch rewrites the file. The ACP sessions T3 Code started left no row.
+
+### State, model and context
+
+- `events.jsonl` is written in real time. `phase_changed` repeats for every streamed chunk, from
+  about 30 to 90 lines for a short turn, so TTAM reads its last 64 KiB.
+- Before a prompt it holds only `mcp_*` events. A turn writes `turn_started` (with `model_id`,
+  `turn_number` and `session_relationship`, `primary` in every session seen), `loop_started`,
+  `phase_changed` to `waiting_for_model`, `first_token`, `phase_changed` to `streaming_reasoning`
+  and `streaming_text`, and ends with `turn_ended {outcome: "completed"}`. In the T3 Code sessions
+  the MCP servers' `mcp_*` events came between `turn_started` and the first token.
+- An approval wait is `tool_started`, `phase_changed` to `permission_prompt` and
+  `permission_requested` with no `permission_resolved`; the tool then runs after
+  `permission_resolved {decision, wait_ms}` and `phase_changed` to `tool_execution`, with a shell
+  child. A call that needs no approval, as every call of an `--always-approve` session in T3 Code,
+  writes `permission_requested` and `permission_resolved` in the same millisecond, with `wait_ms`
+  0. A tool writes `tool_started` and `tool_completed`, and the turn ends with `turn_ended`. Grok
+  applies the Claude Code permission rules in
+  `~/.claude/settings.json` and a project's `.claude/settings.local.json`, so whether a call waits
+  depends on those rules.
+- No session-end event is written: after `/quit` the tail ends with `turn_ended`, and after a forced
+  stop mid-tool it stays at `tool_execution`. So an events file proves no live session, and a turn
+  event from before its holder started is a process's before it.
+- `updates.jsonl`, the ACP stream, is no state source: it is written in bursts up to 7 s late, and
+  its tool status is `Pending` both for an approval wait and for a call allowed without one.
+- `summary.json` has no state field. It holds `info.cwd`, `current_model_id`, `reasoning_effort`,
+  `created_at` and, after the first turn, `generated_title`. The T3 Code sessions' `request_id` was
+  the client's prompt ID.
+- `signals.json` is written at the end of each turn, with `turnCount`, `contextTokensUsed`,
+  `contextWindowTokens` and `contextWindowUsage` (a whole percent). Before the first turn there is
+  none, so the context and its window are unknown: the model catalog's default window is not the
+  session's recorded choice. `usage.json` holds the cumulative usage, which is never the context.
+- What tells the TUI from ACP is only the command line (`grok` against `grok agent stdio`) and the
+  parent process; nothing on disk does.
+
+### Grok plan usage
+
+What follows was observed on 2026-11-22 with a free account.
 
 - The CLI keeps `auth.json`, `config.toml`, `sessions/`, `logs/` and its own `bin/` in `~/.grok`,
   and its documentation says `GROK_HOME` moves that directory. A sibling `~/.grok-*` is a home when
@@ -477,7 +546,7 @@ Grok CLI 1.0.92 and a free account.
   in RFC 3339), `creditUsagePercent` and `productUsage[]`. Before its first turn the answer left out
   `creditUsagePercent` and `productUsage`, as protobuf's JSON leaves out a zero.
 
-### Other ways the Grok CLI signs in
+#### Other ways the Grok CLI signs in
 
 The Grok CLI 1.0.92's documentation (`~/.grok/docs/user-guide`, read on 2026-11-23) names the
 settings that make the CLI sign in with something else than the default saved xAI login, and while

@@ -1318,7 +1318,7 @@ mod tests {
         let durable = mkdir(&tmp.path().join("scratch-accounts").join("team"));
         let mut homes = PerProvider::from_fn(|_| vec![selected.clone()]);
         let mut processes = vec![];
-        for exe in ["/tools/claude", "/tools/codex", "/tools/agy"] {
+        for exe in ["/tools/claude", "/tools/codex", "/tools/agy", "/tools/grok"] {
             for path in [&scratch, &selected.path, &durable] {
                 processes.push(process(exe, Some(path.clone())));
             }
@@ -1358,9 +1358,8 @@ mod tests {
         );
         for (provider, homes) in homes {
             let mut expected = vec![selected.clone()];
-            // No process is classified as a provider's whose sessions are
-            // not collected, and a provider with one home takes no other.
-            if provider.sessions_collected() && provider.spec().takes_homes() {
+            // A provider with one home takes no other.
+            if provider.spec().takes_homes() {
                 expected.push(Home {
                     label: "team".into(),
                     path: durable.clone(),

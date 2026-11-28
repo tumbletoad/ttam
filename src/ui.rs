@@ -2780,7 +2780,7 @@ fn group_title(provider: Provider, profile: &str) -> String {
 fn no_sessions() -> String {
     format!(
         "No {} session found.",
-        crate::providers::joined_where(Provider::sessions_collected, |spec| spec.label, "or")
+        crate::providers::joined(|spec| spec.label, "or")
     )
 }
 
@@ -11656,12 +11656,14 @@ mod tests {
             assert!(t.contains("collecting") && !t.contains('╭'), "{t}");
             let buf = render(&empty, &mut UiState::new(), w, h);
             let t = text(&buf);
-            let providers = crate::providers::joined_where(
-                Provider::sessions_collected,
-                |spec| spec.label,
-                "or",
-            );
-            assert!(t.contains(&format!("No {providers} session found.")), "{t}");
+            // The providers' names where they fit.
+            let named = no_sessions();
+            let expected = if named.chars().count() <= usize::from(w) - 4 {
+                named
+            } else {
+                "No sessions found.".to_owned()
+            };
+            assert!(t.contains(&expected), "{t}");
             let all = lines(&buf);
             let top = all.iter().position(|l| l.contains("STATE")).unwrap() - 1;
             let bottom = top + all[top..].iter().position(|l| l.contains('╰')).unwrap();

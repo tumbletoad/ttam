@@ -54,7 +54,7 @@ fn show_usage(snapshot: &mut Snapshot, readings: &[AccountReading], at_ms: u64) 
 pub struct Collector {
     config: Config,
     platform: Platform,
-    sessions: PerProvider<Option<Box<dyn Sessions>>>,
+    sessions: PerProvider<Box<dyn Sessions>>,
     generation: u64,
     history: History,
     t3_code: T3Code,
@@ -184,9 +184,7 @@ impl Collector {
     fn forget(&mut self, provider: Provider, home: &Home) {
         self.sign_ins.remove(provider, &home.path);
         self.account_usage.forget(provider, &home.path);
-        if let Some(sessions) = &mut self.sessions[provider] {
-            sessions.forget(&home.path);
-        }
+        self.sessions[provider].forget(&home.path);
     }
     /// One collection over an already scanned process inventory.
     fn collect_from(
@@ -250,7 +248,6 @@ impl Collector {
         let mut held = Held::homes(&pass);
         self.verdicts.clear();
         for (provider, sessions) in self.sessions.iter_mut() {
-            let Some(sessions) = sessions else { continue };
             for (home_id, result) in
                 sessions.collect(&pass[provider], &mut processes, &missed, &self.stop)
             {
@@ -275,9 +272,12 @@ impl Collector {
         for process in &processes {
             let verdict = match provider_for_process(process) {
                 Some(_) if decided.contains(&process.key) => None,
-                Some(provider) => self.sessions[provider].as_ref().and_then(|s| {
-                    s.unowned(process, &homes[provider], &pass[provider].read, &mut looks)
-                }),
+                Some(provider) => self.sessions[provider].unowned(
+                    process,
+                    &homes[provider],
+                    &pass[provider].read,
+                    &mut looks,
+                ),
                 None => rejected(process),
             };
             self.verdicts.extend(verdict);
@@ -3202,6 +3202,7 @@ mod tests {
                     "/opt/cursor-agent/versions/2026.11.19-f005e9d/index.js",
                 ],
             ),
+            (Provider::Grok, "/tools/grok", vec!["grok"]),
         ]
         .into_iter()
         .enumerate()

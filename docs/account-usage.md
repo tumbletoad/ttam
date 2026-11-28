@@ -215,7 +215,7 @@ home's saved sign-in.
   and its prepaid balance names no unit, so neither is shown.
 - **An expired sign-in.** The CLI renews its token while it runs. With an expired token TTAM asks
   nothing, and an earlier reading shows as `⊘ expired · cached 40m`.
-- **Not supported yet.** Grok sessions, and a sign-in the CLI takes from elsewhere than the home's
+- **Not supported yet.** A sign-in the CLI takes from elsewhere than the home's
   xAI login: one given in a variable or another file, an external program, another issuer or
   client, a forced team or principal, a Cursor login or key, or a second login in `auth.json`. TTAM
   reads the variables (`GROK_AUTH*`, `GROK_OIDC_*`, `GROK_OAUTH2_*`, `GROK_FORCE_LOGIN_*`,

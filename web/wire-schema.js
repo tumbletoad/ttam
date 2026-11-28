@@ -1099,8 +1099,7 @@ export const documents = {
           "label",
           "product",
           "title",
-          "default_aliases",
-          "sessions"
+          "default_aliases"
         ],
         "properties": {
           "id": {
@@ -1120,9 +1119,6 @@ export const documents = {
             "items": {
               "type": "string"
             }
-          },
-          "sessions": {
-            "type": "boolean"
           }
         }
       },

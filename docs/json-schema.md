@@ -216,7 +216,7 @@ system.
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | string | Stable home ID. |
-| `provider` | Provider | `claude`, `codex`, `antigravity`, `cursor` or `grok`. Grok has homes and plan usage, and no rows yet. |
+| `provider` | Provider | `claude`, `codex`, `antigravity`, `cursor` or `grok`. |
 | `label` | string | Display label. Not an identity. |
 | `path` | string | Absolute local path. |
 | `present` | boolean or null | See below. |
@@ -289,6 +289,11 @@ conversation of its own.
   lowercase with words joined by `-` (`T3 Code (Beta).exe` is `t3-code`), or `acp` when that
   program is not known.
 - **Cursor**: `cli` for a chat of the Cursor CLI.
+- **Grok**: `cli` for `grok` without a subcommand. For a session of `grok agent stdio`, the name of
+  the program that started it, as for Antigravity, or `acp` when that program is not known.
+
+**`started_at_ms`** for Grok: the later of the process's start and the session's creation, so a
+session opened with `/new` begins at its creation and a resumed one at its process's start.
 
 **`started_at_ms`** for Antigravity:
 
@@ -920,7 +925,8 @@ states.
   turn that ends before the fourth pass, its worker server, and a second CLI before its first
   prompt, which shows no chat and has the decision `explain` gives such a process;
 - a Claude CLI whose session shows no prompt, which is a helper;
-- and a Grok home with no rows.
+- and a Grok home with one TUI session, idle after its first turn and working in a turn that
+  begins before the fourth pass.
 
 Without usage queries, none of the last three has an account entry.
 

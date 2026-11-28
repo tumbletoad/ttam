@@ -96,7 +96,7 @@ pub fn render(
     {
         return Err(format!(
             "no {} candidate matches {id:?} (use a row ID, a session ID or prefix, or a PID)",
-            crate::providers::joined_where(Provider::sessions_collected, |spec| spec.label, "or")
+            crate::providers::joined(|spec| spec.label, "or")
         ));
     }
     let mut out = String::new();
@@ -127,10 +127,6 @@ pub fn render(
             .filter(|v| v.provider == provider)
             .collect();
         let _ = writeln!(out, "\n{}", provider.label());
-        if !provider.sessions_collected() {
-            let _ = writeln!(out, "  sessions are not collected; only plan usage is read");
-            continue;
-        }
         if items.is_empty() {
             let _ = writeln!(out, "  no candidates observed");
             continue;

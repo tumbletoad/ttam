@@ -181,7 +181,7 @@ fn interval_seconds(value: &str) -> Result<f64, String> {
 fn long_about() -> String {
     format!(
         "Local monitoring of {} sessions, and the plan usage of {} accounts. The live view also queries account usage (turn off with --no-live-usage), and `ttam usage` queries it once. Other one-shot modes are passive. `ttam query` and `ttam stream` serve other programs in JSON Lines and never act, and `ttam web` serves the live view to a browser on this machine. The one agent control is ending a session's process: `ttam kill`, x in the live view or the page of `ttam web`, always after confirmation. No model calls.",
-        ttam::providers::joined_where(|p| p.sessions_collected(), |spec| spec.product, "and"),
+        ttam::providers::joined(|spec| spec.product, "and"),
         ttam::providers::joined(|spec| spec.label, "and"),
     )
 }

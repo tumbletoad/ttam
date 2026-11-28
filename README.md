@@ -3,8 +3,8 @@
 **Your coding agents at a glance.** A lightweight terminal monitor by
 [TumbleToad](https://tumbletoad.com).
 
-TTAM shows the coding agent sessions running on your machine: Claude Code, Codex, Antigravity and
-the Cursor CLI, with their subagents and workflow members, what each is doing, its model and
+TTAM shows the coding agent sessions running on your machine: Claude Code, Codex, Antigravity, the
+Cursor CLI and the Grok CLI, with their subagents and workflow members, what each is doing, its model and
 context, and the CPU and memory of its process. It also shows how much of each account's plan is
 left, for Claude, Codex, Antigravity, Cursor and Grok. It runs beside the agents, also beside
 hosts such as T3 Code, and needs nothing installed into them.

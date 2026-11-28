@@ -516,8 +516,8 @@ fn demo_surface_source(provider: Provider, surface: &str) -> String {
         (Provider::Codex, _) => "Codex thread row originator \"codex-tui\"".into(),
         (Provider::Antigravity, "cli") => "agy process without a subcommand".into(),
         (Provider::Antigravity, _) => format!("agy acp server started by {surface:?}"),
-        // No demo row is Cursor's or Grok's: the demo has no Cursor chat, and
-        // Grok's sessions are not collected.
+        // The demo has no Cursor or Grok row: `with_providers_at` writes its
+        // own.
         (Provider::Cursor | Provider::Grok, _) => String::new(),
     }
 }
@@ -982,8 +982,8 @@ pub fn snapshot_at(now: u64) -> Snapshot {
 /// one whose sign-in names no account; the Cursor account read live, with its
 /// plan's monthly share and its two parts, and a Cursor CLI session with its
 /// worker server, beside a CLI before its first prompt; the Grok account read
-/// live, with the one weekly window of a free account. `--demo` itself shows
-/// none of them.
+/// live, with the one weekly window of a free account, and a Grok TUI session
+/// in a turn. `--demo` itself shows none of them.
 pub fn with_providers_at(now: u64) -> Snapshot {
     let mut s = snapshot_at(now);
     let ago = |ms: u64| now.saturating_sub(ms);
@@ -1190,6 +1190,57 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         reset_credits: None,
         sign_in: None,
     });
+    let tui = key(9410);
+    s.agents.push(Agent {
+        id: "grok-release-notes".into(),
+        parent_id: None,
+        kind: RowKind::Session,
+        provider: Provider::Grok,
+        home_id: grok.id.clone(),
+        profile: grok.label.clone(),
+        conversation: Conversation::new(
+            Provider::Grok,
+            grok.id.clone(),
+            "01a20000-demo-7c1e-9a7b-000000009410",
+        ),
+        child_id: None,
+        liveness: Liveness::Confirmed,
+        name: "Draft the release notes".into(),
+        owner: tui,
+        shared_with: None,
+        activity: Activity::Working,
+        activity_source: "events.jsonl: a turn is under way".into(),
+        evidence: "open session events file and exact process start identity (synthetic)".into(),
+        project: Some("~/Dev/atlas".into()),
+        surface: Some("cli".into()),
+        surface_source: Some("grok process without a subcommand".into()),
+        model: Some("grok-build".into()),
+        effort: Some("high".into()),
+        version: None,
+        agent_type: None,
+        last_activity_ms: Some(ago(1_000)),
+        last_tool: None,
+        started_at_ms: Some(ago(12 * MIN)),
+        usage: Usage {
+            context_tokens: Some(23_900),
+            context_capacity: Some(256_000),
+            context_source: Some("Grok signals.json: the context at the newest turn's end".into()),
+            context_capacity_source: Some(
+                "Grok signals.json: the context window at the newest turn's end".into(),
+            ),
+            ..Usage::default()
+        },
+        notes: vec!["Synthetic demo row.".into()],
+        prompt: crate::model::Prompt::Seen,
+    });
+    s.resources.push(ResourceUsage {
+        owner: tui,
+        cpu_percent: Some(5.4),
+        rss_bytes: 260 * MB,
+        cpu_history: vec![1.1, 4.0, 6.3, 5.0, 5.4],
+    });
+    s.owners
+        .insert(tui, crate::model::OwnerProcess::cli(Provider::Grok));
     s.homes.push(grok);
     s
 }

@@ -51,7 +51,6 @@ struct ProviderInfo {
     product: &'static str,
     title: &'static str,
     default_aliases: &'static [&'static str],
-    sessions: bool,
 }
 
 /// The setup of the run on `config`, which is the demo's with `demo`.
@@ -88,7 +87,6 @@ fn answer_of(config: &Config, demo: bool, graceful: bool, build: Option<&str>) -
                     product: spec.product,
                     title: spec.title,
                     default_aliases: spec.default_aliases,
-                    sessions: provider.sessions_collected(),
                 }
             })
             .collect(),
@@ -185,11 +183,8 @@ mod tests {
         assert_eq!(listed, ids);
         assert_eq!(
             providers[0],
-            json!({"id": "claude", "label": "Claude", "product": "Claude Code", "title": "CLAUDE CODE", "default_aliases": ["claude-code"], "sessions": true})
+            json!({"id": "claude", "label": "Claude", "product": "Claude Code", "title": "CLAUDE CODE", "default_aliases": ["claude-code"]})
         );
-        for (provider, entry) in Provider::ALL.iter().zip(providers) {
-            assert_eq!(entry["sessions"], provider.sessions_collected(), "{entry}");
-        }
     }
 
     /// The page shows every pane, whatever `[panes]` in the file says.
