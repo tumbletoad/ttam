@@ -210,6 +210,8 @@ Known limits:
 - A thread whose process ends in a pass that could not read a session T3 Code hosts ends, and its
   next turn's row starts.
 - A thread that was waiting when TTAM started has a `started` event at its next turn.
+- A thread whose process ends and whose last delegate finishes between two passes ends, and its
+  next turn's row starts: no pass saw it wait. At a long interval this is more likely.
 - T3 Code's process is observed on Windows only; on Linux its name may not be recognised, and the
   row then ends, with a coverage note.
 

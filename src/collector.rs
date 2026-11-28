@@ -1,5 +1,7 @@
 use crate::live_usage::{Admission, Starts};
-use crate::providers::t3_code::{GRACE, Paused, SURFACE as T3_CODE, T3Code, Thread, Waiting};
+use crate::providers::t3_code::{
+    GRACE, Paused, SURFACE as T3_CODE, T3Code, Thread, Waiting, may_be_hosted,
+};
 use crate::watch::Subject;
 use crate::{
     config::Config,
@@ -578,7 +580,11 @@ impl History {
             .iter()
             .map(|w| (w.thread.clone(), w.host))
             .collect();
-        let live: HashSet<_> = current.values().filter_map(|s| s.thread.clone()).collect();
+        let live: HashSet<_> = agents
+            .iter()
+            .filter(|a| may_be_hosted(a))
+            .map(|a| (a.provider, a.conversation.session_id.clone()))
+            .collect();
         let previous = self.rows.take();
         for (id, seen) in previous.iter().flatten() {
             if !current.contains_key(id)
@@ -608,12 +614,16 @@ impl History {
             if paused.unknown {
                 return true;
             }
-            if let Some(host) = waits.get(thread) {
+            let confirmed = if let Some(host) = waits.get(thread) {
                 parked.host = *host;
+                true
+            } else {
+                runs && paused.resuming.contains(thread)
+            };
+            if confirmed && paused.fresh {
                 parked.confirmed_ms = at_ms;
-            } else if runs && paused.resuming.contains(thread) {
-                parked.confirmed_ms = at_ms;
-            } else if !runs || at_ms.saturating_sub(parked.confirmed_ms) >= handoff {
+            }
+            if !confirmed && (!runs || at_ms.saturating_sub(parked.confirmed_ms) >= handoff) {
                 ended.push((id.clone(), parked.seen.name.clone(), parked.seen.provider));
                 return false;
             }
@@ -3327,6 +3337,7 @@ mod tests {
             resuming: resumes.then_some(thread).into_iter().collect(),
             hosts: HashSet::from([T3_HOST]),
             unknown: false,
+            fresh: true,
         }
     }
 
@@ -3367,6 +3378,45 @@ mod tests {
         let over = 2 + GRACE.as_millis() as u64;
         history.observe(alone, over - 1, false, &none, &idle);
         assert_eq!(lifecycle(&history), []);
+        history.observe(alone, over, false, &none, &idle);
+        assert_eq!(lifecycle(&history), [(EventKind::Ended, lead.id, over)]);
+    }
+
+    /// The parked conversation opened in a terminal is a row of its own that
+    /// starts, and the thread's return to T3 Code still starts nothing. The
+    /// answer that stands in for a failed read keeps a park but never renews
+    /// it.
+    #[test]
+    fn only_a_t3_code_row_and_a_fresh_answer_carry_a_parked_thread() {
+        let lead = t3_row("lead", "lead-session", 30, RowKind::Session);
+        let delegate = t3_row("delegate", "delegate-session", 20, RowKind::Session);
+        let back = t3_row("lead again", "lead-session", 31, RowKind::Session);
+        let terminal = Agent {
+            surface: Some("cli".into()),
+            ..crate::kill::tests::row("terminal", "lead-session", 40, None, RowKind::Session)
+        };
+        let (waiting, idle) = (lead_thread(true, false), lead_thread(false, false));
+        let none = Held::default();
+        let alone = std::slice::from_ref(&delegate);
+        let mut history = History::default();
+        history.observe(&[lead.clone(), delegate.clone()], 1, false, &none, &idle);
+        history.observe(alone, 2, false, &none, &waiting);
+        let opened = [terminal.clone(), delegate.clone()];
+        history.observe(&opened, 3, false, &none, &waiting);
+        let started = (EventKind::Started, terminal.id.clone(), 3);
+        assert_eq!(lifecycle(&history), std::slice::from_ref(&started));
+        history.observe(&[terminal, back, delegate.clone()], 4, false, &none, &idle);
+        assert_eq!(lifecycle(&history), [started]);
+
+        let stale = Paused {
+            fresh: false,
+            ..lead_thread(true, false)
+        };
+        let mut history = History::default();
+        history.observe(&[lead.clone(), delegate.clone()], 1, false, &none, &idle);
+        history.observe(alone, 2, false, &none, &waiting);
+        let over = 2 + GRACE.as_millis() as u64;
+        history.observe(alone, over - 1, false, &none, &stale);
         history.observe(alone, over, false, &none, &idle);
         assert_eq!(lifecycle(&history), [(EventKind::Ended, lead.id, over)]);
     }

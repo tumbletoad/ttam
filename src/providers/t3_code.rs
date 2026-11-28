@@ -32,6 +32,16 @@ pub(crate) struct Paused {
     /// The pass cannot tell about a row that T3 Code hosts, so what was
     /// decided of its threads before stands, and none is a helper.
     pub unknown: bool,
+    /// The answer is this pass's own read, not the last one standing in for
+    /// a read that failed: only a fresh answer renews a parked row.
+    pub fresh: bool,
+}
+
+/// Whether `agent` may be the row of its thread in T3 Code: a session whose
+/// surface is T3 Code or not known yet. The same conversation opened in a
+/// terminal is another row and never stands for the thread.
+pub(crate) fn may_be_hosted(agent: &Agent) -> bool {
+    agent.kind == RowKind::Session && agent.surface.as_deref().is_none_or(|s| s == SURFACE)
 }
 
 /// A thread whose provider process is gone while delegates it started run.
@@ -172,6 +182,7 @@ impl T3Code {
             ));
         }
         paused.hosts = hosts;
+        paused.fresh = fresh;
         paused
     }
 }
@@ -195,7 +206,7 @@ pub(crate) fn decide(
 ) -> (Paused, bool) {
     let rows: HashMap<(Provider, &str), ProcessKey> = agents
         .iter()
-        .filter(|a| a.kind == RowKind::Session)
+        .filter(|a| may_be_hosted(a))
         .map(|a| {
             let id = (a.conversation.provider, a.conversation.session_id.as_str());
             (id, a.owner)
