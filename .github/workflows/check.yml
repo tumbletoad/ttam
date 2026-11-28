@@ -55,7 +55,12 @@ jobs:
       - run: cargo test --locked --all-targets
       - run: cargo build --locked --release
 
-      # The release build's web page in the runner's headless Edge or Chrome.
+      # The release build's web page in the runner's headless Edge or Chrome. Ubuntu 24.04 lets
+      # only a program with an AppArmor profile for it create the user namespaces a browser's
+      # sandbox is made of, and refuses the runner's Edge, which then aborts. Lifting that for
+      # the run keeps the browser sandboxed.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: node scripts/web-smoke.mjs
       - if: runner.os == 'Linux'
         run: python3 scripts/terminal-smoke.py target/release/ttam
