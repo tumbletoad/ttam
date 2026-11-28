@@ -17,7 +17,7 @@ export type Snapshot = {
   readonly homes: readonly Home[];
   /** Agent rows. Order is not significant. */
   readonly agents: readonly Agent[];
-  /** Provider processes that own no row, among them the processes of sessions that have not started a prompt yet. */
+  /** Provider processes that own no row, among them the processes of sessions that have not started a prompt yet, and each T3 Code process with threads that wait for their delegates. */
   readonly helpers: readonly Helper[];
   /** CPU and memory, exactly once per process that owns rows. */
   readonly resources: readonly ResourceUsage[];

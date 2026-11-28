@@ -78,12 +78,13 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 
 ## What it reads and what it sends
 
-- **Your agents' files, read only.** TTAM reads session registrations, transcripts and databases.
-  It writes nothing to them, takes no lock on them, installs no hooks and edits no agent
-  configuration.
+- **Your agents' files, read only.** TTAM reads session registrations, transcripts and databases,
+  and T3 Code's thread state. It writes nothing to them, takes no lock on them, installs no hooks
+  and edits no agent configuration.
 - **Running processes.** It reads each agent process's identity, arguments, CPU, memory and
-  environment. Of the environment it keeps only the variables that name its provider home and
-  TTAM's own mark for its usage queries; nothing else of it is kept, shown, logged or written.
+  environment, and of T3 Code's processes all but the environment. Of an environment it keeps only
+  the variables that name its provider home and TTAM's own mark for its usage queries; nothing
+  else of it is kept, shown, logged or written.
 - **Saved sign-ins, for plan usage only.** For Claude, Antigravity, Cursor and Grok, TTAM reads
   the access token that the provider's CLI saved, and of Codex's sign-in only the account ID. A
   token serves TTAM's usage request alone: it is never refreshed, written, logged, stored, shown

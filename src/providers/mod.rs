@@ -12,6 +12,7 @@ pub(crate) mod database;
 pub mod grok;
 mod held;
 mod listing;
+pub(crate) mod t3_code;
 
 use crate::homes::Looks;
 use crate::model::{Home, Missed, ProcessInfo, ProcessKey, ProviderResult, Verdict};

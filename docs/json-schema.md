@@ -198,7 +198,7 @@ system.
 | `load_average` | `[number, number, number]` or null | 1, 5 and 15 minute load averages on Linux; null elsewhere. |
 | `homes` | array of Home | Every home. |
 | `agents` | array of Agent | Agent rows. |
-| `helpers` | array of Helper | Provider processes that own no row, among them the processes of sessions with no prompt seen. |
+| `helpers` | array of Helper | Provider processes that own no row, among them the processes of sessions with no prompt seen, and each T3 Code process with threads that wait for their delegates. |
 | `resources` | array of ResourceUsage | CPU and memory, exactly once per process that owns rows. |
 | `diagnostics` | array of Diagnostic | Coverage gaps and limits of this observation. |
 | `events` | array of Event | Recent lifecycle events of this TTAM process, newest first, at most 30 (see below). |
@@ -349,8 +349,8 @@ one of its rows.
 | Field | Type | Meaning |
 |---|---|---|
 | `owner` | ProcessKey | The helper process. |
-| `label` | string | What it is, for example `Codex app server`. |
-| `detail` | string or null | Extra detail, for display. For a process whose sessions show no prompt it says so, for example `no prompt seen, sdk-cli session`. |
+| `label` | string | What it is, for example `Codex app server`, or `T3 Code thread` (`2 T3 Code threads`) for a T3 Code process whose threads wait for their delegates. |
+| `detail` | string or null | Extra detail, for display. For a process whose sessions show no prompt it says so, for example `no prompt seen, sdk-cli session`; for waiting T3 Code threads how many delegates they wait for, for example `waiting for 2 delegates`. |
 | `provider` | Provider or null | Provider. |
 | `cpu_percent` | number or null | CPU use, as for ResourceUsage. |
 | `rss_bytes` | integer | Resident memory. |
@@ -388,7 +388,7 @@ at least 200 ms earlier; it can exceed 100 on several cores. It is null while no
 |---|---|---|
 | `at_ms` | integer | When TTAM observed it. |
 | `message` | string | Display text. |
-| `kind` | `started`, `ended`, `state` | Row first observed, no longer observed, or entered `waiting` or `suspended`. A session that never became a row has no event. |
+| `kind` | `started`, `ended`, `state` | Row first observed, no longer observed, or entered `waiting` or `suspended`. A session that never became a row has no event. A T3 Code thread that waits for its delegates while T3 Code ended its process does not end, and the row of its next turn does not start (see the [guide](guide.md#t3-code-threads)). |
 | `provider` | Provider or null | Provider. |
 | `label` | string | Row name at the time. |
 | `row_id` | string or null | The row it concerns. That row may no longer be in the snapshot. |

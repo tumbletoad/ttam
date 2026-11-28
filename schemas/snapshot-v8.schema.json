@@ -54,7 +54,7 @@
     "helpers": {
       "type": "array",
       "items": { "$ref": "#/$defs/Helper" },
-      "description": "Provider processes that own no row, among them the processes of sessions that have not started a prompt yet."
+      "description": "Provider processes that own no row, among them the processes of sessions that have not started a prompt yet, and each T3 Code process with threads that wait for their delegates."
     },
     "resources": {
       "type": "array",
