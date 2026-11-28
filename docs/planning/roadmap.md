@@ -88,7 +88,7 @@ program before it is claimed.
 | Cursor plan usage | Windows, CLI 2026.11.22, a free account | its sign-in on Linux (read in the CLI's bundle only) |
 | Cursor sessions | Windows, CLI 2026.11.22, interactive, two prompts without tools on Auto | a tool call, the approval wait, a subagent, the ACP mode, a chat resumed after a forced stop, Linux |
 | Grok plan usage | Windows, Grok CLI 1.0.92, a free account with one weekly period | a paid plan, a monthly or other period, several products, a reached limit, Linux |
-| Grok sessions | Windows, Grok CLI 1.0.92: the TUI and `agent stdio` by hand, with a tool call and an approval wait; the folders of single-turn ACP sessions T3 Code started | the process T3 Code starts and its arguments, a T3 Code session with a tool call or an approval, subagents (documented as `<id>/subagents/`), compaction, a larger window chosen with `/context`, headless `grok -p`, a resumed session, leader mode, the long-name `.cwd` folder, Linux |
+| Grok sessions | Windows, Grok CLI 1.0.92: the TUI and `agent stdio` by hand, with a tool call and an approval wait; the folders of single-turn ACP sessions T3 Code started; a live T3 Code session with auto-approved tool calls | an approval in a T3 Code session, subagents (documented as `<id>/subagents/`), compaction, a larger window chosen with `/context`, headless `grok -p`, a resumed session, leader mode, the long-name `.cwd` folder, Linux |
 
 ### Known collection gaps
 

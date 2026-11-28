@@ -25,9 +25,9 @@ for people and coding agents alike.
   JSON Lines machine interface) and `ttam web` (the browser view, which can end a session).
 - `ttam query` and `ttam stream` are the public machine interface for other tools. Keep them
   generic: no logic for one particular consumer.
-- Linux first, Windows supported where validated. Sessions of Claude Code, Codex, Antigravity and
-  the Cursor CLI, hosted, nested and workflow agents included, and the plan usage of Claude,
-  Codex, Antigravity, Cursor and Grok accounts.
+- Linux first, Windows supported where validated. Sessions of Claude Code, Codex, Antigravity, the
+  Cursor CLI and the Grok CLI, hosted, nested and workflow agents included, and the plan usage of
+  Claude, Codex, Antigravity, Cursor and Grok accounts.
 - Monitoring first, with deliberate management actions. Ending a session is the first action.
   Every action needs explicit user confirmation, verifies the exact process identity (PID plus
   native creation time) immediately before it acts, and never runs from a passive mode (`--once`,

@@ -451,9 +451,10 @@ its state is unknown.
 ## Grok
 
 Unless a line says otherwise, what follows was observed with the Grok CLI 1.0.92 on Windows 11: the
-sessions in 2026-11 with a free account, TUI and `agent stdio` (ACP) sessions driven by hand, and on
-2026-11-28 the folders of five single-turn ACP sessions that T3 Code started in its worktrees. No
-Grok CLI was observed on Linux, where TTAM reads `/proc/<pid>/fd` as for the other providers.
+sessions in 2026-11 with a free account, TUI and `agent stdio` (ACP) sessions driven by hand, on
+2026-11-28 the folders of five single-turn ACP sessions that T3 Code started in its worktrees, and
+the same day a live T3 Code session with tool calls. No Grok CLI was observed on Linux, where TTAM
+reads `/proc/<pid>/fd` as for the other providers.
 
 ### Processes and sessions
 
@@ -479,6 +480,8 @@ Grok CLI was observed on Linux, where TTAM reads `/proc/<pid>/fd` as for the oth
   and closed.
 - A process that holds no `events.jsonl` is a short command (`models`, `usage`, `sessions`, a
   host's poll) or a TUI at the trust prompt.
+- T3 Code starts `grok agent --always-approve stdio` and ended that process once the thread's
+  turn completed (2026-11-28).
 - `active_sessions.json` lists `{session_id, pid, cwd, opened_at}`. Only the TUI writes it, without
   the process's start time, and a forced stop or a closed console leaves the row until the next TUI
   launch rewrites the file. The ACP sessions T3 Code started left no row.
@@ -495,12 +498,15 @@ Grok CLI was observed on Linux, where TTAM reads `/proc/<pid>/fd` as for the oth
 - An approval wait is `tool_started`, `phase_changed` to `permission_prompt` and
   `permission_requested` with no `permission_resolved`; the tool then runs after
   `permission_resolved {decision, wait_ms}` and `phase_changed` to `tool_execution`, with a shell
-  child. A call that needs no approval writes `permission_requested` and `permission_resolved` in
-  the same millisecond, with `wait_ms` 0. Grok applies the Claude Code permission rules in
+  child. A call that needs no approval, as every call of an `--always-approve` session in T3 Code,
+  writes `permission_requested` and `permission_resolved` in the same millisecond, with `wait_ms`
+  0. A tool writes `tool_started` and `tool_completed`, and the turn ends with `turn_ended`. Grok
+  applies the Claude Code permission rules in
   `~/.claude/settings.json` and a project's `.claude/settings.local.json`, so whether a call waits
   depends on those rules.
 - No session-end event is written: after `/quit` the tail ends with `turn_ended`, and after a forced
-  stop mid-tool it stays at `tool_execution`. So an events file proves no live session.
+  stop mid-tool it stays at `tool_execution`. So an events file proves no live session, and a turn
+  event from before its holder started is a process's before it.
 - `updates.jsonl`, the ACP stream, is no state source: it is written in bursts up to 7 s late, and
   its tool status is `Pending` both for an approval wait and for a call allowed without one.
 - `summary.json` has no state field. It holds `info.cwd`, `current_model_id`, `reasoning_effort`,

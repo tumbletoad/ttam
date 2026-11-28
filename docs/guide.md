@@ -232,7 +232,8 @@ Known limits:
 A session of the Grok CLI shows while a Grok process (`grok`, or the `agent` in `~/.grok/bin`)
 holds the session's `events.jsonl` open, which it does from the session's start until it exits,
 also while idle. Its state is the newest turn's in that file: working, a tool running, waiting for
-approval, or idle once the turn ended. Its folder, title, model and effort come from its
+approval, or idle once the turn ended. A session that a new process resumed is idle until that
+process starts a turn. Its folder, title, model and effort come from its
 `summary.json`, its context and window from the `signals.json` Grok writes at the end of each turn.
 
 Known limits:
@@ -244,9 +245,11 @@ Known limits:
   process's CPU and memory count once. TTAM does not end a Grok session; quit it in Grok, such as
   with `/quit`.
 - A Grok process that holds no session is listed under HELPERS: a short command, a TUI at its trust
-  prompt, or one whose resumed session is looked for among the older sessions, in turn. While
-  every Grok process shows a session, TTAM stops looking for further ones, so one that a process
-  resumed may be missing.
+  prompt, or one whose resumed session is looked for among the older sessions, in turn. The older
+  sessions are looked at when a Grok process starts or stops showing a session, and again after
+  ten passes with nothing left to ask about. While every Grok process shows a session, TTAM looks
+  only at sessions changed since the earliest of them started, so one that a process resumed may
+  be missing.
 - Subagents, compaction and headless `grok -p` were not observed; a subagent's session would show
   as a root.
 - Grok sessions are observed on Windows only; the Linux path is not qualified.
