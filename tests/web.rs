@@ -204,12 +204,43 @@ struct Answer {
 }
 
 impl Answer {
-    /// Everything the server writes until it closes, as one answer.
+    /// One whole answer, as a browser reads it: the head, and the body to the
+    /// length the head gives.
     fn read(stream: &mut TcpStream) -> Self {
+        Self::try_read(stream).unwrap_or_else(|bytes| {
+            panic!(
+                "closed before a whole answer: {:?}",
+                String::from_utf8_lossy(&bytes)
+            )
+        })
+    }
+
+    /// One whole answer, or what came before the server closed or reset the
+    /// connection.
+    fn try_read(stream: &mut TcpStream) -> Result<Self, Vec<u8>> {
         let mut bytes = Vec::new();
-        stream.read_to_end(&mut bytes).unwrap();
-        Self::parse(&bytes)
-            .unwrap_or_else(|| panic!("no whole head: {:?}", String::from_utf8_lossy(&bytes)))
+        let mut chunk = [0; 64 * 1024];
+        loop {
+            if let Some(answer) = Self::parse(&bytes).filter(Self::whole) {
+                return Ok(answer);
+            }
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => return Err(bytes),
+                Ok(read) => bytes.extend_from_slice(&chunk[..read]),
+            }
+        }
+    }
+
+    fn whole(&self) -> bool {
+        self.header("content-length")
+            .is_none_or(|length| self.body.len() >= length.parse().unwrap())
+    }
+
+    /// Whether the server closed the connection after the answer before,
+    /// without another byte.
+    fn closed_after(stream: &mut TcpStream) -> bool {
+        let mut rest = Vec::new();
+        stream.read_to_end(&mut rest).is_ok() && rest.is_empty()
     }
 
     fn parse(bytes: &[u8]) -> Option<Self> {
@@ -258,7 +289,6 @@ impl Answer {
             ("cross-origin-opener-policy", "same-origin"),
             ("cross-origin-resource-policy", "same-origin"),
             ("cache-control", "no-store"),
-            ("connection", "close"),
         ] {
             assert_eq!(self.header(name), Some(value), "{name} on {}", self.code);
         }
@@ -571,6 +601,65 @@ fn a_slow_head_times_out_and_silence_is_closed_without_a_byte() {
     assert!(took >= Duration::from_millis(4_500), "{took:?}");
 }
 
+/// The page sends its next request on the connection its last answer came
+/// on. An answer that passed leaves the connection open; a refusal and a
+/// request that asks to close end it; an idle connection is closed without a
+/// byte when its five seconds are up.
+#[test]
+fn a_connection_carries_requests_until_a_refusal_a_close_or_five_idle_seconds() {
+    let web = Web::demo();
+    let host = web.host();
+    let bearer = format!("Authorization: Bearer {}", web.token);
+    let get = |path: &str, extra: &str| {
+        format!(
+            "GET {path} HTTP/1.1\r\n{host}\r\nSec-Fetch-Site: same-origin\r\n{bearer}\r\n{extra}\r\n"
+        )
+    };
+    let connection =
+        |answer: &Answer| (answer.code, answer.header("connection").map(str::to_owned));
+    let close = Some("close".to_owned());
+
+    let mut stream = web.connect();
+    for path in [
+        "/",
+        "/app.js",
+        "/api/setup",
+        "/api/snapshot",
+        "/api/snapshot",
+    ] {
+        stream.write_all(get(path, "").as_bytes()).unwrap();
+        assert_eq!(
+            connection(&Answer::read(&mut stream)),
+            (200, None),
+            "{path}"
+        );
+    }
+    stream.write_all(get("/nope", "").as_bytes()).unwrap();
+    assert_eq!(connection(&Answer::read(&mut stream)), (404, close.clone()));
+    assert!(Answer::closed_after(&mut stream), "open after a refusal");
+
+    let mut asks = web.connect();
+    asks.write_all(get("/app.js", "Connection: close\r\n").as_bytes())
+        .unwrap();
+    assert_eq!(connection(&Answer::read(&mut asks)), (200, close));
+    assert!(
+        Answer::closed_after(&mut asks),
+        "open after a close was asked"
+    );
+
+    let mut idle = web.connect();
+    idle.write_all(get("/app.css", "").as_bytes()).unwrap();
+    assert_eq!(connection(&Answer::read(&mut idle)), (200, None));
+    let began = Instant::now();
+    assert!(
+        Answer::closed_after(&mut idle),
+        "a byte on an idle connection"
+    );
+    let took = began.elapsed();
+    assert!(took >= Duration::from_millis(4_500), "{took:?}");
+    assert!(took < Duration::from_secs(8), "{took:?}");
+}
+
 /// The 17th open connection is closed without a byte, and a connection
 /// that comes after a slot frees is served at once.
 #[test]
@@ -609,11 +698,8 @@ fn the_17th_open_connection_is_closed_until_a_slot_frees() {
     // so the first connections may still be closed.
     let answer = loop {
         let mut stream = web.connect();
-        let mut bytes = Vec::new();
-        let read = stream
-            .write_all(head.as_bytes())
-            .and_then(|()| stream.read_to_end(&mut bytes));
-        if let (Ok(_), Some(answer)) = (read, Answer::parse(&bytes)) {
+        let read = stream.write_all(head.as_bytes()).ok();
+        if let Some(Ok(answer)) = read.map(|()| Answer::try_read(&mut stream)) {
             break answer;
         }
         let took = began.elapsed();

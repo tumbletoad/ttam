@@ -570,7 +570,8 @@ and keeps them for that tab, so a reload stays open and a new tab needs the link
 ### Who can connect
 
 `ttam web` answers a connection only when the system says its socket belongs to your own user, and
-closes any other, also one whose owner cannot be named. It serves 16 connections at once. On Linux
+closes any other, also one whose owner cannot be named. It serves 16 connections at once, and
+closes one that sends nothing for five seconds. On Linux
 the kernel names the socket's user. On Windows the system names the process that bound the
 socket, which must run as your Windows user. Where the owner cannot be read, `ttam web` does not
 start. This proves the user and nothing finer:

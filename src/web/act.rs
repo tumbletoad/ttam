@@ -583,7 +583,8 @@ mod tests {
         /// A refusal's body is one the page knows.
         fn refused<T>(&self, answer: Result<T, Refusal>) -> Result<T, Refusal> {
             if let Err(refusal) = &answer {
-                let answer = respond::respond(&respond::Answer::Refused(*refusal), None, None);
+                let answer =
+                    respond::respond(&respond::Answer::Refused(*refusal), None, None, true);
                 let body = respond::tests::read(&answer).body;
                 self.valid("Refusal", &Value::from(String::from_utf8(body).unwrap()));
             }

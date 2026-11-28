@@ -27,6 +27,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WINDOWS = process.platform === "win32";
 const LIVE_MS = 5000;
 const ENDED_MS = 3000;
+const BEGAN = performance.now();
 /** How long ttam web may take to print its link. */
 const STARTED_MS = 20_000;
 
@@ -227,6 +228,8 @@ async function openTab(cdp, name, origin, newWindow = false) {
     bytes: new Map(),
     /** Generations of the snapshot answers, in order of arrival. @type {number[]} */
     generations: [],
+    /** The browser's connection of each snapshot answer, in order of arrival. @type {string[]} */
+    snapshotConnections: [],
     /** What changes each snapshot answer before the page reads it, while the Fetch domain is on. @type {((snapshot: any) => void) | null} */
     rewrite: null,
     /** The paused answers being changed. @type {Set<Promise<void>>} */
@@ -236,21 +239,23 @@ async function openTab(cdp, name, origin, newWindow = false) {
     /** Calls waiting for an event of this tab; each returns true once it has what it waits for. @type {Set<(method: string, params: any) => boolean>} */
     waiting: new Set(),
   };
+  /** A problem, with the tab and the time it came. @param {string} what */
+  const problem = (what) => tab.problems.push(`${name} at ${((performance.now() - BEGAN) / 1000).toFixed(1)} s: ${what}`);
   cdp.on((message) => {
     if (message.sessionId !== sessionId) return;
     const { method, params } = message;
     for (const wait of tab.waiting) if (wait(method, params)) tab.waiting.delete(wait);
-    if (method === "Runtime.exceptionThrown") tab.problems.push(`exception: ${params.exceptionDetails.text} ${params.exceptionDetails.exception?.description ?? ""}`);
+    if (method === "Runtime.exceptionThrown") problem(`exception: ${params.exceptionDetails.text} ${params.exceptionDetails.exception?.description ?? ""}`);
     if (method === "Runtime.consoleAPICalled" && (params.type === "error" || params.type === "warning" || params.type === "assert")) {
-      tab.problems.push(`console ${params.type}: ${params.args.map((a) => a.value ?? a.description).join(" ")}`);
+      problem(`console ${params.type}: ${params.args.map((a) => a.value ?? a.description).join(" ")}`);
     }
     if (method === "Log.entryAdded" && (params.entry.level === "error" || params.entry.level === "warning")) {
       const { source, level, text, url = "" } = params.entry;
       // A request to a server this script ended fails, as it should.
       const ending = ended && source === "network" && url.startsWith(origin);
-      if (!ending) tab.problems.push(`log ${source} ${level}: ${text} ${url}`);
+      if (!ending) problem(`log ${source} ${level}: ${text} ${url}`);
     }
-    if (method === "Audits.issueAdded") tab.problems.push(`issue: ${params.issue.code}`);
+    if (method === "Audits.issueAdded") problem(`issue: ${params.issue.code}`);
     // Fetch.disable lets the browser continue an answer still paused, so one
     // that pauses after the rewrite ended is left to it.
     if (method === "Fetch.requestPaused" && tab.rewrite !== null) {
@@ -266,7 +271,7 @@ async function openTab(cdp, name, origin, newWindow = false) {
           headers.push({ name: "Content-Length", value: String(out.length) });
           return tab.send("Fetch.fulfillRequest", { requestId, responseCode: responseStatusCode, responseHeaders: headers, body: out.toString("base64") });
         })
-        .catch((/** @type {Error} */ error) => void tab.problems.push(`rewrite: ${error.message}`))
+        .catch((/** @type {Error} */ error) => void problem(`rewrite: ${error.message}`))
         .finally(() => tab.rewriting.delete(done));
       tab.rewriting.add(done);
     }
@@ -274,6 +279,9 @@ async function openTab(cdp, name, origin, newWindow = false) {
       const url = new URL(params.request.url);
       tab.requests.push({ url: url.pathname, at: performance.now() });
       tab.urls.set(params.requestId, url.pathname);
+    }
+    if (method === "Network.responseReceived" && new URL(params.response.url).pathname === "/api/snapshot") {
+      tab.snapshotConnections.push(String(params.response.connectionId));
     }
     if (method === "Network.loadingFinished") {
       const path = tab.urls.get(params.requestId);
@@ -1194,6 +1202,7 @@ async function main() {
     check((await waitStatus(two, ["live"], LIVE_MS)) !== null, "the second tab with the link is live");
     const quietFrom = one.requests.length;
     const countFrom = two.requests.filter((r) => r.url === "/api/snapshot").length;
+    const connectionsFrom = two.snapshotConnections.length;
     const generationsFrom = two.generations.length;
     await sleep(hiddenMs);
     const hiddenAsks = one.requests.slice(quietFrom).length;
@@ -1203,6 +1212,8 @@ async function main() {
     const passes = seen.length === 0 ? 0 : Math.max(...seen) - Math.min(...seen) + 1;
     const perMinute = (n) => Math.round((n * 60_000) / hiddenMs);
     check(Math.abs(asks - passes) <= 1, `one visible tab: ${perMinute(asks)} requests and ${perMinute(passes)} passes per minute`);
+    const connections = new Set(two.snapshotConnections.slice(connectionsFrom)).size;
+    check(connections <= 2, `and its requests share ${connections} connection(s)`);
 
     const back = one.requests.length;
     await cdp.send("Target.activateTarget", { targetId: one.targetId });

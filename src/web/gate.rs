@@ -446,14 +446,14 @@ mod tests {
                             content_type: "application/json",
                             body: b"{}",
                         };
-                        assert_policy(&read(&respond(&ok, None, None)));
+                        assert_policy(&read(&respond(&ok, None, None, false)));
                         return Pass(route);
                     }
                     Err(refusal) => refusal,
                 }
             }
         };
-        let answer = read(&respond(&Answer::Refused(refusal), None, None));
+        let answer = read(&respond(&Answer::Refused(refusal), None, None, true));
         assert_policy(&answer);
         let allow = answer.header("allow").map(str::to_owned);
         Refused(answer.code, String::from_utf8(answer.body).unwrap(), allow)

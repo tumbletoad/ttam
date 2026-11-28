@@ -784,6 +784,22 @@ whole connection hash for each connection: on a WSL 2 kernel 6.18 with 131,072 h
 Elsewhere `ttam web` does not start: no owner check runs there, and on other Unix systems `ps` shows
 every user's command lines.
 
+### Connections
+
+On Windows each connection that `ttam web` closes leaves a TIME_WAIT entry behind, and
+Chromium connects from a random local port, so a server that closes every connection after one
+answer makes some of the page's connects fail (Windows 11 build 26300, 2026-11-28):
+
+- Headless Edge 158 took its 296 local ports of one browser check from all over 49252 to 65534,
+  with no order.
+- A socket that asks Windows for a random port (`SO_RANDOMIZE_PORT`) failed to connect with
+  WSAENOBUFS 4 times in 26,000 connections to a server that closed each one after its answer, and
+  never in 20,000 that each ended in a reset, which leaves no TIME_WAIT. Without the option none
+  failed in 20,000.
+- Edge shows that failure as `net::ERR_NO_BUFFER_SPACE`, as on GitHub's `windows-2025` runners.
+
+So a connection stays open after an answer that passed, and a page that polls keeps one.
+
 ### The page
 
 - The confirm dwell lives in the page only: a server clock cannot know when the dialog appeared.

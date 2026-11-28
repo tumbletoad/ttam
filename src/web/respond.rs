@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 /// On every answer. No `Access-Control-*` header is ever written, so no other
 /// origin may read an answer or send the `Authorization` header.
-const POLICY: [(&str, &str); 7] = [
+const POLICY: [(&str, &str); 6] = [
     (
         "Content-Security-Policy",
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; \
@@ -17,7 +17,6 @@ const POLICY: [(&str, &str); 7] = [
     ("Cross-Origin-Opener-Policy", "same-origin"),
     ("Cross-Origin-Resource-Policy", "same-origin"),
     ("Cache-Control", "no-store"),
-    ("Connection", "close"),
 ];
 
 /// The one method a route takes, which a refusal of any other names in
@@ -144,9 +143,15 @@ pub(crate) fn waiting(stall: &crate::watch::Stall) -> String {
 }
 
 /// The whole answer as written to the socket, with `run`, the run's mark, in
-/// its `Ttam-Run` header, and what the pass waits for, if it stands still,
-/// in its `Ttam-Waiting` header.
-pub(crate) fn respond(answer: &Answer, run: Option<&str>, waiting: Option<&str>) -> Vec<u8> {
+/// its `Ttam-Run` header, what the pass waits for, if it stands still, in its
+/// `Ttam-Waiting` header, and `Connection: close` when the server closes the
+/// connection after it.
+pub(crate) fn respond(
+    answer: &Answer,
+    run: Option<&str>,
+    waiting: Option<&str>,
+    close: bool,
+) -> Vec<u8> {
     let next_ms;
     let mut extra = Vec::new();
     let (status, content) = match *answer {
@@ -168,6 +173,7 @@ pub(crate) fn respond(answer: &Answer, run: Option<&str>, waiting: Option<&str>)
     };
     extra.extend(run.map(|run| ("Ttam-Run", run)));
     extra.extend(waiting.map(|waiting| ("Ttam-Waiting", waiting)));
+    extra.extend(close.then_some(("Connection", "close")));
     let (code, phrase) = status;
     let mut head = format!("HTTP/1.1 {code} {phrase}\r\n");
     let mut header = |name: &str, value: &str| {
@@ -246,7 +252,6 @@ pub(crate) mod tests {
             ("cross-origin-opener-policy", "same-origin"),
             ("cross-origin-resource-policy", "same-origin"),
             ("cache-control", "no-store"),
-            ("connection", "close"),
         ];
         for (name, value) in want {
             assert_eq!(answer.header(name), Some(value), "{name}");
@@ -307,7 +312,7 @@ pub(crate) mod tests {
             (409, "changed", None),
         ];
         for (refusal, (code, reason, extra)) in ALL.into_iter().zip(want) {
-            let answer = read(&respond(&Answer::Refused(refusal), None, None));
+            let answer = read(&respond(&Answer::Refused(refusal), None, None, true));
             assert_policy(&answer);
             assert_eq!(answer.header("ttam-run"), None);
             assert_eq!(answer.code, code, "{refusal:?}");
@@ -333,15 +338,18 @@ pub(crate) mod tests {
             },
             None,
             None,
+            false,
         ));
         assert_policy(&answer);
         assert_eq!(answer.code, 200);
         assert_eq!(answer.header("content-type"), Some("application/json"));
+        assert_eq!(answer.header("connection"), None);
         assert_eq!(answer.body, body);
 
-        let answer = read(&respond(&Answer::NoContent, None, None));
+        let answer = read(&respond(&Answer::NoContent, None, None, true));
         assert_policy(&answer);
         assert_eq!(answer.code, 204);
+        assert_eq!(answer.header("connection"), Some("close"));
         assert_eq!(answer.header("content-length"), None);
         assert!(answer.body.is_empty());
 
@@ -351,6 +359,7 @@ pub(crate) mod tests {
             &Answer::Snapshot { line, next_ms: 740 },
             Some(&run),
             None,
+            false,
         ));
         assert_policy(&answer);
         assert_eq!(answer.code, 200);
@@ -376,7 +385,7 @@ pub(crate) mod tests {
             },
             Answer::Refused(Refusal::Starting),
         ] {
-            let answer = read(&respond(&answer, None, Some(&told)));
+            let answer = read(&respond(&answer, None, Some(&told), false));
             let header = answer.header("ttam-waiting").unwrap();
             assert!(
                 header.bytes().all(|b| b == b' ' || b.is_ascii_graphic()),
@@ -399,6 +408,7 @@ pub(crate) mod tests {
             &Answer::Refused(Refusal::ShuttingDown),
             Some(&run),
             None,
+            true,
         ));
         assert_policy(&answer);
         assert_eq!(
@@ -414,7 +424,7 @@ pub(crate) mod tests {
         use crate::wire::schema_check::{Schemas, WEB_API};
         let schemas = Schemas::load();
         for refusal in ALL {
-            let body = read(&respond(&Answer::Refused(refusal), None, None)).body;
+            let body = read(&respond(&Answer::Refused(refusal), None, None, true)).body;
             let body = serde_json::Value::from(String::from_utf8(body).unwrap());
             schemas.assert_valid(WEB_API, Some("Refusal"), &body);
         }
