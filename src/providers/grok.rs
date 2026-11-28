@@ -103,19 +103,14 @@ pub fn mode(args: &[String]) -> Mode {
 
 /// Whether an executable is the Grok CLI's: `grok` by its name, and the
 /// `agent` the CLI installs beside it only in its own `.grok/bin`, as the
-/// Cursor CLI installs an `agent` too.
+/// Cursor CLI installs an `agent` too. Both separators count, so a Windows
+/// path reads the same on every host.
 pub fn is_executable(path: &Path) -> bool {
-    let name = |path: Option<&Path>| {
-        path.and_then(Path::file_name)
-            .map(|name| name.to_string_lossy().to_ascii_lowercase())
-    };
-    match name(Some(path)).as_deref() {
+    let path = path.to_string_lossy().to_ascii_lowercase();
+    let mut parts = path.rsplit(['/', '\\']);
+    match parts.next() {
         Some("grok" | "grok.exe") => true,
-        Some("agent" | "agent.exe") => {
-            let bin = path.parent();
-            name(bin).as_deref() == Some("bin")
-                && name(bin.and_then(Path::parent)).as_deref() == Some(".grok")
-        }
+        Some("agent" | "agent.exe") => parts.next() == Some("bin") && parts.next() == Some(".grok"),
         _ => false,
     }
 }
@@ -934,11 +929,7 @@ mod tests {
             ),
             ("/home/someone/.grok/agent", false),
         ] {
-            let path = if cfg!(windows) {
-                PathBuf::from(path)
-            } else {
-                PathBuf::from(path.replace('\\', "/"))
-            };
+            let path = PathBuf::from(path);
             assert_eq!(is_executable(&path), grok, "{path:?}");
             let process = ProcessInfo {
                 executable: path.clone(),
