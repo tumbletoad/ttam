@@ -5,28 +5,19 @@
 //! `active_sessions.json`. A Grok process that holds no `events.jsonl` is a
 //! short command or a TUI at its trust prompt.
 
-use super::is_uuid;
-use super::listing::{MAX_ENTRIES, Tree};
+use super::held::{Held, Layout, Ownership, Sessions};
 use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, Liveness, Missed, ProcessInfo, ProcessKey,
     Prompt, Provider, ProviderResult, RowKind, Usage, Verdict, VerdictStatus,
 };
-use crate::platform::Rotation;
 use serde::Deserialize;
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::fs::{self, File};
+use std::collections::HashMap;
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Session event logs asked about per home and pass. Windows asks the
-/// kernel once per file, at 15 to 20 ms each; Linux reads each candidate
-/// process's descriptors once, whatever the number of files.
-const ASKED_PER_PASS: usize = if cfg!(windows) { 16 } else { MAX_ENTRIES };
 const MAX_SESSIONS: usize = 64;
-/// How much earlier than its process's start a folder it changed may say it
-/// was written: the coarsest file time resolution, two seconds, and more.
-const WRITE_SLACK_MS: u64 = 5_000;
 /// The most of `summary.json` and of `signals.json` that is read.
 const MAX_META: u64 = 64 * 1024;
 /// The end of `events.jsonl` that is read: Grok writes a `phase_changed`
@@ -50,25 +41,33 @@ pub enum Mode {
     Unknown,
 }
 
-/// The CLI's options that take a value (its README, 1.0.92).
+/// The CLI's options that take a value, as its README (1.0.92) documents
+/// them for the TUI, headless mode and `agent`.
 const VALUE_OPTIONS: &[&str] = &[
     "m",
     "model",
-    "p",
-    "single",
     "s",
     "session-id",
     "r",
     "resume",
+    "cwd",
+    "prompt",
+    "rules",
+    "sandbox",
+    "agent-profile",
+    "allow",
+    "deny",
     "tools",
     "disallowed-tools",
     "reasoning-effort",
     "effort",
     "permission-mode",
-    "allow",
-    "deny",
     "max-turns",
     "output-format",
+    "plugin-dir",
+    "debug-file",
+    "web-search-model",
+    "grok-ws-url",
 ];
 
 pub fn mode(args: &[String]) -> Mode {
@@ -82,6 +81,8 @@ pub fn mode(args: &[String]) -> Mode {
             break;
         }
         match arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) {
+            // A headless prompt: the words around `-p` are joined to it.
+            Some("p" | "single") => return Mode::Cli,
             Some(name) if !name.is_empty() => {
                 if !name.contains('=') && VALUE_OPTIONS.contains(&name) && args.next().is_none() {
                     return Mode::Unclear;
@@ -223,36 +224,58 @@ struct Tail {
     /// The state of the newest turn, with what showed it; `None` when no
     /// turn event is in the tail.
     state: Option<(Activity, &'static str)>,
+    /// A turn event is in the tail, of this process or of one before it.
+    turned: bool,
     /// When the newest line was written.
     last_ms: Option<u64>,
     /// The model the newest `turn_started` names.
     model: Option<String>,
 }
 
-/// The state the newest turn-level event of a tail shows, newest first.
-/// An approval asked for and not yet answered waits; Grok writes the
-/// question and its answer in the same millisecond for a call that needs
-/// none.
-fn turn_state(events: &[Event]) -> Option<(Activity, &'static str)> {
-    events.iter().rev().find_map(|event| {
-        Some(match (event.kind.as_str(), event.phase.as_deref()) {
-            ("turn_ended", _) => (Activity::Idle, "events.jsonl: the newest turn ended"),
-            ("permission_requested", _) => (
-                Activity::Waiting,
-                "events.jsonl: a tool call waits for approval",
-            ),
-            ("tool_started", _) | ("phase_changed", Some("tool_execution")) => {
-                (Activity::Working, "events.jsonl: a tool runs")
-            }
-            ("turn_started" | "loop_started" | "first_token" | "permission_resolved", _)
-            | ("phase_changed", _) => (Activity::Working, "events.jsonl: a turn is under way"),
-            _ => return None,
-        })
+/// The state a turn-level event shows. An approval asked for and not yet
+/// answered waits; Grok writes the question and its answer in the same
+/// millisecond for a call that needs none.
+fn turn_event(event: &Event) -> Option<(Activity, &'static str)> {
+    Some(match (event.kind.as_str(), event.phase.as_deref()) {
+        ("turn_ended", _) => (Activity::Idle, "events.jsonl: the newest turn ended"),
+        ("permission_requested", _) => (
+            Activity::Waiting,
+            "events.jsonl: a tool call waits for approval",
+        ),
+        ("tool_started", _) | ("phase_changed", Some("tool_execution")) => {
+            (Activity::Working, "events.jsonl: a tool runs")
+        }
+        ("turn_started" | "loop_started" | "first_token" | "permission_resolved", _)
+        | ("phase_changed", _) => (Activity::Working, "events.jsonl: a turn is under way"),
+        _ => return None,
     })
 }
 
-/// The tail of `events.jsonl`; `None` when it could not be read.
-fn read_tail(path: &Path) -> Option<Tail> {
+/// The state the newest turn-level event written since `since` shows.
+/// Grok writes no end event when its process stops mid-turn, so an older
+/// event is the state of a process before this one: a session with a turn
+/// only before its process started is idle.
+fn turn_state(events: &[Event], since: Option<u64>) -> Option<(Activity, &'static str)> {
+    let ours = |event: &&Event| match (since, event.ts.as_deref().and_then(timestamp)) {
+        (Some(since), Some(at)) => at >= since,
+        _ => true,
+    };
+    events
+        .iter()
+        .rev()
+        .filter(ours)
+        .find_map(turn_event)
+        .or_else(|| {
+            events.iter().any(|e| turn_event(e).is_some()).then_some((
+                Activity::Idle,
+                "events.jsonl: no turn began since its process started",
+            ))
+        })
+}
+
+/// The tail of `events.jsonl`, its state as of a process that started at
+/// `since`; `None` when it could not be read.
+fn read_tail(path: &Path, since: Option<u64>) -> Option<Tail> {
     crate::watch::progress();
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
@@ -269,7 +292,8 @@ fn read_tail(path: &Path) -> Option<Tail> {
         .filter_map(|line| serde_json::from_slice(line).ok())
         .collect();
     Some(Tail {
-        state: turn_state(&events),
+        state: turn_state(&events, since),
+        turned: events.iter().any(|e| turn_event(e).is_some()),
         last_ms: events
             .iter()
             .rev()
@@ -282,55 +306,24 @@ fn read_tail(path: &Path) -> Option<Tail> {
     })
 }
 
-/// A session's event log an ownership pass found held.
-#[derive(Debug, Clone)]
-pub struct Held {
-    pub id: String,
-    /// The session's folder, `sessions/<folder>/<id>`.
-    pub dir: PathBuf,
-    /// The processes found holding its `events.jsonl`, each with its
-    /// creation identity read again.
-    pub holders: Vec<ProcessKey>,
-    pub evidence: &'static str,
-}
-
-/// What an ownership pass found in a home.
-#[derive(Debug, Default)]
-pub struct Ownership {
-    pub sessions: Vec<Held>,
-    pub diagnostics: Vec<Diagnostic>,
-}
-
 #[derive(Default)]
 pub struct GrokCollector {
-    homes: HashMap<PathBuf, State>,
+    homes: HashMap<PathBuf, Sessions>,
 }
 
-/// What the collector keeps of a home between passes.
-#[derive(Default)]
-struct State {
-    sessions: Tree,
-    /// The sessions a read kept, as `<folder>/<id>`, that no question
-    /// answered for yet.
-    waiting: BTreeSet<String>,
-    rotation: Rotation,
-    /// The last pass found a session held by every Grok process of this
-    /// home, so the older sessions are not asked about.
-    all_found: bool,
-    /// The live processes this pass found holding a session.
-    holders: HashSet<ProcessKey>,
-}
-
-/// A folder of `sessions/`: the URL-encoded working directory, in which
-/// every absolute path encodes a separator.
-fn folder(name: &str) -> bool {
-    name.contains('%')
-}
-
-fn session_dir(sessions: &Path, name: &str) -> PathBuf {
-    let (folder, id) = name.split_once('/').unwrap_or(("", name));
-    sessions.join(folder).join(id)
-}
+/// A session lives in `sessions/<folder>/<id>/`. The folder is the
+/// URL-encoded working directory, or a slug and a hash when that name would
+/// be too long, so any folder may hold sessions.
+const LAYOUT: Layout = Layout {
+    provider: "Grok",
+    dir: "sessions",
+    folder: |_| true,
+    held: "events.jsonl",
+    sign: "events.jsonl",
+    session: "session",
+    file: "session event file",
+    evidence: crate::platform::GROK_OWNER,
+};
 
 impl GrokCollector {
     pub fn new() -> Self {
@@ -379,18 +372,13 @@ impl GrokCollector {
     }
 
     /// The processes that run the home's sessions, by the `events.jsonl`
-    /// each holds open. A session whose folder did not change since the
-    /// earliest running Grok process started is looked for only while a
-    /// Grok process shows none (one found held stays in the rotation), so
-    /// history does not fill the question.
+    /// each holds open.
     pub(crate) fn owners_with(
         &mut self,
         home: &Home,
         processes: &[ProcessInfo],
         ask: impl FnOnce(&[PathBuf], &[ProcessKey]) -> crate::platform::FileOwners,
     ) -> Ownership {
-        let mut result = Ownership::default();
-        let source = format!("grok:{}", home.label);
         let ours = |p: &&ProcessInfo| {
             p.home()
                 .is_some_and(|path| crate::homes::listed(std::slice::from_ref(home), path))
@@ -401,146 +389,16 @@ impl GrokCollector {
             .filter(|p| p.provider_home.is_none() || ours(p))
             .collect();
         if grok.is_empty() {
-            return result;
+            return Ownership::default();
         }
-        let candidates: Vec<ProcessKey> = grok.iter().map(|p| p.key).collect();
-        let since = grok
-            .iter()
-            .map(|p| p.started_at_ms)
-            .filter(|&at| at > 0)
-            .min()
-            .map(|at| at.saturating_sub(WRITE_SLACK_MS));
-        let fresh = |written: Option<u64>| match (since, written) {
-            (Some(since), Some(written)) => written >= since,
-            _ => true,
-        };
-        let state = self.homes.entry(home.path.clone()).or_default();
-        let looking = !state.all_found;
-        let sessions = home.path.join("sessions");
-        let mut budget = MAX_ENTRIES;
-        let unreadable_folder = std::cell::Cell::new(false);
-        let listed = state.sessions.read(
-            &sessions,
-            folder,
-            |name, id, written| {
-                if !is_uuid(id) {
-                    return None;
-                }
-                match fs::symlink_metadata(sessions.join(name).join(id).join("events.jsonl")) {
-                    Ok(meta) if meta.is_file() => {}
-                    Ok(_) => return None,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-                    Err(_) => {
-                        unreadable_folder.set(true);
-                        return None;
-                    }
-                }
-                (looking || fresh(written)).then(|| format!("{name}/{id}"))
-            },
-            &mut state.waiting,
-            &mut budget,
-        );
-        let names: BTreeSet<String> = state
-            .waiting
-            .iter()
-            .cloned()
-            .chain(state.rotation.first().map(str::to_owned))
-            .collect();
-        let names: Vec<String> = names.into_iter().collect();
-        let (chosen, _) = state.rotation.choose(&names, ASKED_PER_PASS);
-        let asking: Vec<&String> = chosen.iter().map(|&n| &names[n]).collect();
-        let asked: Vec<PathBuf> = asking
-            .iter()
-            .map(|name| session_dir(&sessions, name).join("events.jsonl"))
-            .collect();
-        let found = ask(&asked, &candidates);
-        state.rotation.found(
-            asking
-                .iter()
-                .zip(&found.answers)
-                .map(|(name, answer)| (name.as_str(), answer.held())),
-        );
-        for (name, answer) in asking.iter().zip(&found.answers) {
-            if answer.held().is_some() {
-                state.waiting.remove(*name);
-            }
-            if !answer.owners.is_empty() {
-                result.sessions.push(Held {
-                    id: name.rsplit('/').next().unwrap_or_default().to_owned(),
-                    dir: session_dir(&sessions, name),
-                    holders: answer.owners.clone(),
-                    evidence: crate::platform::GROK_OWNER,
-                });
-            }
-        }
-        let s = |n: usize| if n == 1 { "" } else { "s" };
-        let open = found.answers.iter().filter(|a| a.held().is_none()).count();
-        if open > 0 {
-            let mut why = Vec::new();
-            if found.failed > 0 {
-                why.push(format!(
-                    "{} failed read{}{}",
-                    found.failed,
-                    s(found.failed),
-                    found
-                        .failure
-                        .as_deref()
-                        .map(|why| format!(" ({why})"))
-                        .unwrap_or_default()
-                ));
-            }
-            if found.unverified > 0 {
-                why.push(format!(
-                    "{} holder identit{} could not be read",
-                    found.unverified,
-                    if found.unverified == 1 { "y" } else { "ies" }
-                ));
-            }
-            if found.limited {
-                why.push("a bounded read reached its limit".to_owned());
-            }
-            if why.is_empty() {
-                why.push("a process the scan could not read may hold one".to_owned());
-            }
-            result.diagnostics.push(Diagnostic::warning(
-                &source,
-                format!(
-                    "No holder was found for {open} Grok session event file{}, and one may have been missed: {}. A session may not be shown.",
-                    s(open),
-                    why.join(", ")
-                ),
-            ));
-        }
-        if listed.unreadable || unreadable_folder.get() {
-            result.diagnostics.push(Diagnostic::warning(
-                &source,
-                "The Grok sessions directory, or a folder in it, could not be read, so a session in it may not be shown.",
-            ));
-        }
-        let waiting = names.len() - asking.len();
-        if !listed.ended || waiting > 0 {
-            let mut parts = Vec::new();
-            if !listed.ended {
-                parts.push("the sessions directory is still being read".to_owned());
-            }
-            if waiting > 0 {
-                parts.push(format!(
-                    "{waiting} session event files wait to be asked about"
-                ));
-                parts.push(format!(
-                    "this pass asked about {}, and a pass asks about at most {ASKED_PER_PASS}",
-                    asking.len()
-                ));
-            }
-            result.diagnostics.push(Diagnostic::warning(
-                &source,
-                format!("A Grok session may not be shown yet: {}.", parts.join("; ")),
-            ));
-        }
-        state.all_found = grok
-            .iter()
-            .all(|p| result.sessions.iter().any(|s| s.holders.contains(&p.key)));
-        result
+        self.homes.entry(home.path.clone()).or_default().find(
+            &LAYOUT,
+            &home.path.join(LAYOUT.dir),
+            &format!("grok:{}", home.label),
+            &grok,
+            |_| true,
+            ask,
+        )
     }
 
     /// The rows of the home's live sessions, each shown through the first
@@ -696,7 +554,10 @@ fn session_agent(
     agent.started_at_ms = Some(process.started_at_ms)
         .filter(|&at| at > 0)
         .max(created);
-    let tail = read_tail(&dir.join("events.jsonl"));
+    // `started_at_ms` is the earliest the process can have started, so an
+    // event written before it is of a process before this one.
+    let since = Some(process.started_at_ms).filter(|&at| at > 0);
+    let tail = read_tail(&dir.join("events.jsonl"), since);
     let signals: Option<Signals> = read_json(&dir.join("signals.json"));
     match &tail {
         Some(tail) => {
@@ -710,7 +571,7 @@ fn session_agent(
             agent.activity_source = "events.jsonl could not be read this pass".into();
         }
     }
-    let turned = tail.as_ref().is_some_and(|t| t.state.is_some())
+    let turned = tail.as_ref().is_some_and(|t| t.turned)
         || signals.as_ref().and_then(|s| s.turn_count).unwrap_or(0) > 0;
     if !turned {
         agent.prompt = Prompt::NotSeen(vec![agent.activity_source.clone()]);
@@ -815,6 +676,7 @@ impl super::Sessions for GrokCollector {
 pub(crate) mod fixture {
     use super::*;
     use serde_json::json;
+    use std::fs;
 
     pub(crate) const TS: &str = "2026-11-24T08:00:00.000Z";
 
@@ -895,11 +757,13 @@ pub(crate) mod fixture {
 
 #[cfg(test)]
 mod tests {
+    use super::super::held::REDISCOVER_AFTER;
     use super::fixture::{TS, events, signals, start, summary, turn};
     use super::*;
     use crate::platform::{FileOwners, Holders};
     use serde_json::json;
     use std::cell::RefCell;
+    use std::fs;
 
     const SESSION: &str = "01a20000-0000-7000-8000-000000000001";
     const OTHER: &str = "01a20000-0000-7000-8000-000000000002";
@@ -1028,6 +892,19 @@ mod tests {
                 Mode::Acp,
             ),
             (&["grok", "--model", "x", "agent", "stdio"], Mode::Acp),
+            // As T3 Code starts it.
+            (
+                &["grok.EXE", "agent", "--always-approve", "stdio"],
+                Mode::Acp,
+            ),
+            (&["grok", "--cwd", "/work/project"], Mode::Cli),
+            (
+                &["grok", "--sandbox", "workspace", "--prompt", "fix it"],
+                Mode::Cli,
+            ),
+            (&["grok", "-p", "say", "hi"], Mode::Cli),
+            (&["grok", "say", "-p", "hi"], Mode::Cli),
+            (&["grok", "--cwd"], Mode::Unclear),
             (&["grok", "agent", "headless"], Mode::Unclear),
             (&["grok", "models"], Mode::Unclear),
             (&["grok", "-m"], Mode::Unclear),
@@ -1082,7 +959,7 @@ mod tests {
                 .into_iter()
                 .map(|l| serde_json::from_value(l).unwrap())
                 .collect();
-            turn_state(&events).map(|(activity, _)| activity)
+            turn_state(&events, None).map(|(activity, _)| activity)
         };
         assert_eq!(state(start()), None);
         assert_eq!(state(turn(MODEL, None, TS)), Some(Activity::Idle));
@@ -1120,7 +997,7 @@ mod tests {
         ));
         events(&dir, &all);
         assert!(fs::metadata(dir.join("events.jsonl")).unwrap().len() > TAIL);
-        let tail = read_tail(&dir.join("events.jsonl")).unwrap();
+        let tail = read_tail(&dir.join("events.jsonl"), None).unwrap();
         assert_eq!(tail.state.map(|s| s.0), Some(Activity::Working));
         assert_eq!(tail.model.as_deref(), Some("grok-newer"));
         assert_eq!(tail.last_ms, timestamp("2026-11-24T09:00:00.000Z"));
@@ -1191,6 +1068,51 @@ mod tests {
             (None, None)
         );
         assert_eq!(row.name, "synthetic project");
+    }
+
+    #[test]
+    fn a_session_resumed_after_a_stop_mid_tool_is_idle_until_its_new_process_starts_a_turn() {
+        let f = Fixture::new();
+        let dir = f.dir(SESSION);
+        summary(&dir, SESSION, CWD, MODEL, Some("Resumed"), TS);
+        // The process stopped mid-tool, which writes no end event; an hour
+        // later a new one resumed the session and started its MCP servers.
+        let resumed_at = "2026-11-24T09:00:00.000Z";
+        let mut all = start();
+        all.extend(turn(
+            MODEL,
+            Some("tool_execution"),
+            "2026-11-24T08:01:00.000Z",
+        ));
+        all.extend([
+            json!({"ts": resumed_at, "type": "mcp_config_resolved", "servers": [], "disabled": []}),
+            json!({"ts": resumed_at, "type": "mcp_init_completed", "total_servers": 0}),
+        ]);
+        events(&dir, &all);
+        let row = |started: &str| {
+            let holder = ProcessInfo {
+                started_at_ms: timestamp(started).unwrap(),
+                ..f.cli()
+            };
+            let (result, _) = f.pass(
+                &mut GrokCollector::new(),
+                std::slice::from_ref(&holder),
+                &[(SESSION, holder.key)],
+            );
+            result.agents.into_iter().next().expect("a row")
+        };
+        let resumed = row("2026-11-24T08:59:59.500Z");
+        assert_eq!(
+            resumed.activity,
+            Activity::Idle,
+            "{}",
+            resumed.activity_source
+        );
+        // The turn before is still evidence of a prompt.
+        assert_eq!(resumed.prompt, Prompt::Seen);
+        assert_eq!(resumed.last_activity_ms, timestamp(resumed_at));
+        // The process that wrote the turn shows it as it was left.
+        assert_eq!(row(TS).activity, Activity::Working);
     }
 
     #[test]
@@ -1276,12 +1198,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(verdict.reason, format!("Grok CLI: {NOT_FOUND}"));
-        let (result, _) = f.pass(
-            &mut collector,
-            std::slice::from_ref(&late),
-            &[(SESSION, late.key)],
-        );
-        assert_eq!(result.agents.len(), 1);
+        // It resumes the session, found when the older ones are looked at
+        // again.
+        let found = (0..=REDISCOVER_AFTER).any(|_| {
+            let (result, _) = f.pass(
+                &mut collector,
+                std::slice::from_ref(&late),
+                &[(SESSION, late.key)],
+            );
+            result.agents.len() == 1
+        });
+        assert!(found);
         // Once every process shows one, an older session it does not hold
         // waits.
         f.session(OTHER, None, None);
@@ -1297,5 +1224,85 @@ mod tests {
             &[(SESSION, late.key)],
         );
         assert_eq!(asked, [f.dir(SESSION).join("events.jsonl")]);
+    }
+
+    #[test]
+    fn an_idle_home_asks_about_new_sessions_and_looks_at_the_older_ones_again_now_and_then() {
+        let f = Fixture::new();
+        let older = [SESSION, OTHER];
+        for id in older {
+            f.session(id, None, None);
+        }
+        // A TUI at its trust prompt holds no session.
+        let tui = f.cli();
+        let mut collector = GrokCollector::new();
+        let pass = |collector: &mut GrokCollector, processes: &[ProcessInfo]| {
+            let (_, asked) = f.pass(collector, processes, &[]);
+            let mut asked: Vec<String> = asked
+                .iter()
+                .map(|file| {
+                    file.parent()
+                        .unwrap()
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect();
+            asked.sort();
+            asked
+        };
+        let one = std::slice::from_ref(&tui);
+        assert_eq!(pass(&mut collector, one), older);
+        // A new session is asked about in the pass that sees its folder
+        // change, and one from before that folder's last change is not
+        // asked about again. (The last one before may be, as a listing on
+        // Windows tells a folder's time at its creation or a later write.)
+        const NEW: &str = "01a20000-0000-7000-8000-000000000003";
+        // NTFS dates a folder by a clock that moves in ticks of up to 16 ms,
+        // and a change within the tick of the one before leaves no trace.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        f.session(NEW, None, None);
+        let asked = pass(&mut collector, one);
+        assert!(
+            asked.contains(&NEW.to_owned()) && !asked.contains(&SESSION.to_owned()),
+            "{asked:?}"
+        );
+        assert_eq!(pass(&mut collector, one), Vec::<String>::new());
+        // They are looked at again within a bounded number of passes.
+        let again = (0..REDISCOVER_AFTER)
+            .map(|_| pass(&mut collector, one))
+            .find(|asked| !asked.is_empty());
+        assert_eq!(again, Some(vec![SESSION.into(), OTHER.into(), NEW.into()]));
+        // And at once when another Grok process starts.
+        pass(&mut collector, one);
+        let both = [tui.clone(), process(4200, &["grok"])];
+        assert_eq!(pass(&mut collector, &both).len(), 3);
+    }
+
+    #[test]
+    fn a_session_in_the_folder_of_a_long_working_directory_is_found() {
+        let f = Fixture::new();
+        // Grok names the folder of a working directory whose encoded name
+        // would pass 255 bytes by a slug and a hash, with a `.cwd` file.
+        let dir = f
+            .home
+            .path
+            .join("sessions")
+            .join("synthetic-long-project-0a1b2c3d")
+            .join(SESSION);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.parent().unwrap().join(".cwd"), CWD).unwrap();
+        summary(&dir, SESSION, CWD, MODEL, Some("Long"), TS);
+        events(&dir, &start());
+        let cli = f.cli();
+        let (result, _) = f.pass(
+            &mut GrokCollector::new(),
+            std::slice::from_ref(&cli),
+            &[(SESSION, cli.key)],
+        );
+        assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+        assert_eq!(result.agents.len(), 1);
+        assert_eq!(result.agents[0].name, "Long");
     }
 }

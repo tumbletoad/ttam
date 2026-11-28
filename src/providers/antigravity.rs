@@ -1075,20 +1075,21 @@ impl AntigravityCollector {
             .or_default()
             .read(
                 &conversations,
-                |name, written| {
-                    let id = name
+                |entry| {
+                    let id = entry
+                        .name
                         .strip_suffix(".db-wal")
-                        .or_else(|| name.strip_suffix(".db-shm"))?;
-                    (conversation_id(id) && fresh(written)).then(|| format!("{id}.db"))
+                        .or_else(|| entry.name.strip_suffix(".db-shm"))?;
+                    (conversation_id(id) && fresh(entry.written)).then(|| format!("{id}.db"))
                 },
                 waiting,
                 &mut MAX_ENTRIES.clone(),
             );
         let locks = self.listings.entry(presence.clone()).or_default().read(
             &presence,
-            |name, written| {
-                let id = name.strip_suffix(".lock")?;
-                (conversation_id(id) && fresh(written)).then(|| name.to_owned())
+            |entry| {
+                let id = entry.name.strip_suffix(".lock")?;
+                (conversation_id(id) && fresh(entry.written)).then(|| entry.name.to_owned())
             },
             waiting,
             &mut MAX_ENTRIES.clone(),

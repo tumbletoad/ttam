@@ -10,6 +10,7 @@ pub mod codex;
 pub mod cursor;
 pub(crate) mod database;
 pub mod grok;
+mod held;
 mod listing;
 
 use crate::homes::Looks;

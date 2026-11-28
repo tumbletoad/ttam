@@ -8,31 +8,22 @@
 //! shown.
 
 use super::database::{self, Unread};
-use super::is_uuid;
-use super::listing::{MAX_ENTRIES, Tree};
+use super::held::{Held, Layout, Ownership, Sessions};
 use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, Liveness, Missed, ProcessInfo, ProcessKey,
     Provider, ProviderResult, RowKind, Usage, Verdict, VerdictStatus,
 };
-use crate::platform::Rotation;
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// Chat stores asked about per home and pass. Windows asks the kernel once
-/// per file, at 15 to 20 ms each; Linux reads each candidate process's
-/// descriptors once, whatever the number of files.
-const ASKED_PER_PASS: usize = if cfg!(windows) { 16 } else { MAX_ENTRIES };
 const MAX_SESSIONS: usize = 64;
-/// How much earlier than its process's start a folder it changed may say it
-/// was written: the coarsest file time resolution, two seconds, and more.
-const WRITE_SLACK_MS: u64 = 5_000;
 #[cfg(not(test))]
 const COLLECTION_BUDGET: Duration = Duration::from_millis(200);
 /// Under a fully parallel test run a wall-clock budget would defer reads at
@@ -561,69 +552,23 @@ fn unowned(process: &ProcessInfo, present: &[Home], not_read: Option<String>) ->
     Verdict::new(Provider::Cursor, "process", status, reason).process(process.key)
 }
 
-/// A chat store an ownership pass found held.
-#[derive(Debug, Clone)]
-pub struct Held {
-    /// The chat's ID, the name of its folder.
-    pub id: String,
-    /// The chat's folder, `chats/<bucket>/<id>`.
-    pub dir: PathBuf,
-    /// The processes found holding its store, each with its creation
-    /// identity read again.
-    pub holders: Vec<ProcessKey>,
-    pub evidence: &'static str,
-}
-
-/// What an ownership pass found in a home.
-#[derive(Debug, Default)]
-pub struct Ownership {
-    pub stores: Vec<Held>,
-    pub diagnostics: Vec<Diagnostic>,
-}
-
 #[derive(Default)]
 pub struct CursorCollector {
-    homes: HashMap<PathBuf, State>,
+    homes: HashMap<PathBuf, Sessions>,
 }
 
-/// What the collector keeps of a home between passes.
-#[derive(Default)]
-struct State {
-    /// The read of `chats/` and its folders under way.
-    chats: Tree,
-    /// The chats a read kept, as `<bucket>/<id>`, that no question answered
-    /// for yet, at most [`MAX_ENTRIES`].
-    waiting: BTreeSet<String>,
-    /// The order the chat stores are asked about in.
-    rotation: Rotation,
-    /// The last pass found a chat store held by every process that may run
-    /// a chat in this home, so the older stores are not asked about.
-    all_found: bool,
-    /// The live processes this pass found holding a chat store.
-    holders: HashSet<ProcessKey>,
-}
-
-/// Whether a chat folder holds its store's log, from a look for it: `None`
-/// when the folder could not be read, which tells nothing of the log.
-fn has_log(found: std::io::Result<fs::Metadata>) -> Option<bool> {
-    match found {
-        Ok(meta) => Some(meta.is_file()),
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Some(false)
-        }
-        Err(_) => None,
-    }
-}
-
-fn chat_dir(chats: &Path, name: &str) -> PathBuf {
-    let (bucket, id) = name.split_once('/').unwrap_or(("", name));
-    chats.join(bucket).join(id)
-}
+/// A chat lives in `chats/<bucket>/<id>/`, and its store is asked about only
+/// with its `-wal` beside it, which a clean exit removes.
+const LAYOUT: Layout = Layout {
+    provider: "Cursor",
+    dir: "chats",
+    folder: bucket,
+    held: "store.db",
+    sign: "store.db-wal",
+    session: "chat",
+    file: "chat store",
+    evidence: crate::platform::CURSOR_OWNER,
+};
 
 impl CursorCollector {
     pub fn new() -> Self {
@@ -664,7 +609,8 @@ impl CursorCollector {
                 if stop.load(Ordering::Relaxed) {
                     return None;
                 }
-                let mut result = CursorCollector::collect(self, home, processes, &ownership.stores);
+                let mut result =
+                    CursorCollector::collect(self, home, processes, &ownership.sessions);
                 result.diagnostics.splice(0..0, ownership.diagnostics);
                 Some(result)
             }) else {
@@ -676,13 +622,8 @@ impl CursorCollector {
     }
 
     /// The processes that run the home's chats, by the store each holds
-    /// open. A store is asked about only with its `-wal` beside it, which a
-    /// clean exit removes. One whose folder did not change since the
-    /// earliest running Cursor process started is looked for only while a
-    /// process that may run a chat shows none (one found held stays in the
-    /// rotation), so history does not fill the question: a forced stop
-    /// leaves the `-wal`, and a CLI that resumes such a chat opens it in
-    /// place without changing the folder.
+    /// open. A forced stop leaves the `-wal`, and a CLI that resumes such a
+    /// chat opens it in place without changing the folder.
     /// `ask` tells which candidates hold the files.
     pub(crate) fn owners_with(
         &mut self,
@@ -724,145 +665,18 @@ impl CursorCollector {
         if chatting.is_empty() {
             return result;
         }
-        let candidates: Vec<ProcessKey> = chatting.iter().map(|p| p.key).collect();
-        let since = chatting
-            .iter()
-            .map(|p| p.started_at_ms)
-            .filter(|&at| at > 0)
-            .min()
-            .map(|at| at.saturating_sub(WRITE_SLACK_MS));
-        let fresh = |written: Option<u64>| match (since, written) {
-            (Some(since), Some(written)) => written >= since,
-            _ => true,
-        };
-        let state = self.homes.entry(home.path.clone()).or_default();
-        let looking = !state.all_found;
-        let chats = home.path.join("chats");
-        let mut budget = MAX_ENTRIES;
-        let unreadable_folder = std::cell::Cell::new(false);
-        let listed = state.chats.read(
-            &chats,
-            bucket,
-            |name, id, written| {
-                if !is_uuid(id) {
-                    return None;
-                }
-                let wal = chats.join(name).join(id).join("store.db-wal");
-                match has_log(fs::symlink_metadata(wal)) {
-                    Some(true) => {}
-                    Some(false) => return None,
-                    None => {
-                        unreadable_folder.set(true);
-                        return None;
-                    }
-                }
-                (looking || fresh(written)).then(|| format!("{name}/{id}"))
-            },
-            &mut state.waiting,
-            &mut budget,
+        let found = self.homes.entry(home.path.clone()).or_default().find(
+            &LAYOUT,
+            &home.path.join(LAYOUT.dir),
+            &source,
+            &chatting,
+            |p| p.provider_home.is_none() || ours(&p),
+            ask,
         );
-        let names: BTreeSet<String> = state
-            .waiting
-            .iter()
-            .cloned()
-            .chain(state.rotation.first().map(str::to_owned))
-            .collect();
-        let names: Vec<String> = names.into_iter().collect();
-        let (chosen, _) = state.rotation.choose(&names, ASKED_PER_PASS);
-        let asking: Vec<&String> = chosen.iter().map(|&n| &names[n]).collect();
-        let asked: Vec<PathBuf> = asking
-            .iter()
-            .map(|name| chat_dir(&chats, name).join("store.db"))
-            .collect();
-        let found = ask(&asked, &candidates);
-        state.rotation.found(
-            asking
-                .iter()
-                .zip(&found.answers)
-                .map(|(name, answer)| (name.as_str(), answer.held())),
-        );
-        for (name, answer) in asking.iter().zip(&found.answers) {
-            if answer.held().is_some() {
-                state.waiting.remove(*name);
-            }
-            if !answer.owners.is_empty() {
-                result.stores.push(Held {
-                    id: name.rsplit('/').next().unwrap_or_default().to_owned(),
-                    dir: chat_dir(&chats, name),
-                    holders: answer.owners.clone(),
-                    evidence: crate::platform::CURSOR_OWNER,
-                });
-            }
-        }
-        let open = found.answers.iter().filter(|a| a.held().is_none()).count();
-        if open > 0 {
-            let s = |n: usize| if n == 1 { "" } else { "s" };
-            let mut why = Vec::new();
-            // A question per file on Windows, a read of `/proc` or of a
-            // file's status on Linux: either is a read.
-            if found.failed > 0 {
-                why.push(format!(
-                    "{} failed read{}{}",
-                    found.failed,
-                    s(found.failed),
-                    found
-                        .failure
-                        .as_deref()
-                        .map(|why| format!(" ({why})"))
-                        .unwrap_or_default()
-                ));
-            }
-            if found.unverified > 0 {
-                why.push(format!(
-                    "{} holder identit{} could not be read",
-                    found.unverified,
-                    if found.unverified == 1 { "y" } else { "ies" }
-                ));
-            }
-            if found.limited {
-                why.push("a bounded read reached its limit".to_owned());
-            }
-            if why.is_empty() {
-                why.push("a process the scan could not read may hold one".to_owned());
-            }
-            result.diagnostics.push(Diagnostic::warning(
-                &source,
-                format!(
-                    "No holder was found for {open} Cursor chat store{}, and one may have been missed: {}. A chat may not be shown.",
-                    s(open),
-                    why.join(", ")
-                ),
-            ));
-        }
-        if listed.unreadable || unreadable_folder.get() {
-            result.diagnostics.push(Diagnostic::warning(
-                &source,
-                "The Cursor chats directory, or a folder in it, could not be read, so a chat in it may not be shown.",
-            ));
-        }
-        let waiting = names.len() - asking.len();
-        if !listed.ended || waiting > 0 {
-            let mut parts = Vec::new();
-            if !listed.ended {
-                parts.push("the chats directory is still being read".to_owned());
-            }
-            if waiting > 0 {
-                parts.push(format!("{waiting} chat stores wait to be asked about"));
-                parts.push(format!(
-                    "this pass asked about {}, and a pass asks about at most {ASKED_PER_PASS}",
-                    asking.len()
-                ));
-            }
-            result.diagnostics.push(Diagnostic::warning(
-                &source,
-                format!("A Cursor chat may not be shown yet: {}.", parts.join("; ")),
-            ));
-        }
+        result.sessions = found.sessions;
+        result.diagnostics.extend(found.diagnostics);
         let found_none =
-            |p: &&ProcessInfo| !result.stores.iter().any(|s| s.holders.contains(&p.key));
-        state.all_found = !chatting
-            .iter()
-            .any(|p| (p.provider_home.is_none() || ours(p)) && found_none(p));
+            |p: &&ProcessInfo| !result.sessions.iter().any(|s| s.holders.contains(&p.key));
         let without = chatting
             .iter()
             .filter(|p| ours(p) && mode(&p.args) == Mode::Cli && found_none(p))
@@ -881,7 +695,7 @@ impl CursorCollector {
 
     /// The rows of the home's live chats, each shown through the first live
     /// process that holds its store.
-    pub fn collect(
+    pub(crate) fn collect(
         &mut self,
         home: &Home,
         processes: &[ProcessInfo],
@@ -1138,6 +952,7 @@ impl super::Sessions for CursorCollector {
 pub(crate) mod fixture {
     use super::*;
     use serde_json::json;
+    use std::fs;
 
     /// A chat as its store keeps it.
     pub(crate) struct Chat {
@@ -1226,11 +1041,15 @@ pub(crate) mod fixture {
     reason = "the tests write the provider's databases"
 )]
 mod tests {
+    use super::super::held::ASKED_PER_PASS;
+    use super::super::listing::MAX_ENTRIES;
     use super::fixture::{Chat, answer, prompt};
     use super::*;
     use crate::platform::{FileOwners, Holders};
     use serde_json::json;
     use std::cell::RefCell;
+    use std::collections::BTreeSet;
+    use std::fs;
 
     const CHAT: &str = "5c0ffee0-0000-4000-8000-000000000001";
     const OTHER: &str = "5c0ffee0-0000-4000-8000-000000000002";
@@ -1527,7 +1346,7 @@ mod tests {
                 ..FileOwners::default()
             });
         // It exited after the question: the store left behind proves nothing.
-        let result = collector.collect(&f.home, &[], &ownership.stores);
+        let result = collector.collect(&f.home, &[], &ownership.sessions);
         assert!(result.agents.is_empty());
         assert_eq!(result.verdicts.len(), 1);
         assert_eq!(result.verdicts[0].status, VerdictStatus::Rejected);
@@ -1611,13 +1430,19 @@ mod tests {
         let mut collector = CursorCollector::new();
         let (_, asked) = f.pass(&mut collector, std::slice::from_ref(&late), &[]);
         assert_eq!(asked, both);
-        // Once it shows one, the older ones wait.
-        let (result, _) = f.pass(
-            &mut collector,
-            std::slice::from_ref(&late),
-            &[(OLD, late.key)],
+        // It resumes one of them, found when they are looked at again; then
+        // the older ones wait.
+        until(
+            || {
+                f.pass(
+                    &mut collector,
+                    std::slice::from_ref(&late),
+                    &[(OLD, late.key)],
+                )
+                .0
+            },
+            |result| result.agents.len() == 1,
         );
-        assert_eq!(result.agents.len(), 1);
         let (_, asked) = f.pass(
             &mut collector,
             std::slice::from_ref(&late),
@@ -2079,17 +1904,6 @@ mod tests {
             |_, _| unreachable!("no home is asked about"),
         );
         assert_eq!(unowned(&collector, &c), Some(one));
-    }
-
-    #[test]
-    fn a_log_that_could_not_be_looked_for_is_not_taken_for_an_absent_one() {
-        use std::io::{Error, ErrorKind};
-        assert_eq!(has_log(Err(Error::from(ErrorKind::NotFound))), Some(false));
-        assert_eq!(
-            has_log(Err(Error::from(ErrorKind::NotADirectory))),
-            Some(false)
-        );
-        assert_eq!(has_log(Err(Error::from(ErrorKind::PermissionDenied))), None);
     }
 
     #[cfg(unix)]
@@ -2609,14 +2423,27 @@ mod tests {
         let processes = [a.clone(), b];
         let holds: Vec<(&str, ProcessKey)> = held.iter().map(|id| (id.as_str(), a.key)).collect();
         let all: BTreeSet<PathBuf> = recent.union(&older).cloned().collect();
+        let held_stores: BTreeSet<PathBuf> = holds
+            .iter()
+            .map(|(id, _)| chats.join(SECOND).join(id).join("store.db"))
+            .collect();
         let mut collector = CursorCollector::new();
         let mut shown = 0;
+        // What waits: the stores not asked about yet, and the held ones,
+        // which are asked about again every pass.
+        let mut unanswered = all.clone();
+        let mut found = BTreeSet::new();
         for _ in 0..8 {
             let (result, asked) = f.pass(&mut collector, &processes, &holds);
             shown = shown.max(result.agents.len());
             let asked: BTreeSet<PathBuf> = asked.into_iter().collect();
             claims_nothing(&result);
-            let left = all.difference(&asked).count();
+            let left = unanswered
+                .union(&found)
+                .filter(|s| !asked.contains(*s))
+                .count();
+            unanswered.retain(|s| !asked.contains(s));
+            found.extend(asked.intersection(&held_stores).cloned());
             let Some(note) = unasked(&result) else {
                 assert_eq!(left, 0, "{:?}", result.diagnostics);
                 continue;
@@ -2671,16 +2498,16 @@ mod tests {
         let (result, asked) = f.pass(&mut collector, one, &holds);
         assert_eq!(asked.len(), 1, "{asked:?}");
         assert_eq!(unasked(&result), None);
-        // A second CLI before its first prompt: a pass asks about the
-        // current store and every older one, and no note stands.
+        // A second CLI before its first prompt: the pass that sees it asks
+        // about the current store and every older one, and no note stands.
         let both = [a.clone(), b];
-        let mut asked = Vec::new();
+        let (result, asked) = f.pass(&mut collector, &both, &holds);
+        assert_eq!(asked.len(), 1 + older, "{asked:?}");
+        assert_eq!(unasked(&result), None, "{:?}", result.diagnostics);
         for _ in 0..3 {
-            let result;
-            (result, asked) = f.pass(&mut collector, &both, &holds);
+            let (result, _) = f.pass(&mut collector, &both, &holds);
             assert_eq!(unasked(&result), None, "{:?}", result.diagnostics);
         }
-        assert_eq!(asked.len(), 1 + older, "{asked:?}");
     }
 
     #[test]
@@ -2702,10 +2529,7 @@ mod tests {
             ..cli(&f.home)
         };
         let processes = std::slice::from_ref(&cli);
-        let mut collector = CursorCollector::new();
-        f.pass(&mut collector, processes, &[]);
-        f.pass(&mut collector, processes, &[]);
-        let (result, asked) = f.pass(&mut collector, processes, &[]);
+        let (result, asked) = f.pass(&mut CursorCollector::new(), processes, &[]);
         assert_eq!(asked.len(), changed + 1, "{asked:?}");
         assert_eq!(unasked(&result), None, "{:?}", result.diagnostics);
     }

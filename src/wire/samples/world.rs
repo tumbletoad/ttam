@@ -1856,12 +1856,12 @@ impl Monitor {
                         ..FileOwners::default()
                     }
                 });
-        for held in &mut ownership.stores {
+        for held in &mut ownership.sessions {
             held.evidence = machine.cursor_evidence;
         }
-        let mut cursor = self
-            .cursor
-            .collect(&machine.cursor.reader, &processes, &ownership.stores);
+        let mut cursor =
+            self.cursor
+                .collect(&machine.cursor.reader, &processes, &ownership.sessions);
         cursor.diagnostics.splice(0..0, ownership.diagnostics);
         let events = grok_files::dir(&machine.grok.reader.path, &machine.project, GROK_SESSION)
             .join("events.jsonl");
