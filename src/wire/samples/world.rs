@@ -1882,7 +1882,7 @@ impl Monitor {
                 ..p.info.clone()
             })
             .collect();
-        hosts(&mut s, &scanned, &[], &owners, &mut self.cpu, gap);
+        hosts(&mut s, &scanned, &[], &owners, &[], &mut self.cpu, gap);
         settle_order(&mut s);
         let now = self.moment(captured);
         let mut looks = crate::homes::Looks::default();
@@ -1939,6 +1939,7 @@ impl Monitor {
             s.captured_at_ms,
             pass.gap,
             &crate::collector::Held::default(),
+            &Default::default(),
         );
         s.events = self.history.events();
     }

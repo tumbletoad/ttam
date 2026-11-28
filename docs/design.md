@@ -12,6 +12,7 @@ for account usage in [account usage](account-usage.md).
 - [Antigravity](#antigravity)
 - [Cursor CLI](#cursor-cli)
 - [Grok](#grok)
+- [T3 Code](#t3-code)
 - [Plan usage across providers](#plan-usage-across-providers)
 - [Platforms](#platforms)
 - [Provider databases](#provider-databases)
@@ -492,6 +493,44 @@ one applies TTAM does not read the login:
 
 `XAI_API_KEY` plays no part: the session token wins over it.
 
+## T3 Code
+
+T3 Code is a host, not a provider: its threads run Claude Code, Codex and other agents, whose
+sessions show as they do anywhere, with the surface `t3-code`. Observed on Windows 11 on
+2026-11-28 with the T3 Code desktop app 0.1.13 (`desktop-last-started-version` in
+`~/.t3/userdata`):
+
+- Its server is a process of the app's own executable, `T3 Code (Beta).exe`, and the parent of each
+  `claude.exe` it runs for a thread. `server-runtime.json` names the same PID.
+- When a thread's turn ends, T3 Code ends the thread's provider process after 120 seconds idle
+  (`ProviderSessionManager.releaseIfStillIdle` in its server log), also while delegate threads it
+  started still run. It starts a new process for the thread's next turn, which resumes the same
+  Claude session ID.
+- Its state is `~/.t3/userdata/statev2.sqlite`, in WAL mode, about 6 GB, with a 128 MiB `-wal`.
+  The `orchestration_v2_projection_*` tables say what TTAM needs:
+  - `threads`: `archived_at` and `deleted_at` are null while a thread is open;
+    `active_provider_thread_id` names its provider thread.
+  - `provider_threads`: `payload_json` `$.nativeThreadRef` holds the `driver` (`claudeAgent`,
+    `codex`, `antigravity`, `cursor`) and the `nativeId`, the Claude session or Codex thread ID. It
+    stayed the same across the process restarts of a thread.
+  - `subagents`: one row per delegate a thread started with `origin` `app_owned`, its `thread_id`
+    the lead and `child_thread_id` the delegate's thread; `status` is `running` until it finishes.
+  - `runs`: one row per turn; a turn that is not finished is `queued`, `preparing`, `starting`,
+    `running` or `waiting`, and the partial index `orchestration_v2_projection_runs_recovery_idx`
+    holds just those.
+- When a delegate finishes, its lead's next run is requested within 0.6 seconds (17 delegates of
+  three threads), well before the lead's new process shows. So a lead whose own run is unfinished
+  stays paused in that window.
+- Neither the provider session's `status` (`ready` or `stopped`) nor a `running` delegate proves a
+  live process: rows from earlier days still said `ready` and `running` for delegates whose
+  processes had long ended. So TTAM counts a delegate only while it has a row of its own.
+- From the unfinished runs, the query that joins those tables by key and index read the live
+  database in about 2 ms (release build, Windows 11). It never reads the event, message or turn
+  item tables, which hold nearly all of its size.
+- While its threads worked, 3 of 62 passes five seconds apart saw the database change during both
+  attempts of a read, two of them in a row. So a failed read keeps the last answer instead of
+  ending a waiting thread's row.
+
 ## Plan usage across providers
 
 ### Several reports of one limit
@@ -583,6 +622,7 @@ keeps the WAL index in the connection's own memory.
 | agy 1.5.14 | its conversation databases and `conversation_summaries.db` | both had a `-wal` while loaded (Windows 11, 2026-11-22) |
 | Codex | its state and history databases | a `-shm` beside them while Codex ran (2026-11-23, version not recorded), so WAL mode is inferred |
 | Cursor CLI 2026.11.22 | each chat's `store.db` | bytes 18 and 19 of its header are 2 (Windows 11, 2026-11-23) |
+| T3 Code 0.1.13 | `statev2.sqlite` | a `-wal` and a `-shm` beside it while T3 Code ran (Windows 11, 2026-11-28) |
 
 ### What the check proves
 

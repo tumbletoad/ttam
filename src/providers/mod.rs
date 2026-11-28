@@ -10,6 +10,7 @@ pub mod codex;
 pub mod cursor;
 pub(crate) mod database;
 mod listing;
+pub(crate) mod t3_code;
 
 use crate::homes::Looks;
 use crate::model::{Home, Missed, ProcessInfo, ProcessKey, ProviderResult, Verdict};

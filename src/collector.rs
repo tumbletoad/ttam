@@ -1,4 +1,5 @@
 use crate::live_usage::{Admission, Starts};
+use crate::providers::t3_code::{Paused, T3Code, Thread, Waiting};
 use crate::watch::Subject;
 use crate::{
     config::Config,
@@ -54,6 +55,7 @@ pub struct Collector {
     sessions: PerProvider<Option<Box<dyn Sessions>>>,
     generation: u64,
     history: History,
+    t3_code: T3Code,
     cpu_history: HashMap<ProcessKey, VecDeque<f32>>,
     /// Also holds the user home the default homes and account files are in.
     sign_ins: crate::sign_in::SignIns,
@@ -108,6 +110,7 @@ impl Collector {
             sessions: crate::providers::sessions(),
             generation: 0,
             history: History::default(),
+            t3_code: T3Code::default(),
             cpu_history: HashMap::new(),
             sign_ins,
             account_usage: crate::account_usage::AccountUsageCollector::new(),
@@ -315,11 +318,21 @@ impl Collector {
         for process in processes.iter().filter(|p| owners.contains(&p.key)) {
             snapshot.owners.insert(process.key, owner_process(process));
         }
+        let paused = self.t3_code.paused(
+            self.sign_ins.user_home(),
+            &snapshot.agents,
+            &self.history.held_threads(&held),
+            &processes,
+            &mut snapshot.diagnostics,
+        );
+        self.verdicts
+            .extend(paused.waiting.iter().map(waiting_verdict));
         hosts(
             &mut snapshot,
             &processes,
             &usage_queries,
             &owners,
+            &paused.waiting,
             &mut self.cpu_history,
             gap,
         );
@@ -337,8 +350,13 @@ impl Collector {
         self.sign_ins
             .same_accounts(&homes, &mut looks, &mut snapshot.account_usage);
         snapshot.captured_at_ms = captured;
-        self.history
-            .observe(&snapshot.agents, snapshot.captured_at_ms, gap, &held);
+        self.history.observe(
+            &snapshot.agents,
+            snapshot.captured_at_ms,
+            gap,
+            &held,
+            &paused,
+        );
         snapshot.events = self.history.events();
         snapshot.collection_ms = began.elapsed().as_millis() as u64;
         self.settling = settles(self.generation, gap, incomplete);
@@ -429,12 +447,14 @@ impl Held {
 }
 
 /// What [`History`] keeps of a row.
+#[derive(Clone)]
 struct Seen {
     name: String,
     activity: Activity,
     provider: Provider,
     home_id: String,
     owner: ProcessKey,
+    session_id: String,
 }
 
 /// The verified rows of the latest complete pass, and the lifecycle events of
@@ -445,6 +465,11 @@ struct Seen {
 pub(crate) struct History {
     /// `None` before the first complete pass.
     rows: Option<HashMap<String, Seen>>,
+    /// The rows of T3 Code threads that left a pass while the thread waits
+    /// for its delegates, by row ID: neither ended nor, when a row of the
+    /// thread comes back, started. One stays while its thread waits or
+    /// resumes.
+    parked: HashMap<String, Seen>,
     events: VecDeque<Event>,
 }
 
@@ -504,8 +529,18 @@ impl History {
     /// with those kept, and keep them for the next. The first pass has none
     /// to compare with, and a pass after a gap records nothing either. The
     /// pass cannot tell about the rows `held` holds: a kept one stays, and
-    /// its absence ends nothing.
-    pub(crate) fn observe(&mut self, agents: &[Agent], at_ms: u64, gap: bool, held: &Held) {
+    /// its absence ends nothing. A row of a thread that `paused` says waits
+    /// and that leaves is parked: it ends once its thread neither waits nor
+    /// resumes and has no row, and a row of its thread that comes back
+    /// starts nothing.
+    pub(crate) fn observe(
+        &mut self,
+        agents: &[Agent],
+        at_ms: u64,
+        gap: bool,
+        held: &Held,
+        paused: &Paused,
+    ) {
         let mut current: HashMap<_, _> = agents
             .iter()
             .map(|a| {
@@ -515,11 +550,36 @@ impl History {
                     provider: a.provider,
                     home_id: a.home_id.clone(),
                     owner: a.owner,
+                    session_id: a.conversation.session_id.clone(),
                 };
                 (a.id.clone(), seen)
             })
             .collect();
+        let thread = |seen: &Seen| (seen.provider, seen.session_id.clone());
+        let waits: HashSet<_> = paused.waiting.iter().map(|w| w.thread.clone()).collect();
+        let live: HashSet<_> = current.values().map(thread).collect();
         let previous = self.rows.take();
+        for (id, seen) in previous.iter().flatten() {
+            if !current.contains_key(id)
+                && !held.holds(&seen.home_id, seen.owner)
+                && waits.contains(&thread(seen))
+            {
+                self.parked.insert(id.clone(), seen.clone());
+            }
+        }
+        let mut resumed = HashSet::new();
+        let mut ended = Vec::new();
+        self.parked.retain(|id, seen| {
+            if live.contains(&thread(seen)) {
+                resumed.insert(thread(seen));
+                false
+            } else if waits.contains(&thread(seen)) || paused.resuming.contains(&thread(seen)) {
+                true
+            } else {
+                ended.push((id.clone(), seen.name.clone(), seen.provider));
+                false
+            }
+        });
         if let Some(previous) = previous.as_ref().filter(|_| !gap) {
             for (id, seen) in &current {
                 let event = |kind, message| Event {
@@ -531,6 +591,7 @@ impl History {
                     row_id: Some(id.clone()),
                 };
                 match previous.get(id) {
+                    None if resumed.contains(&thread(seen)) => {}
                     None => self
                         .events
                         .push_front(event(EventKind::Started, format!("Observed {}", seen.name))),
@@ -546,17 +607,23 @@ impl History {
                     _ => {}
                 }
             }
-            for (id, seen) in previous {
-                if !current.contains_key(id) && !held.holds(&seen.home_id, seen.owner) {
-                    self.events.push_front(Event {
-                        at_ms,
-                        message: format!("No longer observed: {}", seen.name),
-                        kind: EventKind::Ended,
-                        provider: Some(seen.provider),
-                        label: seen.name.clone(),
-                        row_id: Some(id.clone()),
-                    });
-                }
+            let gone = previous
+                .iter()
+                .filter(|(id, seen)| {
+                    !current.contains_key(*id)
+                        && !held.holds(&seen.home_id, seen.owner)
+                        && !self.parked.contains_key(*id)
+                })
+                .map(|(id, seen)| (id.clone(), seen.name.clone(), seen.provider));
+            for (id, name, provider) in gone.chain(ended) {
+                self.events.push_front(Event {
+                    at_ms,
+                    message: format!("No longer observed: {name}"),
+                    kind: EventKind::Ended,
+                    provider: Some(provider),
+                    label: name,
+                    row_id: Some(id),
+                });
             }
         }
         for (id, seen) in previous.into_iter().flatten() {
@@ -570,6 +637,16 @@ impl History {
 
     pub(crate) fn events(&self) -> Vec<Event> {
         self.events.iter().cloned().collect()
+    }
+
+    /// The threads of the kept rows that `held` holds.
+    pub(crate) fn held_threads(&self, held: &Held) -> HashSet<Thread> {
+        self.rows
+            .iter()
+            .flatten()
+            .filter(|(_, seen)| held.holds(&seen.home_id, seen.owner))
+            .map(|(_, seen)| (seen.provider, seen.session_id.clone()))
+            .collect()
     }
 }
 pub fn start_worker(
@@ -627,7 +704,8 @@ pub fn home_infos(homes: &PerProvider<Vec<Home>>, looks: &mut Looks) -> Vec<Home
 
 /// The resources of the processes in `owners`, which own the rows, and a
 /// helper for every other provider process, among them the usage queries
-/// and the hosts of sessions with no prompt seen.
+/// and the hosts of sessions with no prompt seen, and for each T3 Code
+/// process that hosts `waiting` threads.
 /// `history` holds each process's CPU rates of the passes before; a gap
 /// starts it again.
 pub(crate) fn hosts(
@@ -635,6 +713,7 @@ pub(crate) fn hosts(
     processes: &[ProcessInfo],
     usage_queries: &[ProcessInfo],
     owners: &HashSet<ProcessKey>,
+    waiting: &[Waiting],
     history: &mut HashMap<ProcessKey, VecDeque<f32>>,
     gap: bool,
 ) {
@@ -674,6 +753,15 @@ pub(crate) fn hosts(
                 cpu_percent,
                 rss_bytes: process.rss_bytes,
             });
+        } else if let Some((label, detail, provider)) = waiting_helper(waiting, process.key) {
+            snapshot.helpers.push(Helper {
+                owner: process.key,
+                label,
+                detail: Some(detail),
+                provider,
+                cpu_percent,
+                rss_bytes: process.rss_bytes,
+            });
         }
     }
     let present: HashSet<_> = processes
@@ -694,6 +782,44 @@ fn promptless_detail(promptless: &[Agent], owner: ProcessKey) -> Option<String> 
         (1, None) => NO_PROMPT_DETAIL.into(),
         (n, _) => format!("{NO_PROMPT_DETAIL}, {n} sessions"),
     })
+}
+
+/// The label, detail and provider of the helper of the T3 Code process
+/// `host`, when threads of it wait: one helper however many wait, so its
+/// CPU and memory count once.
+fn waiting_helper(
+    waiting: &[Waiting],
+    host: ProcessKey,
+) -> Option<(String, String, Option<Provider>)> {
+    let threads: Vec<_> = waiting.iter().filter(|w| w.host == host).collect();
+    let first = threads.first()?;
+    let label = match threads.len() {
+        1 => "T3 Code thread".to_owned(),
+        n => format!("{n} T3 Code threads"),
+    };
+    let delegates: usize = threads.iter().map(|w| w.delegates).sum();
+    let detail = match delegates {
+        1 => "waiting for 1 delegate".to_owned(),
+        n => format!("waiting for {n} delegates"),
+    };
+    let provider = Some(first.thread.0).filter(|p| threads.iter().all(|w| w.thread.0 == *p));
+    Some((label, detail, provider))
+}
+
+/// The decision on a T3 Code thread that waits for its delegates.
+fn waiting_verdict(thread: &Waiting) -> Verdict {
+    let delegates = match thread.delegates {
+        1 => "1 delegate".to_owned(),
+        n => format!("{n} delegates"),
+    };
+    Verdict::new(
+        thread.thread.0,
+        "T3 Code thread",
+        VerdictStatus::Rejected,
+        format!("waits for {delegates} with a row; T3 Code ended its process and starts it again at the thread's next turn, so it is a helper of the T3 Code process"),
+    )
+    .process(thread.host)
+    .session(thread.thread.1.clone())
 }
 
 /// The helper detail of a process whose sessions show no prompt.
@@ -854,7 +980,13 @@ mod tests {
                 ..not_seen(id, id, 10, None)
             }];
             history.settle(&mut snapshot, &mut []);
-            history.observe(&snapshot.agents, 1, false, &Held::default());
+            history.observe(
+                &snapshot.agents,
+                1,
+                false,
+                &Held::default(),
+                &Paused::default(),
+            );
             (snapshot.agents.len(), snapshot.promptless.len())
         };
         let none = || Prompt::NotSeen(vec!["synthetic".into()]);
@@ -3085,14 +3217,14 @@ mod tests {
             .collect();
         assert!(!others.is_empty());
         let mut history = History::default();
-        history.observe(&agents, 1, false, &Held::default());
-        history.observe(&others, 2, false, &held);
+        history.observe(&agents, 1, false, &Held::default(), &Paused::default());
+        history.observe(&others, 2, false, &held, &Paused::default());
         // A gap records nothing and still keeps what the held home showed.
-        history.observe(&others, 3, true, &held);
+        history.observe(&others, 3, true, &held, &Paused::default());
         assert!(history.events().is_empty(), "{:?}", history.events());
-        history.observe(&agents, 4, false, &Held::default());
+        history.observe(&agents, 4, false, &Held::default(), &Paused::default());
         assert!(history.events().is_empty(), "{:?}", history.events());
-        history.observe(&others, 5, false, &Held::default());
+        history.observe(&others, 5, false, &Held::default(), &Paused::default());
         let events = history.events();
         assert!(events.iter().all(|e| e.kind == EventKind::Ended));
         let ended: HashSet<_> = events.iter().filter_map(|e| e.row_id.clone()).collect();
@@ -3108,8 +3240,14 @@ mod tests {
     fn events_name_the_row_they_concern() {
         let mut history = History::default();
         let agents = demo_snapshot().agents;
-        history.observe(&agents[..1], 1, false, &Held::default());
-        history.observe(&agents[1..2], 2, false, &Held::default());
+        history.observe(&agents[..1], 1, false, &Held::default(), &Paused::default());
+        history.observe(
+            &agents[1..2],
+            2,
+            false,
+            &Held::default(),
+            &Paused::default(),
+        );
         let events = history.events();
         assert_eq!(events.len(), 2);
         let ids: HashSet<_> = events.iter().filter_map(|e| e.row_id.as_deref()).collect();
@@ -3119,11 +3257,154 @@ mod tests {
         );
     }
 
+    /// A T3 Code thread whose process T3 Code ends while it waits for its
+    /// delegates neither ends nor starts again when its next turn starts
+    /// another process; once it no longer waits without a row, it ends.
+    #[test]
+    fn a_waiting_t3_code_thread_neither_ends_nor_starts_again() {
+        let row = |id: &str, session: &str, pid| {
+            crate::kill::tests::row(id, session, pid, None, RowKind::Session)
+        };
+        let lead = row("lead", "lead-session", 30);
+        let delegate = row("delegate", "delegate-session", 20);
+        let thread = (Provider::Claude, String::from("lead-session"));
+        let waiting = Paused {
+            waiting: vec![Waiting {
+                thread: thread.clone(),
+                host: ProcessKey {
+                    pid: 10,
+                    started: 1,
+                },
+                delegates: 1,
+            }],
+            ..Paused::default()
+        };
+        // Its last delegate finished and its next turn has begun.
+        let resuming = Paused {
+            resuming: HashSet::from([thread]),
+            ..Paused::default()
+        };
+        let idle = Paused::default();
+        let none = Held::default();
+        let alone = std::slice::from_ref(&delegate);
+        let mut history = History::default();
+        history.observe(&[lead.clone(), delegate.clone()], 1, false, &none, &idle);
+        history.observe(alone, 2, false, &none, &waiting);
+        history.observe(alone, 3, false, &none, &waiting);
+        history.observe(alone, 4, false, &none, &resuming);
+        let resumed = row("lead again", "lead-session", 31);
+        history.observe(&[resumed.clone(), delegate.clone()], 5, false, &none, &idle);
+        assert!(history.events().is_empty(), "{:?}", history.events());
+        history.observe(alone, 6, false, &none, &idle);
+        let ended: Vec<_> = history
+            .events()
+            .into_iter()
+            .map(|e| (e.kind, e.row_id))
+            .collect();
+        assert_eq!(ended, [(EventKind::Ended, Some(resumed.id.clone()))]);
+
+        // A thread that stops waiting without a row of its own ends then.
+        let mut history = History::default();
+        history.observe(&[lead.clone(), delegate.clone()], 1, false, &none, &idle);
+        history.observe(alone, 2, false, &none, &waiting);
+        assert!(history.events().is_empty(), "{:?}", history.events());
+        history.observe(alone, 3, false, &none, &idle);
+        let ended: Vec<_> = history
+            .events()
+            .into_iter()
+            .map(|e| (e.kind, e.row_id, e.at_ms))
+            .collect();
+        assert_eq!(ended, [(EventKind::Ended, Some(lead.id.clone()), 3)]);
+    }
+
+    /// The threads a T3 Code process hosts are one helper of it, with its
+    /// CPU and memory once, and it owns no row.
+    #[test]
+    fn waiting_threads_are_one_helper_of_their_t3_code_process() {
+        let host = ProcessInfo {
+            key: ProcessKey {
+                pid: 10,
+                started: 1,
+            },
+            parent_pid: None,
+            launcher: None,
+            executable: "C:/Programs/t3code/T3 Code (Beta).exe".into(),
+            args: Vec::new(),
+            cwd: None,
+            started_at_ms: 0,
+            start_uncertainty_ms: 0,
+            cpu_percent: Some(4.0),
+            rss_bytes: 300 << 20,
+            suspended: false,
+            provider_home: None,
+        };
+        let thread = |session: &str, delegates| Waiting {
+            thread: (Provider::Claude, session.into()),
+            host: host.key,
+            delegates,
+        };
+        let mut snapshot = Snapshot::empty();
+        hosts(
+            &mut snapshot,
+            std::slice::from_ref(&host),
+            &[],
+            &HashSet::new(),
+            &[thread("a", 2), thread("b", 1)],
+            &mut HashMap::new(),
+            false,
+        );
+        let helpers: Vec<_> = snapshot
+            .helpers
+            .iter()
+            .map(|h| {
+                (
+                    h.owner,
+                    h.label.as_str(),
+                    h.detail.as_deref(),
+                    h.provider,
+                    h.cpu_percent,
+                    h.rss_bytes,
+                )
+            })
+            .collect();
+        assert_eq!(
+            helpers,
+            [(
+                host.key,
+                "2 T3 Code threads",
+                Some("waiting for 3 delegates"),
+                Some(Provider::Claude),
+                Some(4.0),
+                300 << 20
+            )]
+        );
+        assert!(snapshot.resources.is_empty());
+
+        // Without a waiting thread the T3 Code process is no helper.
+        let mut snapshot = Snapshot::empty();
+        hosts(
+            &mut snapshot,
+            &[host],
+            &[],
+            &HashSet::new(),
+            &[],
+            &mut HashMap::new(),
+            false,
+        );
+        assert!(snapshot.helpers.is_empty());
+    }
+
     #[test]
     fn missing_evidence_is_not_a_confirmed_exit() {
         let mut history = History::default();
-        history.observe(&demo_snapshot().agents, 1, false, &Held::default());
-        history.observe(&[], 2, false, &Held::default());
+        history.observe(
+            &demo_snapshot().agents,
+            1,
+            false,
+            &Held::default(),
+            &Paused::default(),
+        );
+        history.observe(&[], 2, false, &Held::default(), &Paused::default());
         assert!(
             history
                 .events()

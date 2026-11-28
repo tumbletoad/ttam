@@ -21,8 +21,9 @@ own, and how each provider behaves, as observed, is in the [design notes](design
 From top to bottom: PLAN (account usage), AGENTS (the session table), DETAILS, EVENTS, HELPERS and
 COVERAGE. PLAN, AGENTS and EVENTS show at start. DETAILS shows the selected session and is there
 exactly while one is selected; nothing is selected at start. HELPERS lists processes that are not
-sessions, such as servers and TTAM's own usage queries. COVERAGE lists what TTAM could not read
-or check; while it is hidden, the footer still marks coverage gaps.
+sessions, such as servers, TTAM's own usage queries and the [T3 Code threads](#t3-code-threads)
+that wait for their delegates. COVERAGE lists what TTAM could not read or check; while it is
+hidden, the footer still marks coverage gaps.
 
 ### States
 
@@ -183,6 +184,30 @@ and are never sessions.
 
 DETAILS and `explain` say which evidence named the surface.
 
+### T3 Code threads
+
+T3 Code ends a thread's provider process two minutes after its turn ends, also while delegate
+threads it started still run, and starts it again for the thread's next turn. Such a thread is not
+an agent while it waits: HELPERS lists it on the T3 Code process, for example
+`T3 Code thread · waiting for 2 delegates`, and it is in no count. Its row gives no `ended` event
+then, and its next turn's row no `started` event. It waits while T3 Code's state says the thread
+is open and a delegate of it is running, and that delegate has a row; after its last delegate, its
+next turn begins at once. When neither holds, or the thread was archived or deleted, a thread with
+no row of its own ends. `explain` lists each waiting thread.
+
+T3 Code writes its state often, so a read can find it changing. Then the last answer stands, with
+a coverage note.
+
+Known limits:
+
+- Only the state in `~/.t3/userdata` is read. Without it, a waiting thread's row ends as any
+  other, with a coverage note.
+- A delegate that itself waits for delegates has no row, so it does not count.
+- A turn that T3 Code never finishes keeps a waiting thread from ending until it does.
+- A thread that was waiting when TTAM started has a `started` event at its next turn.
+- T3 Code's process is observed on Windows only; on Linux its name may not be recognised, and the
+  row then ends, with a coverage note.
+
 ### Codex
 
 A thread's state, last activity and parent come from the indexed state and turn-history databases
@@ -234,6 +259,11 @@ the default home; of a Cursor CLI process `CURSOR_CONFIG_DIR` and `XDG_CONFIG_HO
 also asks for the profile folder of the user a process runs as, which Codex uses for its default
 home. An Antigravity process names its home in its arguments instead. An environment can hold
 secrets: nothing else from it is kept, shown, logged or written out.
+
+**T3 Code's state.** While a session that T3 Code hosts runs, TTAM reads which threads are open
+and which of their delegates run from T3 Code's `statev2.sqlite`, with one small indexed query per
+pass, the same way as a provider database. It reads nothing of T3 Code's messages, sign-ins or
+settings.
 
 **Provider databases.** A provider's SQLite database is read with short, bounded queries through a
 file layer of TTAM's own that only reads. It creates, writes and deletes nothing, takes no lock and

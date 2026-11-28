@@ -266,7 +266,7 @@ impl Platform {
             };
             let mut pids: Vec<_> = listed
                 .iter()
-                .filter(|(_, name)| plausible_provider_name(name))
+                .filter(|(_, name)| plausible_provider_name(name) || t3_code_name(name))
                 .map(|(pid, _)| *pid)
                 .collect();
             pids.sort_unstable();
@@ -935,6 +935,28 @@ fn plausible_provider_name(name: &str) -> bool {
             | "codex-exec-serv"
     ) || numeric_version(name.strip_suffix(".exe").unwrap_or(&name))
         || renamed_claude_image(&name)
+}
+
+/// Whether a process name is T3 Code's: `T3 Code (Beta).exe` on Windows
+/// (observed), also without the channel in parentheses, without `.exe` or
+/// written `t3code` or `t3-code`. Its processes are read, never classified
+/// as a provider's: the one that runs a thread's provider process hosts the
+/// thread while it waits for its delegates.
+fn t3_code_name(name: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase();
+    let stem = name.strip_suffix(".exe").unwrap_or(&name);
+    let stem = match stem.trim_end().strip_suffix(')') {
+        Some(rest) => rest.rsplit_once('(').map_or(stem, |(head, _)| head),
+        None => stem,
+    };
+    stem.chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_'))
+        .eq("t3code".chars())
+}
+
+/// Whether `process` is one of T3 Code's, by its executable's name.
+pub fn is_t3_code(process: &ProcessInfo) -> bool {
+    t3_code_name(&file_name(&process.executable))
 }
 
 /// Claude Code's Windows self-update renames the running `claude.exe` to
@@ -1789,6 +1811,28 @@ pub(crate) mod tests {
                 "unexpected candidate {name}"
             );
         }
+    }
+
+    #[test]
+    fn t3_code_processes_are_read_and_never_a_provider() {
+        for name in [
+            "T3 Code (Beta).exe",
+            "T3 Code.exe",
+            "t3code",
+            "t3-code",
+            "T3 Code",
+        ] {
+            assert!(t3_code_name(name), "{name}");
+        }
+        for name in ["t3", "T3 Codex.exe", "my-t3code-helper", "code.exe"] {
+            assert!(!t3_code_name(name), "{name}");
+        }
+        let server = process(
+            "C:/Programs/t3code/T3 Code (Beta).exe",
+            &["T3 Code (Beta).exe"],
+        );
+        assert!(is_t3_code(&server));
+        assert_eq!(provider_for_process(&server), None);
     }
 
     #[test]
