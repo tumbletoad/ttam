@@ -172,8 +172,8 @@
         "started": "134388558000000011"
       },
       "shared_with": null,
-      "activity": "unknown",
-      "activity_source": "unknown",
+      "activity": "working",
+      "activity_source": "unfinished child with a recent transcript record",
       "evidence": "native child transcript identity and current-incarnation run start",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
       "surface": null,
@@ -201,8 +201,7 @@
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
-        "The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.",
-        "native completion flag absent/false; activity is unknown"
+        "The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified."
       ]
     },
     {
@@ -225,8 +224,8 @@
         "started": "134388558000000011"
       },
       "shared_with": null,
-      "activity": "unknown",
-      "activity_source": "unknown",
+      "activity": "working",
+      "activity_source": "unfinished child with a recent transcript record",
       "evidence": "native child transcript identity and current-incarnation run start",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
       "surface": null,
@@ -254,8 +253,7 @@
         "context_capacity_source": "documented model table: claude-haiku-5-5 (2026-11)"
       },
       "notes": [
-        "The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.",
-        "native completion flag absent/false; activity is unknown"
+        "The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified."
       ]
     },
     {
@@ -279,7 +277,7 @@
       },
       "shared_with": null,
       "activity": "working",
-      "activity_source": "persisted unmatched workflow journal start (run has no summary yet)",
+      "activity_source": "unfinished child with a recent transcript record",
       "evidence": "workflow run without a summary yet: unmatched journal (key, agentId) start, member transcript identity and a first record no older than the live parent process",
       "project": "C:\\Users\\synthetic\\projects\\synthetic-project",
       "surface": null,

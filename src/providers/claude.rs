@@ -67,9 +67,9 @@ const MAX_LISTING: usize = 16_384;
 /// Directory entries that child-listing snapshots may traverse per cycle. A
 /// snapshot starts only when a whole `MAX_LISTING` read still fits.
 const MAX_TRAVERSE: usize = 4 * MAX_LISTING;
-/// A running member whose transcript has no record this long is shown with
-/// unknown activity: the run may be paused or blocked on a long tool call.
-const MEMBER_QUIET_MS: u64 = 15 * 60 * 1000;
+/// A running child whose transcript has no record this long is shown with
+/// unknown activity: it may be paused or blocked on a long tool call.
+const CHILD_QUIET_MS: u64 = 15 * 60 * 1000;
 /// Clock and timestamp-resolution slack for the mtime exclusion rule.
 const MTIME_SLACK_MS: u64 = 2_000;
 /// A child started inside the interval that holds the parent's creation
@@ -1330,11 +1330,16 @@ impl ClaudeCollector {
             .unwrap_or_else(|| format!("Agent {id}"));
         agent.model = meta.model;
         agent.effort = meta.effort;
-        agent
-            .notes
-            .push("native completion flag absent/false; activity is unknown".into());
         apply_transcript(&mut agent, &data);
         apply_capacity(&mut agent, None);
+        (agent.activity, agent.activity_source) = if root.process.suspended {
+            (
+                Activity::Suspended,
+                "unfinished native child; parent process suspended".into(),
+            )
+        } else {
+            transcript_activity(&mut agent, data.last_at, self.now)
+        };
         self.track(path, out);
         NativeOutcome::Child(Box::new(Candidate {
             subject: "native child",
@@ -1910,26 +1915,8 @@ impl ClaudeCollector {
                 Activity::Working,
                 "persisted unmatched workflow journal start".into(),
             )
-        } else if data.last_at.is_none() {
-            // No transcript record observed: missing data is not activity.
-            (
-                Activity::Unknown,
-                "no member transcript record observed yet".into(),
-            )
-        } else if data
-            .last_at
-            .is_some_and(|t| self.now.saturating_sub(t) > MEMBER_QUIET_MS)
-        {
-            agent.notes.push("No member transcript record for over 15 minutes: the run may be paused or blocked on a long tool call.".into());
-            (
-                Activity::Unknown,
-                "member transcript has no record for over 15 minutes".into(),
-            )
         } else {
-            (
-                Activity::Working,
-                "persisted unmatched workflow journal start (run has no summary yet)".into(),
-            )
+            transcript_activity(&mut agent, data.last_at, self.now)
         };
         if summary.is_none() {
             agent.notes.push(
@@ -2330,6 +2317,30 @@ fn child_agent(
     agent.name = format!("Agent {child_id}");
     agent.notes.push("The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.".into());
     agent
+}
+
+/// The activity of a reported child that has not ended: working while its
+/// transcript keeps getting records. A child has no idle state; it runs until
+/// it ends.
+fn transcript_activity(agent: &mut Agent, last_at: Option<u64>, now: u64) -> (Activity, String) {
+    match last_at {
+        // No transcript record observed: missing data is not activity.
+        None => (
+            Activity::Unknown,
+            "no child transcript record observed yet".into(),
+        ),
+        Some(t) if now.saturating_sub(t) > CHILD_QUIET_MS => {
+            agent.notes.push("No transcript record for over 15 minutes: the child may be paused or blocked on a long tool call.".into());
+            (
+                Activity::Unknown,
+                "child transcript has no record for over 15 minutes".into(),
+            )
+        }
+        Some(_) => (
+            Activity::Working,
+            "unfinished child with a recent transcript record".into(),
+        ),
+    }
 }
 
 fn apply_transcript(agent: &mut Agent, data: &StreamData) {
@@ -4606,6 +4617,31 @@ mod tests {
                 .iter()
                 .any(|d| d.message.contains("resumed-run liveness is unknown"))
         );
+    }
+
+    #[test]
+    fn an_unfinished_native_child_works_while_its_transcript_grows() {
+        // Background subagents, as T3 Code starts them, keep `finished`
+        // unset while they run and write their transcript as they work.
+        let f = Fixture::new();
+        let now = now_ms();
+        f.native("busy", None, 2000, false);
+        f.native("silent", None, 2000, false);
+        let busy = f.session.join("subagents/agent-busy.jsonl");
+        let mut transcript = fs::read_to_string(&busy).unwrap();
+        transcript.push_str(&format!("{}
+", json!({"type":"user","sessionId":SESSION,"agentId":"busy","timestamp":now,"message":{"content":"synthetic"}})));
+        fs::write(&busy, transcript).unwrap();
+        let result = f.collect(&mut ClaudeCollector::new());
+        let activity = |id: &str| {
+            result
+                .agents
+                .iter()
+                .find(|a| a.child_id.as_deref() == Some(id))
+                .map(|a| a.activity)
+        };
+        assert_eq!(activity("busy"), Some(Activity::Working));
+        assert_eq!(activity("silent"), Some(Activity::Unknown));
     }
 
     #[test]

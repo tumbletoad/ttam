@@ -116,6 +116,14 @@ Claude Code 2.1.330:
 A `--resume` shows nothing by itself: Claude Code may fail to load the conversation it names. Claude
 Code appends to transcripts and does not rewrite them.
 
+### Subagents
+
+Claude Code 2.1.332 (Windows 11, 2026-11-30): a subagent's `subagents/agent-<id>.meta.json` has
+`finished: true` from the moment the subagent ends a turn, also when it then waits for a
+background command of its own. When that command reports and the subagent goes on, Claude Code
+rewrites the file without `finished`, and sets it again at the next pause. While `finished` is
+absent, the subagent's transcript gets a record per message and tool result.
+
 ### Workflow members
 
 - Claude Code 2.1.323 (observed 2026-11-14) writes a run's summary only when the run ends:

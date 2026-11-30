@@ -165,8 +165,7 @@
         "context 27010 tokens (newest deduplicated assistant call: input + cache read + cache creation + output)",
         "capacity 1000000 (documented model table: claude-opus-5-5 (2026-11))",
         "output since start 0 tokens",
-        "note: The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.",
-        "note: native completion flag absent/false; activity is unknown"
+        "note: The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified."
       ]
     },
     {
@@ -186,8 +185,7 @@
         "context 9453 tokens (newest deduplicated assistant call: input + cache read + cache creation + output)",
         "capacity 1000000 (documented model table: claude-haiku-5-5 (2026-11))",
         "output since start 0 tokens",
-        "note: The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.",
-        "note: native completion flag absent/false; activity is unknown"
+        "note: The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified."
       ]
     },
     {
