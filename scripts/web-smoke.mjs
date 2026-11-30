@@ -30,6 +30,10 @@ const ENDED_MS = 3000;
 const BEGAN = performance.now();
 /** How long ttam web may take to print its link. */
 const STARTED_MS = 20_000;
+/** How long the browser may take to open its DevTools port. Its first start
+ * on a fresh Ubuntu runner took 12 to 17 s (Edge 158, 2026-11-30); a later
+ * start takes 0.2 s. */
+const BROWSER_MS = 60_000;
 
 const args = process.argv.slice(2);
 /** @param {string} name */
@@ -161,8 +165,8 @@ async function startBrowser(profile) {
   child.stderr.on("data", (chunk) => (said = (said + chunk).slice(-4000)));
   const portFile = join(profile, "DevToolsActivePort");
   for (let waited = 0; !existsSync(portFile); waited += 50) {
-    if (waited > 20_000 || child.exitCode !== null) {
-      const how = child.exitCode === null ? "still running after 20 s" : `exit code ${child.exitCode}`;
+    if (waited > BROWSER_MS || child.exitCode !== null) {
+      const how = child.exitCode === null ? `still running after ${BROWSER_MS / 1000} s` : `exit code ${child.exitCode}`;
       child.kill();
       throw new Error(`the browser opened no DevTools port (${browserPath}, ${how}):
 ${said.trim()}`);
