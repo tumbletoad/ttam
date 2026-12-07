@@ -233,37 +233,53 @@ struct Known {
 }
 
 impl SignIns {
+    /// For this process's own user home and environment.
+    pub fn from_env() -> Self {
+        Self::with(
+            crate::config::user_home().ok(),
+            Provider::Claude
+                .spec()
+                .home_variable
+                .and_then(std::env::var_os)
+                .filter(|dir| !dir.is_empty())
+                .map(PathBuf::from),
+            claude::Environment::inherited(),
+            cursor::Environment::inherited(),
+            true,
+        )
+    }
+
     /// `user_home` holds the default Claude home and its account file.
-    /// `claude_config_dir` is `CLAUDE_CONFIG_DIR` as this process inherited it.
-    pub fn new(user_home: Option<PathBuf>, claude_config_dir: Option<PathBuf>) -> Self {
+    /// `claude_config_dir` is `CLAUDE_CONFIG_DIR` as the test sets it. No
+    /// variable and no keychain moves a sign-in, on every system.
+    #[cfg(test)]
+    pub(crate) fn new(user_home: Option<PathBuf>, claude_config_dir: Option<PathBuf>) -> Self {
+        Self::with(
+            user_home,
+            claude_config_dir,
+            claude::Environment::default(),
+            cursor::Environment::default(),
+            false,
+        )
+    }
+
+    fn with(
+        user_home: Option<PathBuf>,
+        claude_config_dir: Option<PathBuf>,
+        claude_environment: claude::Environment,
+        cursor_environment: cursor::Environment,
+        inherited_grok: bool,
+    ) -> Self {
         Self {
             user_home,
             claude_config_dir,
-            claude_environment: claude::Environment::default(),
-            cursor_environment: cursor::Environment::default(),
+            claude_environment,
+            cursor_environment,
             grok_environment: std::sync::OnceLock::new(),
-            inherited_grok: false,
+            inherited_grok,
             homes: HashMap::new(),
             places: HashMap::new(),
             generations: 0,
-        }
-    }
-
-    /// For this process's own user home and environment.
-    pub fn from_env() -> Self {
-        Self {
-            claude_environment: claude::Environment::inherited(),
-            cursor_environment: cursor::Environment::inherited(),
-            inherited_grok: true,
-            ..Self::new(
-                crate::config::user_home().ok(),
-                Provider::Claude
-                    .spec()
-                    .home_variable
-                    .and_then(std::env::var_os)
-                    .filter(|dir| !dir.is_empty())
-                    .map(PathBuf::from),
-            )
         }
     }
 

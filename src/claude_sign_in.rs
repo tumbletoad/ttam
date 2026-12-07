@@ -119,8 +119,10 @@ const NOT_A_PROVIDER: [&str; 4] = [
 ];
 
 /// Whether Claude Code, started with TTAM's environment, may sign in with
-/// something other than the credentials file. Only that is kept.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// something other than the credentials file. Only that is kept. Outside
+/// tests only [`Environment::inherited`] makes one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Environment {
     other_sign_in: bool,
 }
@@ -129,24 +131,31 @@ impl Environment {
     /// On macOS Claude Code keeps the sign-in in the keychain, which TTAM
     /// does not read.
     pub(crate) fn inherited() -> Self {
-        let inherited = Self::of(std::env::vars_os());
         Self {
-            other_sign_in: inherited.other_sign_in || cfg!(target_os = "macos"),
+            other_sign_in: cfg!(target_os = "macos") || sets_a_family(std::env::vars_os()),
         }
     }
 
-    /// Of the variables `variables`: a variable of one of the [`FAMILIES`]
-    /// counts with any value but an empty one, which Claude Code takes as
-    /// unset.
+    /// Of the variables `variables` alone, as on a system without a
+    /// keychain.
+    #[cfg(test)]
     pub(crate) fn of<N: AsRef<std::ffi::OsStr>, V: AsRef<std::ffi::OsStr>>(
         variables: impl IntoIterator<Item = (N, V)>,
     ) -> Self {
         Self {
-            other_sign_in: variables.into_iter().any(|(name, value)| {
-                !value.as_ref().is_empty() && name.as_ref().to_str().is_some_and(of_a_family)
-            }),
+            other_sign_in: sets_a_family(variables),
         }
     }
+}
+
+/// Whether `variables` set one of the [`FAMILIES`]: with any value but an
+/// empty one, which Claude Code takes as unset.
+fn sets_a_family<N: AsRef<std::ffi::OsStr>, V: AsRef<std::ffi::OsStr>>(
+    variables: impl IntoIterator<Item = (N, V)>,
+) -> bool {
+    variables.into_iter().any(|(name, value)| {
+        !value.as_ref().is_empty() && name.as_ref().to_str().is_some_and(of_a_family)
+    })
 }
 
 /// Without regard to ASCII case: Windows finds a variable under any case of

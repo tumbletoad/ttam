@@ -45,8 +45,10 @@ const STORE_VARIABLE: &str = "AGENT_CLI_CREDENTIAL_STORE";
 const CREDENTIAL_MANAGER_VARIABLE: &str = "CURSOR_CLI_WINDOWS_CREDENTIAL_MANAGER";
 
 /// What of the environment decides where the CLI keeps its sign-in, as this
-/// process inherited it, which the CLI is taken to inherit too.
-#[derive(Clone, Debug, Default)]
+/// process inherited it, which the CLI is taken to inherit too. Outside
+/// tests only [`Environment::inherited`] makes one.
+#[derive(Clone, Debug)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Environment {
     /// [`BASE_VARIABLE`].
     pub(crate) base: Option<OsString>,
