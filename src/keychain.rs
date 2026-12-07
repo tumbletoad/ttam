@@ -9,12 +9,15 @@
 //! an item whose access list wants confirmation, brings a dialog to the
 //! screen, and ending the tool at its time limit does not take the dialog
 //! back. So an item whose read did not end in the item or a certain absence
-//! is not read again in that run of TTAM.
+//! is not read again in that run of TTAM. The tool also searches the user's
+//! other keychains when it cannot open the one it is given, so an answer is
+//! taken only when it says it came from the login keychain.
 
 use crate::http::Cancel;
 use crate::secret::Secret;
 use crate::sign_in::Account;
 use std::collections::{HashMap, HashSet};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -27,6 +30,8 @@ const TIME_LIMIT: Duration = Duration::from_secs(20);
 /// The tool's exit code for `errSecItemNotFound`, the low byte of -25300.
 /// It also says that for a keychain file that is not there.
 const NOT_FOUND: i32 = 44;
+/// The most of an item's attributes read. They come to under 2 KiB.
+const ATTRIBUTES_MAX: usize = 64 * 1024;
 
 /// The login keychain of the user, as the usage worker reads it. A clone
 /// shares what the run has learnt.
@@ -185,8 +190,15 @@ impl Keychain {
         if crate::http::cancelled(cancel) {
             return Ran::Stopped;
         }
+        // The tool searches the user's whole search list when it cannot open
+        // the keychain it is given, so an answer is taken only when it names
+        // the login keychain, by the path the tool prints: the resolved one.
+        let Some(login) = self.named() else {
+            return Ran::Withheld;
+        };
         // The arguments name the item and the keychain, never a secret. No
-        // variable of TTAM's reaches the tool.
+        // variable of TTAM's reaches the tool. `-g` prints the attributes,
+        // the keychain first, and the secret apart from them.
         let mut command = Command::new(&self.0.tool);
         command
             .args([
@@ -195,26 +207,33 @@ impl Keychain {
                 &item.service,
                 "-a",
                 &item.account,
-                "-w",
+                "-g",
             ])
             .arg(&self.0.file)
             .env_clear()
             .current_dir(std::env::temp_dir())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         let Ok(mut child) = command.spawn() else {
             return Ran::Stopped;
         };
-        let Some(mut stdout) = child.stdout.take() else {
+        let (Some(stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
             let _ = child.wait();
             return Ran::Stopped;
         };
-        // Printable data comes as itself and a newline, anything else as hex
-        // and a newline.
-        let bound = 2 * max + 1;
-        let drain = std::thread::spawn(move || Secret::read(&mut stdout, bound));
+        let attributes = std::thread::spawn(move || {
+            let mut attributes = Vec::new();
+            let read = stdout
+                .take(ATTRIBUTES_MAX as u64 + 1)
+                .read_to_end(&mut attributes);
+            (read.is_ok() && attributes.len() <= ATTRIBUTES_MAX).then_some(attributes)
+        });
+        // `password: "<text>"`, or `password: 0x<hex>  "<escaped>"` with up
+        // to four characters for each byte.
+        let bound = 6 * max + 32;
+        let secret = std::thread::spawn(move || Secret::read(&mut stderr, bound));
         let started = Instant::now();
         let status = loop {
             match child.try_wait() {
@@ -234,22 +253,26 @@ impl Keychain {
             let _ = child.kill();
             let _ = child.wait();
         }
-        let output = drain.join().ok().and_then(Result::ok).flatten();
+        let attributes = attributes.join().ok().flatten();
+        let secret = secret.join().ok().and_then(Result::ok).flatten();
         match status {
             Err(ran) => ran,
-            Ok(status) if status.success() => output
-                .and_then(|output| framed(output.bytes()))
-                .filter(|secret| secret.bytes().len() <= max)
-                .map_or(Ran::Withheld, Ran::Found),
-            Ok(status) if status.code() == Some(NOT_FOUND) && self.is_there() => Ran::Missing,
+            Ok(status) if status.success() => match (attributes, secret) {
+                (Some(attributes), Some(secret)) if of(&attributes, &login, item) => {
+                    framed(secret.bytes(), max).map_or(Ran::Withheld, Ran::Found)
+                }
+                _ => Ran::Withheld,
+            },
+            Ok(status) if status.code() == Some(NOT_FOUND) => Ran::Missing,
             Ok(_) => Ran::Withheld,
         }
     }
 
-    /// Whether the keychain file is there, so that the tool's "not found"
-    /// is about the item.
-    fn is_there(&self) -> bool {
-        std::fs::metadata(&self.0.file).is_ok_and(|metadata| metadata.is_file())
+    /// The login keychain's path as the tool prints it, when it is a file.
+    fn named(&self) -> Option<String> {
+        let path = std::fs::canonicalize(&self.0.file).ok()?;
+        let file = std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_file());
+        file.then(|| path.to_str().map(str::to_owned)).flatten()
     }
 }
 
@@ -263,19 +286,36 @@ enum Ran {
     Withheld,
 }
 
-/// The secret in what the tool printed: one line, as text or as hex.
-/// `None` for anything else, such as output cut short.
-fn framed(output: &[u8]) -> Option<Secret> {
-    let line = output.strip_suffix(b"\n")?;
-    if line.contains(&b'\n') {
-        return None;
-    }
-    // None of the three apps saves a secret of hex digits alone.
-    if !line.is_empty() && line.iter().all(u8::is_ascii_hexdigit) {
-        Secret::from_hex(line)
+/// Whether the attributes the tool printed are of `item` in the keychain
+/// at `login`, and of no other.
+fn of(attributes: &[u8], login: &str, item: &Item) -> bool {
+    let Ok(attributes) = std::str::from_utf8(attributes) else {
+        return false;
+    };
+    let mut lines = attributes.lines();
+    lines.next() == Some(&format!("keychain: \"{login}\"")[..])
+        && lines
+            .clone()
+            .any(|line| line == format!("    \"svce\"<blob>=\"{}\"", item.service))
+        && lines.any(|line| line == format!("    \"acct\"<blob>=\"{}\"", item.account))
+}
+
+/// The secret in what the tool printed apart from the attributes, when it
+/// holds at most `max` bytes: as itself between quotes when every byte is
+/// printable (a backslash is not), else as hex. `None` for anything else,
+/// such as output cut short.
+fn framed(output: &[u8], max: usize) -> Option<Secret> {
+    let line = output.strip_prefix(b"password: ")?.strip_suffix(b"\n")?;
+    let secret = if line.is_empty() {
+        Secret::copy_of(line)
+    } else if let Some(text) = line.strip_prefix(b"\"") {
+        Secret::copy_of(text.strip_suffix(b"\"")?)
     } else {
-        Some(Secret::copy_of(line))
-    }
+        let hex = line.strip_prefix(b"0x")?;
+        let end = hex.windows(3).position(|after| after == b"  \"")?;
+        Secret::from_hex(&hex[..end])?
+    };
+    (secret.bytes().len() <= max).then_some(secret)
 }
 
 #[cfg(test)]
@@ -314,37 +354,58 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_tools_output_is_one_line_of_text_or_hex() {
-        let read = |output: &[u8]| framed(output).map(|secret| secret.bytes().to_vec());
-        assert_eq!(read(b"{\"a\":1}\n"), Some(b"{\"a\":1}".to_vec()));
+    fn the_secret_is_text_between_quotes_or_hex() {
+        let read = |output: &[u8], max| framed(output, max).map(|secret| secret.bytes().to_vec());
         assert_eq!(
-            read(b"6c696e65310a6c696e6532\n"),
+            read(b"password: \"{\"a\":\"b c\"}\"\n", 64),
+            Some(b"{\"a\":\"b c\"}".to_vec())
+        );
+        assert_eq!(
+            read(
+                b"password: 0x6C696E65310A6C696E6532  \"line1\\012line2\"\n",
+                64
+            ),
             Some(b"line1\nline2".to_vec())
         );
-        assert_eq!(read(b"636166c3a9\n"), Some("caf\u{e9}".as_bytes().to_vec()));
-        assert_eq!(read(b"\n"), Some(Vec::new()));
-        assert_eq!(read(b"{\"a\":1}"), None);
-        assert_eq!(read(b"one\ntwo\n"), None);
-        assert_eq!(read(b"abc\n"), None);
+        assert_eq!(
+            read(b"password: 0x615C62  \"a\\134b\"\n", 64),
+            Some(b"a\\b".to_vec())
+        );
+        assert_eq!(read(b"password: \n", 64), Some(Vec::new()));
+        assert_eq!(read(b"password: \"abcd\"\n", 4), Some(b"abcd".to_vec()));
+        assert_eq!(read(b"password: \"abcd\"\n", 3), None);
+        assert_eq!(read(b"password: 0x61626364  \"abcd\"\n", 3), None);
+        assert_eq!(read(b"password: \"abc\"", 64), None);
+        assert_eq!(read(b"password: \"abc\n", 64), None);
+        assert_eq!(read(b"\"abc\"\n", 64), None);
+        assert_eq!(read(b"password: 0xZZ  \"x\"\n", 64), None);
+        assert_eq!(read(b"password: 0x616  \"a\"\n", 64), None);
     }
 
-    /// A stand-in for the tool: a shell script that runs `body`.
-    #[cfg(unix)]
-    pub(crate) fn stand_in(dir: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let path = dir.join("security");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
-    }
-
-    /// A keychain read by a stand-in that runs `body`, with a keychain file
-    /// that is there.
+    /// A keychain read by a stand-in for the tool, a shell script that runs
+    /// `body`, with a keychain file that is there. In `body`,
+    /// `attributes <keychain>` prints the attributes of the item asked for
+    /// as found in that keychain, `$login` is the keychain file as the tool
+    /// names it, and `answer <secret>` prints both for a printable secret.
     #[cfg(unix)]
     pub(crate) fn standing_in(dir: &Path, body: &str, time_limit: Duration) -> Keychain {
+        use std::os::unix::fs::PermissionsExt;
         let file = dir.join("synthetic.keychain-db");
         std::fs::write(&file, "").unwrap();
-        Keychain::with(&stand_in(dir, body), file, time_limit)
+        let login = std::fs::canonicalize(&file).unwrap();
+        let tool = dir.join("security");
+        let script = format!(
+            "#!/bin/sh\n\
+             login='{}'\n\
+             svce=\"$3\"; acct=\"$5\"\n\
+             attributes() {{ printf 'keychain: \"%s\"\\nversion: 256\\nclass: \"genp\"\\nattributes:\\n    \"acct\"<blob>=\"%s\"\\n    \"svce\"<blob>=\"%s\"\\n' \"$1\" \"$acct\" \"$svce\"; }}\n\
+             answer() {{ attributes \"$login\"; printf 'password: \"%s\"\\n' \"$1\" >&2; }}\n\
+             {body}\n",
+            login.display()
+        );
+        std::fs::write(&tool, script).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Keychain::with(&tool, file, time_limit)
     }
 
     /// A keychain whose stand-in gives `secret` for every item, or says
@@ -355,8 +416,11 @@ pub(crate) mod tests {
         let answer = match secret {
             Some(secret) => {
                 let file = dir.join("secret");
-                std::fs::write(&file, format!("{secret}\n")).unwrap();
-                format!("/bin/cat '{}'", file.display())
+                std::fs::write(&file, secret).unwrap();
+                format!(
+                    "attributes \"$login\"; printf 'password: \"' >&2; /bin/cat '{}' >&2; printf '\"\\n' >&2",
+                    file.display()
+                )
             }
             None => format!("exit {NOT_FOUND}"),
         };
@@ -387,7 +451,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (args, env) = (dir.path().join("args"), dir.path().join("env"));
         let body = format!(
-            "printf '%s|' \"$@\" > '{}'; env > '{}'; echo synthetic-token",
+            "printf '%s|' \"$@\" > '{}'; env > '{}'; answer synthetic-token",
             args.display(),
             env.display()
         );
@@ -397,7 +461,7 @@ pub(crate) mod tests {
         assert_eq!(
             std::fs::read_to_string(&args).unwrap(),
             format!(
-                "find-generic-password|-s|cursor-access-token|-a|cursor-user|-w|{}|",
+                "find-generic-password|-s|cursor-access-token|-a|cursor-user|-g|{}|",
                 file.display()
             )
         );
@@ -410,20 +474,46 @@ pub(crate) mod tests {
         }
     }
 
+    /// The tool searches the whole search list when it cannot open the
+    /// keychain it was given: an answer from another keychain, or of
+    /// another item, is not taken, and that read is not made again.
     #[cfg(unix)]
     #[test]
-    fn only_a_missing_item_in_a_keychain_that_is_there_is_missing() {
+    fn only_the_item_in_the_login_keychain_is_taken() {
+        for body in [
+            "attributes /synthetic/other.keychain-db; printf 'password: \"%s\"\\n' synthetic >&2",
+            "acct=someone-else; answer synthetic",
+            "svce=other-service; answer synthetic",
+            "printf 'password: \"%s\"\\n' synthetic >&2",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let count = dir.path().join("count");
+            let body = format!("echo run >> '{}'; {body}", count.display());
+            let keychain = standing_in(dir.path(), &body, TIME_LIMIT);
+            assert_eq!(run(&keychain).0, "withheld", "{body}");
+            assert_eq!(run(&keychain).0, "withheld", "{body}");
+            assert_eq!(std::fs::read_to_string(&count).unwrap(), "run\n", "{body}");
+        }
+        // Without the login keychain's file the tool is not started.
         let dir = tempfile::tempdir().unwrap();
-        let keychain = standing_in(dir.path(), "exit 44", TIME_LIMIT);
-        assert_eq!(run(&keychain).0, "missing");
-        // A missing item is asked again: it may be saved later.
-        assert_eq!(run(&keychain).0, "missing");
+        let keychain = holding(dir.path(), Some("synthetic"));
         std::fs::remove_file(dir.path().join("synthetic.keychain-db")).unwrap();
         assert_eq!(run(&keychain).0, "withheld");
+        assert_eq!(runs(dir.path()), 0);
     }
 
-    /// A refusal, an answer that is not one line, or a locked keychain over
-    /// SSH: not read again in this run.
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_item_is_missing_and_asked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let keychain = holding(dir.path(), None);
+        assert_eq!(run(&keychain).0, "missing");
+        assert_eq!(run(&keychain).0, "missing");
+        assert_eq!(runs(dir.path()), 2);
+    }
+
+    /// A refusal, an answer cut short, or a locked keychain over SSH: not
+    /// read again in this run.
     #[cfg(unix)]
     #[test]
     fn a_read_that_did_not_come_back_is_not_made_again_in_the_run() {
@@ -431,7 +521,7 @@ pub(crate) mod tests {
             "exit 36",
             "exit 128",
             "exit 51",
-            "printf cut-short",
+            "attributes \"$login\"; printf 'password: \"cut-short' >&2",
             "exit 0",
         ] {
             let dir = tempfile::tempdir().unwrap();
@@ -504,18 +594,25 @@ pub(crate) mod tests {
     #[test]
     fn a_secret_larger_than_the_bound_is_not_taken() {
         // [`run`] reads at most 64 bytes, as text or as hex.
-        let secret = |body: &str| {
+        let secret = |answer: String| {
             let dir = tempfile::tempdir().unwrap();
-            let keychain = standing_in(dir.path(), body, TIME_LIMIT);
+            let body = format!("attributes \"$login\"; {{ {answer}; }} >&2");
+            let keychain = standing_in(dir.path(), &body, TIME_LIMIT);
             run(&keychain).0
         };
-        let text = |bytes: usize| format!("head -c {bytes} /dev/zero | tr '\\0' a; echo");
-        assert_eq!(secret(&text(64)), "found");
-        assert_eq!(secret(&text(65)), "withheld");
-        assert_eq!(secret(&text(200)), "withheld");
-        let hex = |bytes: usize| format!("head -c {bytes} /dev/zero | tr '\\0' 0; echo");
-        assert_eq!(secret(&hex(128)), "found");
-        assert_eq!(secret(&hex(130)), "withheld");
+        let text = |bytes: usize| {
+            format!("printf 'password: \"'; head -c {bytes} /dev/zero | tr '\\0' a; printf '\"\\n'")
+        };
+        assert_eq!(secret(text(64)), "found");
+        assert_eq!(secret(text(65)), "withheld");
+        assert_eq!(secret(text(200)), "withheld");
+        let hex = |bytes: usize| {
+            format!(
+                "printf 'password: 0x'; head -c {bytes} /dev/zero | tr '\\0' 0; printf '  \"x\"\\n'"
+            )
+        };
+        assert_eq!(secret(hex(128)), "found");
+        assert_eq!(secret(hex(130)), "withheld");
     }
 
     /// Off, or on another system, there is no keychain to read.

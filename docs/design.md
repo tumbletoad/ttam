@@ -699,10 +699,14 @@ lists alone, no secret read:
   while the keychain is unlocked. It has no mode that fails instead of asking: a locked keychain,
   as over SSH, or an item that wants confirmation shows a dialog, and ending the tool does not
   take the dialog back.
-- `find-generic-password -w` prints a printable secret as itself and anything else as hex, each
-  with a newline. Its exit code is the low byte of the error: 44 for no such item, also for a
-  keychain file that is not there, 36 for a locked keychain or no interaction allowed, 51 for a
-  failed authorization and 128 for a dialog cancelled.
+- `find-generic-password` searches the user's whole search list when it cannot open the keychain
+  it is given. With `-g` it prints the attributes, the first line
+  `keychain: "<resolved path>"` naming where it found the item, and the secret apart on standard
+  error: `password: "<secret>"` when every byte is printable, a backslash not being one, else
+  `password: 0x<HEX>  "<escaped>"`, and `password: ` when empty. Its exit code is the low byte
+  of the error: 44 for no such item, also for a keychain file that is not there, 36 for a locked
+  keychain or no interaction allowed, 51 for a failed authorization and 128 for a dialog
+  cancelled.
 - `security create-keychain` does not add the new file to the search list, so a test can keep its
   own keychain without touching the user's.
 
