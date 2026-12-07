@@ -3,7 +3,7 @@
 TTAM is one app with one Rust backend and several entry points. Detection comes before new
 surfaces, and the wire contract is stable before others build on it. A provider is added only as
 far as its sessions and limits can be observed truthfully. What TTAM does today is in the
-[README](../../README.md) and the [guide](../guide.md); how it will be released is in
+[README](../../README.md) and the [guide](../guide.md); how it is released is in
 [Release](release.md).
 
 ## Next
@@ -70,8 +70,7 @@ commands, never part of `query` or `stream`.
   it was seen working on real accounts. A long watch of the usage resets.
 - The memory peak and the CPU of a live view with real homes, measured with the current usage
   code.
-- Name and trademark screening, licence check and release metadata. Reproducible release archives
-  with checksums and the licence notices of the crates they are built from.
+- Name and trademark screening, and the release metadata for the registries.
 
 ### Not observed yet
 
@@ -143,8 +142,8 @@ updating, waits until a hung home is actually observed. The design constraints a
 
 - Further providers. Candidates: OpenCode, the Antigravity IDE, and usage hubs that proxy several
   accounts. None was installed where TTAM is qualified.
-- Notifications, remote aggregation, further management actions, more architectures and
+- Notifications, remote aggregation, further management actions, further architectures and
   package-manager channels.
 - No daemon, cloud account or orchestration.
-- The rest of macOS support: ending a session, `ttam web`, Antigravity, Cursor and Grok sessions,
-  and the keychain (see [Release](release.md)).
+- The rest of macOS support: `ttam web`, Antigravity, Cursor and Grok sessions, the keychain,
+  and signing (see [Release](release.md#platforms)).

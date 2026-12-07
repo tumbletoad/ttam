@@ -44,7 +44,7 @@ test("each state says what it is, and a held snapshot stays dated in every state
 
 test("the version names the build and the demo, and nothing shows before a snapshot", () => {
   const text = present({ state: "live", line: null, setup: setup(), now_ms: START_MS }, UTC);
-  assert.equal(text.version, "ttam 0.1.0 (0123456789ab), demo");
+  assert.equal(text.version, "ttam 0.1.0-alpha.1 (0123456789ab), demo");
   assert.equal(text.captured, "");
   assert.equal(text.bar, null);
   assert.equal(text.pane, null);

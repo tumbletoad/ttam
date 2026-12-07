@@ -1,0 +1,5 @@
+# The C runtime is linked into the Windows binary, so that it runs on a Windows without the Visual
+# C++ redistributable. /Brepro makes the linker write no build time, so that the same commit gives
+# the same executable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/Brepro"]

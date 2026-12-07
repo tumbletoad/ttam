@@ -1,0 +1,340 @@
+name: release
+
+# A release is made by pushing its version tag, `v` and Cargo.toml's version, on a commit on main,
+# and by nothing else. Each platform's binary is built once from that commit; one job packs every
+# archive with the licence notices and writes SHA256SUMS; each archive is unpacked and run on its
+# own system; then, for a tag only, GitHub attests the archives and the release is published.
+#
+# A rehearsal runs the same jobs without attesting or publishing: on a pull request that touches
+# what makes a release, and by hand (workflow_dispatch). It needs no secret and writes nothing
+# outside its run.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release/**
+      - .cargo/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The account's few macOS runners are shared, so a newer push to a pull request cancels its older
+# rehearsal. A tag's run is never cancelled.
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The version comes from Cargo.toml, so the binaries say the version their archives are named
+  # by. A tag must name that version and a commit on main, which passed the required check.
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - id: version
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # A version with a prerelease part, such as 0.1.0-alpha.1, is published as a prerelease.
+          case "$version" in *-*) echo "prerelease=true" ;; *) echo "prerelease=false" ;; esac >> "$GITHUB_OUTPUT"
+          echo "TTAM $version"
+
+      - if: github.event_name == 'push'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not name Cargo.toml's version $VERSION."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tag $GITHUB_REF_NAME is not on a commit on main."
+            exit 1
+          fi
+
+  build:
+    name: build (${{ matrix.platform }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    # A cold release build with LTO, and on linux-arm64 the test suite as well.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: &platforms
+          - { platform: linux-x64, os: ubuntu-24.04, binary: ttam }
+          # No other workflow builds for Arm Linux, so its tests run here.
+          - { platform: linux-arm64, os: ubuntu-24.04-arm, binary: ttam, test: true }
+          - { platform: darwin-arm64, os: macos-15, binary: ttam }
+          - { platform: win-x64, os: windows-2025, binary: ttam.exe }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The toolchain of rust-toolchain.toml. No build cache: a release is built from nothing.
+      - run: rustup toolchain install
+      - run: rustc --version
+      - run: cargo build --locked --release
+
+      # As in check.yml.
+      - if: matrix.test
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - if: matrix.test
+        run: npm ci --ignore-scripts
+      - if: matrix.test
+        run: cargo test --locked --all-targets
+      - if: matrix.test
+        run: python3 scripts/terminal-smoke.py target/release/ttam
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bin-${{ matrix.platform }}
+          path: target/release/${{ matrix.binary }}
+          if-no-files-found: error
+
+  # One job packs every archive, so that all of them come from one Python and the same inputs give
+  # the same bytes; scripts/release/package.py says how.
+  package:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # cargo-about reads the dependency graph through cargo.
+      - run: rustup toolchain install
+
+      # cargo-about (MIT OR Apache-2.0), its release binary pinned by version and SHA-256.
+      - name: Install cargo-about
+        env:
+          ABOUT_VERSION: 0.9.3
+          ABOUT_SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+        run: |
+          name="cargo-about-$ABOUT_VERSION-x86_64-unknown-linux-musl"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/$name.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-about/releases/download/$ABOUT_VERSION/$name.tar.gz"
+          echo "$ABOUT_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+
+      # The notices of every crate the binaries are built from. A licence scripts/release/about.toml
+      # does not accept, or one it cannot determine, stops the release here. The copyright notices
+      # in the crates' sources that their licence texts lack follow (source_notices.py).
+      - run: |
+          cargo about generate --locked --fail -c scripts/release/about.toml \
+            -o "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt" scripts/release/notices.hbs
+          cat scripts/release/source-notices.txt >> "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bin-*
+          path: ${{ runner.temp }}/bins
+
+      - name: Pack
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) python3 scripts/release/package.py \
+            "$VERSION" "$RUNNER_TEMP/bins" "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt" "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/dist"
+          ls -l
+          cat SHA256SUMS
+          {
+            echo "| Archive | Bytes |"
+            echo "|---|---:|"
+            for file in ttam-*; do echo "| $file | $(stat -c %s "$file") |"; done
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Every copyright notice in the crates' sources is under its crate in every archive's notices.
+      - run: python3 scripts/release/source_notices.py check "$RUNNER_TEMP/dist"
+
+      # The head of the release notes, with the version and this repository filled in.
+      - env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir "$RUNNER_TEMP/notes"
+          sed "s/{version}/$VERSION/g; s#{repo}#$GITHUB_REPOSITORY#g" scripts/release/notes.md > "$RUNNER_TEMP/notes/notes.md"
+          { echo; echo "### Release notes head"; echo; cat "$RUNNER_TEMP/notes/notes.md"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: ${{ runner.temp }}/notes/notes.md
+          if-no-files-found: error
+
+  # Each archive is checked as a person checks it, on its own system: against SHA256SUMS, its file
+  # list, and the binary run from it.
+  verify:
+    name: verify (${{ matrix.platform }})
+    needs: [version, package]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include: *platforms
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/dist
+
+      - if: runner.os != 'Windows'
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          dir="ttam-$VERSION-$PLATFORM"
+          mkdir check && cd check
+          cp "../dist/$dir.tar.gz" ../dist/SHA256SUMS .
+          if [ "$RUNNER_OS" = macOS ]; then
+            shasum -a 256 --ignore-missing -c SHA256SUMS
+          else
+            sha256sum --ignore-missing -c SHA256SUMS
+          fi
+          test "$(tar -tzf "$dir.tar.gz")" = "$(printf '%s\n' "$dir/" "$dir/ttam" "$dir/LICENSE" "$dir/THIRD-PARTY-LICENSES.txt")"
+          tar -xzf "$dir.tar.gz"
+          ls -l "$dir"
+          if [ "$RUNNER_OS" = Linux ]; then
+            echo "Needs glibc $(objdump -T "$dir/ttam" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1 | cut -d_ -f2) or later"
+          fi
+          test "$("$dir/ttam" --version)" = "ttam $VERSION"
+          "$dir/ttam" --demo --once > demo.txt
+          head -5 demo.txt
+          test -s demo.txt
+
+      - if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}
+        shell: pwsh
+        run: |
+          $dir = "ttam-$env:VERSION-$env:PLATFORM"
+          New-Item -ItemType Directory check | Out-Null
+          Set-Location check
+          Copy-Item "../dist/$dir.zip", ../dist/SHA256SUMS .
+          # The README's check.
+          $zip = "$dir.zip"
+          $ok = (Get-FileHash $zip).Hash.ToLower() -eq ((Select-String -Path SHA256SUMS -SimpleMatch "  $zip").Line -split ' ')[0]
+          if (-not $ok) { throw "$zip does not match SHA256SUMS" }
+          Expand-Archive $zip -DestinationPath .
+          $files = (Get-ChildItem -Recurse -File . -Exclude *.zip, SHA256SUMS | ForEach-Object { $_.FullName.Substring($PWD.Path.Length + 1).Replace('\', '/') } | Sort-Object) -join ' '
+          $expected = (@("$dir/LICENSE", "$dir/THIRD-PARTY-LICENSES.txt", "$dir/ttam.exe") | Sort-Object) -join ' '
+          if ($files -ne $expected) { throw "the archive holds $files" }
+          $version = & "$dir/ttam.exe" --version
+          if ($LASTEXITCODE -ne 0 -or $version -ne "ttam $env:VERSION") { throw "--version said $version" }
+          & "$dir/ttam.exe" --demo --once > demo.txt
+          if ($LASTEXITCODE -ne 0 -or (Get-Item demo.txt).Length -eq 0) { throw "--demo --once failed" }
+          Get-Content demo.txt -TotalCount 5
+
+  # GitHub's build provenance for every archive, signed through Sigstore's public instance. Not for
+  # a rehearsal: its archives must never carry this repository's attestation.
+  attest:
+    if: github.event_name == 'push'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/dist
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/dist/ttam-*
+
+  # The release is made as a draft if there is none, gets every file it lacks (a file it holds
+  # already must be these bytes: nothing is overwritten), and is then published. A rerun resumes
+  # where an earlier run stopped; a release that is already public only has its files checked.
+  publish:
+    if: github.event_name == 'push'
+    needs: [version, attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+          path: ${{ runner.temp }}/notes
+
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            # GitHub adds the changes since the last release below the head.
+            gh release create "$TAG" --draft --verify-tag --title "TTAM $VERSION" \
+              --prerelease="$PRERELEASE" --notes-file "$RUNNER_TEMP/notes/notes.md" --generate-notes
+          fi
+          # A release that is already public is only checked, never changed.
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          held=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          for file in "$RUNNER_TEMP"/dist/*; do
+            name=${file##*/}
+            if grep -qxF "$name" <<< "$held"; then
+              gh release download "$TAG" --pattern "$name" --dir "$RUNNER_TEMP/held"
+              cmp "$file" "$RUNNER_TEMP/held/$name" || { echo "::error::The release holds another $name."; exit 1; }
+            elif [ "$draft" = true ]; then
+              gh release upload "$TAG" "$file"
+            else
+              echo "::error::The public release $TAG lacks $name."
+              exit 1
+            fi
+          done
+          # Public, or made public, only with these files and no other, and a draft with the
+          # prerelease flag of this version, whatever an earlier run or a person left on it.
+          made=$(ls "$RUNNER_TEMP/dist" | sort)
+          held=$(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)
+          if [ "$held" != "$made" ]; then
+            echo "::error::The release holds $(echo $held), not exactly $(echo $made)."
+            exit 1
+          fi
+          if [ "$draft" = true ]; then
+            gh release edit "$TAG" --prerelease="$PRERELEASE" --draft=false
+          fi

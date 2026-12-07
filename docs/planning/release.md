@@ -1,74 +1,82 @@
 # Release
 
-How TTAM releases are made and reach users. This is a plan, not a claim of readiness: nothing is
-published yet (`publish = false` in `Cargo.toml`). The owner decides on publication and registry
-ownership.
+How TTAM releases are made and reach users. GitHub Releases is built; every other channel is a
+plan, and the owner decides on publication and registry ownership. Nothing goes to a registry
+(`publish = false` in `Cargo.toml`).
 
-## Before the first release
+## GitHub Releases
 
-- Name and trademark screening, a licence check and the release metadata (see
-  [Before the public 0.1.0](roadmap.md#before-the-public-010)).
-- The checks run in CI on Linux and Windows, as `AGENTS.md` describes under "Verify and merge".
+`.github/workflows/release.yml` makes a release from a pushed tag `v<version>`, where the version
+is `Cargo.toml`'s and the tag is on a commit on main. Only the owner decides that a tag is made.
 
-## Channels
+- **Assets.** `ttam-<version>-<platform>.tar.gz` for `linux-x64`, `linux-arm64` and
+  `darwin-arm64`, `ttam-<version>-win-x64.zip`, and `SHA256SUMS` naming every archive. Each
+  archive holds one folder, `ttam-<version>-<platform>/`, with the binary, `LICENSE` and
+  `THIRD-PARTY-LICENSES.txt`. Other programs may pin a release by these names, so they stay.
+- **Build.** Each binary is built once from the tagged commit on its own system (`ubuntu-24.04`,
+  `ubuntu-24.04-arm`, `macos-15`, `windows-2025`), with `--locked`, the pinned toolchain and no
+  build cache. The tests run on Arm Linux there, as no other workflow builds for it. The Windows
+  binary carries its C runtime (`.cargo/config.toml`).
+- **Notices.** cargo-about writes the licence notices of every crate the binaries are built from.
+  `scripts/release/about.toml` lists the licences TTAM can ship under; a crate under any other
+  licence stops the release until the owner decides. The copyright notices in the crates' source
+  file headers and vendored licence files that their licence texts lack follow, under each crate
+  (`scripts/release/source-notices.txt`): the release stops when a crate carries one that the
+  packaged notices lack.
+- **Archives.** One job packs every archive with `scripts/release/package.py`: fixed order, the
+  commit's time, fixed permissions and no owner, so the same binaries give the same archive bytes.
+- **Checks.** Each archive is unpacked on its own system, checked against `SHA256SUMS` and its
+  file list, and runs `ttam --version` and `ttam --demo --once`.
+- **Trust.** Every archive gets a GitHub artifact attestation, signed through Sigstore's public
+  instance. No long-lived secret or signing key exists; only the attesting job can mint an OIDC
+  token and only the publishing job can write to the repository.
+- **Publishing.** The release is made as a draft, gets every file it lacks and is then
+  published, as a prerelease when the version has a prerelease part. Its notes are a fixed head
+  (what TTAM is, how to install and check an archive) and GitHub's list of the changes since the
+  last release. A rerun resumes, and a file a release already holds must be the same bytes:
+  nothing is overwritten. A draft is published only when it holds exactly the archives and
+  `SHA256SUMS`, with the prerelease flag of its version. A release that is already public is
+  only checked: the same files, the same bytes.
+- **Rehearsal.** A pull request that touches the release workflow, `scripts/release/`,
+  `.cargo/`, the dependencies or the toolchain, and a manual start, run the same jobs without
+  attesting or publishing.
 
-One pipeline builds each platform's payload once, from a known commit, and every channel uses
-those payloads.
+## Channels that wait
 
-1. **GitHub Releases** with prebuilt Linux and Windows binaries, checksums, and shell and
-   PowerShell install commands. Running TTAM never requires Rust.
+1. Shell and PowerShell install commands for the GitHub releases.
 2. **crates.io**, for `cargo install` from source.
 3. **WinGet** and an **owned Homebrew tap**, with manifests generated from the release metadata.
-   Acceptance in an external repository can lag a release. The tap starts with the qualified Linux
-   builds.
+   Acceptance in an external repository can lag a release.
 4. **npm** is optional and never a release gate. If added, it is a thin wrapper that downloads the
    prebuilt payload and verifies it before running it.
 5. Other stores and Linux package formats (deb, rpm, Flatpak, Snap, distribution repositories) are
    optional, never a release gate and never a promise to users.
 
-## Automation and trust
+Every channel uses the payloads of the GitHub release, built once.
 
-- cargo-dist is the candidate packaging tool: archives, shell and PowerShell installers, Homebrew
-  formulae, MSI and optional npm wrappers. WinGet needs its own step. A generated workflow is
-  checked against this plan, and no long-lived publishing token is kept because a template
-  suggests one.
+## Trust for the channels that wait
+
 - crates.io publishes through trusted publishing (OIDC), limited to this repository, its release
   workflow and a release environment. Its documented route needs one first publication before
   trust can be configured. npm, if added, uses trusted publishing too.
-- Every public release binary gets a GitHub artifact attestation. Release verification checks the
-  expected repository, workflow, commit and digest.
-- No maintained signing key is needed for this approach. If an installer or updater ever needs
-  one, TTAM gets its own key, kept only in the release job. Windows code signing is a separate
-  question from attestations.
-- The release policy names the required checks, reviews, which commits may be released and the
-  semantic version rules. After the initial setup a release runs unattended.
-
-## Publishing a release
-
-- Build each payload once. When the required checks and reviews pass, verify and attest the exact
-  payloads, publish them, publish the crate and update the channel manifests. Then verify a fresh
-  install and an upgrade on each channel.
-- A rerun resumes a partial publication and never tries to overwrite a version a registry already
-  holds.
-- Secrets stay out of logs, command arguments, commits and published files; real session data
-  stays out of tests, screenshots, packages and release notes.
+- If an installer or updater ever needs a signing key, TTAM gets its own, kept only in the release
+  job. Windows code signing and macOS signing and notarisation are separate questions from
+  attestations.
+- A rerun never tries to overwrite a version a registry already holds. After publishing, a fresh
+  install and an upgrade are verified on each channel.
 - Each installation has one update owner: Cargo, Homebrew, WinGet or npm for what they installed,
   and the install route for a direct download. TTAM has no updater of its own that replaces files
   a package manager owns.
 - The user's configuration survives updates and uninstalls.
+- Secrets stay out of logs, command arguments, commits and published files; real session data
+  stays out of tests, screenshots, packages and release notes.
 
-## Platforms that wait
+## Platforms
 
-- **macOS** comes after the Linux and Windows releases and their process are established. Its
-  process backend shows Claude Code and Codex sessions on Apple silicon, and each push to main
-  builds `ttam-macOS-ARM64`. Still to come: ending a session, `ttam web`, checking Antigravity,
-  Cursor and Grok there, and the keychain, where Claude Code, Antigravity and Cursor keep their
-  sign-ins. macOS packages, signing and notarisation, and Homebrew on macOS wait for that.
-- **More architectures** than x86-64 are a later decision.
-
-## First steps
-
-1. An unpublished rehearsal: the packaging workflow, its archives and installers, and a check of
-   each package's file list.
-2. Registry ownership, the first crate publication and workflow trust, before any automatic
-   publication is switched on.
+- **macOS** (Apple silicon) ships in the GitHub releases, unsigned. Its process backend shows and
+  ends Claude Code and Codex sessions. Still to come: `ttam web`, checking Antigravity, Cursor and
+  Grok there, and the keychain, where Claude Code, Antigravity and Cursor keep their sign-ins.
+  Signing and notarisation, and Homebrew on macOS, wait for that.
+- **Arm Linux** is built and tested in CI but was not checked against a real agent app.
+- The Linux binaries are built on Ubuntu 24.04 and need its glibc or a later one.
+- Further architectures are a later decision.

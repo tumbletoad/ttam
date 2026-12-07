@@ -2827,7 +2827,12 @@ fn codex_reading(
     Ok(reading)
 }
 
-const INITIALIZE: &[u8] = b"{\"id\":0,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"ttam\",\"title\":\"TTAM\",\"version\":\"0.1.0\"}}}\n";
+const INITIALIZE: &[u8] = concat!(
+    "{\"id\":0,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"ttam\",\"title\":\"TTAM\",\"version\":\"",
+    env!("CARGO_PKG_VERSION"),
+    "\"}}}\n"
+)
+.as_bytes();
 const INITIALIZED: &[u8] = b"{\"method\":\"initialized\"}\n";
 const ACCOUNT: &[u8] =
     b"{\"id\":1,\"method\":\"account/read\",\"params\":{\"refreshToken\":false}}\n";

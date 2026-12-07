@@ -1,0 +1,42 @@
+# cargo-about's configuration for the licence notices in the release archives. A crate under a
+# licence that is not listed here stops the release: the owner decides whether TTAM can ship it.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    "BSL-1.0",
+]
+# The release's platforms: a crate only another platform builds is left out.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+# Only what the binary is built from: no build scripts' or tests' dependencies, and not TTAM,
+# whose licence is LICENSE.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }
+
+# ring's own files name its licences: a scan of its sources finds every file's header instead.
+# cargo-about's built-in workaround for ring fits only older versions. A new ring whose files
+# changed fails the checksums, and the release stops until this is looked at again. The copyright
+# notices of its source files, as of every crate's, are kept by source_notices.py.
+[ring.clarify]
+license = "Apache-2.0 AND ISC"
+
+[[ring.clarify.files]]
+path = "LICENSE-BoringSSL"
+license = "Apache-2.0"
+checksum = "005fc765ddc5115da796cca915baa9557abae13ff35e0a47c47affc56f6c414d"
+
+[[ring.clarify.files]]
+path = "LICENSE-other-bits"
+license = "ISC"
+checksum = "f025ccfb7dfb6bdfedc75ca0f67acc69e6fb4998143d834f7c2f38a29989680f"

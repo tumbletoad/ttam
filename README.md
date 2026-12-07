@@ -38,14 +38,46 @@ UP, CPU, MEM and PID columns. `ttam --demo` shows this view with synthetic sessi
 
 ## Install
 
-No prebuilt binaries are published yet. Build from this repository:
+From the [releases](https://github.com/tumbletoad/ttam/releases), download the archive for your
+system and the release's `SHA256SUMS` into one folder: `ttam-<version>-linux-x64.tar.gz` or
+`-linux-arm64.tar.gz`, `-darwin-arm64.tar.gz` (macOS on Apple silicon) or `-win-x64.zip`. Before
+you unpack it, check it there against `SHA256SUMS` and, with the
+[GitHub CLI](https://cli.github.com), that this repository's release workflow built it from the
+release's tag.
+
+Linux and macOS:
+
+```sh
+archive=ttam-<version>-linux-x64.tar.gz    # or linux-arm64, or darwin-arm64 on macOS
+sha256sum --ignore-missing -c SHA256SUMS   # on macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
+gh attestation verify "$archive" --repo tumbletoad/ttam \
+  --signer-workflow tumbletoad/ttam/.github/workflows/release.yml --source-ref refs/tags/v<version>
+tar -xzf "$archive"
+```
+
+Windows, in PowerShell (the second line prints `True`):
+
+```powershell
+$zip = "ttam-<version>-win-x64.zip"
+(Get-FileHash $zip).Hash.ToLower() -eq ((Select-String -Path SHA256SUMS -SimpleMatch "  $zip").Line -split ' ')[0]
+gh attestation verify $zip --repo tumbletoad/ttam `
+  --signer-workflow tumbletoad/ttam/.github/workflows/release.yml --source-ref refs/tags/v<version>
+Expand-Archive $zip -DestinationPath .
+```
+
+Then put `ttam` (`ttam.exe` on Windows) from the unpacked folder on your PATH. It needs nothing
+else: no Python, Node, daemon or Rust toolchain. The macOS binary is not signed yet: if a browser
+downloaded the archive, run `xattr -d com.apple.quarantine ttam-<version>-darwin-arm64/ttam` once.
+
+The Linux archives need glibc 2.39 or later (Ubuntu 24.04, Debian 13). `linux-arm64` is built and
+tested in CI but was not checked against a real agent app.
+
+Or build from this repository, with Rust 1.99 or later (pinned in `rust-toolchain.toml`) and a C
+toolchain for the bundled SQLite:
 
 ```sh
 cargo install --path . --locked
 ```
-
-Building needs Rust 1.99 or later (pinned in `rust-toolchain.toml`) and a C toolchain for the
-bundled SQLite. The binary needs nothing else: no Python, Node, daemon or Rust toolchain.
 
 ## Run
 
@@ -133,7 +165,7 @@ which process holds a file costs more.
 
 ## Versioning
 
-TTAM uses semantic versioning from its first public release, 0.1.0. Until 1.0.0 a release can
+TTAM uses semantic versioning from its first prerelease, 0.1.0-alpha.1. Until 1.0.0 a release can
 change commands, the configuration file and the JSON output without keeping the old form; the
 JSON's `schema_version` says which shape is printed. From 1.0.0 on, compatibility holds within a
 major version.
