@@ -281,7 +281,7 @@ jobs:
 
   # The release is made as a draft if there is none, gets every file it lacks (a file it holds
   # already must be these bytes: nothing is overwritten), and is then published. A rerun resumes
-  # where an earlier run stopped, and a published release is left as it is.
+  # where an earlier run stopped; a release that is already public only has its files checked.
   publish:
     if: github.event_name == 'push'
     needs: [version, attest]
@@ -312,17 +312,22 @@ jobs:
             gh release create "$TAG" --draft --verify-tag --title "TTAM $VERSION" \
               --prerelease="$PRERELEASE" --notes-file "$RUNNER_TEMP/notes/notes.md" --generate-notes
           fi
+          # A release that is already public is only checked, never changed.
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
           held=$(gh release view "$TAG" --json assets --jq '.assets[].name')
           for file in "$RUNNER_TEMP"/dist/*; do
             name=${file##*/}
             if grep -qxF "$name" <<< "$held"; then
               gh release download "$TAG" --pattern "$name" --dir "$RUNNER_TEMP/held"
               cmp "$file" "$RUNNER_TEMP/held/$name" || { echo "::error::The release holds another $name."; exit 1; }
-            else
+            elif [ "$draft" = true ]; then
               gh release upload "$TAG" "$file"
+            else
+              echo "::error::The public release $TAG lacks $name."
+              exit 1
             fi
           done
-          # A draft is made public only when it holds these files and no other, and with the
+          # Public, or made public, only with these files and no other, and a draft with the
           # prerelease flag of this version, whatever an earlier run or a person left on it.
           made=$(ls "$RUNNER_TEMP/dist" | sort)
           held=$(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)
@@ -330,6 +335,6 @@ jobs:
             echo "::error::The release holds $(echo $held), not exactly $(echo $made)."
             exit 1
           fi
-          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
+          if [ "$draft" = true ]; then
             gh release edit "$TAG" --prerelease="$PRERELEASE" --draft=false
           fi

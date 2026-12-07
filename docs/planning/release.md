@@ -35,7 +35,8 @@ is `Cargo.toml`'s and the tag is on a commit on main. Only the owner decides tha
   (what TTAM is, how to install and check an archive) and GitHub's list of the changes since the
   last release. A rerun resumes, and a file a release already holds must be the same bytes:
   nothing is overwritten. A draft is published only when it holds exactly the archives and
-  `SHA256SUMS`, with the prerelease flag of its version.
+  `SHA256SUMS`, with the prerelease flag of its version. A release that is already public is
+  only checked: the same files, the same bytes.
 - **Rehearsal.** A pull request that touches the release workflow, `scripts/release/`,
   `.cargo/`, the dependencies or the toolchain, and a manual start, run the same jobs without
   attesting or publishing.
