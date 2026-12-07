@@ -116,6 +116,9 @@ for people and coding agents alike.
   commit's message.
 - Each push to main uploads the release binaries its runs built, as the artifacts `ttam-Linux-X64`,
   `ttam-Windows-X64` and `ttam-macOS-ARM64`.
+- `.github/workflows/release.yml` makes a GitHub release from a pushed version tag (`v` and
+  `Cargo.toml`'s version, on a commit on main), and rehearses it without publishing on a pull
+  request that touches the packaging, the dependencies or the toolchain, and by hand.
 - A UI change shows its evidence: rendered, populated frames at several sizes
   (`cargo run --example render_frames`, `scripts/ui-review.ps1`), looked at, and compared by an
   independent reviewer. After an intended change, refresh the golden frames
@@ -129,4 +132,5 @@ for people and coding agents alike.
 - commit real transcripts, session data, databases, credentials, private paths, machine or
   personal facts, or names of real people, employers or customers. Tests use synthetic fixtures;
 - publish packages or change the repository's visibility without the owner's decision;
-- run a termination against a real process in tests. Tests stop only processes they started.
+- run a termination against a real process in tests. Tests stop only processes they started;
+- make, move or delete a release tag, except on the owner's word.
