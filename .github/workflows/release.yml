@@ -316,6 +316,14 @@ jobs:
               gh release upload "$TAG" "$file"
             fi
           done
+          # A draft is made public only when it holds these files and no other, and with the
+          # prerelease flag of this version, whatever an earlier run or a person left on it.
+          made=$(ls "$RUNNER_TEMP/dist" | sort)
+          held=$(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)
+          if [ "$held" != "$made" ]; then
+            echo "::error::The release holds $(echo $held), not exactly $(echo $made)."
+            exit 1
+          fi
           if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
-            gh release edit "$TAG" --draft=false
+            gh release edit "$TAG" --prerelease="$PRERELEASE" --draft=false
           fi
