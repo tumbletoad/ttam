@@ -59,10 +59,11 @@ those payloads.
 
 ## Platforms that wait
 
-- **macOS** comes after the Linux and Windows releases and their process are established. It needs
-  its own process backend and qualification, not only a binary that compiles: process identity,
-  file ownership, and the keychain, where Claude Code, Antigravity and Cursor keep their sign-ins.
-  macOS packages, signing and notarisation, and Homebrew on macOS wait for that.
+- **macOS** comes after the Linux and Windows releases and their process are established. Its
+  process backend shows Claude Code and Codex sessions on Apple silicon, and each push to main
+  builds `ttam-macOS-ARM64`. Still to come: ending a session, `ttam web`, checking Antigravity,
+  Cursor and Grok there, and the keychain, where Claude Code, Antigravity and Cursor keep their
+  sign-ins. macOS packages, signing and notarisation, and Homebrew on macOS wait for that.
 - **More architectures** than x86-64 are a later decision.
 
 ## First steps

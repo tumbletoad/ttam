@@ -179,7 +179,8 @@ and are never sessions.
   that value shows as `app-server`.
 - **Antigravity** records no client. An `agy` session without a subcommand is `cli`. A session of
   `agy acp` is named after the program that started that server, such as `t3-code` for
-  `T3 Code (Beta).exe`, where Windows proves it did; otherwise, and always on Linux, it is `acp`.
+  `T3 Code (Beta).exe`, where Windows proves it did; otherwise, and always on Linux and macOS, it
+  is `acp`.
   An `agy` process whose arguments could not be read has an unknown surface.
 - **Cursor CLI** sessions are `cli`.
 - **Grok CLI** records no client. A `grok` session without a subcommand, the TUI or `grok -p`, is
@@ -217,8 +218,8 @@ Known limits:
 - A thread that was waiting when TTAM started has a `started` event at its next turn.
 - A thread whose process ends and whose last delegate finishes between two passes ends, and its
   next turn's row starts: no pass saw it wait. At a long interval this is more likely.
-- T3 Code's process is observed on Windows only; on Linux its name may not be recognised, and the
-  row then ends, with a coverage note.
+- T3 Code's process is observed on Windows and macOS; on Linux its name may not be recognised, and
+  the row then ends, with a coverage note.
 
 ### Codex
 
@@ -285,6 +286,23 @@ Known limits:
 - Subagents, compaction and headless `grok -p` were not observed; a subagent's session would show
   as a root.
 - Grok sessions are observed on Windows only; the Linux path is not qualified.
+
+### macOS
+
+On macOS (Apple silicon) TTAM shows Claude Code and Codex sessions, those T3 Code hosts among
+them, each named after its thread. Known limits:
+
+- Ending a session and `ttam web` are not there yet: `x` and `ttam kill` answer that ending is not
+  supported on this system.
+- Antigravity, Cursor CLI and Grok CLI sessions are not checked: COVERAGE says that TTAM cannot
+  ask which process holds their session files there.
+- A Claude Code registration names its process's start to the second, so a Claude Code process
+  that takes over an ended session's PID within the same second would be taken for it.
+- Another user's processes on the same Mac are not read, so their sessions are not seen.
+- A T3 Code thread renamed after its session started may keep its earlier name in the row.
+- Sign-ins kept in the keychain are not read; [account usage](account-usage.md) says what TTAM
+  asks instead.
+- Intel Macs are not checked.
 
 ## What TTAM reads
 
@@ -411,7 +429,7 @@ picks another. It is optional, and only the [settings page](#settings-page) writ
 are errors. Every key is optional; this shows the defaults, and the other keys commented out:
 
 ```toml
-# interval_seconds = 3  # 0.25 to 60; the default is 1 on Linux and 3 on Windows
+# interval_seconds = 3  # 0.25 to 60; the default is 3 on Windows and 1 elsewhere
 theme = "auto"          # auto, dark, light or ansi
 
 [panes]                # shown at start; AGENTS always shows, DETAILS while a session is selected

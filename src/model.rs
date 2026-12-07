@@ -5,7 +5,8 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, PartialOrd, Ord)]
 pub struct ProcessKey {
     pub pid: u32,
-    /// Native creation identity: Linux start ticks or Windows creation FILETIME.
+    /// Native creation identity: Linux start ticks, the Windows creation
+    /// FILETIME or the macOS start in microseconds since the epoch.
     /// A decimal string in JSON, since a FILETIME exceeds 2^53.
     #[serde(with = "crate::wire::decimal")]
     pub started: u64,

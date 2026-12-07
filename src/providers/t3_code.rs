@@ -485,6 +485,19 @@ pub(crate) mod tests {
         assert_eq!(waiting(alone, &[shell, cli.clone()]), (vec![], true));
         let later = process(10, 5, None, "C:/Programs/T3 Code/T3 Code (Beta).exe");
         assert_eq!(waiting(alone, &[later, cli.clone()]), (vec![], true));
+        // On macOS T3 Code's server, in its app bundle, starts Claude Code
+        // itself.
+        let app = process(
+            50,
+            1,
+            None,
+            "/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)",
+        );
+        let mac_cli = process(51, 2, Some(50), "/Users/u/.local/bin/claude");
+        let on_mac = [row("delegate", mac_cli.key)];
+        let (paused, unhosted) = waiting(&on_mac, &[app.clone(), mac_cli]);
+        assert_eq!(paused[0].host, app.key);
+        assert!(!unhosted);
         // A Codex delegate, the only row, reaches T3 Code through the
         // shell and the launcher T3 Code starts it with, each created
         // before its child.

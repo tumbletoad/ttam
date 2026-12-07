@@ -2,14 +2,6 @@
 //!
 //! Process names classify candidates only. A provider session still needs native
 //! ownership evidence. Command lines remain internal and never enter diagnostics.
-#![cfg_attr(
-    not(any(target_os = "linux", windows)),
-    expect(
-        dead_code,
-        unused_imports,
-        reason = "what the Linux and Windows backends share has no backend to serve here"
-    )
-)]
 
 use crate::model::{
     Diagnostic, Home, Missed, OwnerProcess, OwnershipResult, ProcessInfo, ProcessKey, ProcessRole,
@@ -24,9 +16,18 @@ use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, Upda
 mod held;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod open_files;
 pub use held::{FileOwners, Holders, Rotation};
 #[cfg(windows)]
 mod windows;
+/// The backend whose reads take the same form on Linux and macOS.
+#[cfg(target_os = "linux")]
+use linux as unix_backend;
+#[cfg(target_os = "macos")]
+use macos as unix_backend;
 
 const MAX_PROCESSES: usize = 16_384;
 pub const MAX_ARGUMENTS: usize = 128;
@@ -69,6 +70,12 @@ pub fn start_ticks_window_ms(ticks: u64, boot_s: u64, hz: u64) -> Option<(u64, u
     Some((earliest, latest))
 }
 
+/// The Unix-ms interval `(earliest, latest)` that contains a macOS process
+/// start, which the kernel keeps in microseconds since the epoch.
+pub fn microseconds_window_ms(microseconds: u64) -> (u64, u64) {
+    (microseconds / 1_000, microseconds.div_ceil(1_000))
+}
+
 /// Earliest creation instant and its uncertainty from the native token, or
 /// sysinfo's whole-second start time with a conservative uncertainty.
 fn creation_window(token: u64, boot: Option<(u64, u64)>, sysinfo_s: u64) -> (u64, u64) {
@@ -77,7 +84,12 @@ fn creation_window(token: u64, boot: Option<(u64, u64)>, sysinfo_s: u64) -> (u64
         let _ = boot;
         filetime_window_ms(token)
     };
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let window = {
+        let _ = boot;
+        Some(microseconds_window_ms(token)).filter(|(earliest, _)| *earliest > 0)
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
     let window = boot.and_then(|(boot_s, hz)| start_ticks_window_ms(token, boot_s, hz));
     match window {
         Some((earliest, latest)) => (earliest, latest - earliest),
@@ -164,7 +176,7 @@ impl Platform {
     /// and, for Antigravity, its arguments, once per process whose home was
     /// found to exist, and note each usage query of a TTAM instance. Only
     /// the variables that decide these are read; nothing else is kept.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn read_provider_homes(&mut self, processes: &mut [ProcessInfo]) {
         for process in processes.iter_mut() {
             let Some(provider) = provider_for_process(process) else {
@@ -210,7 +222,7 @@ impl Platform {
 
     fn scan_now(&mut self) -> ProcessSnapshot {
         let mut result = ProcessSnapshot::default();
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             result.diagnostics.push(Diagnostic::warning(
                 "platform",
@@ -220,7 +232,7 @@ impl Platform {
             result
         }
 
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             // A fresh inventory each scan: sysinfo keeps a Windows entry's
             // name when a new process takes over its PID.
@@ -254,7 +266,7 @@ impl Platform {
 
     /// The snapshot of the inventory a scan took: every process's PID and
     /// name, and the parent PID of those that name one.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn scan_listed(
         &mut self,
         listed: HashMap<sysinfo::Pid, String>,
@@ -370,7 +382,7 @@ impl Platform {
             let mut missing_executable = 0;
             #[cfg(target_os = "linux")]
             let boot = linux::boot_clock();
-            #[cfg(windows)]
+            #[cfg(not(target_os = "linux"))]
             let boot = None;
             let mut candidates = Vec::with_capacity(before.len());
             for (pid, started) in before {
@@ -424,9 +436,9 @@ impl Platform {
                 // Read inside the identity bracket, as below. sysinfo drops
                 // empty arguments and keeps an earlier list when a read
                 // gives none, and either can make a server look like a CLI.
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if mode_from_arguments(&info) {
-                    info.args = linux::arguments(key.pid)
+                    info.args = unix_backend::arguments(key.pid)
                         .map(|args| kept_arguments(args.iter().map(|arg| arg.as_os_str())))
                         .unwrap_or_default();
                 }
@@ -509,7 +521,7 @@ fn reused(entries: &HashMap<sysinfo::Pid, u64>, before: &[(sysinfo::Pid, u64)]) 
 /// existed, so also when `name` was read. On Linux a process whose parent
 /// exits is given another parent, a subreaper or PID 1, and nothing records
 /// the first one, so no name is claimed there.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn launcher(
     child: ProcessKey,
     parent: Option<u32>,
@@ -536,8 +548,8 @@ fn launched_by(child: u64, parent: std::io::Result<Option<u64>>) -> bool {
 /// The exact owners of the home's Codex sessions. Once `stop` is set the
 /// answer may be incomplete: Windows asks the kernel once per writer lock,
 /// at most a pass's share of them in the order `rotation` keeps, and checks
-/// `stop` between them, while the bounded Linux read of `/proc` runs to its
-/// end.
+/// `stop` between them, while the bounded walk over descriptors on Linux and
+/// macOS runs to its end.
 pub fn codex_owners(
     home: &Home,
     processes: &[ProcessInfo],
@@ -545,16 +557,16 @@ pub fn codex_owners(
     rotation: &mut Rotation,
     stop: &AtomicBool,
 ) -> OwnershipResult {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         let _ = (missed, rotation, stop);
-        linux::codex_owners(home, processes)
+        unix_backend::codex_owners(home, processes)
     }
     #[cfg(windows)]
     {
         windows::codex_owners(home, processes, missed, rotation, stop)
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = (home, processes, missed, rotation, stop);
         OwnershipResult {
@@ -605,7 +617,7 @@ pub fn file_owners(
 /// that environment carries [`USAGE_QUERY_VARIABLE`]. `None` when the
 /// environment could not be read; a `None` home when it was read but does
 /// not settle the home.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn read_provider_home(
     provider: Provider,
     process: &ProcessInfo,
@@ -617,7 +629,7 @@ fn read_provider_home(
         Provider::Cursor => &["CURSOR_CONFIG_DIR", "XDG_CONFIG_HOME"],
         _ => provider.spec().home_variable.as_slice(),
     };
-    #[cfg(target_os = "linux")]
+    #[cfg(not(windows))]
     let (user_variable, on_windows) = ("HOME", false);
     #[cfg(windows)]
     let (user_variable, on_windows) = ("USERPROFILE", true);
@@ -626,8 +638,8 @@ fn read_provider_home(
         .copied()
         .chain([user_variable, USAGE_QUERY_VARIABLE])
         .collect();
-    #[cfg(target_os = "linux")]
-    let mut values = linux::environment_variables(pid, &names).ok()?;
+    #[cfg(not(windows))]
+    let mut values = unix_backend::environment_variables(pid, &names).ok()?;
     #[cfg(windows)]
     let mut values = windows::environment_variables(pid, &names).ok()?;
     // Only the value TTAM sets: another one is not its mark.
@@ -698,6 +710,10 @@ pub const CODEX_LEGACY_OWNER_LINUX: &str =
     "open legacy rollout descriptor; native process start ticks verified";
 pub const CODEX_WRITER_OWNER_WINDOWS: &str =
     "open per-thread writer resource; PID and creation FILETIME verified";
+pub const CODEX_WRITER_OWNER_MACOS: &str =
+    "open per-thread writer resource; PID and native start time verified";
+pub const CODEX_LEGACY_OWNER_MACOS: &str =
+    "open legacy rollout descriptor; PID and native start time verified";
 pub const ANTIGRAVITY_OWNER_LINUX: &str =
     "open conversation database; native process start ticks verified";
 pub const ANTIGRAVITY_OWNER_WINDOWS: &str =
@@ -739,8 +755,8 @@ pub const ANTIGRAVITY_LOCK_OWNER: &str = if cfg!(windows) {
 /// The current boot's namespace for row IDs, on Linux only: creation tokens
 /// there are start ticks since boot, so a PID and token can recur after a
 /// reboot. Derived from `/proc/sys/kernel/random/boot_id` and read once per
-/// TTAM process. `None` on Windows, whose creation FILETIME is absolute,
-/// and when the boot ID cannot be read.
+/// TTAM process. `None` on Windows and macOS, whose creation tokens are
+/// absolute, and when the boot ID cannot be read.
 pub fn boot_namespace() -> Option<&'static str> {
     #[cfg(target_os = "linux")]
     {
@@ -764,11 +780,11 @@ pub fn boot_namespace() -> Option<&'static str> {
 /// tokens, rather than PID existence or cached process metadata, decide whether
 /// the same process is still alive.
 pub fn verify_process(key: ProcessKey) -> std::io::Result<bool> {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
         creation_token(key.pid).map(|current| current == Some(key.started))
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = key;
         Err(std::io::Error::new(
@@ -992,7 +1008,7 @@ fn t3_code_name(name: &str) -> bool {
 /// candidate: T3 Code starts Codex through one (docs/design.md), and the scan
 /// reads it so that Codex's chain of parents reaches T3 Code. The parent PIDs
 /// are the inventory's, unverified: the chain is checked by creation times.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn t3_code_shells(
     listed: &HashMap<sysinfo::Pid, String>,
     parents: &HashMap<sysinfo::Pid, sysinfo::Pid>,
@@ -1200,7 +1216,7 @@ fn runtime(executable: &Path) -> bool {
 /// TTAM then reads itself: an agy, a native codex or the Cursor CLI's
 /// runtime. Any other runtime's provider rests on its arguments, and kill
 /// never takes one for a CLI.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn mode_from_arguments(process: &ProcessInfo) -> bool {
     match provider_for_process(process) {
         Some(Provider::Antigravity | Provider::Codex) => !runtime(&process.executable),
@@ -1424,7 +1440,8 @@ pub fn rejected_candidate(process: &ProcessInfo) -> Option<(Provider, &'static s
 
 /// The process domain this machine writes into Claude registrations'
 /// `pidDomain`: `linux:<machine-id>:pid:[<pid namespace>]` or
-/// `win32:<host name>` (observed 2026-11-13, Claude Code 2.1.31x-2.1.32x).
+/// `win32:<host name>` (observed 2026-11-13, Claude Code 2.1.31x-2.1.32x),
+/// or `darwin` (2026-12-07, Claude Code 2.1.337).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PidDomain {
     pub platform: &'static str,
@@ -1457,6 +1474,14 @@ impl PidDomain {
                 namespace,
             }
         }
+        #[cfg(target_os = "macos")]
+        {
+            Self {
+                platform: "darwin",
+                host: None,
+                namespace: None,
+            }
+        }
         #[cfg(windows)]
         {
             Self {
@@ -1468,7 +1493,7 @@ impl PidDomain {
                 namespace: None,
             }
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             Self::default()
         }
@@ -1541,9 +1566,9 @@ fn file_name(path: &Path) -> String {
 
 /// The creation token of the process that holds `pid`, and that process's
 /// CPU time, read with it. `None` when no running process holds the PID.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn identity(pid: u32) -> std::io::Result<Option<(u64, Option<CpuReading>)>> {
-    linux::identity(pid)
+    unix_backend::identity(pid)
 }
 
 #[cfg(windows)]
@@ -1554,6 +1579,12 @@ fn identity(pid: u32) -> std::io::Result<Option<(u64, Option<CpuReading>)>> {
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) fn creation_token(pid: u32) -> std::io::Result<Option<u64>> {
     Ok(identity(pid)?.map(|(started, _)| started))
+}
+
+/// The cheaper read of the kernel's process record, without the CPU time.
+#[cfg(target_os = "macos")]
+pub(crate) fn creation_token(pid: u32) -> std::io::Result<Option<u64>> {
+    macos::start(pid)
 }
 
 /// Whether this process runs elevated, or `None` when its token cannot say.
@@ -1587,7 +1618,7 @@ fn writer_session(path: &Path) -> Option<String> {
     uuid(path.file_name()?.to_str()?.strip_suffix(".lock")?)
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn rollout_session(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     let stem = name.strip_prefix("rollout-")?.strip_suffix(".jsonl")?;
@@ -1653,13 +1684,13 @@ pub(crate) mod tests {
 
     /// The live window for this test process ends at or before now and
     /// began no more than an hour ago.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn live_creation_window_holds_this_process_start() {
         let token = creation_token(std::process::id()).unwrap().unwrap();
         #[cfg(target_os = "linux")]
         let boot = linux::boot_clock();
-        #[cfg(windows)]
+        #[cfg(not(target_os = "linux"))]
         let boot = None;
         let (earliest, uncertainty) = creation_window(token, boot, 0);
         let now = crate::model::now_ms();
@@ -1690,9 +1721,20 @@ pub(crate) mod tests {
             Some((second_ms + 900, second_ms + 900 + 1_000 + 10))
         );
         assert_eq!(start_ticks_window_ms(ticks, boot_s, 0), None);
+        // macOS: microseconds since the epoch.
+        let microseconds = (second_ms + 900) * 1_000 + 500;
+        assert_eq!(
+            microseconds_window_ms(microseconds),
+            (second_ms + 900, second_ms + 901)
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            creation_window(microseconds, None, 1_794_000_000),
+            (second_ms + 900, 1)
+        );
         // Without native evidence the whole-second value gets a wide window,
         // and an unknown start stays unknown.
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
             assert_eq!(
                 creation_window(ticks, None, 1_794_000_000),
@@ -1871,7 +1913,7 @@ pub(crate) mod tests {
         }
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn the_shell_between_t3_code_and_a_candidate_is_read_and_no_other() {
         let pid = sysinfo::Pid::from_u32;
@@ -2153,12 +2195,45 @@ pub(crate) mod tests {
         assert!(PidDomain::default().check(Some("linux:aaaa")).is_err());
     }
 
+    /// `command` started with its input and output piped, once it answered a
+    /// line: `spawn` can return before the new program's arguments are set up.
+    #[cfg(unix)]
+    pub(crate) fn answering(command: &mut std::process::Command) -> std::process::Child {
+        use std::io::{BufRead, Write};
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut child = loop {
+            let spawned = command
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            match spawned {
+                // A test that forks while another writes a program it runs gives
+                // its child that file open for writing until the child execs.
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                spawned => break spawned.unwrap(),
+            }
+        };
+        writeln!(child.stdin.as_mut().unwrap(), "ready").unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line, "ready\n");
+        child
+    }
+
     /// A child this test spawns itself: the test binary re-run as a sleeper.
     /// Tests only ever end processes made this way.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub(crate) struct Sleeper(std::process::Child);
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     impl Sleeper {
         pub(crate) fn start() -> Self {
             let child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -2211,12 +2286,14 @@ pub(crate) mod tests {
             }
         }
 
+        #[cfg(any(target_os = "linux", windows))]
         pub(crate) fn running(&mut self) -> bool {
             self.0.try_wait().unwrap().is_none()
         }
 
         /// Wait for the exit and check that it came from outside: the
         /// sleeper never exits on its own within the test.
+        #[cfg(any(target_os = "linux", windows))]
         pub(crate) fn assert_ended_by_us(&mut self) {
             let status = self.0.wait().unwrap();
             #[cfg(windows)]
@@ -2229,7 +2306,7 @@ pub(crate) mod tests {
         }
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     impl Drop for Sleeper {
         fn drop(&mut self) {
             // Our own child only, through its std handle.
@@ -2246,7 +2323,7 @@ pub(crate) mod tests {
         if !agy.exists() {
             std::fs::copy(program, &agy).unwrap();
         }
-        linux::answering(std::process::Command::new(&agy).args(args))
+        answering(std::process::Command::new(&agy).args(args))
     }
 
     #[cfg(target_os = "linux")]
@@ -2320,7 +2397,7 @@ pub(crate) mod tests {
         }
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn an_inventory_that_lists_not_even_this_process_may_have_missed_any() {
         // A refresh that fails lists no process.
@@ -2387,7 +2464,7 @@ pub(crate) mod tests {
         assert!(after.iter().all(Option::is_some), "{after:?}");
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_busy_process_shows_about_one_core_and_an_idle_one_about_none() {
         let idle = Sleeper::start();
@@ -2661,12 +2738,12 @@ pub(crate) mod tests {
         }
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     type EnvironmentRead = std::io::Result<Vec<Option<std::ffi::OsString>>>;
 
     /// A sleeper with the given environment changes, and a reader of its
     /// environment.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn sleeper_with(
         env: &[(String, std::ffi::OsString)],
     ) -> (std::process::Child, impl Fn(&[&str]) -> EnvironmentRead) {
@@ -2688,9 +2765,9 @@ pub(crate) mod tests {
             .unwrap();
         let pid = child.id();
         let read = move |names: &[&str]| {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             {
-                linux::environment_variables(pid, names)
+                unix_backend::environment_variables(pid, names)
             }
             #[cfg(windows)]
             {
@@ -2700,7 +2777,7 @@ pub(crate) mod tests {
         (child, read)
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_running_process_environment_gives_exactly_the_named_variables() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2743,6 +2820,7 @@ pub(crate) mod tests {
         assert!(read(&["CODEX_HOME"]).is_err());
     }
 
+    /// macOS refuses to start a process with an environment this large.
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn an_environment_beyond_the_read_limit_is_not_read() {
@@ -2814,7 +2892,7 @@ pub(crate) mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_process_home_that_does_not_exist_yet_is_read_again_until_it_does() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2901,7 +2979,7 @@ pub(crate) mod tests {
     /// Claude Code with the same name and arguments and another value of
     /// the variable is an
     /// agent candidate.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_process_with_the_usage_query_marker_is_never_an_agent_candidate() {
         let tmp = tempfile::tempdir().unwrap();

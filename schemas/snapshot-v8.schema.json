@@ -157,7 +157,7 @@
         "pid": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "started": {
           "$ref": "#/$defs/DecimalU64",
-          "description": "Linux start ticks or the Windows creation FILETIME. Opaque; compare for equality only."
+          "description": "Linux start ticks, the Windows creation FILETIME or the macOS start in microseconds since the epoch. Opaque; compare for equality only."
         }
       }
     },
