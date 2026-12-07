@@ -1259,7 +1259,7 @@ pub(crate) mod tests {
             ),
             ("CLAUDE_CODE_REMOTE", "CLAUDE_CODE_REMOTE_SYNTHETIC"),
         ];
-        let not_read = |environment: &[(&str, &str)], files: &dyn Fn(&Path)| {
+        let not_read = |environment: &[(&str, &str)], files: &dyn Fn(&Path), store: Unread| {
             let (transport, asked) = scripted(vec![]);
             let home = home_in(&valid(), Environment::of(environment.iter().copied()));
             files(home.dir.path());
@@ -1270,7 +1270,7 @@ pub(crate) mod tests {
             assert!(
                 matches!(
                     query,
-                    Query::Unreadable(Failure::NotReadHere(Unread::Elsewhere))
+                    Query::Unreadable(Failure::NotReadHere(found)) if found == store
                 ),
                 "{case}: {query:?}"
             );
@@ -1279,31 +1279,48 @@ pub(crate) mod tests {
         };
         for (known, invented) in families {
             for name in [known, invented] {
-                not_read(&[(name, "1")], &|_| {});
+                not_read(&[(name, "1")], &|_| {}, Unread::Elsewhere);
             }
         }
         // Windows finds a variable under any case of its name, and lists it
         // as it was set.
-        not_read(&[("anthropic_api_key", "1")], &|_| {});
-        not_read(&[("Claude_Code_Use_Bedrock", "1")], &|_| {});
+        not_read(&[("anthropic_api_key", "1")], &|_| {}, Unread::Elsewhere);
+        not_read(
+            &[("Claude_Code_Use_Bedrock", "1")],
+            &|_| {},
+            Unread::Elsewhere,
+        );
         // The files that say the sign-in is kept elsewhere, looked at for
         // each query.
-        not_read(&[], &|home| {
-            std::fs::write(home.join(".config.json"), "{}").unwrap();
-        });
+        not_read(
+            &[],
+            &|home| {
+                std::fs::write(home.join(".config.json"), "{}").unwrap();
+            },
+            Unread::Elsewhere,
+        );
+        // The account file says the Credential Manager holds the sign-in.
         #[cfg(windows)]
-        not_read(&[], &|home| {
-            std::fs::write(
-                home.join(".claude.json"),
-                account_file(ACCOUNT, ORGANIZATION, true),
-            )
-            .unwrap();
-        });
+        not_read(
+            &[],
+            &|home| {
+                std::fs::write(
+                    home.join(".claude.json"),
+                    account_file(ACCOUNT, ORGANIZATION, true),
+                )
+                .unwrap();
+            },
+            Unread::Keyring,
+        );
         #[cfg(target_os = "linux")]
         for remote in [".oauth_token", ".api_key"] {
-            not_read(&[], &|home| {
-                std::fs::write(home.join("remote").join(remote), "synthetic").unwrap();
-            });
+            not_read(
+                &[],
+                &|home| {
+                    std::fs::write(home.join("remote").join(remote), "synthetic").unwrap();
+                },
+                Unread::Elsewhere,
+            );
         }
         assert_eq!(
             RESETS.failure(Failure::NotReadHere(Unread::Elsewhere)),
