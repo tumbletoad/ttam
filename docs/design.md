@@ -730,9 +730,12 @@ another user's process. Observed with test processes only:
 - The libproc wrapper answers the errno itself, not -1. Apple's header counts it as private, so
   TTAM looks it up when it first needs it.
 
-The one difference from a pidfd: if the PID and its 32-bit version both came round again between
-reading the token and the signal, the kernel would take the new holder for the old one. That
-needs about four billion process starts within the milliseconds between the two calls.
+The one difference from a pidfd: the token keeps the PID version the process was given at its
+fork or its last exec, from a counter the whole system shares, which wraps after 2^32 steps. Most
+of those steps can pass before TTAM reads the token, over the life of a long session. What must
+then happen in the milliseconds between reading the token and the signal: the process exits and
+is reaped, and a new process takes the same PID just as the counter gives out that same version
+again. The kernel would take the new process for the old one.
 
 ## Provider databases
 

@@ -533,10 +533,13 @@ output mode flag.
 and `--force` sends SIGKILL. A suspended agent receives SIGTERM only when it resumes, and the
 confirmation says so; TTAM never resumes it. On Linux the signal goes through a pidfd (kernel 5.3
 or later): where a sandbox or an old kernel blocks it, or `/proc` belongs to another PID
-namespace, nothing is sent. On macOS it goes by the process's audit token: the kernel delivers it
-only while the PID still belongs to the process TTAM checked, and not once that process has
-started another program. Where macOS does not offer this, `x` and `ttam kill` refuse before they
-ask. Windows has only forced termination.
+namespace, nothing is sent. On macOS it goes by the process's audit token: as it delivers the
+signal, the kernel checks that the PID still belongs to the process TTAM checked and that this
+process has not started another program since. It tells a new process on the same PID by a
+counter of process starts, which could give a new process the old one's number again only after
+about four billion starts on the Mac ([design notes](design.md#ending-a-process)). Where macOS
+does not offer this, `x` and `ttam kill` refuse before they ask. Windows has only forced
+termination.
 
 ### In the live view
 
