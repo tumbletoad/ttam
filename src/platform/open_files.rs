@@ -144,6 +144,9 @@ pub(super) fn file_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
     identity: impl FnMut(u32) -> io::Result<Option<u64>>,
     open_files: impl FnMut(u32) -> io::Result<I>,
 ) -> FileOwners {
+    if files.is_empty() {
+        return FileOwners::default();
+    }
     let mut index: HashMap<(u64, u64), Vec<usize>> = HashMap::new();
     let mut unread = vec![false; files.len()];
     for (n, file) in files.iter().enumerate() {
@@ -300,6 +303,39 @@ fn session_resource(home: &Path, target: &Path) -> Option<(String, Option<PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An open file no walk reaches.
+    struct Unread;
+
+    impl OpenFile for Unread {
+        fn path(&self) -> io::Result<PathBuf> {
+            unreachable!("no open file is read")
+        }
+        fn identity(&self) -> io::Result<(u64, u64)> {
+            unreachable!("no open file is read")
+        }
+    }
+
+    /// Before a process opened its first session there is nothing to ask
+    /// about, and no candidate's files are read.
+    #[test]
+    fn no_question_walks_no_process() {
+        let key = ProcessKey {
+            pid: 42,
+            started: 99,
+        };
+        let found = file_owners(
+            &[],
+            &[key],
+            &Missed::default(),
+            |_| unreachable!("no file to look at"),
+            |_| unreachable!("no process to check"),
+            |_| -> io::Result<std::iter::Empty<io::Result<Unread>>> {
+                unreachable!("no process to walk")
+            },
+        );
+        assert_eq!(found, FileOwners::default());
+    }
 
     #[test]
     fn resource_matching_is_scoped_to_the_configured_home() {
