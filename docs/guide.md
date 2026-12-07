@@ -607,7 +607,7 @@ This page can end sessions. Keep the link private.
 Ctrl-C stops it.
 ```
 
-It runs on Linux and Windows only, takes the live view's options such as `--interval`, `--config`
+It runs on Linux, macOS and Windows, takes the live view's options such as `--interval`, `--config`
 and `--live-usage`, and refuses `--once`, `--json`, `--plain` and `--theme`. `ttam web --demo`
 serves the synthetic demo, whose page ends nothing.
 

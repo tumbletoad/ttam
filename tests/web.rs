@@ -826,7 +826,7 @@ fn web_is_a_documented_command_whose_link_can_end_sessions() {
         "cannot change a setting",
         "elevated",
         "Ctrl-C stops it",
-        "Linux and Windows",
+        "Linux, macOS and Windows",
     ] {
         assert!(own.contains(fact), "{fact}: {own}");
     }

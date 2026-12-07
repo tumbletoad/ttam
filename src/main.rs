@@ -331,8 +331,8 @@ enum Command {
     /// also without the page's dialog. It cannot change a setting or ask for
     /// a usage refresh. A pass runs only while an open page asks, at
     /// --interval, and account usage is queried as in the terminal view.
-    /// Ctrl-C stops it. Runs on Linux and Windows; on Windows it does not
-    /// run elevated, except with --demo, whose page ends nothing.
+    /// Ctrl-C stops it. Runs on Linux, macOS and Windows; on Windows it does
+    /// not run elevated, except with --demo, whose page ends nothing.
     #[command(
         mut_arg("once", |arg| arg.hide(true)),
         mut_arg("json", |arg| arg.hide(true)),
