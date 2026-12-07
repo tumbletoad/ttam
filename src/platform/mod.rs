@@ -1275,11 +1275,12 @@ fn mode_from_arguments(process: &ProcessInfo) -> bool {
 }
 
 /// Why kill must not end `key` as `provider`'s CLI after all, by its
-/// executable and arguments read again now. `None` also when the PID holds
-/// another process now, or none, which the identity check right before the
-/// action refuses. Kill reads them after [`arm`]: on macOS a program the
-/// process starts after this read makes its audit token stale, so the
-/// signal never reaches a program that was not read.
+/// executable and arguments read again now, after [`arm`]. On macOS a
+/// program the process starts after this read makes its audit token stale,
+/// so the signal reaches no program that was not read. A read that does not
+/// find the process `key` names refuses too: on Linux a pidfd still
+/// reaches a process that `/proc` no longer shows, as after an exec that
+/// changed its credentials.
 pub fn refusal_by_arguments_now(key: ProcessKey, provider: Provider) -> Option<&'static str> {
     let read_again = match provider {
         Provider::Antigravity | Provider::Codex => true,
@@ -1292,7 +1293,9 @@ pub fn refusal_by_arguments_now(key: ProcessKey, provider: Provider) -> Option<&
         return None;
     }
     match crate::watch::reading(crate::watch::Subject::Process(key.pid), || process_now(key)) {
-        Ok(None) => None,
+        Ok(None) => Some(
+            "not confirmed as the process that was checked when its executable and arguments were read again",
+        ),
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         Ok(Some(process)) if provider != Provider::Claude && !mode_from_arguments(&process) => {
             Some("not the agent's own CLI, as its executable read again shows")
@@ -3273,6 +3276,29 @@ pub(crate) mod tests {
         );
         std::thread::sleep(Duration::from_millis(100));
         assert!(sleeper.running(), "nothing was sent");
+    }
+
+    /// After the check, a read that finds the PID without the process it
+    /// names refuses: the handle armed before it is not used.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn a_read_again_that_cannot_confirm_the_process_refuses() {
+        let mut sleeper = Sleeper::start();
+        let key = sleeper.key();
+        for provider in [Provider::Codex, Provider::Antigravity] {
+            let why = refusal_by_arguments_now(
+                ProcessKey {
+                    started: key.started + 1,
+                    ..key
+                },
+                provider,
+            );
+            assert!(
+                why.is_some_and(|why| why.contains("not confirmed")),
+                "{why:?}"
+            );
+        }
+        assert!(sleeper.running());
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
