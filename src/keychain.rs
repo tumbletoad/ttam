@@ -271,11 +271,12 @@ impl Keychain {
         }
     }
 
-    /// The login keychain's path as the tool prints it, when it is a file.
-    fn named(&self) -> Option<String> {
+    /// The bytes of the login keychain's path as the tool names it, when it
+    /// is a file.
+    fn named(&self) -> Option<Vec<u8>> {
         let path = std::fs::canonicalize(&self.0.file).ok()?;
         let file = std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_file());
-        file.then(|| path.to_str().map(str::to_owned)).flatten()
+        file.then(|| path.into_os_string().into_encoded_bytes())
     }
 }
 
@@ -290,17 +291,56 @@ enum Ran {
 }
 
 /// Whether the attributes the tool printed are of `item` in the keychain
-/// at `login`, and of no other.
-fn of(attributes: &[u8], login: &str, item: &Item) -> bool {
+/// whose path is `login`, and of no other.
+fn of(attributes: &[u8], login: &[u8], item: &Item) -> bool {
     let Ok(attributes) = std::str::from_utf8(attributes) else {
         return false;
     };
     let mut lines = attributes.lines();
-    lines.next() == Some(&format!("keychain: \"{login}\"")[..])
+    let keychain = lines
+        .next()
+        .and_then(|line| line.strip_prefix("keychain: "));
+    let named = match keychain.and_then(|path| printed(path.as_bytes())) {
+        Some(Printed::Text(path)) => path == login,
+        Some(Printed::Hex(path)) => {
+            Secret::from_hex(path).is_some_and(|path| path.bytes() == login)
+        }
+        None => false,
+    };
+    named
         && lines
             .clone()
             .any(|line| line == format!("    \"svce\"<blob>=\"{}\"", item.service))
         && lines.any(|line| line == format!("    \"acct\"<blob>=\"{}\"", item.account))
+}
+
+/// A value as the tool prints it: between quotes when every byte is
+/// printable (a backslash is not), else `0x` and its hex, then two spaces
+/// and, between quotes, its bytes with those that are not printable
+/// escaped.
+enum Printed<'a> {
+    Text(&'a [u8]),
+    Hex(&'a [u8]),
+}
+
+/// `value` as the tool prints it. `None` for anything else, such as output
+/// cut short: a value whose closing quote is missing, or with a line break
+/// inside, which the tool escapes.
+fn printed(value: &[u8]) -> Option<Printed<'_>> {
+    if value.contains(&b'\n') {
+        return None;
+    }
+    if let Some(text) = value.strip_prefix(b"\"") {
+        return text.strip_suffix(b"\"").map(Printed::Text);
+    }
+    let digits = value.strip_prefix(b"0x")?;
+    let end = digits
+        .iter()
+        .position(|digit| !digit.is_ascii_hexdigit())
+        .unwrap_or(digits.len());
+    let (hex, echo) = digits.split_at(end);
+    echo.strip_prefix(b"  \"")?.strip_suffix(b"\"")?;
+    Some(Printed::Hex(hex))
 }
 
 /// The secret in what the tool printed apart from the attributes, when it
@@ -505,6 +545,43 @@ pub(crate) mod tests {
         assert_eq!(runs(dir.path()), 0);
     }
 
+    /// A login keychain whose path is not ASCII, as in a user folder with
+    /// an accent or another script, is printed in hex: it is the login
+    /// keychain all the same, and another keychain printed so is not.
+    #[cfg(unix)]
+    #[test]
+    fn a_login_keychain_whose_path_is_not_ascii_is_named_in_hex() {
+        /// `path` as the tool prints a value with a byte that is not
+        /// printable: its hex, and an echo with those bytes in octal.
+        fn in_hex(path: &Path) -> (String, String) {
+            let bytes = path.as_os_str().as_encoded_bytes();
+            let hex = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
+            let echo = bytes
+                .iter()
+                .map(|&byte| match byte {
+                    b' '..=b'~' if byte != b'\\' => char::from(byte).to_string(),
+                    _ => format!("\\{byte:03o}"),
+                })
+                .collect();
+            (hex, echo)
+        }
+        let root = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(root.path())
+            .unwrap()
+            .join("Ren\u{e9} \u{30c6}");
+        std::fs::create_dir(&dir).unwrap();
+        let login = dir.join("synthetic.keychain-db");
+        let other = dir.join("other.keychain-db");
+        for (keychain, read) in [(&login, "found"), (&other, "withheld")] {
+            let (hex, echo) = in_hex(keychain);
+            let body = format!(
+                "printf 'keychain: 0x%s  \"%s\"\\nattributes:\\n    \"acct\"<blob>=\"%s\"\\n    \"svce\"<blob>=\"%s\"\\n' '{hex}' '{echo}' \"$acct\" \"$svce\"; printf 'password: \"%s\"\\n' synthetic >&2"
+            );
+            let keychain = standing_in(&dir, &body, TIME_LIMIT);
+            assert_eq!(run(&keychain).0, read, "{body}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_item_not_found_is_looked_for_again() {
@@ -632,13 +709,16 @@ pub(crate) mod tests {
 
     /// The real tool, against a keychain file of the test's own, never the
     /// login keychain: an item the tool saved is read as the apps read
-    /// theirs. Every item here lets the tool read it and the keychain stays
-    /// unlocked, so nothing can bring a dialog.
+    /// theirs, also from a folder whose name is not ASCII. Every item here
+    /// lets the tool read it and the keychain stays unlocked, so nothing can
+    /// bring a dialog.
     #[cfg(target_os = "macos")]
     #[test]
     fn the_tool_reads_an_item_it_saved_in_a_keychain_of_the_tests_own() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("synthetic.keychain-db");
+        let folder = dir.path().join("Ren\u{e9}");
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("synthetic.keychain-db");
         let tool = |args: &[&str]| {
             Command::new(TOOL)
                 .args(args)

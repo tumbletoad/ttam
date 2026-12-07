@@ -703,7 +703,8 @@ lists alone, no secret read:
   it is given. With `-g` it prints the attributes, the first line
   `keychain: "<resolved path>"` naming where it found the item, and the secret apart on standard
   error: `password: "<secret>"` when every byte is printable, a backslash not being one, else
-  `password: 0x<HEX>  "<escaped>"`, and `password: ` when empty. Its exit code is the low byte
+  `password: 0x<HEX>  "<escaped>"`, and `password: ` when empty. The path takes the same two
+  forms: a folder that is not ASCII prints it in hex (seen on macOS 27.2). Its exit code is the low byte
   of the error: 44 for no such item, also for a keychain file that is not there, 36 for a locked
   keychain or no interaction allowed, 51 for a failed authorization and 128 for a dialog
   cancelled.
