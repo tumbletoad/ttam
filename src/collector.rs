@@ -1503,7 +1503,9 @@ mod tests {
         let start = now_ms() - 60_000;
         let idle =
             serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start - 5});
-        let late = serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start + 4_000});
+        // One field more than `idle`, so the file changes size: a rewrite of
+        // the same size within one tick of the file clock reads as unchanged.
+        let late = serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start + 4_000, "updatedAt": start + 4_000});
         let busy = serde_json::json!({"status": "busy"});
         let probe: &[&str] = &["claude", "--print", "--no-session-persistence"];
         let sources: [(&str, &[&str], serde_json::Value, bool, bool); 7] = [
