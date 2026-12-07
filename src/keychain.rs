@@ -24,9 +24,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const TOOL: &str = "/usr/bin/security";
-/// As long as `agy models` gets to renew a sign-in. The tool answers in a
-/// few milliseconds unless it waits on a dialog.
-const TIME_LIMIT: Duration = Duration::from_secs(20);
+/// The tool answers in a few milliseconds unless it waits on a dialog,
+/// which TTAM does not wait for, and a one-shot pass keeps the rest of its
+/// time for Claude Code.
+pub(crate) const TIME_LIMIT: Duration = Duration::from_secs(3);
 /// The tool's exit code for `errSecItemNotFound`, the low byte of -25300.
 /// It also says that for a keychain file that is not there, and for other
 /// errors of its search.

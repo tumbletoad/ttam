@@ -106,7 +106,8 @@ default, and `--no-keychain` turns it off for one run. Off, those accounts show
 
 - **How it is read.** A usage query runs Apple's `/usr/bin/security find-generic-password` by its
   absolute path, with the service, the account and the login keychain as its arguments and none of
-  TTAM's variables, in a private process that ends after 20 seconds. The answer is taken only
+  TTAM's variables, in a private process that ends after 3 seconds, since TTAM does not wait for
+  an answer at a dialog. The answer is taken only
   when the tool names the login keychain as where it found the item: it searches the user's other
   keychains when it cannot open the one it is given. The secret is read into a buffer that is
   zeroed after, and only what the sections below name is taken of it. The checks

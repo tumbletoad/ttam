@@ -100,6 +100,15 @@ const AGY_ELSEWHERE: &[&str] = &[
 const CHILD_MIN: Duration = Duration::from_secs(10);
 /// What a one-shot run keeps for cleanup after its last query.
 const CLEANUP: Duration = Duration::from_secs(3);
+// A keychain read that runs out its time leaves a one-shot pass the time to
+// start Claude Code after it, when that may still run.
+const _: () = assert!(
+    crate::keychain::TIME_LIMIT.as_secs()
+        + CHILD_MIN.as_secs()
+        + CLAUDE_EXIT_GRACE.as_secs()
+        + CLEANUP.as_secs()
+        <= ONE_SHOT_WAIT.as_secs()
+);
 /// Why a Claude home's reading by its usage service is no longer live once
 /// TTAM finds that it may not use the home's saved sign-in.
 const TO_CHILD: &str = "TTAM may no longer use this home's saved Claude sign-in, so Claude Code is asked for its usage instead.";
@@ -11629,6 +11638,45 @@ pub(crate) mod tests {
             Some(crate::claude_usage::WORDS.unreachable)
         );
         assert_eq!(code.started(), 0);
+    }
+
+    /// In a one-shot pass a keychain read that ran out its time says so and
+    /// starts no Claude Code, and the pass ends with nothing left to ask;
+    /// after an item not found, Claude Code still has the time to answer.
+    #[cfg(unix)]
+    #[test]
+    fn a_one_shot_pass_after_a_keychain_read_says_what_happened() {
+        use crate::claude_sign_in::tests::ACCOUNT;
+        use crate::keychain::tests::{holding, standing_in};
+        let temp = TempDir::new().unwrap();
+        let tool = TempDir::new().unwrap();
+        let home = claude_home(temp.path(), ACCOUNT);
+        let (mut service, anthropic, code) = claude_web(temp.path(), &home);
+        let keychain = standing_in(tool.path(), "exec sleep 30", Duration::from_millis(300));
+        service.sign_ins =
+            SignIns::new(Some(temp.path().into()), None).with_keychain(keychain, "synthetic");
+        let row = service.finish(&[]).remove(0);
+        assert_eq!(row.status.unusable, Some(Unusable::NotReadHere), "{row:?}");
+        assert_eq!(
+            row.status.unavailable.as_deref(),
+            Some(crate::token_usage::WITHHELD)
+        );
+        assert!(!row.status.refreshing, "{row:?}");
+        assert_eq!(code.started(), 0);
+        assert!(anthropic.asked().is_empty());
+
+        let temp = TempDir::new().unwrap();
+        let tool = TempDir::new().unwrap();
+        let home = claude_home(temp.path(), ACCOUNT);
+        let (mut service, _, code) = claude_web(temp.path(), &home);
+        service.sign_ins = SignIns::new(Some(temp.path().into()), None)
+            .with_keychain(holding(tool.path(), None), "synthetic");
+        let row = service.finish(&[]).remove(0);
+        assert!(
+            row.status.live && row.source == CLAUDE_LIVE_SOURCE,
+            "{row:?}"
+        );
+        assert_eq!(code.started(), 1);
     }
 
     /// A web reading no longer fresh says so once an attempt finds that the
