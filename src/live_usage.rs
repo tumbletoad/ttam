@@ -9818,6 +9818,50 @@ pub(crate) mod tests {
         assert!(runs(tool.path()) >= 1);
     }
 
+    /// A Claude item the keychain did not give starts no Claude Code, which
+    /// would read the same item through its own process and could bring
+    /// macOS to ask again: the cached reading stays, with the note, for the
+    /// rest of the run.
+    #[cfg(unix)]
+    #[test]
+    fn a_claude_item_the_keychain_did_not_give_starts_no_claude_code() {
+        use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION};
+        use crate::claude_usage::WORDS;
+        static WALL: AtomicU64 = AtomicU64::new(0);
+        fn wall() -> u64 {
+            WALL.load(Ordering::SeqCst)
+        }
+        let temp = TempDir::new().unwrap();
+        let tool = TempDir::new().unwrap();
+        let home = claude_home(temp.path(), ACCOUNT);
+        let (mut service, anthropic, code) = claude_web_on(temp.path(), &home, wall);
+        let runs = tool.path().join("runs");
+        let keychain = crate::keychain::tests::standing_in(
+            tool.path(),
+            &format!("echo run >> '{}'; exit 36", runs.display()),
+            Duration::from_secs(5),
+        );
+        service.sign_ins =
+            SignIns::new(Some(temp.path().into()), None).with_keychain(keychain, "synthetic");
+        let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+        WALL.store(claude_clock(), Ordering::SeqCst);
+        save_answer(&home, ORGANIZATION, ACCOUNT, wall() - 10 * 60_000, 0);
+        for at in [0, FRESH_MS, 2 * FRESH_MS] {
+            WALL.store(claude_clock() + at, Ordering::SeqCst);
+            let row = watch(&mut service, &mut collector, &home, at, true);
+            assert!(row.source.starts_with("cached "), "{row:?}");
+            assert_eq!(session(&row), Some(SAVED_SHARE));
+            assert_eq!(row.status.unusable, Some(Unusable::NotReadHere), "{row:?}");
+            assert_eq!(
+                row.note.as_deref(),
+                Some(WORDS.unread(crate::token_usage::Unread::Withheld))
+            );
+        }
+        assert_eq!(code.started(), 0);
+        assert!(anthropic.asked().is_empty());
+        assert_eq!(fs::read_to_string(&runs).unwrap().lines().count(), 1);
+    }
+
     /// One answer of Claude's usage service gives the usage and the resets,
     /// each with the time the answer came, from the route the source names;
     /// the profile is asked once for the token. A failed request keeps both

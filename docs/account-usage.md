@@ -114,8 +114,9 @@ default, and `--no-keychain` turns it off for one run. Off, those accounts show
 - **macOS may ask.** Each app lets Apple's tool read its own item, so normally nothing shows. A
   locked keychain, as over SSH, or an item that asks for confirmation shows a dialog on the Mac's
   screen. An item whose read ran out of time, was refused or did not answer clearly is not asked
-  again until TTAM starts again; meanwhile the account shows `⊘ sign-in not read` and says why,
-  and for Claude, Claude Code answers. An item the tool does not find brings no dialog and is
+  again until TTAM starts again; meanwhile the account shows `⊘ sign-in not read` and says why.
+  For Claude, TTAM then does not start Claude Code for that home either, since it would read the
+  same item and macOS could ask again; its cached readings stay. An item the tool does not find brings no dialog and is
   looked for again at the usual pace, so a sign-in made meanwhile appears. The tool says "not
   found" also for some errors of its search, so the account then shows `⊘ sign-in not read`
   with that note, never that no sign-in is saved; for Claude, Claude Code answers.

@@ -496,7 +496,8 @@ fn read_files(
             }
             keychain::Read::Withheld => return Some(Saved::NotReadableHere(Unread::Withheld)),
         },
-        Some((_, None)) => return Some(Saved::NotReadableHere(Unread::Withheld)),
+        // Claude Code reads it, as without the keychain.
+        Some((_, None)) => return Some(Saved::NotReadableHere(Unread::Elsewhere)),
         None => file(&place.credentials, CREDENTIALS_MAX),
     };
     Some(match credentials {
@@ -1184,9 +1185,10 @@ pub(crate) mod tests {
         let credentials = home.dir.path().join(CREDENTIALS_FILE);
         assert_eq!(crate::secret::tests::reads_under(&credentials), 0);
 
+        // An item TTAM cannot name is left to Claude Code.
         assert!(matches!(
             read(&place.clone().with_keychain(Some((keychain, None)))),
-            Saved::NotReadableHere(Unread::Withheld)
+            Saved::NotReadableHere(Unread::Elsewhere)
         ));
         assert_eq!(runs(tool.path()), 1);
         assert!(matches!(

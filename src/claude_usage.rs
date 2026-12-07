@@ -21,7 +21,8 @@ use crate::model::now_ms;
 use crate::model::{AccountReading, AccountUsage, Resets};
 use crate::sign_in::{Account, AccountId};
 use crate::token_usage::{
-    Failure, NotAsked, Object, Query, TurnedAway, Words, lenient, not_asked, object, unix_ms,
+    Failure, NotAsked, Object, Query, TurnedAway, Unread, Words, lenient, not_asked, object,
+    unix_ms,
 };
 use serde::Deserialize;
 use std::time::Duration;
@@ -335,6 +336,11 @@ impl ClaudeReader {
             }
             Some(saved::Saved::Valid(sign_in)) if sign_in.account == account => {
                 self.ask(place, sign_in, row, &mut web, cancel)
+            }
+            // Claude Code would read the same item through its own process,
+            // which macOS may answer with a dialog again.
+            Some(saved::Saved::NotReadableHere(Unread::Withheld)) => {
+                Outcome::Query(Query::Unreadable(Failure::NotReadHere(Unread::Withheld)))
             }
             Some(
                 saved::Saved::NotReadableHere(_)
