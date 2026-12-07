@@ -1,7 +1,7 @@
 //! `ttam web` as a browser and other local programs meet it: the real
 //! binary, over raw sockets. It starts only where it can keep other users
 //! out.
-#![cfg(any(target_os = "linux", windows))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
@@ -826,7 +826,7 @@ fn web_is_a_documented_command_whose_link_can_end_sessions() {
         "cannot change a setting",
         "elevated",
         "Ctrl-C stops it",
-        "Linux and Windows",
+        "Linux, macOS and Windows",
     ] {
         assert!(own.contains(fact), "{fact}: {own}");
     }
@@ -1037,7 +1037,7 @@ fn a_post_to_an_end_route_needs_the_token_the_origin_and_json() {
 
 /// The start check passes for this user's own connection, and the
 /// connections of this user raise no refusal.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn this_users_connections_pass_the_owner_check() {
     let mut web = Web::demo();
@@ -1144,10 +1144,13 @@ fn sigterm_ends_the_account_query_that_a_snapshot_started() {
         .arg(format!("codex={}", script.display()))
         .arg("--home")
         .arg(format!("codex:synthetic={}", home.display()))
+        // Every home a running process names lies in the temporary folder,
+        // so none is added; a home named in this environment would be.
         .env("HOME", tmp.path())
         .env("TMPDIR", root)
         .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CODEX_HOME");
+        .env_remove("CODEX_HOME")
+        .env_remove("GROK_HOME");
     let mut web = Web::start(&mut command);
     let answer = web.api("/api/snapshot");
     assert_eq!(

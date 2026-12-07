@@ -1162,7 +1162,7 @@ mod tests {
 
     /// The only test that ends a process: a sleeper it started itself, under
     /// a name that reads as a Claude CLI when kill reads it again.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_confirmed_offer_ends_the_process_it_named_and_its_ticket_with_it() {
         use crate::platform::tests::Sleeper;

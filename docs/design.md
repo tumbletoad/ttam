@@ -913,7 +913,9 @@ on is in the [guide](guide.md#the-browser-view).
   answer.
 - **The owner check** keeps out other users, who can read the token from the browser's command line
   in `/proc` on Linux, or on Windows from a log an administrator turned on, such as event 4688 with
-  command-line auditing.
+  command-line auditing. On macOS 27.2.1 another user's command line cannot be read (all 229 such
+  processes refused `KERN_PROCARGS2`, 2026-12-07); the check keeps out a link that leaked another
+  way.
 - **Ending a session** takes only a `Content-Type` of exactly `application/json`, which a cross-site
   form or simple request cannot send without a preflight that no answer grants. A confirm needs a
   ticket from an earlier answer, since the owner check proves who receives an answer, not who sent
@@ -949,6 +951,27 @@ whole connection hash for each connection: on a WSL 2 kernel 6.18 with 131,072 h
   looks up one row, so a lookup copies the whole IPv4 table, at 0.6 to 0.9 µs a row.
 - Headless Edge 158 connects from its network service process and Firefox 160 from its main process,
   both as the user (Windows 11 build 26300, 2026-11-23).
+
+### The owner check on macOS
+
+Observed on macOS 27.2.1 (Apple silicon), 2026-12-07:
+
+- No public call names the owner of another process's socket. The TCP table by `sysctl`
+  (`net.inet.tcp.pcblist64`, `pcblist_n`) counts every connection in its header but lists only the
+  asking process's own sockets; `netstat` sees all of them through the private entitlement
+  `com.apple.private.network.statistics`. `LOCAL_PEERPID` works on Unix domain sockets only.
+- `TCP_PEER_PID` (`0x204`, private `<netinet/tcp_private.h>`) on the server's end of a loopback
+  connection names the process that last used the client's socket: the one that made, connected,
+  sent or read on it last. xnu has it since at least xnu-2050 and in xnu-11215 (macOS 15). A PID
+  alone proves nothing, so libproc then reads that process's descriptors
+  (`PROC_PIDFDSOCKETINFO`, which refuses another user's process) for the client end of this exact
+  connection, established, and the process's effective user (`PROC_PIDTBSDINFO`).
+- Each client tried passed, the socket held by the process the kernel named: headless Chrome 158
+  (its network service, "Google Chrome Helper"), headless Firefox (its main process), curl,
+  Python and a Swift program on `URLSession`. The question took 0.6 µs and the proof 6 to 24 µs;
+  another user's connection ends at one refused read.
+- `struct tcp_connection_info` (`TCP_CONNECTION_INFO`) is 112 bytes here and 176 in `libc` 0.2.191;
+  only its first byte, the state, is read.
 
 Elsewhere `ttam web` does not start: no owner check runs there, and on other Unix systems `ps` shows
 every user's command lines.

@@ -175,7 +175,8 @@ impl Server {
             // for the next batch.
             let mut batch = owners.batch();
             for (stream, peer, accepted) in waiting.drain(..) {
-                if !self.admit(stream, accepted, &alive, || batch.check(peer, local)) {
+                let owner = |stream: &TcpStream| batch.check(stream, peer, local);
+                if !self.admit(stream, accepted, &alive, owner) {
                     return;
                 }
             }
@@ -189,14 +190,14 @@ impl Server {
         stream: TcpStream,
         accepted: Instant,
         alive: &mpsc::Sender<Infallible>,
-        owner: impl FnOnce() -> Peer,
+        owner: impl FnOnce(&TcpStream) -> Peer,
     ) -> bool {
         let open = self.open.load(Ordering::SeqCst);
         // The owner is looked up by the four addresses alone. That is
         // enough: a client reads only through a socket it still holds, no
         // other socket can have those addresses while it does, and once it
         // lets go nothing sent on this stream can reach it.
-        match gate::admit(self.stopping(), open, owner) {
+        match gate::admit(self.stopping(), open, || owner(&stream)) {
             Admission::EndLoop => return false,
             Admission::NotOurs => self.refused_for_its_owner(),
             Admission::Full => {}
@@ -523,19 +524,21 @@ fn finish(mut stream: TcpStream, answer: &[u8], write: Instant) {
 
 /// Whether this server can tell this user's connections from others': its
 /// own connection must read as this user's, or it cannot keep anyone out.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn check_start(listener: &TcpListener, owners: &mut Owners) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     const SOURCE: &str = "the kernel's socket diagnostics";
     #[cfg(windows)]
     const SOURCE: &str = "the system's TCP connection table";
+    #[cfg(target_os = "macos")]
+    const SOURCE: &str = "the process the system names for its client";
     let local = listener.local_addr()?;
     let client = TcpStream::connect_timeout(&local, Duration::from_secs(1))?;
     let mine = client.local_addr()?;
     loop {
-        let (_server, peer) = listener.accept()?;
+        let (server, peer) = listener.accept()?;
         if peer == mine {
-            return match owners.batch().check(peer, local) {
+            return match owners.batch().check(&server, peer, local) {
                 Peer::Ours => Ok(()),
                 Peer::NotOurs => Err(io::Error::other(format!(
                     "web cannot keep other users of this machine out: the owner of its own \
@@ -546,13 +549,11 @@ pub(crate) fn check_start(listener: &TcpListener, owners: &mut Owners) -> io::Re
     }
 }
 
-/// No other system has an owner check, and other Unix systems show every
-/// user's command lines, the token in the browser's among them.
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) fn check_start(_listener: &TcpListener, _owners: &mut Owners) -> io::Result<()> {
     Err(io::Error::other(
-        "web cannot keep other users of this machine out on this system: they can read the \
-         token from the browser's command line",
+        "web cannot keep other users of this machine out on this system: it has no way to tell \
+         whose a connection is",
     ))
 }
 

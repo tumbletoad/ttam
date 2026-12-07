@@ -7,6 +7,10 @@ on:
     paths:
       - "src/platform/**"
       - "src/*sign_in*.rs"
+      - "src/web/**"
+      - tests/web.rs
+      - tests/web_page.rs
+      - scripts/web-smoke.mjs
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
@@ -43,9 +47,12 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --all-targets
 
-      # The release build and a real terminal only on main: a pull request's run stays short.
+      # The release build, its web page in the runner's headless Edge or Chrome, and a real
+      # terminal only on main: a pull request's run stays short.
       - if: github.event_name == 'push'
         run: cargo build --locked --release
+      - if: github.event_name == 'push'
+        run: node scripts/web-smoke.mjs
       - if: github.event_name == 'push'
         run: python3 scripts/terminal-smoke.py target/release/ttam
       # As in check.yml: the binary of each commit on main, ttam-macOS-ARM64.

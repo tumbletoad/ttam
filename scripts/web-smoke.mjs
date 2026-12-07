@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WINDOWS = process.platform === "win32";
+const MACOS = process.platform === "darwin";
 const LIVE_MS = 5000;
 const ENDED_MS = 3000;
 const BEGAN = performance.now();
@@ -63,7 +64,12 @@ function findBrowser() {
         join(process.env["ProgramFiles"] ?? "", "Microsoft", "Edge", "Application", "msedge.exe"),
         join(process.env["ProgramFiles"] ?? "", "Google", "Chrome", "Application", "chrome.exe"),
       ]
-    : ["/usr/bin/microsoft-edge", "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
+    : MACOS
+      ? [
+          "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ]
+      : ["/usr/bin/microsoft-edge", "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
   const found = candidates.find((path) => existsSync(path));
   if (found === undefined) throw new Error("no Edge or Chrome found: pass --browser <path>");
   return found;
@@ -1108,6 +1114,13 @@ function cpuMs(pid) {
     const out = spawnSync("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${pid}).TotalProcessorTime.TotalMilliseconds`], { encoding: "utf8" });
     const ms = Number(out.stdout.trim());
     return Number.isFinite(ms) && out.status === 0 ? ms : null;
+  }
+  if (MACOS) {
+    // [[dd-]hh:]mm:ss.cc
+    const out = spawnSync("ps", ["-o", "time=", "-p", String(pid)], { encoding: "utf8" });
+    const [days, clock = ""] = out.stdout.trim().includes("-") ? out.stdout.trim().split("-") : ["0", out.stdout.trim()];
+    const seconds = clock.split(":").reduce((total, part) => total * 60 + Number(part), 0) + Number(days) * 86_400;
+    return Number.isFinite(seconds) && out.status === 0 && clock !== "" ? Math.round(seconds * 1000) : null;
   }
   try {
     const fields = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.split(" ") ?? [];

@@ -946,6 +946,8 @@ pub fn ending_supported() -> bool {
 pub use linux::Armed;
 #[cfg(target_os = "macos")]
 pub use macos::Armed;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::holds_client_end;
 #[cfg(windows)]
 pub use windows::Armed;
 
