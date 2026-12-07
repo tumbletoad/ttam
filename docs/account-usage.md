@@ -214,7 +214,11 @@ The `agy` CLI sends a slash command it does not know to the model, so TTAM does 
   other home, a token file, the macOS keychain and Linux are not renewed: the row says
   `sign-in expired: start Antigravity`.
 - **Not supported yet.** The Secret Service keyring on Linux: the account shows
-  `⊘ sign-in not read`. A sign-in that names no account is never used; the account shows
+  `⊘ sign-in not read`.
+- **Known limit.** A home is taken as the default home when it is first listed. If the default
+  home is a link that is then moved to another profile while the first stays listed, the first
+  keeps reading the shared Credential Manager entry or keychain item, which is then the other
+  profile's, until TTAM starts again. A sign-in that names no account is never used; the account shows
   `⊘ no account`.
 
 ## Cursor
