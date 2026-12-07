@@ -5,8 +5,11 @@
 //! a large connection table. On Linux the kernel's socket diagnostics find
 //! the socket by its addresses, where `/proc/net/tcp` walks the whole table.
 //! Windows has no such lookup: its table is copied whole, once for a batch
-//! of connections (`windows.rs`).
+//! of connections (`windows.rs`). macOS names only a candidate process,
+//! which must prove that it holds the client's end (`macos.rs`).
 
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
 
@@ -16,7 +19,7 @@ pub(crate) use windows::Owners;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Peer {
     #[cfg_attr(
-        not(any(target_os = "linux", windows)),
+        not(any(target_os = "linux", target_os = "macos", windows)),
         allow(dead_code, reason = "no other system names a socket's owner")
     )]
     Ours,
@@ -45,14 +48,23 @@ pub(crate) struct Batch;
 
 #[cfg(not(windows))]
 impl Batch {
-    /// Whether the client end of the connection from `peer` to `local`
-    /// belongs to this user.
+    /// Whether the client end of `stream`, the connection from `peer` to
+    /// `local`, belongs to this user.
     pub(crate) fn check(
         &mut self,
+        stream: &std::net::TcpStream,
         peer: std::net::SocketAddr,
         local: std::net::SocketAddr,
     ) -> Peer {
-        check(peer, local)
+        #[cfg(target_os = "macos")]
+        {
+            macos::check(stream, peer, local)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = stream;
+            check(peer, local)
+        }
     }
 }
 
@@ -68,7 +80,7 @@ pub(crate) fn check(peer: std::net::SocketAddr, local: std::net::SocketAddr) -> 
 }
 
 /// Other systems have no owner to ask for, so no socket is known to be ours.
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn check(_peer: std::net::SocketAddr, _local: std::net::SocketAddr) -> Peer {
     Peer::NotOurs
 }

@@ -214,8 +214,13 @@ pub(crate) struct Batch<'a> {
 
 impl Batch<'_> {
     /// Whether the client end of the connection from `peer` to `local`
-    /// belongs to this user.
-    pub(crate) fn check(&mut self, peer: SocketAddr, local: SocketAddr) -> Peer {
+    /// belongs to this user. The table names it by its addresses alone.
+    pub(crate) fn check(
+        &mut self,
+        _stream: &std::net::TcpStream,
+        peer: SocketAddr,
+        local: SocketAddr,
+    ) -> Peer {
         let (SocketAddr::V4(peer), SocketAddr::V4(local)) = (peer, local) else {
             return Peer::NotOurs;
         };
@@ -469,27 +474,33 @@ mod tests {
 
     #[test]
     fn this_users_own_connection_is_ours() {
-        let (listener, _client, _server, peer) = connected();
+        let (listener, _client, server, peer) = connected();
         let local = listener.local_addr().unwrap();
         let own = own_user().unwrap();
         assert_eq!(
             super::process(std::process::id()).map(|process| process.user),
             Some(own.clone())
         );
-        assert_eq!(Owners::new().batch().check(peer, local), Peer::Ours);
+        assert_eq!(
+            Owners::new().batch().check(&server, peer, local),
+            Peer::Ours
+        );
         let mut someone_else = Owners::for_user(SYSTEM.to_vec());
-        assert_eq!(someone_else.batch().check(peer, local), Peer::NotOurs);
+        assert_eq!(
+            someone_else.batch().check(&server, peer, local),
+            Peer::NotOurs
+        );
     }
 
     #[test]
     fn addresses_no_connection_has_are_not_ours() {
-        let (listener, _client, _server, peer) = connected();
+        let (listener, _client, server, peer) = connected();
         let local = listener.local_addr().unwrap();
         let unused = SocketAddr::new(peer.ip(), peer.port().wrapping_add(1).max(1));
         let mut owners = Owners::new();
         let mut batch = owners.batch();
-        assert_eq!(batch.check(unused, local), Peer::NotOurs);
-        assert_eq!(batch.check(peer, local), Peer::Ours);
+        assert_eq!(batch.check(&server, unused, local), Peer::NotOurs);
+        assert_eq!(batch.check(&server, peer, local), Peer::Ours);
     }
 
     /// A client socket of the IPv6 family that reaches 127.0.0.1 through its
@@ -523,9 +534,12 @@ mod tests {
             let length = std::mem::size_of::<SOCKADDR_IN6>() as i32;
             assert_eq!(connect(raw, (&raw const to).cast(), length), 0);
         }
-        let (_server, peer) = listener.accept().unwrap();
+        let (server, peer) = listener.accept().unwrap();
         assert!(peer.is_ipv4(), "{peer}");
-        assert_eq!(Owners::new().batch().check(peer, local), Peer::Ours);
+        assert_eq!(
+            Owners::new().batch().check(&server, peer, local),
+            Peer::Ours
+        );
     }
 
     /// One copy serves every connection of a batch, and the next batch
@@ -542,12 +556,12 @@ mod tests {
             .collect();
         let mut owners = Owners::new();
         let mut batch = owners.batch();
-        for (_, (_, peer)) in &pairs {
-            assert_eq!(batch.check(*peer, local), Peer::Ours);
+        for (_, (server, peer)) in &pairs {
+            assert_eq!(batch.check(server, *peer, local), Peer::Ours);
         }
         assert_eq!(owners.copies(), 1);
-        let (_, (_, peer)) = &pairs[0];
-        assert_eq!(owners.batch().check(*peer, local), Peer::Ours);
+        let (_, (server, peer)) = &pairs[0];
+        assert_eq!(owners.batch().check(server, *peer, local), Peer::Ours);
         assert_eq!(owners.copies(), 2);
     }
 }

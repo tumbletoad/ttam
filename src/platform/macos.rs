@@ -12,6 +12,7 @@ use crate::model::{Home, Missed, OwnershipResult, ProcessInfo, ProcessKey};
 use std::ffi::{OsString, c_int, c_void};
 use std::io;
 use std::mem::{MaybeUninit, size_of};
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
@@ -344,6 +345,106 @@ fn vnode(pid: u32, fd: c_int) -> io::Result<Vnode> {
     })
 }
 
+/// `PROC_PIDFDSOCKETINFO`, which `libc` does not name, and where its answer,
+/// a `struct socket_fdinfo` of `<sys/proc_info.h>`, keeps what tells a TCP
+/// connection's ends apart. Ports are in network order in an `int`; an
+/// IPv4 address is the last 4 of its 16 bytes.
+const PROC_PIDFDSOCKETINFO: c_int = 3;
+const SOCKET_INFO: usize = 792;
+const SOI_KIND: usize = 256;
+const SOCKINFO_TCP: i32 = 2;
+const INSI_FPORT: usize = 264;
+const INSI_LPORT: usize = 268;
+const INSI_VFLAG: usize = 288;
+const INI_IPV4: u8 = 1;
+const INSI_FADDR: usize = 296;
+const INSI_LADDR: usize = 312;
+const TCPSI_STATE: usize = 344;
+const TSI_S_ESTABLISHED: i32 = 4;
+/// The most descriptors of one process a lookup reads.
+const MAX_SOCKET_FDS: usize = 8_192;
+
+/// Whether `pid` runs as this process's effective user and holds the client
+/// end of the established TCP connection from `client` to `server`. Only a
+/// descriptor that was read and matched counts, so a list the kernel cut
+/// short, or a descriptor closed while it is read, proves nothing.
+pub(crate) fn holds_client_end(pid: u32, client: SocketAddrV4, server: SocketAddrV4) -> bool {
+    let mut fds = vec![
+        libc::proc_fdinfo {
+            proc_fd: 0,
+            proc_fdtype: 0
+        };
+        MAX_SOCKET_FDS
+    ];
+    let size = (MAX_SOCKET_FDS * size_of::<libc::proc_fdinfo>()) as c_int;
+    // SAFETY: a buffer of `size` bytes, and the kernel writes at most that.
+    let answered = unsafe {
+        libc::proc_pidinfo(
+            pid as c_int,
+            libc::PROC_PIDLISTFDS,
+            0,
+            fds.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    let Ok(answered) = usize::try_from(answered) else {
+        return false;
+    };
+    fds.truncate(answered / size_of::<libc::proc_fdinfo>());
+    let held = fds
+        .iter()
+        .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32)
+        .any(|fd| {
+            socket_info(pid, fd.proc_fd).is_some_and(|info| is_client_end(&info, client, server))
+        });
+    // As root, libproc reads every user's process.
+    // SAFETY: geteuid has no preconditions and always succeeds.
+    held && effective_uid(pid) == Some(unsafe { libc::geteuid() })
+}
+
+/// The `struct socket_fdinfo` of descriptor `fd` of `pid`, whole.
+fn socket_info(pid: u32, fd: c_int) -> Option<[u8; SOCKET_INFO]> {
+    let mut info = [0u8; SOCKET_INFO];
+    // SAFETY: a record of SOCKET_INFO bytes that outlives the call.
+    let answered = unsafe {
+        libc::proc_pidfdinfo(
+            pid as c_int,
+            fd,
+            PROC_PIDFDSOCKETINFO,
+            info.as_mut_ptr().cast(),
+            SOCKET_INFO as c_int,
+        )
+    };
+    (usize::try_from(answered) == Ok(SOCKET_INFO)).then_some(info)
+}
+
+/// Whether the socket `info` describes is the client end of the established
+/// TCP connection from `client` to `server`: its local end is the client's.
+/// The server's end has the same addresses the other way round.
+fn is_client_end(info: &[u8; SOCKET_INFO], client: SocketAddrV4, server: SocketAddrV4) -> bool {
+    let int = |at: usize| {
+        let bytes: [u8; 4] = info[at..at + 4].try_into().expect("4 bytes");
+        i32::from_ne_bytes(bytes)
+    };
+    let end = |addr: usize, port: usize| {
+        let ip: [u8; 4] = info[addr + 12..addr + 16].try_into().expect("4 bytes");
+        SocketAddrV4::new(Ipv4Addr::from(ip), u16::from_be(int(port) as u16))
+    };
+    int(SOI_KIND) == SOCKINFO_TCP
+        && info[INSI_VFLAG] & INI_IPV4 != 0
+        && int(TCPSI_STATE) == TSI_S_ESTABLISHED
+        && end(INSI_LADDR, INSI_LPORT) == client
+        && end(INSI_FADDR, INSI_FPORT) == server
+}
+
+/// The effective user the process runs as.
+fn effective_uid(pid: u32) -> Option<u32> {
+    let mut info = MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    pid_info(pid, libc::PROC_PIDTBSDINFO, &mut info).ok()??;
+    // SAFETY: the kernel filled the whole record.
+    Some(unsafe { info.assume_init_ref() }.pbi_uid)
+}
+
 /// The path of the program the process runs now.
 pub(super) fn executable(pid: u32) -> io::Result<PathBuf> {
     let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
@@ -601,6 +702,48 @@ pub(super) fn codex_owners(home: &Home, processes: &[ProcessInfo]) -> OwnershipR
 mod tests {
     use super::super::Holders;
     use super::*;
+
+    /// A `struct socket_fdinfo` of a TCP socket from `local` to `remote`, in
+    /// `state`.
+    fn socket_record(local: SocketAddrV4, remote: SocketAddrV4, state: i32) -> [u8; SOCKET_INFO] {
+        let mut info = [0u8; SOCKET_INFO];
+        let mut put = |at: usize, bytes: &[u8]| info[at..at + bytes.len()].copy_from_slice(bytes);
+        put(SOI_KIND, &SOCKINFO_TCP.to_ne_bytes());
+        put(INSI_VFLAG, &[INI_IPV4]);
+        put(TCPSI_STATE, &state.to_ne_bytes());
+        put(INSI_LPORT, &i32::from(local.port().to_be()).to_ne_bytes());
+        put(INSI_FPORT, &i32::from(remote.port().to_be()).to_ne_bytes());
+        put(INSI_LADDR + 12, &local.ip().octets());
+        put(INSI_FADDR + 12, &remote.ip().octets());
+        info
+    }
+
+    const CLIENT: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_000);
+    const SERVER: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8_123);
+
+    #[test]
+    fn a_socket_record_is_the_client_end_only_one_way_round() {
+        let client = socket_record(CLIENT, SERVER, TSI_S_ESTABLISHED);
+        assert!(is_client_end(&client, CLIENT, SERVER));
+        assert!(!is_client_end(&client, SERVER, CLIENT));
+        let other = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_001);
+        assert!(!is_client_end(&client, other, SERVER));
+    }
+
+    #[test]
+    fn only_an_established_tcp_socket_is_a_client_end() {
+        // TSI_S_SYN_SENT and TSI_S_FIN_WAIT_1 of <sys/proc_info.h>.
+        for state in [2, 6] {
+            let record = socket_record(CLIENT, SERVER, state);
+            assert!(!is_client_end(&record, CLIENT, SERVER), "state {state}");
+        }
+        let mut udp = socket_record(CLIENT, SERVER, TSI_S_ESTABLISHED);
+        udp[SOI_KIND..SOI_KIND + 4].copy_from_slice(&1i32.to_ne_bytes());
+        assert!(!is_client_end(&udp, CLIENT, SERVER));
+        let mut ipv6 = socket_record(CLIENT, SERVER, TSI_S_ESTABLISHED);
+        ipv6[INSI_VFLAG] = 2;
+        assert!(!is_client_end(&ipv6, CLIENT, SERVER));
+    }
 
     fn strings(args: &[OsString]) -> Vec<&str> {
         args.iter().map(|arg| arg.to_str().unwrap()).collect()

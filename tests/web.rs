@@ -1,7 +1,7 @@
 //! `ttam web` as a browser and other local programs meet it: the real
 //! binary, over raw sockets. It starts only where it can keep other users
 //! out.
-#![cfg(any(target_os = "linux", windows))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
@@ -1037,7 +1037,7 @@ fn a_post_to_an_end_route_needs_the_token_the_origin_and_json() {
 
 /// The start check passes for this user's own connection, and the
 /// connections of this user raise no refusal.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn this_users_connections_pass_the_owner_check() {
     let mut web = Web::demo();

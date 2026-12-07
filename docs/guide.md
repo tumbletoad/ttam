@@ -293,7 +293,8 @@ On macOS (Apple silicon) TTAM shows Claude Code, Codex, Antigravity, Cursor CLI 
 sessions, those T3 Code hosts among them; a Claude Code session that T3 Code hosts is named after
 its thread. Known limits:
 
-- `ttam web` is not there yet.
+- `ttam web` was tried with headless Chrome and Firefox, curl, Python and a program on Apple's
+  URLSession, and not with Safari ([who can connect](#who-can-connect)).
 - On Linux, Codex asks for SIGTERM to be sent to a tool command it started when Codex itself ends,
   which the command can ignore. macOS has no such request, so a tool command a Codex session was
   running may go on after the session is ended.
@@ -645,11 +646,19 @@ and keeps them for that tab, so a reload stays open and a new tab needs the link
 closes any other, also one whose owner cannot be named. It serves 16 connections at once, and
 closes one that sends nothing for five seconds. On Linux
 the kernel names the socket's user. On Windows the system names the process that bound the
-socket, which must run as your Windows user. Where the owner cannot be read, `ttam web` does not
-start. This proves the user and nothing finer:
+socket, which must run as your Windows user. On macOS the system names the process that last used
+the socket, which must run as your user and still hold that connection's end. Where the owner
+cannot be read, `ttam web` does not start.
+
+What this proves is that a process with your user id held the client end of the connection when
+`ttam web` took it. A socket that is shared, or handed on after that, can let another user write on
+a connection that was let in; ending a session still needs the token in the link and the page's
+confirmation, which works once. It proves the user and nothing finer:
 
 - on Windows a process of yours at a lower integrity level, such as a sandboxed one, passes, and
   an elevated and an unelevated process are not told apart;
+- on macOS a socket of yours that only another process of yours has used since it was made is
+  refused; a browser uses each socket from the process that holds it;
 - a relayed connection is judged by the relay's socket: a Windows browser that reaches `ttam web`
   in WSL 2 through WSL's localhost relay is answered only when that relay runs as your Linux user.
 
