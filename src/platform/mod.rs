@@ -2,6 +2,14 @@
 //!
 //! Process names classify candidates only. A provider session still needs native
 //! ownership evidence. Command lines remain internal and never enter diagnostics.
+#![cfg_attr(
+    not(any(target_os = "linux", windows)),
+    expect(
+        dead_code,
+        unused_imports,
+        reason = "what the Linux and Windows backends share has no backend to serve here"
+    )
+)]
 
 use crate::model::{
     Diagnostic, Home, Missed, OwnerProcess, OwnershipResult, ProcessInfo, ProcessKey, ProcessRole,
@@ -209,7 +217,7 @@ impl Platform {
                 "Exact native process identity is unsupported on this operating system.",
             ));
             result.missed = Missed::All;
-            return result;
+            result
         }
 
         #[cfg(any(target_os = "linux", windows))]

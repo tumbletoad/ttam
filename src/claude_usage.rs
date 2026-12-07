@@ -976,7 +976,6 @@ pub(crate) mod tests {
         credentials(Some(ACCOUNT), 4_000_000_000_000)
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn one_get_to_the_fixed_address_with_a_truthful_user_agent_reads_the_resets() {
         let body = answer(&program(&[grant("g1", 2, Some(LATER))])).into_bytes();
@@ -1007,7 +1006,6 @@ pub(crate) mod tests {
     /// Claude Code 2.1.330 takes a 429, a 403 and a 200 that holds a
     /// `rate_limit_error` as a refusal; TTAM does the same. A 503 without a
     /// time and any other error stay failures.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_rate_limit_or_a_403_in_any_shape_is_a_refusal() {
         let status = |status, seconds: Option<u64>| {
@@ -1055,7 +1053,6 @@ pub(crate) mod tests {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_sign_in_of_another_account_or_that_names_none_asks_nothing() {
         let home = home(&valid());
@@ -1105,7 +1102,6 @@ pub(crate) mod tests {
     /// says why in one sentence. Each family has a name Claude Code 2.1.330
     /// reads and one it does not know, which counts as well. A plain
     /// environment, also one of an enclosing Claude Code session, is asked.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn where_claude_code_may_use_another_sign_in_nothing_is_read_or_asked() {
         // A variable Claude Code 2.1.330 reads, and an invented one of its
@@ -1336,7 +1332,6 @@ pub(crate) mod tests {
     /// moments, even one that keeps the account and organization they name,
     /// or such a file that appears, sends nothing or takes no answer in that
     /// attempt. The next attempt asks once the home is as it was.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_file_that_changes_while_the_sign_in_is_read_sends_nothing() {
         #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1471,7 +1466,6 @@ pub(crate) mod tests {
     /// once the answer came: when it names another account or organization
     /// than the one the row was checked with, or than the credentials, the
     /// token is not sent, or the answer not taken.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn an_account_file_that_moved_on_since_the_check_sends_nothing_and_takes_nothing() {
         let switches = [
@@ -1506,7 +1500,6 @@ pub(crate) mod tests {
 
     /// The sign-in is read again once the answer came: one of another
     /// account by then takes nothing of it.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn an_answer_that_came_after_the_sign_in_changed_is_not_taken() {
         let (transport, asked) = scripted(vec![Ok(
@@ -1698,7 +1691,6 @@ pub(crate) mod tests {
     /// profile, asked once; then only the usage is asked, until the token is
     /// another. Of the profile only the two IDs are read: an email of
     /// another type does not matter. Nothing shown holds a secret.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_profile_proves_a_token_once_and_the_usage_is_asked_with_it() {
         let service = Service::default();
@@ -1751,7 +1743,6 @@ pub(crate) mod tests {
     /// A token whose profile names another account than the account file
     /// reads no usage, also with a proof kept from before; a profile without
     /// both IDs, or not an object, proves nothing.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_profile_of_another_account_or_without_its_ids_asks_no_usage() {
         let service = Service::default();
@@ -1793,7 +1784,6 @@ pub(crate) mod tests {
 
     /// An answer for another organization than the proven one is not
     /// taken, and the proof goes with it.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn an_answer_of_another_organization_is_discarded_with_the_proof() {
         let service = Service::default();
@@ -1812,7 +1802,6 @@ pub(crate) mod tests {
 
     /// An answer that does not say its organization names none: it is an
     /// answer that cannot be taken, and the proof of the token stays.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn an_answer_without_its_organization_is_not_taken_and_keeps_the_proof() {
         let service = Service::default();
@@ -1838,7 +1827,6 @@ pub(crate) mod tests {
 
     /// The saved scopes: both that Claude Code requires, or no list, are
     /// asked; a list without one is unavailable and asks nothing.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_sign_in_without_the_usage_scopes_asks_nothing_and_without_a_list_asks() {
         let both = valid();
@@ -1879,7 +1867,6 @@ pub(crate) mod tests {
 
     /// What each answer of the service makes of an attempt: a refusal, a
     /// failure, a renewal, or an unreachable service.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn each_answer_of_the_service_is_a_refusal_a_failure_or_a_renewal() {
         let status = |status, seconds: Option<u64>| {
@@ -1978,7 +1965,6 @@ pub(crate) mod tests {
 
     /// An expired sign-in, or one that expires within a minute, asks nothing
     /// and is renewed by Claude Code.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_sign_in_that_expires_within_a_minute_asks_nothing() {
         for expires in [NOW - 1, NOW, NOW + 60_000, NOW + 60_001] {
@@ -2003,7 +1989,6 @@ pub(crate) mod tests {
     /// is saved or it cannot be read, and where the account file names no
     /// account and organization. A read that changed while it ran is a
     /// failure, which says nothing of that.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_home_that_may_not_use_its_sign_in_is_read_through_claude_code() {
         let service = Service::default();
@@ -2083,7 +2068,6 @@ pub(crate) mod tests {
 
     /// The usage and the resets of one answer are read each on its own: one
     /// that cannot be read leaves the other.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_usage_and_the_resets_of_one_answer_are_read_each_on_its_own() {
         let service = Service::default();
@@ -2115,7 +2099,6 @@ pub(crate) mod tests {
     /// A refusal is read before the answer's organization: one that names
     /// none is a refusal with its own wait, and the proof stays. An answer
     /// that is no refusal still needs exactly the proven organization.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_refusal_without_the_organization_header_is_a_refusal_and_keeps_the_proof() {
         let in_band = br#"{"error":{"type":"rate_limit_error","message":"synthetic"}}"#.to_vec();
@@ -2141,7 +2124,6 @@ pub(crate) mod tests {
 
     /// An expired token that the profile proved another account's is not
     /// renewed for this one: renewed, it would still be that account's.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn an_expired_token_proven_another_accounts_is_not_renewed() {
         let service = Service::default();
@@ -2173,7 +2155,6 @@ pub(crate) mod tests {
 
     /// A credentials file that cannot be opened for the moment is a failed
     /// attempt, retried, and not a home that may not use its sign-in.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_credentials_file_that_cannot_be_opened_for_now_is_a_failure() {
         let service = Service::default();
@@ -2195,7 +2176,6 @@ pub(crate) mod tests {
     /// The sign-in Claude Code answers with is tied to an account by its
     /// credentials, or by a proof of its token; another token, or a proof of
     /// another account, ties nothing.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_sign_in_is_tied_by_the_ids_it_names_or_a_proof_of_its_token() {
         let service = Service::default();
@@ -2233,7 +2213,6 @@ pub(crate) mod tests {
 
     /// A renewal starts only while the sign-in holds the token it is for, of
     /// its account, whatever its expiry; nothing else is a reason to start.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_renewal_is_due_only_while_the_sign_in_holds_its_token() {
         let reader = ClaudeReader::with_transport(Box::new(Service::default())).on_clock(|| NOW);
@@ -2276,7 +2255,6 @@ pub(crate) mod tests {
 
     /// A web reading, its usage and its resets, is dated by the wall clock
     /// when its answer came, not when the attempt began.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_web_reading_is_dated_when_its_answer_came() {
         static CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(NOW);

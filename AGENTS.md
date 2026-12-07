@@ -107,6 +107,9 @@ for people and coding agents alike.
   `python3 scripts/terminal-smoke.py target/release/ttam` (real PTY input, resize, quit and
   terminal restoration), and the self-tests of `tools/debug/`. With Node on PATH, `cargo test`
   also type-checks the web page and runs its tests; without Node those are skipped.
+- On macOS, `.github/workflows/check-macos.yml` runs clippy and the tests on a pull request that
+  touches `src/platform/`, a sign-in reader, the dependencies or the toolchain, and on every push
+  to main also the release build and the terminal check. It is not a required check.
 - The job `all checks` passes only when every check passed, and it is the one check main
   requires. A pull request merges when CI is green; no local run of the suite is needed.
 - Every pull request is squash-merged: its title becomes the commit's subject and its body the

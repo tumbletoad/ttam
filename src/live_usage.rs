@@ -4096,6 +4096,7 @@ pub(crate) mod tests {
     /// A process that exits without waiting for its queries, as the end of
     /// `ttam query` does, leaves no query process and no descendant of one:
     /// the child test below starts one that starts another, and exits.
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn an_exit_that_waits_for_nothing_leaves_no_query_process_or_descendant() {
         let temp = TempDir::new().unwrap();
@@ -4219,6 +4220,7 @@ pub(crate) mod tests {
     /// A panic that ends the process unwinds the thread that holds the
     /// collector, and dropping its service ends each query process with its
     /// descendants, long before the query's own timeout would.
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn a_panic_that_unwinds_leaves_no_query_process_or_descendant() {
         let temp = TempDir::new().unwrap();
@@ -4240,6 +4242,7 @@ pub(crate) mod tests {
     /// Every TTAM instance tells a usage query from an agent session by the
     /// marker in its environment, so the query process carries it, and so
     /// does what that process starts.
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn a_query_process_and_its_descendants_carry_the_usage_query_marker() {
         let temp = TempDir::new().unwrap();
@@ -4272,6 +4275,7 @@ pub(crate) mod tests {
     }
 
     /// Wait until the tree a "tree" query process started in `dir` has ended.
+    #[cfg(any(target_os = "linux", windows))]
     fn assert_tree_ended(dir: &Path) {
         for name in ["synthetic-tree", "synthetic-leaf"] {
             let text = fs::read_to_string(dir.join(name)).unwrap();
@@ -4286,6 +4290,7 @@ pub(crate) mod tests {
 
     /// Whether `pid` still runs as the process `token` names. A zombie
     /// waiting for its new parent to reap it has ended.
+    #[cfg(any(target_os = "linux", windows))]
     fn runs(pid: u32, token: u64) -> bool {
         #[cfg(target_os = "linux")]
         if fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
@@ -4298,6 +4303,7 @@ pub(crate) mod tests {
     }
 
     // Run only by the test above.
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     #[ignore = "exits the process it runs in"]
     fn exits_with_a_query_process_running() {
@@ -4607,6 +4613,7 @@ pub(crate) mod tests {
             thread::sleep(LINGER);
             return;
         }
+        #[cfg(any(target_os = "linux", windows))]
         if mode == "tree" || mode == "tree-leaf" {
             let dir = PathBuf::from(std::env::var_os("TTAM_TEST_USAGE_HOME").unwrap());
             if mode == "tree" {
@@ -4644,11 +4651,14 @@ pub(crate) mod tests {
             std::env::var_os("CODEX_HOME").as_deref(),
             Some(root.as_os_str())
         );
-        let pid = std::process::id();
-        let token = crate::platform::creation_token(pid).unwrap().unwrap();
-        let part = root.join("synthetic-pid.part");
-        fs::write(&part, format!("{pid} {token}")).unwrap();
-        fs::rename(part, root.join("synthetic-pid")).unwrap();
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            let pid = std::process::id();
+            let token = crate::platform::creation_token(pid).unwrap().unwrap();
+            let part = root.join("synthetic-pid.part");
+            fs::write(&part, format!("{pid} {token}")).unwrap();
+            fs::rename(part, root.join("synthetic-pid")).unwrap();
+        }
         // The account this server signed in to as it started.
         let account = fs::read_to_string(root.join("auth.json"))
             .ok()
@@ -6542,6 +6552,7 @@ pub(crate) mod tests {
 
     /// The PID and creation token of the query process a Codex mock
     /// started in `home` last.
+    #[cfg(any(target_os = "linux", windows))]
     fn process_of(home: &Home) -> (u32, u64) {
         let text = fs::read_to_string(home.path.join("synthetic-pid")).unwrap();
         let (pid, token) = text.split_once(' ').unwrap();
@@ -6592,6 +6603,7 @@ pub(crate) mod tests {
     /// Queries that start a process run one after the other, never two at
     /// once, the one due longest first. A home that waits its turn is not
     /// refreshing.
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn queries_that_start_a_process_run_one_at_a_time_the_one_due_longest_first() {
         let temp = TempDir::new().unwrap();
@@ -8753,7 +8765,6 @@ pub(crate) mod tests {
     /// Without a fresh saved answer TTAM's own attempts go five minutes
     /// apart. Its reading is live until it is five minutes old, then a
     /// cached reading with its age.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn claude_attempts_go_five_minutes_apart_and_a_reading_is_live_while_fresh() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -8816,7 +8827,6 @@ pub(crate) mod tests {
     /// from the newest reading, with its source and its own time. TTAM's own
     /// attempts go ten minutes apart, the first at once, and read the resets,
     /// which keep their time between.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_claude_answer_saved_every_two_minutes_keeps_the_row_live_and_asks_every_ten() {
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION};
@@ -8879,7 +8889,6 @@ pub(crate) mod tests {
     /// answers at once, taken by the next pass ten minutes later, as an
     /// idle `ttam query` does, shows its reading as cached and is asked
     /// again in that pass, not five minutes after it.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_claude_answer_taken_late_is_as_old_as_its_attempt() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -8905,7 +8914,6 @@ pub(crate) mod tests {
     /// Claude Code that takes three seconds to end is asked again no later
     /// than its reading turns cached: a poll a second after that starts
     /// the next query.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn claude_code_slow_to_end_is_asked_again_once_its_reading_is_cached() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -8941,7 +8949,6 @@ pub(crate) mod tests {
 
     /// A refusal taken late waits the service's whole `Retry-After` from
     /// the pass that took it, also on `u`.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_refusal_taken_late_waits_its_retry_after_from_when_it_is_taken() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -8966,7 +8973,6 @@ pub(crate) mod tests {
     /// With the resets switched off, and in child mode, where the resets
     /// slot keeps its own ten minutes, a saved answer that stays fresh
     /// starts no Claude Code and asks no usage.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_fresh_saved_claude_answer_starts_nothing_without_resets_or_in_child_mode() {
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION};
@@ -9027,7 +9033,6 @@ pub(crate) mod tests {
     /// resets keep their reading with its time and say the refusal from the
     /// pass that took it, and once nothing is fresh the usage says it too.
     /// Until when TTAM waits is fixed when the refusal is taken.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_refusal_is_said_by_the_usage_only_once_no_fresh_claude_reading_is_shown() {
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION};
@@ -9084,7 +9089,6 @@ pub(crate) mod tests {
 
     /// A saved answer dated after now is not fresh: it defers nothing and
     /// is not live, though the passive reader shows it as cached.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_saved_claude_answer_dated_in_the_future_defers_nothing_and_is_not_live() {
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION};
@@ -9108,7 +9112,6 @@ pub(crate) mod tests {
     /// The default home has a status line reading beside the saved answer,
     /// with other figures: the newer of the two is shown whole, with its
     /// own source and time, live while fresh.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_default_claude_home_shows_its_status_line_or_its_saved_answer_whole() {
         use crate::account_usage::STATUSLINE_SOURCE;
@@ -9183,7 +9186,6 @@ pub(crate) mod tests {
     /// Claude Code's saved answer gives the row its time: live while fresh,
     /// without the expired mark, and once old it says why it is not
     /// refreshed.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_status_line_reading_beside_an_expired_sign_in_says_why_once_old() {
         use crate::account_usage::{STATUSLINE_CACHED, STATUSLINE_SOURCE};
@@ -9269,7 +9271,6 @@ pub(crate) mod tests {
     /// reading shows, also when that reading holds a newer record: a status
     /// line record of a lower share in the same window shows the older
     /// saved answer, so it does not displace the answer.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_status_line_record_that_shows_an_older_answer_leaves_ttams_newer_one() {
         use crate::claude_usage::tests::{answer, program};
@@ -9310,7 +9311,6 @@ pub(crate) mod tests {
     /// With the resets switched off, a fresh saved answer starts no Claude
     /// Code, also beside a newer status line record; once the saved answer
     /// is stale, Claude Code is asked.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_fresh_saved_claude_answer_beside_a_status_line_record_starts_nothing() {
         static WALL: AtomicU64 = AtomicU64::new(0);
@@ -9340,7 +9340,6 @@ pub(crate) mod tests {
     /// `u` with fresh readings and a sign-in that has expired since TTAM's
     /// own: the renewal goes at once and the web attempt after it, and
     /// meanwhile the row shows the saved answer.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn u_with_a_fresh_saved_claude_answer_renews_an_expired_sign_in_and_asks_at_once() {
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION, credentials};
@@ -9383,7 +9382,6 @@ pub(crate) mod tests {
 
     /// A reset count read by TTAM is kept, with its time, while a pass
     /// cannot look at the home.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_claude_reset_count_is_kept_while_the_home_cannot_be_looked_at() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -9407,7 +9405,6 @@ pub(crate) mod tests {
 
     /// `u` asks at once also while the saved answer is fresh: the user asked.
     /// A refusal's wait still holds it.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn u_asks_while_the_saved_claude_answer_is_fresh_and_a_refusal_still_holds_it() {
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION};
@@ -9441,7 +9438,6 @@ pub(crate) mod tests {
     /// Of an organization switch the home witnessed, an answer saved before
     /// it is not this sign-in's and is not shown, while one saved at it is
     /// the reading. The switch and the saved answers are dated by one clock.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_saved_claude_answer_of_another_sign_in_defers_nothing_and_is_not_live() {
         use crate::claude_sign_in::tests::{ACCOUNT, EXPIRES_AT_MS, ORGANIZATION, credentials_for};
@@ -9504,7 +9500,6 @@ pub(crate) mod tests {
 
     /// `ttam usage` with a fresh saved answer still asks once: only TTAM's
     /// own answer holds the resets. It starts no Claude Code.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_one_shot_report_with_a_fresh_saved_claude_answer_asks_once_for_the_resets() {
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION};
@@ -9539,7 +9534,6 @@ pub(crate) mod tests {
     /// `ttam usage` without a live query follows the one rule too: Claude
     /// Code's saved answer is the reading, live while under five minutes
     /// old.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_report_without_a_query_says_a_saved_claude_answer_live_only_while_fresh() {
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION};
@@ -9583,7 +9577,6 @@ pub(crate) mod tests {
 
     /// `ttam usage` without a live query asks nothing, so a home whose
     /// sign-in cannot be read says why, and not that a query failed.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_report_without_a_query_says_why_a_sign_in_could_not_be_read() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -9610,7 +9603,6 @@ pub(crate) mod tests {
     /// dated by, also when that clock steps back: a reading dated after the
     /// time it is shown at is not live. When TTAM asks follows the steady
     /// clock, which a step does not move.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_claude_reading_is_not_live_once_the_wall_clock_steps_back_before_it() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -9639,7 +9631,6 @@ pub(crate) mod tests {
     /// each with the time the answer came, from the route the source names;
     /// the profile is asked once for the token. A failed request keeps both
     /// readings with their own time, cached, and says why.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_claude_home_in_web_mode_shows_its_usage_and_resets_of_one_answer() {
         use crate::claude_sign_in::tests::{ACCOUNT, HIDDEN};
@@ -9701,7 +9692,6 @@ pub(crate) mod tests {
     /// A refusal, in any shape Claude Code takes as one, keeps both readings
     /// with their own time, says what the service did and until when TTAM
     /// waits, holds `u`, and starts no process.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_refused_claude_answer_keeps_both_readings_waits_and_starts_no_process() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -9743,7 +9733,6 @@ pub(crate) mod tests {
     /// Any answer the service gave ends the refusals in a row, also one that
     /// says the account is outside the resets programme: the next refusal
     /// waits as a first one.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn an_answer_that_is_not_a_reading_ends_the_refusals_in_a_row() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -9791,7 +9780,6 @@ pub(crate) mod tests {
 
     /// A refusal inside a successful answer waits what its `Retry-After`
     /// asks, as one with an error status does, and five minutes without one.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_refusal_inside_a_successful_answer_waits_what_its_retry_after_asks() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -9821,7 +9809,6 @@ pub(crate) mod tests {
     /// asked again, and a token whose profile names another account than
     /// the account file asks no usage and starts no Claude Code, also later.
     /// Switched back, the home is asked as before.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_token_of_another_account_than_the_account_file_asks_nothing_and_starts_nothing() {
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION, account_file};
@@ -9879,7 +9866,6 @@ pub(crate) mod tests {
     /// once. A sign-in that changed before the request, or a failure of the
     /// service, says nothing of it. Either way the home is asked again when
     /// it was before.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_fresh_saved_claude_answer_is_not_live_once_the_attempt_questions_the_sign_in() {
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION, credentials};
@@ -9966,7 +9952,6 @@ pub(crate) mod tests {
     /// A credentials file that grew past what TTAM reads, found when the
     /// answer came, names no other sign-in: the answer is not taken, and
     /// the reading before stays live and silent while it is fresh.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_claude_sign_in_too_large_to_read_after_the_answer_is_an_ordinary_failure() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
@@ -10006,7 +9991,6 @@ pub(crate) mod tests {
     /// profile once; a write of the account file that keeps its account
     /// keeps the proof, and another token is proven again before the usage
     /// is asked with it.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_claude_sign_in_that_names_no_account_is_proven_once_per_token() {
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION, account_file, credentials};
@@ -10043,7 +10027,6 @@ pub(crate) mod tests {
     /// was always read with the account and organization the home names
     /// then, none survives a change of either, and a renewal of the same
     /// sign-in keeps it. No token is sent while the two files disagree.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_claude_reset_count_is_only_ever_shown_for_the_account_and_organization_it_was_read_for() {
         use crate::claude_sign_in::CREDENTIALS_FILE;
@@ -10266,7 +10249,6 @@ pub(crate) mod tests {
     /// usage asked through Claude Code. Only the resets, which are the
     /// organization's, cannot be tied to the row and are not asked, also
     /// with them switched off.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_claude_organization_that_is_not_a_string_leaves_the_usage_and_asks_no_resets() {
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION, account_file};
@@ -10352,7 +10334,6 @@ pub(crate) mod tests {
 
     /// An account outside the programme says so, without a count, with
     /// every answer of its usage.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_claude_account_outside_the_resets_programme_says_so_without_a_count() {
         use crate::claude_usage::tests::answer;
@@ -10379,7 +10360,6 @@ pub(crate) mod tests {
     /// resets that cannot be read leave the usage live and keep the count
     /// read before with its time, and usage that cannot be read leaves the
     /// resets read, as Claude Code 2.1.330 takes an unavailable programme.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn an_unreadable_half_of_an_answer_leaves_the_other() {
         use crate::claude_usage::tests::{answer, grant, program};
@@ -10435,7 +10415,6 @@ pub(crate) mod tests {
     /// failed after one that found the account not eligible says that it
     /// failed, and no longer that the account is not eligible, also while
     /// the usage read with them is fresh, and after.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_failed_reset_read_after_not_eligible_says_only_that_it_failed() {
         use crate::claude_usage::tests::answer;
@@ -10463,7 +10442,6 @@ pub(crate) mod tests {
     /// An expired sign-in asks nothing and starts Claude Code once, whose
     /// answer reaches no row; once it renewed the sign-in, the new token is
     /// proven and the usage asked. Until then the row says it expired.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn an_expired_claude_sign_in_is_renewed_by_claude_code_whose_answer_is_not_used() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
@@ -10502,7 +10480,6 @@ pub(crate) mod tests {
     /// repeated for 30 minutes, then an hour, also on `u`, until the
     /// credentials file changes; the row says so, with the reading before,
     /// once that is no longer live.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_renewal_that_did_not_renew_waits_doubling_until_the_credentials_change() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
@@ -10550,7 +10527,6 @@ pub(crate) mod tests {
     }
 
     /// A token the service rejects is renewed as an expired one is.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_rejected_claude_token_is_renewed_once() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -10569,7 +10545,6 @@ pub(crate) mod tests {
     /// through Claude Code, at once; every 30 minutes the service is tried
     /// instead, and an answer returns the home to it. Fewer, or an answer
     /// between, or another sign-in, keep it asking the service.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_claude_service_that_cannot_be_reached_three_times_is_read_through_claude_code() {
         use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION, account_file};
@@ -10650,7 +10625,6 @@ pub(crate) mod tests {
     /// `ttam usage` and the other one-shot passes: an expired sign-in is
     /// renewed and then asked, and a service that cannot be reached once is
     /// read through Claude Code in the time left.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_one_shot_pass_renews_then_asks_and_reads_an_unreachable_home_through_claude_code() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
@@ -10689,7 +10663,6 @@ pub(crate) mod tests {
     /// cannot be reached is shown only while the sign-in is the one the
     /// row's account was proven for: credentials replaced by another token,
     /// before the start or while it runs, show nothing of its answer.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn claude_codes_answer_without_the_service_is_shown_only_for_the_token_proven() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
@@ -10769,7 +10742,6 @@ pub(crate) mod tests {
     /// A start of Claude Code after a rejected token that saves that same
     /// token again did not renew it: the home waits, and neither the
     /// service nor Claude Code is asked again at once.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_renewal_that_saves_the_rejected_token_again_did_not_renew() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
@@ -10788,7 +10760,6 @@ pub(crate) mod tests {
 
     /// A sign-in that another Claude Code renewed while the renewal waited
     /// for its turn starts nothing: the new token is proven and asked with.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_sign_in_renewed_while_its_renewal_waited_starts_no_claude_code() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
@@ -10858,7 +10829,6 @@ pub(crate) mod tests {
     /// child mode for a service that cannot be reached, and for a home that
     /// may not use its sign-in. Nothing of such an answer is shown, and the
     /// home is asked again at once against what the files hold then.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn claude_codes_answer_is_taken_only_where_the_credentials_did_not_change_while_it_ran() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
@@ -10944,7 +10914,6 @@ pub(crate) mod tests {
     /// A renewal queued for one token starts no Claude Code once the
     /// credentials file names another account than the account file, is
     /// gone, or cannot be opened: each is what a read of it shows.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_renewal_starts_nothing_once_the_sign_in_no_longer_holds_its_token() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials, hold};
@@ -10991,7 +10960,6 @@ pub(crate) mod tests {
     /// A renewal that worked during the web retry of a home read through
     /// Claude Code, because the service could not be reached, is followed
     /// by a web attempt, which proves the new token and asks with it.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_renewal_during_the_web_retry_of_an_unreachable_home_is_followed_by_a_web_attempt() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
@@ -11026,7 +10994,6 @@ pub(crate) mod tests {
     /// A credentials file that is removed takes the home out of web mode as
     /// one that cannot be used does: its web reading, no longer fresh, says
     /// why, and its proof goes, before Claude Code answers.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_web_reading_is_not_live_once_the_credentials_file_is_removed() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -11058,7 +11025,6 @@ pub(crate) mod tests {
     /// a failure of TTAM's own route says nothing of its figures. It keeps
     /// its own time and source while Claude Code, asked in its place, gives
     /// no answer, and at five minutes old it is cached and says why.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_fresh_web_reading_stays_live_after_its_credentials_file_is_removed() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -11110,7 +11076,6 @@ pub(crate) mod tests {
 
     /// A refusal of the resets alone holds the home's usage endpoint for
     /// its wait: the usage slot's web attempt waits too, also on `u`.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_refused_resets_request_holds_the_web_attempt_of_the_usage_too() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -11143,7 +11108,6 @@ pub(crate) mod tests {
     /// Claude Code asks the usage endpoint too, so a refusal of the resets
     /// alone holds a home read through it: no Claude Code starts for the
     /// wait, also on `u`, and one starts once it has passed.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_refused_resets_request_holds_claude_code_too() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -11173,7 +11137,6 @@ pub(crate) mod tests {
 
     /// A home its pass could not look at keeps the wait after a renewal that
     /// did not renew: how its credentials file looks then is no change.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_home_that_cannot_be_looked_at_keeps_the_wait_after_a_renewal() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
@@ -11208,7 +11171,6 @@ pub(crate) mod tests {
     /// A sign-in renewed by another program while a renewal that did not
     /// renew holds the home is read by a web attempt, also in the web
     /// retry of a home read through Claude Code: no Claude Code starts.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_sign_in_renewed_elsewhere_during_the_wait_is_read_by_a_web_attempt() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
@@ -11247,7 +11209,6 @@ pub(crate) mod tests {
     /// A renewal reads the sign-in before Claude Code starts and once it
     /// ended, and nothing else: not the account file's usage cache, which a
     /// query after a switch reads to judge an answer a renewal drops.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_renewal_after_a_switch_reads_only_the_sign_in() {
         use crate::account_usage::tests::opens_of;
@@ -11295,7 +11256,6 @@ pub(crate) mod tests {
 
     /// A Claude Code that could not be started says so on the row, and
     /// holds the home as a renewal that did not renew does.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_renewal_whose_claude_code_could_not_be_started_says_so() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
@@ -11333,7 +11293,6 @@ pub(crate) mod tests {
     /// `u` asks a home's resets once: an answer of the usage and the resets
     /// together serves it, so the resets slot does not ask again on its own
     /// when the home is read through Claude Code next.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_combined_answer_serves_the_resets_that_u_asked_for() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -11376,7 +11335,6 @@ pub(crate) mod tests {
 
     /// A home read by its usage service needs no Claude Code program: the
     /// launcher's error shows only on a row that needs a renewal.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_claude_home_read_by_its_usage_service_needs_no_claude_code_program() {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
@@ -11404,7 +11362,6 @@ pub(crate) mod tests {
     /// In a one-shot pass, a usage request that cannot connect after the
     /// profile answered is a first miss, which reads the home through
     /// Claude Code in the time left; with too little time left none starts.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_one_shot_pass_reads_through_claude_code_after_a_miss_that_followed_an_answer() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -11438,7 +11395,6 @@ pub(crate) mod tests {
     /// A web reading no longer fresh says so once an attempt finds that the
     /// home may not use its sign-in, also while Claude Code waits its turn:
     /// it keeps its windows and time, cached, and the proof goes.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_web_reading_is_not_live_once_the_home_may_not_use_its_sign_in() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -11480,7 +11436,6 @@ pub(crate) mod tests {
     /// A home read through Claude Code has its resets asked on their own,
     /// every ten minutes beside the usage every five; a refused read of
     /// them leaves the usage row as it is.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn in_child_mode_the_resets_are_read_every_ten_minutes_and_a_refusal_leaves_the_usage() {
         use crate::claude_sign_in::tests::ACCOUNT;
@@ -11525,7 +11480,6 @@ pub(crate) mod tests {
     /// An answer of the sign-in before a switch, taken after it, does not
     /// count as the new sign-in's resets check: read through Claude Code,
     /// the new one has its resets asked as soon as Claude Code answered.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn an_answer_of_the_sign_in_before_does_not_put_off_the_resets_of_the_next() {
         use crate::claude_sign_in::tests::{ORGANIZATION, account_file, credentials};
@@ -13112,7 +13066,6 @@ pub(crate) mod tests {
                     );
                 }
             }
-            #[cfg(not(target_os = "macos"))]
             claude_web_outcomes();
         }
 
@@ -13120,7 +13073,6 @@ pub(crate) mod tests {
         /// and for its resets, and how, at `now_ms` on the steady clock: what
         /// an attempt's outcome leaves of the scheduling, which the meaning
         /// of `live` does not touch.
-        #[cfg(not(target_os = "macos"))]
         fn plan(service: &Live, now_ms: u64) -> Vec<String> {
             let since = |instant: Instant| instant.saturating_duration_since(at(0)).as_millis();
             service
@@ -13159,7 +13111,6 @@ pub(crate) mod tests {
         /// again: the reading stays live and silent, and the row says it
         /// once the reading is five minutes old. When each slot is asked
         /// next, and how, is what it was before `live` had one meaning.
-        #[cfg(not(target_os = "macos"))]
         fn claude_web_outcomes() {
             use crate::account_usage::AccountUsageCollector;
             use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION, TOKEN, credentials, hold};

@@ -2800,8 +2800,10 @@ mod tests {
 
     /// A child of this test binary that holds `files` open until it is
     /// ended.
+    #[cfg(any(target_os = "linux", windows))]
     struct Holder(std::process::Child);
 
+    #[cfg(any(target_os = "linux", windows))]
     impl Holder {
         fn start(files: &[&Path]) -> Self {
             let ready = files[0].with_extension("ready");
@@ -2842,6 +2844,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_os = "linux", windows))]
     impl Drop for Holder {
         fn drop(&mut self) {
             // Our own child only, through its std handle.
@@ -2850,6 +2853,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_os = "linux", windows))]
     // Re-executed only by `Holder::start`. Not a real test.
     #[test]
     #[ignore = "synthetic child process for the ownership tests"]

@@ -1243,6 +1243,7 @@ mod tests {
 
     /// The transcript of a session that has started its first prompt: the
     /// model's reply.
+    #[cfg(any(target_os = "linux", windows))]
     fn prompted(home: &Home, session: &str) {
         transcript(
             home,
@@ -1252,6 +1253,7 @@ mod tests {
     }
 
     /// A transcript of `session` that holds `records`.
+    #[cfg(any(target_os = "linux", windows))]
     fn transcript(home: &Home, session: &str, records: &str) {
         let project = home.path.join("projects").join("-synthetic");
         std::fs::create_dir_all(&project).unwrap();
@@ -1262,6 +1264,7 @@ mod tests {
     /// `user` records of a meta line, a local command and its output, a
     /// tool result and a compaction summary, and a reply that came from no
     /// request.
+    #[cfg(any(target_os = "linux", windows))]
     const NO_TURN: &str = concat!(
         "{\"type\":\"user\",\"isMeta\":true,\"message\":{\"content\":\"synthetic\"}}\n",
         "{\"type\":\"user\",\"message\":{\"content\":\"<command-name>/synthetic</command-name>\"}}\n",
@@ -1281,6 +1284,7 @@ mod tests {
 
     /// One collection over `processes` with synthetic homes; the rows and
     /// decisions about `key`.
+    #[cfg(any(target_os = "linux", windows))]
     fn decisions_about(
         collector: &mut Collector,
         processes: Vec<ProcessInfo>,
@@ -1322,6 +1326,7 @@ mod tests {
 
     /// `count` registrations of processes that do not run, named to sort
     /// before any real PID's registration.
+    #[cfg(any(target_os = "linux", windows))]
     fn earlier_registrations(home: &Home, count: usize) {
         let sessions = home.path.join("sessions");
         std::fs::create_dir_all(&sessions).unwrap();
@@ -1412,6 +1417,7 @@ mod tests {
     }
 
     /// The kinds of the events a pass added, given how many there were.
+    #[cfg(any(target_os = "linux", windows))]
     fn new_events(snapshot: &Snapshot, before: &mut usize) -> Vec<EventKind> {
         let added = snapshot.events.len() - *before;
         *before = snapshot.events.len();
@@ -1855,7 +1861,6 @@ mod tests {
     /// TTAM could identify and a sign-in it could read, as where a query
     /// asks: a status line reading and Claude Code's saved answer alike,
     /// each with the source a query's row gives it.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_claude_reading_no_query_asks_for_is_live_while_under_five_minutes_old() {
         use crate::account_usage::{
@@ -2123,6 +2128,7 @@ mod tests {
 
     /// When a pass that begins `rest` after the latest complete pass of
     /// `collector` begins, on the steady clock.
+    #[cfg(any(target_os = "linux", windows))]
     fn after(collector: &Collector, rest: Duration) -> Instant {
         collector
             .finished
@@ -2890,6 +2896,7 @@ mod tests {
     }
 
     /// The events of `snapshot` about `row`, oldest first.
+    #[cfg(any(target_os = "linux", windows))]
     fn events_of(snapshot: &Snapshot, row: &str) -> Vec<EventKind> {
         let mut kinds: Vec<_> = snapshot
             .events

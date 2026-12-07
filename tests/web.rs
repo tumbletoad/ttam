@@ -1,5 +1,7 @@
 //! `ttam web` as a browser and other local programs meet it: the real
-//! binary, over raw sockets.
+//! binary, over raw sockets. It starts only where it can keep other users
+//! out.
+#![cfg(any(target_os = "linux", windows))]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};

@@ -26,6 +26,12 @@ use std::time::{Duration, Instant};
 const HEAD_TIME: Duration = Duration::from_secs(5);
 /// How long one answer may take to be written.
 const WRITE_TIME: Duration = Duration::from_secs(10);
+/// The most one send offers: a TCP socket's default send low-water mark on
+/// macOS. There a send's timeout starts again whenever the peer takes data
+/// and the free room reaches that mark, so a larger send to a client that
+/// reads a little at a time could outlast its time. A send of at most this
+/// much waits for room once.
+const SEND_MAX: usize = 2048;
 /// After an answer, what the client still sends is read and dropped, to its
 /// end, up to this many bytes or for this long: a socket closed with unread
 /// input is reset, and a reset can lose the answer before the client reads
@@ -470,7 +476,7 @@ fn send(stream: &mut TcpStream, answer: &[u8], write: Instant) -> bool {
         if stream.set_write_timeout(Some(wait)).is_err() {
             return false;
         }
-        match stream.write(unsent) {
+        match stream.write(&unsent[..unsent.len().min(SEND_MAX)]) {
             Ok(0) => return false,
             Ok(sent) => unsent = &unsent[sent..],
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
