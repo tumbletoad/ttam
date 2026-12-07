@@ -772,16 +772,8 @@ mod tests {
         }
         let link = tmp.path().join("link");
         std::fs::hard_link(&held, &link).unwrap();
-        let mut child = crate::platform::tests::answering(
-            std::process::Command::new("/bin/sh")
-                .args(["-c", "exec 3<\"$0\"; echo ready; sleep 30; :"])
-                .arg(&link),
-        );
-        let pid = child.id();
-        let key = ProcessKey {
-            pid,
-            started: creation_token(pid).unwrap().unwrap(),
-        };
+        let holder = crate::platform::tests::Holder::start(&[&link]);
+        let key = holder.key();
         let none = Missed::default();
         let files = [held.clone(), other];
         let found = file_owners(&files, &[key], &none);
@@ -812,9 +804,6 @@ mod tests {
             file_owners(&files, &[key], &none).answers[0],
             Holders::none()
         );
-        // Our own child only, through its std handle.
-        let _ = child.kill();
-        let _ = child.wait();
     }
 
     #[test]
