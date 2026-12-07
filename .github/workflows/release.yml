@@ -175,10 +175,23 @@ jobs:
       # Every copyright notice in those crates' sources is in every archive's notices.
       - run: python3 scripts/release/source_notices.py check "$RUNNER_TEMP/dist"
 
+      # The head of the release notes, with the version and this repository filled in.
+      - env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir "$RUNNER_TEMP/notes"
+          sed "s/{version}/$VERSION/g; s#{repo}#$GITHUB_REPOSITORY#g" scripts/release/notes.md > "$RUNNER_TEMP/notes/notes.md"
+          { echo; echo "### Release notes head"; echo; cat "$RUNNER_TEMP/notes/notes.md"; } >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
           path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: ${{ runner.temp }}/notes/notes.md
           if-no-files-found: error
 
   # Each archive is checked as a person checks it, on its own system: against SHA256SUMS, its file
@@ -232,10 +245,11 @@ jobs:
           New-Item -ItemType Directory check | Out-Null
           Set-Location check
           Copy-Item "../dist/$dir.zip", ../dist/SHA256SUMS .
-          $want = ((Get-Content SHA256SUMS) -match "  $([regex]::Escape("$dir.zip"))$" -split ' ')[0]
-          $got = (Get-FileHash "$dir.zip" -Algorithm SHA256).Hash.ToLower()
-          if (-not $want -or $got -ne $want) { throw "$dir.zip is $got, SHA256SUMS says $want" }
-          Expand-Archive "$dir.zip" -DestinationPath .
+          # The README's check.
+          $zip = "$dir.zip"
+          $ok = (Get-FileHash $zip).Hash.ToLower() -eq ((Select-String -Path SHA256SUMS -SimpleMatch "  $zip").Line -split ' ')[0]
+          if (-not $ok) { throw "$zip does not match SHA256SUMS" }
+          Expand-Archive $zip -DestinationPath .
           $files = (Get-ChildItem -Recurse -File . -Exclude *.zip, SHA256SUMS | ForEach-Object { $_.FullName.Substring($PWD.Path.Length + 1).Replace('\', '/') } | Sort-Object) -join ' '
           $expected = (@("$dir/LICENSE", "$dir/THIRD-PARTY-LICENSES.txt", "$dir/ttam.exe") | Sort-Object) -join ' '
           if ($files -ne $expected) { throw "the archive holds $files" }
@@ -280,6 +294,10 @@ jobs:
         with:
           name: release
           path: ${{ runner.temp }}/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+          path: ${{ runner.temp }}/notes
 
       - env:
           GH_TOKEN: ${{ github.token }}
@@ -290,21 +308,9 @@ jobs:
         run: |
           set -euo pipefail
           if ! gh release view "$TAG" > /dev/null 2>&1; then
-            # The head of the notes; GitHub adds the changes since the last release below it.
-            cat > "$RUNNER_TEMP/notes.md" <<EOF
-          **TTAM: your coding agents at a glance.** A terminal monitor for the Claude Code, Codex, Antigravity, Cursor CLI and Grok CLI sessions on your machine, by TumbleToad.
-
-          **Install.** Download the archive for your system, unpack it and put \`ttam\` (\`ttam.exe\`) on your PATH: \`linux-x64\` and \`linux-arm64\` for Linux, \`darwin-arm64\` for macOS on Apple silicon, \`win-x64\` for Windows. The macOS binary is not signed yet: download it with \`curl -LO\` or \`gh release download\`, or run \`xattr -d com.apple.quarantine ttam\` after unpacking.
-
-          **Check it.** \`SHA256SUMS\` lists every archive, and GitHub attests that this repository's release workflow built each one from the tagged commit:
-
-          \`\`\`sh
-          sha256sum --ignore-missing -c SHA256SUMS    # on macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
-          gh attestation verify ttam-$VERSION-linux-x64.tar.gz --repo $GH_REPO --signer-workflow $GH_REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG
-          \`\`\`
-          EOF
+            # GitHub adds the changes since the last release below the head.
             gh release create "$TAG" --draft --verify-tag --title "TTAM $VERSION" \
-              --prerelease="$PRERELEASE" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
+              --prerelease="$PRERELEASE" --notes-file "$RUNNER_TEMP/notes/notes.md" --generate-notes
           fi
           held=$(gh release view "$TAG" --json assets --jq '.assets[].name')
           for file in "$RUNNER_TEMP"/dist/*; do
