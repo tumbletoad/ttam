@@ -176,8 +176,9 @@ The `agy` CLI sends a slash command it does not know to the model, so TTAM does 
   output discarded, without the variables that point `agy` elsewhere, for at most 20 seconds. Any
   other home, a token file, and Linux are not renewed: the row says
   `sign-in expired: start Antigravity`.
-- **Not supported yet.** The Secret Service keyring on Linux, and macOS. A sign-in that names no
-  account is never used; the account shows `⊘ no account`.
+- **Not supported yet.** The Secret Service keyring on Linux, and the macOS keychain: the account
+  shows `⊘ sign-in not read`. A sign-in that names no account is never used; the account shows
+  `⊘ no account`.
 
 ## Cursor
 
@@ -200,7 +201,7 @@ for the user.
   in memory (`AGENT_CLI_CREDENTIAL_STORE=memory`), one that `APPDATA` or `XDG_CONFIG_HOME` moves,
   and one in the macOS Keychain, where the CLI keeps it unless `AGENT_CLI_CREDENTIAL_STORE=file`:
   there no sign-in is read. TTAM reads these variables in its own environment, and the
-  account says why it has no reading.
+  account shows `⊘ sign-in not read`.
 
 ## Grok
 
@@ -282,7 +283,7 @@ providers cached, which leaves out Antigravity, Cursor and Grok. `--json` prints
 
 | Exit code | Meaning |
 |---|---|
-| 0 | every listed home has a reading, or an answer that its account has no plan usage (an expired Antigravity, Cursor or Grok sign-in counts) |
+| 0 | every listed home has a reading, or an answer that its account has no plan usage (an Antigravity, Cursor or Grok sign-in that is expired or kept where TTAM does not read it counts) |
 | 3 | a home has neither, or no home is listed |
 | 4 | it gave up on a read that did not answer |
 | 1 | an error, such as an invalid configuration |
