@@ -13,7 +13,7 @@
 use crate::account_usage::{CLAUDE_MAX, Stamp, native_stamp};
 use crate::secret::{Raw, file};
 use crate::sign_in::{Account, AccountId};
-use crate::token_usage::{self, Object, Token, lenient, object};
+use crate::token_usage::{self, Object, Token, Unread, lenient, object};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -125,14 +125,16 @@ const NOT_A_PROVIDER: [&str; 4] = [
 #[cfg_attr(test, derive(Default))]
 pub(crate) struct Environment {
     other_sign_in: bool,
+    /// On macOS Claude Code keeps the sign-in in the keychain, which TTAM
+    /// does not read.
+    keychain: bool,
 }
 
 impl Environment {
-    /// On macOS Claude Code keeps the sign-in in the keychain, which TTAM
-    /// does not read.
     pub(crate) fn inherited() -> Self {
         Self {
-            other_sign_in: cfg!(target_os = "macos") || sets_a_family(std::env::vars_os()),
+            other_sign_in: sets_a_family(std::env::vars_os()),
+            keychain: cfg!(target_os = "macos"),
         }
     }
 
@@ -144,6 +146,7 @@ impl Environment {
     ) -> Self {
         Self {
             other_sign_in: sets_a_family(variables),
+            keychain: false,
         }
     }
 }
@@ -266,14 +269,14 @@ impl Place {
         Self { remote, ..self }
     }
 
-    /// The stamps of the account file and the credentials file, or `None`
-    /// where Claude Code may sign in with something other than the
-    /// credentials file, as far as can be told before the account file is
-    /// read: its environment may give it another, and a legacy
-    /// `.config.json` in the home may be the account file it reads. Each
-    /// comparison of the stamps looks for those files again, since one may
-    /// appear at any time.
-    pub(crate) fn look(&self) -> Option<Stamps> {
+    /// The stamps of the account file and the credentials file, or where
+    /// Claude Code may sign in with something other than the credentials
+    /// file, as far as can be told before the account file is read: its
+    /// environment may give it another, a legacy `.config.json` in the home
+    /// may be the account file it reads, and otherwise on macOS it is the
+    /// keychain. Each comparison of the stamps looks for those files again,
+    /// since one may appear at any time.
+    pub(crate) fn look(&self) -> Result<Stamps, Unread> {
         let there = |path: &Path| there(std::fs::symlink_metadata(path));
         let elsewhere = self.environment.other_sign_in
             || there(&self.home.join(LEGACY_CONFIG))
@@ -281,8 +284,15 @@ impl Place {
                 && REMOTE_FILES
                     .iter()
                     .any(|file| there(&self.remote.join(file))));
-        (!elsewhere)
-            .then(|| Stamps([&self.account_file, &self.credentials].map(|path| native_stamp(path))))
+        if elsewhere {
+            Err(Unread::Elsewhere)
+        } else if self.environment.keychain {
+            Err(Unread::Keyring)
+        } else {
+            Ok(Stamps(
+                [&self.account_file, &self.credentials].map(|path| native_stamp(path)),
+            ))
+        }
     }
 }
 
@@ -387,14 +397,15 @@ impl Stamps {
 /// second, or could not be opened or read for the moment, as while another
 /// process holds it: that says nothing of what the files hold.
 pub fn read_whole(place: &Place, rule: Rule, clock: impl FnOnce() -> u64) -> Option<Saved> {
-    let Some(before) = place.look() else {
-        return Some(Saved::NotReadableHere);
+    let before = match place.look() {
+        Ok(before) => before,
+        Err(unread) => return Some(Saved::NotReadableHere(unread)),
     };
     let saved = read_files(place, rule, clock, &before)?;
     match place.look() {
-        Some(after) if after == before => Some(saved),
-        Some(_) => None,
-        None => Some(Saved::NotReadableHere),
+        Ok(after) if after == before => Some(saved),
+        Ok(_) => None,
+        Err(unread) => Some(Saved::NotReadableHere(unread)),
     }
 }
 
@@ -417,7 +428,7 @@ fn read_files(
         Raw::Failed => return None,
     };
     if cfg!(windows) && account_file.credential_manager() {
-        return Some(Saved::NotReadableHere);
+        return Some(Saved::NotReadableHere(Unread::Keyring));
     }
     Some(match file(&place.credentials, CREDENTIALS_MAX) {
         Raw::Found(secret) => parse(secret.bytes(), rule, clock(), &account_file, stamps),
@@ -985,7 +996,7 @@ pub(crate) mod tests {
         let switched = account_file(ACCOUNT, ORGANIZATION, true);
         assert!(matches!(
             saved(Some(&credentials), Some(&switched)),
-            Saved::NotReadableHere
+            Saved::NotReadableHere(Unread::Keyring)
         ));
         // No read of the credentials once the account file says so.
         let home = home(Some(&credentials), Some(&switched));
@@ -1059,7 +1070,7 @@ pub(crate) mod tests {
         );
         assert!(matches!(
             read_whole(&place, Rule::Named, || 0).expect("steady files"),
-            Saved::NotReadableHere
+            Saved::NotReadableHere(Unread::Keyring)
         ));
         assert_eq!(crate::secret::tests::reads_under(home.dir.path()), 0);
     }

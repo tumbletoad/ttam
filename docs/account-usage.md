@@ -177,7 +177,7 @@ The `agy` CLI sends a slash command it does not know to the model, so TTAM does 
   other home, a token file, and Linux are not renewed: the row says
   `sign-in expired: start Antigravity`.
 - **Not supported yet.** The Secret Service keyring on Linux, and the macOS keychain: the account
-  shows `⊘ sign-in elsewhere`. A sign-in that names no account is never used; the account shows
+  shows `⊘ sign-in not read`. A sign-in that names no account is never used; the account shows
   `⊘ no account`.
 
 ## Cursor
@@ -201,7 +201,7 @@ for the user.
   in memory (`AGENT_CLI_CREDENTIAL_STORE=memory`), one that `APPDATA` or `XDG_CONFIG_HOME` moves,
   and one in the macOS Keychain, where the CLI keeps it unless `AGENT_CLI_CREDENTIAL_STORE=file`:
   there no sign-in is read. TTAM reads these variables in its own environment, and the
-  account shows `⊘ sign-in elsewhere`.
+  account shows `⊘ sign-in not read`.
 
 ## Grok
 

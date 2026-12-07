@@ -556,8 +556,9 @@ which is never asked.
 
 - `expired`: its token has expired and the provider's own tool renews it.
 - `names_no_account`: it names no account, so whose usage it would read is unknown.
-- `not_read_here`: it is kept where TTAM does not read it, such as the macOS keychain, or TTAM
-  cannot tell which sign-in the provider uses. Nothing failed.
+- `not_read_here`: it may be kept where TTAM does not read it, such as the macOS keychain, or a
+  setting or second login picks one TTAM does not read. Whether one is saved is unknown. Nothing
+  failed: a sign-in or configuration file TTAM cannot read is an `error`.
 
 With an earlier reading that is no longer live `note` says so in words, and without one
 `unavailable` does. null when the sign-in was not found unusable, and while the reading shown is

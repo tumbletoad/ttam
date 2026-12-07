@@ -26,10 +26,10 @@
  │ ▍codex-asking                       ◌ asking │ ▍codex-new                        — not read              │ 
  │                                              │   No cached usage reading available.                      │ 
  ├──────────────────────────────────────────────┼───────────────────────────────────────────────────────────┤ 
- │ ▍codex-share          ! unseen · cached 2h00 │ ▍Antigravity             ⊘ sign-in elsewhere              │ 
- │   5h                   ━━━━━━━━━━  22% 3h00  │   Antigravity keeps its sign-in in the                    │ 
- │   week                 ━━━━━━━━━━  64% 2d    │   system keyring, which TTAM does not read.               │ 
- │   Home directory could not be looked at: its │                                                           │ 
+ │ ▍codex-share          ! unseen · cached 2h00 │ ▍Antigravity              ⊘ sign-in not read              │ 
+ │   5h                   ━━━━━━━━━━  22% 3h00  │   No token file here: Antigravity keeps its               │ 
+ │   week                 ━━━━━━━━━━  64% 2d    │   sign-in in the system keyring, which TTAM               │ 
+ │   Home directory could not be looked at: its │   does not read.                                          │ 
  │   account is not read this time.             │                                                           │ 
  ╰──────────────────────────────────────────────┴───────────────────────────────────────────────────────────╯ 
  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 

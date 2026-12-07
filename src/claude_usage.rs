@@ -21,7 +21,8 @@ use crate::model::now_ms;
 use crate::model::{AccountReading, AccountUsage, Resets};
 use crate::sign_in::{Account, AccountId};
 use crate::token_usage::{
-    Failure, NotAsked, Object, Query, TurnedAway, Words, lenient, not_asked, object, unix_ms,
+    Failure, NotAsked, Object, Query, TurnedAway, Unread, Words, lenient, not_asked, object,
+    unix_ms,
 };
 use serde::Deserialize;
 use std::time::Duration;
@@ -71,7 +72,12 @@ const USAGE_WORDS: Words = Words {
     signed_out: "Claude Code was signed out, so no sign-in is saved in this home.",
     without_quota: "This Claude account does not expose subscription usage limits.",
     sign_in_unreadable: "The saved Claude sign-in could not be read, changed while it was read, or names another account or organization than the account file.",
-    not_read_here: "Claude Code may sign in with something other than this home's credentials file.",
+    keyring: concat!(
+        "Claude Code keeps its sign-in in ",
+        crate::token_usage::keyring!(),
+        ", which TTAM does not read."
+    ),
+    elsewhere: "Claude Code may sign in with something other than this home's credentials file.",
     unreachable: "Claude's usage service could not be reached.",
     rejected: "Claude's usage service did not accept the saved sign-in.",
     forbidden: "Claude's usage service refused the request (HTTP 403).",
@@ -91,7 +97,12 @@ pub static WORDS: Words = USAGE_WORDS;
 pub static RESETS: Words = Words {
     unnamed: "The saved Claude sign-in or the account file names no account or no organization, so the sign-in cannot be tied to this account and its resets are not asked.",
     without_quota: "This Claude sign-in has no usage resets to ask for.",
-    not_read_here: "Usage resets are not read here: Claude Code may sign in with something other than this home's credentials file.",
+    keyring: concat!(
+        "Usage resets are not read: Claude Code keeps its sign-in in ",
+        crate::token_usage::keyring!(),
+        ", which TTAM does not read."
+    ),
+    elsewhere: "Usage resets are not read here: Claude Code may sign in with something other than this home's credentials file.",
     no_windows: "Claude's usage service did not say how many usage resets the account holds.",
     ..USAGE_WORDS
 };
@@ -327,7 +338,7 @@ impl ClaudeReader {
                 self.ask(place, sign_in, row, &mut web, cancel)
             }
             Some(
-                saved::Saved::NotReadableHere
+                saved::Saved::NotReadableHere(_)
                 | saved::Saved::Missing
                 | saved::Saved::SignedOut
                 | saved::Saved::Unnamed
@@ -477,9 +488,9 @@ impl ClaudeReader {
             hook();
         }
         match place.look() {
-            Some(now) if now == *stamps => Ok(()),
-            Some(_) => Err(Failure::SignInUnreadable),
-            None => Err(Failure::NotReadHere),
+            Ok(now) if now == *stamps => Ok(()),
+            Ok(_) => Err(Failure::SignInUnreadable),
+            Err(unread) => Err(Failure::NotReadHere(unread)),
         }
     }
 
@@ -498,7 +509,10 @@ impl ClaudeReader {
     pub fn resets(&self, place: &Place, expected: Account, cancel: Cancel<'_>) -> Query<Found> {
         match expected {
             Account::Named(_) => {}
-            Account::NotRead => return Query::Unreadable(Failure::NotReadHere),
+            Account::NotRead => {
+                let unread = place.look().err().unwrap_or(Unread::Elsewhere);
+                return Query::Unreadable(Failure::NotReadHere(unread));
+            }
             Account::Unnamed | Account::Absent => {
                 return Query::NotAsked(expected, NotAsked::Unnamed);
             }
@@ -1089,7 +1103,7 @@ pub(crate) mod tests {
         // One the check could not read is not read here either.
         assert!(matches!(
             reader.resets(&home.place, Account::NotRead, &running()),
-            Query::Unreadable(Failure::NotReadHere)
+            Query::Unreadable(Failure::NotReadHere(Unread::Elsewhere))
         ));
         assert_eq!(crate::secret::tests::reads_under(home.dir.path()), reads);
         assert_eq!(crate::token_usage::tests::asked_with(TOKEN), 0);
@@ -1252,7 +1266,10 @@ pub(crate) mod tests {
             let query = reader.resets(&home.place, Account::Named(id(ACCOUNT)), &running());
             let case = format!("{environment:?}");
             assert!(
-                matches!(query, Query::Unreadable(Failure::NotReadHere)),
+                matches!(
+                    query,
+                    Query::Unreadable(Failure::NotReadHere(Unread::Elsewhere))
+                ),
                 "{case}: {query:?}"
             );
             assert!(asked.lock().unwrap().is_empty(), "{case}");
@@ -1287,7 +1304,7 @@ pub(crate) mod tests {
             });
         }
         assert_eq!(
-            RESETS.failure(Failure::NotReadHere),
+            RESETS.failure(Failure::NotReadHere(Unread::Elsewhere)),
             "Usage resets are not read here: Claude Code may sign in with something other than this home's credentials file."
         );
         // A plain environment, one of an enclosing session and an empty
@@ -1401,7 +1418,7 @@ pub(crate) mod tests {
                 crate::account_usage::tests::set_before_open(None);
                 let failure = match change {
                     Change::Grown(_) => Failure::SignInUnreadable,
-                    Change::Marker => Failure::NotReadHere,
+                    Change::Marker => Failure::NotReadHere(Unread::Elsewhere),
                 };
                 let (asks, failed) = match at {
                     At::AfterTheAnswer => {
@@ -1454,7 +1471,10 @@ pub(crate) mod tests {
         // A process that may look into any folder cannot be denied here.
         let Some(query) = query else { return };
         assert!(
-            matches!(query, Query::Unreadable(Failure::NotReadHere)),
+            matches!(
+                query,
+                Query::Unreadable(Failure::NotReadHere(Unread::Elsewhere))
+            ),
             "{query:?}"
         );
         assert!(asked.lock().unwrap().is_empty());

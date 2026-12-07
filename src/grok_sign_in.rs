@@ -11,7 +11,7 @@ use crate::account_usage::{Stamp, native_stamp, open_regular, regular_stamp};
 use crate::http::Bearer;
 use crate::secret::{Raw, file};
 use crate::sign_in::Account;
-use crate::token_usage::{self, Claims, Expiry, Object, lenient, object, stated, unix_ms};
+use crate::token_usage::{self, Claims, Expiry, Object, Unread, lenient, object, stated, unix_ms};
 use serde::Deserialize;
 use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::fmt;
@@ -78,7 +78,7 @@ enum Setting {
 /// variable gives the CLI another service's key.
 fn without_xai_login(without_login: bool) -> Saved {
     if without_login {
-        Saved::NotReadableHere
+        Saved::NotReadableHere(Unread::Elsewhere)
     } else {
         Saved::Missing
     }
@@ -256,7 +256,9 @@ impl Place {
             match raw {
                 Raw::Found(secret) if !names_sign_in(secret.bytes()) => {}
                 Raw::Missing => {}
-                Raw::Found(_) | Raw::NotRead => return Err(Saved::NotReadableHere),
+                Raw::Found(_) | Raw::NotRead => {
+                    return Err(Saved::NotReadableHere(Unread::Elsewhere));
+                }
                 Raw::Failed => return Err(Saved::Unreadable { account: None }),
             }
         }
@@ -336,7 +338,7 @@ pub(crate) fn account(place: &Place) -> Option<Account> {
 fn parse(bytes: &[u8], now_ms: u64, without_login: bool) -> Saved {
     match object::<Logins<IgnoredAny>>(bytes) {
         None => Saved::Unreadable { account: None },
-        Some(Logins { others: 1.., .. }) => Saved::NotReadableHere,
+        Some(Logins { others: 1.., .. }) => Saved::NotReadableHere(Unread::Elsewhere),
         Some(Logins { xai: None, .. }) => without_xai_login(without_login),
         Some(_) => match object::<Logins<Object<Login>>>(bytes) {
             Some(Logins {
@@ -803,7 +805,10 @@ pub(crate) mod tests {
         ] {
             let (_dir, place) = home(&json);
             assert!(
-                matches!(read(&place, || BEFORE), Saved::NotReadableHere),
+                matches!(
+                    read(&place, || BEFORE),
+                    Saved::NotReadableHere(Unread::Elsewhere)
+                ),
                 "{json}"
             );
             assert_eq!(super::account(&place), Some(Account::NotRead));
@@ -892,7 +897,7 @@ pub(crate) mod tests {
             let (_dir, place) = configured(auth, &key);
             let saved = read(&place.unwrap(), || BEFORE);
             assert!(
-                matches!(saved, Saved::NotReadableHere),
+                matches!(saved, Saved::NotReadableHere(Unread::Elsewhere)),
                 "{auth:?}: {saved:?}"
             );
             let (_dir, place) = configured(auth, &Environment::default());
@@ -992,7 +997,7 @@ pub(crate) mod tests {
                 .collect();
             let (saved, reads) = read_with_files(&bytes);
             assert!(
-                matches!(saved, Saved::NotReadableHere),
+                matches!(saved, Saved::NotReadableHere(Unread::Elsewhere)),
                 "{files:?}: {saved:?}"
             );
             assert_eq!(reads, 0, "{files:?}");
@@ -1005,7 +1010,10 @@ pub(crate) mod tests {
         let large = "#".repeat(CONFIG_MAX + 1);
         for content in [b"[ui]\ntheme = \"\xff\"\n".as_slice(), large.as_bytes()] {
             let (saved, reads) = read_with_files(&[("config.toml", content)]);
-            assert!(matches!(saved, Saved::NotReadableHere), "{saved:?}");
+            assert!(
+                matches!(saved, Saved::NotReadableHere(Unread::Elsewhere)),
+                "{saved:?}"
+            );
             assert_eq!(reads, 0);
         }
         let (saved, _) = read_with_files(&[("config.toml", "#".repeat(CONFIG_MAX).as_bytes())]);
@@ -1014,7 +1022,10 @@ pub(crate) mod tests {
         std::fs::write(dir.path().join(AUTH_FILE), valid()).unwrap();
         std::fs::create_dir(dir.path().join("requirements.toml")).unwrap();
         let place = Place::of(dir.path(), &Environment::default()).unwrap();
-        assert!(matches!(read(&place, || BEFORE), Saved::NotReadableHere));
+        assert!(matches!(
+            read(&place, || BEFORE),
+            Saved::NotReadableHere(Unread::Elsewhere)
+        ));
     }
 
     /// The keys the CLI writes in normal use name no setting that picks the
@@ -1095,7 +1106,7 @@ auth_token_ttl = 3600
         std::os::unix::fs::symlink(&target, dir.path().join("config.toml")).unwrap();
         assert!(matches!(
             read(&place.unwrap(), || BEFORE),
-            Saved::NotReadableHere
+            Saved::NotReadableHere(Unread::Elsewhere)
         ));
     }
 
@@ -1109,7 +1120,10 @@ auth_token_ttl = 3600
         );
         let (_dir, place) = home(&json);
         let copies = crate::http::tests::copies();
-        assert!(matches!(read(&place, || BEFORE), Saved::NotReadableHere));
+        assert!(matches!(
+            read(&place, || BEFORE),
+            Saved::NotReadableHere(Unread::Elsewhere)
+        ));
         assert_eq!(crate::http::tests::copies(), copies);
     }
 

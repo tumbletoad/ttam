@@ -8,7 +8,7 @@ use crate::account_usage::{Stamp, native_stamp, open_regular, regular_stamp, sam
 use crate::http::Bearer;
 use crate::secret::{Raw, Secret, file};
 use crate::sign_in::Account;
-use crate::token_usage::{self, Claims, Expiry, lenient, object};
+use crate::token_usage::{self, Claims, Expiry, Unread, lenient, object};
 use serde::Deserialize;
 use serde::de::Visitor;
 use std::ffi::{OsStr, OsString};
@@ -218,8 +218,10 @@ pub type SignIn = token_usage::SignIn<()>;
 /// keeps its tokens in. A store that is not read here is never stood in for
 /// by another one.
 pub fn read(place: &Place, clock: impl FnOnce() -> u64) -> Saved {
-    if matches!(place.store, Store::Memory | Store::Keychain) {
-        return Saved::NotReadableHere;
+    match place.store {
+        Store::Memory => return Saved::NotReadableHere(Unread::Elsewhere),
+        Store::Keychain => return Saved::NotReadableHere(Unread::Keyring),
+        Store::File | Store::Dpapi | Store::CredentialManager | Store::SecretService => {}
     }
     let marked = match file(&place.dir.join(AUTH_FILE), SAVED_MAX) {
         Raw::Found(secret) => match stored(secret.bytes()) {
@@ -234,9 +236,10 @@ pub fn read(place: &Place, clock: impl FnOnce() -> u64) -> Saved {
     match place.store {
         Store::File => Saved::Missing,
         Store::Dpapi => protected(place, marked, clock),
-        Store::CredentialManager | Store::SecretService | Store::Memory | Store::Keychain => {
-            Saved::NotReadableHere
+        Store::CredentialManager | Store::SecretService | Store::Keychain => {
+            Saved::NotReadableHere(Unread::Keyring)
         }
+        Store::Memory => Saved::NotReadableHere(Unread::Elsewhere),
     }
 }
 
@@ -276,7 +279,7 @@ fn protected(place: &Place, marked: bool, clock: impl FnOnce() -> u64) -> Saved 
                 None => Saved::Unreadable { account: None },
             }
         }
-        Raw::Missing if marked => Saved::NotReadableHere,
+        Raw::Missing if marked => Saved::NotReadableHere(Unread::Elsewhere),
         Raw::Missing => Saved::Missing,
         raw => unread(raw),
     }
@@ -716,7 +719,7 @@ pub(crate) mod tests {
             Saved::WithoutQuota { .. } => "without token",
             Saved::Missing => "missing",
             Saved::SignedOut => "signed out",
-            Saved::NotReadableHere => "not read here",
+            Saved::NotReadableHere(_) => "not read here",
             Saved::Unreadable { .. } => "unreadable",
         }
     }
@@ -787,7 +790,10 @@ pub(crate) mod tests {
             Some(MARKER),
             Some(&protected_file(&plain(&token()))),
         );
-        assert!(matches!(read(&place, || BEFORE), Saved::NotReadableHere));
+        assert!(matches!(
+            read(&place, || BEFORE),
+            Saved::NotReadableHere(Unread::Keyring)
+        ));
         assert_eq!(account(&place), Some(Account::NotRead));
         assert_eq!(
             crate::secret::tests::reads_under(&place.dir.join(PROTECTED_FILE)),
@@ -863,7 +869,10 @@ pub(crate) mod tests {
             ..Environment::inherited()
         };
         let place = Place::of(home.path(), &environment).unwrap();
-        assert!(matches!(read(&place, || BEFORE), Saved::NotReadableHere));
+        assert!(matches!(
+            read(&place, || BEFORE),
+            Saved::NotReadableHere(Unread::Keyring)
+        ));
         assert_eq!(crate::secret::tests::reads_under(&dir), 0);
     }
 
@@ -945,7 +954,7 @@ pub(crate) mod tests {
     #[test]
     fn a_marker_without_a_protected_file_is_a_store_not_read_here() {
         let (_home, place) = saved_plain(r#"{"storedIn":"os-secret-store"}"#);
-        assert!(matches!(read(&place, || BEFORE), Saved::NotReadableHere));
+        assert!(matches!(read(&place, || BEFORE), Saved::NotReadableHere(_)));
         assert_eq!(account(&place), Some(Account::NotRead));
     }
 

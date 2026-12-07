@@ -35,9 +35,9 @@ pub enum Saved<K> {
     Missing,
     /// The provider's own tool signed out, which the saved sign-in says.
     SignedOut,
-    /// The sign-in may be kept where TTAM does not read it, such as a
-    /// keyring it does not read on this platform.
-    NotReadableHere,
+    /// The sign-in may be kept where TTAM does not read it: what TTAM
+    /// knows of where.
+    NotReadableHere(Unread),
     /// Something is saved but cannot be used. With what it says of its
     /// account when a sign-in check reads that from it, so that both agree.
     Unreadable {
@@ -55,7 +55,7 @@ impl<K> Saved<K> {
             Self::Unnamed => Some(Account::Unnamed),
             Self::WithoutQuota { account } => Some(*account),
             Self::Missing | Self::SignedOut => Some(Account::Absent),
-            Self::NotReadableHere => Some(Account::NotRead),
+            Self::NotReadableHere(_) => Some(Account::NotRead),
             Self::Unreadable { account } => *account,
         }
     }
@@ -75,7 +75,9 @@ impl<K: fmt::Debug> fmt::Debug for Saved<K> {
                 .finish(),
             Self::Missing => f.write_str("Missing"),
             Self::SignedOut => f.write_str("SignedOut"),
-            Self::NotReadableHere => f.write_str("NotReadableHere"),
+            Self::NotReadableHere(unread) => {
+                f.debug_tuple("NotReadableHere").field(unread).finish()
+            }
             Self::Unreadable { account } => f
                 .debug_struct("Unreadable")
                 .field("account", account)
@@ -129,6 +131,17 @@ pub enum NotAsked {
     Other,
 }
 
+/// What TTAM knows of where a sign-in it does not read is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unread {
+    /// The system's store of secrets, as [`keyring`] names it on this
+    /// platform, where the provider keeps it when no setting picks another.
+    Keyring,
+    /// A setting, a marker or a second login picks a store or a login TTAM
+    /// does not read, or which one is not known.
+    Elsewhere,
+}
+
 /// Why a home has no plan usage to read. Not an error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unavailable {
@@ -140,9 +153,10 @@ pub enum Unavailable {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
     SignInUnreadable,
-    /// Where the sign-in may be kept, such as a keyring, is not read on this
-    /// platform or not known: whether a sign-in is saved is unknown.
-    NotReadHere,
+    /// The sign-in may be kept where TTAM does not read it, as the
+    /// [`Unread`] says: whether one is saved is unknown. Not a failure of
+    /// the read, so it is shown as an unusable sign-in.
+    NotReadHere(Unread),
     /// No answer in time, or the connection failed.
     Unreachable,
     /// The provider refused the token: a 401.
@@ -229,7 +243,12 @@ pub struct Words {
     pub signed_out: &'static str,
     pub without_quota: &'static str,
     pub sign_in_unreadable: &'static str,
-    pub not_read_here: &'static str,
+    /// That the sign-in is kept in the system's store of secrets, named by
+    /// [`keyring`], which is not read.
+    pub keyring: &'static str,
+    /// That the sign-in may be kept where TTAM does not read it, without
+    /// naming a store TTAM cannot tell.
+    pub elsewhere: &'static str,
     pub unreachable: &'static str,
     pub rejected: &'static str,
     pub forbidden: &'static str,
@@ -309,7 +328,7 @@ impl Words {
     pub fn failure(&self, failure: Failure) -> &'static str {
         match failure {
             Failure::SignInUnreadable => self.sign_in_unreadable,
-            Failure::NotReadHere => self.not_read_here,
+            Failure::NotReadHere(unread) => self.unread(unread),
             Failure::Unreachable => self.unreachable,
             Failure::Rejected => self.rejected,
             Failure::Forbidden => self.forbidden,
@@ -341,7 +360,14 @@ impl Words {
         match why {
             Unusable::Expired => self.expired,
             Unusable::Unnamed => self.unnamed,
-            Unusable::NotReadHere => self.not_read_here,
+            Unusable::NotReadHere => self.elsewhere,
+        }
+    }
+
+    pub fn unread(&self, unread: Unread) -> &'static str {
+        match unread {
+            Unread::Keyring => self.keyring,
+            Unread::Elsewhere => self.elsewhere,
         }
     }
 }
@@ -410,7 +436,7 @@ pub(crate) fn not_asked<K, R>(saved: Saved<K>) -> Query<R> {
         Saved::Unreadable {
             account: Some(account),
         } => (account, NotAsked::Damaged),
-        Saved::NotReadableHere => return Query::Unreadable(Failure::NotReadHere),
+        Saved::NotReadableHere(unread) => return Query::Unreadable(Failure::NotReadHere(unread)),
     };
     Query::NotAsked(account, why)
 }
@@ -858,7 +884,10 @@ pub(crate) mod tests {
                 Saved::Unreadable { account: None },
                 Failure::SignInUnreadable,
             ),
-            (Saved::NotReadableHere, Failure::NotReadHere),
+            (
+                Saved::NotReadableHere(Unread::Keyring),
+                Failure::NotReadHere(Unread::Keyring),
+            ),
         ] {
             let query = super::query::<(), Reading>(
                 saved,
@@ -926,7 +955,10 @@ pub(crate) mod tests {
                 (|| Saved::Unreadable { account: None }) as Again,
                 Failure::SignInUnreadable,
             ),
-            (|| Saved::NotReadableHere, Failure::NotReadHere),
+            (
+                || Saved::NotReadableHere(Unread::Elsewhere),
+                Failure::NotReadHere(Unread::Elsewhere),
+            ),
         ] {
             assert!(matches!(query(again), Query::Unreadable(found) if found == failure));
         }

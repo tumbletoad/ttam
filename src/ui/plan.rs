@@ -428,9 +428,8 @@ pub(super) fn unusable_text(account: &AccountUsage, why: Unusable) -> String {
     }
 }
 
-/// What a sign-in kept where TTAM does not read it says without the
-/// provider's own words.
-const NOT_READ_HERE: &str = "The sign-in is kept where TTAM does not read it.";
+/// What a sign-in TTAM does not read says without the provider's own words.
+const NOT_READ_HERE: &str = "The sign-in may be kept where TTAM does not read it.";
 
 /// The state of a home's reading: the first that holds, in this order.
 /// Live outranks a problem of TTAM's own request.
@@ -487,7 +486,7 @@ impl State {
             Self::Unusable(Unusable::Expired) => ("⊘", Role::Dim, "expired", "expired"),
             Self::Unusable(Unusable::Unnamed) => ("⊘", Role::Dim, "no account", "no account"),
             Self::Unusable(Unusable::NotReadHere) => {
-                ("⊘", Role::Dim, "sign-in elsewhere", "elsewhere")
+                ("⊘", Role::Dim, "sign-in not read", "not read")
             }
             Self::Cached => ("○", Role::Dim, "cached", ""),
             Self::NoPlan => ("⊘", Role::Dim, "no plan usage", "no plan"),
@@ -1698,7 +1697,7 @@ mod tests {
                     Some(40 * MIN),
                 ),
                 State::Unusable(Unusable::NotReadHere),
-                ["⊘ sign-in elsewhere · cached 40m", "⊘ elsewhere 40m"],
+                ["⊘ sign-in not read · cached 40m", "⊘ not read 40m"],
             ),
             (
                 with(&|_| {}, Some(14 * MIN)),
@@ -1743,9 +1742,9 @@ mod tests {
             assert_eq!(words(state.segs(None, true, t)), text);
             assert_eq!(words(state.segs(None, false, t)), text);
         }
-        let elsewhere = State::Unusable(Unusable::NotReadHere);
-        assert_eq!(words(elsewhere.segs(None, true, t)), "⊘ sign-in elsewhere");
-        assert_eq!(words(elsewhere.segs(None, false, t)), "⊘ elsewhere");
+        let unread = State::Unusable(Unusable::NotReadHere);
+        assert_eq!(words(unread.segs(None, true, t)), "⊘ sign-in not read");
+        assert_eq!(words(unread.segs(None, false, t)), "⊘ not read");
     }
 
     /// The age beside a state is in whole minutes, rounded down, and as

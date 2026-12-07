@@ -25,7 +25,7 @@ export type Snapshot = {
   readonly diagnostics: readonly Diagnostic[];
   /** Recent lifecycle events of this TTAM process, newest first, at most 30. */
   readonly events: readonly Event[];
-  /** Plan limits per home, from caches or live account queries. A home that could not be looked at (present null) has an entry only while it has one to keep from before. */
+  /** Plan limits per home, from caches or live account queries. */
   readonly account_usage: readonly AccountUsage[];
 };
 
@@ -249,7 +249,7 @@ export type AccountStatus = {
   /** Why no plan usage is read for the account, as the latest live answer said, for example an API key sign-in or a saved sign-in that names no account. Not an error. */
   readonly unavailable: NullableString;
   readonly extra_usage: NullableString;
-  /** Why the latest live query found the home's saved sign-in unusable and asked nothing: expired (its token has expired), names_no_account (it names no account), not_read_here (it is kept where TTAM does not read it, such as the macOS keychain, or TTAM cannot tell which sign-in the provider uses; nothing failed). null otherwise, and while the reading is live. Open set. */
+  /** Why the latest live query found the home's saved sign-in unusable and asked nothing: expired (its token has expired), names_no_account (it names no account), not_read_here (it may be kept where TTAM does not read it, such as the macOS keychain, or a setting or second login picks one TTAM does not read; whether one is saved is unknown, and nothing failed). null otherwise, and while the reading is live. Open set. */
   readonly unusable_sign_in: "expired" | "names_no_account" | "not_read_here" | string | null;
 };
 

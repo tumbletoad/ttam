@@ -28,7 +28,12 @@ pub static WORDS: Words = Words {
     signed_out: "The Grok CLI was signed out, so no sign-in is saved in this home.",
     without_quota: "This Grok CLI sign-in is an API key, so its plan usage is not asked.",
     sign_in_unreadable: "The saved Grok CLI sign-in could not be read.",
-    not_read_here: "TTAM cannot tell which sign-in the Grok CLI uses: a setting or a second login decides it.",
+    keyring: concat!(
+        "The Grok CLI keeps its sign-in in ",
+        crate::token_usage::keyring!(),
+        ", which TTAM does not read."
+    ),
+    elsewhere: "A Grok setting or a second login picks the sign-in, which TTAM does not read.",
     unreachable: "Grok's billing service could not be reached.",
     rejected: "Grok's billing service did not accept the saved sign-in.",
     forbidden: "Grok's billing service refused the request (HTTP 403).",
@@ -727,7 +732,7 @@ pub(crate) mod tests {
                         NotAsked::Unavailable(Unavailable::NoSignIn)
                     )
                 ),
-                "not read here" => matches!(query, Query::Unreadable(Failure::NotReadHere)),
+                "not read here" => matches!(query, Query::Unreadable(Failure::NotReadHere(_))),
                 _ => matches!(query, Query::Unreadable(Failure::SignInUnreadable)),
             };
             assert!(matched, "{case}: {query:?}");
@@ -763,7 +768,8 @@ pub(crate) mod tests {
         texts.extend(
             [
                 Failure::SignInUnreadable,
-                Failure::NotReadHere,
+                Failure::NotReadHere(crate::token_usage::Unread::Keyring),
+                Failure::NotReadHere(crate::token_usage::Unread::Elsewhere),
                 Failure::Unreachable,
                 Failure::Rejected,
                 Failure::Forbidden,

@@ -105,7 +105,7 @@ edge the reading's state:
 | `! refused · cached 6m` | the service turned TTAM away, and TTAM waits before it asks again |
 | `! unseen · cached 25m` | the home could not be looked at |
 | `⊘ expired · cached 3h00` | the sign-in has expired |
-| `⊘ sign-in elsewhere` | the sign-in is kept where TTAM does not read it, such as the macOS keychain |
+| `⊘ sign-in not read` | the sign-in may be kept where TTAM does not read it, such as the macOS keychain; the note names the store when TTAM knows it |
 | `⊘ no plan usage` | the account has no plan usage to read, such as an API key sign-in |
 | `◌ asking` | the first query is running; `◌` before a state means a query runs |
 | `— not read` | no reading and no query |

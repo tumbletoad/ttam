@@ -40,7 +40,7 @@ use crate::model::{
     Provider, ResetCredits, Resets, Unusable, now_ms,
 };
 use crate::sign_in::{Account, AccountId, ClaudeConfigDir, Generation, SignIn, SignIns, Unknown};
-use crate::token_usage::{Failure, NotAsked, Query, TurnedAway, Words};
+use crate::token_usage::{Failure, NotAsked, Query, TurnedAway, Unread, Words};
 use crate::watch::{Subject, reading};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -243,7 +243,7 @@ impl Reader {
                         reader.read(&place, expected, cancel)
                     }),
                     None => Box::new(|_: crate::http::Cancel<'_>| {
-                        Query::Unreadable(Failure::NotReadHere)
+                        Query::Unreadable(Failure::NotReadHere(Unread::Elsewhere))
                     }),
                 }
             }
@@ -254,7 +254,7 @@ impl Reader {
                         reader.read(&place, expected, cancel)
                     }),
                     None => Box::new(|_: crate::http::Cancel<'_>| {
-                        Query::Unreadable(Failure::NotReadHere)
+                        Query::Unreadable(Failure::NotReadHere(Unread::Elsewhere))
                     }),
                 }
             }
@@ -757,7 +757,7 @@ impl Fault {
             Self::Query(failure, _) => match failure {
                 Failure::Rejected => true,
                 Failure::SignInUnreadable
-                | Failure::NotReadHere
+                | Failure::NotReadHere(_)
                 | Failure::Unreachable
                 | Failure::Forbidden
                 | Failure::Refused { .. }
@@ -3063,8 +3063,8 @@ fn endpoint_attempt<R>(
             why,
             words,
         },
-        Query::Unreadable(Failure::NotReadHere) => {
-            Attempt::Unusable(Unusable::NotReadHere, words.not_read_here)
+        Query::Unreadable(Failure::NotReadHere(unread)) => {
+            Attempt::Unusable(Unusable::NotReadHere, words.unread(unread))
         }
         Query::Unreadable(why) => Attempt::Unreadable(words.failure(why).into()),
     }
@@ -3302,7 +3302,10 @@ fn credentials(sign_ins: &SignIns, home: &Home) -> Option<Option<Stamp>> {
 
 /// [`credentials`] of the sign-in saved in `place`.
 fn credentials_in(place: &crate::claude_sign_in::Place) -> Option<Option<Stamp>> {
-    place.look().map(|stamps| stamps.credentials().cloned())
+    place
+        .look()
+        .ok()
+        .map(|stamps| stamps.credentials().cloned())
 }
 
 /// The usage `reading` of `provider`'s `home`, said in its `words`.
@@ -5693,12 +5696,12 @@ pub(crate) mod tests {
             row.status.error.as_deref(),
             Some(crate::account_usage::UNKNOWN_HOME)
         );
-        assert!(!report.complete());
-        assert!(!home.path.join("synthetic-calls").exists());
-    }
         // The home is listed, so the text does not say that none was found.
         let text = crate::ui::format_usage(&report.account_usage, report.captured_at_ms);
         assert!(!text.contains("home was found"), "{text}");
+        assert!(!report.complete());
+        assert!(!home.path.join("synthetic-calls").exists());
+    }
 
     /// Keeps a file from being read, its length and write time unchanged, as
     /// a writer's lock on Windows does.
@@ -7758,7 +7761,7 @@ pub(crate) mod tests {
     /// Not knowing where the CLI keeps the sign-in is neither a damaged one
     /// nor none at all.
     #[test]
-    fn a_cursor_sign_in_kept_where_ttam_does_not_look_is_elsewhere_and_asks_nothing() {
+    fn a_cursor_sign_in_ttam_does_not_read_is_neither_failed_nor_missing_and_asks_nothing() {
         let temp = TempDir::new().unwrap();
         cursor_sign_in(temp.path(), "synthetic|cursor-one", 4_000_000_000);
         let (cursor, asked) = scripted(vec![period_usage()], false);
@@ -7772,7 +7775,7 @@ pub(crate) mod tests {
         assert_eq!(row.status.error, None);
         assert_eq!(
             row.status.unavailable.as_deref(),
-            Some(crate::cursor_usage::WORDS.not_read_here)
+            Some(crate::cursor_usage::WORDS.elsewhere)
         );
         assert_eq!(asked.load(Ordering::SeqCst), 0);
         let report = crate::usage::UsageReport::new(
@@ -10340,7 +10343,7 @@ pub(crate) mod tests {
             (resets.reading, resets.unavailable, resets.error.as_deref()),
             (
                 None,
-                Some(crate::claude_usage::RESETS.not_read_here.into()),
+                Some(crate::claude_usage::RESETS.elsewhere.into()),
                 None
             )
         );
@@ -11644,10 +11647,7 @@ pub(crate) mod tests {
         assert_eq!(row.observed_at_ms, None);
         assert_eq!(row.status.unusable, Some(Unusable::NotReadHere), "{row:?}");
         assert_eq!(row.status.error, None);
-        assert_eq!(
-            row.status.unavailable.as_deref(),
-            Some(AGY_WORDS.not_read_here)
-        );
+        assert_eq!(row.status.unavailable.as_deref(), Some(AGY_WORDS.keyring));
         assert_eq!(asked.load(Ordering::SeqCst), 0);
         let report = crate::usage::UsageReport::new(
             vec![crate::model::HomeInfo::of(

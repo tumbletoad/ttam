@@ -1318,7 +1318,7 @@ pub fn plan_states_at(now: u64) -> Snapshot {
             None,
             AccountStatus {
                 unavailable: error(
-                    "Antigravity keeps its sign-in in the system keyring, which TTAM does not read.",
+                    "No token file here: Antigravity keeps its sign-in in the system keyring, which TTAM does not read.",
                 ),
                 unusable: Some(Unusable::NotReadHere),
                 ..AccountStatus::default()
