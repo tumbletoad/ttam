@@ -142,7 +142,7 @@ jobs:
 
       # The notices of every crate the binaries are built from. A licence scripts/release/about.toml
       # does not accept, or one it cannot determine, stops the release here. The copyright notices
-      # in the sources of a crate it clarifies follow (scripts/release/source_notices.py).
+      # in the crates' sources that their licence texts lack follow (source_notices.py).
       - run: |
           cargo about generate --locked --fail -c scripts/release/about.toml \
             -o "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt" scripts/release/notices.hbs
@@ -172,7 +172,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # Every copyright notice in those crates' sources is in every archive's notices.
+      # Every copyright notice in the crates' sources is under its crate in every archive's notices.
       - run: python3 scripts/release/source_notices.py check "$RUNNER_TEMP/dist"
 
       # The head of the release notes, with the version and this repository filled in.

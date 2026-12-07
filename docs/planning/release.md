@@ -19,9 +19,9 @@ is `Cargo.toml`'s and the tag is on a commit on main. Only the owner decides tha
   binary carries its C runtime (`.cargo/config.toml`).
 - **Notices.** cargo-about writes the licence notices of every crate the binaries are built from.
   `scripts/release/about.toml` lists the licences TTAM can ship under; a crate under any other
-  licence stops the release until the owner decides. ring's licence is read from its licence
-  files, and the copyright notices its source files carry follow them
-  (`scripts/release/source-notices.txt`): the release stops when its sources carry one that the
+  licence stops the release until the owner decides. The copyright notices in the crates' source
+  file headers and vendored licence files that their licence texts lack follow, under each crate
+  (`scripts/release/source-notices.txt`): the release stops when a crate carries one that the
   packaged notices lack.
 - **Archives.** One job packs every archive with `scripts/release/package.py`: fixed order, the
   commit's time, fixed permissions and no owner, so the same binaries give the same archive bytes.

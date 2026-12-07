@@ -1,12 +1,112 @@
 
 ================================================================================
+Copyright notices in the sources of bitflags 2.13.2
+
+Each source file of bitflags is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2014 The Rust Project Developers. See the COPYRIGHT
+
+================================================================================
+Copyright notices in the sources of clap_derive 4.6.7
+
+Each source file of clap_derive is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2018 Guillaume Pinot (@TeXitoi) <texitoi@texitoi.eu>, Kevin Knapp (@kbknapp) <kbknapp@gmail.com>, and Ana Hobden (@hoverbear) <operator@hoverbear.org>
+
+================================================================================
+Copyright notices in the sources of deranged 0.5.9
+
+Each source file of deranged is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2024 Jacob Pratt et al.
+
+================================================================================
+Copyright notices in the sources of document-features 0.2.12
+
+Each source file of document-features is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright © SixtyFPS GmbH <info@sixtyfps.io>
+
+================================================================================
+Copyright notices in the sources of errno 0.3.14
+
+Each source file of errno is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2014 The Rust Project Developers. See the COPYRIGHT
+Copyright 2015 The Rust Project Developers. See the COPYRIGHT
+
+================================================================================
+Copyright notices in the sources of http 1.5.0
+
+Each source file of http is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2017 http-rs authors
+
+================================================================================
+Copyright notices in the sources of ident_case 1.0.1
+
+Each source file of ident_case is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2017 Serde Developers
+
+================================================================================
+Copyright notices in the sources of line-clipping 0.3.8
+
+Each source file of line-clipping is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) Josh McKinney
+Copyright 2024 Josh McKinney
+
+================================================================================
+Copyright notices in the sources of lock_api 0.4.14
+
+Each source file of lock_api is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2016 Amanieu d'Antras
+Copyright 2018 Amanieu d'Antras
+
+================================================================================
+Copyright notices in the sources of log 0.4.35
+
+Each source file of log is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2014-2015 The Rust Project Developers. See the COPYRIGHT
+Copyright 2015 The Rust Project Developers. See the COPYRIGHT
+
+================================================================================
+Copyright notices in the sources of parking_lot 0.12.5
+
+Each source file of parking_lot is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2016 Amanieu d'Antras
+
+================================================================================
+Copyright notices in the sources of parking_lot_core 0.9.12
+
+Each source file of parking_lot_core is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2016 Amanieu d'Antras
+
+================================================================================
+Copyright notices in the sources of percent-encoding 2.3.2
+
+Each source file of percent-encoding is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2013-2016 The rust-url developers.
+
+================================================================================
+Copyright notices in the sources of powerfmt 0.2.1
+
+Each source file of powerfmt is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2023 Jacob Pratt et al.
+
+================================================================================
 Copyright notices in the sources of ring 0.17.14
 
-Each source file of ring is under one of its licences above. These are the copyright
-notices its files carry.
+Each source file of ring is under one of its licences above. These copyright notices are in its files and not in those texts.
 
 Copyright (c) 2002, Oracle and/or its affiliates. All rights reserved.
-Copyright (c) 2009 The Go Authors. All rights reserved.
 Copyright (c) 2014, 2015, Google Inc.
 Copyright (c) 2014, Google Inc.
 Copyright (c) 2014, Intel Corporation.
@@ -38,7 +138,6 @@ Copyright 2014-2016 The OpenSSL Project Authors. All Rights Reserved.
 Copyright 2014-2020 The OpenSSL Project Authors. All Rights Reserved.
 Copyright 2015 Brian Smith.
 Copyright 2015 The BoringSSL Authors
-Copyright 2015 The Chromium Authors. All rights reserved.
 Copyright 2015-2016 Brian Smith.
 Copyright 2015-2016 The OpenSSL Project Authors. All Rights Reserved.
 Copyright 2015-2017 Brian Smith.
@@ -49,7 +148,6 @@ Copyright 2015-2021 Brian Smith.
 Copyright 2015-2022 Brian Smith.
 Copyright 2015-2023 Brian Smith.
 Copyright 2015-2024 Brian Smith.
-Copyright 2015-2025 Brian Smith.
 Copyright 2016 Brian Smith.
 Copyright 2016 David Judd.
 Copyright 2016 Simon Sapin.
@@ -80,3 +178,165 @@ Copyright 2024 Brian Smith.
 Copyright 2024 The BoringSSL Authors
 Copyright 2024-2025 Brian Smith.
 Copyright 2025 Brian Smith.
+
+================================================================================
+Copyright notices in the sources of rustls 0.23.46
+
+Each source file of rustls is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
+
+================================================================================
+Copyright notices in the sources of rustls-pki-types 1.16.0
+
+Each source file of rustls-pki-types is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2023 Dirkjan Ochtman
+
+================================================================================
+Copyright notices in the sources of rustls-webpki 0.103.17
+
+Each source file of rustls-webpki is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2015-2016 Brian Smith.
+Copyright 2015-2020 Brian Smith.
+Copyright 2015-2021 Brian Smith.
+Copyright 2022 Rafael Fernández López.
+Copyright 2023 Daniel McCarney.
+
+================================================================================
+Copyright notices in the sources of ryu 1.0.23
+
+Each source file of ryu is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2018 Ulf Adams
+
+================================================================================
+Copyright notices in the sources of subtle 2.6.1
+
+Each source file of subtle is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) 2016-2018 isis lovecruft, Henry de Valence
+
+================================================================================
+Copyright notices in the sources of toml 0.9.12+spec-1.1.0
+
+Each source file of toml is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2017 Serde Developers
+
+================================================================================
+Copyright notices in the sources of unicode-segmentation 1.13.3
+
+Each source file of unicode-segmentation is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2012-2014 The Rust Project Developers. See the COPYRIGHT
+Copyright 2012-2015 The Rust Project Developers. See the COPYRIGHT
+Copyright 2012-2018 The Rust Project Developers. See the COPYRIGHT
+
+================================================================================
+Copyright notices in the sources of unicode-truncate 2.0.1
+
+Each source file of unicode-truncate is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2019 Aetf <aetf at unlimitedcodeworks dot xyz>.
+
+================================================================================
+Copyright notices in the sources of unicode-width 0.2.3
+
+Each source file of unicode-width is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2012-2025 The Rust Project Developers. See the COPYRIGHT
+Copyright 2012-2026 The Rust Project Developers. See the COPYRIGHT
+
+================================================================================
+Copyright notices in the sources of untrusted 0.9.0
+
+Each source file of untrusted is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright 2015-2019 Brian Smith.
+Copyright 2015-2021 Brian Smith.
+
+================================================================================
+Copyright notices in the sources of windows 0.62.2
+
+Each source file of windows is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) Microsoft Corporation.
+
+================================================================================
+Copyright notices in the sources of windows-collections 0.3.2
+
+Each source file of windows-collections is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) Microsoft Corporation.
+
+================================================================================
+Copyright notices in the sources of windows-core 0.62.2
+
+Each source file of windows-core is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) Microsoft Corporation.
+
+================================================================================
+Copyright notices in the sources of windows-future 0.3.2
+
+Each source file of windows-future is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) Microsoft Corporation.
+
+================================================================================
+Copyright notices in the sources of windows-implement 0.60.2
+
+Each source file of windows-implement is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) Microsoft Corporation.
+
+================================================================================
+Copyright notices in the sources of windows-interface 0.59.3
+
+Each source file of windows-interface is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) Microsoft Corporation.
+
+================================================================================
+Copyright notices in the sources of windows-link 0.2.1
+
+Each source file of windows-link is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) Microsoft Corporation.
+
+================================================================================
+Copyright notices in the sources of windows-numerics 0.3.1
+
+Each source file of windows-numerics is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) Microsoft Corporation.
+
+================================================================================
+Copyright notices in the sources of windows-result 0.4.1
+
+Each source file of windows-result is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) Microsoft Corporation.
+
+================================================================================
+Copyright notices in the sources of windows-strings 0.5.1
+
+Each source file of windows-strings is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) Microsoft Corporation.
+
+================================================================================
+Copyright notices in the sources of windows-sys 0.61.2
+
+Each source file of windows-sys is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) Microsoft Corporation.
+
+================================================================================
+Copyright notices in the sources of windows-threading 0.2.1
+
+Each source file of windows-threading is under one of its licences above. These copyright notices are in its files and not in those texts.
+
+Copyright (c) Microsoft Corporation.
