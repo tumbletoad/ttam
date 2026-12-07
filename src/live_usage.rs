@@ -5979,7 +5979,12 @@ pub(crate) mod tests {
         let temp = TempDir::new().unwrap();
         let default = home(temp.path(), ".claude");
         let account_file = |path: &Path, id: &str, used: u32| {
-            fs::write(path, format!(r#"{{"oauthAccount":{{"accountUuid":"{id}"}},"cachedUsageUtilization":{{"accountUuid":"{id}","fetchedAtMs":1000000,"utilization":{{"five_hour":{{"utilization":{used}}}}}}}}}"#)).unwrap();
+            crate::providers::rewrite(
+                path,
+                &format!(
+                    r#"{{"oauthAccount":{{"accountUuid":"{id}"}},"cachedUsageUtilization":{{"accountUuid":"{id}","fetchedAtMs":1000000,"utilization":{{"five_hour":{{"utilization":{used}}}}}}}}}"#
+                ),
+            );
         };
         // Claude Code without CLAUDE_CONFIG_DIR uses the file beside the
         // home. With the variable naming the home, it uses the one inside.
@@ -10414,22 +10419,20 @@ pub(crate) mod tests {
         }
 
         fn save(home: &Path, (account, organization): (&str, &str), credentials: bool) {
-            fs::write(
-                home.join(".claude.json"),
-                account_file(account, organization, false),
-            )
-            .unwrap();
+            crate::providers::rewrite(
+                &home.join(".claude.json"),
+                &account_file(account, organization, false),
+            );
             if credentials {
                 save_credentials(home, (account, organization), EXPIRES_AT_MS);
             }
         }
 
         fn save_credentials(home: &Path, (account, organization): (&str, &str), expires: u64) {
-            fs::write(
-                home.join(CREDENTIALS_FILE),
-                credentials_for(Some(account), Some(organization), expires),
-            )
-            .unwrap();
+            crate::providers::rewrite(
+                &home.join(CREDENTIALS_FILE),
+                &credentials_for(Some(account), Some(organization), expires),
+            );
         }
 
         fn apply(home: &Path, change: Change) {
@@ -10801,11 +10804,10 @@ pub(crate) mod tests {
         service.moves = Some(at);
         let first = run(&mut service, 1000, false);
         assert!(first.status.live);
-        fs::write(
+        crate::providers::rewrite(
             &credentials_file,
-            credentials(Some(ACCOUNT), 1_000_000_000_000),
-        )
-        .unwrap();
+            &credentials(Some(ACCOUNT), 1_000_000_000_000),
+        );
         let row = run(&mut service, 1000 + FRESH_MS, false);
         assert_eq!(code.started(), 1);
         assert_eq!(row.status.unusable, Some(Unusable::Expired), "{row:?}");
@@ -10825,7 +10827,7 @@ pub(crate) mod tests {
         run(&mut service, looked, true);
         assert_eq!(code.started(), 2, "the second waits an hour");
         // Claude Code renewed it by itself: asked within a minute.
-        fs::write(&credentials_file, renewed(Some(ACCOUNT))).unwrap();
+        crate::providers::rewrite(&credentials_file, &renewed(Some(ACCOUNT)));
         *anthropic.0.token.lock().unwrap() = RENEWED.into();
         assert!(!run(&mut service, looked + MIN - 1, false).status.live);
         let row = run(&mut service, looked + MIN, false);
@@ -10980,7 +10982,7 @@ pub(crate) mod tests {
         let credentials_file = home.path.join(crate::claude_sign_in::CREDENTIALS_FILE);
         // Credentials that name no account: only the proof ties the token.
         let proven = credentials(None, 4_000_000_000_000);
-        fs::write(&credentials_file, &proven).unwrap();
+        crate::providers::rewrite(&credentials_file, &proven);
         let anthropic = Service::default();
         let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         // Credentials Claude Code saves before it answers.
@@ -10994,7 +10996,7 @@ pub(crate) mod tests {
             Arc::new(move |_, _: &Home| {
                 started.fetch_add(1, Ordering::SeqCst);
                 if let Some(saved) = saves.lock().unwrap().take() {
-                    fs::write(&file, saved).unwrap();
+                    crate::providers::rewrite(&file, &saved);
                 }
                 // Claude Code answers for whoever its token is.
                 let used = if fs::read_to_string(&file).unwrap().contains(RENEWED) {
@@ -11033,13 +11035,13 @@ pub(crate) mod tests {
         assert_eq!((used(&row), started.load(Ordering::SeqCst)), (Some(6.0), 1));
         // Only the credentials change: the account file names the same
         // account, and no check sees another sign-in.
-        fs::write(&credentials_file, renewed(None)).unwrap();
+        crate::providers::rewrite(&credentials_file, &renewed(None));
         let row = run(&mut service, 4000 + FRESH_MS, false);
         assert_eq!(row.status.error.as_deref(), Some(UNTIED));
         assert!(!row.status.live, "{row:?}");
         assert_eq!((used(&row), started.load(Ordering::SeqCst)), (Some(6.0), 1));
         // Claude Code replaces the proven token while it runs.
-        fs::write(&credentials_file, &proven).unwrap();
+        crate::providers::rewrite(&credentials_file, &proven);
         *saves.lock().unwrap() = Some(renewed(None));
         let row = run(&mut service, 4000 + 2 * FRESH_MS, false);
         assert_eq!(started.load(Ordering::SeqCst), 2);
@@ -11234,7 +11236,7 @@ pub(crate) mod tests {
         use crate::claude_sign_in::tests::{ACCOUNT, credentials};
         use crate::claude_usage::{SOURCE, UNTIED};
         let used = |row: &AccountUsage| row.own(WindowKind::Session).map(|w| w.used_percent);
-        let change: Act = |file| fs::write(file, renewed(Some(ACCOUNT))).unwrap();
+        let change: Act = |file| crate::providers::rewrite(file, &renewed(Some(ACCOUNT)));
         let back: Act = |file| {
             let was = fs::read(file).unwrap();
             std::thread::sleep(Duration::from_millis(20));
@@ -11280,7 +11282,8 @@ pub(crate) mod tests {
         // A home that may not use its saved sign-in: one without a sign-in,
         // and one without a credentials file, in which Claude Code saves a
         // sign-in that is then proven and asked with.
-        let unusable: Act = |file| fs::write(file, r#"{"mcpOAuth":{"synthetic":{}}}"#).unwrap();
+        let unusable: Act =
+            |file| crate::providers::rewrite(file, r#"{"mcpOAuth":{"synthetic":{}}}"#);
         let appear: Act =
             |file| fs::write(file, credentials(Some(ACCOUNT), 4_000_000_000_000)).unwrap();
         for (act, file_there) in [
@@ -11293,7 +11296,7 @@ pub(crate) mod tests {
             let home = claude_home(temp.path(), ACCOUNT);
             let file = home.path.join(crate::claude_sign_in::CREDENTIALS_FILE);
             if file_there {
-                fs::write(&file, r#"{"mcpOAuth":{}}"#).unwrap();
+                crate::providers::rewrite(&file, r#"{"mcpOAuth":{}}"#);
             } else {
                 fs::remove_file(&file).unwrap();
             }
@@ -11587,15 +11590,14 @@ pub(crate) mod tests {
             run(&mut service, at, true);
         }
         assert_eq!(code.started(), 1);
-        fs::write(
+        crate::providers::rewrite(
             &credentials_file,
-            credentials(Some(ACCOUNT), 1_000_000_000_000),
-        )
-        .unwrap();
+            &credentials(Some(ACCOUNT), 1_000_000_000_000),
+        );
         let row = run(&mut service, 3000 + 30 * MIN, false);
         assert_eq!(code.started(), 2);
         assert_eq!(row.note.as_deref(), Some(NOT_RENEWED), "{row:?}");
-        fs::write(&credentials_file, renewed(Some(ACCOUNT))).unwrap();
+        crate::providers::rewrite(&credentials_file, &renewed(Some(ACCOUNT)));
         *anthropic.0.token.lock().unwrap() = RENEWED.into();
         let row = run(&mut service, 3000 + 31 * MIN, false);
         assert_eq!(code.started(), 2);
@@ -11625,12 +11627,11 @@ pub(crate) mod tests {
             Some(Ok(Source::Child(mock_launcher("claude-success"))));
         assert!(run(&mut service, 1000, false).status.live);
         // A switch to another account, whose token has expired.
-        fs::write(&account, account_file(other, ORGANIZATION, false)).unwrap();
-        fs::write(
-            home.path.join(crate::claude_sign_in::CREDENTIALS_FILE),
-            credentials(Some(other), 1_000_000_000_000),
-        )
-        .unwrap();
+        crate::providers::rewrite(&account, &account_file(other, ORGANIZATION, false));
+        crate::providers::rewrite(
+            &home.path.join(crate::claude_sign_in::CREDENTIALS_FILE),
+            &credentials(Some(other), 1_000_000_000_000),
+        );
         let later = 1000 + CADENCE_MS;
         service.poll(later, false, &[]);
         service.service.settle();
