@@ -26,7 +26,9 @@ private = { ignore = true }
 
 # ring's own files name its licences: a scan of its sources finds every file's header instead.
 # cargo-about's built-in workaround for ring fits only older versions. A new ring whose files
-# changed fails the checksums, and the release stops until this is looked at again.
+# changed fails the checksums, and the release stops until this is looked at again. A clarified
+# crate's source files carry copyright notices of their own: list the crate in CRATES of
+# source_notices.py, which keeps them in source-notices.txt.
 [ring.clarify]
 license = "Apache-2.0 AND ISC"
 
