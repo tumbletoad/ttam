@@ -373,7 +373,7 @@ mod tests {
         // Its own arguments after the script: an option with an empty value.
         let mut child = crate::platform::tests::answering(std::process::Command::new("sh").args([
             "-c",
-            "echo ready; sleep 30; :",
+            "read x; echo \"$x\"; read y",
             "agy",
             "--log-file",
             "",

@@ -230,7 +230,18 @@ export function world({ visible = true, random = 0, ignoreAbort = false, time = 
   };
 }
 
+/** A body held in memory, read in microtasks alone, so one `flush` drains it on every Node. @param {string} text */
+function bodyOf(text) {
+  const bytes = new TextEncoder().encode(text);
+  return new ReadableStream({
+    start(controller) {
+      if (bytes.length > 0) controller.enqueue(bytes);
+      controller.close();
+    },
+  });
+}
+
 /** @param {Reply} reply */
 function answer({ status = 200, headers = {}, body = "" }) {
-  return { status, headers: headerMap(headers), body: typeof body === "string" ? new Blob([body]).stream() : body };
+  return { status, headers: headerMap(headers), body: typeof body === "string" ? bodyOf(body) : body };
 }

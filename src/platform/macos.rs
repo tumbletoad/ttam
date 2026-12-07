@@ -841,7 +841,7 @@ mod tests {
     fn a_running_process_s_arguments_are_read_whole() {
         let mut child = crate::platform::tests::answering(std::process::Command::new("sh").args([
             "-c",
-            "echo ready; sleep 30; :",
+            "read x; echo \"$x\"; read y",
             "agy",
             "--log-file",
             "",
@@ -865,7 +865,7 @@ mod tests {
     fn a_withheld_environment_is_unknown_not_empty() {
         let mut child = crate::platform::tests::answering(
             std::process::Command::new("/bin/sh")
-                .args(["-c", "echo ready; sleep 30; :"])
+                .args(["-c", "read x; echo \"$x\"; read y"])
                 .env("CODEX_HOME", "/synthetic"),
         );
         let read = environment_variables(child.id(), &["CODEX_HOME"]);
@@ -902,16 +902,8 @@ mod tests {
             .path
             .join("thread-writer-locks/019a72ab-1234-7abc-9def-0123456789ac.lock");
         std::fs::write(&unheld, []).unwrap();
-        let mut child = crate::platform::tests::answering(
-            std::process::Command::new("/bin/sh")
-                .args(["-c", "exec 3<\"$0\" 4<\"$1\"; echo ready; sleep 30; :"])
-                .args([&lock, &rollout]),
-        );
-        let pid = child.id();
-        let key = ProcessKey {
-            pid,
-            started: creation_token(pid).unwrap().unwrap(),
-        };
+        let holder = crate::platform::tests::Holder::start(&[&lock, &rollout]);
+        let key = holder.key();
         let codex = |key| ProcessInfo {
             key,
             parent_pid: None,
@@ -956,9 +948,7 @@ mod tests {
             ..key
         };
         assert!(codex_owners(&home, &[codex(other)]).owners.is_empty());
-        // Our own child only, through its std handle.
-        let _ = child.kill();
-        let _ = child.wait();
+        drop(holder);
         let result = codex_owners(&home, &[codex(key)]);
         assert!(result.owners.is_empty());
         assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);

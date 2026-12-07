@@ -25,7 +25,7 @@ for people and coding agents alike.
   JSON Lines machine interface) and `ttam web` (the browser view, which can end a session).
 - `ttam query` and `ttam stream` are the public machine interface for other tools. Keep them
   generic: no logic for one particular consumer.
-- Linux first, Windows supported where validated. Sessions of Claude Code, Codex, Antigravity, the
+- Linux first, Windows and macOS (Apple silicon) supported where validated. Sessions of Claude Code, Codex, Antigravity, the
   Cursor CLI and the Grok CLI, hosted, nested and workflow agents included, and the plan usage of
   Claude, Codex, Antigravity, Cursor and Grok accounts.
 - Monitoring first, with deliberate management actions. Ending a session is the first action.
@@ -62,6 +62,10 @@ for people and coding agents alike.
 - Build the best solution you can defend. When a document, a rule, a comment, a test or existing
   code stands in the way of a better product, say so. Change it when it is yours to change.
   Propose it in your pull request when it is outside your task, also for code written earlier.
+- Build it finished: the design and architecture of the finished product, not a first version to
+  polish later. Finished is not more: build fewer things and finish each.
+- Test lean. A check runs where and when it is most likely to find a defect, and nowhere twice. A
+  test is fast and proves one behaviour, and assumes no time, quiet machine or tool version.
 - Fix the cause. A workaround with a comment that explains it is still a defect.
 - When a mistake keeps coming back, make it impossible, or make a type, a clippy lint or a test
   catch it. A written rule is the last resort.
@@ -101,15 +105,17 @@ for people and coding agents alike.
 - CI (`.github/workflows/check.yml`) checks every push to a pull request, drafts included, and
   every push to main, on Ubuntu and Windows: after `npm ci --ignore-scripts`,
   `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`,
-  `cargo test --locked --all-targets`, `cargo build --locked --release`,
-  `node scripts/web-smoke.mjs` (the release build's web page in a headless Edge or Chrome with a
-  temporary profile), on Linux
-  `python3 scripts/terminal-smoke.py target/release/ttam` (real PTY input, resize, quit and
-  terminal restoration), and the self-tests of `tools/debug/`. With Node on PATH, `cargo test`
-  also type-checks the web page and runs its tests; without Node those are skipped.
+  `cargo test --locked --all-targets`, on Linux `python3 scripts/terminal-smoke.py` (real PTY
+  input, resize, quit and terminal restoration), and the self-tests of `tools/debug/`. With Node
+  on PATH, `cargo test` also type-checks the web page and runs its tests; without Node those are
+  skipped. `cargo build --locked --release` and `node scripts/web-smoke.mjs` (the release build's
+  web page in a headless Edge or Chrome with a temporary profile) run on every push to main, and
+  on a pull request that touches the web page, its server, theme, cells or tests, the demo, the
+  browser check, the dependencies, the toolchain or `check.yml`.
 - On macOS, `.github/workflows/check-macos.yml` runs clippy and the tests on a pull request that
-  touches `src/platform/`, a sign-in reader, the dependencies or the toolchain, and on every push
-  to main also the release build and the terminal check. It is not a required check.
+  touches `src/platform/`, a sign-in reader, the web server, the dependencies or the toolchain,
+  and on every push to main also the release build, the browser check and the terminal check. It
+  is not a required check.
 - The job `all checks` passes only when every check passed, and it is the one check main
   requires. A pull request merges when CI is green; no local run of the suite is needed.
 - Every pull request is squash-merged: its title becomes the commit's subject and its body the

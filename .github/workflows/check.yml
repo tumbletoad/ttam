@@ -28,9 +28,31 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
     steps:
+      # Two commits: a pull request's merge commit and its first parent, the base it merges into.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      # The release build and the browser check run on every push to main, and on a pull request
+      # only when it changes what only the browser check can find wrong: the page, its server, the
+      # theme and cells it is served, the demo it drives, their tests, the check itself, the
+      # dependencies, the toolchain or this workflow. A pull request's HEAD is GitHub's merge
+      # commit, whose first parent is the base it merges into, so the diff is the pull request's
+      # own change also when the base moved on. Only a comparison that finds no change in these
+      # paths skips them: a change, a rename out of them and a failed comparison all run both.
+      - id: scope
+        shell: bash
+        run: |
+          web=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            git diff --quiet --no-renames HEAD^1 HEAD -- web src/web src/ui.rs src/ui/web_cells.rs \
+              src/demo.rs 'tests/web*.rs' scripts/web-smoke.mjs 'Cargo.*' rust-toolchain.toml \
+              .github/workflows/check.yml
+          then
+            web=false
+          fi
+          echo "web=$web" | tee -a "$GITHUB_OUTPUT"
 
       # The toolchain, with rustfmt and clippy, comes from rust-toolchain.toml. Without arguments
       # rustup installs exactly that toolchain, so CI builds with the same compiler as a checkout.
@@ -46,7 +68,7 @@ jobs:
       # Node on PATH those tests pass without checking anything.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 26
       - run: npm ci --ignore-scripts
 
       # cargo fmt resolves no dependencies, so it takes no --locked. Every other step does:
@@ -54,17 +76,21 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --all-targets
-      - run: cargo build --locked --release
+      - if: steps.scope.outputs.web == 'true'
+        run: cargo build --locked --release
 
       # The release build's web page in the runner's headless Edge or Chrome. Ubuntu 24.04 lets
       # only a program with an AppArmor profile for it create the user namespaces a browser's
       # sandbox is made of, and refuses the runner's Edge, which then aborts. Lifting that for
       # the run keeps the browser sandboxed.
-      - if: runner.os == 'Linux'
+      - if: steps.scope.outputs.web == 'true' && runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: node scripts/web-smoke.mjs
+      - if: steps.scope.outputs.web == 'true'
+        run: node scripts/web-smoke.mjs
+      # The release build where there is one, else the binary cargo test built: they differ only
+      # in optimisation.
       - if: runner.os == 'Linux'
-        run: python3 scripts/terminal-smoke.py target/release/ttam
+        run: python3 scripts/terminal-smoke.py target/${{ steps.scope.outputs.web == 'true' && 'release' || 'debug' }}/ttam
 
       # The debug tools' self-tests: standard library only. The capture sanitiser must never let
       # an input value through, and the probe must change nothing it reads.
