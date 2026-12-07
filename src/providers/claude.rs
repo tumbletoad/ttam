@@ -7574,13 +7574,12 @@ mod tests {
 
     fn register(f: &Fixture, value: serde_json::Value) {
         fs::create_dir_all(f.home.path.join("sessions")).unwrap();
-        fs::write(
-            f.home
+        crate::providers::rewrite(
+            &f.home
                 .path
                 .join(format!("sessions/{}.json", f.process.key.pid)),
-            value.to_string(),
-        )
-        .unwrap();
+            &value.to_string(),
+        );
     }
 
     fn transcript(f: &Fixture, records: &[String]) -> PathBuf {

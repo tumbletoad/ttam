@@ -1233,11 +1233,10 @@ mod tests {
                 .as_object_mut()
                 .unwrap()
                 .extend(fields.as_object().unwrap().clone());
-            std::fs::write(
-                sessions.join(format!("{}.json", self.1.key.pid)),
-                registration.to_string(),
-            )
-            .unwrap();
+            crate::providers::rewrite(
+                &sessions.join(format!("{}.json", self.1.key.pid)),
+                &registration.to_string(),
+            );
         }
     }
 
@@ -1503,9 +1502,7 @@ mod tests {
         let start = now_ms() - 60_000;
         let idle =
             serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start - 5});
-        // One field more than `idle`, so the file changes size: a rewrite of
-        // the same size within one tick of the file clock reads as unchanged.
-        let late = serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start + 4_000, "updatedAt": start + 4_000});
+        let late = serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start + 4_000});
         let busy = serde_json::json!({"status": "busy"});
         let probe: &[&str] = &["claude", "--print", "--no-session-persistence"];
         let sources: [(&str, &[&str], serde_json::Value, bool, bool); 7] = [
