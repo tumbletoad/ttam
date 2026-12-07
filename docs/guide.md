@@ -660,9 +660,10 @@ works once. This proves the user and nothing finer:
 - on Windows a process of yours at a lower integrity level, such as a sandboxed one, passes, and
   an elevated and an unelevated process are not told apart;
 - on macOS any process of yours passes that used the socket last and still holds it, not only the
-  one that made it. A socket of yours that only another process of yours has used since it was
-  made is refused, and so can be one held by a process with more than 8,192 descriptors when it
-  lies past the ones the system lists. A browser uses each socket from the process that holds it;
+  one that made it. A socket is refused when the process that used it last has closed its copy,
+  as after it was handed to another process that has not used it yet, and so can be one held by
+  a process with more than 8,192 descriptors when it lies past the ones the system lists. A
+  browser uses each socket from the process that holds it;
 - a relayed connection is judged by the relay's socket: a Windows browser that reaches `ttam web`
   in WSL 2 through WSL's localhost relay is answered only when that relay runs as your Linux user.
 
