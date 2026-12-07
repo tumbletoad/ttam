@@ -78,6 +78,10 @@ Cursor home](#the-cursor-home).
 - Claude root registrations require an exact native creation identity: `procStart` equals Linux
   start ticks, or on Windows the decimal process creation FILETIME (qualified 2026-11-13 against
   `GetProcessTimes` on live Claude Code 2.1.322/2.1.323).
+- Claude Code 2.1.337 on macOS 27 (Apple silicon, observed 2026-12-07) writes `pidDomain`
+  `darwin` and `procStart` as `ps -o lstart` text in UTC, to the second
+  (`Mon Dec  7 01:15:48 2026`), on a machine whose time zone is an hour off UTC. A registration
+  there matches its process by the whole seconds of the kernel's start time.
 - A present `pidDomain` must name this operating system, machine ID or host, and PID namespace.
   Otherwise a single `--session-id` or `--resume` UUID in the live CLI's arguments is the documented
   fallback.
@@ -263,6 +267,9 @@ letter case, since Windows finds a variable under any case of its name.
   sessions folder no rollout. A thread with a prompt has all three.
 - Its `threads.has_user_event` was 0 on a thread that had a first user message and a turn, so it is
   not read.
+- Codex 0.174.0 on macOS 27 (Apple silicon, 2026-12-07): the `codex exec` process holds its
+  thread's writer lock and its rollout open, as on Linux. Its helper `codex-code-mode-host` holds
+  neither.
 
 ### Rollouts and context
 
@@ -580,6 +587,12 @@ sessions show as they do anywhere, with the surface `t3-code`. Observed on Windo
 - Its server is a process of the app's own executable, `T3 Code (Beta).exe`, and the parent of each
   `claude.exe` it runs for a thread. `server-runtime.json` names the same PID. It starts Codex's
   app server through a shell: `codex.exe` under `node.exe` under `cmd.exe` under the server.
+- On macOS 27 (Apple silicon, T3 Code 0.1.14, 2026-12-07) the server is a process of the app
+  bundle's executable, `T3 Code (Beta)` in `Contents/MacOS`, and the direct parent of each `claude`
+  it runs for a thread, with no shell between them. A registration of such a session carries
+  `entrypoint` `t3-code` and a `name` equal to the thread's title in T3 Code's state (three
+  threads), so the row is named after the thread. No thread waited for its delegates on that
+  machine while it was observed.
 - When a thread's turn ends, T3 Code ends the thread's provider process after 120 seconds idle
   (`ProviderSessionManager.releaseIfStillIdle` in its server log), also while delegate threads it
   started still run. It starts a new process for the thread's next turn, which resumes the same
@@ -649,6 +662,12 @@ sharing (Windows 11 build 26300, NTFS, observed 2026-11-22):
 On Linux TTAM matches a descriptor in `/proc` to a file by device and inode, since a process in
 another mount namespace, such as a container, can hold another file at the same path.
 
+On macOS TTAM lists a process's descriptors (`proc_pidinfo` with `PROC_PIDLISTFDS`) and asks each
+file descriptor for its path, device and inode in one answer (`proc_pidfdinfo` with
+`PROC_PIDFDVNODEPATHINFO`). macOS 27 answers these, and the process's BSD and task records, for
+the user's own processes only: each gives `EPERM` for another user's process, root's `launchd`
+among them (2026-12-07).
+
 sysinfo 0.40.1 lists no process when it cannot read the process table, and says so in no other way,
 so an inventory that does not list TTAM's own process failed.
 
@@ -663,6 +682,12 @@ with spawned test processes on Windows and Linux (WSL):
   (`PROCESS_QUERY_LIMITED_INFORMATION` and `PROCESS_VM_READ`). The process can replace or edit the
   block while it is copied, so a copy counts only when two copies agree.
 - The profile folder comes from the process's token (`GetUserProfileDirectoryW`).
+- **macOS.** `sysctl` with `KERN_PROCARGS2` gives the argument count, the path the process was
+  started by, padding, the arguments, the environment at exec, and then strings of the kernel's
+  own such as `executable_path=`. For a system program (`/bin/sh`, `/bin/sleep`) the answer ends
+  with the arguments, also when the program was started with an environment (macOS 27,
+  2026-12-07; macOS 15 gives the environment), so a missing environment is unknown, not empty. Another user's process is refused
+  (`EINVAL`).
 
 ### Command lines and CPU time
 
@@ -673,6 +698,12 @@ with spawned test processes on Windows and Linux (WSL):
   keeps the earlier command line once it has dropped its handle to the process (read in its
   source). So TTAM reads the command line (`ProcessCommandLineInformation`) and the working
   directory itself through the handle on which it reads the process's creation time.
+- sysinfo 0.40.1 on macOS names a process after the file name of the path it was started by,
+  from `KERN_PROCARGS2`: `claude` for Claude Code's launcher link, `codex`, `T3 Code (Beta)`. The
+  kernel's 16-byte name plays no part. It drops empty arguments there too, so TTAM reads the
+  arguments of the same processes as on Linux itself.
+- macOS counts CPU time in Mach absolute time units: 125/3 ns each on Apple silicon
+  (`mach_timebase_info`).
 - TTAM takes no CPU figure from sysinfo 0.40.1. Its first rate for a new entry on Windows is the
   process's CPU time since it started over the system's since boot, and it keeps a counter of 0
   when `GetProcessTimes` fails (read in its source).

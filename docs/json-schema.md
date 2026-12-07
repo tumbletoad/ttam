@@ -75,7 +75,7 @@ TTAM separates four identities.
 ### Process: `ProcessKey`
 
 `{"pid": 4242, "started": "134388558000000011"}`. The PID plus the native creation token: Linux
-start ticks or the Windows creation FILETIME.
+start ticks, the Windows creation FILETIME or the macOS start in microseconds since the epoch.
 
 - Two keys name the same process only when both fields are equal, so a reused PID never matches an
   old key.

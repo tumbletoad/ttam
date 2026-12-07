@@ -87,13 +87,64 @@ type WriterRank = (bool, bool, u64, u64, u32);
 /// `procStart` is the decimal native creation token that `ProcessKey.started`
 /// also holds: Linux start ticks, or on Windows the process creation FILETIME
 /// (qualified 2026-11-13 against GetProcessTimes on live Claude Code
-/// 2.1.322/2.1.323 processes: all equal, as decimal strings).
+/// 2.1.322/2.1.323 processes: all equal, as decimal strings). On macOS it
+/// names the start to the second ([`registered_start`]).
 fn registration_evidence(domain: &PidDomain) -> &'static str {
     match domain.platform {
         "linux" => "Linux registration PID and exact start ticks",
         "win32" => "Windows registration PID and exact creation FILETIME",
+        "darwin" => "macOS registration PID and start time to the second",
         _ => "registration PID and exact native creation identity",
     }
+}
+
+/// The start a registration's `procStart` names and the same of a process
+/// whose native creation token is `token`, in the terms of the platform the
+/// registration's `pidDomain` names. Claude Code 2.1.337 on macOS 27 writes
+/// `ps -o lstart` text in UTC, to the second (`Mon Dec  7 01:15:48 2026`,
+/// observed 2026-12-07), and the token there is microseconds since the
+/// epoch. Elsewhere, and without a domain, it is the token itself.
+fn registered_start(proc_start: &Scalar, platform: Option<&str>, token: u64) -> Option<(u64, u64)> {
+    match platform {
+        Some("darwin") => {
+            let Scalar::Text(text) = proc_start else {
+                return None;
+            };
+            Some((lstart_seconds(text)?, token / 1_000_000))
+        }
+        _ => Some((proc_start.number()?, token)),
+    }
+}
+
+/// Unix seconds of a UTC time written as `ps -o lstart` writes it.
+fn lstart_seconds(text: &str) -> Option<u64> {
+    let [weekday, month, day, clock, year] = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .try_into()
+        .ok()?;
+    let month = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
+    .iter()
+    .position(|name| *name == month)?;
+    let date = time::Date::from_calendar_date(
+        year.parse().ok()?,
+        time::Month::try_from(u8::try_from(month + 1).ok()?).ok()?,
+        day.parse().ok()?,
+    )
+    .ok()?;
+    let [hour, minute, second] = clock
+        .split(':')
+        .map(|part| part.parse().ok())
+        .collect::<Option<Vec<u8>>>()?
+        .try_into()
+        .ok()?;
+    let time = time::Time::from_hms(hour, minute, second).ok()?;
+    if !date.weekday().to_string().starts_with(weekday) || weekday.len() != 3 {
+        return None;
+    }
+    u64::try_from(date.with_time(time).assume_utc().unix_timestamp()).ok()
 }
 
 /// Why [`ClaudeCollector::place`] left a process without a home.
@@ -2015,7 +2066,7 @@ impl Mismatch {
             Self::NotClaude => "the PID belongs to a process that is not a Claude Code CLI (PID reuse or desktop helper)".into(),
             Self::NoCreationIdentity => "process creation identity is unavailable".into(),
             Self::InvalidSession => "registration has an invalid session UUID".into(),
-            Self::NoProcStart => "registration has no decimal procStart, so its process identity cannot be verified".into(),
+            Self::NoProcStart => "registration has no procStart in its platform's form, so its process identity cannot be verified".into(),
             Self::ProcStart { registered, actual } => format!(
                 "registration procStart {registered} differs from the process creation identity {actual} (PID reused or stale registration)"
             ),
@@ -2056,23 +2107,21 @@ fn match_registration<'a>(
     if !uuid(&reg.session_id) {
         return Err(Mismatch::InvalidSession);
     }
-    let registered = reg
-        .proc_start
-        .as_ref()
-        .and_then(Scalar::number)
-        .ok_or(Mismatch::NoProcStart)?;
-    if registered != p.key.started {
-        return Err(Mismatch::ProcStart {
-            registered,
-            actual: p.key.started,
-        });
-    }
     let pid_domain = match &reg.pid_domain {
         None | Some(serde_json::Value::Null) => None,
         Some(serde_json::Value::String(s)) => Some(s.as_str()),
         Some(_) => return Err(Mismatch::Domain("an unrecognized pidDomain format")),
     };
     domain.check(pid_domain).map_err(Mismatch::Domain)?;
+    let platform = pid_domain.map(|domain| domain.split(':').next().unwrap_or(domain));
+    let (registered, actual) = reg
+        .proc_start
+        .as_ref()
+        .and_then(|start| registered_start(start, platform, p.key.started))
+        .ok_or(Mismatch::NoProcStart)?;
+    if registered != actual {
+        return Err(Mismatch::ProcStart { registered, actual });
+    }
     Ok(p)
 }
 
@@ -7764,8 +7813,8 @@ mod tests {
                 json!((FILETIME + 1).to_string()),
                 "differs from the process creation identity",
             ),
-            (json!(null), "no decimal procStart"),
-            (json!("2026-11-13T00:00:00Z"), "no decimal procStart"),
+            (json!(null), "no procStart"),
+            (json!("2026-11-13T00:00:00Z"), "no procStart"),
         ] {
             register(
                 &f,
@@ -7789,6 +7838,62 @@ mod tests {
             assert_eq!(process.status, VerdictStatus::Unknown);
             assert!(process.details[0].contains(reason));
         }
+    }
+
+    /// On macOS a registration names its process's start in `ps -o lstart`
+    /// text, in UTC and to the second, and the native token is
+    /// microseconds since the epoch.
+    #[test]
+    fn a_macos_registration_matches_its_process_start_to_the_second() {
+        // Invented: 2026-12-07T01:15:48.250731Z.
+        const STARTED: u64 = 1_796_606_148_250_731;
+        let mut f = Fixture::new();
+        f.process.args.clear();
+        f.process.key.started = STARTED;
+        let mut collector = ClaudeCollector::in_domain(PidDomain {
+            platform: "darwin",
+            host: None,
+            namespace: None,
+        });
+        let registration = |proc_start: serde_json::Value| json!({"pid":55,"procStart":proc_start,"pidDomain":"darwin","sessionId":SESSION,"status":"busy","statusUpdatedAt":now_ms()});
+        register(&f, registration(json!("Mon Dec  7 01:15:48 2026")));
+        let result = f.collect(&mut collector);
+        assert_eq!(result.agents.len(), 1);
+        assert_eq!(
+            result.agents[0].evidence,
+            "macOS registration PID and start time to the second"
+        );
+        for (proc_start, reason) in [
+            // A second later, as another process given the PID.
+            (json!("Mon Dec  7 01:15:49 2026"), "differs from"),
+            // The day before, or in local time an hour off.
+            (json!("Sun Dec  6 01:15:48 2026"), "differs from"),
+            (json!("Mon Dec  7 02:15:48 2026"), "differs from"),
+            // The decimal token is not the form macOS registrations take.
+            (json!(STARTED.to_string()), "no procStart"),
+            (json!(STARTED), "no procStart"),
+            (json!("Mon Dec 7 01:15 2026"), "no procStart"),
+            (json!("Mon Dec 32 01:15:48 2026"), "no procStart"),
+            (json!("Tue Dec  7 01:15:48 2026"), "no procStart"),
+        ] {
+            register(&f, registration(proc_start.clone()));
+            let result = f.collect(&mut collector);
+            assert!(result.agents.is_empty(), "{proc_start}");
+            let rejected = result
+                .verdicts
+                .iter()
+                .find(|v| v.subject == "registration 55.json")
+                .unwrap();
+            assert!(rejected.reason.contains(reason), "{}", rejected.reason);
+        }
+        // A macOS registration seen on another system is from another one.
+        let mut linux = ClaudeCollector::in_domain(PidDomain {
+            platform: "linux",
+            host: None,
+            namespace: None,
+        });
+        register(&f, registration(json!("Mon Dec  7 01:15:48 2026")));
+        assert!(f.collect(&mut linux).agents.is_empty());
     }
 
     #[test]

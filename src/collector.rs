@@ -1173,10 +1173,10 @@ mod tests {
 
     /// A live process this test started, presented as a Claude Code CLI with
     /// the given home. Its real PID and creation identity pass verification.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     struct FakeCli(std::process::Child, ProcessInfo);
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     impl FakeCli {
         fn start(home: Option<&Home>) -> Self {
             let child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1243,7 +1243,7 @@ mod tests {
 
     /// The transcript of a session that has started its first prompt: the
     /// model's reply.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn prompted(home: &Home, session: &str) {
         transcript(
             home,
@@ -1253,7 +1253,7 @@ mod tests {
     }
 
     /// A transcript of `session` that holds `records`.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn transcript(home: &Home, session: &str, records: &str) {
         let project = home.path.join("projects").join("-synthetic");
         std::fs::create_dir_all(&project).unwrap();
@@ -1264,7 +1264,7 @@ mod tests {
     /// `user` records of a meta line, a local command and its output, a
     /// tool result and a compaction summary, and a reply that came from no
     /// request.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     const NO_TURN: &str = concat!(
         "{\"type\":\"user\",\"isMeta\":true,\"message\":{\"content\":\"synthetic\"}}\n",
         "{\"type\":\"user\",\"message\":{\"content\":\"<command-name>/synthetic</command-name>\"}}\n",
@@ -1274,7 +1274,7 @@ mod tests {
         "{\"type\":\"assistant\",\"message\":{\"model\":\"<synthetic>\",\"content\":[]}}\n",
     );
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     impl Drop for FakeCli {
         fn drop(&mut self) {
             let _ = self.0.kill();
@@ -1284,7 +1284,7 @@ mod tests {
 
     /// One collection over `processes` with synthetic homes; the rows and
     /// decisions about `key`.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn decisions_about(
         collector: &mut Collector,
         processes: Vec<ProcessInfo>,
@@ -1326,7 +1326,7 @@ mod tests {
 
     /// `count` registrations of processes that do not run, named to sort
     /// before any real PID's registration.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn earlier_registrations(home: &Home, count: usize) {
         let sessions = home.path.join("sessions");
         std::fs::create_dir_all(&sessions).unwrap();
@@ -1348,7 +1348,7 @@ mod tests {
     /// It is still no row, no event and no session in any output, only a
     /// helper that says what it is, while the same process without the
     /// marker would be the registered session.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_registered_usage_query_is_a_helper_and_never_a_session() {
         const S: &str = "33333333-3333-4333-8333-333333333333";
@@ -1404,7 +1404,7 @@ mod tests {
     }
 
     /// One pass over `processes` with no usage queries.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn pass(collector: &mut Collector, processes: &[&FakeCli]) -> Snapshot {
         collector.collect_from(
             ProcessSnapshot {
@@ -1417,7 +1417,7 @@ mod tests {
     }
 
     /// The kinds of the events a pass added, given how many there were.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn new_events(snapshot: &Snapshot, before: &mut usize) -> Vec<EventKind> {
         let added = snapshot.events.len() - *before;
         *before = snapshot.events.len();
@@ -1430,7 +1430,7 @@ mod tests {
     /// request to the model. A probe that lives for a moment leaves nothing
     /// else. The first prompt makes the session a row, which
     /// is when EVENTS says it started.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_session_with_no_prompt_seen_is_a_helper_and_no_event() {
         const S: &str = "44444444-4444-4444-8444-444444444444";
@@ -1496,14 +1496,16 @@ mod tests {
     /// in its registration, and for a process that keeps no transcript
     /// `idle` updated after its start. A late `idle` of a process that keeps
     /// a transcript and a `--resume` of the session are no evidence.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn each_source_of_a_prompt_alone_makes_a_row() {
         const S: &str = "66666666-6666-4666-8666-666666666666";
         let start = now_ms() - 60_000;
         let idle =
             serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start - 5});
-        let late = serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start + 4_000});
+        // One field more than `idle`, so the file changes size: a rewrite of
+        // the same size within one tick of the file clock reads as unchanged.
+        let late = serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start + 4_000, "updatedAt": start + 4_000});
         let busy = serde_json::json!({"status": "busy"});
         let probe: &[&str] = &["claude", "--print", "--no-session-persistence"];
         let sources: [(&str, &[&str], serde_json::Value, bool, bool); 7] = [
@@ -1561,7 +1563,7 @@ mod tests {
     /// the process another session. The new session is a helper until its
     /// own turn, both for a collector that saw the change and for one that
     /// started after it.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_status_kept_from_the_session_before_shows_no_prompt() {
         const BEFORE: &str = "99999999-9999-4999-8999-999999999999";
@@ -1601,7 +1603,7 @@ mod tests {
 
     /// A pass in which no source can be read keeps a row a row and a helper
     /// a helper, with no event; a row ends with its process.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_pass_that_reads_no_source_changes_no_row_or_helper() {
         const ROW: &str = "77777777-7777-4777-8777-777777777777";
@@ -1637,7 +1639,7 @@ mod tests {
 
     /// A registration that cannot be read for a pass neither ends its row nor
     /// starts it again, and the row keeps the prompt it showed before.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_registration_unreadable_for_a_pass_neither_ends_nor_starts_its_row() {
         const S: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -1669,7 +1671,7 @@ mod tests {
         assert_eq!(new_events(&snapshot, &mut events), [EventKind::Ended]);
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn an_incomplete_registration_pass_places_no_process_by_absence() {
         const S1: &str = "11111111-1111-4111-8111-111111111111";
@@ -1700,7 +1702,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn startup_arguments_are_not_used_while_the_registration_pass_is_incomplete() {
         const S1: &str = "11111111-1111-4111-8111-111111111111";
@@ -2128,14 +2130,14 @@ mod tests {
 
     /// When a pass that begins `rest` after the latest complete pass of
     /// `collector` begins, on the steady clock.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn after(collector: &Collector, rest: Duration) -> Instant {
         collector
             .finished
             .map_or_else(Instant::now, |finished| finished + rest)
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn cpu_is_unknown_without_a_rate_and_a_gap_starts_its_history_again() {
         const GAP: Duration = Duration::from_secs(5);
@@ -2198,7 +2200,7 @@ mod tests {
     /// Row A, then B in A's place after a rest, then B and a new C soon
     /// after. A rest within the gap records B's start and A's end; a gap
     /// records neither, and is still what C's start is told against.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_pass_after_a_gap_records_no_event_and_is_the_baseline_of_the_next() {
         const GAP: Duration = Duration::from_secs(5);
@@ -2328,7 +2330,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_found_home_leaves_every_output_once_its_directory_is_gone() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2521,7 +2523,7 @@ mod tests {
 
     /// The rows of a home found from a process end once, in the pass that
     /// takes the home out after its process ended, and no row of it stays.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn the_rows_of_a_home_found_from_a_process_end_once_with_it() {
         const S: &str = "66666666-6666-4666-8666-666666666666";
@@ -2607,7 +2609,7 @@ mod tests {
         assert_eq!(json(&inner_after), json(&inner_before));
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_process_whose_home_disappeared_gets_one_decision_naming_it() {
         use crate::model::Origin::{Named, Process};
@@ -2658,7 +2660,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_suppressed_process_gets_one_decision_also_with_a_stale_registration() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2698,7 +2700,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn one_process_belongs_to_one_home_also_after_a_copy_and_a_resume() {
         const S1: &str = "11111111-1111-4111-8111-111111111111";
@@ -2770,7 +2772,7 @@ mod tests {
         assert!(decisions.iter().all(|v| v.status == VerdictStatus::Shown));
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_configured_home_that_turns_into_a_link_to_the_default_home_is_that_home() {
         const SESSION: &str = "33333333-3333-4333-8333-333333333333";
@@ -2896,7 +2898,7 @@ mod tests {
     }
 
     /// The events of `snapshot` about `row`, oldest first.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn events_of(snapshot: &Snapshot, row: &str) -> Vec<EventKind> {
         let mut kinds: Vec<_> = snapshot
             .events
@@ -2983,7 +2985,7 @@ mod tests {
     /// shown and do not end; once it is read again, a row still there does
     /// not start again and one that went ends. Another home's rows are
     /// compared as always.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn rows_of_a_home_that_could_not_be_looked_at_neither_end_nor_start_again() {
         const IN_A: &str = "11111111-1111-4111-8111-111111111111";
@@ -3090,7 +3092,7 @@ mod tests {
     /// While home B cannot be looked at, B could register it too: it is not
     /// placed, and its row in A is neither shown nor ended, and does not
     /// start again once B is read.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_process_is_not_placed_while_a_listed_home_could_not_be_looked_at() {
         const S1: &str = "55555555-5555-4555-8555-555555555555";
@@ -3153,7 +3155,7 @@ mod tests {
 
     /// A process withheld because home B cannot be looked at does not hold
     /// its row in home A once A is known to be gone: the row ends.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_withheld_process_does_not_hold_its_row_in_a_home_that_is_gone() {
         const S1: &str = "66666666-6666-4666-8666-666666666666";

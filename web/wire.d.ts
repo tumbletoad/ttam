@@ -65,7 +65,7 @@ export type EventKind = "started" | "ended" | "state" | (string & {});
 /** Exact process identity: PID plus the native creation token. Two keys are the same process only when both fields are equal. */
 export type ProcessKey = {
   readonly pid: number;
-  /** Linux start ticks or the Windows creation FILETIME. Opaque; compare for equality only. */
+  /** Linux start ticks, the Windows creation FILETIME or the macOS start in microseconds since the epoch. Opaque; compare for equality only. */
   readonly started: DecimalU64;
 };
 

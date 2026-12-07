@@ -54,7 +54,7 @@ struct Options {
     /// Show synthetic data without reading processes or agent homes.
     #[arg(long)]
     demo: bool,
-    /// Collection interval in seconds (0.25–60; default Linux1, Windows3).
+    /// Collection interval in seconds (0.25–60; default 1, on Windows 3).
     #[arg(short = 'i', long, value_parser = interval_seconds)]
     interval: Option<f64>,
     /// Explicit TOML configuration file (default ~/.ttam/config.toml).

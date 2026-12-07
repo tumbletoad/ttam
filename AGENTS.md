@@ -114,8 +114,8 @@ for people and coding agents alike.
   requires. A pull request merges when CI is green; no local run of the suite is needed.
 - Every pull request is squash-merged: its title becomes the commit's subject and its body the
   commit's message.
-- Each push to main uploads the release binaries its run built, as the artifacts `ttam-Linux-X64`
-  and `ttam-Windows-X64`.
+- Each push to main uploads the release binaries its runs built, as the artifacts `ttam-Linux-X64`,
+  `ttam-Windows-X64` and `ttam-macOS-ARM64`.
 - A UI change shows its evidence: rendered, populated frames at several sizes
   (`cargo run --example render_frames`, `scripts/ui-review.ps1`), looked at, and compared by an
   independent reviewer. After an intended change, refresh the golden frames

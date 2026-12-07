@@ -146,4 +146,5 @@ updating, waits until a hung home is actually observed. The design constraints a
 - Notifications, remote aggregation, further management actions, more architectures and
   package-manager channels.
 - No daemon, cloud account or orchestration.
-- macOS support needs its own process backend and validation (see [Release](release.md)).
+- The rest of macOS support: ending a session, `ttam web`, Antigravity, Cursor and Grok sessions,
+  and the keychain (see [Release](release.md)).

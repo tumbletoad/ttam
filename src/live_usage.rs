@@ -4096,7 +4096,7 @@ pub(crate) mod tests {
     /// A process that exits without waiting for its queries, as the end of
     /// `ttam query` does, leaves no query process and no descendant of one:
     /// the child test below starts one that starts another, and exits.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn an_exit_that_waits_for_nothing_leaves_no_query_process_or_descendant() {
         let temp = TempDir::new().unwrap();
@@ -4220,7 +4220,7 @@ pub(crate) mod tests {
     /// A panic that ends the process unwinds the thread that holds the
     /// collector, and dropping its service ends each query process with its
     /// descendants, long before the query's own timeout would.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_panic_that_unwinds_leaves_no_query_process_or_descendant() {
         let temp = TempDir::new().unwrap();
@@ -4242,7 +4242,7 @@ pub(crate) mod tests {
     /// Every TTAM instance tells a usage query from an agent session by the
     /// marker in its environment, so the query process carries it, and so
     /// does what that process starts.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_query_process_and_its_descendants_carry_the_usage_query_marker() {
         let temp = TempDir::new().unwrap();
@@ -4275,7 +4275,7 @@ pub(crate) mod tests {
     }
 
     /// Wait until the tree a "tree" query process started in `dir` has ended.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn assert_tree_ended(dir: &Path) {
         for name in ["synthetic-tree", "synthetic-leaf"] {
             let text = fs::read_to_string(dir.join(name)).unwrap();
@@ -4290,7 +4290,7 @@ pub(crate) mod tests {
 
     /// Whether `pid` still runs as the process `token` names. A zombie
     /// waiting for its new parent to reap it has ended.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn runs(pid: u32, token: u64) -> bool {
         #[cfg(target_os = "linux")]
         if fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
@@ -4303,7 +4303,7 @@ pub(crate) mod tests {
     }
 
     // Run only by the test above.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     #[ignore = "exits the process it runs in"]
     fn exits_with_a_query_process_running() {
@@ -4613,7 +4613,7 @@ pub(crate) mod tests {
             thread::sleep(LINGER);
             return;
         }
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if mode == "tree" || mode == "tree-leaf" {
             let dir = PathBuf::from(std::env::var_os("TTAM_TEST_USAGE_HOME").unwrap());
             if mode == "tree" {
@@ -4651,7 +4651,7 @@ pub(crate) mod tests {
             std::env::var_os("CODEX_HOME").as_deref(),
             Some(root.as_os_str())
         );
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             let pid = std::process::id();
             let token = crate::platform::creation_token(pid).unwrap().unwrap();
@@ -4734,7 +4734,7 @@ pub(crate) mod tests {
                     .unwrap();
                 }
                 "account/rateLimits/read" => {
-                    #[cfg(any(target_os = "linux", windows))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                     if mode == "descendant" {
                         let mut command = Command::new(std::env::current_exe().unwrap());
                         command
@@ -6552,7 +6552,7 @@ pub(crate) mod tests {
 
     /// The PID and creation token of the query process a Codex mock
     /// started in `home` last.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn process_of(home: &Home) -> (u32, u64) {
         let text = fs::read_to_string(home.path.join("synthetic-pid")).unwrap();
         let (pid, token) = text.split_once(' ').unwrap();
@@ -6567,7 +6567,7 @@ pub(crate) mod tests {
     /// `set_homes` does not wait for it: its process counts as running
     /// until a later poll reaps it, so the next one starts only after it
     /// has ended.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_home_dropped_by_set_homes_has_its_query_cancelled_and_reaped_before_the_next_starts() {
         let temp = TempDir::new().unwrap();
@@ -6603,7 +6603,7 @@ pub(crate) mod tests {
     /// Queries that start a process run one after the other, never two at
     /// once, the one due longest first. A home that waits its turn is not
     /// refreshing.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn queries_that_start_a_process_run_one_at_a_time_the_one_due_longest_first() {
         let temp = TempDir::new().unwrap();
@@ -6842,7 +6842,7 @@ pub(crate) mod tests {
 
     /// A one-shot pass starts every query at once, also those a queued poll
     /// left waiting their turn, and waits for their answers.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_one_shot_pass_starts_every_query_at_once_and_waits_for_them() {
         let temp = TempDir::new().unwrap();
@@ -6896,7 +6896,7 @@ pub(crate) mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn successful_query_also_reaps_descendants_holding_pipe_handles() {
         let temp = TempDir::new().unwrap();
