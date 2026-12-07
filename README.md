@@ -69,8 +69,8 @@ Then put `ttam` (`ttam.exe` on Windows) from the unpacked folder on your PATH. I
 else: no Python, Node, daemon or Rust toolchain. The macOS binary is not signed yet: if a browser
 downloaded the archive, run `xattr -d com.apple.quarantine ttam-<version>-darwin-arm64/ttam` once.
 
-The Linux archives need glibc 2.39 or later (Ubuntu 24.04, Debian 13). `linux-arm64` is built and
-tested in CI but was not checked against a real agent app.
+The Linux archives need glibc 2.28 or later (Debian 10, Ubuntu 20.04, RHEL 8 and later).
+`linux-arm64` is built and tested in CI but was not checked against a real agent app.
 
 Or build from this repository, with Rust 1.99 or later (pinned in `rust-toolchain.toml`) and a C
 toolchain for the bundled SQLite:
