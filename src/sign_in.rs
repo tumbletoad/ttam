@@ -11,6 +11,7 @@ use crate::claude_sign_in as claude;
 use crate::cursor_sign_in as cursor;
 use crate::grok_sign_in as grok;
 use crate::homes::{Looks, Presence};
+use crate::keychain::{Item, Keychain};
 use crate::model::{AccountUsage, Home, PerProvider, Provider, now_ms};
 use crate::wire::home_key;
 use serde::Deserialize;
@@ -141,6 +142,10 @@ pub struct SignIns {
     /// Where the Cursor CLI keeps its sign-in, as this process's
     /// environment says.
     cursor_environment: cursor::Environment,
+    /// The macOS keychain, when TTAM reads it.
+    keychain: Option<Keychain>,
+    /// The user name, which names a Claude home's keychain item.
+    user: Option<String>,
     /// What of this process's environment picks the Grok CLI's login, read
     /// once a Grok home is first checked: only a Grok usage query asks, and
     /// the environment may hold a Grok credential.
@@ -184,8 +189,8 @@ impl Mark {
 enum Saved {
     File(PathBuf, Format),
     /// Antigravity's default home: its token file, and without one the
-    /// system keyring.
-    FileOrKeyring(PathBuf),
+    /// system keyring, or the macOS keychain when TTAM reads that.
+    FileOrKeyring(PathBuf, Option<Keychain>),
     /// The Cursor CLI's sign-in of the user.
     Cursor(cursor::Place),
     Grok(grok::Place),
@@ -233,10 +238,12 @@ struct Known {
 }
 
 impl SignIns {
-    /// For this process's own user home and environment.
-    pub fn from_env() -> Self {
-        Self::with(
-            crate::config::user_home().ok(),
+    /// For this process's own user home and environment, which reads the
+    /// macOS login keychain when `keychain` is on.
+    pub fn from_env(keychain: bool) -> Self {
+        let user_home = crate::config::user_home().ok();
+        let mut sign_ins = Self::with(
+            user_home.clone(),
             Provider::Claude
                 .spec()
                 .home_variable
@@ -246,7 +253,23 @@ impl SignIns {
             claude::Environment::inherited(),
             cursor::Environment::inherited(),
             true,
-        )
+        );
+        sign_ins.keychain = Keychain::login(keychain, user_home.as_deref());
+        sign_ins.user = std::env::var("USER").ok();
+        sign_ins
+    }
+
+    /// These sign-ins as on macOS, where Claude Code and the Cursor CLI keep
+    /// them in the keychain, read from `keychain` by the user `user`.
+    #[cfg(all(test, unix))]
+    pub(crate) fn with_keychain(mut self, keychain: Keychain, user: &str) -> Self {
+        self.claude_environment.keychain = true;
+        self.cursor_environment.keychain = true;
+        Self {
+            keychain: Some(keychain),
+            user: Some(user.into()),
+            ..self
+        }
     }
 
     /// `user_home` holds the default Claude home and its account file.
@@ -275,6 +298,8 @@ impl SignIns {
             claude_config_dir,
             claude_environment,
             cursor_environment,
+            keychain: None,
+            user: None,
             grok_environment: std::sync::OnceLock::new(),
             inherited_grok,
             homes: HashMap::new(),
@@ -305,7 +330,7 @@ impl SignIns {
         let watch = homes.entry((provider, home_key(&home.path))).or_default();
         let mut file = None;
         let (stamp, found) = match saved {
-            Saved::FileOrKeyring(path)
+            Saved::FileOrKeyring(path, keychain)
                 if std::fs::symlink_metadata(&path)
                     .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
             {
@@ -313,7 +338,11 @@ impl SignIns {
                     (Some(_), Some(Mark::Keyring(mark))) => Some(*mark),
                     _ => None,
                 };
-                match antigravity::keyring_account(&path, known) {
+                let keyring = match keychain {
+                    Some(keychain) => antigravity::keychain_account(&keychain),
+                    None => antigravity::keyring_account(&path, known),
+                };
+                match keyring {
                     Keyring::Absent => (None, Some(Account::Absent)),
                     Keyring::NotReadHere => (None, Some(Account::NotRead)),
                     Keyring::Unreadable => (None, None),
@@ -322,6 +351,7 @@ impl SignIns {
                         watch.known.map(|known| known.account),
                     ),
                     Keyring::Changed(mark, account) => (Some(Mark::Keyring(mark)), Some(account)),
+                    Keyring::Read(found) => (None, found),
                 }
             }
             Saved::File(path, format) => {
@@ -333,7 +363,7 @@ impl SignIns {
                 file = Some(path);
                 check
             }
-            Saved::FileOrKeyring(path) => file_check(watch, &path, Format::Antigravity),
+            Saved::FileOrKeyring(path, _) => file_check(watch, &path, Format::Antigravity),
             Saved::NotRead => (None, Some(Account::NotRead)),
             Saved::Untold => {
                 watch.stamp = None;
@@ -344,7 +374,9 @@ impl SignIns {
                 let stamp = Some(Mark::Cursor(place.mark()));
                 let found = match watch.known {
                     // An unchanged sign-in must still open, as a file does.
-                    Some(known) if stamp == watch.stamp => place.opens().then_some(known.account),
+                    Some(known) if stamp == watch.stamp && place.keychain().is_none() => {
+                        place.opens().then_some(known.account)
+                    }
                     _ => cursor::account(&place),
                 };
                 (stamp, found)
@@ -482,11 +514,22 @@ impl SignIns {
     /// with a legacy account file ([`claude::Place::look`]), so the account
     /// file it reads is the main one.
     pub(crate) fn claude_place(&self, home: &Home) -> claude::Place {
+        let keychain = self.keychain.as_ref().map(|keychain| {
+            let dir = match self.claude_config_dir(home) {
+                ClaudeConfigDir::Unset => None,
+                ClaudeConfigDir::Set(dir) => Some(dir),
+            };
+            (
+                keychain.clone(),
+                Item::claude(dir.as_deref(), self.user.as_deref()),
+            )
+        });
         claude::Place::of(
             &home.path,
             self.claude_main_account_file(home),
             &self.claude_environment,
         )
+        .with_keychain(keychain)
     }
 
     fn saved(&mut self, provider: Provider, home: &Home) -> Saved {
@@ -497,7 +540,9 @@ impl SignIns {
                 .map_or(Saved::Untold, |path| Saved::File(path, Format::Claude)),
             // Where its usage query reads the token.
             Provider::Antigravity => match self.antigravity_place(home) {
-                antigravity::Place::DefaultHome(path) => Saved::FileOrKeyring(path),
+                antigravity::Place::DefaultHome(path, keychain) => {
+                    Saved::FileOrKeyring(path, keychain)
+                }
                 antigravity::Place::File(path) => Saved::File(path, Format::Antigravity),
             },
             Provider::Cursor => self.cursor_place().map_or(Saved::NotRead, Saved::Cursor),
@@ -523,15 +568,19 @@ impl SignIns {
     pub(crate) fn cursor_place(&self) -> Option<cursor::Place> {
         let user_home = self.user_home.as_deref()?;
         cursor::Place::of(user_home, &self.cursor_environment)
+            .map(|place| place.with_keychain(self.keychain.clone()))
     }
 
     /// Where the sign-in of the Antigravity home `home` is saved, for its
     /// checks and its queries alike.
     pub(crate) fn antigravity_place(&mut self, home: &Home) -> antigravity::Place {
         let user_home = self.user_home.as_deref();
+        let keychain = &self.keychain;
         self.places
             .entry(home_key(&home.path))
-            .or_insert_with(|| antigravity::Place::of(&home.path, user_home))
+            .or_insert_with(|| {
+                antigravity::Place::of(&home.path, user_home).with_keychain(keychain.clone())
+            })
             .clone()
     }
 
@@ -1189,7 +1238,7 @@ pub(crate) mod tests {
     fn grok_variables_are_looked_at_only_for_a_grok_home() {
         let dir = tempfile::tempdir().unwrap();
         let home = codex_home(dir.path());
-        let mut sign_ins = SignIns::from_env();
+        let mut sign_ins = SignIns::from_env(false);
         sign_ins.check(Provider::Codex, &home);
         sign_ins.check(Provider::Claude, &home);
         assert!(sign_ins.grok_environment.get().is_none());
@@ -1264,6 +1313,49 @@ pub(crate) mod tests {
                 sign_ins.cursor_environment
             );
         }
+    }
+
+    /// With the macOS keychain read, a check of the Cursor home starts no
+    /// tool: until the usage worker's first read the sign-in is not read,
+    /// and after it the account that read found begins a generation.
+    #[cfg(unix)]
+    #[test]
+    fn a_check_of_a_sign_in_in_the_macos_keychain_starts_no_tool() {
+        use crate::cursor_sign_in::tests::{BEFORE, token};
+        use crate::keychain::tests::{holding, runs};
+        let user = tempfile::tempdir().unwrap();
+        let tool = tempfile::tempdir().unwrap();
+        let home = Home {
+            label: "cursor".into(),
+            path: user.path().join(".cursor"),
+            origin: crate::model::Origin::Named,
+        };
+        let mut sign_ins = SignIns::new(Some(user.path().into()), None)
+            .with_keychain(holding(tool.path(), Some(&token())), "synthetic");
+        let SignIn::Known {
+            account: Account::NotRead,
+            generation: first,
+            ..
+        } = sign_ins.check(Provider::Cursor, &home)
+        else {
+            panic!("read before the worker read it");
+        };
+        assert_eq!(runs(tool.path()), 0);
+        let place = sign_ins.cursor_place().unwrap();
+        assert!(matches!(
+            cursor::read(&place, &[], || BEFORE),
+            crate::cursor_sign_in::Saved::Valid(_)
+        ));
+        let SignIn::Known {
+            account: Account::Named(_),
+            generation,
+            ..
+        } = sign_ins.check(Provider::Cursor, &home)
+        else {
+            panic!("the account the read found is not seen");
+        };
+        assert_ne!(generation, first);
+        assert_eq!(runs(tool.path()), 1);
     }
 
     /// Replace the file at `path` with `content`, keeping its write time:

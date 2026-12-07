@@ -111,7 +111,7 @@ pub fn read(
     diagnostics: Vec<Diagnostic>,
     looks: &mut Looks,
 ) -> UsageReport {
-    let mut sign_ins = SignIns::from_env();
+    let mut sign_ins = SignIns::from_env(config.keychain);
     let service = live.then(|| {
         LiveUsageService::new(
             sign_ins.user_home().map(Into::into),
@@ -187,6 +187,7 @@ mod tests {
             diagnostics: vec![],
             theme: "auto".into(),
             live_usage: Some(false),
+            keychain: false,
             queries: PerProvider::default(),
             layout: Default::default(),
             loaded_from: None,

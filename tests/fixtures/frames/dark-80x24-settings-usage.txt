@@ -10,15 +10,15 @@
  │       between the items of the top bar.                                    │ 
  │                                                                            │ 
  │ USAGE                                                                      │ 
- │ › ● usage.live  off                                                        │ 
+ │ › ● usage.live      off                                                    │ 
  │       default: not set · restart to apply                                  │ 
  │       Live Claude, Codex, Antigravity, Cursor and Grok account queries.    │ 
  │       Not set: on in the live view and off in one-shot modes. Applies at   │ 
  │       the next start. Now off.                                             │ 
- │                                                                            │ 
+ │     usage.keychain  false                                                  │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
  │ usage.live changed. It applies at the next start, and the demo saves       │ 
  │ nothing.                                                                   │ 
  │ Enter next: not set  r reset to default  ↑↓ select                         │ 
- ╰──────────────────────────────────────────────────────────── 33–45 of 95 ↕ ─╯ 
+ ╰─────────────────────────────────────────────────────────── 33–45 of 100 ↕ ─╯ 
    q  quit    s Esc  close    ?  help           ◐ 2 coverage gaps · scan 38 ms  

@@ -5,7 +5,8 @@
 //! there.
 
 use crate::account_usage::{Stamp, native_stamp, open_regular, regular_stamp, same_path};
-use crate::http::Bearer;
+use crate::http::{Bearer, Cancel};
+use crate::keychain::{self, Item, Keychain};
 use crate::secret::{Raw, Secret, file};
 use crate::sign_in::Account;
 use crate::token_usage::{self, Claims, Expiry, Unread, lenient, object};
@@ -30,6 +31,8 @@ const IN_SECRET_STORE: &str = "os-secret-store";
 pub struct Place {
     dir: PathBuf,
     store: Store,
+    /// The macOS keychain, when TTAM reads it.
+    keychain: Option<Keychain>,
 }
 
 /// The variable that names the folder the CLI keeps its sign-in's directory
@@ -56,7 +59,7 @@ pub(crate) struct Environment {
     credential_manager: Option<OsString>,
     /// The CLI keeps its sign-in in the macOS Keychain where no variable
     /// picks another store.
-    keychain: bool,
+    pub(crate) keychain: bool,
 }
 
 impl Environment {
@@ -98,7 +101,8 @@ pub(crate) enum Store {
     /// it only when its environment has a session bus and a display, which
     /// TTAM cannot tell, so it is taken to.
     SecretService,
-    /// The macOS Keychain, which is not read. The CLI then keeps no file.
+    /// The macOS keychain, read only when the user turns that on. The CLI
+    /// then keeps no file.
     Keychain,
 }
 
@@ -138,7 +142,22 @@ impl Place {
         Some(Self {
             dir: own.join(name),
             store: Store::of(PLATFORM, environment),
+            keychain: None,
         })
+    }
+
+    /// The place, whose sign-in in the macOS keychain is read from
+    /// `keychain`.
+    pub(crate) fn with_keychain(self, keychain: Option<Keychain>) -> Self {
+        Self { keychain, ..self }
+    }
+
+    /// The keychain its sign-in is read from, when it is kept in the macOS
+    /// keychain and TTAM reads that.
+    pub(crate) fn keychain(&self) -> Option<&Keychain> {
+        self.keychain
+            .as_ref()
+            .filter(|_| self.store == Store::Keychain)
     }
 
     /// The place of the user whose home directory is `user_home`, where no
@@ -216,8 +235,11 @@ pub type SignIn = token_usage::SignIn<()>;
 /// read, read in the CLI's own order (docs/design.md): a credential in
 /// `auth.json`, then a sign-out that file records, then the store the CLI
 /// keeps its tokens in. A store that is not read here is never stood in for
-/// by another one.
-pub fn read(place: &Place, clock: impl FnOnce() -> u64) -> Saved {
+/// by another one. `cancel` stops a read of the keychain.
+pub fn read(place: &Place, cancel: Cancel<'_>, clock: impl FnOnce() -> u64) -> Saved {
+    if let Some(keychain) = place.keychain() {
+        return from_keychain(keychain, cancel, clock);
+    }
     match place.store {
         Store::Memory => return Saved::NotReadableHere(Unread::Elsewhere),
         Store::Keychain => return Saved::NotReadableHere(Unread::Keyring),
@@ -243,10 +265,35 @@ pub fn read(place: &Place, clock: impl FnOnce() -> u64) -> Saved {
     }
 }
 
+/// The access token the CLI keeps in the macOS keychain. An API key in
+/// its place is not read. What it says of its account is noted for the
+/// sign-in checks, unless the read was stopped.
+fn from_keychain(keychain: &Keychain, cancel: Cancel<'_>, clock: impl FnOnce() -> u64) -> Saved {
+    let item = Item::cursor();
+    let saved = match keychain.read(&item, SAVED_MAX, cancel) {
+        keychain::Read::Found(secret) => {
+            match std::str::from_utf8(secret.bytes()).ok().and_then(Jwt::of) {
+                Some(jwt) => jwt.saved(clock()),
+                None => Saved::Unreadable { account: None },
+            }
+        }
+        keychain::Read::Missing => Saved::Missing,
+        keychain::Read::Withheld => Saved::NotReadableHere(Unread::Withheld),
+    };
+    if !crate::http::cancelled(cancel) {
+        keychain.found(&item, saved.account());
+    }
+    saved
+}
+
 /// What a sign-in check reads of `place`: the account its token names.
-/// `None` when that cannot be told now.
+/// `None` when that cannot be told now. Of the keychain, what the usage
+/// worker's latest read found: a check starts no program.
 pub(crate) fn account(place: &Place) -> Option<Account> {
-    read(place, || 0).account()
+    match place.keychain() {
+        Some(keychain) => keychain.account(&Item::cursor()),
+        None => read(place, &[], || 0).account(),
+    }
 }
 
 /// A file that is there and was not read whole.
@@ -768,7 +815,7 @@ pub(crate) mod tests {
         ];
         for &(store, auth, protected, expected) in cases {
             let (_home, place) = saved_in(store, auth, protected);
-            let saved = read(&place, || BEFORE);
+            let saved = read(&place, &[], || BEFORE);
             assert_eq!(kind(&saved), expected, "{store:?} {auth:?} {protected:?}");
             let reads = |name| crate::secret::tests::reads_under(&place.dir.join(name));
             if store != Store::Dpapi {
@@ -791,7 +838,7 @@ pub(crate) mod tests {
             Some(&protected_file(&plain(&token()))),
         );
         assert!(matches!(
-            read(&place, || BEFORE),
+            read(&place, &[], || BEFORE),
             Saved::NotReadableHere(Unread::Keyring)
         ));
         assert_eq!(account(&place), Some(Account::NotRead));
@@ -836,7 +883,7 @@ pub(crate) mod tests {
                 Store::SecretService,
             ] {
                 let (_home, place) = saved_in(store, Some(&json), Some("{"));
-                let saved = read(&place, || BEFORE);
+                let saved = read(&place, &[], || BEFORE);
                 let shown = format!("{saved:?}");
                 let case = format!("{store:?} {json}: {shown}");
                 assert_eq!(
@@ -870,16 +917,58 @@ pub(crate) mod tests {
         };
         let place = Place::of(home.path(), &environment).unwrap();
         assert!(matches!(
-            read(&place, || BEFORE),
+            read(&place, &[], || BEFORE),
             Saved::NotReadableHere(Unread::Keyring)
         ));
         assert_eq!(crate::secret::tests::reads_under(&dir), 0);
     }
 
+    /// With the keychain read, the access token there is the sign-in, and
+    /// a check sees the account the latest read found without starting the
+    /// tool.
+    #[cfg(unix)]
+    #[test]
+    fn a_sign_in_in_the_macos_keychain_is_read_when_turned_on() {
+        use crate::keychain::tests::{holding, runs};
+        let (_home, dir, _) = user();
+        // A file beside it is not the CLI's.
+        std::fs::write(
+            dir.join(AUTH_FILE),
+            plain(&token_of("someone-else", EXPIRY_S)),
+        )
+        .unwrap();
+        let tool = tempfile::tempdir().unwrap();
+        let place = Place::with_store(_home.path(), Store::Keychain)
+            .with_keychain(Some(holding(tool.path(), Some(&token()))));
+        assert_eq!(account(&place), Some(Account::NotRead));
+        assert_eq!(runs(tool.path()), 0);
+        let Saved::Valid(sign_in) = read(&place, &[], || BEFORE) else {
+            panic!("not valid");
+        };
+        assert!(sign_in.token.is(&token()));
+        assert_eq!(sign_in.account, named());
+        assert_eq!(account(&place), Some(Account::Named(named())));
+        assert_eq!(runs(tool.path()), 1);
+        assert_eq!(crate::secret::tests::reads_under(&dir), 0);
+
+        let missing = tempfile::tempdir().unwrap();
+        let place = place.with_keychain(Some(holding(missing.path(), None)));
+        assert!(matches!(read(&place, &[], || BEFORE), Saved::Missing));
+        assert_eq!(account(&place), Some(Account::Absent));
+
+        let damaged = tempfile::tempdir().unwrap();
+        let place = place.with_keychain(Some(holding(damaged.path(), Some("not a token"))));
+        assert!(matches!(
+            read(&place, &[], || BEFORE),
+            Saved::Unreadable { account: None }
+        ));
+        assert_eq!(account(&place), None);
+    }
+
     #[test]
     fn a_plain_file_with_a_token_reads_as_a_valid_sign_in() {
         let (_home, place) = saved_plain(&plain(&token()));
-        let Saved::Valid(sign_in) = read(&place, || BEFORE) else {
+        let Saved::Valid(sign_in) = read(&place, &[], || BEFORE) else {
             panic!("not valid");
         };
         assert!(sign_in.token.is(&token()));
@@ -917,7 +1006,7 @@ pub(crate) mod tests {
             token()
         );
         save_protected(&place, &json);
-        let Saved::Valid(sign_in) = read(&place, || BEFORE) else {
+        let Saved::Valid(sign_in) = read(&place, &[], || BEFORE) else {
             panic!("not valid");
         };
         assert!(sign_in.token.is(&token()));
@@ -925,7 +1014,7 @@ pub(crate) mod tests {
 
         // The CLI reads the protected file without the marker too.
         std::fs::remove_file(dir.join(AUTH_FILE)).unwrap();
-        assert!(matches!(read(&place, || BEFORE), Saved::Valid(_)));
+        assert!(matches!(read(&place, &[], || BEFORE), Saved::Valid(_)));
     }
 
     #[cfg(windows)]
@@ -944,7 +1033,10 @@ pub(crate) mod tests {
         for case in cases {
             std::fs::write(dir.join(PROTECTED_FILE), &case).unwrap();
             assert!(
-                matches!(read(&place, || BEFORE), Saved::Unreadable { account: None }),
+                matches!(
+                    read(&place, &[], || BEFORE),
+                    Saved::Unreadable { account: None }
+                ),
                 "{case}"
             );
             assert_eq!(account(&place), None, "{case}");
@@ -954,7 +1046,10 @@ pub(crate) mod tests {
     #[test]
     fn a_marker_without_a_protected_file_is_a_store_not_read_here() {
         let (_home, place) = saved_plain(r#"{"storedIn":"os-secret-store"}"#);
-        assert!(matches!(read(&place, || BEFORE), Saved::NotReadableHere(_)));
+        assert!(matches!(
+            read(&place, &[], || BEFORE),
+            Saved::NotReadableHere(_)
+        ));
         assert_eq!(account(&place), Some(Account::NotRead));
     }
 
@@ -963,7 +1058,7 @@ pub(crate) mod tests {
         let (_home, dir, place) = user();
         std::fs::write(dir.join(AUTH_FILE), plain(&token())).unwrap();
         std::fs::write(dir.join(PROTECTED_FILE), "{").unwrap();
-        assert!(matches!(read(&place, || BEFORE), Saved::Valid(_)));
+        assert!(matches!(read(&place, &[], || BEFORE), Saved::Valid(_)));
     }
 
     #[test]
@@ -975,18 +1070,18 @@ pub(crate) mod tests {
         ] {
             let (_home, place) = saved_in(Store::File, json, None);
             assert!(
-                matches!(read(&place, || BEFORE), Saved::Missing),
+                matches!(read(&place, &[], || BEFORE), Saved::Missing),
                 "{json:?}"
             );
             assert_eq!(account(&place), Some(Account::Absent), "{json:?}");
         }
         let (_home, place) = saved_in(Store::File, Some(SIGNED_OUT), None);
-        assert!(matches!(read(&place, || BEFORE), Saved::SignedOut));
+        assert!(matches!(read(&place, &[], || BEFORE), Saved::SignedOut));
         assert_eq!(account(&place), Some(Account::Absent));
         // Without the directory.
         let home = tempfile::tempdir().unwrap();
         let place = Place::with_store(home.path(), Store::File);
-        assert!(matches!(read(&place, || BEFORE), Saved::Missing));
+        assert!(matches!(read(&place, &[], || BEFORE), Saved::Missing));
     }
 
     #[test]
@@ -1001,7 +1096,7 @@ pub(crate) mod tests {
             let (_home, place) = saved_plain(&json);
             assert!(
                 matches!(
-                    read(&place, || BEFORE),
+                    read(&place, &[], || BEFORE),
                     Saved::WithoutQuota {
                         account: Account::Unnamed
                     }
@@ -1014,9 +1109,12 @@ pub(crate) mod tests {
     #[test]
     fn a_token_is_expired_from_its_expiry_on() {
         let (_home, place) = saved_plain(&plain(&token()));
-        assert!(matches!(read(&place, || EXPIRY_MS - 1), Saved::Valid(_)));
+        assert!(matches!(
+            read(&place, &[], || EXPIRY_MS - 1),
+            Saved::Valid(_)
+        ));
         for now in [EXPIRY_MS, EXPIRY_MS + 1] {
-            let Saved::Expired { account } = read(&place, || now) else {
+            let Saved::Expired { account } = read(&place, &[], || now) else {
                 panic!("not expired at {now}");
             };
             assert_eq!(account, named());
@@ -1032,7 +1130,7 @@ pub(crate) mod tests {
             format!(r#"{{"sub":"{SUBJECT}","exp":1e300}}"#),
         ] {
             let (_home, place) = saved_plain(&plain(&jwt(&claims)));
-            let saved = read(&place, || BEFORE);
+            let saved = read(&place, &[], || BEFORE);
             assert!(
                 matches!(saved, Saved::Unreadable { account: Some(account) } if account == Account::Named(named())),
                 "{claims}: {saved:?}"
@@ -1045,7 +1143,7 @@ pub(crate) mod tests {
         for exp in ["0", "-1"] {
             let claims = format!(r#"{{"sub":"{SUBJECT}","exp":{exp}}}"#);
             let (_home, place) = saved_plain(&plain(&jwt(&claims)));
-            let saved = read(&place, || BEFORE);
+            let saved = read(&place, &[], || BEFORE);
             assert!(
                 matches!(saved, Saved::Expired { account } if account == named()),
                 "{claims}: {saved:?}"
@@ -1059,7 +1157,7 @@ pub(crate) mod tests {
         let padded = base64::engine::general_purpose::URL_SAFE.encode(&claims);
         let token = format!("{}.{padded}.{SIGNATURE}", url("{}"));
         let (_home, place) = saved_plain(&plain(&token));
-        let Saved::Valid(sign_in) = read(&place, || BEFORE) else {
+        let Saved::Valid(sign_in) = read(&place, &[], || BEFORE) else {
             panic!("not valid");
         };
         assert_eq!(sign_in.expires_at_ms, EXPIRY_MS + 500);
@@ -1070,11 +1168,14 @@ pub(crate) mod tests {
         for sub in ["42", r#"{"id":"synthetic"}"#, "[1]", "null", r#""""#] {
             let claims = format!(r#"{{"sub":{sub},"exp":{EXPIRY_S}}}"#);
             let (_home, place) = saved_plain(&plain(&jwt(&claims)));
-            assert!(matches!(read(&place, || BEFORE), Saved::Unnamed), "{sub}");
+            assert!(
+                matches!(read(&place, &[], || BEFORE), Saved::Unnamed),
+                "{sub}"
+            );
             assert_eq!(account(&place), Some(Account::Unnamed), "{sub}");
         }
         let (_home, place) = saved_plain(&plain(&jwt(&format!(r#"{{"exp":{EXPIRY_S}}}"#))));
-        assert!(matches!(read(&place, || BEFORE), Saved::Unnamed));
+        assert!(matches!(read(&place, &[], || BEFORE), Saved::Unnamed));
     }
 
     #[test]
@@ -1088,7 +1189,10 @@ pub(crate) mod tests {
         ] {
             let (_home, place) = saved_plain(&plain(&token));
             assert!(
-                matches!(read(&place, || BEFORE), Saved::Unreadable { account: None }),
+                matches!(
+                    read(&place, &[], || BEFORE),
+                    Saved::Unreadable { account: None }
+                ),
                 "{token}"
             );
         }
@@ -1102,7 +1206,10 @@ pub(crate) mod tests {
         ] {
             let (_home, place) = saved_plain(&json);
             assert!(
-                matches!(read(&place, || BEFORE), Saved::Unreadable { account: None }),
+                matches!(
+                    read(&place, &[], || BEFORE),
+                    Saved::Unreadable { account: None }
+                ),
                 "{json}"
             );
             assert_eq!(account(&place), None, "{json}");
@@ -1136,7 +1243,7 @@ pub(crate) mod tests {
         json.truncate(SAVED_MAX - 2);
         json.extend_from_slice(br#""}"#);
         std::fs::write(dir.join(AUTH_FILE), &json).unwrap();
-        assert!(matches!(read(&place, || BEFORE), Saved::Valid(_)));
+        assert!(matches!(read(&place, &[], || BEFORE), Saved::Valid(_)));
     }
 
     #[test]
@@ -1168,7 +1275,7 @@ pub(crate) mod tests {
     fn no_debug_output_holds_the_token_or_its_claims() {
         let (_home, place) = saved_plain(&plain(&token()));
         for now in [BEFORE, EXPIRY_MS] {
-            let text = format!("{:?}", read(&place, || now));
+            let text = format!("{:?}", read(&place, &[], || now));
             for secret in HIDDEN.iter().copied().chain([token().as_str()]) {
                 assert!(!text.contains(secret), "{text}");
             }

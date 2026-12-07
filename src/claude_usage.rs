@@ -74,7 +74,7 @@ const USAGE_WORDS: Words = Words {
     keyring: concat!(
         "Claude Code keeps its sign-in in ",
         crate::token_usage::keyring!(),
-        ", which TTAM does not read."
+        crate::token_usage::keyring_unread!()
     ),
     elsewhere: "Claude Code may sign in with something other than this home's credentials file.",
     unreachable: "Claude's usage service could not be reached.",
@@ -99,7 +99,7 @@ pub static RESETS: Words = Words {
     keyring: concat!(
         "Usage resets are not read: Claude Code keeps its sign-in in ",
         crate::token_usage::keyring!(),
-        ", which TTAM does not read."
+        crate::token_usage::keyring_unread!()
     ),
     elsewhere: "Usage resets are not read here: Claude Code may sign in with something other than this home's credentials file.",
     no_windows: "Claude's usage service did not say how many usage resets the account holds.",
@@ -536,13 +536,12 @@ impl ClaudeReader {
         }
     }
 
-    #[cfg_attr(not(test), allow(unused_variables))]
     fn saved(&self, place: &Place, rule: Rule, cancel: Cancel<'_>) -> Option<saved::Saved> {
         #[cfg(test)]
         if let Some(hook) = &self.before_read {
             hook(cancel);
         }
-        saved::read_whole(place, rule, self.clock)
+        saved::read_whole(place, rule, cancel, self.clock)
     }
 
     fn resets_of(

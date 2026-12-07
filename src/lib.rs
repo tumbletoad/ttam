@@ -15,6 +15,7 @@ pub mod grok_sign_in;
 pub mod grok_usage;
 pub mod homes;
 pub mod http;
+pub mod keychain;
 pub mod kill;
 pub mod live_usage;
 pub mod machine;

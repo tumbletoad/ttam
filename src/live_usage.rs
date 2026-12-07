@@ -2245,6 +2245,8 @@ impl LiveUsageService {
                 Some(ChildMode::SignIn) => Route::Child { read: true },
                 None => match credentials(sign_ins, &slot.home) {
                     Some(Some(_)) => Route::Web,
+                    // The keychain has no stamp to tell that one is saved.
+                    Some(None) if sign_ins.claude_place(&slot.home).reads_keychain() => Route::Web,
                     _ => {
                         // A home asked before leaves web mode as an attempt
                         // that finds it may not use its sign-in does, also
@@ -7509,6 +7511,100 @@ pub(crate) mod tests {
         }
     }
 
+    /// The default home's sign-in in the macOS keychain: the first query's
+    /// read tells the checks whose it is, and the next asks with it. The
+    /// checks start no tool: each query reads the item once before it asks
+    /// and once after.
+    #[cfg(unix)]
+    #[test]
+    fn a_default_home_in_the_macos_keychain_is_asked_once_a_read_named_its_account() {
+        use crate::keychain::tests::{holding, runs};
+        let user = TempDir::new().unwrap();
+        let tool = TempDir::new().unwrap();
+        let home = home(&user.path().join(".gemini"), "antigravity-cli");
+        let keychain = holding(
+            tool.path(),
+            Some(&agy_json("ya29.synthetic-keychain", AGY_EMAIL, VALID)),
+        );
+        let (google, asked) = scripted(vec![summary()], false);
+        let mut service = agy_service(vec![home.clone()], google);
+        service.sign_ins =
+            SignIns::new(Some(user.path().into()), None).with_keychain(keychain, "synthetic");
+        let mut row = None;
+        for at in 1..=5 {
+            service.poll(1000 * at, false, &[]);
+            let rows = settle(&mut service, 1000 * at, &[]);
+            if rows[0].status.live {
+                row = Some(rows[0].clone());
+                break;
+            }
+        }
+        let row = row.expect("no reading from the keychain's sign-in");
+        assert_eq!(scopes(&row).len(), 3);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!(runs(tool.path()), 3);
+    }
+
+    /// An expired sign-in in the macOS keychain is not renewed: Antigravity
+    /// renews it when it next runs.
+    #[cfg(unix)]
+    #[test]
+    fn an_expired_sign_in_in_the_macos_keychain_does_not_start_agy() {
+        use crate::keychain::tests::holding;
+        let user = TempDir::new().unwrap();
+        let tool = TempDir::new().unwrap();
+        let (mut service, default) = agy_renewing(user.path(), "agy-renew", Bearers::default());
+        let keychain = holding(
+            tool.path(),
+            Some(&agy_json("ya29.synthetic-expired", AGY_EMAIL, EXPIRED)),
+        );
+        service.sign_ins =
+            SignIns::new(Some(user.path().into()), None).with_keychain(keychain, "synthetic");
+        let mut rows = Vec::new();
+        for at in 1..=3 {
+            service.poll(1000 * at, false, &[]);
+            rows = settle(&mut service, 1000 * at, &[]);
+        }
+        assert_eq!(rows[0].status.unusable, Some(Unusable::Expired), "{rows:?}");
+        assert_eq!(
+            rows[0].status.unavailable.as_deref(),
+            Some(AGY_WORDS.expired)
+        );
+        assert_eq!(agy_runs(&default), "");
+    }
+
+    /// A keychain that did not give the sign-in is the quiet state with its
+    /// note, and is not asked again in the run.
+    #[cfg(unix)]
+    #[test]
+    fn a_keychain_that_did_not_give_the_sign_in_is_not_asked_again() {
+        let user = TempDir::new().unwrap();
+        let tool = TempDir::new().unwrap();
+        let home = home(&user.path().join(".gemini"), "antigravity-cli");
+        let runs = tool.path().join("runs");
+        let keychain = crate::keychain::tests::standing_in(
+            tool.path(),
+            &format!("echo run >> '{}'; exit 36", runs.display()),
+            Duration::from_secs(5),
+        );
+        let (google, asked) = scripted(vec![summary()], false);
+        let mut service = agy_service(vec![home.clone()], google);
+        service.sign_ins =
+            SignIns::new(Some(user.path().into()), None).with_keychain(keychain, "synthetic");
+        service.poll(1000, false, &[]);
+        let row = settle(&mut service, 1000, &[]).remove(0);
+        assert_eq!(row.status.unusable, Some(Unusable::NotReadHere), "{row:?}");
+        assert_eq!(row.status.error, None);
+        assert_eq!(
+            row.status.unavailable.as_deref(),
+            Some(crate::token_usage::WITHHELD)
+        );
+        service.poll(1000 + CADENCE_MS, false, &[]);
+        settle(&mut service, 1000 + CADENCE_MS, &[]);
+        assert_eq!(fs::read_to_string(&runs).unwrap().lines().count(), 1);
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+    }
+
     #[test]
     fn an_antigravity_home_shows_a_reading_with_its_families() {
         let temp = TempDir::new().unwrap();
@@ -7604,6 +7700,7 @@ pub(crate) mod tests {
             diagnostics: vec![],
             theme: "auto".into(),
             live_usage: None,
+            keychain: false,
             queries: PerProvider::from_fn(|p| LiveQuery {
                 enabled: enabled || p != Provider::Antigravity,
                 ..LiveQuery::default()
@@ -9641,6 +9738,44 @@ pub(crate) mod tests {
         );
         assert!(row.status.error.is_none(), "{row:?}");
         assert_eq!(usage_asks(&anthropic), 1);
+    }
+
+    /// With the macOS keychain read, a Claude home is asked directly with
+    /// the sign-in there, tied to its account file as a credentials file
+    /// is, and Claude Code is not started.
+    #[cfg(unix)]
+    #[test]
+    fn a_claude_sign_in_in_the_macos_keychain_is_asked_directly() {
+        use crate::claude_sign_in::tests::{ACCOUNT, credentials};
+        use crate::keychain::tests::{holding, runs};
+        let temp = TempDir::new().unwrap();
+        let tool = TempDir::new().unwrap();
+        let home = claude_home(temp.path(), "someone-else");
+        fs::write(
+            home.path.join(".claude.json"),
+            crate::claude_sign_in::tests::account_file(
+                ACCOUNT,
+                crate::claude_sign_in::tests::ORGANIZATION,
+                false,
+            ),
+        )
+        .unwrap();
+        let keychain = holding(
+            tool.path(),
+            Some(&credentials(Some(ACCOUNT), 4_000_000_000_000)),
+        );
+        let (mut service, anthropic, code) = claude_web(temp.path(), &home);
+        service.sign_ins =
+            SignIns::new(Some(temp.path().into()), None).with_keychain(keychain, "synthetic");
+        let row = run(&mut service, 1000, false);
+        assert!(
+            row.status.live && row.own(WindowKind::Session).is_some(),
+            "{row:?}"
+        );
+        assert_eq!(row.source, crate::claude_usage::SOURCE);
+        assert_eq!(anthropic.asked(), ["profile", "usage"]);
+        assert_eq!(code.started(), 0);
+        assert!(runs(tool.path()) >= 1);
     }
 
     /// One answer of Claude's usage service gives the usage and the resets,

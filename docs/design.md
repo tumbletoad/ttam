@@ -166,7 +166,8 @@ Code 2.1.330.
   hours.
 - On Windows Claude Code keeps the sign-in in Windows Credential Manager when
   `CLAUDE_CODE_FORCE_WINDOWS_CREDMAN` is `1` or the switch `tengu_windows_credman` is true in the
-  feature flags it caches in its account file. On macOS it keeps it in the keychain (not observed).
+  feature flags it caches in its account file. On macOS it keeps it in the keychain
+  ([the macOS keychain](#the-macos-keychain)).
 
 #### Whose sign-in it is
 
@@ -676,6 +677,34 @@ among them (2026-12-07).
 
 sysinfo 0.40.1 lists no process when it cannot read the process table, and says so in no other way,
 so an inventory that does not list TTAM's own process failed.
+
+### The macOS keychain
+
+Observed on macOS 27 (Apple silicon) on 2026-12-07, from the items' attributes and access
+lists alone, no secret read:
+
+- Claude Code 2.1.337 keeps a generic password with the service `Claude Code-credentials` for the
+  default home, and `Claude Code-credentials-` with the first 8 hex digits of the SHA-256 of the
+  NFC form of `CLAUDE_CONFIG_DIR` for another, and the account `USER`, or `claude-code-user` when
+  the name holds other characters than letters, digits, `.`, `_` and `-`. It holds what
+  `.credentials.json` holds elsewhere. Parts of a large sign-in move to `<service>-overflow-a` and
+  `-b`, sealed with a key; `claudeAiOauth` moves only for a grant scoped to an organization. None
+  existed there.
+- agy 1.5.25 keeps the default home's sign-in through go-keyring: service `gemini`, account
+  `antigravity`, the JSON behind `go-keyring-base64:`.
+- The Cursor CLI 2026.12.04 keeps each token as itself: `cursor-access-token`,
+  `cursor-refresh-token` and others, account `cursor-user`.
+- Each app writes and reads its item through `/usr/bin/security`, and each item's access list lets
+  that tool alone decrypt it (partition `apple-tool:`), so the tool reads it without a dialog
+  while the keychain is unlocked. It has no mode that fails instead of asking: a locked keychain,
+  as over SSH, or an item that wants confirmation shows a dialog, and ending the tool does not
+  take the dialog back.
+- `find-generic-password -w` prints a printable secret as itself and anything else as hex, each
+  with a newline. Its exit code is the low byte of the error: 44 for no such item, also for a
+  keychain file that is not there, 36 for a locked keychain or no interaction allowed, 51 for a
+  failed authorization and 128 for a dialog cancelled.
+- `security create-keychain` does not add the new file to the search list, so a test can keep its
+  own keychain without touching the user's.
 
 ### Process environments
 

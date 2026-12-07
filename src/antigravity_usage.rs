@@ -40,7 +40,7 @@ pub static WORDS: Words = Words {
     keyring: concat!(
         "No token file here: Antigravity keeps its sign-in in ",
         crate::token_usage::keyring!(),
-        ", which TTAM does not read."
+        crate::token_usage::keyring_unread!()
     ),
     elsewhere: "Antigravity may keep its sign-in where TTAM does not read it.",
     unreachable: "Google's quota service could not be reached.",
@@ -137,13 +137,12 @@ impl QuotaReader {
         (query, store.get())
     }
 
-    #[cfg_attr(not(test), allow(unused_variables))]
     fn saved(&self, place: &Place, cancel: Cancel<'_>) -> (saved::Saved, Store) {
         #[cfg(test)]
         if let Some(hook) = &self.before_read {
             hook(cancel);
         }
-        saved::read(place, self.clock)
+        saved::read(place, cancel, self.clock)
     }
 
     /// Asks the host that meters `sign_in`'s kind, and no other: the

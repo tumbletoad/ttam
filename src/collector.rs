@@ -95,7 +95,7 @@ impl Collector {
         crate::watch::collecting(|| Self::build(config, admission))
     }
     fn build(config: Config, admission: Admission) -> Self {
-        let sign_ins = crate::sign_in::SignIns::from_env();
+        let sign_ins = crate::sign_in::SignIns::from_env(config.keychain);
         let live_usage = (config.live_usage == Some(true)).then(|| {
             crate::live_usage::LiveUsageService::new(
                 sign_ins.user_home().map(Into::into),
@@ -1127,6 +1127,7 @@ mod tests {
             diagnostics: vec![],
             theme: "auto".into(),
             live_usage: Some(false),
+            keychain: false,
             queries: PerProvider::default(),
             layout: Default::default(),
             loaded_from: None,
@@ -1163,6 +1164,7 @@ mod tests {
             diagnostics: vec![],
             theme: "auto".into(),
             live_usage: Some(false),
+            keychain: false,
             queries: PerProvider::default(),
             layout: Default::default(),
             loaded_from: None,
