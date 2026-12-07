@@ -7573,6 +7573,46 @@ pub(crate) mod tests {
         assert_eq!(agy_runs(&default), "");
     }
 
+    /// An item the keychain's tool did not find is the quiet state with its
+    /// note, not "no sign-in saved", and is looked for again at the usual
+    /// pace: a sign-in made meanwhile is read.
+    #[cfg(unix)]
+    #[test]
+    fn a_sign_in_not_found_in_the_keychain_is_looked_for_again() {
+        use crate::keychain::tests::{holding, runs};
+        let user = TempDir::new().unwrap();
+        let tool = TempDir::new().unwrap();
+        let home = home(&user.path().join(".gemini"), "antigravity-cli");
+        let (google, asked) = scripted(vec![summary()], false);
+        let mut service = agy_service(vec![home.clone()], google);
+        service.sign_ins = SignIns::new(Some(user.path().into()), None)
+            .with_keychain(holding(tool.path(), None), "synthetic");
+        service.poll(1000, false, &[]);
+        let row = settle(&mut service, 1000, &[]).remove(0);
+        assert_eq!(row.status.unusable, Some(Unusable::NotReadHere), "{row:?}");
+        assert_eq!(
+            (row.status.error, row.status.unavailable.as_deref()),
+            (None, Some(crate::token_usage::NOT_IN_KEYCHAIN))
+        );
+        assert_eq!(runs(tool.path()), 1);
+        // Signed in meanwhile.
+        holding(
+            tool.path(),
+            Some(&agy_json("ya29.synthetic-later", AGY_EMAIL, VALID)),
+        );
+        let mut live = false;
+        for step in 1..=4 {
+            let at = 1000 + step * CADENCE_MS;
+            service.poll(at, false, &[]);
+            live = settle(&mut service, at, &[])[0].status.live;
+            if live {
+                break;
+            }
+        }
+        assert!(live, "the sign-in made meanwhile was not read");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
     /// A keychain that did not give the sign-in is the quiet state with its
     /// note, and is not asked again in the run.
     #[cfg(unix)]

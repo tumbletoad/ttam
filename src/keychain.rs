@@ -28,7 +28,8 @@ const TOOL: &str = "/usr/bin/security";
 /// few milliseconds unless it waits on a dialog.
 const TIME_LIMIT: Duration = Duration::from_secs(20);
 /// The tool's exit code for `errSecItemNotFound`, the low byte of -25300.
-/// It also says that for a keychain file that is not there.
+/// It also says that for a keychain file that is not there, and for other
+/// errors of its search.
 const NOT_FOUND: i32 = 44;
 /// The most of an item's attributes read. They come to under 2 KiB.
 const ATTRIBUTES_MAX: usize = 64 * 1024;
@@ -123,8 +124,10 @@ impl Item {
 /// What a read of an item found.
 pub(crate) enum Read {
     Found(Secret),
-    /// The keychain holds no such item.
-    Missing,
+    /// The tool found no such item. It says that also for some errors of
+    /// its search, so it is not proof that none is saved. It brings no
+    /// dialog, so the item may be looked for again at any time.
+    NotFound,
     /// It did not come back, or it is not read again in this run: whether
     /// one is saved is not known.
     Withheld,
@@ -160,7 +163,7 @@ impl Keychain {
         }
         match self.run(item, max, cancel) {
             Ran::Found(secret) => Read::Found(secret),
-            Ran::Missing => Read::Missing,
+            Ran::NotFound => Read::NotFound,
             Ran::Stopped => Read::Withheld,
             Ran::Withheld => {
                 self.0.withheld.lock().unwrap().insert(item.clone());
@@ -263,7 +266,7 @@ impl Keychain {
                 }
                 _ => Ran::Withheld,
             },
-            Ok(status) if status.code() == Some(NOT_FOUND) => Ran::Missing,
+            Ok(status) if status.code() == Some(NOT_FOUND) => Ran::NotFound,
             Ok(_) => Ran::Withheld,
         }
     }
@@ -279,7 +282,7 @@ impl Keychain {
 /// How one run of the tool ended.
 enum Ran {
     Found(Secret),
-    Missing,
+    NotFound,
     /// Not started, or ended for `cancel`: it may be read again.
     Stopped,
     /// Refused, unclear or out of time: not read again in this run.
@@ -438,7 +441,7 @@ pub(crate) mod tests {
     fn run(keychain: &Keychain) -> (&'static str, Option<Vec<u8>>) {
         match keychain.read(&Item::cursor(), 64, &[]) {
             Read::Found(secret) => ("found", Some(secret.bytes().to_vec())),
-            Read::Missing => ("missing", None),
+            Read::NotFound => ("not found", None),
             Read::Withheld => ("withheld", None),
         }
     }
@@ -504,11 +507,11 @@ pub(crate) mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_missing_item_is_missing_and_asked_again() {
+    fn an_item_not_found_is_looked_for_again() {
         let dir = tempfile::tempdir().unwrap();
         let keychain = holding(dir.path(), None);
-        assert_eq!(run(&keychain).0, "missing");
-        assert_eq!(run(&keychain).0, "missing");
+        assert_eq!(run(&keychain).0, "not found");
+        assert_eq!(run(&keychain).0, "not found");
         assert_eq!(runs(dir.path()), 2);
     }
 
@@ -685,7 +688,7 @@ pub(crate) mod tests {
             secret.bytes() == token.as_bytes(),
             "another secret was read"
         );
-        assert!(matches!(keychain.read(&absent, 64, &[]), Read::Missing));
+        assert!(matches!(keychain.read(&absent, 64, &[]), Read::NotFound));
         assert_eq!(search_list(), before, "the search list changed");
     }
 

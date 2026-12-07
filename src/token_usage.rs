@@ -144,6 +144,9 @@ pub enum Unread {
     /// item in this run of TTAM: it may be locked, or wait for an answer on
     /// the Mac's screen. Whether a sign-in is saved is not known.
     Withheld,
+    /// The macOS keychain's tool found no such item, which it says also for
+    /// some errors: not proof that none is saved.
+    NotInKeychain,
 }
 
 /// Why a home has no plan usage to read. Not an error.
@@ -312,6 +315,10 @@ macro_rules! keyring_unread {
 }
 pub(crate) use keyring_unread;
 
+/// Why no sign-in was read from the macOS keychain, for every provider.
+pub const NOT_IN_KEYCHAIN: &str =
+    "No sign-in was found in the macOS keychain. TTAM looks again at its usual pace.";
+
 /// Why a sign-in in the macOS keychain was not read, for every provider.
 pub const WITHHELD: &str = "The macOS keychain did not give TTAM this sign-in: it may be locked, as over SSH, or wait for an answer on the Mac's screen. TTAM asks it again the next time it starts.";
 
@@ -392,6 +399,7 @@ impl Words {
             Unread::Keyring => self.keyring,
             Unread::Elsewhere => self.elsewhere,
             Unread::Withheld => WITHHELD,
+            Unread::NotInKeychain => NOT_IN_KEYCHAIN,
         }
     }
 }

@@ -491,7 +491,9 @@ fn read_files(
     let credentials = match place.keychain() {
         Some((keychain, Some(item))) => match keychain.read(item, CREDENTIALS_MAX, cancel) {
             keychain::Read::Found(secret) => Raw::Found(secret),
-            keychain::Read::Missing => Raw::Missing,
+            keychain::Read::NotFound => {
+                return Some(Saved::NotReadableHere(Unread::NotInKeychain));
+            }
             keychain::Read::Withheld => return Some(Saved::NotReadableHere(Unread::Withheld)),
         },
         Some((_, None)) => return Some(Saved::NotReadableHere(Unread::Withheld)),

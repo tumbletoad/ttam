@@ -277,7 +277,7 @@ fn from_keychain(keychain: &Keychain, cancel: Cancel<'_>, clock: impl FnOnce() -
                 None => Saved::Unreadable { account: None },
             }
         }
-        keychain::Read::Missing => Saved::Missing,
+        keychain::Read::NotFound => Saved::NotReadableHere(Unread::NotInKeychain),
         keychain::Read::Withheld => Saved::NotReadableHere(Unread::Withheld),
     };
     if !crate::http::cancelled(cancel) {
@@ -951,10 +951,14 @@ pub(crate) mod tests {
         assert_eq!(runs(tool.path()), 1);
         assert_eq!(crate::secret::tests::reads_under(&dir), 0);
 
+        // Not proof that none is saved.
         let missing = tempfile::tempdir().unwrap();
         let place = place.with_keychain(Some(holding(missing.path(), None)));
-        assert!(matches!(read(&place, &[], || BEFORE), Saved::Missing));
-        assert_eq!(account(&place), Some(Account::Absent));
+        assert!(matches!(
+            read(&place, &[], || BEFORE),
+            Saved::NotReadableHere(Unread::NotInKeychain)
+        ));
+        assert_eq!(account(&place), Some(Account::NotRead));
 
         let damaged = tempfile::tempdir().unwrap();
         let place = place.with_keychain(Some(holding(damaged.path(), Some("not a token"))));

@@ -309,7 +309,7 @@ them; a Claude Code session that T3 Code hosts is named after its thread. Known 
   usually locked, so nothing is read there. A Claude home is found under the path TTAM knows it by:
   one that Claude Code was given under another spelling, or one whose path is not ASCII, is not
   read. A Claude sign-in large enough for Claude Code to split it over more items is not read, and
-  Claude Code answers for it. A Cursor CLI signed in with an API key shows no sign-in saved.
+  Claude Code answers for it. A Cursor CLI signed in with an API key shows that no sign-in was found.
 - Intel Macs are not checked.
 
 ## What TTAM reads

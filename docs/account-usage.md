@@ -115,8 +115,10 @@ default, and `--no-keychain` turns it off for one run. Off, those accounts show
   locked keychain, as over SSH, or an item that asks for confirmation shows a dialog on the Mac's
   screen. An item whose read ran out of time, was refused or did not answer clearly is not asked
   again until TTAM starts again; meanwhile the account shows `⊘ sign-in not read` and says why,
-  and for Claude, Claude Code answers. Only a keychain that says it holds no such item gives
-  no sign-in saved.
+  and for Claude, Claude Code answers. An item the tool does not find brings no dialog and is
+  looked for again at the usual pace, so a sign-in made meanwhile appears. The tool says "not
+  found" also for some errors of its search, so the account then shows `⊘ sign-in not read`
+  with that note, never that no sign-in is saved; for Claude, Claude Code answers.
 - **Who the sign-in is for.** As on the other systems: Claude's against the account file and its
   profile, Cursor's and Antigravity's by the account the first read names, which every later read
   must name too.
@@ -236,7 +238,7 @@ for the user.
   moves: there no sign-in is read. TTAM reads these variables in its own environment, and the
   account shows `⊘ sign-in not read`. On macOS the CLI keeps its sign-in in the keychain unless
   `AGENT_CLI_CREDENTIAL_STORE=file`; an API key there is not read, and the account shows that no
-  sign-in is saved.
+  sign-in was found in the keychain.
 
 ## Grok
 

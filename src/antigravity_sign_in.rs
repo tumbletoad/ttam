@@ -136,7 +136,7 @@ fn from_keychain(keychain: &Keychain, cancel: Cancel<'_>, clock: impl FnOnce() -
     let item = Item::antigravity();
     let saved = match keychain.read(&item, SAVED_MAX, cancel) {
         keychain::Read::Found(secret) => parse(secret.bytes(), clock()),
-        keychain::Read::Missing => Saved::Missing,
+        keychain::Read::NotFound => Saved::NotReadableHere(Unread::NotInKeychain),
         keychain::Read::Withheld => Saved::NotReadableHere(Unread::Withheld),
     };
     if !crate::http::cancelled(cancel) {
