@@ -87,13 +87,31 @@ const clean = (text) => {
   for (const secret of secrets) text = text.split(secret).join("<secret>");
   return text;
 };
+/** Every tab this script opened, for the context of the first failure. @type {{ name: string, url: string, console: string[] }[]} */
+const tabs = [];
+/** How many of a tab's last console lines the first failure shows. */
+const CONSOLE_LINES = 5;
 /** @param {boolean} ok @param {string} what */
 function check(ok, what) {
-  if (!ok) failed = true;
   console.log(`${ok ? "ok  " : "FAIL"} ${clean(what)}`);
+  if (!ok) failFirst();
 }
 /** @param {string} what */
 const note = (what) => console.log(`     ${clean(what)}`);
+/**
+ * Marks the run failed and, the first time, prints what tells a slow machine
+ * from a defect: the time since the start, and each tab's address and last
+ * console lines.
+ */
+function failFirst() {
+  if (failed) return;
+  failed = true;
+  note(`at ${((performance.now() - BEGAN) / 1000).toFixed(1)} s`);
+  for (const tab of tabs) {
+    note(`${tab.name}: ${tab.url}`);
+    for (const line of tab.console) note(`  ${line}`);
+  }
+}
 const sleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** @param {import("node:child_process").ChildProcess} child */
@@ -248,13 +266,25 @@ async function openTab(cdp, name, origin, newWindow = false) {
     send: (method, params) => cdp.send(method, params, sessionId),
     /** Calls waiting for an event of this tab; each returns true once it has what it waits for. @type {Set<(method: string, params: any) => boolean>} */
     waiting: new Set(),
+    /** The address of its document. */
+    url: "about:blank",
+    /** Its last console lines, with the time they came. @type {string[]} */
+    console: [],
   };
+  tabs.push(tab);
+  const at = () => `${((performance.now() - BEGAN) / 1000).toFixed(1)} s`;
   /** A problem, with the tab and the time it came. @param {string} what */
-  const problem = (what) => tab.problems.push(`${name} at ${((performance.now() - BEGAN) / 1000).toFixed(1)} s: ${what}`);
+  const problem = (what) => tab.problems.push(`${name} at ${at()}: ${what}`);
   cdp.on((message) => {
     if (message.sessionId !== sessionId) return;
     const { method, params } = message;
     for (const wait of tab.waiting) if (wait(method, params)) tab.waiting.delete(wait);
+    if ((method === "Page.frameNavigated" && params.frame.parentId === undefined) || method === "Page.navigatedWithinDocument") {
+      tab.url = params.frame?.url ?? params.url;
+    }
+    if (method === "Runtime.consoleAPICalled") {
+      tab.console = [...tab.console, `${at()} ${params.type}: ${params.args.map((a) => a.value ?? a.description).join(" ")}`].slice(-CONSOLE_LINES);
+    }
     if (method === "Runtime.exceptionThrown") problem(`exception: ${params.exceptionDetails.text} ${params.exceptionDetails.exception?.description ?? ""}`);
     if (method === "Runtime.consoleAPICalled" && (params.type === "error" || params.type === "warning" || params.type === "assert")) {
       problem(`console ${params.type}: ${params.args.map((a) => a.value ?? a.description).join(" ")}`);
@@ -1310,8 +1340,14 @@ async function main() {
       ttam.kill();
       await exited(ttam, 5000);
     }
-    // The browser's helper processes can hold the profile for a moment.
-    rmSync(scratch, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+    // The browser's helper processes can hold the profile for a moment, on
+    // Windows longer than the retries: a folder left in the temporary
+    // directory is no failure, and must not hide the one before it.
+    try {
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+    } catch (error) {
+      note(`the temporary folder ${scratch} stays: ${/** @type {any} */ (error).code ?? error}`);
+    }
   }
 }
 
@@ -1319,6 +1355,7 @@ main().then(
   () => process.exit(failed ? 1 : 0),
   (error) => {
     console.log(`FAIL ${clean(String(error?.stack ?? error))}`);
+    failFirst();
     process.exit(1);
   },
 );
