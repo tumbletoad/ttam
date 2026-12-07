@@ -26,16 +26,21 @@ use std::time::{Duration, Instant};
 const HEAD_TIME: Duration = Duration::from_secs(5);
 /// How long one answer may take to be written.
 const WRITE_TIME: Duration = Duration::from_secs(10);
-/// The most one send offers. On macOS a send's timeout starts again
+/// What one send offers of `unsent`. On macOS a send's timeout starts again
 /// whenever the peer takes data and the free room reaches the socket's send
 /// low-water mark, 2048 bytes by default, so a larger send to a client that
 /// reads a little at a time could outlast its time; a send of at most that
 /// much waits for room once. Elsewhere the timeout bounds the whole send.
-const SEND_MAX: usize = if cfg!(target_os = "macos") {
-    2048
-} else {
-    usize::MAX
-};
+fn offered(unsent: &[u8]) -> &[u8] {
+    #[cfg(target_os = "macos")]
+    {
+        &unsent[..unsent.len().min(2048)]
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        unsent
+    }
+}
 /// After an answer, what the client still sends is read and dropped, to its
 /// end, up to this many bytes or for this long: a socket closed with unread
 /// input is reset, and a reset can lose the answer before the client reads
@@ -480,7 +485,7 @@ fn send(stream: &mut TcpStream, answer: &[u8], write: Instant) -> bool {
         if stream.set_write_timeout(Some(wait)).is_err() {
             return false;
         }
-        match stream.write(&unsent[..unsent.len().min(SEND_MAX)]) {
+        match stream.write(offered(unsent)) {
             Ok(0) => return false,
             Ok(sent) => unsent = &unsent[sent..],
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
