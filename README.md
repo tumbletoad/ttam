@@ -146,11 +146,11 @@ miss.
 
 ## Platforms
 
-Linux is the primary target, and Windows is supported. Cursor CLI sessions are observed on Windows
-only. On macOS (Apple silicon) TTAM shows and ends Claude Code and Codex sessions; `ttam web` is
-not there yet, and Antigravity, Cursor CLI and Grok CLI sessions are not checked there. The
-default collection interval is 1 second on Linux and macOS and 3 seconds on Windows, where asking
-which process holds a file costs more.
+Linux is the primary target, and Windows is supported. Cursor CLI and Grok CLI sessions are
+observed on Windows and macOS only. On macOS (Apple silicon) TTAM shows the sessions of every agent
+app it knows and ends them as on the other systems; `ttam web` is not there yet. The default
+collection interval is 1 second on Linux and macOS and 3 seconds on Windows, where asking which
+process holds a file costs more.
 
 ## Documentation
 

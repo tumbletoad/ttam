@@ -258,8 +258,8 @@ Known limits:
   every chat.
 - Composers of the Cursor IDE and sessions of the CLI's ACP mode are not shown.
 - A chat that Cursor marks as a subagent's shows as a root, since its parent is not read.
-- Cursor sessions are observed on Windows only; the Linux path follows the CLI's code and is not
-  qualified.
+- Cursor sessions are observed on Windows and macOS; the Linux path follows the CLI's code and is
+  not qualified.
 
 ### Grok CLI
 
@@ -284,21 +284,22 @@ Known limits:
   ten passes with nothing left to ask about. While every Grok process shows a session, TTAM looks
   only at sessions changed since the earliest of them started, so one that a process resumed may
   be missing.
-- Subagents, compaction and headless `grok -p` were not observed; a subagent's session would show
-  as a root.
-- Grok sessions are observed on Windows only; the Linux path is not qualified.
+- Subagents and compaction were not observed; a subagent's session would show as a root.
+- Grok sessions are observed on Windows and macOS; the Linux path is not qualified.
 
 ### macOS
 
-On macOS (Apple silicon) TTAM shows Claude Code and Codex sessions, those T3 Code hosts among
-them; a Claude Code session that T3 Code hosts is named after its thread. Known limits:
+On macOS (Apple silicon) TTAM shows Claude Code, Codex, Antigravity, Cursor CLI and Grok CLI
+sessions, those T3 Code hosts among them; a Claude Code session that T3 Code hosts is named after
+its thread. Known limits:
 
 - `ttam web` is not there yet.
 - On Linux, Codex asks for SIGTERM to be sent to a tool command it started when Codex itself ends,
   which the command can ignore. macOS has no such request, so a tool command a Codex session was
   running may go on after the session is ended.
-- Antigravity, Cursor CLI and Grok CLI sessions are not checked: COVERAGE says that TTAM cannot
-  ask which process holds their session files there.
+- Antigravity, Cursor CLI and Grok CLI sessions were checked with one session of each app's
+  print mode. Their interactive CLIs, `agy acp`, `grok agent stdio`, a session T3 Code hosts, a
+  resumed session and subagents were not.
 - A Claude Code registration names its process's start to the second, so a Claude Code process
   that takes over an ended session's PID within the same second would be taken for it.
 - Another user's processes on the same Mac are not read, so their sessions are not seen.

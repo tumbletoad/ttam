@@ -83,11 +83,11 @@ program before it is claimed.
 | Codex account queries | Windows | configured app-scoped MCP servers |
 | Claude plan usage | Windows: the usage service with Claude Code 2.1.330, the `get_usage` control request with 2.1.325; the service's `spend` and `seven_day_breakdown` blocks are seen and not used | what the `promo_credits` block holds, which is not read |
 | Antigravity plan usage | Windows, agy 1.5.14, a personal sign-in | a business sign-in, a token file on Linux |
-| Antigravity sessions | Windows, agy 1.5.14, the CLI in print mode and `agy acp` driven by a script | the interactive CLI, a T3 Code session, a subagent, the approval wait, Linux |
+| Antigravity sessions | Windows, agy 1.5.14, the CLI in print mode and `agy acp` driven by a script; macOS, agy 1.5.25, the CLI in print mode with a shell tool call | the interactive CLI, a T3 Code session, a subagent, the approval wait, `agy acp` on macOS, Linux |
 | Cursor plan usage | Windows, CLI 2026.11.22, a free account | its sign-in on Linux (read in the CLI's bundle only) |
-| Cursor sessions | Windows, CLI 2026.11.22, interactive, two prompts without tools on Auto | a tool call, the approval wait, a subagent, the ACP mode, a chat resumed after a forced stop, Linux |
+| Cursor sessions | Windows, CLI 2026.11.22, interactive, two prompts without tools on Auto; macOS, CLI 2026.12.04, print mode with a shell tool call | the approval wait, a subagent, the ACP mode, a chat resumed after a forced stop, the interactive CLI on macOS, Linux |
 | Grok plan usage | Windows, Grok CLI 1.0.92, a free account with one weekly period | a paid plan, a monthly or other period, several products, a reached limit, Linux |
-| Grok sessions | Windows, Grok CLI 1.0.92: the TUI and `agent stdio` by hand, with a tool call and an approval wait; the folders of single-turn ACP sessions T3 Code started; a live T3 Code session with auto-approved tool calls | an approval in a T3 Code session, subagents (documented as `<id>/subagents/`), compaction, a larger window chosen with `/context`, headless `grok -p`, a resumed session, leader mode, the long-name `.cwd` folder, Linux |
+| Grok sessions | Windows, Grok CLI 1.0.92: the TUI and `agent stdio` by hand, with a tool call and an approval wait; the folders of single-turn ACP sessions T3 Code started; a live T3 Code session with auto-approved tool calls; macOS, Grok CLI 1.0.104, headless `grok -p` with a shell tool call | an approval in a T3 Code session, subagents (documented as `<id>/subagents/`), compaction, a larger window chosen with `/context`, a resumed session, leader mode, the long-name `.cwd` folder, the TUI and `agent stdio` on macOS, Linux |
 
 ### Known collection gaps
 
@@ -145,5 +145,5 @@ updating, waits until a hung home is actually observed. The design constraints a
 - Notifications, remote aggregation, further management actions, further architectures and
   package-manager channels.
 - No daemon, cloud account or orchestration.
-- The rest of macOS support: `ttam web`, Antigravity, Cursor and Grok sessions, the keychain,
-  and signing (see [Release](release.md#platforms)).
+- The rest of macOS support: `ttam web`, and signing (see [Release](release.md#platforms)), after
+  which the sign-ins in the keychain are read by default.

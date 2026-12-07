@@ -325,6 +325,11 @@ acp` for each session it serves (whose ACP session ID is the conversation ID), a
   from the executable name of the process that started its server, where that is proven. Linux
   gives a process whose parent exits another parent, a subreaper or PID 1, and records the first one
   nowhere, so there the surface is always `acp`.
+- agy 1.5.25 on macOS 27 (Apple silicon, 2026-12-07), the CLI in print mode with one shell tool
+  call: the process is `~/.local/bin/agy` itself, with the home `~/.gemini/antigravity-cli`. It held
+  `conversations/<id>.db` with its `-wal` and `-shm`, and `presence/<id>.lock`, as on Windows. It
+  ran the command as a background task of its own; while that ran the database was let go and the
+  lock held on until the process exited, which left the lock file on disk.
 
 ### State, transcript and context
 
@@ -387,6 +392,16 @@ program rather than seen. No Cursor CLI was observed on Linux.
 - A forced stop during a tool call left the `-wal` and the `-shm`, which no process held then. A
   chat resumed after a forced stop opens the `-wal` and `-shm` that stayed, so its folder need not
   change.
+- The CLI 2026.12.04-3564be9 on macOS 27 (Apple silicon, 2026-12-07), in print mode with one shell
+  tool call: `~/.local/bin/cursor-agent` links to the version folder's Bash script, which runs the
+  folder's `node` with `index.js`, its own path as the first argument, and two Node options before
+  the script. The chat lived in `~/.cursor/chats/<bucket>/<id>/`, the bucket the MD5 of the working
+  directory as the process saw it (`/private/tmp/...` for a folder under `/tmp`), with `meta.json`
+  and `store.db` and no `prompt_history.json`. The process held `store.db`, its `-wal` and its
+  `-shm` from the prompt until it exited, which removed the `-wal` and the `-shm`. Its
+  `worker-server` child held no chat file. The worker's socket sits in a `projects/` folder whose
+  name is cut short and ends in a number, beside the full-named one with the transcript, since a
+  socket's path has at most 104 bytes on macOS (inferred).
 
 ### The root and the transcript
 
@@ -508,6 +523,14 @@ reads `/proc/<pid>/fd` as for the other providers.
 - `active_sessions.json` lists `{session_id, pid, cwd, opened_at}`. Only the TUI writes it, without
   the process's start time, and a forced stop or a closed console leaves the row until the next TUI
   launch rewrites the file. The ACP sessions T3 Code started left no row.
+- Grok CLI 1.0.104 on macOS 27 (Apple silicon, 2026-12-07), headless `grok -p` with one shell tool
+  call: `~/.grok/bin/grok` and `agent` link to `~/.grok/downloads/grok-macos-aarch64`, and the scan
+  knows the process by the link it was started by. As on Windows it held the session's
+  `events.jsonl` from start to exit, beside `logs/unified.jsonl`, `logs/mcp/<server>.stderr.log`,
+  `memtrace/<start-unix-s>-<pid>.jsonl` and the tool's `terminal/call-<id>-<n>.log`. The session
+  folder is named after the working directory as the process saw it (`/private/tmp/...`), and
+  `signals.json` came at the end of the turn. A headless run writes no row in
+  `active_sessions.json`.
 
 ### State, model and context
 
@@ -671,7 +694,7 @@ another mount namespace, such as a container, can hold another file at the same 
 
 On macOS TTAM lists a process's descriptors (`proc_pidinfo` with `PROC_PIDLISTFDS`) and asks each
 file descriptor for its path, device and inode in one answer (`proc_pidfdinfo` with
-`PROC_PIDFDVNODEPATHINFO`). macOS 27 answers these, and the process's BSD and task records, for
+`PROC_PIDFDVNODEPATHINFO`), and matches them as on Linux. macOS 27 answers these, and the process's BSD and task records, for
 the user's own processes only: each gives `EPERM` for another user's process, root's `launchd`
 among them (2026-12-07).
 
