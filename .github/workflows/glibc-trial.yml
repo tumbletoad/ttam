@@ -1,0 +1,90 @@
+name: glibc-trial
+
+# Temporary: compares two ways to build the Linux release binaries against glibc 2.28.
+on:
+  push:
+    branches: [ci/linux-glibc]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  trial:
+    name: ${{ matrix.method }} ${{ matrix.arch }} try ${{ matrix.try }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        method: [manylinux, zig]
+        arch: [x64, arm64]
+        try: [1, 2]
+        include:
+          - { arch: x64, os: ubuntu-24.04, triple: x86_64-unknown-linux-gnu, zigarch: x86_64,
+              image: "quay.io/pypa/manylinux_2_28_x86_64@sha256:d325f4e0a9735c2dd2f37e20ebd5e3c062ad21de0f33cdb8b932d094662f0c05",
+              zigsha: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a,
+              czsha: 32581c8e13f27a807bb244aaaac870522f5b51263c766cf77b1a99771ce9fa5c }
+          - { arch: arm64, os: ubuntu-24.04-arm, triple: aarch64-unknown-linux-gnu, zigarch: aarch64,
+              image: "quay.io/pypa/manylinux_2_28_aarch64@sha256:30c76996869faa6f490fd7f77ba3f67a87618addce04f32e7c5ce0e012777b46",
+              zigsha: a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795,
+              czsha: 70bb4c9cc71a6d16211b9079996e3cd588671053312adeff4d043499ed887601 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+
+      - if: matrix.method == 'manylinux'
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker pull -q "$IMAGE"
+          SECONDS=0
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e RUSTUP_HOME=/rustup -e CARGO_HOME=/cargo \
+            -v "$PWD:/src" -v "${RUSTUP_HOME:-$HOME/.rustup}:/rustup" -v "${CARGO_HOME:-$HOME/.cargo}:/cargo" -w /src \
+            "$IMAGE" bash -euo pipefail -c 'export PATH=/cargo/bin:$PATH; cc --version | head -1; ldd --version | head -1; cargo build --locked --release'
+          echo "BUILD_SECONDS=$SECONDS" >> "$GITHUB_ENV"
+          echo "BIN=target/release/ttam" >> "$GITHUB_ENV"
+
+      - if: matrix.method == 'zig'
+        env:
+          ZIGSHA: ${{ matrix.zigsha }}
+          CZSHA: ${{ matrix.czsha }}
+          ZIGARCH: ${{ matrix.zigarch }}
+          TRIPLE: ${{ matrix.triple }}
+        run: |
+          SECONDS=0
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 -fsSL -o zig.tar.xz "https://ziglang.org/download/0.17.1/zig-$ZIGARCH-linux-0.17.1.tar.xz"
+          echo "$ZIGSHA  zig.tar.xz" | sha256sum -c -
+          curl --proto '=https' --tlsv1.2 -fsSL -o cz.tar.xz "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.24.1/cargo-zigbuild-$TRIPLE.tar.xz"
+          echo "$CZSHA  cz.tar.xz" | sha256sum -c -
+          mkdir zig cz && tar -xJf zig.tar.xz -C zig --strip-components=1 && tar -xJf cz.tar.xz -C cz
+          export PATH="$RUNNER_TEMP/zig:$(dirname "$(find "$RUNNER_TEMP/cz" -name cargo-zigbuild -type f)"):$PATH"
+          zig version; cargo-zigbuild --version
+          cd "$GITHUB_WORKSPACE"
+          echo "SETUP_SECONDS=$SECONDS" >> "$GITHUB_ENV"
+          SECONDS=0
+          cargo zigbuild --locked --release --target "$TRIPLE.2.28"
+          echo "BUILD_SECONDS=$SECONDS" >> "$GITHUB_ENV"
+          echo "BIN=target/$TRIPLE/release/ttam" >> "$GITHUB_ENV"
+
+      - name: Report
+        run: |
+          glibc=$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          build=$(git rev-parse --short=12 HEAD)
+          grep -q "$build" "$BIN" && embedded=yes || embedded=no
+          line="${{ matrix.method }} ${{ matrix.arch }} try ${{ matrix.try }}: $glibc, $(stat -c %s "$BIN") bytes, sha256 $(sha256sum "$BIN" | cut -d' ' -f1), build ${BUILD_SECONDS}s (setup ${SETUP_SECONDS:-0}s), commit embedded $embedded"
+          echo "$line"; echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          ./"$BIN" --version
+          ./"$BIN" --demo --once | head -3
+
+      - name: Run on Debian 10 (glibc 2.28)
+        run: |
+          mkdir "$RUNNER_TEMP/t" && cp "$BIN" "$RUNNER_TEMP/t/"
+          docker run --rm -v "$RUNNER_TEMP/t:/t:ro" debian@sha256:bb3dc79fddbca7e8903248ab916bb775c96ec61014b3d02b4f06043b604726dc \
+            sh -euc 'ldd --version | head -1; /t/ttam --version; /t/ttam --demo --once | head -3'
