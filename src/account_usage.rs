@@ -3063,7 +3063,12 @@ pub(crate) mod tests {
         }
 
         fn sign_in(&self, id: &str) {
-            fs::write(self.home.path.join("auth.json"), format!(r#"{{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{{"id_token":"PRIVATE TOKEN","access_token":"PRIVATE TOKEN","refresh_token":"PRIVATE TOKEN","account_id":"{id}"}},"last_refresh":"2026-01-01T00:00:00Z"}}"#)).unwrap();
+            crate::providers::rewrite(
+                &self.home.path.join("auth.json"),
+                &format!(
+                    r#"{{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{{"id_token":"PRIVATE TOKEN","access_token":"PRIVATE TOKEN","refresh_token":"PRIVATE TOKEN","account_id":"{id}"}},"last_refresh":"2026-01-01T00:00:00Z"}}"#
+                ),
+            );
         }
 
         /// Token count records, each `(observed at, used percent)`.
