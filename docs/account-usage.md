@@ -116,14 +116,17 @@ default, and `--no-keychain` turns it off for one run. Off, those accounts show
   locked keychain, as over SSH, or an item that asks for confirmation shows a dialog on the Mac's
   screen. An item whose read ran out of time, was refused or did not answer clearly is not asked
   again until TTAM starts again; meanwhile the account shows `⊘ sign-in not read` and says why.
-  For Claude, TTAM then does not start Claude Code for that home either, since it would read the
-  same item and macOS could ask again; its cached readings stay. An item the tool does not find brings no dialog and is
+  For Claude, TTAM then does not start Claude Code for that home either, also once its account
+  file names no account, since it would read the same item and macOS could ask again; its cached
+  readings stay. An item the tool does not find brings no dialog and is
   looked for again at the usual pace, so a sign-in made meanwhile appears. The tool says "not
   found" also for some errors of its search, so the account then shows `⊘ sign-in not read`
   with that note, never that no sign-in is saved; for Claude, Claude Code answers.
 - **Who the sign-in is for.** As on the other systems: Claude's against the account file and its
   profile, Cursor's and Antigravity's by the account the first read names, which every later read
-  must name too.
+  must name too. An item has no stamp to tell that it changed, so Claude Code's answer for a home
+  whose item is in the keychain is taken only where a read of the item once it answered finds the
+  token and account read before it started; a read the keychain does not give takes nothing.
 
 ## Codex
 

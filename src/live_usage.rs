@@ -30,7 +30,7 @@ use crate::account_usage::Stamp;
 use crate::account_usage::{CodexLimits, HOMES_MAX, Lenient, claude_usage, metadata_label};
 use crate::antigravity_usage::QuotaReader;
 use crate::claude_sign_in::Fingerprint;
-use crate::claude_usage::{ClaudeReader, Found, Halves, Outcome, Proof, Reached};
+use crate::claude_usage::{ClaudeReader, Found, Halves, Outcome, Proof, Reached, Refused};
 use crate::config::LiveQuery;
 use crate::cursor_usage::UsageReader;
 use crate::grok_usage::BillingReader;
@@ -2160,33 +2160,26 @@ impl LiveUsageService {
                                     cancel,
                                 )),
                                 Route::Child { read } => {
-                                    // Claude Code picks its sign-in itself
-                                    // when it runs, which TTAM cannot see: its
-                                    // answer is taken only where the
-                                    // credentials file is as it was before
-                                    // what decided the start. A home whose
-                                    // files cannot be looked at here has no
-                                    // stamp to compare: its generation and
-                                    // [`CACHED_BEFORE`] alone decide.
-                                    let before = credentials_in(&place);
-                                    if read {
-                                        let web =
-                                            reader.web(&place, seen.account, proof, row, cancel);
-                                        if !matches!(web.outcome, Outcome::Child) {
-                                            return web_attempt(web);
-                                        }
-                                    } else if !matches!(seen.account, Account::Named(account)
-                                        if reader.tied(&place, account, proof, cancel))
-                                    {
+                                    let check = match reader.launch(
+                                        &place,
+                                        seen.account,
+                                        proof,
+                                        read.then_some(row),
+                                        cancel,
+                                    ) {
+                                        Ok(check) => check,
+                                        Err(Refused::Web(web)) => return web_attempt(web),
                                         // Nothing proves whose token Claude
                                         // Code answers with here but the
                                         // token itself.
-                                        return claude_child(Attempt::Failed(
-                                            crate::claude_usage::UNTIED.into(),
-                                        ));
-                                    }
+                                        Err(Refused::Untied) => {
+                                            return claude_child(Attempt::Failed(
+                                                crate::claude_usage::UNTIED.into(),
+                                            ));
+                                        }
+                                    };
                                     let attempt = run(child);
-                                    if credentials_in(&place) == before {
+                                    if reader.accepts(&place, &check, cancel) {
                                         claude_child(attempt)
                                     } else {
                                         ClaudeAttempt {
@@ -9830,7 +9823,8 @@ pub(crate) mod tests {
     /// A Claude item the keychain did not give starts no Claude Code, which
     /// would read the same item through its own process and could bring
     /// macOS to ask again: the cached reading stays, with the note, for the
-    /// rest of the run.
+    /// rest of the run, and nothing starts it once the account file is
+    /// gone.
     #[cfg(unix)]
     #[test]
     fn a_claude_item_the_keychain_did_not_give_starts_no_claude_code() {
@@ -9865,6 +9859,13 @@ pub(crate) mod tests {
                 row.note.as_deref(),
                 Some(WORDS.unread(crate::token_usage::Unread::Withheld))
             );
+        }
+        // Nor once the account file names no account to check a sign-in
+        // against.
+        fs::remove_file(home.path.join(".claude.json")).unwrap();
+        for at in [3 * FRESH_MS, 4 * FRESH_MS, 5 * FRESH_MS] {
+            WALL.store(claude_clock() + at, Ordering::SeqCst);
+            watch(&mut service, &mut collector, &home, at, true);
         }
         assert_eq!(code.started(), 0);
         assert!(anthropic.asked().is_empty());
@@ -10984,6 +10985,98 @@ pub(crate) mod tests {
         let row = run(&mut service, 4000 + 2 * FRESH_MS, false);
         assert_eq!(started.load(Ordering::SeqCst), 2);
         assert_eq!(row.status.error.as_deref(), Some(UNTIED));
+        assert_eq!(used(&row), Some(6.0), "{row:?}");
+    }
+
+    /// A Claude sign-in in the macOS keychain has no stamp: Claude Code's
+    /// answer without the service is taken only where a read of the item
+    /// once it answered finds the token of the account read before it
+    /// started. Another account's item, or a read the keychain does not
+    /// give, takes nothing of the answer.
+    #[cfg(unix)]
+    #[test]
+    fn claude_codes_answer_is_taken_only_while_the_keychain_holds_the_token_checked() {
+        use crate::claude_sign_in::tests::{ACCOUNT, credentials};
+        let other = "00000000-0000-4000-8000-00000000c1a1";
+        let temp = TempDir::new().unwrap();
+        let tool = TempDir::new().unwrap();
+        let home = claude_home(temp.path(), ACCOUNT);
+        let secret = tool.path().join("secret");
+        let refuse = tool.path().join("refuse");
+        fs::write(&secret, credentials(Some(ACCOUNT), 4_000_000_000_000)).unwrap();
+        let keychain = crate::keychain::tests::standing_in(
+            tool.path(),
+            &format!(
+                "[ -e '{}' ] && exit 36; attributes \"$login\"; printf 'password: \"' >&2; /bin/cat '{}' >&2; printf '\"\\n' >&2",
+                refuse.display(),
+                secret.display()
+            ),
+            Duration::from_secs(5),
+        );
+        let anthropic = Service::default();
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        // What Claude Code does to the keychain item before it answers.
+        let then = Arc::new(std::sync::Mutex::new(None::<Box<dyn FnOnce() + Send>>));
+        let lines: Lines = {
+            let (started, then, secret) = (Arc::clone(&started), Arc::clone(&then), secret.clone());
+            Arc::new(move |provider, home: &Home| {
+                started.fetch_add(1, Ordering::SeqCst);
+                if let Some(then) = then.lock().unwrap().take() {
+                    then();
+                }
+                // Claude Code answers for whoever its item is.
+                let used = if fs::read_to_string(&secret).unwrap().contains(RENEWED) {
+                    50
+                } else {
+                    6
+                };
+                vec![
+                    claude_usage_lines(provider, home)[0].clone(),
+                    format!(
+                        r#"{{"type":"control_response","response":{{"subtype":"success","request_id":"usage","response":{{"rate_limits_available":true,"rate_limits":{{"five_hour":{{"utilization":{used}}}}}}}}}}}"#
+                    ),
+                ]
+            })
+        };
+        let used = |row: &AccountUsage| row.own(WindowKind::Session).map(|w| w.used_percent);
+        let (wall, at) = moving!(claude_clock);
+        let mut service = claude_service_on(temp.path(), &home, anthropic.clone(), lines, wall);
+        service.sign_ins =
+            SignIns::new(Some(temp.path().into()), None).with_keychain(keychain, "synthetic");
+        service.moves = Some(at);
+        assert!(run(&mut service, 1000, false).status.live);
+        anthropic.then_usage(std::iter::repeat_with(|| Err(HttpError::Unreachable)).take(3));
+        run(&mut service, 2000, true);
+        run(&mut service, 3000, true);
+        let row = run(&mut service, 4000, true);
+        assert!(
+            row.status.live && row.source == CLAUDE_LIVE_SOURCE,
+            "{row:?}"
+        );
+        assert_eq!((used(&row), started.load(Ordering::SeqCst)), (Some(6.0), 1));
+        // The item switches to another account while Claude Code runs; the
+        // account file still names the account checked.
+        *then.lock().unwrap() = Some(Box::new({
+            let secret = secret.clone();
+            move || fs::write(&secret, renewed(Some(other))).unwrap()
+        }));
+        let row = run(&mut service, 4000 + FRESH_MS, false);
+        assert_eq!(started.load(Ordering::SeqCst), 2);
+        assert!(!row.status.live, "{row:?}");
+        assert_eq!(used(&row), Some(6.0), "{row:?}");
+        // The read after the answer is not given.
+        fs::write(&secret, credentials(Some(ACCOUNT), 4_000_000_000_000)).unwrap();
+        *then.lock().unwrap() = Some(Box::new({
+            let refuse = refuse.clone();
+            move || fs::write(&refuse, "").unwrap()
+        }));
+        let row = run(&mut service, 4000 + 2 * FRESH_MS, false);
+        assert_eq!(started.load(Ordering::SeqCst), 3);
+        assert!(!row.status.live, "{row:?}");
+        // Nor is Claude Code started again for the item in this run.
+        fs::remove_file(&refuse).unwrap();
+        let row = run(&mut service, 4000 + 3 * FRESH_MS, false);
+        assert_eq!(started.load(Ordering::SeqCst), 3, "{row:?}");
         assert_eq!(used(&row), Some(6.0), "{row:?}");
     }
 
