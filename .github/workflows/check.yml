@@ -35,15 +35,16 @@ jobs:
           fetch-depth: 2
 
       # The release build and the browser check run on every push to main, and on a pull request
-      # only when it changes what the browser check can find wrong: the web page, its server and
-      # cells, their tests, the check itself, the dependencies, the toolchain or this workflow.
+      # only when it changes what only the browser check can find wrong: the page, its server, the
+      # theme and cells it is served, the demo it drives, their tests, the check itself, the
+      # dependencies, the toolchain or this workflow.
       - id: scope
         shell: bash
         run: |
           web=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             changed=$(git diff --name-only HEAD^1 HEAD)
-            grep -qE '^(web/|src/web/|src/ui/web_cells\.rs$|tests/web[^/]*\.rs$|scripts/web-smoke\.mjs$|Cargo\.|rust-toolchain\.toml$|\.github/workflows/check\.yml$)' <<<"$changed" || web=false
+            grep -qE '^(web/|src/web/|src/ui\.rs$|src/ui/web_cells\.rs$|src/demo\.rs$|tests/web[^/]*\.rs$|scripts/web-smoke\.mjs$|Cargo\.|rust-toolchain\.toml$|\.github/workflows/check\.yml$)' <<<"$changed" || web=false
           fi
           echo "web=$web" | tee -a "$GITHUB_OUTPUT"
 

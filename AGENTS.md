@@ -110,8 +110,8 @@ for people and coding agents alike.
   on PATH, `cargo test` also type-checks the web page and runs its tests; without Node those are
   skipped. `cargo build --locked --release` and `node scripts/web-smoke.mjs` (the release build's
   web page in a headless Edge or Chrome with a temporary profile) run on every push to main, and
-  on a pull request that touches the web page, its server, cells or tests, the browser check,
-  the dependencies, the toolchain or `check.yml`.
+  on a pull request that touches the web page, its server, theme, cells or tests, the demo, the
+  browser check, the dependencies, the toolchain or `check.yml`.
 - On macOS, `.github/workflows/check-macos.yml` runs clippy and the tests on a pull request that
   touches `src/platform/`, a sign-in reader, the web server, the dependencies or the toolchain,
   and on every push to main also the release build, the browser check and the terminal check. It
