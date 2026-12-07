@@ -18,8 +18,8 @@ is `Cargo.toml`'s and the tag is on a commit on main. Only the owner decides tha
   build cache. The Linux binaries are built on those runners inside PyPA's `manylinux_2_28` image
   of their architecture (AlmaLinux 8, glibc 2.28, GCC 14), pinned by digest, so they link against
   a real glibc 2.28: the floor of Node's official Linux binaries too. The tests run on the Arm
-  Linux runner, as no other workflow builds for Arm, and the terminal check runs the Arm binary
-  that is shipped. The Windows binary carries its C runtime (`.cargo/config.toml`).
+  Linux runner, as no other workflow builds for Arm, and the terminal check runs both Linux
+  binaries that are shipped. The Windows binary carries its C runtime (`.cargo/config.toml`).
 - **Notices.** cargo-about writes the licence notices of every crate the binaries are built from.
   `scripts/release/about.toml` lists the licences TTAM can ship under; a crate under any other
   licence stops the release until the owner decides. The copyright notices in the crates' source
