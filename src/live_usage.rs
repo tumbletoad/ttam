@@ -3916,11 +3916,12 @@ pub(crate) mod tests {
 
     /// Sign a Codex home in to the synthetic account `id`.
     pub(crate) fn sign_in(home: &Path, id: &str) {
-        fs::write(
-            home.join("auth.json"),
-            format!(r#"{{"auth_mode":"chatgpt","tokens":{{"access_token":"PRIVATE TOKEN","account_id":"{id}"}}}}"#),
-        )
-        .unwrap();
+        crate::providers::rewrite(
+            &home.join("auth.json"),
+            &format!(
+                r#"{{"auth_mode":"chatgpt","tokens":{{"access_token":"PRIVATE TOKEN","account_id":"{id}"}}}}"#
+            ),
+        );
     }
 
     /// How long a Claude reading is fresh, in milliseconds.
