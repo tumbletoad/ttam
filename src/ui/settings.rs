@@ -191,6 +191,13 @@ static DEFS: std::sync::LazyLock<Vec<Def>> = std::sync::LazyLock::new(|| {
                 crate::providers::joined(|spec| spec.label, "and")
             ),
         ),
+        def(
+            "USAGE",
+            "usage.keychain",
+            Kind::Bool,
+            false,
+            "On macOS, live queries read the sign-ins that Claude Code, Antigravity and the Cursor CLI keep in the login keychain, through Apple's security tool. macOS may ask for the login password. No effect on other systems.",
+        ),
     ];
     for provider in Provider::ALL {
         let spec = provider.spec();
@@ -310,6 +317,7 @@ fn value_of(key: &str, s: &FileSettings) -> SettingValue {
         "layout.three_columns_width" => Integer(layout.three_columns_width.into()),
         "layout.stack_helpers_coverage" => Bool(layout.stack_helpers_coverage),
         "layout.spacing" => Text(format!("+{}", layout.spacing)),
+        "usage.keychain" => Bool(s.keychain.unwrap_or(false)),
         "usage.live" => Text(
             match s.live_usage {
                 None => NOT_SET,

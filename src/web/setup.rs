@@ -109,6 +109,7 @@ mod tests {
             diagnostics: vec![],
             theme: "auto".into(),
             live_usage: Some(live_usage),
+            keychain: false,
             queries: Default::default(),
             layout: Default::default(),
             loaded_from: None,

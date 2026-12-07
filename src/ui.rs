@@ -7608,7 +7608,7 @@ pub mod export {
                     save_path: Some("/home/demo/.ttam/config.toml".into()),
                     exists: true,
                 })
-                .with(open(19, &[])),
+                .with(open(20, &[])),
         );
         // The kill confirmation over the dashboard: a session with three
         // subagents, a lone CLI session, and a forced stop.

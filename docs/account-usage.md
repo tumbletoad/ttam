@@ -91,6 +91,44 @@ For Claude, Antigravity, Cursor and Grok:
   to send it is freed, not cleared, when the request ends. A token saved with a JSON escape, which
   the CLIs do not write, passes through the parser's buffer without being cleared, and is not used.
 
+## The macOS keychain
+
+On macOS Claude Code, the Cursor CLI and Antigravity's default home keep their sign-ins in the
+login keychain. TTAM reads them only with `[usage] keychain = true` or `--keychain`; it is off by
+default, and `--no-keychain` turns it off for one run. Off, those accounts show
+`⊘ sign-in not read` with how to turn it on, and Claude Code answers for Claude.
+
+| Provider | Service | Account | What it holds |
+|---|---|---|---|
+| Claude Code | `Claude Code-credentials`, or for a home that `CLAUDE_CONFIG_DIR` names `Claude Code-credentials-` and the first 8 hex digits of the SHA-256 of that path | the user name (`USER`), or `claude-code-user` when it holds other characters | the JSON of `.credentials.json` |
+| Cursor CLI | `cursor-access-token` | `cursor-user` | the access token |
+| Antigravity, the default home without its token file | `gemini` | `antigravity` | the saved sign-in |
+
+- **How it is read.** A usage query runs Apple's `/usr/bin/security find-generic-password` by its
+  absolute path, with the service, the account and the login keychain as its arguments and none of
+  TTAM's variables, in a private process that ends after 3 seconds, since TTAM does not wait for
+  an answer at a dialog. The answer is taken only
+  when the tool names the login keychain as where it found the item: it searches the user's other
+  keychains when it cannot open the one it is given. The secret is read into a buffer that is
+  zeroed after, and only what the sections below name is taken of it. The checks
+  at each collection pass start no process: they use the account the latest query found.
+- **macOS may ask.** Each app lets Apple's tool read its own item, so normally nothing shows. A
+  locked keychain, as over SSH, or an item that asks for confirmation shows a dialog on the Mac's
+  screen. An item whose read ran out of time, was refused or did not answer clearly is not asked
+  again until TTAM starts again; meanwhile the account shows `⊘ sign-in not read` and says why.
+  For Claude, TTAM then does not start Claude Code for that home either, also once its account
+  file names no account, since it would read the same item and macOS could ask again; its cached
+  readings stay. An item the tool does not find brings no dialog and is
+  looked for again at the usual pace, so a sign-in made meanwhile appears; so is an item whose
+  content TTAM cannot make out. The tool says "not
+  found" also for some errors of its search, so the account then shows `⊘ sign-in not read`
+  with that note, never that no sign-in is saved; for Claude, Claude Code answers.
+- **Who the sign-in is for.** As on the other systems: Claude's against the account file and its
+  profile, Cursor's and Antigravity's by the account the first read names, which every later read
+  must name too. An item has no stamp to tell that it changed, so Claude Code's answer for a home
+  whose item is in the keychain is taken only where a read of the item once it answered finds the
+  token and account read before it started; a read the keychain does not give takes nothing.
+
 ## Codex
 
 Each Codex home gets a `codex app-server` that is asked only for initialization, `account/read`
@@ -115,8 +153,9 @@ redeems one.
 
 - **What is read.** The home's account file `.claude.json` (beside the default home, inside any
   other): its account, its organization and whether Claude Code keeps the sign-in in Windows
-  Credential Manager. The home's `.credentials.json`: the access token, its expiry, its scopes and
-  the account and organization. The whole credentials file, which also holds the refresh token and
+  Credential Manager. The home's `.credentials.json`, or on macOS its
+  [keychain item](#the-macos-keychain): the access token, its expiry, its scopes and the account
+  and organization. The whole credentials file, which also holds the refresh token and
   MCP servers' sign-ins, is read into a buffer that is zeroed after.
 - **Whose usage it is.** The profile endpoint says whose a token is, once per token. The usage is
   asked only with a token the profile confirmed as the account and organization the account file
@@ -152,7 +191,8 @@ redeems one.
   address, a profile, its plain mode, another place for its sign-in or a host that manages it (the
   [design notes](design.md#other-ways-claude-code-signs-in) list the families); when the home
   holds a legacy `.config.json`; on Windows when Claude Code keeps its sign-in in Credential
-  Manager; on Linux when its remote sign-in files are there; and on macOS. Claude Code's settings
+  Manager; on Linux when its remote sign-in files are there; and on macOS without the
+  [keychain](#the-macos-keychain). Claude Code's settings
   and managed policy, such as an `apiKeyHelper`, are not read.
 - **Switching it off.** `reset_credits = false` in `[claude]` reads no Claude sign-in: Claude Code
   answers every home, without resets. `usage = false` asks nothing and reads only the account file.
@@ -163,7 +203,8 @@ The `agy` CLI sends a slash command it does not know to the model, so TTAM does 
 `/usage`. It asks Google's quota summary with the home's saved sign-in.
 
 - **What is read.** The home's `antigravity-oauth-token` file, or for the default home without it
-  the Windows Credential Manager entry `gemini:antigravity`. Of it: the access token, its expiry,
+  the Windows Credential Manager entry `gemini:antigravity` or the
+  [macOS keychain item](#the-macos-keychain). Of it: the access token, its expiry,
   the sign-in method and the account's email, which is hashed at once.
 - **What is asked.** One `POST` with the body `{}`. The user agent is
   `ttam/<version> antigravity/hub/2.24.0`, since Google refuses one without `antigravity` and gives
@@ -174,10 +215,14 @@ The `agy` CLI sends a slash command it does not know to the model, so TTAM does 
   Windows, when the default home's sign-in in Credential Manager has expired, TTAM runs
   `agy models` from PATH at most once an hour: in the temporary folder, with its input closed and
   output discarded, without the variables that point `agy` elsewhere, for at most 20 seconds. Any
-  other home, a token file, and Linux are not renewed: the row says
+  other home, a token file, the macOS keychain and Linux are not renewed: the row says
   `sign-in expired: start Antigravity`.
-- **Not supported yet.** The Secret Service keyring on Linux, and the macOS keychain: the account
-  shows `⊘ sign-in not read`. A sign-in that names no account is never used; the account shows
+- **Not supported yet.** The Secret Service keyring on Linux: the account shows
+  `⊘ sign-in not read`.
+- **Known limit.** A home is taken as the default home when it is first listed. If the default
+  home is a link that is then moved to another profile while the first stays listed, the first
+  keeps reading the shared Credential Manager entry or keychain item, which is then the other
+  profile's, until TTAM starts again. A sign-in that names no account is never used; the account shows
   `⊘ no account`.
 
 ## Cursor
@@ -187,7 +232,8 @@ for the user.
 
 - **What is read.** The CLI's sign-in, in the CLI's own order: `auth.json` in `%APPDATA%\Cursor`
   on Windows or `~/.config/cursor` on Linux, else on Windows `auth.dpapi` beside it, which Windows
-  decrypts for the current user. Of it only the access token's expiry and subject, which names the
+  decrypts for the current user, and on macOS the
+  [keychain item](#the-macos-keychain) alone. Of it only the access token's expiry and subject, which names the
   account. The refresh token, an API key or Bedrock keys are only seen to be there. The IDE's own
   sign-in is not read.
 - **What is shown.** The plan's share used in the current billing cycle, and a line each for
@@ -198,10 +244,11 @@ for the user.
 - **Not supported yet.** A credential in the Linux Secret Service or the Windows Credential
   Manager (`CURSOR_CLI_WINDOWS_CREDENTIAL_MANAGER=1`): TTAM still uses one in `auth.json` first, as
   the CLI does, but cannot read those stores, so on Linux it reads only `auth.json`. A sign-in kept
-  in memory (`AGENT_CLI_CREDENTIAL_STORE=memory`), one that `APPDATA` or `XDG_CONFIG_HOME` moves,
-  and one in the macOS Keychain, where the CLI keeps it unless `AGENT_CLI_CREDENTIAL_STORE=file`:
-  there no sign-in is read. TTAM reads these variables in its own environment, and the
-  account shows `⊘ sign-in not read`.
+  in memory (`AGENT_CLI_CREDENTIAL_STORE=memory`) and one that `APPDATA` or `XDG_CONFIG_HOME`
+  moves: there no sign-in is read. TTAM reads these variables in its own environment, and the
+  account shows `⊘ sign-in not read`. On macOS the CLI keeps its sign-in in the keychain unless
+  `AGENT_CLI_CREDENTIAL_STORE=file`; an API key there is not read, and the account shows that no
+  sign-in was found in the keychain.
 
 ## Grok
 

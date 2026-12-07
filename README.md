@@ -120,7 +120,8 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 - **Saved sign-ins, for plan usage only.** For Claude, Antigravity, Cursor and Grok, TTAM reads
   the access token that the provider's CLI saved, and of Codex's sign-in only the account ID. A
   token serves TTAM's usage request alone: it is never refreshed, written, logged, stored, shown
-  or put into JSON output.
+  or put into JSON output. On macOS the sign-ins in the keychain are read only with
+  `--keychain` or `[usage] keychain = true`.
 - **The network.** The live view, the browser view and `ttam usage` ask each provider's own usage
   endpoint at a fixed address, or run the provider's own CLI in a private, short-lived process
   that never sends a prompt. TTAM's own requests go to no other host, and it sends no model turn

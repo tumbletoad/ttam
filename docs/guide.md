@@ -303,8 +303,13 @@ them; a Claude Code session that T3 Code hosts is named after its thread. Known 
   that takes over an ended session's PID within the same second would be taken for it.
 - Another user's processes on the same Mac are not read, so their sessions are not seen.
 - A T3 Code thread renamed after its session started may keep its earlier name in the row.
-- Sign-ins kept in the keychain are not read; [account usage](account-usage.md) says what TTAM
-  asks instead.
+- Sign-ins kept in the keychain are read only with `[usage] keychain = true` or `--keychain`,
+  and macOS may then ask for the login password ([account usage](account-usage.md#the-macos-keychain)).
+  An item that was not given is not asked again until TTAM starts again. Over SSH the keychain is
+  usually locked, so nothing is read there. A Claude home is found under the path TTAM knows it by:
+  one that Claude Code was given under another spelling, or one whose path is not ASCII, is not
+  read. A Claude sign-in large enough for Claude Code to split it over more items is not read, and
+  Claude Code answers for it. A Cursor CLI signed in with an API key shows that no sign-in was found.
 - Intel Macs are not checked.
 
 ## What TTAM reads
@@ -452,6 +457,7 @@ spacing = 1                  # extra spaces in every gap between columns: 0, 1 o
 
 [usage]
 # live = false                 # no live account queries
+# keychain = false             # on macOS, read the sign-ins kept in the login keychain
 
 # One table per provider: claude, codex, antigravity, cursor or grok.
 [claude]
@@ -495,7 +501,7 @@ in the file, its value, a short description and `●` with the default when the 
 | `r` or Delete | reset to the default by removing the key, with the comment lines right above it |
 | `s` or Esc | close the page |
 
-The theme, `[panes]` and `[layout]` apply at once. `interval_seconds`, `usage.live` and the
+The theme, `[panes]` and `[layout]` apply at once. `interval_seconds`, the `[usage]` keys and the
 provider keys apply at the next start and are marked "restart to apply". A provider's `homes` is
 shown but edited by hand. Command-line options still win for the current run, except `--theme`,
 which a theme picked on the page replaces.

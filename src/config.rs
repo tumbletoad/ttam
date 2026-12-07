@@ -20,6 +20,10 @@ pub struct Config {
     /// view, off in one-shot modes. Resolved before a collector is built.
     /// The master switch over every provider's own.
     pub live_usage: Option<bool>,
+    /// Live queries read the sign-ins that Claude Code, Antigravity and the
+    /// Cursor CLI keep in the macOS keychain. Off by default; no effect on
+    /// other systems.
+    pub keychain: bool,
     pub queries: PerProvider<LiveQuery>,
     /// Pane visibility and layout of the live view.
     pub layout: LayoutSettings,
@@ -337,6 +341,7 @@ struct LayoutConfig {
 #[serde(deny_unknown_fields)]
 struct UsageConfig {
     live: Option<bool>,
+    keychain: Option<bool>,
 }
 /// A provider's table, `[<id>]`.
 #[derive(Debug, Default, Deserialize)]
@@ -913,6 +918,7 @@ impl Config {
             diagnostics,
             theme,
             live_usage: loaded.usage.live,
+            keychain: loaded.usage.keychain.unwrap_or(false),
             queries,
             layout,
             loaded_from: source.read,
@@ -933,6 +939,7 @@ pub struct FileSettings {
     pub interval_seconds: Option<f64>,
     pub layout: LayoutSettings,
     pub live_usage: Option<bool>,
+    pub keychain: Option<bool>,
     /// Each binary as written, not expanded.
     pub queries: PerProvider<LiveQuery>,
     pub homes: PerProvider<Vec<(String, PathBuf)>>,
@@ -976,6 +983,7 @@ impl FileSettings {
             interval_seconds: file.interval_seconds,
             layout,
             live_usage: file.usage.live,
+            keychain: file.usage.keychain,
             homes,
         })
     }
@@ -1805,12 +1813,15 @@ reset_credits = false
         let config = load(&path).unwrap();
         assert_eq!(config.live_usage, Some(true));
         assert_eq!(config.theme, "light");
-        fs::write(&path, "[usage]\nlive = false\n").unwrap();
+        assert!(!config.keychain);
+        fs::write(&path, "[usage]\nlive = false\nkeychain = true\n").unwrap();
         let config = load(&path).unwrap();
         assert_eq!(config.live_usage, Some(false));
+        assert!(config.keychain);
         fs::write(&path, "").unwrap();
         let config = load(&path).unwrap();
         assert_eq!(config.live_usage, None);
+        assert!(!config.keychain);
         assert!(!config.live_usage_for(false));
         assert!(config.live_usage_for(true));
         fs::write(&path, "theme = 'unknown'\n").unwrap();

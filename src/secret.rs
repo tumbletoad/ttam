@@ -22,8 +22,7 @@ impl Secret {
         }
     }
 
-    /// A copy of memory the platform handed over, which the caller zeroes.
-    #[cfg(any(windows, test))]
+    /// A copy of `bytes`, which the caller zeroes.
     pub(crate) fn copy_of(bytes: &[u8]) -> Self {
         let mut secret = Self::zeroed(bytes.len());
         secret.buffer.copy_from_slice(bytes);

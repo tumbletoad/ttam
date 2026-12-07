@@ -16,5 +16,5 @@
  │ panes.coverage changed for this session. The demo      │ 
  │ saves nothing.                                         │ 
  │ Enter toggle  r reset to default  ↑↓ select            │ 
- ╰─────────────────────────────────────── 15–22 of 112 ↕ ─╯ 
+ ╰─────────────────────────────────────── 15–22 of 119 ↕ ─╯ 
    q  quit   s Esc  close   ?  help               ◐ 2 gaps  

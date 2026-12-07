@@ -75,6 +75,15 @@ struct Options {
     /// Disable account usage queries, also when configured.
     #[arg(long)]
     no_live_usage: bool,
+    /// On macOS, read the sign-ins that Claude Code, Antigravity and the
+    /// Cursor CLI keep in the login keychain for account usage, through
+    /// Apple's security tool, whatever `[usage] keychain` says. macOS may ask
+    /// for the login password.
+    #[arg(long)]
+    keychain: bool,
+    /// Read no sign-in from the macOS keychain, also when configured.
+    #[arg(long)]
+    no_keychain: bool,
     #[arg(
         long,
         value_name = "ID=PATH",
@@ -119,6 +128,8 @@ impl Options {
             home,
             live_usage: flag("--live-usage", self.live_usage, after.live_usage)?,
             no_live_usage: flag("--no-live-usage", self.no_live_usage, after.no_live_usage)?,
+            keychain: flag("--keychain", self.keychain, after.keychain)?,
+            no_keychain: flag("--no-keychain", self.no_keychain, after.no_keychain)?,
             binary,
             theme: once("--theme <THEME>", self.theme, after.theme)?,
             given: Given::default(),
@@ -131,6 +142,11 @@ impl Options {
                 merged.live_usage && merged.no_live_usage,
             ),
             ("--live-usage", "--demo", merged.live_usage && merged.demo),
+            (
+                "--keychain",
+                "--no-keychain",
+                merged.keychain && merged.no_keychain,
+            ),
         ] {
             if both {
                 return Err(format!(
@@ -558,6 +574,9 @@ fn configured(cli: &Options) -> Result<Config> {
     }
     if cli.no_live_usage {
         config.live_usage = Some(false);
+    }
+    if cli.keychain || cli.no_keychain {
+        config.keychain = cli.keychain;
     }
     Ok(config)
 }

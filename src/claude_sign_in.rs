@@ -1,6 +1,7 @@
 //! The saved sign-in of a Claude Code home, read to ask Claude's usage
 //! service: the home's `.credentials.json`, where Claude Code keeps its
-//! sign-in on Windows and Linux, beside the home's account file. The whole
+//! sign-in on Windows and Linux, beside the home's account file, and on
+//! macOS the same JSON in the keychain, when TTAM reads that. The whole
 //! credentials file, which also holds the refresh token and the sign-ins of
 //! MCP servers, is read into a buffer that is zeroed after; of it only the
 //! access token, its expiry, its scopes and the account and organization the
@@ -11,6 +12,8 @@
 //! that Claude Code may sign in with something else (docs/design.md).
 
 use crate::account_usage::{CLAUDE_MAX, Stamp, native_stamp};
+use crate::http::Cancel;
+use crate::keychain::{self, Item, Keychain};
 use crate::secret::{Raw, file};
 use crate::sign_in::{Account, AccountId};
 use crate::token_usage::{self, Failure, Object, Token, Unread, lenient, object};
@@ -126,8 +129,8 @@ const NOT_A_PROVIDER: [&str; 4] = [
 pub(crate) struct Environment {
     other_sign_in: bool,
     /// On macOS Claude Code keeps the sign-in in the keychain, which TTAM
-    /// does not read.
-    keychain: bool,
+    /// reads only when the user turns that on.
+    pub(crate) keychain: bool,
 }
 
 impl Environment {
@@ -248,6 +251,9 @@ pub struct Place {
     account_file: PathBuf,
     remote: PathBuf,
     environment: Environment,
+    /// The keychain, when TTAM reads it, and the home's item in it: `None`
+    /// where TTAM cannot name that as Claude Code does.
+    keychain: Option<(Keychain, Option<Item>)>,
 }
 
 impl Place {
@@ -260,7 +266,25 @@ impl Place {
             account_file,
             remote: PathBuf::from(REMOTE),
             environment: *environment,
+            keychain: None,
         }
+    }
+
+    /// This place, whose sign-in in the macOS keychain is `item` of
+    /// `keychain`, when TTAM reads that.
+    pub(crate) fn with_keychain(self, keychain: Option<(Keychain, Option<Item>)>) -> Self {
+        Self { keychain, ..self }
+    }
+
+    /// The keychain and the item the sign-in is read from, when Claude Code
+    /// keeps it in the macOS keychain and TTAM reads that.
+    fn keychain(&self) -> Option<&(Keychain, Option<Item>)> {
+        self.keychain.as_ref().filter(|_| self.environment.keychain)
+    }
+
+    /// Whether the sign-in is read from the macOS keychain.
+    pub(crate) fn reads_keychain(&self) -> bool {
+        self.keychain().is_some()
     }
 
     /// This place, with Claude Code's remote sign-in files in `remote`.
@@ -273,9 +297,10 @@ impl Place {
     /// sign-in is not read, as far as can be told before the account file
     /// is read: Claude Code's environment may give it another sign-in, a
     /// legacy `.config.json` in the home may be the account file it reads,
-    /// and otherwise on macOS it is the keychain. A look for one of those
-    /// files that fails leaves the sign-in untold. Each comparison of the
-    /// stamps looks for those files again, since one may appear at any time.
+    /// and otherwise on macOS it is the keychain, which has no stamp. A look
+    /// for one of those files that fails leaves the sign-in untold. Each
+    /// comparison of the stamps looks for those files again, since one may
+    /// appear at any time.
     pub(crate) fn look(&self) -> Result<Stamps, Failure> {
         if self.environment.other_sign_in {
             return Err(Failure::NotReadHere(Unread::Elsewhere));
@@ -294,6 +319,8 @@ impl Place {
         }
         if failed {
             Err(Failure::SignInUnreadable)
+        } else if self.reads_keychain() {
+            Ok(Stamps([native_stamp(&self.account_file), None]))
         } else if self.environment.keychain {
             Err(Failure::NotReadHere(Unread::Keyring))
         } else {
@@ -408,13 +435,19 @@ impl Stamps {
 /// gives once it was read. The two files are read one after the other.
 /// `None` when either changed from before the first read to after the
 /// second, or could not be opened or read for the moment, as while another
-/// process holds it: that says nothing of what the files hold.
-pub fn read_whole(place: &Place, rule: Rule, clock: impl FnOnce() -> u64) -> Option<Saved> {
+/// process holds it: that says nothing of what the files hold. `cancel`
+/// stops a read of the keychain.
+pub fn read_whole(
+    place: &Place,
+    rule: Rule,
+    cancel: Cancel<'_>,
+    clock: impl FnOnce() -> u64,
+) -> Option<Saved> {
     let before = match place.look() {
         Ok(before) => before,
         Err(failure) => return Some(not_read(failure)),
     };
-    let saved = read_files(place, rule, clock, &before)?;
+    let saved = read_files(place, rule, cancel, clock, &before)?;
     match place.look() {
         Ok(after) if after == before => Some(saved),
         Ok(_) => None,
@@ -439,6 +472,7 @@ fn not_read(failure: Failure) -> Saved {
 fn read_files(
     place: &Place,
     rule: Rule,
+    cancel: Cancel<'_>,
     clock: impl FnOnce() -> u64,
     stamps: &Stamps,
 ) -> Option<Saved> {
@@ -454,7 +488,19 @@ fn read_files(
     if cfg!(windows) && account_file.credential_manager() {
         return Some(Saved::NotReadableHere(Unread::Keyring));
     }
-    Some(match file(&place.credentials, CREDENTIALS_MAX) {
+    let credentials = match place.keychain() {
+        Some((keychain, Some(item))) => match keychain.read(item, CREDENTIALS_MAX, cancel) {
+            keychain::Read::Found(secret) => Raw::Found(secret),
+            keychain::Read::NotFound => {
+                return Some(Saved::NotReadableHere(Unread::NotInKeychain));
+            }
+            keychain::Read::Withheld => return Some(Saved::NotReadableHere(Unread::Withheld)),
+        },
+        // Claude Code reads it, as without the keychain.
+        Some((_, None)) => return Some(Saved::NotReadableHere(Unread::Elsewhere)),
+        None => file(&place.credentials, CREDENTIALS_MAX),
+    };
+    Some(match credentials {
         Raw::Found(secret) => parse(secret.bytes(), rule, clock(), &account_file, stamps),
         Raw::Missing => Saved::Missing,
         Raw::NotRead => Saved::Unreadable {
@@ -712,8 +758,7 @@ pub(crate) mod tests {
     }
 
     struct Home {
-        // Held so that the folder outlives the place, also where no test reads it.
-        #[cfg_attr(not(any(windows, target_os = "macos")), expect(dead_code))]
+        // Held so that the folder outlives the place.
         dir: tempfile::TempDir,
         place: Place,
     }
@@ -733,7 +778,7 @@ pub(crate) mod tests {
 
     fn saved(credentials: Option<&str>, account_file: Option<&str>) -> Saved {
         let home = home(credentials, account_file);
-        read_whole(&home.place, Rule::Named, || EXPIRES_AT_MS - 1).expect("steady files")
+        read_whole(&home.place, Rule::Named, &[], || EXPIRES_AT_MS - 1).expect("steady files")
     }
 
     fn of_account() -> String {
@@ -919,7 +964,7 @@ pub(crate) mod tests {
         let file = of_account();
         let proven = |credentials: &str, file: &str, now: u64| {
             let home = home(Some(credentials), Some(file));
-            read_whole(&home.place, Rule::Proven, || now).expect("steady files")
+            read_whole(&home.place, Rule::Proven, &[], || now).expect("steady files")
         };
         let unnamed = credentials(None, EXPIRES_AT_MS);
         assert!(matches!(
@@ -1025,7 +1070,7 @@ pub(crate) mod tests {
         // No read of the credentials once the account file says so.
         let home = home(Some(&credentials), Some(&switched));
         let before = crate::secret::tests::reads_under(home.dir.path());
-        read_whole(&home.place, Rule::Named, || 0).expect("steady files");
+        read_whole(&home.place, Rule::Named, &[], || 0).expect("steady files");
         assert_eq!(
             crate::secret::tests::reads_under(home.dir.path()),
             before + 1
@@ -1094,9 +1139,61 @@ pub(crate) mod tests {
             &Environment::inherited(),
         );
         assert!(matches!(
-            read_whole(&place, Rule::Named, || 0).expect("steady files"),
+            read_whole(&place, Rule::Named, &[], || 0).expect("steady files"),
             Saved::NotReadableHere(Unread::Keyring)
         ));
         assert_eq!(crate::secret::tests::reads_under(home.dir.path()), 0);
+    }
+
+    /// With the keychain read, the home's item holds the sign-in, tied to
+    /// the account file as a credentials file is, and the file beside it is
+    /// not Claude Code's. A home whose item cannot be named is not read.
+    #[cfg(unix)]
+    #[test]
+    fn a_sign_in_in_the_macos_keychain_is_read_when_turned_on() {
+        use crate::keychain::tests::{holding, runs};
+        let home = home(
+            Some(&credentials(Some("someone-else"), EXPIRES_AT_MS)),
+            Some(&of_account()),
+        );
+        let tool = tempfile::tempdir().unwrap();
+        let keychain = holding(
+            tool.path(),
+            Some(&credentials(Some(ACCOUNT), EXPIRES_AT_MS)),
+        );
+        let on_macos = Environment {
+            other_sign_in: false,
+            keychain: true,
+        };
+        let place = Place::of(
+            home.dir.path(),
+            home.dir.path().join(".claude.json"),
+            &on_macos,
+        );
+        let item = crate::keychain::Item::claude(None, Some("synthetic"));
+        let read = |place: &Place| {
+            read_whole(place, Rule::Named, &[], || EXPIRES_AT_MS - 1).expect("steady files")
+        };
+        let Saved::Valid(sign_in) =
+            read(&place.clone().with_keychain(Some((keychain.clone(), item))))
+        else {
+            panic!("not valid from the keychain");
+        };
+        assert!(sign_in.token.is(TOKEN));
+        assert_eq!(sign_in.account, id(ACCOUNT));
+        assert_eq!(runs(tool.path()), 1);
+        let credentials = home.dir.path().join(CREDENTIALS_FILE);
+        assert_eq!(crate::secret::tests::reads_under(&credentials), 0);
+
+        // An item TTAM cannot name is left to Claude Code.
+        assert!(matches!(
+            read(&place.clone().with_keychain(Some((keychain, None)))),
+            Saved::NotReadableHere(Unread::Elsewhere)
+        ));
+        assert_eq!(runs(tool.path()), 1);
+        assert!(matches!(
+            read(&place),
+            Saved::NotReadableHere(Unread::Keyring)
+        ));
     }
 }

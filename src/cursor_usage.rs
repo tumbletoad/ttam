@@ -52,7 +52,7 @@ pub static WORDS: Words = Words {
         keeps!(),
         " its sign-in in ",
         crate::token_usage::keyring!(),
-        ", which TTAM does not read."
+        crate::token_usage::keyring_unread!()
     ),
     elsewhere: "The Cursor CLI's settings keep its sign-in in memory or where TTAM does not read it.",
     unreachable: "Cursor's usage service could not be reached.",
@@ -138,13 +138,12 @@ impl UsageReader {
         )
     }
 
-    #[cfg_attr(not(test), allow(unused_variables))]
     fn saved(&self, place: &Place, cancel: Cancel<'_>) -> saved::Saved {
         #[cfg(test)]
         if let Some(hook) = &self.before_read {
             hook(cancel);
         }
-        saved::read(place, self.clock)
+        saved::read(place, cancel, self.clock)
     }
 
     /// Asks for the current period's usage. The plan's name has an endpoint

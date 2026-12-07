@@ -140,6 +140,13 @@ pub enum Unread {
     /// A setting, a marker or a second login picks a store or a login TTAM
     /// does not read, or which one is not known.
     Elsewhere,
+    /// The macOS keychain, read with `[usage] keychain` on, did not give the
+    /// item in this run of TTAM: it may be locked, or wait for an answer on
+    /// the Mac's screen. Whether a sign-in is saved is not known.
+    Withheld,
+    /// The macOS keychain's tool found no such item, which it says also for
+    /// some errors: not proof that none is saved.
+    NotInKeychain,
 }
 
 /// Why a home has no plan usage to read. Not an error.
@@ -292,6 +299,29 @@ macro_rules! keyring {
 }
 pub(crate) use keyring;
 
+/// How a sentence about a sign-in kept in [`keyring`] ends. On macOS TTAM
+/// reads the keychain when the user turns that on.
+#[cfg(target_os = "macos")]
+macro_rules! keyring_unread {
+    () => {
+        ", which TTAM reads only with [usage] keychain = true or --keychain."
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! keyring_unread {
+    () => {
+        ", which TTAM does not read."
+    };
+}
+pub(crate) use keyring_unread;
+
+/// Why no sign-in was read from the macOS keychain, for every provider.
+pub const NOT_IN_KEYCHAIN: &str =
+    "No sign-in was found in the macOS keychain. TTAM looks again at its usual pace.";
+
+/// Why a sign-in in the macOS keychain was not read, for every provider.
+pub const WITHHELD: &str = "The macOS keychain did not give TTAM this sign-in: it may be locked, as over SSH, or wait for an answer on the Mac's screen. TTAM asks it again the next time it starts.";
+
 /// What one line says of a sign-in found expired for `reason`: the reason's
 /// first sentence, which says what renews it in at most 40 cells, or only
 /// that it expired.
@@ -368,6 +398,8 @@ impl Words {
         match unread {
             Unread::Keyring => self.keyring,
             Unread::Elsewhere => self.elsewhere,
+            Unread::Withheld => WITHHELD,
+            Unread::NotInKeychain => NOT_IN_KEYCHAIN,
         }
     }
 }

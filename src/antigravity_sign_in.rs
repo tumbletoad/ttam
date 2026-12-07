@@ -4,6 +4,8 @@
 //! the refresh token is skipped unparsed.
 
 use crate::account_usage::same_path;
+use crate::http::Cancel;
+use crate::keychain::{self, Item, Keychain};
 use crate::secret::{Raw, Secret, file};
 use crate::sign_in::Account;
 use crate::token_usage::{self, Object, Token, Unread, object, unix_ms};
@@ -23,9 +25,11 @@ pub enum Place {
     /// The default home `~/.gemini/antigravity-cli`, with the path of its
     /// token file. The CLI saves its sign-in there when it believes it runs
     /// over SSH or has no keyring, and otherwise in the system keyring: on
-    /// Windows the Credential Manager entry `gemini:antigravity`, shared by
-    /// every program that runs the CLI with its default home.
-    DefaultHome(PathBuf),
+    /// Windows the Credential Manager entry `gemini:antigravity`, on macOS
+    /// the keychain item [`Item::antigravity`], shared by every program that
+    /// runs the CLI with its default home. With the keychain, when TTAM
+    /// reads it.
+    DefaultHome(PathBuf, Option<Keychain>),
     /// The token file of a profile home. A host that runs
     /// `agy --gemini-dir <profile> --app-data-dir <dir>` gives the CLI the
     /// home `<profile>/<dir>`, and the CLI saves its sign-in there.
@@ -44,9 +48,18 @@ impl Place {
         });
         let file = home.join(TOKEN_FILE);
         if default {
-            Self::DefaultHome(file)
+            Self::DefaultHome(file, None)
         } else {
             Self::File(file)
+        }
+    }
+
+    /// The place, whose default home is read from `keychain` without a
+    /// token file.
+    pub(crate) fn with_keychain(self, keychain: Option<Keychain>) -> Self {
+        match self {
+            Self::DefaultHome(file, _) => Self::DefaultHome(file, keychain),
+            place => place,
         }
     }
 }
@@ -88,18 +101,24 @@ pub enum Store {
     /// The default home's Credential Manager entry, read because the home
     /// had no token file.
     CredentialManager,
+    /// The default home's macOS keychain item, read because the home had no
+    /// token file. TTAM does not start Antigravity to renew it.
+    Keychain,
 }
 
 /// The sign-in saved in `place`, as of the time `clock` gives once it was
-/// read, and where it was read.
-pub fn read(place: &Place, clock: impl FnOnce() -> u64) -> (Saved, Store) {
+/// read, and where it was read. `cancel` stops a read of the keychain.
+pub fn read(place: &Place, cancel: Cancel<'_>, clock: impl FnOnce() -> u64) -> (Saved, Store) {
     let (raw, store) = match place {
-        Place::DefaultHome(path) => match file(path, SAVED_MAX) {
-            Raw::Missing => match keyring(path) {
+        Place::DefaultHome(path, keychain) => match (file(path, SAVED_MAX), keychain) {
+            (Raw::Missing, Some(keychain)) => {
+                return (from_keychain(keychain, cancel, clock), Store::Keychain);
+            }
+            (Raw::Missing, None) => match keyring(path) {
                 Some(raw) => (raw, Store::CredentialManager),
                 None => return (Saved::NotReadableHere(Unread::Keyring), Store::TokenFile),
             },
-            raw => (raw, Store::TokenFile),
+            (raw, _) => (raw, Store::TokenFile),
         },
         Place::File(path) => (file(path, SAVED_MAX), Store::TokenFile),
     };
@@ -109,6 +128,21 @@ pub fn read(place: &Place, clock: impl FnOnce() -> u64) -> (Saved, Store) {
         Raw::NotRead | Raw::Failed => Saved::Unreadable { account: None },
     };
     (saved, store)
+}
+
+/// The default home's sign-in in the macOS keychain. What it says of its
+/// account is noted for the sign-in checks, unless the read was stopped.
+fn from_keychain(keychain: &Keychain, cancel: Cancel<'_>, clock: impl FnOnce() -> u64) -> Saved {
+    let item = Item::antigravity();
+    let saved = match keychain.read(&item, SAVED_MAX, cancel) {
+        keychain::Read::Found(secret) => parse(secret.bytes(), clock()),
+        keychain::Read::NotFound => Saved::NotReadableHere(Unread::NotInKeychain),
+        keychain::Read::Withheld => Saved::NotReadableHere(Unread::Withheld),
+    };
+    if !crate::http::cancelled(cancel) {
+        keychain.found(&item, saved.account());
+    }
+    saved
 }
 
 /// Why the Credential Manager gave no entry.
@@ -268,6 +302,9 @@ pub(crate) enum Keyring {
     /// As `known` said: nothing was parsed.
     Same(KeyMark),
     Changed(KeyMark, Account),
+    /// What the usage worker's latest read of the macOS keychain item found:
+    /// a check starts no program.
+    Read(Account),
 }
 
 /// The keyring entry of the default home whose token file is `token_file`.
@@ -288,6 +325,11 @@ pub(crate) fn keyring_account(token_file: &Path, known: Option<KeyMark>) -> Keyr
 #[cfg(not(windows))]
 pub(crate) fn keyring_account(_: &Path, _: Option<KeyMark>) -> Keyring {
     Keyring::NotReadHere
+}
+
+/// What a sign-in check knows of the default home's keychain item.
+pub(crate) fn keychain_account(keychain: &Keychain) -> Keyring {
+    Keyring::Read(keychain.account(&Item::antigravity()))
 }
 
 /// What a keyring entry last written at `written_ms` says, against what a
@@ -421,7 +463,7 @@ pub(crate) mod tests {
     #[test]
     fn a_profile_file_reads_as_a_valid_sign_in() {
         let (_dir, place) = profile(saved_json("consumer", EXPIRY).as_bytes());
-        let Saved::Valid(sign_in) = read(&place, || AN_HOUR_BEFORE).0 else {
+        let Saved::Valid(sign_in) = read(&place, &[], || AN_HOUR_BEFORE).0 else {
             panic!("not valid");
         };
         assert!(sign_in.token.is(TOKEN));
@@ -435,7 +477,7 @@ pub(crate) mod tests {
         let json = saved_json("consumer", EXPIRY).replace(TOKEN, r"ya29.synthetic\/escaped");
         let (_dir, place) = profile(json.as_bytes());
         assert!(
-            matches!(read(&place, || AN_HOUR_BEFORE).0, Saved::Unreadable { account: Some(account) } if account == Account::of(Some(EMAIL))),
+            matches!(read(&place, &[], || AN_HOUR_BEFORE).0, Saved::Unreadable { account: Some(account) } if account == Account::of(Some(EMAIL))),
             "an escaped token was read"
         );
     }
@@ -446,7 +488,7 @@ pub(crate) mod tests {
         let default = user.join(".gemini").join("antigravity-cli");
         assert_eq!(
             Place::of(&default, Some(user)),
-            Place::DefaultHome(default.join(TOKEN_FILE))
+            Place::DefaultHome(default.join(TOKEN_FILE), None)
         );
         let profile = user.join("profiles").join("one").join("antigravity-acp");
         assert_eq!(
@@ -497,7 +539,7 @@ pub(crate) mod tests {
         let home = std::fs::canonicalize(&default).unwrap();
         assert_eq!(
             Place::of(&home, Some(user.path())),
-            Place::DefaultHome(home.join(TOKEN_FILE))
+            Place::DefaultHome(home.join(TOKEN_FILE), None)
         );
     }
 
@@ -507,7 +549,8 @@ pub(crate) mod tests {
         let home = user.path().join(".gemini").join("antigravity-cli");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join(TOKEN_FILE), saved_json("consumer", EXPIRY)).unwrap();
-        let Saved::Valid(sign_in) = read(&Place::of(&home, Some(user.path())), || AN_HOUR_BEFORE).0
+        let Saved::Valid(sign_in) =
+            read(&Place::of(&home, Some(user.path())), &[], || AN_HOUR_BEFORE).0
         else {
             panic!("not valid");
         };
@@ -520,9 +563,51 @@ pub(crate) mod tests {
         let user = tempfile::tempdir().unwrap();
         let home = user.path().join(".gemini").join("antigravity-cli");
         assert!(matches!(
-            read(&Place::of(&home, Some(user.path())), || 0).0,
+            read(&Place::of(&home, Some(user.path())), &[], || 0).0,
             Saved::NotReadableHere(Unread::Keyring)
         ));
+    }
+
+    /// With the keychain read, the default home without a token file reads
+    /// the CLI's item, in go-keyring's form, and a home with one reads only
+    /// its file. A sign-in check knows what the latest read found.
+    #[cfg(unix)]
+    #[test]
+    fn the_default_home_reads_the_macos_keychain_when_turned_on() {
+        use crate::keychain::tests::{holding, runs};
+        use base64::Engine;
+        let user = tempfile::tempdir().unwrap();
+        let home = user.path().join(".gemini").join("antigravity-cli");
+        std::fs::create_dir_all(&home).unwrap();
+        let tool = tempfile::tempdir().unwrap();
+        let stored = format!(
+            "go-keyring-base64:{}",
+            base64::engine::general_purpose::STANDARD.encode(saved_json("consumer", EXPIRY))
+        );
+        let keychain = holding(tool.path(), Some(&stored));
+        let place = Place::of(&home, Some(user.path())).with_keychain(Some(keychain.clone()));
+        assert_eq!(keychain_account(&keychain), Keyring::Read(Account::NotRead));
+        let (Saved::Valid(sign_in), Store::Keychain) = read(&place, &[], || AN_HOUR_BEFORE) else {
+            panic!("not valid from the keychain");
+        };
+        assert!(sign_in.token.is(TOKEN));
+        assert_eq!(
+            keychain_account(&keychain),
+            Keyring::Read(Account::of(Some(EMAIL)))
+        );
+        assert_eq!(runs(tool.path()), 1);
+
+        std::fs::write(home.join(TOKEN_FILE), saved_json("consumer", EXPIRY)).unwrap();
+        assert!(matches!(
+            read(&place, &[], || AN_HOUR_BEFORE),
+            (Saved::Valid(_), Store::TokenFile)
+        ));
+        assert_eq!(runs(tool.path()), 1);
+
+        let profile = user.path().join("antigravity-acp");
+        let place = Place::of(&profile, Some(user.path())).with_keychain(Some(keychain));
+        assert!(matches!(read(&place, &[], || 0).0, Saved::Missing));
+        assert_eq!(runs(tool.path()), 1);
     }
 
     #[test]
@@ -557,9 +642,12 @@ pub(crate) mod tests {
     #[test]
     fn a_token_is_expired_from_its_saved_expiry_on() {
         let (_dir, place) = profile(saved_json("consumer", EXPIRY).as_bytes());
-        assert!(matches!(read(&place, || EXPIRY_MS - 1).0, Saved::Valid(_)));
+        assert!(matches!(
+            read(&place, &[], || EXPIRY_MS - 1).0,
+            Saved::Valid(_)
+        ));
         for now in [EXPIRY_MS, EXPIRY_MS + 1] {
-            let Saved::Expired { account } = read(&place, || now).0 else {
+            let Saved::Expired { account } = read(&place, &[], || now).0 else {
                 panic!("not expired at {now}");
             };
             assert_eq!(Account::Named(account), Account::of(Some(EMAIL)));
@@ -578,7 +666,10 @@ pub(crate) mod tests {
         for json in saved {
             let (_dir, place) = profile(json.as_bytes());
             assert!(
-                matches!(read(&place, || AN_HOUR_BEFORE).0, Saved::Unreadable { .. }),
+                matches!(
+                    read(&place, &[], || AN_HOUR_BEFORE).0,
+                    Saved::Unreadable { .. }
+                ),
                 "{json}"
             );
         }
@@ -687,7 +778,7 @@ pub(crate) mod tests {
     fn a_missing_file_is_missing() {
         let dir = tempfile::tempdir().unwrap();
         let place = Place::of(dir.path(), None);
-        assert!(matches!(read(&place, || 0).0, Saved::Missing));
+        assert!(matches!(read(&place, &[], || 0).0, Saved::Missing));
     }
 
     #[test]
@@ -695,7 +786,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(TOKEN_FILE)).unwrap();
         assert!(matches!(
-            read(&Place::of(dir.path(), None), || 0).0,
+            read(&Place::of(dir.path(), None), &[], || 0).0,
             Saved::Unreadable { .. }
         ));
         #[cfg(unix)]
@@ -706,7 +797,7 @@ pub(crate) mod tests {
             let linked = tempfile::tempdir().unwrap();
             std::os::unix::fs::symlink(&target, linked.path().join(TOKEN_FILE)).unwrap();
             assert!(matches!(
-                read(&Place::of(linked.path(), None), || AN_HOUR_BEFORE).0,
+                read(&Place::of(linked.path(), None), &[], || AN_HOUR_BEFORE).0,
                 Saved::Unreadable { .. }
             ));
         }
@@ -722,14 +813,17 @@ pub(crate) mod tests {
         assert_eq!(json.len(), SAVED_MAX + 1);
         let (_dir, place) = profile(&json);
         assert!(matches!(
-            read(&place, || AN_HOUR_BEFORE).0,
+            read(&place, &[], || AN_HOUR_BEFORE).0,
             Saved::Unreadable { .. }
         ));
 
         json.truncate(SAVED_MAX - 2);
         json.extend_from_slice(br#""}"#);
         let (_dir, place) = profile(&json);
-        assert!(matches!(read(&place, || AN_HOUR_BEFORE).0, Saved::Valid(_)));
+        assert!(matches!(
+            read(&place, &[], || AN_HOUR_BEFORE).0,
+            Saved::Valid(_)
+        ));
     }
 
     #[test]
