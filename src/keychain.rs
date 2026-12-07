@@ -239,6 +239,7 @@ impl Keychain {
             Err(ran) => ran,
             Ok(status) if status.success() => output
                 .and_then(|output| framed(output.bytes()))
+                .filter(|secret| secret.bytes().len() <= max)
                 .map_or(Ran::Withheld, Ran::Found),
             Ok(status) if status.code() == Some(NOT_FOUND) && self.is_there() => Ran::Missing,
             Ok(_) => Ran::Withheld,
@@ -501,14 +502,20 @@ pub(crate) mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn output_larger_than_the_bound_is_not_taken() {
-        let dir = tempfile::tempdir().unwrap();
-        let keychain = standing_in(
-            dir.path(),
-            "head -c 200 /dev/zero | tr '\\0' a; echo",
-            TIME_LIMIT,
-        );
-        assert_eq!(run(&keychain).0, "withheld");
+    fn a_secret_larger_than_the_bound_is_not_taken() {
+        // [`run`] reads at most 64 bytes, as text or as hex.
+        let secret = |body: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let keychain = standing_in(dir.path(), body, TIME_LIMIT);
+            run(&keychain).0
+        };
+        let text = |bytes: usize| format!("head -c {bytes} /dev/zero | tr '\\0' a; echo");
+        assert_eq!(secret(&text(64)), "found");
+        assert_eq!(secret(&text(65)), "withheld");
+        assert_eq!(secret(&text(200)), "withheld");
+        let hex = |bytes: usize| format!("head -c {bytes} /dev/zero | tr '\\0' 0; echo");
+        assert_eq!(secret(&hex(128)), "found");
+        assert_eq!(secret(&hex(130)), "withheld");
     }
 
     /// Off, or on another system, there is no keychain to read.
