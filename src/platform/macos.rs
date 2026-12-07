@@ -364,11 +364,19 @@ const TSI_S_ESTABLISHED: i32 = 4;
 /// The most descriptors of one process a lookup reads.
 const MAX_SOCKET_FDS: usize = 8_192;
 
-/// Whether `pid` runs as this process's effective user and holds the client
-/// end of the established TCP connection from `client` to `server`. Only a
-/// descriptor that was read and matched counts, so a list the kernel cut
-/// short, or a descriptor closed while it is read, proves nothing.
+/// Whether the process `pid` names runs as this process's effective user
+/// and holds the client end of the established TCP connection from `client`
+/// to `server`. Only a descriptor that was read and matched counts, so a list
+/// the kernel cut short, or a descriptor closed while it is read, proves
+/// nothing. As root libproc reads every user's process, so the process is
+/// read before and after its descriptors, and both reads must be the same
+/// process of this user: its PID may go to another process in between.
 pub(crate) fn holds_client_end(pid: u32, client: SocketAddrV4, server: SocketAddrV4) -> bool {
+    // SAFETY: geteuid has no preconditions and always succeeds.
+    let euid = unsafe { libc::geteuid() };
+    let Some(before) = holder(pid).filter(|before| before.uid == euid) else {
+        return false;
+    };
     let mut fds = vec![
         libc::proc_fdinfo {
             proc_fd: 0,
@@ -397,9 +405,22 @@ pub(crate) fn holds_client_end(pid: u32, client: SocketAddrV4, server: SocketAdd
         .any(|fd| {
             socket_info(pid, fd.proc_fd).is_some_and(|info| is_client_end(&info, client, server))
         });
-    // As root, libproc reads every user's process.
-    // SAFETY: geteuid has no preconditions and always succeeds.
-    held && effective_uid(pid) == Some(unsafe { libc::geteuid() })
+    held && same_holder(euid, before, holder(pid))
+}
+
+/// A process as its BSD record names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Holder {
+    /// Its start, as [`start`] gives it.
+    started: u64,
+    /// Its effective user.
+    uid: u32,
+}
+
+/// Whether the process read after the descriptors is the one read before
+/// them, and runs as `euid`.
+fn same_holder(euid: u32, before: Holder, after: Option<Holder>) -> bool {
+    before.uid == euid && after == Some(before)
 }
 
 /// The `struct socket_fdinfo` of descriptor `fd` of `pid`, whole.
@@ -437,12 +458,16 @@ fn is_client_end(info: &[u8; SOCKET_INFO], client: SocketAddrV4, server: SocketA
         && end(INSI_FADDR, INSI_FPORT) == server
 }
 
-/// The effective user the process runs as.
-fn effective_uid(pid: u32) -> Option<u32> {
+/// The running process that holds `pid`, from one answer.
+fn holder(pid: u32) -> Option<Holder> {
     let mut info = MaybeUninit::<libc::proc_bsdinfo>::zeroed();
     pid_info(pid, libc::PROC_PIDTBSDINFO, &mut info).ok()??;
     // SAFETY: the kernel filled the whole record.
-    Some(unsafe { info.assume_init_ref() }.pbi_uid)
+    let info = unsafe { info.assume_init_ref() };
+    Some(Holder {
+        started: running_start(info)?,
+        uid: info.pbi_uid,
+    })
 }
 
 /// The path of the program the process runs now.
@@ -743,6 +768,44 @@ mod tests {
         let mut ipv6 = socket_record(CLIENT, SERVER, TSI_S_ESTABLISHED);
         ipv6[INSI_VFLAG] = 2;
         assert!(!is_client_end(&ipv6, CLIENT, SERVER));
+    }
+
+    #[test]
+    fn the_proof_holds_only_for_one_process_of_this_user_before_and_after() {
+        let euid = 501;
+        let mine = Holder {
+            started: 1_700_000_000_000_000,
+            uid: euid,
+        };
+        assert!(same_holder(euid, mine, Some(mine)));
+        let pid_given_to_root = Holder {
+            started: mine.started + 1,
+            uid: 0,
+        };
+        assert!(!same_holder(euid, mine, Some(pid_given_to_root)));
+        let pid_given_to_another_of_mine = Holder {
+            started: mine.started + 1,
+            ..mine
+        };
+        assert!(!same_holder(euid, mine, Some(pid_given_to_another_of_mine)));
+        let became_root = Holder { uid: 0, ..mine };
+        assert!(!same_holder(euid, mine, Some(became_root)));
+        assert!(!same_holder(euid, mine, None), "the process ended");
+        let someone_else = Holder { uid: 502, ..mine };
+        assert!(!same_holder(euid, someone_else, Some(someone_else)));
+    }
+
+    #[test]
+    fn this_process_holds_its_own_clients_end() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let std::net::SocketAddr::V4(server) = listener.local_addr().unwrap() else {
+            unreachable!("bound to IPv4");
+        };
+        let _client = std::net::TcpStream::connect(server).unwrap();
+        let (_accepted, std::net::SocketAddr::V4(client)) = listener.accept().unwrap() else {
+            unreachable!("accepted on IPv4");
+        };
+        assert!(holds_client_end(std::process::id(), client, server));
     }
 
     fn strings(args: &[OsString]) -> Vec<&str> {
