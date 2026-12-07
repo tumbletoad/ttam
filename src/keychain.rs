@@ -344,19 +344,14 @@ fn printed(value: &[u8]) -> Option<Printed<'_>> {
 }
 
 /// The secret in what the tool printed apart from the attributes, when it
-/// holds at most `max` bytes: as itself between quotes when every byte is
-/// printable (a backslash is not), else as hex. `None` for anything else,
-/// such as output cut short.
+/// holds at most `max` bytes: nothing for an empty one, else [`printed`].
 fn framed(output: &[u8], max: usize) -> Option<Secret> {
     let line = output.strip_prefix(b"password: ")?.strip_suffix(b"\n")?;
-    let secret = if line.is_empty() {
-        Secret::copy_of(line)
-    } else if let Some(text) = line.strip_prefix(b"\"") {
-        Secret::copy_of(text.strip_suffix(b"\"")?)
-    } else {
-        let hex = line.strip_prefix(b"0x")?;
-        let end = hex.windows(3).position(|after| after == b"  \"")?;
-        Secret::from_hex(&hex[..end])?
+    let secret = match printed(line) {
+        _ if line.is_empty() => Secret::copy_of(line),
+        Some(Printed::Text(text)) => Secret::copy_of(text),
+        Some(Printed::Hex(hex)) => Secret::from_hex(hex)?,
+        None => return None,
     };
     (secret.bytes().len() <= max).then_some(secret)
 }
@@ -423,6 +418,13 @@ pub(crate) mod tests {
         assert_eq!(read(b"\"abc\"\n", 64), None);
         assert_eq!(read(b"password: 0xZZ  \"x\"\n", 64), None);
         assert_eq!(read(b"password: 0x616  \"a\"\n", 64), None);
+        // An echo that is not closed, or a line break inside either form:
+        // output the tool does not print whole.
+        assert_eq!(read(b"password: 0x61  \"a\n", 64), None);
+        assert_eq!(read(b"password: 0x61  \"\n", 64), None);
+        assert_eq!(read(b"password: 0x61\n", 64), None);
+        assert_eq!(read(b"password: 0x61  \"a\n\"\n", 64), None);
+        assert_eq!(read(b"password: \"a\nb\"\n", 64), None);
     }
 
     /// A keychain read by a stand-in for the tool, a shell script that runs
