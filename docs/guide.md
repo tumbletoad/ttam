@@ -290,7 +290,7 @@ Known limits:
 ### macOS
 
 On macOS (Apple silicon) TTAM shows Claude Code and Codex sessions, those T3 Code hosts among
-them, each named after its thread. Known limits:
+them; a Claude Code session that T3 Code hosts is named after its thread. Known limits:
 
 - Ending a session and `ttam web` are not there yet: `x` and `ttam kill` answer that ending is not
   supported on this system.

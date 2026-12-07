@@ -686,7 +686,7 @@ with spawned test processes on Windows and Linux (WSL):
   started by, padding, the arguments, the environment at exec, and then strings of the kernel's
   own such as `executable_path=`. For a system program (`/bin/sh`, `/bin/sleep`) the answer ends
   with the arguments, also when the program was started with an environment (macOS 27,
-  2026-12-07), so a missing environment is unknown, not empty. Another user's process is refused
+  2026-12-07; macOS 15 gives the environment), so a missing environment is unknown, not empty. Another user's process is refused
   (`EINVAL`).
 
 ### Command lines and CPU time

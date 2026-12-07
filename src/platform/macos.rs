@@ -283,13 +283,16 @@ fn open_files(pid: u32) -> io::Result<impl Iterator<Item = io::Result<Vnode>>> {
         _ => return Err(error),
     };
     fds.truncate(listed);
-    // Sockets, pipes and the like are no session's file.
-    let vnodes: Vec<c_int> = fds
-        .into_iter()
-        .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_VNODE as u32)
-        .map(|fd| fd.proc_fd)
-        .collect();
-    Ok(vnodes.into_iter().map(move |fd| vnode(pid, fd)))
+    // Sockets, pipes and the like are no session's file. They still count
+    // against the walk's limits, as every descriptor does on Linux, so a
+    // list the kernel cut short is seen as one.
+    Ok(fds.into_iter().map(move |fd| {
+        if fd.proc_fdtype == libc::PROX_FDTYPE_VNODE as u32 {
+            vnode(pid, fd.proc_fd)
+        } else {
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        }
+    }))
 }
 
 fn vnode(pid: u32, fd: c_int) -> io::Result<Vnode> {
@@ -399,8 +402,11 @@ mod tests {
         );
     }
 
+    /// macOS 27 withholds the environment of a system program such as
+    /// `/bin/sh`; macOS 15 gives it. Either way a variable that was set is
+    /// never read as unset.
     #[test]
-    fn a_system_program_s_environment_is_unknown_not_empty() {
+    fn a_withheld_environment_is_unknown_not_empty() {
         let mut child = crate::platform::tests::answering(
             std::process::Command::new("/bin/sh")
                 .args(["-c", "echo ready; sleep 30; :"])
@@ -409,7 +415,9 @@ mod tests {
         let read = environment_variables(child.id(), &["CODEX_HOME"]);
         let _ = child.kill();
         let _ = child.wait();
-        assert!(read.is_err(), "{read:?}");
+        if let Ok(values) = read {
+            assert_eq!(values, [Some(OsString::from("/synthetic"))]);
+        }
     }
 
     /// A Codex session is held by the process that holds its writer lock or

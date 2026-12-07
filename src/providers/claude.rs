@@ -118,7 +118,7 @@ fn registered_start(proc_start: &Scalar, platform: Option<&str>, token: u64) -> 
 
 /// Unix seconds of a UTC time written as `ps -o lstart` writes it.
 fn lstart_seconds(text: &str) -> Option<u64> {
-    let [_weekday, month, day, clock, year] = text
+    let [weekday, month, day, clock, year] = text
         .split_whitespace()
         .collect::<Vec<_>>()
         .try_into()
@@ -141,6 +141,9 @@ fn lstart_seconds(text: &str) -> Option<u64> {
         .try_into()
         .ok()?;
     let time = time::Time::from_hms(hour, minute, second).ok()?;
+    if !date.weekday().to_string().starts_with(weekday) || weekday.len() != 3 {
+        return None;
+    }
     u64::try_from(date.with_time(time).assume_utc().unix_timestamp()).ok()
 }
 
@@ -7871,6 +7874,7 @@ mod tests {
             (json!(STARTED), "no procStart"),
             (json!("Mon Dec 7 01:15 2026"), "no procStart"),
             (json!("Mon Dec 32 01:15:48 2026"), "no procStart"),
+            (json!("Tue Dec  7 01:15:48 2026"), "no procStart"),
         ] {
             register(&f, registration(proc_start.clone()));
             let result = f.collect(&mut collector);
