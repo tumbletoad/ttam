@@ -273,8 +273,7 @@ jobs:
           dir="ttam-$VERSION-$PLATFORM"
           needs=$(objdump -T "$dir/ttam" | grep -o 'GLIBC_[0-9.]*' | cut -d_ -f2 | sort -uV | tail -1)
           echo "$PLATFORM needs glibc $needs or later" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ "$(printf '%s
-' "$needs" "$GLIBC" | sort -V | tail -1)" != "$GLIBC" ]; then
+          if [ "$(printf '%s\n' "$needs" "$GLIBC" | sort -V | tail -1)" != "$GLIBC" ]; then
             echo "::error::$dir/ttam needs glibc $needs, above the $GLIBC the release promises."
             exit 1
           fi
