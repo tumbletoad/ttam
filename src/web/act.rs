@@ -1160,12 +1160,13 @@ mod tests {
         assert_eq!(rig.acted(), 2, "the second confirm was not busy");
     }
 
-    /// The only test that ends a process: a sleeper it started itself.
+    /// The only test that ends a process: a sleeper it started itself, under
+    /// a name that reads as a Claude CLI when kill reads it again.
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn a_confirmed_offer_ends_the_process_it_named_and_its_ticket_with_it() {
         use crate::platform::tests::Sleeper;
-        let mut sleeper = Sleeper::start();
+        let mut sleeper = Sleeper::claude();
         let owner = sleeper.key();
         let mut snapshot = Snapshot::empty();
         snapshot

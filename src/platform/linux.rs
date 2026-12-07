@@ -1,7 +1,7 @@
 use super::open_files::{OpenFile, file_identity, open_targets};
 use super::{
     CpuReading, FileOwners, Holders, Stop, TerminateReport, Termination, creation_token,
-    parse_linux_stat,
+    identity_mismatch, os_error_text, parse_linux_stat,
 };
 use crate::model::{Home, Missed, OwnershipResult, ProcessInfo, ProcessKey};
 use std::collections::{HashMap, HashSet};
@@ -235,34 +235,12 @@ pub(super) fn proc_is_own_namespace() -> bool {
         == Some(std::process::id())
 }
 
-/// `Some` when the PID no longer holds the expected process.
-fn identity_mismatch(key: ProcessKey) -> Option<Termination> {
-    match creation_token(key.pid) {
-        Ok(Some(token)) if token == key.started => None,
-        Ok(Some(_)) => Some(Termination::IdentityChanged),
-        // Gone, or a zombie that has already exited.
-        Ok(None) => Some(Termination::AlreadyGone),
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-            Some(Termination::AccessDenied)
-        }
-        Err(error) => Some(Termination::Failed(os_error_text(&error))),
-    }
-}
-
 fn signal_error(error: io::Error) -> Termination {
     match error.raw_os_error() {
         Some(libc::ESRCH) => Termination::AlreadyGone,
         Some(libc::EPERM) => Termination::AccessDenied,
         _ => Termination::Failed(os_error_text(&error)),
     }
-}
-
-/// An OS error without paths or arguments.
-fn os_error_text(error: &io::Error) -> String {
-    error
-        .raw_os_error()
-        .map(|code| format!("OS error {code}"))
-        .unwrap_or_else(|| format!("{:?}", error.kind()))
 }
 
 /// `/proc/stat` `btime` (boot instant, whole seconds) and the clock tick rate

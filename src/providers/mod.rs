@@ -199,6 +199,26 @@ impl Provider {
 }
 
 /// Whether `id` has the form of a UUID, as the providers name sessions.
+/// A test's rewrite of a file that a reader caches by its size and time:
+/// written until one of the two differs from before, since a rewrite of the
+/// same size inside one tick of the file clock keeps both.
+#[cfg(test)]
+pub(crate) fn rewrite(path: &std::path::Path, contents: &str) {
+    let stamp = |path: &std::path::Path| {
+        std::fs::metadata(path)
+            .ok()
+            .map(|file| (file.len(), file.modified().ok()))
+    };
+    let before = stamp(path);
+    loop {
+        std::fs::write(path, contents).unwrap();
+        if before.is_none() || stamp(path) != before {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 pub(crate) fn is_uuid(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(n, b)| match n {
