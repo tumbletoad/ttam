@@ -103,7 +103,7 @@ edge the reading's state:
 | `○ cached 14m` | a cached reading and its age |
 | `! failed · cached 9m` | the latest query failed; the figures are older |
 | `! refused · cached 6m` | the service turned TTAM away, and TTAM waits before it asks again |
-| `! unseen · cached 25m` | the home could not be looked at; a home never read before has no block, and COVERAGE names it |
+| `! unseen · cached 25m` | the home could not be looked at |
 | `⊘ expired · cached 3h00` | the sign-in has expired |
 | `⊘ sign-in elsewhere` | the sign-in is kept where TTAM does not read it, such as the macOS keychain |
 | `⊘ no plan usage` | the account has no plan usage to read, such as an API key sign-in |

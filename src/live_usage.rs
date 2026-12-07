@@ -1266,15 +1266,6 @@ impl Slot {
         })
     }
 
-    /// Whether the slot has anything to show: a home that could not be looked
-    /// at, whose sign-in no check saw and that has no answer, is no known
-    /// account.
-    fn known(&self) -> bool {
-        self.presence != Presence::Unknown
-            || self.seen.is_some()
-            || self.state.usage.answer.is_some()
-    }
-
     /// Why the home or its sign-in could not be read, when it could not.
     fn unseen(&self) -> Option<String> {
         if self.presence == Presence::Unknown {
@@ -1815,7 +1806,7 @@ impl LiveUsageService {
                     .map_or_else(|| passive.clone(), |slot| slot.show(Some(passive), now_ms))
             })
             .collect();
-        for slot in self.slots.iter().filter(|slot| slot.known()) {
+        for slot in &self.slots {
             if passive_row(slot).is_none() {
                 readings.push(slot.show(None, now_ms));
             }
@@ -5669,8 +5660,7 @@ pub(crate) mod tests {
     }
 
     /// `ttam usage` asks nothing of a home its pass could not look at, also
-    /// when the home is back while it runs, and is incomplete. Never seen,
-    /// the home is no known account and has no entry.
+    /// when the home is back while it runs, and is incomplete.
     #[test]
     fn a_usage_report_with_a_home_that_could_not_be_looked_at_is_incomplete() {
         let temp = TempDir::new().unwrap();
@@ -5697,14 +5687,18 @@ pub(crate) mod tests {
             &crate::model::Moment::now,
         );
         assert_eq!(report.homes[0].present, None);
-        assert!(
-            report.account_usage.is_empty(),
-            "{:?}",
-            report.account_usage
+        let row = &report.account_usage[0];
+        assert_eq!(row.sign_in, None);
+        assert_eq!(
+            row.status.error.as_deref(),
+            Some(crate::account_usage::UNKNOWN_HOME)
         );
         assert!(!report.complete());
         assert!(!home.path.join("synthetic-calls").exists());
     }
+        // The home is listed, so the text does not say that none was found.
+        let text = crate::ui::format_usage(&report.account_usage, report.captured_at_ms);
+        assert!(!text.contains("home was found"), "{text}");
 
     /// Keeps a file from being read, its length and write time unchanged, as
     /// a writer's lock on Windows does.

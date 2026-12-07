@@ -74,7 +74,7 @@
     "account_usage": {
       "type": "array",
       "items": { "$ref": "#/$defs/AccountUsage" },
-      "description": "Plan limits per home, from caches or live account queries. A home that could not be looked at (present null) has an entry only while it has one to keep from before."
+      "description": "Plan limits per home, from caches or live account queries."
     }
   },
   "$defs": {

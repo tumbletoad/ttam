@@ -31,8 +31,8 @@ pub(crate) const NO_READING: &str = "No cached usage reading available.";
 /// The note of a home whose directory is missing and has no reading.
 pub(crate) const MISSING_HOME: &str =
     "Home directory is missing: no usage reading, and no account query until it appears.";
-/// Why a home's reading is not current while its directory cannot be looked
-/// at.
+/// The note of a home whose directory could not be looked at and that has
+/// no reading.
 pub(crate) const UNKNOWN_HOME: &str =
     "Home directory could not be looked at: its account is not read this time.";
 pub(crate) const CACHED_NOTE: &str =
@@ -204,14 +204,16 @@ impl AccountUsageCollector {
                     // can report the sign-in file as not found, which reads as
                     // signed out, so nothing of the home is read. What was
                     // shown keeps its own time, but nothing says it is current.
-                    // A home never shown before is no known account: COVERAGE
-                    // says it could not be looked at.
                     Presence::Unknown => {
-                        let Some(mut row) =
-                            self.cache.get(&key).and_then(|cache| cache.shown.clone())
-                        else {
-                            continue;
-                        };
+                        let mut row = self
+                            .cache
+                            .get(&key)
+                            .and_then(|cache| cache.shown.clone())
+                            .unwrap_or_else(|| {
+                                let mut row = unread(provider, home);
+                                row.row.note = Some(UNKNOWN_HOME.into());
+                                row
+                            });
                         row.row.status.error = Some(UNKNOWN_HOME.into());
                         row.live = None;
                         rows.push(row);

@@ -209,10 +209,7 @@ system.
   told against them.
 - **`account_usage`**: one entry per home whose usage is read, also for a missing home and a home
   beyond the 16 per provider. Every Claude and Codex home has one. An Antigravity, Cursor or Grok
-  home has one only while usage queries are on, since none of them keeps a usage cache. A home
-  that could not be looked at (`present` is `null`) keeps the entry it had, with `status.error`
-  saying why, and has none when it had none: it is not known to be an account, and `diagnostics`
-  name it.
+  home has one only while usage queries are on, since none of them keeps a usage cache.
 
 ### Home
 
