@@ -1329,6 +1329,9 @@ async function main() {
     );
     await sleep(300);
     check(refused === "TypeError" && one.problems.length > before, `Trusted Types refuse an HTML string and the refusal is seen (${refused})`);
+  } catch (error) {
+    // Reported before the clean-up, whose waits would blur its time.
+    report(error);
   } finally {
     if (browser !== null) {
       await browser.cdp.send("Browser.close").catch(() => {});
@@ -1351,11 +1354,16 @@ async function main() {
   }
 }
 
+/** An error that ended the run, with the context of the first failure. @param {any} error */
+function report(error) {
+  console.log(`FAIL ${clean(String(error?.stack ?? error))}`);
+  failFirst();
+}
+
 main().then(
   () => process.exit(failed ? 1 : 0),
   (error) => {
-    console.log(`FAIL ${clean(String(error?.stack ?? error))}`);
-    failFirst();
+    report(error);
     process.exit(1);
   },
 );
