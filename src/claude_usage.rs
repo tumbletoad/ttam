@@ -21,8 +21,7 @@ use crate::model::now_ms;
 use crate::model::{AccountReading, AccountUsage, Resets};
 use crate::sign_in::{Account, AccountId};
 use crate::token_usage::{
-    Failure, NotAsked, Object, Query, TurnedAway, Unread, Words, lenient, not_asked, object,
-    unix_ms,
+    Failure, NotAsked, Object, Query, TurnedAway, Words, lenient, not_asked, object, unix_ms,
 };
 use serde::Deserialize;
 use std::time::Duration;
@@ -510,10 +509,9 @@ impl ClaudeReader {
         match expected {
             Account::Named(_) => {}
             Account::NotRead => {
-                let failure = place
-                    .look()
-                    .err()
-                    .unwrap_or(Failure::NotReadHere(Unread::Elsewhere));
+                // The account file itself could not be read: nothing says
+                // that the sign-in is anywhere else.
+                let failure = place.look().err().unwrap_or(Failure::SignInUnreadable);
                 return Query::Unreadable(failure);
             }
             Account::Unnamed | Account::Absent => {
@@ -787,6 +785,7 @@ pub(crate) mod tests {
     use crate::claude_sign_in::{CREDENTIALS_FILE, Environment};
     use crate::http::{HttpError, Transport};
     use crate::token_usage::Unavailable;
+    use crate::token_usage::Unread;
     use std::path::Path;
     use std::sync::{Arc, Mutex};
 
@@ -1103,10 +1102,10 @@ pub(crate) mod tests {
                 Query::NotAsked(account, NotAsked::Unnamed) if account == unnamed
             ));
         }
-        // One the check could not read is not read here either.
+        // One the check could not read is unreadable, not kept elsewhere.
         assert!(matches!(
             reader.resets(&home.place, Account::NotRead, &running()),
-            Query::Unreadable(Failure::NotReadHere(Unread::Elsewhere))
+            Query::Unreadable(Failure::SignInUnreadable)
         ));
         assert_eq!(crate::secret::tests::reads_under(home.dir.path()), reads);
         assert_eq!(crate::token_usage::tests::asked_with(TOKEN), 0);

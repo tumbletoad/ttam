@@ -25,6 +25,21 @@ const MINUTE_MS: u64 = 60_000;
 const AUTO: &str = "Auto and Composer";
 const OTHER_MODELS: &str = "Other models";
 
+/// On Linux the CLI uses the keyring only where it has a session bus and a
+/// display, which TTAM cannot tell.
+#[cfg(any(target_os = "macos", windows))]
+macro_rules! keeps {
+    () => {
+        "keeps"
+    };
+}
+#[cfg(not(any(target_os = "macos", windows)))]
+macro_rules! keeps {
+    () => {
+        "may keep"
+    };
+}
+
 pub static WORDS: Words = Words {
     expired: "Sign-in expired: start the Cursor CLI. Any Cursor CLI launch renews the saved sign-in.",
     unnamed: "The Cursor CLI sign-in names no account, so whose usage it would read is unknown and nothing is asked.",
@@ -33,7 +48,9 @@ pub static WORDS: Words = Words {
     without_quota: "This Cursor CLI sign-in holds no access token, for example an API key, so its plan usage is not asked.",
     sign_in_unreadable: "The saved Cursor CLI sign-in could not be read.",
     keyring: concat!(
-        "The Cursor CLI keeps its sign-in in ",
+        "The Cursor CLI ",
+        keeps!(),
+        " its sign-in in ",
         crate::token_usage::keyring!(),
         ", which TTAM does not read."
     ),
