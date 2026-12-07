@@ -642,18 +642,20 @@ and keeps them for that tab, so a reload stays open and a new tab needs the link
 
 ### Who can connect
 
-`ttam web` answers a connection only when the system says its socket belongs to your own user, and
+`ttam web` answers a connection only when the system says its client end is your own user's, and
 closes any other, also one whose owner cannot be named. It serves 16 connections at once, and
-closes one that sends nothing for five seconds. On Linux
-the kernel names the socket's user. On Windows the system names the process that bound the
-socket, which must run as your Windows user. On macOS the system names the process that last used
-the socket, which must run as your user and still hold that connection's end. Where the owner
-cannot be read, `ttam web` does not start.
+closes one that sends nothing for five seconds. Where the owner cannot be read, `ttam web` does
+not start. What it proves differs by system:
 
-What this proves is that a process with your user id held the client end of the connection when
-`ttam web` took it. A socket that is shared, or handed on after that, can let another user write on
-a connection that was let in; ending a session still needs the token in the link and the page's
-confirmation, which works once. It proves the user and nothing finer:
+- On Linux the kernel names the client socket's user, which must be yours.
+- On Windows the system names the process that bound the client socket, which must run as your
+  Windows user.
+- On macOS the system names the process that last used the client socket. It must run with your
+  user id and hold the client end of that connection when `ttam web` takes it.
+
+A socket that is shared, or handed on after that, can let another user write on a connection that
+was let in; ending a session still needs the token in the link and the page's confirmation, which
+works once. This proves the user and nothing finer:
 
 - on Windows a process of yours at a lower integrity level, such as a sandboxed one, passes, and
   an elevated and an unelevated process are not told apart;
