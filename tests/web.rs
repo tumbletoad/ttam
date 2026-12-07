@@ -1144,10 +1144,13 @@ fn sigterm_ends_the_account_query_that_a_snapshot_started() {
         .arg(format!("codex={}", script.display()))
         .arg("--home")
         .arg(format!("codex:synthetic={}", home.display()))
+        // Every home a running process names lies in the temporary folder,
+        // so none is added; a home named in this environment would be.
         .env("HOME", tmp.path())
         .env("TMPDIR", root)
         .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CODEX_HOME");
+        .env_remove("CODEX_HOME")
+        .env_remove("GROK_HOME");
     let mut web = Web::start(&mut command);
     let answer = web.api("/api/snapshot");
     assert_eq!(
