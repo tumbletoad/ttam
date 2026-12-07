@@ -7,6 +7,8 @@
 | macOS on Apple silicon | `ttam-{version}-darwin-arm64.tar.gz` |
 | Windows x86-64 | `ttam-{version}-win-x64.zip` |
 
+The Linux archives need glibc 2.39 or later (Ubuntu 24.04, Debian 13). `linux-arm64` is built and tested in CI but was not checked against a real agent app.
+
 **Check, then unpack.** Download your archive and `SHA256SUMS` into one folder and run these there. The first command checks the archive against `SHA256SUMS`; the second, with the [GitHub CLI](https://cli.github.com), that this repository's release workflow built it from the tag `v{version}`.
 
 Linux and macOS:

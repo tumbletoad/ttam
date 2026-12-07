@@ -40,10 +40,10 @@ UP, CPU, MEM and PID columns. `ttam --demo` shows this view with synthetic sessi
 
 From the [releases](https://github.com/tumbletoad/ttam/releases), download the archive for your
 system and the release's `SHA256SUMS` into one folder: `ttam-<version>-linux-x64.tar.gz` or
-`-linux-arm64.tar.gz` (glibc 2.39 or later, as on Ubuntu 24.04), `-darwin-arm64.tar.gz` (macOS on
-Apple silicon) or `-win-x64.zip`. Before you unpack it, check it there against `SHA256SUMS` and,
-with the [GitHub CLI](https://cli.github.com), that this repository's release workflow built it
-from the release's tag.
+`-linux-arm64.tar.gz`, `-darwin-arm64.tar.gz` (macOS on Apple silicon) or `-win-x64.zip`. Before
+you unpack it, check it there against `SHA256SUMS` and, with the
+[GitHub CLI](https://cli.github.com), that this repository's release workflow built it from the
+release's tag.
 
 Linux and macOS:
 
@@ -68,6 +68,9 @@ Expand-Archive $zip -DestinationPath .
 Then put `ttam` (`ttam.exe` on Windows) from the unpacked folder on your PATH. It needs nothing
 else: no Python, Node, daemon or Rust toolchain. The macOS binary is not signed yet: if a browser
 downloaded the archive, run `xattr -d com.apple.quarantine ttam-<version>-darwin-arm64/ttam` once.
+
+The Linux archives need glibc 2.39 or later (Ubuntu 24.04, Debian 13). `linux-arm64` is built and
+tested in CI but was not checked against a real agent app.
 
 Or build from this repository, with Rust 1.99 or later (pinned in `rust-toolchain.toml`) and a C
 toolchain for the bundled SQLite:
