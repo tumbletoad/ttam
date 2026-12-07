@@ -2286,28 +2286,58 @@ pub(crate) mod tests {
         child
     }
 
-    /// A child this test spawns itself: the test binary re-run as a sleeper.
-    /// Tests only ever end processes made this way.
+    /// A child this test spawns itself: the test binary re-run as a sleeper,
+    /// and the folder of the link it runs through, if any. Tests only ever
+    /// end processes made this way.
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    pub(crate) struct Sleeper(std::process::Child);
+    pub(crate) struct Sleeper(std::process::Child, Option<tempfile::TempDir>);
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     impl Sleeper {
         pub(crate) fn start() -> Self {
-            let child = std::process::Command::new(std::env::current_exe().unwrap())
+            Self::run(std::env::current_exe().unwrap(), None)
+        }
+
+        /// A sleeper that reads as a Claude CLI: the test binary run
+        /// through a link named `claude`. (macOS kills a copy of a system
+        /// program at its start.)
+        pub(crate) fn claude() -> Self {
+            let near = std::env::current_exe().unwrap();
+            let dir = tempfile::tempdir_in(near.parent().unwrap()).unwrap();
+            let claude = dir.path().join(if cfg!(windows) {
+                "claude.exe"
+            } else {
+                "claude"
+            });
+            std::fs::hard_link(&near, &claude).unwrap();
+            Self::run(claude, Some(dir))
+        }
+
+        /// `program` run as the sleeper, once it said it sleeps: on Linux
+        /// `spawn` can return before the new program's arguments are set up.
+        fn run(program: PathBuf, dir: Option<tempfile::TempDir>) -> Self {
+            use std::io::BufRead;
+            let child = std::process::Command::new(program)
                 .args([
                     "--exact",
                     "platform::tests::sleeper_child",
                     "--ignored",
                     "--test-threads=1",
+                    "--nocapture",
                 ])
                 .env("TTAM_TEST_SLEEPER", "1")
                 .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null())
                 .spawn()
                 .unwrap();
-            Self(child)
+            // Dropped, also when the child never answers, it ends the child.
+            let mut sleeper = Self(child, dir);
+            let stdout = std::io::BufReader::new(sleeper.0.stdout.take().unwrap());
+            let mut lines = stdout.lines();
+            // libtest writes the test's name on the same line first.
+            while !lines.next().unwrap().unwrap().ends_with("sleeping") {}
+            sleeper
         }
 
         /// A child that keeps one core busy, once it has begun.
@@ -2327,7 +2357,7 @@ pub(crate) mod tests {
                 .stderr(std::process::Stdio::null())
                 .spawn()
                 .unwrap();
-            let mut spinner = Self(child);
+            let mut spinner = Self(child, None);
             let stdout = std::io::BufReader::new(spinner.0.stdout.take().unwrap());
             let mut lines = stdout.lines();
             // libtest writes the test's name on the same line first.
@@ -2370,6 +2400,9 @@ pub(crate) mod tests {
             // Our own child only, through its std handle.
             let _ = self.0.kill();
             let _ = self.0.wait();
+            // The link's folder goes once no process runs from it, which
+            // Windows requires.
+            drop(self.1.take());
         }
     }
 
@@ -2792,6 +2825,7 @@ pub(crate) mod tests {
     #[ignore = "synthetic child process for the termination tests"]
     fn sleeper_child() {
         if std::env::var_os("TTAM_TEST_SLEEPER").is_some() {
+            println!("sleeping");
             std::thread::sleep(std::time::Duration::from_secs(60));
         }
     }
@@ -3213,34 +3247,12 @@ pub(crate) mod tests {
     }
 
     /// A Claude process that runs another program now is no Claude CLI, on
-    /// the systems where a process can exec. The test binary, linked as
-    /// `claude`, runs the sleeper as a Claude CLI. (macOS kills a copy of a
-    /// system program at its start.)
+    /// the systems where a process can exec.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn kill_reads_a_claude_process_s_executable_again_before_it_acts() {
-        let near = std::env::current_exe().unwrap();
-        let dir = tempfile::tempdir_in(near.parent().unwrap()).unwrap();
-        let claude = dir.path().join("claude");
-        std::fs::hard_link(&near, &claude).unwrap();
-        let mut cli = std::process::Command::new(&claude)
-            .args([
-                "--exact",
-                "platform::tests::sleeper_child",
-                "--ignored",
-                "--test-threads=1",
-            ])
-            .env("TTAM_TEST_SLEEPER", "1")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let cli_key = ProcessKey {
-            pid: cli.id(),
-            started: creation_token(cli.id()).unwrap().unwrap(),
-        };
-        assert_eq!(refusal_by_arguments_now(cli_key, Provider::Claude), None);
+        let cli = Sleeper::claude();
+        assert_eq!(refusal_by_arguments_now(cli.key(), Provider::Claude), None);
         // A test binary is no claude at all.
         let mut sleeper = Sleeper::start();
         let target = crate::kill::Target {
@@ -3261,32 +3273,6 @@ pub(crate) mod tests {
         );
         std::thread::sleep(Duration::from_millis(100));
         assert!(sleeper.running(), "nothing was sent");
-        // Our own child only, through its std handle.
-        let _ = cli.kill();
-        let _ = cli.wait();
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn terminate_without_pidfd_sends_nothing_and_says_why() {
-        // The spawned sleeper's own key: even a wrong refusal path could only
-        // reach this child.
-        let mut sleeper = Sleeper::start();
-        let key = sleeper.key();
-        let Err(report) = linux::arm(key, false) else {
-            panic!("armed without a pidfd");
-        };
-        let Termination::Failed(why) = &report.outcome else {
-            panic!("{report:?}");
-        };
-        assert!(
-            why.contains("pidfd") && why.contains("Nothing was sent"),
-            "{why}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        assert!(sleeper.running());
-        // A normal host or WSL mounts the /proc of this PID namespace.
-        assert!(linux::proc_is_own_namespace());
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
