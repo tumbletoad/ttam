@@ -119,7 +119,8 @@ default, and `--no-keychain` turns it off for one run. Off, those accounts show
   For Claude, TTAM then does not start Claude Code for that home either, also once its account
   file names no account, since it would read the same item and macOS could ask again; its cached
   readings stay. An item the tool does not find brings no dialog and is
-  looked for again at the usual pace, so a sign-in made meanwhile appears. The tool says "not
+  looked for again at the usual pace, so a sign-in made meanwhile appears; so is an item whose
+  content TTAM cannot make out. The tool says "not
   found" also for some errors of its search, so the account then shows `⊘ sign-in not read`
   with that note, never that no sign-in is saved; for Claude, Claude Code answers.
 - **Who the sign-in is for.** As on the other systems: Claude's against the account file and its

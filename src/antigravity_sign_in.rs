@@ -303,8 +303,8 @@ pub(crate) enum Keyring {
     Same(KeyMark),
     Changed(KeyMark, Account),
     /// What the usage worker's latest read of the macOS keychain item found:
-    /// a check starts no program. `None` when it could not be used.
-    Read(Option<Account>),
+    /// a check starts no program.
+    Read(Account),
 }
 
 /// The keyring entry of the default home whose token file is `token_file`.
@@ -586,17 +586,14 @@ pub(crate) mod tests {
         );
         let keychain = holding(tool.path(), Some(&stored));
         let place = Place::of(&home, Some(user.path())).with_keychain(Some(keychain.clone()));
-        assert_eq!(
-            keychain_account(&keychain),
-            Keyring::Read(Some(Account::NotRead))
-        );
+        assert_eq!(keychain_account(&keychain), Keyring::Read(Account::NotRead));
         let (Saved::Valid(sign_in), Store::Keychain) = read(&place, &[], || AN_HOUR_BEFORE) else {
             panic!("not valid from the keychain");
         };
         assert!(sign_in.token.is(TOKEN));
         assert_eq!(
             keychain_account(&keychain),
-            Keyring::Read(Some(Account::of(Some(EMAIL))))
+            Keyring::Read(Account::of(Some(EMAIL)))
         );
         assert_eq!(runs(tool.path()), 1);
 

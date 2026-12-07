@@ -7615,6 +7615,59 @@ pub(crate) mod tests {
         assert_eq!(asked.load(Ordering::SeqCst), 1);
     }
 
+    /// An item that names no account TTAM can tell is read again at the
+    /// usual pace and on a manual refresh: only a query reads the keychain,
+    /// so a sign-in made again is read.
+    #[cfg(unix)]
+    #[test]
+    fn a_keychain_item_that_names_no_account_is_read_again() {
+        use crate::keychain::tests::{holding, runs};
+        let user = TempDir::new().unwrap();
+        let tool = TempDir::new().unwrap();
+        let home = home(&user.path().join(".gemini"), "antigravity-cli");
+        let (google, asked) = scripted(vec![summary(), summary()], false);
+        let mut service = agy_service(vec![home.clone()], google);
+        service.sign_ins = SignIns::new(Some(user.path().into()), None)
+            .with_keychain(holding(tool.path(), Some("not a sign-in")), "synthetic");
+        service.poll(1000, false, &[]);
+        let row = settle(&mut service, 1000, &[]).remove(0);
+        assert_eq!(
+            row.status.error.as_deref(),
+            Some("The saved Antigravity sign-in could not be read."),
+            "{row:?}"
+        );
+        assert_eq!(runs(tool.path()), 1);
+        // Signed in again, read at the usual pace.
+        holding(
+            tool.path(),
+            Some(&agy_json("ya29.synthetic-later", AGY_EMAIL, VALID)),
+        );
+        let mut live = None;
+        for step in 1..=4 {
+            let at = 1000 + step * CADENCE_MS;
+            service.poll(at, false, &[]);
+            if settle(&mut service, at, &[])[0].status.live {
+                live = Some(at);
+                break;
+            }
+        }
+        let at = live.expect("the sign-in made again was not read");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // Broken again, and signed in again: `u` reads it at once.
+        holding(tool.path(), Some("not a sign-in"));
+        service.poll(at + CADENCE_MS, true, &[]);
+        let row = settle(&mut service, at + CADENCE_MS, &[]).remove(0);
+        assert!(!row.status.live, "{row:?}");
+        holding(
+            tool.path(),
+            Some(&agy_json("ya29.synthetic-again", AGY_EMAIL, VALID)),
+        );
+        service.poll(at + CADENCE_MS + 1, true, &[]);
+        let row = settle(&mut service, at + CADENCE_MS + 1, &[]).remove(0);
+        assert!(row.status.live, "{row:?}");
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+    }
+
     /// A keychain that did not give the sign-in is the quiet state with its
     /// note, and is not asked again in the run.
     #[cfg(unix)]

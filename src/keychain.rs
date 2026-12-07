@@ -49,8 +49,8 @@ struct Inner {
     /// Items not read again in this run.
     withheld: Mutex<HashSet<Item>>,
     /// What the latest read of each item found of its account, for the
-    /// sign-in checks, which run no tool. `None`: it could not be used.
-    found: Mutex<HashMap<Item, Option<Account>>>,
+    /// sign-in checks, which run no tool.
+    found: Mutex<HashMap<Item, Account>>,
 }
 
 impl PartialEq for Keychain {
@@ -173,21 +173,20 @@ impl Keychain {
         }
     }
 
-    /// Note what the latest read of `item` found of its account.
+    /// Note what the latest read of `item` found of its account. One that
+    /// names none TTAM can tell is `NotRead` to a check, as before the
+    /// first read: a check that could not tell would hold back the query,
+    /// the only thing that reads the item again.
     pub(crate) fn found(&self, item: &Item, account: Option<Account>) {
+        let account = account.unwrap_or(Account::NotRead);
         self.0.found.lock().unwrap().insert(item.clone(), account);
     }
 
     /// What the latest read of `item` found of its account, for a sign-in
     /// check: `NotRead` before the first.
-    pub(crate) fn account(&self, item: &Item) -> Option<Account> {
-        self.0
-            .found
-            .lock()
-            .unwrap()
-            .get(item)
-            .copied()
-            .unwrap_or(Some(Account::NotRead))
+    pub(crate) fn account(&self, item: &Item) -> Account {
+        let found = self.0.found.lock().unwrap();
+        found.get(item).copied().unwrap_or(Account::NotRead)
     }
 
     fn run(&self, item: &Item, max: usize, cancel: Cancel<'_>) -> Ran {

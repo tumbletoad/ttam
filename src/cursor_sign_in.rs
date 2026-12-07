@@ -291,7 +291,7 @@ fn from_keychain(keychain: &Keychain, cancel: Cancel<'_>, clock: impl FnOnce() -
 /// worker's latest read found: a check starts no program.
 pub(crate) fn account(place: &Place) -> Option<Account> {
     match place.keychain() {
-        Some(keychain) => keychain.account(&Item::cursor()),
+        Some(keychain) => Some(keychain.account(&Item::cursor())),
         None => read(place, &[], || 0).account(),
     }
 }
@@ -966,7 +966,8 @@ pub(crate) mod tests {
             read(&place, &[], || BEFORE),
             Saved::Unreadable { account: None }
         ));
-        assert_eq!(account(&place), None);
+        // Read again by a query, the one thing that reads the item.
+        assert_eq!(account(&place), Some(Account::NotRead));
     }
 
     #[test]

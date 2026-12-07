@@ -351,7 +351,7 @@ impl SignIns {
                         watch.known.map(|known| known.account),
                     ),
                     Keyring::Changed(mark, account) => (Some(Mark::Keyring(mark)), Some(account)),
-                    Keyring::Read(found) => (None, found),
+                    Keyring::Read(account) => (None, Some(account)),
                 }
             }
             Saved::File(path, format) => {
