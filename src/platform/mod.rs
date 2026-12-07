@@ -583,25 +583,24 @@ pub fn codex_owners(
 /// `files`, each holder with its creation identity read again after it was
 /// found. A process the scan `missed` may be a candidate, so an answer it
 /// may hold is incomplete. Windows asks the kernel once per file and asks
-/// no further file once `stop` is set; Linux reads the candidates'
-/// descriptors in `/proc` once, bounded, and compares their open files with
-/// `files`.
+/// no further file once `stop` is set; Linux and macOS read the candidates'
+/// open files once, bounded, and compare them with `files`.
 pub fn file_owners(
     files: &[PathBuf],
     candidates: &[ProcessKey],
     missed: &Missed,
     stop: &AtomicBool,
 ) -> FileOwners {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         let _ = stop;
-        linux::file_owners(files, candidates, missed)
+        unix_backend::file_owners(files, candidates, missed)
     }
     #[cfg(windows)]
     {
         windows::file_owners(files, candidates, missed, stop)
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = (candidates, missed, stop);
         FileOwners {
@@ -714,43 +713,46 @@ pub const CODEX_WRITER_OWNER_MACOS: &str =
     "open per-thread writer resource; PID and native start time verified";
 pub const CODEX_LEGACY_OWNER_MACOS: &str =
     "open legacy rollout descriptor; PID and native start time verified";
-pub const ANTIGRAVITY_OWNER_LINUX: &str =
-    "open conversation database; native process start ticks verified";
-pub const ANTIGRAVITY_OWNER_WINDOWS: &str =
-    "open conversation database; PID and creation FILETIME verified";
-/// This platform's [`ANTIGRAVITY_OWNER_LINUX`] or [`ANTIGRAVITY_OWNER_WINDOWS`].
-pub const ANTIGRAVITY_OWNER: &str = if cfg!(windows) {
-    ANTIGRAVITY_OWNER_WINDOWS
-} else {
-    ANTIGRAVITY_OWNER_LINUX
-};
-pub const CURSOR_OWNER_LINUX: &str = "open chat store; native process start ticks verified";
-pub const CURSOR_OWNER_WINDOWS: &str = "open chat store; PID and creation FILETIME verified";
-/// This platform's [`CURSOR_OWNER_LINUX`] or [`CURSOR_OWNER_WINDOWS`].
-pub const CURSOR_OWNER: &str = if cfg!(windows) {
-    CURSOR_OWNER_WINDOWS
-} else {
-    CURSOR_OWNER_LINUX
-};
-pub const GROK_OWNER_LINUX: &str = "open session events file; native process start ticks verified";
-pub const GROK_OWNER_WINDOWS: &str = "open session events file; PID and creation FILETIME verified";
-/// This platform's [`GROK_OWNER_LINUX`] or [`GROK_OWNER_WINDOWS`].
-pub const GROK_OWNER: &str = if cfg!(windows) {
-    GROK_OWNER_WINDOWS
-} else {
-    GROK_OWNER_LINUX
-};
-pub const ANTIGRAVITY_LOCK_OWNER_LINUX: &str =
-    "open presence lock; native process start ticks verified";
-pub const ANTIGRAVITY_LOCK_OWNER_WINDOWS: &str =
-    "open presence lock; PID and creation FILETIME verified";
-/// This platform's [`ANTIGRAVITY_LOCK_OWNER_LINUX`] or
-/// [`ANTIGRAVITY_LOCK_OWNER_WINDOWS`].
-pub const ANTIGRAVITY_LOCK_OWNER: &str = if cfg!(windows) {
-    ANTIGRAVITY_LOCK_OWNER_WINDOWS
-} else {
-    ANTIGRAVITY_LOCK_OWNER_LINUX
-};
+
+/// The evidence of an owner that holds a session's file open, as Linux and
+/// Windows word it, and as this platform does.
+macro_rules! held_file_evidence {
+    ($here:ident, $linux:ident, $windows:ident, $what:literal) => {
+        pub const $linux: &str = concat!($what, "; native process start ticks verified");
+        pub const $windows: &str = concat!($what, "; PID and creation FILETIME verified");
+        pub const $here: &str = if cfg!(windows) {
+            $windows
+        } else if cfg!(target_os = "macos") {
+            concat!($what, "; PID and native start time verified")
+        } else {
+            $linux
+        };
+    };
+}
+held_file_evidence!(
+    ANTIGRAVITY_OWNER,
+    ANTIGRAVITY_OWNER_LINUX,
+    ANTIGRAVITY_OWNER_WINDOWS,
+    "open conversation database"
+);
+held_file_evidence!(
+    ANTIGRAVITY_LOCK_OWNER,
+    ANTIGRAVITY_LOCK_OWNER_LINUX,
+    ANTIGRAVITY_LOCK_OWNER_WINDOWS,
+    "open presence lock"
+);
+held_file_evidence!(
+    CURSOR_OWNER,
+    CURSOR_OWNER_LINUX,
+    CURSOR_OWNER_WINDOWS,
+    "open chat store"
+);
+held_file_evidence!(
+    GROK_OWNER,
+    GROK_OWNER_LINUX,
+    GROK_OWNER_WINDOWS,
+    "open session events file"
+);
 
 /// The current boot's namespace for row IDs, on Linux only: creation tokens
 /// there are start ticks since boot, so a PID and token can recur after a
@@ -2395,6 +2397,71 @@ pub(crate) mod tests {
                 assert_eq!(status.signal(), Some(libc::SIGTERM), "{status:?}");
             }
         }
+    }
+
+    /// A child of this test binary that holds `files` open until it is
+    /// dropped, as an agent's process holds its session's files.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    pub(crate) struct Holder(std::process::Child);
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    impl Holder {
+        pub(crate) fn start(files: &[&Path]) -> Self {
+            use std::io::BufRead;
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "platform::tests::holder_child",
+                    "--ignored",
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
+                .env("TTAM_TEST_HOLD", std::env::join_paths(files).unwrap())
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            // Dropped, also when the child never answers, it ends the child.
+            let mut holder = Self(child);
+            let stdout = std::io::BufReader::new(holder.0.stdout.take().unwrap());
+            let mut lines = stdout.lines();
+            // libtest writes the test's name on the same line first.
+            while !lines.next().unwrap().unwrap().ends_with("holding") {}
+            holder
+        }
+
+        /// The child's PID and native creation token.
+        pub(crate) fn key(&self) -> ProcessKey {
+            let pid = self.0.id();
+            ProcessKey {
+                pid,
+                started: creation_token(pid).unwrap().expect("holder is running"),
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    impl Drop for Holder {
+        fn drop(&mut self) {
+            // Our own child only, through its std handle.
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    // Re-executed only by `Holder::start`. Not a real test.
+    #[test]
+    #[ignore = "synthetic child process for the ownership tests"]
+    fn holder_child() {
+        let Some(files) = std::env::var_os("TTAM_TEST_HOLD") else {
+            return;
+        };
+        let _held: Vec<std::fs::File> = std::env::split_paths(&files)
+            .map(|file| std::fs::File::open(file).unwrap())
+            .collect();
+        println!("holding");
+        let _ = std::io::stdin().read_line(&mut String::new());
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]

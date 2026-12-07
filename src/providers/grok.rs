@@ -1296,4 +1296,44 @@ mod tests {
         assert_eq!(result.agents.len(), 1);
         assert_eq!(result.agents[0].name, "Long");
     }
+
+    /// A session is shown while a running process holds its events file, as
+    /// the system answers it, and not once that process has ended.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn a_session_is_shown_while_a_running_process_holds_its_events_file() {
+        let f = Fixture::new();
+        let dir = f.session(SESSION, Some("Synthetic task"), None);
+        f.session(OTHER, None, None);
+        let holder = crate::platform::tests::Holder::start(&[&dir.join("events.jsonl")]);
+        let cli = ProcessInfo {
+            key: holder.key(),
+            ..f.cli()
+        };
+        let mut collector = GrokCollector::new();
+        let stop = AtomicBool::new(false);
+        let mut pass = || {
+            let homes = crate::homes::PassHomes {
+                read: vec![f.home.clone()],
+                unknown: Vec::new(),
+            };
+            let mut results = collector.collect_homes(
+                &homes,
+                std::slice::from_ref(&cli),
+                &stop,
+                |files, candidates| {
+                    crate::platform::file_owners(files, candidates, &Missed::default(), &stop)
+                },
+            );
+            results.pop().expect("the home's result").1
+        };
+        let result = pass();
+        assert_eq!(result.agents.len(), 1, "{:?}", result.diagnostics);
+        let row = &result.agents[0];
+        assert_eq!(row.conversation.session_id, SESSION);
+        assert_eq!(row.liveness, Liveness::Confirmed);
+        assert_eq!(row.evidence, crate::platform::GROK_OWNER);
+        drop(holder);
+        assert!(pass().agents.is_empty());
+    }
 }

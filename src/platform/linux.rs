@@ -1,10 +1,9 @@
-use super::open_files::{OpenFile, file_identity, open_targets};
+use super::open_files::{OpenFile, file_identity};
 use super::{
-    CpuReading, FileOwners, Holders, Stop, TerminateReport, Termination, creation_token,
-    identity_mismatch, os_error_text, parse_linux_stat,
+    CpuReading, FileOwners, Stop, TerminateReport, Termination, creation_token, identity_mismatch,
+    os_error_text, parse_linux_stat,
 };
 use crate::model::{Home, Missed, OwnershipResult, ProcessInfo, ProcessKey};
-use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -294,11 +293,7 @@ fn descriptors(
         .map(|entry| entry.map(|entry| Descriptor(entry.path()))))
 }
 
-/// See [`super::file_owners`]. A file is held by the descriptors whose open
-/// file is that file, by device and inode. Only a descriptor whose path ends
-/// in the name of a file asked about is looked up: the lookup reaches the
-/// open file's file system, which can hang, as a hard-mounted NFS share or
-/// a stuck FUSE daemon does, while reading the path does not.
+/// See [`super::file_owners`].
 pub(super) fn file_owners(
     files: &[PathBuf],
     candidates: &[ProcessKey],
@@ -319,63 +314,12 @@ fn file_owners_with(
     candidates: &[ProcessKey],
     missed: &Missed,
     proc_root: &Path,
-    mut stat: impl FnMut(&Path) -> io::Result<(u64, u64)>,
+    stat: impl FnMut(&Path) -> io::Result<(u64, u64)>,
     identity: impl FnMut(u32) -> io::Result<Option<u64>>,
 ) -> FileOwners {
-    let mut index: HashMap<(u64, u64), Vec<usize>> = HashMap::new();
-    let mut unread = vec![false; files.len()];
-    for (n, file) in files.iter().enumerate() {
-        // Each file asked about is a look that answered, on a share that
-        // may take its time with each.
-        crate::watch::progress();
-        match stat(file) {
-            Ok(id) => index.entry(id).or_default().push(n),
-            // A file that does not exist is held by none.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => unread[n] = true,
-        }
-    }
-    let names: HashSet<&std::ffi::OsStr> = files.iter().filter_map(|f| f.file_name()).collect();
-    let targets = open_targets(
-        candidates,
-        identity,
-        |pid| descriptors(proc_root, pid),
-        |descriptor: &Descriptor| {
-            let target = descriptor.path()?;
-            if !target.file_name().is_some_and(|name| names.contains(name)) {
-                return Ok(None);
-            }
-            Ok(index.get(&descriptor.identity()?).cloned())
-        },
-    );
-    let mut owners = vec![Vec::new(); files.len()];
-    for (held, key) in targets.found {
-        for file in held {
-            owners[file].push(key);
-        }
-    }
-    for list in &mut owners {
-        list.sort_unstable();
-    }
-    // One walk answers every file, so an unreadable process, or one the
-    // scan missed, leaves each answer possibly short rather than any one of
-    // them failed.
-    let complete = targets.inaccessible == 0 && !targets.limited && !missed.any();
-    let failed = targets.inaccessible + unread.iter().filter(|unread| **unread).count();
-    FileOwners {
-        answers: owners
-            .into_iter()
-            .zip(unread)
-            .map(|(owners, unread)| Holders {
-                owners,
-                complete: complete && !unread,
-            })
-            .collect(),
-        failed,
-        failure: (failed > 0).then(|| "a /proc or file status read was inaccessible".into()),
-        unverified: 0,
-        limited: targets.limited,
-    }
+    super::open_files::file_owners(files, candidates, missed, stat, identity, |pid| {
+        descriptors(proc_root, pid)
+    })
 }
 
 fn codex_owners_with(
@@ -398,7 +342,8 @@ fn codex_owners_with(
 
 #[cfg(test)]
 mod tests {
-    use super::super::open_files::{MAX_FDS_PER_PROCESS, MAX_TOTAL_FDS};
+    use super::super::Holders;
+    use super::super::open_files::{MAX_FDS_PER_PROCESS, MAX_TOTAL_FDS, open_targets};
     use super::*;
     use crate::model::ProcessKey;
     use std::os::unix::fs::symlink;

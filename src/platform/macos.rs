@@ -5,10 +5,10 @@
 
 use super::open_files::OpenFile;
 use super::{
-    CpuReading, Stop, TerminateReport, Termination, creation_token, identity_mismatch,
+    CpuReading, FileOwners, Stop, TerminateReport, Termination, creation_token, identity_mismatch,
     os_error_text,
 };
-use crate::model::{Home, OwnershipResult, ProcessInfo, ProcessKey};
+use crate::model::{Home, Missed, OwnershipResult, ProcessInfo, ProcessKey};
 use std::ffi::{OsString, c_int, c_void};
 use std::io;
 use std::mem::{MaybeUninit, size_of};
@@ -566,6 +566,22 @@ impl Armed {
     }
 }
 
+/// See [`super::file_owners`].
+pub(super) fn file_owners(
+    files: &[PathBuf],
+    candidates: &[ProcessKey],
+    missed: &Missed,
+) -> FileOwners {
+    super::open_files::file_owners(
+        files,
+        candidates,
+        missed,
+        super::open_files::file_identity,
+        creation_token,
+        open_files,
+    )
+}
+
 pub(super) fn codex_owners(home: &Home, processes: &[ProcessInfo]) -> OwnershipResult {
     super::open_files::codex_owners(
         home,
@@ -581,6 +597,7 @@ pub(super) fn codex_owners(home: &Home, processes: &[ProcessInfo]) -> OwnershipR
 
 #[cfg(test)]
 mod tests {
+    use super::super::Holders;
     use super::*;
 
     fn strings(args: &[OsString]) -> Vec<&str> {
@@ -737,6 +754,63 @@ mod tests {
         let result = codex_owners(&home, &[codex(key)]);
         assert!(result.owners.is_empty());
         assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    }
+
+    /// A file is held by the running process that holds it open, by the
+    /// open file's device and inode, and only while the process that held
+    /// it is the one that runs.
+    #[test]
+    fn a_file_is_held_by_the_running_process_that_holds_it_open() {
+        // Under the temporary folder, which macOS reaches through a link.
+        let tmp = tempfile::tempdir().unwrap();
+        let held = tmp.path().join("store.db");
+        let other = tmp.path().join("other.db");
+        for file in [&held, &other] {
+            std::fs::write(file, []).unwrap();
+        }
+        let mut child = crate::platform::tests::answering(
+            std::process::Command::new("/bin/sh")
+                .args(["-c", "exec 3<\"$0\"; echo ready; sleep 30; :"])
+                .arg(&held),
+        );
+        let pid = child.id();
+        let key = ProcessKey {
+            pid,
+            started: creation_token(pid).unwrap().unwrap(),
+        };
+        let none = Missed::default();
+        let files = [held.clone(), other];
+        let found = file_owners(&files, &[key], &none);
+        assert_eq!(
+            found.answers,
+            [
+                Holders {
+                    owners: vec![key],
+                    complete: true
+                },
+                Holders::none()
+            ]
+        );
+        assert_eq!(found.failed, 0);
+        // Another process given the PID holds nothing.
+        let after = ProcessKey {
+            started: key.started + 1,
+            ..key
+        };
+        assert_eq!(
+            file_owners(&files, &[after], &none).answers[0],
+            Holders::none()
+        );
+        // Another file at the held one's path is not the one held.
+        std::fs::remove_file(&held).unwrap();
+        std::fs::write(&held, []).unwrap();
+        assert_eq!(
+            file_owners(&files, &[key], &none).answers[0],
+            Holders::none()
+        );
+        // Our own child only, through its std handle.
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]

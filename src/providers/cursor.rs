@@ -2584,4 +2584,48 @@ mod tests {
             "{details:?}"
         );
     }
+
+    /// A chat is shown while a running process holds its store, as the
+    /// system answers it, and not once that process has ended.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn a_chat_is_shown_while_a_running_process_holds_its_store() {
+        let f = Fixture::new();
+        let chat = Chat {
+            messages: vec![prompt()],
+            in_flight: None,
+            context: None,
+        };
+        for id in [CHAT, OTHER] {
+            f.meta(id, None, false);
+            f.store(id, &chat);
+        }
+        let store = f.dir(BUCKET, CHAT).join("store.db");
+        let holder = crate::platform::tests::Holder::start(&[&store]);
+        let cli = ProcessInfo {
+            key: holder.key(),
+            ..cli(&f.home)
+        };
+        let mut collector = CursorCollector::new();
+        let stop = AtomicBool::new(false);
+        let mut pass = || {
+            let mut results = collector.collect_homes(
+                &read(&f.home),
+                std::slice::from_ref(&cli),
+                &stop,
+                |files, candidates| {
+                    crate::platform::file_owners(files, candidates, &Missed::default(), &stop)
+                },
+            );
+            results.pop().expect("the home's result").1
+        };
+        let result = pass();
+        assert_eq!(result.agents.len(), 1, "{:?}", result.diagnostics);
+        let row = &result.agents[0];
+        assert_eq!(row.conversation.session_id, CHAT);
+        assert_eq!(row.liveness, Liveness::Confirmed);
+        assert_eq!(row.evidence, crate::platform::CURSOR_OWNER);
+        drop(holder);
+        assert!(pass().agents.is_empty());
+    }
 }

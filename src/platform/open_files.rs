@@ -1,11 +1,11 @@
-//! The open files of candidate processes, read in one bounded walk, and
-//! which Codex sessions they prove live. Each system lists a process's
-//! open files its own way; the walk, its limits and the Codex rules are
-//! the same on each.
+//! The open files of candidate processes, read in one bounded walk: which
+//! of them hold a file asked about, and which Codex sessions they prove
+//! live. Each system lists a process's open files its own way; the walk,
+//! its limits and what it proves are the same on each.
 
-use super::{provider_for_process, rollout_session, writer_session};
+use super::{FileOwners, Holders, provider_for_process, rollout_session, writer_session};
 use crate::model::{
-    Diagnostic, Home, OwnershipResult, ProcessInfo, ProcessKey, Provider, SessionOwner,
+    Diagnostic, Home, Missed, OwnershipResult, ProcessInfo, ProcessKey, Provider, SessionOwner,
 };
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -127,6 +127,72 @@ where
         }
     }
     targets
+}
+
+/// Which of `candidates` hold each of `files` open, walked with `identity`
+/// and `open_files` as [`open_targets`] takes them. A file is held by the
+/// open files that are that file, by device and inode, which `stat` reads
+/// for a path. Only an open file whose path ends in the name of a file
+/// asked about is looked up: on Linux the lookup reaches the open file's
+/// file system, which can hang, as a hard-mounted NFS share or a stuck FUSE
+/// daemon does, while reading the path does not.
+pub(super) fn file_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
+    files: &[PathBuf],
+    candidates: &[ProcessKey],
+    missed: &Missed,
+    mut stat: impl FnMut(&Path) -> io::Result<(u64, u64)>,
+    identity: impl FnMut(u32) -> io::Result<Option<u64>>,
+    open_files: impl FnMut(u32) -> io::Result<I>,
+) -> FileOwners {
+    let mut index: HashMap<(u64, u64), Vec<usize>> = HashMap::new();
+    let mut unread = vec![false; files.len()];
+    for (n, file) in files.iter().enumerate() {
+        // Each file asked about is a look that answered, on a share that
+        // may take its time with each.
+        crate::watch::progress();
+        match stat(file) {
+            Ok(id) => index.entry(id).or_default().push(n),
+            // A file that does not exist is held by none.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => unread[n] = true,
+        }
+    }
+    let names: HashSet<&std::ffi::OsStr> = files.iter().filter_map(|f| f.file_name()).collect();
+    let targets = open_targets(candidates, identity, open_files, |file: &F| {
+        let target = file.path()?;
+        if !target.file_name().is_some_and(|name| names.contains(name)) {
+            return Ok(None);
+        }
+        Ok(index.get(&file.identity()?).cloned())
+    });
+    let mut owners = vec![Vec::new(); files.len()];
+    for (held, key) in targets.found {
+        for file in held {
+            owners[file].push(key);
+        }
+    }
+    for list in &mut owners {
+        list.sort_unstable();
+    }
+    // One walk answers every file, so an unreadable process, or one the
+    // scan missed, leaves each answer possibly short rather than any one of
+    // them failed.
+    let complete = targets.inaccessible == 0 && !targets.limited && !missed.any();
+    let failed = targets.inaccessible + unread.iter().filter(|unread| **unread).count();
+    FileOwners {
+        answers: owners
+            .into_iter()
+            .zip(unread)
+            .map(|(owners, unread)| Holders {
+                owners,
+                complete: complete && !unread,
+            })
+            .collect(),
+        failed,
+        failure: (failed > 0).then(|| "an open-file or file status read was inaccessible".into()),
+        unverified: 0,
+        limited: targets.limited,
+    }
 }
 
 /// The Codex sessions whose writer lock or rollout a Codex process of

@@ -2798,80 +2798,21 @@ mod tests {
         );
     }
 
-    /// A child of this test binary that holds `files` open until it is
-    /// ended.
-    #[cfg(any(target_os = "linux", windows))]
-    struct Holder(std::process::Child);
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    use crate::platform::tests::Holder;
 
-    #[cfg(any(target_os = "linux", windows))]
-    impl Holder {
-        fn start(files: &[&Path]) -> Self {
-            let ready = files[0].with_extension("ready");
-            let child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "providers::antigravity::tests::holder_child",
-                    "--ignored",
-                    "--test-threads=1",
-                ])
-                .env("TTAM_TEST_AGY_HOLD", std::env::join_paths(files).unwrap())
-                .env("TTAM_TEST_AGY_READY", &ready)
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .unwrap();
-            let holder = Self(child);
-            let deadline = Instant::now() + Duration::from_secs(20);
-            while !ready.exists() {
-                assert!(Instant::now() < deadline, "holder never got ready");
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            holder
-        }
-
-        /// The child as the scan gives an `agy` CLI.
-        fn process(&self) -> ProcessInfo {
-            let pid = self.0.id();
-            ProcessInfo {
-                key: ProcessKey {
-                    pid,
-                    started: crate::platform::creation_token(pid).unwrap().unwrap(),
-                },
-                executable: "C:\\tools\\agy.exe".into(),
-                ..process(pid, &["agy"], None)
-            }
+    /// A holder as the scan gives an `agy` CLI.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn agy(holder: &Holder) -> ProcessInfo {
+        let key = holder.key();
+        ProcessInfo {
+            key,
+            executable: "C:\\tools\\agy.exe".into(),
+            ..process(key.pid, &["agy"], None)
         }
     }
 
-    #[cfg(any(target_os = "linux", windows))]
-    impl Drop for Holder {
-        fn drop(&mut self) {
-            // Our own child only, through its std handle.
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
-    #[cfg(any(target_os = "linux", windows))]
-    // Re-executed only by `Holder::start`. Not a real test.
-    #[test]
-    #[ignore = "synthetic child process for the ownership tests"]
-    fn holder_child() {
-        let (Some(file), Some(ready)) = (
-            std::env::var_os("TTAM_TEST_AGY_HOLD"),
-            std::env::var_os("TTAM_TEST_AGY_READY"),
-        ) else {
-            return;
-        };
-        let _held: Vec<File> = std::env::split_paths(&file)
-            .map(|file| File::open(file).unwrap())
-            .collect();
-        fs::write(ready, b"").unwrap();
-        let _ = std::io::stdin().read_line(&mut String::new());
-    }
-
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_cli_that_let_its_database_go_is_found_by_its_presence_lock() {
         let f = Fixture::new();
@@ -2891,7 +2832,7 @@ mod tests {
         // A lock that no process holds any more, as a clean exit leaves it.
         fs::write(presence.join(format!("{ROOT}.lock")), b"").unwrap();
         let holder = Holder::start(&[&lock]);
-        let cli = holder.process();
+        let cli = agy(&holder);
         let mut collector = AntigravityCollector::new();
         let owners = collector.owners(
             &home,
@@ -3369,7 +3310,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn an_acp_server_that_holds_a_conversation_may_still_hide_idle_ones() {
         let f = Fixture::new();
@@ -3386,7 +3327,7 @@ mod tests {
         let server = ProcessInfo {
             args: args(&["agy", "acp"]),
             provider_home: Some(crate::model::ProcessHome::Resolved(home.path.clone())),
-            ..holder.process()
+            ..agy(&holder)
         };
         let owners = AntigravityCollector::new().owners(
             &home,
@@ -3404,7 +3345,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn every_loaded_cli_conversation_stays_shown_when_its_files_overfill_a_pass() {
         let f = Fixture::new();
@@ -3431,7 +3372,7 @@ mod tests {
         }
         let files: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
         let holder = Holder::start(&files);
-        let processes = [holder.process()];
+        let processes = [agy(&holder)];
         let mut collector = AntigravityCollector::new();
         let stop = AtomicBool::new(false);
         let shown: Vec<usize> = (0..4)
@@ -3445,7 +3386,7 @@ mod tests {
         assert!(shown[1..].iter().all(|&n| n == count), "{count}: {shown:?}");
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_held_database_beyond_the_first_batch_is_found_and_stays_found() {
         let f = Fixture::new();
@@ -3468,7 +3409,7 @@ mod tests {
         fs::write(&closed, b"").unwrap();
         let holder = Holder::start(&[&live]);
         let other = Holder::start(&[&closed]);
-        let processes = [holder.process(), other.process()];
+        let processes = [agy(&holder), agy(&other)];
         let mut collector = AntigravityCollector::new();
         let stop = AtomicBool::new(false);
         let found: Vec<bool> = (0..4)
