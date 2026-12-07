@@ -3301,6 +3301,29 @@ pub(crate) mod tests {
         assert!(sleeper.running());
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn terminate_without_pidfd_sends_nothing_and_says_why() {
+        // The spawned sleeper's own key: even a wrong refusal path could only
+        // reach this child.
+        let mut sleeper = Sleeper::start();
+        let key = sleeper.key();
+        let Err(report) = linux::arm(key, false) else {
+            panic!("armed without a pidfd");
+        };
+        let Termination::Failed(why) = &report.outcome else {
+            panic!("{report:?}");
+        };
+        assert!(
+            why.contains("pidfd") && why.contains("Nothing was sent"),
+            "{why}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(sleeper.running());
+        // A normal host or WSL mounts the /proc of this PID namespace.
+        assert!(linux::proc_is_own_namespace());
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn terminate_refuses_a_wrong_creation_token_and_sends_nothing() {
