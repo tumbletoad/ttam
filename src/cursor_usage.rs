@@ -32,7 +32,11 @@ pub static WORDS: Words = Words {
     signed_out: "The Cursor CLI was signed out, so no sign-in is saved for this user.",
     without_quota: "This Cursor CLI sign-in holds no access token, for example an API key, so its plan usage is not asked.",
     sign_in_unreadable: "The saved Cursor CLI sign-in could not be read.",
-    not_read_here: "The Cursor CLI may keep its sign-in where TTAM does not read it, such as a keyring or another folder, so whether one is saved is unknown.",
+    not_read_here: concat!(
+        "The Cursor CLI keeps its sign-in in ",
+        crate::token_usage::keyring!(),
+        ", which TTAM does not read."
+    ),
     unreachable: "Cursor's usage service could not be reached.",
     rejected: "Cursor's usage service did not accept the saved sign-in.",
     forbidden: "Cursor's usage service refused the request (HTTP 403).",

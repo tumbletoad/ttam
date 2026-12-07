@@ -415,18 +415,22 @@ fn credit_digits(positive: bool, digits: &str) -> String {
 
 /// What an unusable sign-in's state says on one line.
 pub(super) fn unusable_text(account: &AccountUsage, why: Unusable) -> String {
+    // The reason is in the note beside a reading, else in place of one.
+    let reason = account
+        .status
+        .unavailable
+        .as_deref()
+        .or(account.note.as_deref());
     match why {
-        // The reason is in the note beside a reading, else in place of one.
-        Unusable::Expired => clean(&crate::token_usage::expired_clause(
-            account
-                .status
-                .unavailable
-                .as_deref()
-                .or(account.note.as_deref()),
-        )),
+        Unusable::Expired => clean(&crate::token_usage::expired_clause(reason)),
         Unusable::Unnamed => "sign-in names no account, so it is not asked".into(),
+        Unusable::NotReadHere => clean(reason.unwrap_or(NOT_READ_HERE).trim()),
     }
 }
+
+/// What a sign-in kept where TTAM does not read it says without the
+/// provider's own words.
+const NOT_READ_HERE: &str = "The sign-in is kept where TTAM does not read it.";
 
 /// The state of a home's reading: the first that holds, in this order.
 /// Live outranks a problem of TTAM's own request.
@@ -482,6 +486,9 @@ impl State {
             Self::Failed => ("!", Role::Yellow, "failed", "failed"),
             Self::Unusable(Unusable::Expired) => ("⊘", Role::Dim, "expired", "expired"),
             Self::Unusable(Unusable::Unnamed) => ("⊘", Role::Dim, "no account", "no account"),
+            Self::Unusable(Unusable::NotReadHere) => {
+                ("⊘", Role::Dim, "sign-in elsewhere", "elsewhere")
+            }
             Self::Cached => ("○", Role::Dim, "cached", ""),
             Self::NoPlan => ("⊘", Role::Dim, "no plan usage", "no plan"),
             Self::Asking => ("◌", Role::Dim, "asking", "asking"),
@@ -1686,6 +1693,14 @@ mod tests {
                 ["⊘ no account · cached 2h00", "⊘ no account 2h00"],
             ),
             (
+                with(
+                    &|r| r.status.unusable = Some(Unusable::NotReadHere),
+                    Some(40 * MIN),
+                ),
+                State::Unusable(Unusable::NotReadHere),
+                ["⊘ sign-in elsewhere · cached 40m", "⊘ elsewhere 40m"],
+            ),
+            (
                 with(&|_| {}, Some(14 * MIN)),
                 State::Cached,
                 ["○ cached 14m", "○ 14m"],
@@ -1728,6 +1743,9 @@ mod tests {
             assert_eq!(words(state.segs(None, true, t)), text);
             assert_eq!(words(state.segs(None, false, t)), text);
         }
+        let elsewhere = State::Unusable(Unusable::NotReadHere);
+        assert_eq!(words(elsewhere.segs(None, true, t)), "⊘ sign-in elsewhere");
+        assert_eq!(words(elsewhere.segs(None, false, t)), "⊘ elsewhere");
     }
 
     /// The age beside a state is in whole minutes, rounded down, and as

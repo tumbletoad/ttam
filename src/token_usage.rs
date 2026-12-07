@@ -251,6 +251,28 @@ pub struct Words {
 /// How every reason for an expired sign-in begins.
 pub const EXPIRED: &str = "Sign-in expired";
 
+/// The system's store of secrets, which TTAM does not read, as a person
+/// knows it on this platform: a literal, for `concat!`.
+#[cfg(target_os = "macos")]
+macro_rules! keyring {
+    () => {
+        "the macOS keychain"
+    };
+}
+#[cfg(windows)]
+macro_rules! keyring {
+    () => {
+        "the Credential Manager"
+    };
+}
+#[cfg(not(any(target_os = "macos", windows)))]
+macro_rules! keyring {
+    () => {
+        "the system keyring"
+    };
+}
+pub(crate) use keyring;
+
 /// What one line says of a sign-in found expired for `reason`: the reason's
 /// first sentence, which says what renews it in at most 40 cells, or only
 /// that it expired.
@@ -319,6 +341,7 @@ impl Words {
         match why {
             Unusable::Expired => self.expired,
             Unusable::Unnamed => self.unnamed,
+            Unusable::NotReadHere => self.not_read_here,
         }
     }
 }

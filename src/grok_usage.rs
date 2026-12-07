@@ -28,7 +28,7 @@ pub static WORDS: Words = Words {
     signed_out: "The Grok CLI was signed out, so no sign-in is saved in this home.",
     without_quota: "This Grok CLI sign-in is an API key, so its plan usage is not asked.",
     sign_in_unreadable: "The saved Grok CLI sign-in could not be read.",
-    not_read_here: "A Grok variable or configuration file names a sign-in setting, a configuration file cannot be read, or auth.json holds a second login, so which sign-in the Grok CLI uses is not known here.",
+    not_read_here: "TTAM cannot tell which sign-in the Grok CLI uses: a setting or a second login decides it.",
     unreachable: "Grok's billing service could not be reached.",
     rejected: "Grok's billing service did not accept the saved sign-in.",
     forbidden: "Grok's billing service refused the request (HTTP 403).",

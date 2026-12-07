@@ -74,7 +74,7 @@
     "account_usage": {
       "type": "array",
       "items": { "$ref": "#/$defs/AccountUsage" },
-      "description": "Plan limits per home, from caches or live account queries."
+      "description": "Plan limits per home, from caches or live account queries. A home that could not be looked at (present null) has an entry only while it has one to keep from before."
     }
   },
   "$defs": {
@@ -481,9 +481,9 @@
         "unavailable": { "$ref": "#/$defs/NullableString", "description": "Why no plan usage is read for the account, as the latest live answer said, for example an API key sign-in or a saved sign-in that names no account. Not an error." },
         "extra_usage": { "$ref": "#/$defs/NullableString" },
         "unusable_sign_in": {
-          "description": "Why the latest live query found the home's saved sign-in unusable and asked nothing: expired (its token has expired), names_no_account (it names no account). null otherwise, and while the reading is live. Open set.",
+          "description": "Why the latest live query found the home's saved sign-in unusable and asked nothing: expired (its token has expired), names_no_account (it names no account), not_read_here (it is kept where TTAM does not read it, such as the macOS keychain, or TTAM cannot tell which sign-in the provider uses; nothing failed). null otherwise, and while the reading is live. Open set.",
           "anyOf": [
-            { "enum": ["expired", "names_no_account"] },
+            { "enum": ["expired", "names_no_account", "not_read_here"] },
             { "type": "string" },
             { "type": "null" }
           ]

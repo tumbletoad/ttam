@@ -19,7 +19,7 @@
     "account_usage": {
       "type": "array",
       "items": { "$ref": "snapshot-v8.schema.json#/$defs/AccountUsage" },
-      "description": "One entry per home, from caches or live account queries. An entry without observed_at_ms has no reading; its status.unavailable, status.error or note says why."
+      "description": "One entry per home, from caches or live account queries, as in a snapshot. An entry without observed_at_ms has no reading; its status.unavailable, status.error or note says why."
     },
     "diagnostics": {
       "type": "array",

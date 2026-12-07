@@ -350,7 +350,8 @@ acp` for each session it serves (whose ACP session ID is the conversation ID), a
   passes as `--gemini-dir <profile> --app-data-dir <dir>` keeps the same JSON in
   `<profile>/<dir>/antigravity-oauth-token`, and the default home keeps it in its own
   `antigravity-oauth-token` when the CLI believes it runs over SSH. On Linux the keyring is the
-  Secret Service, which is not read.
+  Secret Service, which is not read. On macOS it is the login keychain: signed in, the default home
+  held no `antigravity-oauth-token` (agy 1.5.25, macOS 27 on Apple silicon, 2026-12-07).
 - The access token lives an hour, and any agy launch that signs in renews it, `agy models` among
   them, without a model turn. With agy 1.5.15 on Windows (2026-11), `agy models` signed out ended in
   0.6 seconds with exit code 1 and opened no browser.

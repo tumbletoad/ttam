@@ -1071,6 +1071,11 @@ fn resolved() -> Snapshot {
     asking.status.refreshing = true;
     let mut unused = codex("unused", Some(3 * HOUR), 10.0);
     unused.status.unusable = Some(crate::model::Unusable::Expired);
+    let mut elsewhere = codex("elsewhere", None, 0.0);
+    elsewhere.windows.clear();
+    elsewhere.status.unusable = Some(crate::model::Unusable::NotReadHere);
+    elsewhere.status.unavailable =
+        Some("The sign-in is kept in a synthetic vault, which TTAM does not read.".into());
     let mut reached = codex("reached", Some(MIN), 100.0);
     reached.windows[1].limited = Some("weekly_limit".into());
     reached.windows[0].limited = Some("five_hour".into());
@@ -1134,6 +1139,7 @@ fn resolved() -> Snapshot {
         asked,
         asking,
         unused,
+        elsewhere,
         reached,
         reached_older,
         named,

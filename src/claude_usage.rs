@@ -71,7 +71,7 @@ const USAGE_WORDS: Words = Words {
     signed_out: "Claude Code was signed out, so no sign-in is saved in this home.",
     without_quota: "This Claude account does not expose subscription usage limits.",
     sign_in_unreadable: "The saved Claude sign-in could not be read, changed while it was read, or names another account or organization than the account file.",
-    not_read_here: "Claude's usage service is not asked here: Claude Code may sign in with something other than this home's credentials file.",
+    not_read_here: "Claude Code may sign in with something other than this home's credentials file.",
     unreachable: "Claude's usage service could not be reached.",
     rejected: "Claude's usage service did not accept the saved sign-in.",
     forbidden: "Claude's usage service refused the request (HTTP 403).",

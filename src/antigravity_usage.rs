@@ -36,7 +36,12 @@ pub static WORDS: Words = Words {
     signed_out: "No Antigravity sign-in is saved for this home.",
     without_quota: "This Antigravity sign-in has no plan quota, for example an API key.",
     sign_in_unreadable: "The saved Antigravity sign-in could not be read.",
-    not_read_here: "This home has no token file, and the system keyring, where Antigravity may keep its sign-in, is not read on this platform.",
+    // Read only when the default home has no token file.
+    not_read_here: concat!(
+        "Antigravity keeps its sign-in in ",
+        crate::token_usage::keyring!(),
+        ", which TTAM does not read."
+    ),
     unreachable: "Google's quota service could not be reached.",
     rejected: "Google's quota service did not accept the saved sign-in.",
     forbidden: "Google's quota service refused the request (HTTP 403).",

@@ -209,7 +209,10 @@ system.
   told against them.
 - **`account_usage`**: one entry per home whose usage is read, also for a missing home and a home
   beyond the 16 per provider. Every Claude and Codex home has one. An Antigravity, Cursor or Grok
-  home has one only while usage queries are on, since none of them keeps a usage cache.
+  home has one only while usage queries are on, since none of them keeps a usage cache. A home
+  that could not be looked at (`present` is `null`) keeps the entry it had, with `status.error`
+  saying why, and has none when it had none: it is not known to be an account, and `diagnostics`
+  name it.
 
 ### Home
 
@@ -556,6 +559,8 @@ which is never asked.
 
 - `expired`: its token has expired and the provider's own tool renews it.
 - `names_no_account`: it names no account, so whose usage it would read is unknown.
+- `not_read_here`: it is kept where TTAM does not read it, such as the macOS keychain, or TTAM
+  cannot tell which sign-in the provider uses. Nothing failed.
 
 With an earlier reading that is no longer live `note` says so in words, and without one
 `unavailable` does. null when the sign-in was not found unusable, and while the reading shown is

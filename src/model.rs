@@ -980,6 +980,10 @@ pub enum Unusable {
     /// It names no account, so whose usage its token would read is unknown.
     #[serde(rename = "names_no_account")]
     Unnamed,
+    /// It is kept where TTAM does not read it, such as the macOS keychain,
+    /// or TTAM cannot tell which sign-in the provider uses. Nothing failed.
+    #[serde(rename = "not_read_here")]
+    NotReadHere,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]

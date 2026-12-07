@@ -2815,7 +2815,9 @@ mod tests {
         };
         let first = cycle(&mut collector);
         assert_eq!(first.homes.len(), 2);
-        assert_eq!(first.account_usage.len(), 2);
+        // Its folder is missing too, so it could not be looked at, and never
+        // read, it is no account yet.
+        assert_eq!(first.account_usage.len(), 1);
 
         std::fs::create_dir_all(configured.path.parent().unwrap()).unwrap();
         let linked = {
@@ -2956,17 +2958,18 @@ mod tests {
                 [(Severity::Warning, crate::homes::NOT_LOOKED_AT)]
             );
         }
-        // Its sign-in is not read, so it does not show as signed out.
-        let account = snapshot
-            .account_usage
-            .iter()
-            .find(|row| row.home_id == homes[3].id(Provider::Claude))
-            .unwrap();
-        assert_eq!(account.sign_in, None);
-        assert_eq!(
-            account.note.as_deref(),
-            Some(crate::account_usage::UNKNOWN_HOME)
-        );
+        // Never read, it is no known account: COVERAGE alone names it, in
+        // every provider's PLAN.
+        for id in [
+            homes[3].id(Provider::Claude),
+            home("unknown", tmp.path().join("share").join("codex")).id(Provider::Codex),
+        ] {
+            assert!(
+                snapshot.account_usage.iter().all(|row| row.home_id != id),
+                "{:?}",
+                snapshot.account_usage
+            );
+        }
         let gone = snapshot
             .account_usage
             .iter()

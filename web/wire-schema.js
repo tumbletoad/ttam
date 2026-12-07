@@ -826,7 +826,8 @@ export const documents = {
               {
                 "enum": [
                   "expired",
-                  "names_no_account"
+                  "names_no_account",
+                  "not_read_here"
                 ]
               },
               {
