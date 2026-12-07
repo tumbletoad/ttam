@@ -13,7 +13,7 @@
 use crate::account_usage::{CLAUDE_MAX, Stamp, native_stamp};
 use crate::secret::{Raw, file};
 use crate::sign_in::{Account, AccountId};
-use crate::token_usage::{self, Object, Token, Unread, lenient, object};
+use crate::token_usage::{self, Failure, Object, Token, Unread, lenient, object};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -269,25 +269,33 @@ impl Place {
         Self { remote, ..self }
     }
 
-    /// The stamps of the account file and the credentials file, or where
-    /// Claude Code may sign in with something other than the credentials
-    /// file, as far as can be told before the account file is read: its
-    /// environment may give it another, a legacy `.config.json` in the home
-    /// may be the account file it reads, and otherwise on macOS it is the
-    /// keychain. Each comparison of the stamps looks for those files again,
-    /// since one may appear at any time.
-    pub(crate) fn look(&self) -> Result<Stamps, Unread> {
-        let there = |path: &Path| there(std::fs::symlink_metadata(path));
-        let elsewhere = self.environment.other_sign_in
-            || there(&self.home.join(LEGACY_CONFIG))
-            || (cfg!(target_os = "linux")
-                && REMOTE_FILES
-                    .iter()
-                    .any(|file| there(&self.remote.join(file))));
-        if elsewhere {
-            Err(Unread::Elsewhere)
+    /// The stamps of the account file and the credentials file, or why the
+    /// sign-in is not read, as far as can be told before the account file
+    /// is read: Claude Code's environment may give it another sign-in, a
+    /// legacy `.config.json` in the home may be the account file it reads,
+    /// and otherwise on macOS it is the keychain. A look for one of those
+    /// files that fails leaves the sign-in untold. Each comparison of the
+    /// stamps looks for those files again, since one may appear at any time.
+    pub(crate) fn look(&self) -> Result<Stamps, Failure> {
+        if self.environment.other_sign_in {
+            return Err(Failure::NotReadHere(Unread::Elsewhere));
+        }
+        let remote = REMOTE_FILES
+            .iter()
+            .filter(|_| cfg!(target_os = "linux"))
+            .map(|file| self.remote.join(file));
+        let mut failed = false;
+        for path in std::iter::once(self.home.join(LEGACY_CONFIG)).chain(remote) {
+            match found(std::fs::symlink_metadata(path)) {
+                Some(true) => return Err(Failure::NotReadHere(Unread::Elsewhere)),
+                Some(false) => {}
+                None => failed = true,
+            }
+        }
+        if failed {
+            Err(Failure::SignInUnreadable)
         } else if self.environment.keychain {
-            Err(Unread::Keyring)
+            Err(Failure::NotReadHere(Unread::Keyring))
         } else {
             Ok(Stamps(
                 [&self.account_file, &self.credentials].map(|path| native_stamp(path)),
@@ -296,10 +304,15 @@ impl Place {
     }
 }
 
-/// Only a look that finds nothing confirms that a file is not there: one
-/// that fails otherwise, for want of a permission say, counts as finding it.
-fn there(look: std::io::Result<std::fs::Metadata>) -> bool {
-    !look.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+/// Whether a look finds the file. Only a look that finds nothing confirms
+/// that it is not there: one that fails otherwise, for want of a permission
+/// say, tells neither.
+fn found(look: std::io::Result<std::fs::Metadata>) -> Option<bool> {
+    match look {
+        Ok(_) => Some(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
 }
 
 /// Who a Claude sign-in is for: the account together with the organization,
@@ -399,13 +412,24 @@ impl Stamps {
 pub fn read_whole(place: &Place, rule: Rule, clock: impl FnOnce() -> u64) -> Option<Saved> {
     let before = match place.look() {
         Ok(before) => before,
-        Err(unread) => return Some(Saved::NotReadableHere(unread)),
+        Err(failure) => return Some(not_read(failure)),
     };
     let saved = read_files(place, rule, clock, &before)?;
     match place.look() {
         Ok(after) if after == before => Some(saved),
         Ok(_) => None,
-        Err(unread) => Some(Saved::NotReadableHere(unread)),
+        Err(failure) => Some(not_read(failure)),
+    }
+}
+
+/// What is saved, as far as TTAM knows, where `failure` keeps it from
+/// reading the sign-in.
+fn not_read(failure: Failure) -> Saved {
+    match failure {
+        Failure::NotReadHere(unread) => Saved::NotReadableHere(unread),
+        _ => Saved::Unreadable {
+            account: Some(Account::NotRead),
+        },
     }
 }
 
@@ -1009,22 +1033,23 @@ pub(crate) mod tests {
     }
 
     /// Only a look that finds no file confirms that a file which says the
-    /// sign-in is kept elsewhere is not there. Windows gives a test no way
-    /// to fail a look without changing the folder's access rules, so the
-    /// decision is checked on the errors themselves.
+    /// sign-in is kept elsewhere is not there, and one that fails tells
+    /// neither. Windows gives a test no way to fail a look without changing
+    /// the folder's access rules, so the decision is checked on the errors
+    /// themselves.
     #[test]
     fn only_a_marker_that_is_not_found_is_absent() {
         use std::io::{Error, ErrorKind};
-        assert!(!there(Err(Error::from(ErrorKind::NotFound))));
+        assert_eq!(found(Err(Error::from(ErrorKind::NotFound))), Some(false));
         for failed in [
             ErrorKind::PermissionDenied,
             ErrorKind::NotADirectory,
             ErrorKind::Other,
         ] {
-            assert!(there(Err(Error::from(failed))), "{failed:?}");
+            assert_eq!(found(Err(Error::from(failed))), None, "{failed:?}");
         }
         let file = tempfile::NamedTempFile::new().unwrap();
-        assert!(there(std::fs::symlink_metadata(file.path())));
+        assert_eq!(found(std::fs::symlink_metadata(file.path())), Some(true));
     }
 
     /// A legacy file that cannot be looked at leaves the account file

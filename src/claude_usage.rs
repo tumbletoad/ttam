@@ -490,7 +490,7 @@ impl ClaudeReader {
         match place.look() {
             Ok(now) if now == *stamps => Ok(()),
             Ok(_) => Err(Failure::SignInUnreadable),
-            Err(unread) => Err(Failure::NotReadHere(unread)),
+            Err(failure) => Err(failure),
         }
     }
 
@@ -510,8 +510,11 @@ impl ClaudeReader {
         match expected {
             Account::Named(_) => {}
             Account::NotRead => {
-                let unread = place.look().err().unwrap_or(Unread::Elsewhere);
-                return Query::Unreadable(Failure::NotReadHere(unread));
+                let failure = place
+                    .look()
+                    .err()
+                    .unwrap_or(Failure::NotReadHere(Unread::Elsewhere));
+                return Query::Unreadable(failure);
             }
             Account::Unnamed | Account::Absent => {
                 return Query::NotAsked(expected, NotAsked::Unnamed);
@@ -1451,10 +1454,10 @@ pub(crate) mod tests {
     }
 
     /// A file that says the sign-in is kept elsewhere and cannot be looked
-    /// for counts as one that is there: nothing is read or asked.
+    /// for leaves the sign-in unreadable: nothing is read or asked.
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_remote_sign_in_that_cannot_be_looked_for_counts_as_there() {
+    fn a_remote_sign_in_that_cannot_be_looked_for_is_unreadable() {
         use std::os::unix::fs::PermissionsExt;
         let (transport, asked) = scripted(vec![]);
         let home = home(&valid());
@@ -1471,10 +1474,7 @@ pub(crate) mod tests {
         // A process that may look into any folder cannot be denied here.
         let Some(query) = query else { return };
         assert!(
-            matches!(
-                query,
-                Query::Unreadable(Failure::NotReadHere(Unread::Elsewhere))
-            ),
+            matches!(query, Query::Unreadable(Failure::SignInUnreadable)),
             "{query:?}"
         );
         assert!(asked.lock().unwrap().is_empty());

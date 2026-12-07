@@ -27,7 +27,7 @@ pub static WORDS: Words = Words {
     no_sign_in: "No Grok CLI sign-in is saved in this home.",
     signed_out: "The Grok CLI was signed out, so no sign-in is saved in this home.",
     without_quota: "This Grok CLI sign-in is an API key, so its plan usage is not asked.",
-    sign_in_unreadable: "The saved Grok CLI sign-in could not be read.",
+    sign_in_unreadable: "The saved Grok CLI sign-in or its configuration could not be read.",
     keyring: concat!(
         "The Grok CLI keeps its sign-in in ",
         crate::token_usage::keyring!(),
