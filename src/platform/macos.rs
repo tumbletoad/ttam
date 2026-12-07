@@ -1,15 +1,22 @@
 //! Process identity, arguments, environment and open files on macOS, read
-//! through libproc and `sysctl`. They answer for the user's own processes
-//! only: macOS 27 refuses each of them for another user's process.
+//! through libproc and `sysctl`, and ending a process by its audit token.
+//! They answer for the user's own processes only: macOS 27 refuses each of
+//! them for another user's process.
 
 use super::open_files::OpenFile;
-use super::{CpuReading, creation_token};
-use crate::model::{Home, OwnershipResult, ProcessInfo};
+use super::{
+    CpuReading, Stop, TerminateReport, Termination, creation_token, identity_mismatch,
+    os_error_text,
+};
+use crate::model::{Home, OwnershipResult, ProcessInfo, ProcessKey};
 use std::ffi::{OsString, c_int, c_void};
 use std::io;
 use std::mem::{MaybeUninit, size_of};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 /// The process's start in microseconds since the Unix epoch, from one
 /// answer of the kernel's BSD process record. `None` when no running
@@ -333,6 +340,230 @@ fn vnode(pid: u32, fd: c_int) -> io::Result<Vnode> {
         // As the standard library widens a `stat`'s signed device.
         identity: (stat.vst_dev as i32 as u64, stat.vst_ino),
     })
+}
+
+/// The path of the program the process runs now.
+pub(super) fn executable(pid: u32) -> io::Result<PathBuf> {
+    let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the buffer holds as many bytes as the call is told.
+    let length =
+        unsafe { libc::proc_pidpath(pid as c_int, path.as_mut_ptr().cast(), path.len() as u32) };
+    if length <= 0 {
+        return Err(io::Error::last_os_error());
+    }
+    path.truncate(length as usize);
+    Ok(PathBuf::from(OsString::from_vec(path)))
+}
+
+/// `audit_token_t` of `<bsm/audit.h>`. The kernel reads the PID from the
+/// sixth word and the PID version from the eighth. The version changes
+/// with every new process and every exec.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AuditToken([u32; 8]);
+
+/// `TASK_AUDIT_TOKEN` of `<mach/task_info.h>`.
+const TASK_AUDIT_TOKEN: libc::task_flavor_t = 15;
+
+unsafe extern "C" {
+    /// This task's own port, which `mach_task_self()` of `<mach/mach_init.h>`
+    /// reads. `libc` defers it to another crate.
+    static mach_task_self_: libc::mach_port_t;
+    fn task_name_for_pid(
+        target: libc::mach_port_t,
+        pid: c_int,
+        name: *mut libc::mach_port_t,
+    ) -> libc::kern_return_t;
+    fn mach_port_deallocate(
+        task: libc::mach_port_t,
+        name: libc::mach_port_t,
+    ) -> libc::kern_return_t;
+}
+
+/// `proc_signal_with_audittoken` of libproc. It answers an errno, not -1.
+type SignalByToken = unsafe extern "C" fn(*mut AuditToken, c_int) -> c_int;
+
+/// The kernel's signal by audit token, looked up when first needed: Apple's
+/// header counts it as private and older releases do not export it, and a
+/// linked import would keep TTAM from starting there at all.
+fn signal_by_token() -> Option<SignalByToken> {
+    static FOUND: OnceLock<Option<SignalByToken>> = OnceLock::new();
+    *FOUND.get_or_init(|| {
+        // SAFETY: a NUL-terminated name, looked up in every loaded image.
+        let symbol =
+            unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"proc_signal_with_audittoken".as_ptr()) };
+        // SAFETY: the symbol libproc exports under this name has this
+        // signature.
+        (!symbol.is_null())
+            .then(|| unsafe { std::mem::transmute::<*mut c_void, SignalByToken>(symbol) })
+    })
+}
+
+pub(super) fn ending_supported() -> bool {
+    signal_by_token().is_some()
+}
+
+/// The audit token of the process that holds `pid` now. `None` when the
+/// kernel gives none, which it answers alike for a process that is gone and
+/// for a refusal.
+fn audit_token(pid: u32) -> Option<AuditToken> {
+    // SAFETY: the runtime sets this task's port before `main`.
+    let own = unsafe { mach_task_self_ };
+    let mut name: libc::mach_port_t = 0;
+    // SAFETY: this task's own port, a PID and a place for the answer.
+    let found = unsafe { task_name_for_pid(own, pid as c_int, &mut name) };
+    if found != libc::KERN_SUCCESS {
+        return None;
+    }
+    let mut token = AuditToken([0; 8]);
+    let mut count = (size_of::<AuditToken>() / size_of::<libc::natural_t>()) as u32;
+    // SAFETY: a name port this call owns and a record of `count` words.
+    let read = unsafe {
+        libc::task_info(
+            name,
+            TASK_AUDIT_TOKEN,
+            token.0.as_mut_ptr().cast(),
+            &mut count,
+        )
+    };
+    // SAFETY: the name port is this call's own and used no more.
+    unsafe { mach_port_deallocate(own, name) };
+    (read == libc::KERN_SUCCESS).then_some(token)
+}
+
+/// A kqueue that reports when `pid` exits. Registered on a zombie or a
+/// free PID, it fails with ESRCH.
+fn watch_exit(pid: u32) -> io::Result<OwnedFd> {
+    // SAFETY: no arguments.
+    let raw = unsafe { libc::kqueue() };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the kernel returned a new descriptor that we now own.
+    let queue = unsafe { OwnedFd::from_raw_fd(raw) };
+    let change = libc::kevent {
+        ident: pid as libc::uintptr_t,
+        filter: libc::EVFILT_PROC,
+        flags: libc::EV_ADD | libc::EV_ONESHOT,
+        fflags: libc::NOTE_EXIT,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    // SAFETY: one change that outlives the call, and no events out.
+    let added = unsafe {
+        libc::kevent(
+            queue.as_raw_fd(),
+            &change,
+            1,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+        )
+    };
+    if added < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(queue)
+}
+
+/// Whether the watched process exits within `wait`.
+fn exits_within(queue: &OwnedFd, wait: Duration) -> bool {
+    let timeout = libc::timespec {
+        tv_sec: wait.as_secs().min(i32::MAX as u64) as libc::time_t,
+        tv_nsec: wait.subsec_nanos() as libc::c_long,
+    };
+    let mut event = MaybeUninit::<libc::kevent>::zeroed();
+    // SAFETY: room for one event and a timeout, both outliving the call.
+    let seen = unsafe {
+        libc::kevent(
+            queue.as_raw_fd(),
+            std::ptr::null(),
+            0,
+            event.as_mut_ptr(),
+            1,
+            &timeout,
+        )
+    };
+    // SAFETY: the kernel filled the one event it reports.
+    seen > 0 && unsafe { event.assume_init_ref() }.fflags & libc::NOTE_EXIT != 0
+}
+
+/// A process checked to be the one a key names: its audit token and a watch
+/// for its exit. See [`super::arm`].
+pub struct Armed {
+    token: AuditToken,
+    signal: SignalByToken,
+    exit: OwnedFd,
+}
+
+const METHOD: &str = "audit token";
+
+/// Watch for the exit, read the audit token, then check the creation time.
+/// See [`super::arm`].
+pub(super) fn arm(key: ProcessKey) -> Result<Armed, TerminateReport> {
+    let report = |outcome| TerminateReport {
+        outcome,
+        method: METHOD,
+    };
+    let Some(signal) = signal_by_token() else {
+        return Err(report(Termination::Unsupported));
+    };
+    // The watch and the token are taken before the creation time is
+    // checked. A process that holds the PID then with the expected creation
+    // time started before both, so both are its own.
+    let exit = watch_exit(key.pid).map_err(|error| {
+        report(match error.raw_os_error() {
+            Some(libc::ESRCH) => Termination::AlreadyGone,
+            Some(libc::EPERM | libc::EACCES) => Termination::AccessDenied,
+            _ => Termination::Failed(os_error_text(&error)),
+        })
+    })?;
+    let Some(token) = audit_token(key.pid) else {
+        return Err(report(if exits_within(&exit, Duration::ZERO) {
+            Termination::AlreadyGone
+        } else {
+            Termination::Failed(
+                "its audit token could not be obtained, which TTAM needs to signal exactly this process. Nothing was sent".into(),
+            )
+        }));
+    };
+    match identity_mismatch(key) {
+        Some(outcome) => Err(report(outcome)),
+        None => Ok(Armed {
+            token,
+            signal,
+            exit,
+        }),
+    }
+}
+
+impl Armed {
+    /// Signal by the audit token, and wait up to `wait` for the process to
+    /// end.
+    pub fn end(mut self, stop: Stop, wait: Duration) -> TerminateReport {
+        let signal = match stop {
+            Stop::Graceful => libc::SIGTERM,
+            Stop::Forced => libc::SIGKILL,
+        };
+        // SAFETY: a token of eight words that outlives the call.
+        let error = unsafe { (self.signal)(&mut self.token, signal) };
+        let outcome = match error {
+            0 if exits_within(&self.exit, wait) => Termination::Ended,
+            0 => Termination::Sent,
+            libc::ESRCH if exits_within(&self.exit, Duration::ZERO) => Termination::AlreadyGone,
+            // The process is there, and its PID version changed: it ran
+            // another program since its token was read.
+            libc::ESRCH => Termination::Failed(
+                "it started another program after it was checked. Nothing was sent".into(),
+            ),
+            libc::EPERM => Termination::AccessDenied,
+            error => Termination::Failed(os_error_text(&io::Error::from_raw_os_error(error))),
+        };
+        TerminateReport {
+            outcome,
+            method: METHOD,
+        }
+    }
 }
 
 pub(super) fn codex_owners(home: &Home, processes: &[ProcessInfo]) -> OwnershipResult {

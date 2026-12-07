@@ -899,17 +899,60 @@ fn protected(pid: u32, lineage: Option<&[u32]>) -> Option<&'static str> {
     }
 }
 
+/// `Some` when the PID no longer holds the expected process.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn identity_mismatch(key: ProcessKey) -> Option<Termination> {
+    match creation_token(key.pid) {
+        Ok(Some(token)) if token == key.started => None,
+        Ok(Some(_)) => Some(Termination::IdentityChanged),
+        // Gone, or a zombie that has already exited.
+        Ok(None) => Some(Termination::AlreadyGone),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            Some(Termination::AccessDenied)
+        }
+        Err(error) => Some(Termination::Failed(os_error_text(&error))),
+    }
+}
+
+/// An OS error without paths or arguments.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn os_error_text(error: &std::io::Error) -> String {
+    error
+        .raw_os_error()
+        .map(|code| format!("OS error {code}"))
+        .unwrap_or_else(|| format!("{:?}", error.kind()))
+}
+
+/// Whether this system can end a process at all. Where it cannot, ending
+/// is refused before a confirmation is asked.
+pub fn ending_supported() -> bool {
+    #[cfg(any(target_os = "linux", windows))]
+    {
+        true
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::ending_supported()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        false
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub use linux::Armed;
+#[cfg(target_os = "macos")]
+pub use macos::Armed;
 #[cfg(windows)]
 pub use windows::Armed;
 
 /// A process checked to be the one a [`ProcessKey`] names, ready to be
 /// ended: none can be on this system.
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub enum Armed {}
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 impl Armed {
     pub fn end(self, _: Stop, _: std::time::Duration) -> TerminateReport {
         match self {}
@@ -924,7 +967,9 @@ impl Armed {
 /// redirect the action. On Linux a pidfd is opened first, the start time is
 /// checked after it, and the signal goes through the pidfd. Without pidfd
 /// support, or when `/proc` belongs to another PID namespace, nothing can be
-/// sent.
+/// sent. On macOS the process's audit token is read first and the signal
+/// goes by that token, which the kernel refuses once the PID holds another
+/// process or the process has run another program.
 pub fn arm(key: ProcessKey) -> Result<Armed, TerminateReport> {
     if let Some(reason) = protected(key.pid, monitor_lineage().as_deref()) {
         return Err(TerminateReport {
@@ -937,11 +982,15 @@ pub fn arm(key: ProcessKey) -> Result<Armed, TerminateReport> {
         {
             linux::arm(key, true)
         }
+        #[cfg(target_os = "macos")]
+        {
+            macos::arm(key)
+        }
         #[cfg(windows)]
         {
             windows::arm(key)
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             Err(TerminateReport {
                 outcome: Termination::Unsupported,
@@ -1228,15 +1277,24 @@ fn mode_from_arguments(process: &ProcessInfo) -> bool {
 /// Why kill must not end `key` as `provider`'s CLI after all, by its
 /// executable and arguments read again now. `None` also when the PID holds
 /// another process now, or none, which the identity check right before the
-/// action refuses.
+/// action refuses. Kill reads them after [`arm`]: on macOS a program the
+/// process starts after this read makes its audit token stale, so the
+/// signal never reaches a program that was not read.
 pub fn refusal_by_arguments_now(key: ProcessKey, provider: Provider) -> Option<&'static str> {
-    if !matches!(provider, Provider::Antigravity | Provider::Codex) {
+    let read_again = match provider {
+        Provider::Antigravity | Provider::Codex => true,
+        // An exec keeps the creation time, so a Claude process may run
+        // another program now. Windows has no exec.
+        Provider::Claude => cfg!(unix),
+        Provider::Cursor | Provider::Grok => false,
+    };
+    if !read_again {
         return None;
     }
     match crate::watch::reading(crate::watch::Subject::Process(key.pid), || process_now(key)) {
         Ok(None) => None,
-        #[cfg(target_os = "linux")]
-        Ok(Some(process)) if !mode_from_arguments(&process) => {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        Ok(Some(process)) if provider != Provider::Claude && !mode_from_arguments(&process) => {
             Some("not the agent's own CLI, as its executable read again shows")
         }
         Ok(Some(process)) => match owner_process(&process).role {
@@ -1254,13 +1312,13 @@ pub fn refusal_by_arguments_now(key: ProcessKey, provider: Provider) -> Option<&
 
 /// The process `key` with its executable and arguments as they are now,
 /// `None` when the PID holds another process or none.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn process_now(key: ProcessKey) -> std::io::Result<Option<ProcessInfo>> {
     if creation_token(key.pid)? != Some(key.started) {
         return Ok(None);
     }
-    let executable = linux::executable(key.pid)?;
-    let args = linux::arguments(key.pid)?;
+    let executable = unix_backend::executable(key.pid)?;
+    let args = unix_backend::arguments(key.pid)?;
     if creation_token(key.pid)? != Some(key.started) {
         return Ok(None);
     }
@@ -1280,12 +1338,12 @@ fn process_now(key: ProcessKey) -> std::io::Result<Option<ProcessInfo>> {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn process_now(_: ProcessKey) -> std::io::Result<Option<ProcessInfo>> {
     Ok(None)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn read_again(key: ProcessKey, executable: PathBuf, args: &[std::ffi::OsString]) -> ProcessInfo {
     ProcessInfo {
         key,
@@ -2286,14 +2344,14 @@ pub(crate) mod tests {
             }
         }
 
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         pub(crate) fn running(&mut self) -> bool {
             self.0.try_wait().unwrap().is_none()
         }
 
         /// Wait for the exit and check that it came from outside: the
         /// sleeper never exits on its own within the test.
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         pub(crate) fn assert_ended_by_us(&mut self) {
             let status = self.0.wait().unwrap();
             #[cfg(windows)]
@@ -3067,7 +3125,7 @@ pub(crate) mod tests {
         arm(key).map_or_else(|refused| refused, |armed| armed.end(stop, wait))
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn terminate_ends_exactly_the_spawned_child() {
         let mut sleeper = Sleeper::start();
@@ -3078,7 +3136,134 @@ pub(crate) mod tests {
         assert_eq!(report.method, "process handle");
         #[cfg(target_os = "linux")]
         assert_eq!(report.method, "pidfd");
+        #[cfg(target_os = "macos")]
+        assert_eq!(report.method, "audit token");
         sleeper.assert_ended_by_us();
+    }
+
+    /// `script` run by `/bin/sh`, once it echoed the line [`answering`]
+    /// writes. Its input stays open, so a `read` in it waits until the test
+    /// writes.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn shell(script: &str) -> (std::process::Child, ProcessKey) {
+        let child = answering(std::process::Command::new("/bin/sh").args(["-c", script]));
+        let key = ProcessKey {
+            pid: child.id(),
+            started: creation_token(child.id()).unwrap().unwrap(),
+        };
+        (child, key)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_graceful_stop_the_process_ignores_is_sent_and_a_forced_one_ends_it() {
+        use std::os::unix::process::ExitStatusExt;
+        let (mut child, key) = shell("trap '' TERM; read x; echo \"$x\"; read y");
+        let report = terminate(key, Stop::Graceful, Duration::from_millis(300));
+        assert_eq!(report.outcome, Termination::Sent, "{report:?}");
+        assert!(child.try_wait().unwrap().is_none());
+        let report = terminate(key, Stop::Forced, Duration::from_secs(10));
+        assert_eq!(report.outcome, Termination::Ended, "{report:?}");
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_process_that_ends_between_the_check_and_the_action_is_already_gone() {
+        let mut sleeper = Sleeper::start();
+        let armed = arm(sleeper.key()).unwrap_or_else(|report| panic!("{report:?}"));
+        // Our own child, through its std handle, which also reaps it.
+        sleeper.0.kill().unwrap();
+        sleeper.0.wait().unwrap();
+        let report = armed.end(Stop::Forced, Duration::ZERO);
+        assert_eq!(report.outcome, Termination::AlreadyGone, "{report:?}");
+    }
+
+    /// An exec keeps the PID and the creation time. On macOS it changes the
+    /// audit token, so the program started after the check is not signalled.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_program_started_after_the_check_is_not_signalled() {
+        use std::io::Write;
+        let (mut child, key) = shell("read x; echo \"$x\"; read y; exec /bin/sleep 30");
+        let armed = arm(key).unwrap_or_else(|report| panic!("{report:?}"));
+        writeln!(child.stdin.as_mut().unwrap(), "go").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while macos::executable(key.pid).unwrap() != Path::new("/bin/sleep") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the shell did not exec"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(creation_token(key.pid).unwrap(), Some(key.started));
+        let report = armed.end(Stop::Forced, Duration::ZERO);
+        let Termination::Failed(why) = &report.outcome else {
+            panic!("{report:?}");
+        };
+        assert!(
+            why.contains("another program") && why.contains("Nothing was sent"),
+            "{why}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(child.try_wait().unwrap().is_none(), "nothing was sent");
+        // Our own child only, through its std handle.
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// A Claude process that runs another program now is no Claude CLI, on
+    /// the systems where a process can exec. The test binary, linked as
+    /// `claude`, runs the sleeper as a Claude CLI. (macOS kills a copy of a
+    /// system program at its start.)
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn kill_reads_a_claude_process_s_executable_again_before_it_acts() {
+        let near = std::env::current_exe().unwrap();
+        let dir = tempfile::tempdir_in(near.parent().unwrap()).unwrap();
+        let claude = dir.path().join("claude");
+        std::fs::hard_link(&near, &claude).unwrap();
+        let mut cli = std::process::Command::new(&claude)
+            .args([
+                "--exact",
+                "platform::tests::sleeper_child",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env("TTAM_TEST_SLEEPER", "1")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let cli_key = ProcessKey {
+            pid: cli.id(),
+            started: creation_token(cli.id()).unwrap().unwrap(),
+        };
+        assert_eq!(refusal_by_arguments_now(cli_key, Provider::Claude), None);
+        // A test binary is no claude at all.
+        let mut sleeper = Sleeper::start();
+        let target = crate::kill::Target {
+            row_id: "row".into(),
+            home_id: "synthetic-home".into(),
+            name: "synthetic".into(),
+            provider: Provider::Claude,
+            project: None,
+            process: sleeper.key(),
+            started_at_ms: None,
+            ends_with: crate::kill::Ends::default(),
+            suspended: false,
+        };
+        let report = crate::kill::execute(&target, Stop::Forced);
+        assert!(
+            matches!(report.outcome, Termination::Refused(why) if why.contains("not the agent's own CLI")),
+            "{report:?}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(sleeper.running(), "nothing was sent");
+        // Our own child only, through its std handle.
+        let _ = cli.kill();
+        let _ = cli.wait();
     }
 
     #[cfg(target_os = "linux")]
@@ -3104,7 +3289,7 @@ pub(crate) mod tests {
         assert!(linux::proc_is_own_namespace());
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn terminate_refuses_a_wrong_creation_token_and_sends_nothing() {
         let mut sleeper = Sleeper::start();
@@ -3121,7 +3306,7 @@ pub(crate) mod tests {
         assert!(sleeper.running());
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn terminate_reports_a_process_that_already_ended() {
         let mut sleeper = Sleeper::start();

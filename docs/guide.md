@@ -292,8 +292,9 @@ Known limits:
 On macOS (Apple silicon) TTAM shows Claude Code and Codex sessions, those T3 Code hosts among
 them; a Claude Code session that T3 Code hosts is named after its thread. Known limits:
 
-- Ending a session and `ttam web` are not there yet: `x` and `ttam kill` answer that ending is not
-  supported on this system.
+- `ttam web` is not there yet.
+- Ending a Codex session leaves a tool command it was running to finish on its own; on Linux Codex
+  ends it.
 - Antigravity, Cursor CLI and Grok CLI sessions are not checked: COVERAGE says that TTAM cannot
   ask which process holds their session files there.
 - A Claude Code registration names its process's start to the second, so a Claude Code process
@@ -528,11 +529,14 @@ a PID.
 It exits non-zero when it refuses, is cancelled or fails. It refuses with `--demo` and with an
 output mode flag.
 
-**How a process stops.** On Linux TTAM sends SIGTERM, so the agent can exit cleanly, and
-`--force` sends SIGKILL. This needs a pidfd (kernel 5.3 or later): where a sandbox or an old
-kernel blocks it, or `/proc` belongs to another PID namespace, nothing is sent. A suspended agent
-receives SIGTERM only when it resumes, and the confirmation says so; TTAM never resumes it. Windows
-has only forced termination.
+**How a process stops.** On Linux and macOS TTAM sends SIGTERM, so the agent can exit cleanly,
+and `--force` sends SIGKILL. A suspended agent receives SIGTERM only when it resumes, and the
+confirmation says so; TTAM never resumes it. On Linux the signal goes through a pidfd (kernel 5.3
+or later): where a sandbox or an old kernel blocks it, or `/proc` belongs to another PID
+namespace, nothing is sent. On macOS it goes by the process's audit token: the kernel delivers it
+only while the PID still belongs to the process TTAM checked, and not once that process has
+started another program. Where macOS does not offer this, `x` and `ttam kill` refuse before they
+ask. Windows has only forced termination.
 
 ### In the live view
 

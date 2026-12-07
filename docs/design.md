@@ -270,6 +270,9 @@ letter case, since Windows finds a variable under any case of its name.
 - Codex 0.174.0 on macOS 27 (Apple silicon, 2026-12-07): the `codex exec` process holds its
   thread's writer lock and its rollout open, as on Linux. Its helper `codex-code-mode-host` holds
   neither.
+- Codex asks the kernel to end a shell tool's command when Codex itself dies only on Linux
+  (`PR_SET_PDEATHSIG` in `codex-rs/core/src/spawn.rs`, read in its source on 2026-12-07). On macOS
+  a command that runs when Codex is ended goes on until it finishes or its output pipe breaks.
 
 ### Rollouts and context
 
@@ -707,6 +710,29 @@ with spawned test processes on Windows and Linux (WSL):
 - TTAM takes no CPU figure from sysinfo 0.40.1. Its first rate for a new entry on Windows is the
   process's CPU time since it started over the system's since boot, and it keeps a counter of 0
   when `GetProcessTimes` fails (read in its source).
+
+### Ending a process
+
+macOS has no pidfd. It signals by audit token instead (`proc_signal_with_audittoken`; macOS 27.2,
+xnu-13432, Apple silicon, 2026-12-07, and xnu-12377's published source). The token holds the PID
+and a PID version, a 32-bit counter that each new process and each exec advances. The kernel
+looks the process up by the PID, compares the version, and signals the process it found under the
+reference it holds; any mismatch answers ESRCH and sends nothing. An unprivileged program without
+entitlements gets the token of a process of the same user through `task_name_for_pid` and
+`task_info(TASK_AUDIT_TOKEN)`, also for a hardened program that is not its child, and none for
+another user's process. Observed with test processes only:
+
+- After a real PID reuse (PIDs are given out in sequence and came round after 99,306 process
+  starts, in 48 s of a tight loop), the earlier process's token did not reach the new holder.
+- An exec advances the version and keeps the creation time, so a token read before it is refused.
+- A kqueue `EVFILT_PROC` `NOTE_EXIT` watch reports the exit before the parent reaps the process, and
+  cannot be registered on a zombie.
+- The libproc wrapper answers the errno itself, not -1. Apple's header counts it as private, so
+  TTAM looks it up when it first needs it.
+
+The one difference from a pidfd: if the PID and its 32-bit version both came round again between
+reading the token and the signal, the kernel would take the new holder for the old one. That
+needs about four billion process starts within the milliseconds between the two calls.
 
 ## Provider databases
 

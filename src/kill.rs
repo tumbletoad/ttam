@@ -185,6 +185,12 @@ pub const CURSOR: Refusal = Refusal::Unverified(
     "a Cursor CLI may hold other chats",
 );
 
+/// This system offers no way to signal exactly the process TTAM checked.
+pub const UNSUPPORTED: Refusal = Refusal::Unverified(
+    "this system offers no way to signal exactly the process TTAM checked, so TTAM does not end processes here",
+    "unsupported on this system",
+);
+
 /// A Grok process may hold a session besides the one shown, as after
 /// `/new`, and TTAM learns which sessions a process holds one file at a
 /// time, never at the moment it acts.
@@ -491,6 +497,9 @@ pub fn check_row(snapshot: &Snapshot, row_id: &str, lineage: &[u32]) -> Result<T
     let Some(agent) = snapshot.agents.iter().find(|a| a.id == row_id) else {
         return Err(Refusal::NoMatch(shown(row_id)));
     };
+    if !platform::ending_supported() {
+        return Err(UNSUPPORTED);
+    }
     match agent.provider {
         Provider::Cursor => return Err(CURSOR),
         Provider::Grok => return Err(GROK),
@@ -719,19 +728,22 @@ pub fn execute(target: &Target, stop: Stop) -> TerminateReport {
     checked(target).map_or_else(|refused| refused, |armed| armed.end(stop, WAIT))
 }
 
-/// Every check before the target's process is ended, as collection: where
-/// TTAM reads a process's arguments itself, whether it is the agent's own
-/// CLI is read again, and the platform checks its identity. A command that
-/// gives up in them has sent nothing.
+/// Every check before the target's process is ended, as collection: the
+/// platform checks its identity and takes the handle the action goes
+/// through, and then, where TTAM reads a process's executable and
+/// arguments itself, whether it is the agent's own CLI is read again (see
+/// [`platform::refusal_by_arguments_now`] for why in this order). A command
+/// that gives up in them has sent nothing.
 pub(crate) fn checked(target: &Target) -> Result<platform::Armed, TerminateReport> {
     crate::watch::collecting(|| {
-        if let Some(reason) = platform::refusal_by_arguments_now(target.process, target.provider) {
-            return Err(TerminateReport {
+        let armed = platform::arm(target.process)?;
+        match platform::refusal_by_arguments_now(target.process, target.provider) {
+            Some(reason) => Err(TerminateReport {
                 outcome: Termination::Refused(reason),
                 method: "none",
-            });
+            }),
+            None => Ok(armed),
         }
-        platform::arm(target.process)
     })
 }
 
