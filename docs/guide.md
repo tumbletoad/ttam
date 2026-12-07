@@ -390,7 +390,8 @@ refused. A command-line home replaces a file home whose label would show as the 
   drive or share that went away, the home stays listed with a note and is not read meanwhile. Its
   rows leave the panes without ending and come back without starting again.
 - A home known only from a running agent is listed while an agent uses it, and removed at the first
-  complete scan that finds none. Configure it to keep it listed.
+  complete scan that finds none, also when its folder cannot be looked at, as a temporary home
+  deleted with its folder. Configure it to keep it listed.
 - When an agent's environment cannot be read, its home is unknown and a coverage note says how to
   add it.
 

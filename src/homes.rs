@@ -359,9 +359,10 @@ pub fn in_use(
 }
 
 /// Take out the homes that are no longer listed: a found home whose
-/// directory is [`Presence::Gone`], and a home found from a process whose
-/// directory is there while [`in_use`] says no process uses it. A home whose
-/// presence cannot be told stays.
+/// directory is [`Presence::Gone`], and a home found from a process that
+/// [`in_use`] says no process uses, also when its directory cannot be looked
+/// at: a temporary home deleted with the folder that held it looks so. Any
+/// other home whose presence cannot be told stays.
 pub fn prune(
     homes: &mut Vec<Home>,
     in_use: Option<&BTreeSet<Vec<u8>>>,
@@ -369,10 +370,9 @@ pub fn prune(
 ) -> Vec<Home> {
     homes
         .extract_if(.., |home| match (home.origin, looks.presence(&home.path)) {
-            (Origin::Named, _) | (_, Presence::Unknown) => false,
+            (Origin::Named, _) | (Origin::Sibling, Presence::There | Presence::Unknown) => false,
             (_, Presence::Gone) => true,
-            (Origin::Sibling, Presence::There) => false,
-            (Origin::Process, Presence::There) => {
+            (Origin::Process, Presence::There | Presence::Unknown) => {
                 in_use.is_some_and(|used| !used.contains(&crate::wire::home_key(&home.path)))
             }
         })
@@ -1489,9 +1489,9 @@ mod tests {
     }
 
     /// A home found from a process goes once a pass proves no process uses
-    /// it. A pass that proves nothing, and one that cannot look at its
-    /// directory, keep it, as they keep every home that is not found from a
-    /// process.
+    /// it, also when its directory cannot be looked at, as a temporary home
+    /// deleted with its folder. A pass that proves nothing keeps it, as every
+    /// pass keeps a home that is not found from a process.
     #[test]
     fn a_home_found_from_a_process_goes_once_no_process_is_shown_to_use_it() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1512,12 +1512,21 @@ mod tests {
         let gone = prune(&mut homes, Some(&in_use), &mut Looks::default());
         assert_eq!(gone, [unused]);
         assert_eq!(homes, [named, sibling, used]);
-        // Its directory could not be looked at: it is not known to be unused.
+        // Deleted with the folder that held it, so it cannot be looked at:
+        // kept while a process uses it or a pass proves nothing, gone once a
+        // pass proves no process does. A sibling there stays.
         let parent = mkdir(&tmp.path().join("share"));
         let behind = home("share/behind", Origin::Process);
+        let beside = home("share/beside", Origin::Sibling);
         fs::remove_dir_all(&parent).unwrap();
-        let mut homes = vec![behind.clone()];
-        prune(&mut homes, Some(&BTreeSet::new()), &mut Looks::default());
-        assert_eq!(homes, [behind]);
+        let all = vec![behind.clone(), beside.clone()];
+        let mut homes = all.clone();
+        let used = BTreeSet::from([crate::wire::home_key(&behind.path)]);
+        assert!(prune(&mut homes, Some(&used), &mut Looks::default()).is_empty());
+        assert!(prune(&mut homes, None, &mut Looks::default()).is_empty());
+        assert_eq!(homes, all);
+        let gone = prune(&mut homes, Some(&BTreeSet::new()), &mut Looks::default());
+        assert_eq!(gone, [behind]);
+        assert_eq!(homes, [beside]);
     }
 }

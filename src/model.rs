@@ -1014,8 +1014,9 @@ pub enum Origin {
     /// its directory exists.
     Sibling,
     /// Found from the environment of a running provider process: listed
-    /// while its directory exists and until a complete scan finds no
-    /// process using it (see [`crate::homes::in_use`]).
+    /// until its directory is gone, or a complete scan finds no process
+    /// using it (see [`crate::homes::in_use`]), also while its directory
+    /// cannot be looked at.
     Process,
 }
 
