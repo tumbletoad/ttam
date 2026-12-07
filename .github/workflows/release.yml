@@ -99,38 +99,31 @@ jobs:
       - run: rustup toolchain install
       - run: rustc --version
 
-      # As in check.yml.
+      - if: '!matrix.image'
+        run: cargo build --locked --release
+
+      # The runner's toolchain, whose official Linux build needs glibc 2.17, runs in the image.
+      - if: matrix.image
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e RUSTUP_HOME=/rustup -e CARGO_HOME=/cargo \
+            -v "${RUSTUP_HOME:-$HOME/.rustup}:/rustup" -v "${CARGO_HOME:-$HOME/.cargo}:/cargo" \
+            -v "$PWD:/src" -w /src "$IMAGE" bash -euo pipefail -c '
+              export PATH="/cargo/bin:$PATH"
+              ldd --version | sed -n 1p
+              cc --version | sed -n 1p
+              cargo build --locked --release'
+
+      # As in check.yml, on the runner, and the terminal check on the binary that is shipped.
       - if: matrix.test
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
       - if: matrix.test
         run: npm ci --ignore-scripts
-
-      - if: '!matrix.image'
-        run: cargo build --locked --release
-
-      # The runner's toolchain runs in the image, and so does its Node for the tests: their official
-      # Linux builds need glibc 2.17 and 2.28. The tests are built against the image's glibc too.
-      - if: matrix.image
-        env:
-          IMAGE: ${{ matrix.image }}
-          TEST: ${{ matrix.test }}
-        run: |
-          node=()
-          if [ "$TEST" = true ]; then
-            export NODE_HOME=$(dirname "$(dirname "$(command -v node)")")
-            node=(-e NODE_HOME -v "$NODE_HOME:$NODE_HOME:ro")
-          fi
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e TEST -e RUSTUP_HOME=/rustup -e CARGO_HOME=/cargo \
-            -v "${RUSTUP_HOME:-$HOME/.rustup}:/rustup" -v "${CARGO_HOME:-$HOME/.cargo}:/cargo" "${node[@]}" \
-            -v "$PWD:/src" -w /src "$IMAGE" bash -euo pipefail -c '
-              export PATH="/cargo/bin${NODE_HOME:+:$NODE_HOME/bin}:$PATH"
-              ldd --version | sed -n 1p
-              cc --version | sed -n 1p
-              cargo build --locked --release
-              if [ "$TEST" = true ]; then cargo test --locked --all-targets; fi'
-
+      - if: matrix.test
+        run: cargo test --locked --all-targets
       - if: matrix.test
         run: python3 scripts/terminal-smoke.py target/release/ttam
 
