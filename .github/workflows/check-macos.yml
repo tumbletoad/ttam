@@ -9,6 +9,7 @@ on:
       - "src/*sign_in*.rs"
       - "src/web/**"
       - tests/web.rs
+      - tests/web_page.rs
       - scripts/web-smoke.mjs
       - Cargo.toml
       - Cargo.lock
