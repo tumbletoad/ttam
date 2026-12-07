@@ -31,6 +31,10 @@ pub(super) trait OpenFile {
     /// process in another mount namespace, such as a container, can hold
     /// its own file at the same path text.
     fn identity(&self) -> io::Result<(u64, u64)>;
+    /// Whether [`Self::identity`] reaches the open file's file system,
+    /// which can hang, as a hard-mounted NFS share or a stuck FUSE daemon
+    /// does, while [`Self::path`] does not.
+    const IDENTITY_MAY_HANG: bool;
 }
 
 /// The device and inode of the file `path` names now.
@@ -132,10 +136,9 @@ where
 /// Which of `candidates` hold each of `files` open, walked with `identity`
 /// and `open_files` as [`open_targets`] takes them. A file is held by the
 /// open files that are that file, by device and inode, which `stat` reads
-/// for a path. Only an open file whose path ends in the name of a file
-/// asked about is looked up: on Linux the lookup reaches the open file's
-/// file system, which can hang, as a hard-mounted NFS share or a stuck FUSE
-/// daemon does, while reading the path does not.
+/// for a path. Where that lookup may hang, only an open file whose path
+/// ends in the name of a file asked about is looked up, so a file held
+/// through a link of another name is not found there.
 pub(super) fn file_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
     files: &[PathBuf],
     candidates: &[ProcessKey],
@@ -162,8 +165,12 @@ pub(super) fn file_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
     }
     let names: HashSet<&std::ffi::OsStr> = files.iter().filter_map(|f| f.file_name()).collect();
     let targets = open_targets(candidates, identity, open_files, |file: &F| {
-        let target = file.path()?;
-        if !target.file_name().is_some_and(|name| names.contains(name)) {
+        if F::IDENTITY_MAY_HANG
+            && !file
+                .path()?
+                .file_name()
+                .is_some_and(|name| names.contains(name))
+        {
             return Ok(None);
         }
         Ok(index.get(&file.identity()?).cloned())
@@ -314,6 +321,7 @@ mod tests {
         fn identity(&self) -> io::Result<(u64, u64)> {
             unreachable!("no open file is read")
         }
+        const IDENTITY_MAY_HANG: bool = false;
     }
 
     /// Before a process opened its first session there is nothing to ask

@@ -282,6 +282,7 @@ impl OpenFile for Descriptor {
     fn identity(&self) -> io::Result<(u64, u64)> {
         file_identity(&self.0)
     }
+    const IDENTITY_MAY_HANG: bool = true;
 }
 
 /// The descriptors of the process `pid` in `proc_root`.

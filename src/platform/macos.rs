@@ -256,6 +256,8 @@ impl OpenFile for Vnode {
     fn identity(&self) -> io::Result<(u64, u64)> {
         Ok(self.identity)
     }
+    /// libproc gave it with the path, in the same answer.
+    const IDENTITY_MAY_HANG: bool = false;
 }
 
 /// The files `pid` holds open, at most one more than the walk reads. The
@@ -757,8 +759,8 @@ mod tests {
     }
 
     /// A file is held by the running process that holds it open, by the
-    /// open file's device and inode, and only while the process that held
-    /// it is the one that runs.
+    /// open file's device and inode, also through a link of another name,
+    /// and only while the process that held it is the one that runs.
     #[test]
     fn a_file_is_held_by_the_running_process_that_holds_it_open() {
         // Under the temporary folder, which macOS reaches through a link.
@@ -768,10 +770,12 @@ mod tests {
         for file in [&held, &other] {
             std::fs::write(file, []).unwrap();
         }
+        let link = tmp.path().join("link");
+        std::fs::hard_link(&held, &link).unwrap();
         let mut child = crate::platform::tests::answering(
             std::process::Command::new("/bin/sh")
                 .args(["-c", "exec 3<\"$0\"; echo ready; sleep 30; :"])
-                .arg(&held),
+                .arg(&link),
         );
         let pid = child.id();
         let key = ProcessKey {
