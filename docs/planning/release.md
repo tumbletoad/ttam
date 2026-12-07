@@ -74,9 +74,10 @@ Every channel uses the payloads of the GitHub release, built once.
 ## Platforms
 
 - **macOS** (Apple silicon) ships in the GitHub releases, unsigned. Its process backend shows the
-  sessions of every agent app TTAM knows and ends them as on the other systems. Still to come:
-  `ttam web`, and the keychain, where Claude Code, Antigravity and Cursor keep their sign-ins.
-  Signing and notarisation, and Homebrew on macOS, wait for that.
+  sessions of every agent app TTAM knows and ends them as on the other systems. The sign-ins
+  Claude Code, Antigravity and Cursor keep in the keychain are read only with `[usage] keychain`
+  turned on, which is off by default until the app is signed and on by default from then. Still to
+  come: `ttam web`. Signing and notarisation, and Homebrew on macOS, wait for that.
 - **Arm Linux** is built and tested in CI but was not checked against a real agent app.
 - The Linux binaries are built on Ubuntu 24.04 and need its glibc or a later one.
 - Further architectures are a later decision.
