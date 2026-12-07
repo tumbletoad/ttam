@@ -1,0 +1,50 @@
+name: check-macos
+
+# The suite on macOS, apart from the required check in check.yml, whose comments explain the
+# steps both share. A pull request runs it only where it touches what differs on macOS.
+on:
+  pull_request:
+    paths:
+      - "src/platform/**"
+      - "src/*sign_in*.rs"
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .github/workflows/check-macos.yml
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# The account's few macOS runners are shared, so a newer push to a pull request cancels its older
+# run. Each run on main has a group of its own, as in check.yml.
+concurrency:
+  group: check-macos-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: check (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: rustc --version && cargo clippy --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked --all-targets
+
+      # The release build and a real terminal only on main: a pull request's run stays short.
+      - if: github.event_name == 'push'
+        run: cargo build --locked --release
+      - if: github.event_name == 'push'
+        run: python3 scripts/terminal-smoke.py target/release/ttam

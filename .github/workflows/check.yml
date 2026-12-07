@@ -9,10 +9,11 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request cancels its older run. Runs on main all finish, so every commit on
-# main gets a completed check.
+# A newer push to a pull request cancels its older run. Each run on main has a group of its own, as
+# GitHub replaces a pending run of the same group even without cancel-in-progress: every commit on
+# main gets a completed check and its binaries.
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}
+  group: check-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

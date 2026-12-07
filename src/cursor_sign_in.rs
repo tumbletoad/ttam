@@ -45,13 +45,18 @@ const STORE_VARIABLE: &str = "AGENT_CLI_CREDENTIAL_STORE";
 const CREDENTIAL_MANAGER_VARIABLE: &str = "CURSOR_CLI_WINDOWS_CREDENTIAL_MANAGER";
 
 /// What of the environment decides where the CLI keeps its sign-in, as this
-/// process inherited it, which the CLI is taken to inherit too.
-#[derive(Clone, Debug, Default)]
+/// process inherited it, which the CLI is taken to inherit too. Outside
+/// tests only [`Environment::inherited`] makes one.
+#[derive(Clone, Debug)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Environment {
     /// [`BASE_VARIABLE`].
     pub(crate) base: Option<OsString>,
     store: Option<OsString>,
     credential_manager: Option<OsString>,
+    /// The CLI keeps its sign-in in the macOS Keychain where no variable
+    /// picks another store.
+    keychain: bool,
 }
 
 impl Environment {
@@ -60,6 +65,7 @@ impl Environment {
             base: std::env::var_os(BASE_VARIABLE),
             store: std::env::var_os(STORE_VARIABLE),
             credential_manager: std::env::var_os(CREDENTIAL_MANAGER_VARIABLE),
+            keychain: cfg!(target_os = "macos"),
         }
     }
 }
@@ -67,21 +73,17 @@ impl Environment {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Platform {
     Windows,
-    Linux,
-    /// One TTAM does not read the CLI's sign-in on, macOS among them.
-    Other,
+    Unix,
 }
 
 const PLATFORM: Platform = if cfg!(windows) {
     Platform::Windows
-} else if cfg!(target_os = "linux") {
-    Platform::Linux
 } else {
-    Platform::Other
+    Platform::Unix
 };
 
 /// Where the CLI keeps its tokens, as its environment picks it. All but
-/// [`Store::Memory`] and [`Store::Unsupported`] read `auth.json` first.
+/// [`Store::Memory`] and [`Store::Keychain`] read `auth.json` first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Store {
     /// `auth.json` alone.
@@ -96,9 +98,8 @@ pub(crate) enum Store {
     /// it only when its environment has a session bus and a display, which
     /// TTAM cannot tell, so it is taken to.
     SecretService,
-    /// A platform TTAM does not read the CLI's sign-in on. On macOS the CLI
-    /// keeps it in the Keychain alone.
-    Unsupported,
+    /// The macOS Keychain, which is not read. The CLI then keeps no file.
+    Keychain,
 }
 
 impl Store {
@@ -106,14 +107,14 @@ impl Store {
         let named =
             |value: &Option<OsString>, name: &str| value.as_deref() == Some(OsStr::new(name));
         match platform {
-            Platform::Other => Self::Unsupported,
             _ if named(&environment.store, "file") => Self::File,
             _ if named(&environment.store, "memory") => Self::Memory,
+            _ if environment.keychain => Self::Keychain,
             Platform::Windows if named(&environment.credential_manager, "1") => {
                 Self::CredentialManager
             }
             Platform::Windows => Self::Dpapi,
-            Platform::Linux => Self::SecretService,
+            Platform::Unix => Self::SecretService,
         }
     }
 }
@@ -161,7 +162,7 @@ impl Place {
         let names: &[&str] = match self.store {
             Store::Dpapi => &[AUTH_FILE, PROTECTED_FILE],
             Store::File | Store::CredentialManager | Store::SecretService => &[AUTH_FILE],
-            Store::Memory | Store::Unsupported => &[],
+            Store::Memory | Store::Keychain => &[],
         };
         names.iter().map(|name| self.dir.join(name))
     }
@@ -217,7 +218,7 @@ pub type SignIn = token_usage::SignIn<()>;
 /// keeps its tokens in. A store that is not read here is never stood in for
 /// by another one.
 pub fn read(place: &Place, clock: impl FnOnce() -> u64) -> Saved {
-    if matches!(place.store, Store::Memory | Store::Unsupported) {
+    if matches!(place.store, Store::Memory | Store::Keychain) {
         return Saved::NotReadableHere;
     }
     let marked = match file(&place.dir.join(AUTH_FILE), SAVED_MAX) {
@@ -233,7 +234,7 @@ pub fn read(place: &Place, clock: impl FnOnce() -> u64) -> Saved {
     match place.store {
         Store::File => Saved::Missing,
         Store::Dpapi => protected(place, marked, clock),
-        Store::CredentialManager | Store::SecretService | Store::Memory | Store::Unsupported => {
+        Store::CredentialManager | Store::SecretService | Store::Memory | Store::Keychain => {
             Saved::NotReadableHere
         }
     }
@@ -648,6 +649,11 @@ pub(crate) mod tests {
             base: None,
             store: store.map(OsString::from),
             credential_manager: credential_manager.map(OsString::from),
+            keychain: false,
+        };
+        let keychain = |store: Option<&str>| Environment {
+            keychain: true,
+            ..environment(store, None)
         };
         let cases = [
             (Platform::Windows, None, None, Store::Dpapi),
@@ -657,12 +663,10 @@ pub(crate) mod tests {
             (Platform::Windows, Some("file"), Some("1"), Store::File),
             (Platform::Windows, Some("memory"), None, Store::Memory),
             (Platform::Windows, Some("default"), None, Store::Dpapi),
-            (Platform::Linux, None, None, Store::SecretService),
-            (Platform::Linux, None, Some("1"), Store::SecretService),
-            (Platform::Linux, Some("file"), None, Store::File),
-            (Platform::Linux, Some("memory"), None, Store::Memory),
-            (Platform::Other, None, None, Store::Unsupported),
-            (Platform::Other, Some("file"), None, Store::Unsupported),
+            (Platform::Unix, None, None, Store::SecretService),
+            (Platform::Unix, None, Some("1"), Store::SecretService),
+            (Platform::Unix, Some("file"), None, Store::File),
+            (Platform::Unix, Some("memory"), None, Store::Memory),
         ];
         for (platform, store, credential_manager, expected) in cases {
             assert_eq!(
@@ -670,6 +674,15 @@ pub(crate) mod tests {
                 expected,
                 "{platform:?} {store:?} {credential_manager:?}"
             );
+        }
+        let on_macos = [
+            (None, Store::Keychain),
+            (Some("default"), Store::Keychain),
+            (Some("file"), Store::File),
+            (Some("memory"), Store::Memory),
+        ];
+        for (store, expected) in on_macos {
+            assert_eq!(Store::of(PLATFORM, &keychain(store)), expected, "{store:?}");
         }
     }
 
@@ -748,7 +761,7 @@ pub(crate) mod tests {
             (Store::SecretService, Some(SIGNED_OUT), None, "signed out"),
             (Store::Memory, Some(&valid), damaged, "not read here"),
             (Store::Memory, None, None, "not read here"),
-            (Store::Unsupported, Some(&valid), damaged, "not read here"),
+            (Store::Keychain, Some(&valid), damaged, "not read here"),
         ];
         for &(store, auth, protected, expected) in cases {
             let (_home, place) = saved_in(store, auth, protected);
@@ -758,7 +771,7 @@ pub(crate) mod tests {
             if store != Store::Dpapi {
                 assert_eq!(reads(PROTECTED_FILE), 0, "{store:?} {auth:?}");
             }
-            if matches!(store, Store::Memory | Store::Unsupported) {
+            if matches!(store, Store::Memory | Store::Keychain) {
                 assert_eq!(reads(AUTH_FILE), 0, "{store:?}");
             }
         }
@@ -835,6 +848,23 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    /// On macOS the CLI keeps its sign-in in the Keychain, and a file
+    /// beside it is not the CLI's.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_sign_in_in_the_macos_keychain_is_not_read() {
+        let (home, dir, _) = user();
+        std::fs::write(dir.join(AUTH_FILE), plain(&token())).unwrap();
+        let environment = Environment {
+            base: None,
+            store: None,
+            ..Environment::inherited()
+        };
+        let place = Place::of(home.path(), &environment).unwrap();
+        assert!(matches!(read(&place, || BEFORE), Saved::NotReadableHere));
+        assert_eq!(crate::secret::tests::reads_under(&dir), 0);
     }
 
     #[test]

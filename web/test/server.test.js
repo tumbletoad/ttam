@@ -9,7 +9,7 @@ import { startPage } from "../page.js";
 import { SETUP, sha256 } from "./fakes.js";
 
 const BIN = process.env["TTAM_WEB_BIN"];
-const skip = BIN === undefined ? "TTAM_WEB_BIN names no ttam binary; cargo test --test web_page sets it" : false;
+const skip = BIN === undefined ? "TTAM_WEB_BIN names no ttam binary; cargo test --test web_page sets it where ttam web runs" : false;
 const INTERVAL_MS = 1000;
 /** Generous: other test suites may share the machine. */
 const WAIT_MS = 20_000;

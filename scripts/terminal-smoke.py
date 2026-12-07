@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux developer smoke test: real PTY input, resize, quit and signal restoration."""
+"""Developer smoke test: real PTY input, resize, quit and signal restoration."""
 import argparse
 import fcntl
 import json
@@ -9,8 +9,25 @@ import select
 import signal
 import struct
 import subprocess
+import sys
 import termios
 import time
+
+# The monitor's session leader: it reports the monitor's PID, then its exit status and whether the
+# terminal's attributes are as before. The kernel may revoke a terminal once its session leader
+# exits and reset its attributes, as macOS does, so only a process that outlives the monitor in
+# its session can still read them.
+LEADER = r"""
+import fcntl, os, subprocess, sys, termios
+os.setsid()
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+before = termios.tcgetattr(0)
+report = os.fdopen(int(sys.argv[1]), "w")
+monitor = subprocess.Popen(sys.argv[2:])
+print(monitor.pid, file=report, flush=True)
+code = monitor.wait()
+print(code, int(termios.tcgetattr(0) == before), file=report, flush=True)
+"""
 
 
 def drain(fd, duration):
@@ -32,15 +49,29 @@ def drain(fd, duration):
     return bytes(data)
 
 
+def exit_draining(proc, fd, timeout):
+    """What `proc`'s terminal shows until it exits. A terminal's buffer is small, about 1 KiB on macOS, and a
+    program blocked on a full one cannot write its restoration and exit."""
+    end = time.monotonic() + timeout
+    data = bytearray()
+    while proc.poll() is None and time.monotonic() < end:
+        data.extend(drain(fd, 0.05))
+    proc.wait(timeout=0.1)
+    return bytes(data + drain(fd, 0.2))
+
+
 def case(binary, mode):
     master, slave = pty.openpty()
-    before = termios.tcgetattr(slave)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
     env = dict(os.environ, TERM="xterm-256color")
-    def terminal_session():
-        os.setsid()
-        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-    proc = subprocess.Popen([binary, "--demo"], stdin=slave, stdout=slave, stderr=slave, env=env, preexec_fn=terminal_session)
+    reading, writing = os.pipe()
+    leader = subprocess.Popen(
+        [sys.executable, "-c", LEADER, str(writing), binary, "--demo"],
+        stdin=slave, stdout=slave, stderr=slave, env=env, pass_fds=(writing,),
+    )
+    os.close(writing)
+    report = os.fdopen(reading)
+    pid = int(report.readline())
     try:
         output = drain(master, 1.2)
         # The summary diamond and the footer, not the brand word: at 100 columns
@@ -54,22 +85,23 @@ def case(binary, mode):
             drain(master, 0.2)
             for rows, cols in ((50, 200), (20, 60), (40, 160), (8, 24)):
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-                os.kill(proc.pid, signal.SIGWINCH)
+                os.kill(pid, signal.SIGWINCH)
                 assert drain(master, 0.3), f"no redraw after resizing to {cols}x{rows}"
-                assert proc.poll() is None, f"monitor exited after resizing to {cols}x{rows}"
+                assert leader.poll() is None, f"monitor exited after resizing to {cols}x{rows}"
             os.write(master, b"q")
         else:
-            proc.send_signal(signal.SIGTERM)
-        proc.wait(timeout=3)
-        output += drain(master, 0.2)
-        assert proc.returncode == 0, f"exit status {proc.returncode}"
-        assert termios.tcgetattr(slave) == before, "terminal attributes were not restored"
+            os.kill(pid, signal.SIGTERM)
+        output += exit_draining(leader, master, 3)
+        code, restored = report.readline().split()
+        assert code == "0", f"exit status {code}"
+        assert restored == "1", "terminal attributes were not restored"
         assert b"\x1b[?1049l" in output, "alternate screen was not restored"
-        return {"case": mode, "exit": proc.returncode, "attributes_restored": True, "alternate_screen_restored": True}
+        return {"case": mode, "exit": 0, "attributes_restored": True, "alternate_screen_restored": True}
     finally:
-        if proc.poll() is None:
-            proc.kill()  # Only the test's own monitor process.
-            proc.wait(timeout=3)
+        if leader.poll() is None:
+            os.kill(pid, signal.SIGKILL)  # Only the test's own monitor, which its leader still waits for.
+            leader.wait(timeout=3)
+        report.close()
         os.close(master)
         os.close(slave)
 

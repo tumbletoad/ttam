@@ -118,29 +118,44 @@ const NOT_A_PROVIDER: [&str; 4] = [
     "CLAUDE_CODE_USE_POWERSHELL_TOOL",
 ];
 
-/// Whether TTAM's environment, which Claude Code would inherit, sets a
-/// variable of one of the [`FAMILIES`]. Only that is kept.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Whether Claude Code, started with TTAM's environment, may sign in with
+/// something other than the credentials file. Only that is kept. Outside
+/// tests only [`Environment::inherited`] makes one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Environment {
     other_sign_in: bool,
 }
 
 impl Environment {
+    /// On macOS Claude Code keeps the sign-in in the keychain, which TTAM
+    /// does not read.
     pub(crate) fn inherited() -> Self {
-        Self::of(std::env::vars_os())
+        Self {
+            other_sign_in: cfg!(target_os = "macos") || sets_a_family(std::env::vars_os()),
+        }
     }
 
-    /// Of the variables `variables`: one counts with any value but an empty
-    /// one, which Claude Code takes as unset.
+    /// Of the variables `variables` alone, as on a system without a
+    /// keychain.
+    #[cfg(test)]
     pub(crate) fn of<N: AsRef<std::ffi::OsStr>, V: AsRef<std::ffi::OsStr>>(
         variables: impl IntoIterator<Item = (N, V)>,
     ) -> Self {
         Self {
-            other_sign_in: variables.into_iter().any(|(name, value)| {
-                !value.as_ref().is_empty() && name.as_ref().to_str().is_some_and(of_a_family)
-            }),
+            other_sign_in: sets_a_family(variables),
         }
     }
+}
+
+/// Whether `variables` set one of the [`FAMILIES`]: with any value but an
+/// empty one, which Claude Code takes as unset.
+fn sets_a_family<N: AsRef<std::ffi::OsStr>, V: AsRef<std::ffi::OsStr>>(
+    variables: impl IntoIterator<Item = (N, V)>,
+) -> bool {
+    variables.into_iter().any(|(name, value)| {
+        !value.as_ref().is_empty() && name.as_ref().to_str().is_some_and(of_a_family)
+    })
 }
 
 /// Without regard to ASCII case: Windows finds a variable under any case of
@@ -254,14 +269,13 @@ impl Place {
     /// The stamps of the account file and the credentials file, or `None`
     /// where Claude Code may sign in with something other than the
     /// credentials file, as far as can be told before the account file is
-    /// read: on macOS it keeps the sign-in in the keychain, and a legacy
+    /// read: its environment may give it another, and a legacy
     /// `.config.json` in the home may be the account file it reads. Each
     /// comparison of the stamps looks for those files again, since one may
     /// appear at any time.
     pub(crate) fn look(&self) -> Option<Stamps> {
         let there = |path: &Path| there(std::fs::symlink_metadata(path));
-        let elsewhere = cfg!(target_os = "macos")
-            || self.environment.other_sign_in
+        let elsewhere = self.environment.other_sign_in
             || there(&self.home.join(LEGACY_CONFIG))
             || (cfg!(target_os = "linux")
                 && REMOTE_FILES
@@ -691,7 +705,6 @@ pub(crate) mod tests {
         account_file(ACCOUNT, ORGANIZATION, false)
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_sign_in_that_names_the_rows_account_and_organization_is_valid() {
         let saved = saved(
@@ -711,7 +724,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_sign_in_is_used_only_when_both_files_name_the_same_account_and_organization() {
         const OTHER_ACCOUNT: &str = "00000000-0000-4000-8000-00000000c1a1";
@@ -810,7 +822,6 @@ pub(crate) mod tests {
         ));
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn an_expired_missing_or_damaged_sign_in_says_so() {
         assert!(matches!(
@@ -868,7 +879,6 @@ pub(crate) mod tests {
     /// one that names another account or organization than the account
     /// file, also only one of the two, is still not used, and an account
     /// file without an organization still names no one.
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_proving_reader_takes_a_sign_in_without_ids_with_its_scopes_and_its_expiry() {
         let file = of_account();
@@ -1042,8 +1052,13 @@ pub(crate) mod tests {
             Some(&credentials(Some(ACCOUNT), EXPIRES_AT_MS)),
             Some(&of_account()),
         );
+        let place = Place::of(
+            home.dir.path(),
+            home.dir.path().join(".claude.json"),
+            &Environment::inherited(),
+        );
         assert!(matches!(
-            read_whole(&home.place, Rule::Named, || 0).expect("steady files"),
+            read_whole(&place, Rule::Named, || 0).expect("steady files"),
             Saved::NotReadableHere
         ));
         assert_eq!(crate::secret::tests::reads_under(home.dir.path()), 0);

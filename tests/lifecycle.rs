@@ -531,6 +531,8 @@ struct Watch(std::os::fd::OwnedFd);
 
 #[cfg(unix)]
 impl Watch {
+    /// A descriptor that becomes readable when `pid` exits.
+    #[cfg(target_os = "linux")]
     fn new(pid: u32) -> Option<Self> {
         use std::os::fd::FromRawFd;
         // SAFETY: pidfd_open takes a PID and flags and returns a new
@@ -538,6 +540,41 @@ impl Watch {
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
         // SAFETY: a non-negative result is a descriptor this process owns.
         (fd >= 0).then(|| Self(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd as i32) }))
+    }
+
+    /// A kqueue that becomes readable when `pid` exits.
+    #[cfg(target_os = "macos")]
+    fn new(pid: u32) -> Option<Self> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        // SAFETY: kqueue takes no arguments and returns a new descriptor or
+        // -1.
+        let fd = unsafe { libc::kqueue() };
+        if fd < 0 {
+            return None;
+        }
+        // SAFETY: a non-negative result is a descriptor this process owns.
+        let watch = Self(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) });
+        let change = libc::kevent {
+            ident: pid as libc::uintptr_t,
+            filter: libc::EVFILT_PROC,
+            flags: libc::EV_ADD,
+            fflags: libc::NOTE_EXIT,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        // SAFETY: one valid change and no event list for the duration of
+        // the call. Registering fails when no process holds `pid`.
+        let added = unsafe {
+            libc::kevent(
+                watch.0.as_raw_fd(),
+                &change,
+                1,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+            )
+        };
+        (added == 0).then_some(watch)
     }
 
     fn gone_within(&self, limit: Duration) -> bool {

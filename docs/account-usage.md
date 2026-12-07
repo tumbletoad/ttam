@@ -198,7 +198,8 @@ for the user.
   Manager (`CURSOR_CLI_WINDOWS_CREDENTIAL_MANAGER=1`): TTAM still uses one in `auth.json` first, as
   the CLI does, but cannot read those stores, so on Linux it reads only `auth.json`. A sign-in kept
   in memory (`AGENT_CLI_CREDENTIAL_STORE=memory`), one that `APPDATA` or `XDG_CONFIG_HOME` moves,
-  and macOS: there no sign-in is read. TTAM reads these variables in its own environment, and the
+  and one in the macOS Keychain, where the CLI keeps it unless `AGENT_CLI_CREDENTIAL_STORE=file`:
+  there no sign-in is read. TTAM reads these variables in its own environment, and the
   account says why it has no reading.
 
 ## Grok
