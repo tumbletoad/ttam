@@ -2305,9 +2305,11 @@ pub(crate) mod tests {
             Self::run(std::env::current_exe().unwrap(), None)
         }
 
-        /// A sleeper that reads as a Claude CLI: the test binary run
-        /// through a link named `claude`. (macOS kills a copy of a system
-        /// program at its start.)
+        /// A sleeper that reads as a Claude CLI: the test binary run as
+        /// `claude`. macOS names a program by whichever of its hard links
+        /// any process looked up last, so there it is a copy. Elsewhere it
+        /// is a hard link: Linux cannot run a copy that a test forking
+        /// meanwhile holds open for writing.
         pub(crate) fn claude() -> Self {
             let near = std::env::current_exe().unwrap();
             let dir = tempfile::tempdir_in(near.parent().unwrap()).unwrap();
@@ -2316,7 +2318,11 @@ pub(crate) mod tests {
             } else {
                 "claude"
             });
-            std::fs::hard_link(&near, &claude).unwrap();
+            if cfg!(target_os = "macos") {
+                std::fs::copy(&near, &claude).unwrap();
+            } else {
+                std::fs::hard_link(&near, &claude).unwrap();
+            }
             Self::run(claude, Some(dir))
         }
 
@@ -2496,7 +2502,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir_in(near.parent().unwrap()).unwrap();
         let line = [
             "-c",
-            "echo ready; sleep 30; :",
+            "read x; echo \"$x\"; read y",
             "x",
             "--log-file",
             "",

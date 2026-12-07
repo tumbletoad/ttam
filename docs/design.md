@@ -754,6 +754,9 @@ with spawned test processes on Windows and Linux (WSL):
 
 ### Command lines and CPU time
 
+- On macOS 27 (Apple silicon, 2026-12-07) `proc_pidpath` names a program with several hard links
+  by whichever of its names any process looked up last, not the one it was started through, so an
+  agent started through a hard link can read under its other name.
 - sysinfo 0.40.1 drops empty arguments on Linux and keeps an earlier list when a read gives none, so
   TTAM reads an agy, a native codex or a Cursor CLI process's arguments itself from
   `/proc/<pid>/cmdline`, and takes them only when a second read gives the same list.
