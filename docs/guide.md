@@ -293,8 +293,9 @@ On macOS (Apple silicon) TTAM shows Claude Code and Codex sessions, those T3 Cod
 them; a Claude Code session that T3 Code hosts is named after its thread. Known limits:
 
 - `ttam web` is not there yet.
-- Ending a Codex session leaves a tool command it was running to finish on its own; on Linux Codex
-  ends it.
+- On Linux, Codex asks for SIGTERM to be sent to a tool command it started when Codex itself ends,
+  which the command can ignore. macOS has no such request, so a tool command a Codex session was
+  running may go on after the session is ended.
 - Antigravity, Cursor CLI and Grok CLI sessions are not checked: COVERAGE says that TTAM cannot
   ask which process holds their session files there.
 - A Claude Code registration names its process's start to the second, so a Claude Code process

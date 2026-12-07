@@ -270,9 +270,11 @@ letter case, since Windows finds a variable under any case of its name.
 - Codex 0.174.0 on macOS 27 (Apple silicon, 2026-12-07): the `codex exec` process holds its
   thread's writer lock and its rollout open, as on Linux. Its helper `codex-code-mode-host` holds
   neither.
-- Codex asks the kernel to end a shell tool's command when Codex itself dies only on Linux
-  (`PR_SET_PDEATHSIG` in `codex-rs/core/src/spawn.rs`, read in its source on 2026-12-07). On macOS
-  a command that runs when Codex is ended goes on until it finishes or its output pipe breaks.
+- On Linux Codex asks the kernel to send SIGTERM to the process of a shell tool's command when
+  Codex dies (`PR_SET_PDEATHSIG` in `codex-rs/core/src/spawn.rs`, read in its source on
+  2026-12-07). That process can ignore it, and the processes it starts get nothing. macOS has no
+  such request, so there a command that runs when Codex is ended goes on until it finishes or its
+  output pipe breaks.
 
 ### Rollouts and context
 
