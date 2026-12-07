@@ -107,8 +107,10 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: |
+          # The toolchain and Cargo's own programs are read-only; Cargo's registry is not.
+          cargo_home=${CARGO_HOME:-$HOME/.cargo}
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e RUSTUP_HOME=/rustup -e CARGO_HOME=/cargo \
-            -v "${RUSTUP_HOME:-$HOME/.rustup}:/rustup" -v "${CARGO_HOME:-$HOME/.cargo}:/cargo" \
+            -v "${RUSTUP_HOME:-$HOME/.rustup}:/rustup:ro" -v "$cargo_home:/cargo" -v "$cargo_home/bin:/cargo/bin:ro" \
             -v "$PWD:/src" -w /src "$IMAGE" bash -euo pipefail -c '
               export PATH="/cargo/bin:$PATH"
               ldd --version | sed -n 1p
