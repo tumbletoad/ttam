@@ -15,8 +15,11 @@ is `Cargo.toml`'s and the tag is on a commit on main. Only the owner decides tha
   `THIRD-PARTY-LICENSES.txt`. Other programs may pin a release by these names, so they stay.
 - **Build.** Each binary is built once from the tagged commit on its own system (`ubuntu-24.04`,
   `ubuntu-24.04-arm`, `macos-15`, `windows-2025`), with `--locked`, the pinned toolchain and no
-  build cache. The tests run on Arm Linux there, as no other workflow builds for it. The Windows
-  binary carries its C runtime (`.cargo/config.toml`).
+  build cache. The Linux binaries are built on those runners inside PyPA's `manylinux_2_28` image
+  of their architecture (AlmaLinux 8, glibc 2.28, GCC 14), pinned by digest, so they link against
+  a real glibc 2.28: the floor of Node's official Linux binaries too. The tests run on the Arm
+  Linux runner, as no other workflow builds for Arm, and the terminal check runs both Linux
+  binaries that are shipped. The Windows binary carries its C runtime (`.cargo/config.toml`).
 - **Notices.** cargo-about writes the licence notices of every crate the binaries are built from.
   `scripts/release/about.toml` lists the licences TTAM can ship under; a crate under any other
   licence stops the release until the owner decides. The copyright notices in the crates' source
@@ -26,7 +29,9 @@ is `Cargo.toml`'s and the tag is on a commit on main. Only the owner decides tha
 - **Archives.** One job packs every archive with `scripts/release/package.py`: fixed order, the
   commit's time, fixed permissions and no owner, so the same binaries give the same archive bytes.
 - **Checks.** Each archive is unpacked on its own system, checked against `SHA256SUMS` and its
-  file list, and runs `ttam --version` and `ttam --demo --once`.
+  file list, and runs `ttam --version` and `ttam --demo --once`. A Linux binary must need no
+  glibc symbol newer than 2.28, and runs both commands again in a Debian 10 container (glibc
+  2.28), pinned by digest.
 - **Trust.** Every archive gets a GitHub artifact attestation, signed through Sigstore's public
   instance. No long-lived secret or signing key exists; only the attesting job can mint an OIDC
   token and only the publishing job can write to the repository.
@@ -79,5 +84,5 @@ Every channel uses the payloads of the GitHub release, built once.
   turned on, which is off by default until the app is signed and on by default from then. Signing
   and notarisation, and Homebrew on macOS, are still to come.
 - **Arm Linux** is built and tested in CI but was not checked against a real agent app.
-- The Linux binaries are built on Ubuntu 24.04 and need its glibc or a later one.
+- The Linux binaries need glibc 2.28 or later. There is no musl build.
 - Further architectures are a later decision.

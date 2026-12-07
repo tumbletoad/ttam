@@ -79,10 +79,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # The Linux binaries are built in PyPA's manylinux_2_28 image (AlmaLinux 8, glibc 2.28, GCC
+        # 14) of the runner's architecture, pinned by digest (tag 2026.12.05-4), so that they link
+        # against a real glibc 2.28 and run on it and every later one.
         include: &platforms
-          - { platform: linux-x64, os: ubuntu-24.04, binary: ttam }
+          - { platform: linux-x64, os: ubuntu-24.04, binary: ttam,
+              image: "quay.io/pypa/manylinux_2_28_x86_64@sha256:d325f4e0a9735c2dd2f37e20ebd5e3c062ad21de0f33cdb8b932d094662f0c05" }
           # No other workflow builds for Arm Linux, so its tests run here.
-          - { platform: linux-arm64, os: ubuntu-24.04-arm, binary: ttam, test: true }
+          - { platform: linux-arm64, os: ubuntu-24.04-arm, binary: ttam, test: true,
+              image: "quay.io/pypa/manylinux_2_28_aarch64@sha256:30c76996869faa6f490fd7f77ba3f67a87618addce04f32e7c5ce0e012777b46" }
           - { platform: darwin-arm64, os: macos-15, binary: ttam }
           - { platform: win-x64, os: windows-2025, binary: ttam.exe }
     steps:
@@ -93,9 +98,30 @@ jobs:
       # The toolchain of rust-toolchain.toml. No build cache: a release is built from nothing.
       - run: rustup toolchain install
       - run: rustc --version
-      - run: cargo build --locked --release
 
-      # As in check.yml.
+      - if: '!matrix.image'
+        run: cargo build --locked --release
+
+      # The runner's toolchain, whose official Linux build needs glibc 2.17, runs in the image.
+      - if: matrix.image
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          # The toolchain and Cargo's own programs are read-only; Cargo's registry is not.
+          cargo_home=${CARGO_HOME:-$HOME/.cargo}
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e RUSTUP_HOME=/rustup -e CARGO_HOME=/cargo \
+            -v "${RUSTUP_HOME:-$HOME/.rustup}:/rustup:ro" -v "$cargo_home:/cargo" -v "$cargo_home/bin:/cargo/bin:ro" \
+            -v "$PWD:/src" -w /src "$IMAGE" bash -euo pipefail -c '
+              export PATH="/cargo/bin:$PATH"
+              ldd --version | sed -n 1p
+              cc --version | sed -n 1p
+              cargo build --locked --release'
+
+      # The terminal check, with a real PTY, on the Linux binary that is shipped.
+      - if: matrix.image
+        run: python3 scripts/terminal-smoke.py target/release/ttam
+
+      # As in check.yml, on the runner.
       - if: matrix.test
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -104,8 +130,6 @@ jobs:
         run: npm ci --ignore-scripts
       - if: matrix.test
         run: cargo test --locked --all-targets
-      - if: matrix.test
-        run: python3 scripts/terminal-smoke.py target/release/ttam
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -229,13 +253,34 @@ jobs:
           test "$(tar -tzf "$dir.tar.gz")" = "$(printf '%s\n' "$dir/" "$dir/ttam" "$dir/LICENSE" "$dir/THIRD-PARTY-LICENSES.txt")"
           tar -xzf "$dir.tar.gz"
           ls -l "$dir"
-          if [ "$RUNNER_OS" = Linux ]; then
-            echo "Needs glibc $(objdump -T "$dir/ttam" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1 | cut -d_ -f2) or later"
-          fi
           test "$("$dir/ttam" --version)" = "ttam $VERSION"
           "$dir/ttam" --demo --once > demo.txt
           head -5 demo.txt
           test -s demo.txt
+
+      # The glibc the Linux archives promise: no symbol the binary needs is newer, and the binary
+      # runs on Debian 10, whose glibc is that version, pinned by digest.
+      - if: runner.os == 'Linux'
+        working-directory: ${{ runner.temp }}/check
+        env:
+          GLIBC: "2.28"
+          OLD_LINUX: debian@sha256:bb3dc79fddbca7e8903248ab916bb775c96ec61014b3d02b4f06043b604726dc # buster-slim
+        run: |
+          set -euo pipefail
+          dir="ttam-$VERSION-$PLATFORM"
+          needs=$(objdump -T "$dir/ttam" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' | cut -d_ -f2 | sort -uV | tail -1)
+          echo "$PLATFORM needs glibc $needs or later" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$(printf '%s\n' "$needs" "$GLIBC" | sort -V | tail -1)" != "$GLIBC" ]; then
+            echo "::error::$dir/ttam needs glibc $needs, above the $GLIBC the release promises."
+            exit 1
+          fi
+          docker run --rm -e GLIBC -e VERSION -v "$PWD/$dir:/ttam:ro" "$OLD_LINUX" sh -euc '
+            test "$(getconf GNU_LIBC_VERSION)" = "glibc $GLIBC"
+            test "$(/ttam/ttam --version)" = "ttam $VERSION"
+            /ttam/ttam --demo --once > /tmp/demo.txt
+            test -s /tmp/demo.txt
+            head -5 /tmp/demo.txt'
+          echo "$PLATFORM runs on Debian 10 (glibc $GLIBC)" >> "$GITHUB_STEP_SUMMARY"
 
       - if: runner.os == 'Windows'
         working-directory: ${{ runner.temp }}
