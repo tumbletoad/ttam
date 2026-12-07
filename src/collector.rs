@@ -2518,6 +2518,59 @@ mod tests {
         assert_ne!(again, first);
     }
 
+    /// A short-lived process may name a home in a folder that is deleted
+    /// with it, which then cannot be looked at. The home is listed while the
+    /// process runs, stays while a pass cannot prove it unused, and goes,
+    /// with its account entry, in the first complete pass without the
+    /// process. A configured home deleted the same way stays.
+    #[test]
+    fn a_deleted_home_found_from_a_process_goes_once_no_process_uses_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, temp_dir) = homes_beside_temp(&tmp);
+        let adopted = made_home(&root.join("launch"), "codex");
+        let named = made_home(&root.join("share"), "named");
+        let mut config = synthetic_config(vec![]);
+        config.homes[Provider::Codex] = vec![named.clone()];
+        let mut collector = Collector::new(config, Admission::Queued);
+        collector.temp_dir = temp_dir;
+        collector.sign_ins = crate::sign_in::SignIns::new(None, None);
+        let pass = |collector: &mut Collector, processes: Vec<ProcessInfo>, missed: Missed| {
+            let snapshot = collector.collect_from(
+                ProcessSnapshot {
+                    processes,
+                    missed,
+                    ..ProcessSnapshot::default()
+                },
+                Instant::now(),
+                UsageMode::Cached,
+            );
+            let homes: Vec<String> = snapshot.homes.iter().map(|h| h.id.clone()).collect();
+            let rows: Vec<String> = snapshot
+                .account_usage
+                .iter()
+                .map(|row| row.home_id.clone())
+                .collect();
+            (homes, rows)
+        };
+        let ids = |homes: &[&Home]| {
+            let ids: Vec<String> = homes.iter().map(|h| h.id(Provider::Codex)).collect();
+            (ids.clone(), ids)
+        };
+        let (both, named_only) = (ids(&[&named, &adopted]), ids(&[&named]));
+        let used = || vec![codex_in(Some(&adopted))];
+        assert_eq!(pass(&mut collector, used(), Missed::default()), both);
+        for home in [&adopted, &named] {
+            std::fs::remove_dir_all(home.path.parent().unwrap()).unwrap();
+        }
+        // Its process runs, or a pass may have missed one.
+        assert_eq!(pass(&mut collector, used(), Missed::default()), both);
+        assert_eq!(pass(&mut collector, vec![], Missed::All), both);
+        let missed = Missed::Pids([4_100_003].into());
+        assert_eq!(pass(&mut collector, vec![], missed), both);
+        assert_eq!(pass(&mut collector, vec![], Missed::default()), named_only);
+        assert_eq!(collector.homes()[Provider::Codex], [named]);
+    }
+
     /// The rows of a home found from a process end once, in the pass that
     /// takes the home out after its process ended, and no row of it stays.
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]

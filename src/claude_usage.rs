@@ -71,7 +71,12 @@ const USAGE_WORDS: Words = Words {
     signed_out: "Claude Code was signed out, so no sign-in is saved in this home.",
     without_quota: "This Claude account does not expose subscription usage limits.",
     sign_in_unreadable: "The saved Claude sign-in could not be read, changed while it was read, or names another account or organization than the account file.",
-    not_read_here: "Claude's usage service is not asked here: Claude Code may sign in with something other than this home's credentials file.",
+    keyring: concat!(
+        "Claude Code keeps its sign-in in ",
+        crate::token_usage::keyring!(),
+        ", which TTAM does not read."
+    ),
+    elsewhere: "Claude Code may sign in with something other than this home's credentials file.",
     unreachable: "Claude's usage service could not be reached.",
     rejected: "Claude's usage service did not accept the saved sign-in.",
     forbidden: "Claude's usage service refused the request (HTTP 403).",
@@ -91,7 +96,12 @@ pub static WORDS: Words = USAGE_WORDS;
 pub static RESETS: Words = Words {
     unnamed: "The saved Claude sign-in or the account file names no account or no organization, so the sign-in cannot be tied to this account and its resets are not asked.",
     without_quota: "This Claude sign-in has no usage resets to ask for.",
-    not_read_here: "Usage resets are not read here: Claude Code may sign in with something other than this home's credentials file.",
+    keyring: concat!(
+        "Usage resets are not read: Claude Code keeps its sign-in in ",
+        crate::token_usage::keyring!(),
+        ", which TTAM does not read."
+    ),
+    elsewhere: "Usage resets are not read here: Claude Code may sign in with something other than this home's credentials file.",
     no_windows: "Claude's usage service did not say how many usage resets the account holds.",
     ..USAGE_WORDS
 };
@@ -327,7 +337,7 @@ impl ClaudeReader {
                 self.ask(place, sign_in, row, &mut web, cancel)
             }
             Some(
-                saved::Saved::NotReadableHere
+                saved::Saved::NotReadableHere(_)
                 | saved::Saved::Missing
                 | saved::Saved::SignedOut
                 | saved::Saved::Unnamed
@@ -477,9 +487,9 @@ impl ClaudeReader {
             hook();
         }
         match place.look() {
-            Some(now) if now == *stamps => Ok(()),
-            Some(_) => Err(Failure::SignInUnreadable),
-            None => Err(Failure::NotReadHere),
+            Ok(now) if now == *stamps => Ok(()),
+            Ok(_) => Err(Failure::SignInUnreadable),
+            Err(failure) => Err(failure),
         }
     }
 
@@ -498,7 +508,12 @@ impl ClaudeReader {
     pub fn resets(&self, place: &Place, expected: Account, cancel: Cancel<'_>) -> Query<Found> {
         match expected {
             Account::Named(_) => {}
-            Account::NotRead => return Query::Unreadable(Failure::NotReadHere),
+            Account::NotRead => {
+                // The account file itself could not be read: nothing says
+                // that the sign-in is anywhere else.
+                let failure = place.look().err().unwrap_or(Failure::SignInUnreadable);
+                return Query::Unreadable(failure);
+            }
             Account::Unnamed | Account::Absent => {
                 return Query::NotAsked(expected, NotAsked::Unnamed);
             }
@@ -770,6 +785,7 @@ pub(crate) mod tests {
     use crate::claude_sign_in::{CREDENTIALS_FILE, Environment};
     use crate::http::{HttpError, Transport};
     use crate::token_usage::Unavailable;
+    use crate::token_usage::Unread;
     use std::path::Path;
     use std::sync::{Arc, Mutex};
 
@@ -1086,10 +1102,10 @@ pub(crate) mod tests {
                 Query::NotAsked(account, NotAsked::Unnamed) if account == unnamed
             ));
         }
-        // One the check could not read is not read here either.
+        // One the check could not read is unreadable, not kept elsewhere.
         assert!(matches!(
             reader.resets(&home.place, Account::NotRead, &running()),
-            Query::Unreadable(Failure::NotReadHere)
+            Query::Unreadable(Failure::SignInUnreadable)
         ));
         assert_eq!(crate::secret::tests::reads_under(home.dir.path()), reads);
         assert_eq!(crate::token_usage::tests::asked_with(TOKEN), 0);
@@ -1243,7 +1259,7 @@ pub(crate) mod tests {
             ),
             ("CLAUDE_CODE_REMOTE", "CLAUDE_CODE_REMOTE_SYNTHETIC"),
         ];
-        let not_read = |environment: &[(&str, &str)], files: &dyn Fn(&Path)| {
+        let not_read = |environment: &[(&str, &str)], files: &dyn Fn(&Path), store: Unread| {
             let (transport, asked) = scripted(vec![]);
             let home = home_in(&valid(), Environment::of(environment.iter().copied()));
             files(home.dir.path());
@@ -1252,7 +1268,10 @@ pub(crate) mod tests {
             let query = reader.resets(&home.place, Account::Named(id(ACCOUNT)), &running());
             let case = format!("{environment:?}");
             assert!(
-                matches!(query, Query::Unreadable(Failure::NotReadHere)),
+                matches!(
+                    query,
+                    Query::Unreadable(Failure::NotReadHere(found)) if found == store
+                ),
                 "{case}: {query:?}"
             );
             assert!(asked.lock().unwrap().is_empty(), "{case}");
@@ -1260,34 +1279,51 @@ pub(crate) mod tests {
         };
         for (known, invented) in families {
             for name in [known, invented] {
-                not_read(&[(name, "1")], &|_| {});
+                not_read(&[(name, "1")], &|_| {}, Unread::Elsewhere);
             }
         }
         // Windows finds a variable under any case of its name, and lists it
         // as it was set.
-        not_read(&[("anthropic_api_key", "1")], &|_| {});
-        not_read(&[("Claude_Code_Use_Bedrock", "1")], &|_| {});
+        not_read(&[("anthropic_api_key", "1")], &|_| {}, Unread::Elsewhere);
+        not_read(
+            &[("Claude_Code_Use_Bedrock", "1")],
+            &|_| {},
+            Unread::Elsewhere,
+        );
         // The files that say the sign-in is kept elsewhere, looked at for
         // each query.
-        not_read(&[], &|home| {
-            std::fs::write(home.join(".config.json"), "{}").unwrap();
-        });
+        not_read(
+            &[],
+            &|home| {
+                std::fs::write(home.join(".config.json"), "{}").unwrap();
+            },
+            Unread::Elsewhere,
+        );
+        // The account file says the Credential Manager holds the sign-in.
         #[cfg(windows)]
-        not_read(&[], &|home| {
-            std::fs::write(
-                home.join(".claude.json"),
-                account_file(ACCOUNT, ORGANIZATION, true),
-            )
-            .unwrap();
-        });
+        not_read(
+            &[],
+            &|home| {
+                std::fs::write(
+                    home.join(".claude.json"),
+                    account_file(ACCOUNT, ORGANIZATION, true),
+                )
+                .unwrap();
+            },
+            Unread::Keyring,
+        );
         #[cfg(target_os = "linux")]
         for remote in [".oauth_token", ".api_key"] {
-            not_read(&[], &|home| {
-                std::fs::write(home.join("remote").join(remote), "synthetic").unwrap();
-            });
+            not_read(
+                &[],
+                &|home| {
+                    std::fs::write(home.join("remote").join(remote), "synthetic").unwrap();
+                },
+                Unread::Elsewhere,
+            );
         }
         assert_eq!(
-            RESETS.failure(Failure::NotReadHere),
+            RESETS.failure(Failure::NotReadHere(Unread::Elsewhere)),
             "Usage resets are not read here: Claude Code may sign in with something other than this home's credentials file."
         );
         // A plain environment, one of an enclosing session and an empty
@@ -1401,7 +1437,7 @@ pub(crate) mod tests {
                 crate::account_usage::tests::set_before_open(None);
                 let failure = match change {
                     Change::Grown(_) => Failure::SignInUnreadable,
-                    Change::Marker => Failure::NotReadHere,
+                    Change::Marker => Failure::NotReadHere(Unread::Elsewhere),
                 };
                 let (asks, failed) = match at {
                     At::AfterTheAnswer => {
@@ -1434,10 +1470,10 @@ pub(crate) mod tests {
     }
 
     /// A file that says the sign-in is kept elsewhere and cannot be looked
-    /// for counts as one that is there: nothing is read or asked.
+    /// for leaves the sign-in unreadable: nothing is read or asked.
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_remote_sign_in_that_cannot_be_looked_for_counts_as_there() {
+    fn a_remote_sign_in_that_cannot_be_looked_for_is_unreadable() {
         use std::os::unix::fs::PermissionsExt;
         let (transport, asked) = scripted(vec![]);
         let home = home(&valid());
@@ -1454,7 +1490,7 @@ pub(crate) mod tests {
         // A process that may look into any folder cannot be denied here.
         let Some(query) = query else { return };
         assert!(
-            matches!(query, Query::Unreadable(Failure::NotReadHere)),
+            matches!(query, Query::Unreadable(Failure::SignInUnreadable)),
             "{query:?}"
         );
         assert!(asked.lock().unwrap().is_empty());

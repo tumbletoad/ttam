@@ -40,7 +40,7 @@ use crate::model::{
     Provider, ResetCredits, Resets, Unusable, now_ms,
 };
 use crate::sign_in::{Account, AccountId, ClaudeConfigDir, Generation, SignIn, SignIns, Unknown};
-use crate::token_usage::{Failure, NotAsked, Query, TurnedAway, Words};
+use crate::token_usage::{Failure, NotAsked, Query, TurnedAway, Unread, Words};
 use crate::watch::{Subject, reading};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -243,7 +243,7 @@ impl Reader {
                         reader.read(&place, expected, cancel)
                     }),
                     None => Box::new(|_: crate::http::Cancel<'_>| {
-                        Query::Unreadable(Failure::NotReadHere)
+                        Query::Unreadable(Failure::NotReadHere(Unread::Elsewhere))
                     }),
                 }
             }
@@ -254,7 +254,7 @@ impl Reader {
                         reader.read(&place, expected, cancel)
                     }),
                     None => Box::new(|_: crate::http::Cancel<'_>| {
-                        Query::Unreadable(Failure::NotReadHere)
+                        Query::Unreadable(Failure::NotReadHere(Unread::Elsewhere))
                     }),
                 }
             }
@@ -447,9 +447,10 @@ enum Attempt {
     /// TTAM proved the home's credential to be another account's or another
     /// organization's than the sign-in names, as `why` says.
     Disowned(&'static str),
-    /// Claude Code was started to renew the home's expired sign-in and did
-    /// not: why, as the row says it.
-    NotRenewed(&'static str),
+    /// The home's sign-in cannot be used, as `why` says, and the row says
+    /// it in these words: a sign-in kept where TTAM does not read it, or an
+    /// expired one the provider was started to renew and did not.
+    Unusable(Unusable, &'static str),
 }
 
 /// What a query's worker hands its slot.
@@ -756,7 +757,7 @@ impl Fault {
             Self::Query(failure, _) => match failure {
                 Failure::Rejected => true,
                 Failure::SignInUnreadable
-                | Failure::NotReadHere
+                | Failure::NotReadHere(_)
                 | Failure::Unreachable
                 | Failure::Forbidden
                 | Failure::Refused { .. }
@@ -870,7 +871,7 @@ fn transition(seen: Seen, unread: bool, fact: &mut Fact, at: Instant, attempt: A
             next.read_again = true;
         }
         Attempt::Disowned(why) => fact.failed(Fault::Disowned(why)),
-        Attempt::NotRenewed(reason) => fact.unusable(Unusable::Expired, reason),
+        Attempt::Unusable(why, reason) => fact.unusable(why, reason),
     }
     next
 }
@@ -2079,8 +2080,10 @@ impl LiveUsageService {
                             {
                                 return endpoint_attempt(words, query, answer).into();
                             }
-                            let not_renewed =
-                                Attempt::NotRenewed(crate::antigravity_usage::NOT_RENEWED);
+                            let not_renewed = Attempt::Unusable(
+                                Unusable::Expired,
+                                crate::antigravity_usage::NOT_RENEWED,
+                            );
                             if !renewal.due {
                                 return not_renewed.into();
                             }
@@ -3065,6 +3068,9 @@ fn endpoint_attempt<R>(
             why,
             words,
         },
+        Query::Unreadable(Failure::NotReadHere(unread)) => {
+            Attempt::Unusable(Unusable::NotReadHere, words.unread(unread))
+        }
         Query::Unreadable(why) => Attempt::Unreadable(words.failure(why).into()),
     }
 }
@@ -3276,8 +3282,8 @@ fn renew(
                 crate::claude_usage::NOT_RENEWED
             };
             (
-                Some(Attempt::NotRenewed(reason)),
-                Some(Attempt::NotRenewed(reason)),
+                Some(Attempt::Unusable(Unusable::Expired, reason)),
+                Some(Attempt::Unusable(Unusable::Expired, reason)),
             )
         }
         _ => (None, None),
@@ -3301,7 +3307,10 @@ fn credentials(sign_ins: &SignIns, home: &Home) -> Option<Option<Stamp>> {
 
 /// [`credentials`] of the sign-in saved in `place`.
 fn credentials_in(place: &crate::claude_sign_in::Place) -> Option<Option<Stamp>> {
-    place.look().map(|stamps| stamps.credentials().cloned())
+    place
+        .look()
+        .ok()
+        .map(|stamps| stamps.credentials().cloned())
 }
 
 /// The usage `reading` of `provider`'s `home`, said in its `words`.
@@ -5692,6 +5701,9 @@ pub(crate) mod tests {
             row.status.error.as_deref(),
             Some(crate::account_usage::UNKNOWN_HOME)
         );
+        // The home is listed, so the text does not say that none was found.
+        let text = crate::ui::format_usage(&report.account_usage, report.captured_at_ms);
+        assert!(!text.contains("home was found"), "{text}");
         assert!(!report.complete());
         assert!(!home.path.join("synthetic-calls").exists());
     }
@@ -7494,7 +7506,10 @@ pub(crate) mod tests {
             .filter(|row| row.status.unusable == Some(Unusable::Expired))
             .count();
         assert_eq!(expired, if cfg!(windows) { 2 } else { 1 }, "{rows:?}");
-        for row in rows.iter().filter(|row| row.status.unusable.is_some()) {
+        for row in rows
+            .iter()
+            .filter(|row| row.status.unusable == Some(Unusable::Expired))
+        {
             assert_eq!(row.status.unavailable.as_deref(), Some(AGY_WORDS.expired));
         }
     }
@@ -7751,7 +7766,7 @@ pub(crate) mod tests {
     /// Not knowing where the CLI keeps the sign-in is neither a damaged one
     /// nor none at all.
     #[test]
-    fn a_cursor_sign_in_kept_where_ttam_does_not_look_is_unknown_and_asks_nothing() {
+    fn a_cursor_sign_in_ttam_does_not_read_is_neither_failed_nor_missing_and_asks_nothing() {
         let temp = TempDir::new().unwrap();
         cursor_sign_in(temp.path(), "synthetic|cursor-one", 4_000_000_000);
         let (cursor, asked) = scripted(vec![period_usage()], false);
@@ -7761,10 +7776,11 @@ pub(crate) mod tests {
         let rows = settle(&mut service, 1000, &[]);
         let row = &rows[0];
         assert_eq!(row.observed_at_ms, None);
-        assert_eq!(row.status.unavailable, None, "{row:?}");
+        assert_eq!(row.status.unusable, Some(Unusable::NotReadHere), "{row:?}");
+        assert_eq!(row.status.error, None);
         assert_eq!(
-            row.status.error.as_deref(),
-            Some(crate::cursor_usage::WORDS.not_read_here)
+            row.status.unavailable.as_deref(),
+            Some(crate::cursor_usage::WORDS.elsewhere)
         );
         assert_eq!(asked.load(Ordering::SeqCst), 0);
         let report = crate::usage::UsageReport::new(
@@ -7777,7 +7793,7 @@ pub(crate) mod tests {
             vec![],
             1000,
         );
-        assert!(!report.complete());
+        assert!(report.complete());
     }
 
     #[test]
@@ -10308,8 +10324,8 @@ pub(crate) mod tests {
 
     /// A home where Claude Code may read another account file is not read
     /// for its resets, on every platform: the row's resets say so in
-    /// `error`, as every provider's sign-in that is not read here does, and
-    /// nothing is asked.
+    /// `unavailable`, as every provider's sign-in that is not read here
+    /// does, and nothing is asked.
     #[test]
     fn a_claude_home_with_a_legacy_configuration_file_reads_no_sign_in_and_says_so() {
         let temp = TempDir::new().unwrap();
@@ -10330,7 +10346,11 @@ pub(crate) mod tests {
         let resets = row.reset_credits.expect("asked");
         assert_eq!(
             (resets.reading, resets.unavailable, resets.error.as_deref()),
-            (None, None, Some(crate::claude_usage::RESETS.not_read_here))
+            (
+                None,
+                Some(crate::claude_usage::RESETS.elsewhere.into()),
+                None
+            )
         );
         assert_eq!(asked.load(Ordering::SeqCst), 0);
         let credentials = home.path.join(crate::claude_sign_in::CREDENTIALS_FILE);
@@ -11620,7 +11640,7 @@ pub(crate) mod tests {
     // a test must not read.
     #[cfg(not(windows))]
     #[test]
-    fn a_default_home_without_its_token_file_is_unknown_here_not_without_plan_usage() {
+    fn a_default_home_without_its_token_file_is_elsewhere_not_without_plan_usage() {
         let user = TempDir::new().unwrap();
         let home = home(&user.path().join(".gemini"), "antigravity-cli");
         let (google, asked) = scripted(vec![summary()], false);
@@ -11630,8 +11650,9 @@ pub(crate) mod tests {
         let rows = settle(&mut service, 1000, &[]);
         let row = &rows[0];
         assert_eq!(row.observed_at_ms, None);
-        assert_eq!(row.status.unavailable, None, "{row:?}");
-        assert_eq!(row.status.error.as_deref(), Some(AGY_WORDS.not_read_here));
+        assert_eq!(row.status.unusable, Some(Unusable::NotReadHere), "{row:?}");
+        assert_eq!(row.status.error, None);
+        assert_eq!(row.status.unavailable.as_deref(), Some(AGY_WORDS.keyring));
         assert_eq!(asked.load(Ordering::SeqCst), 0);
         let report = crate::usage::UsageReport::new(
             vec![crate::model::HomeInfo::of(
@@ -11643,7 +11664,7 @@ pub(crate) mod tests {
             vec![],
             1000,
         );
-        assert!(!report.complete());
+        assert!(report.complete());
         let text = crate::ui::format_usage(&rows, 1000);
         assert!(!text.contains("no plan usage"), "{text}");
     }

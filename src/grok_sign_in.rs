@@ -11,7 +11,7 @@ use crate::account_usage::{Stamp, native_stamp, open_regular, regular_stamp};
 use crate::http::Bearer;
 use crate::secret::{Raw, file};
 use crate::sign_in::Account;
-use crate::token_usage::{self, Claims, Expiry, Object, lenient, object, stated, unix_ms};
+use crate::token_usage::{self, Claims, Expiry, Object, Unread, lenient, object, stated, unix_ms};
 use serde::Deserialize;
 use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::fmt;
@@ -78,7 +78,7 @@ enum Setting {
 /// variable gives the CLI another service's key.
 fn without_xai_login(without_login: bool) -> Saved {
     if without_login {
-        Saved::NotReadableHere
+        Saved::NotReadableHere(Unread::Elsewhere)
     } else {
         Saved::Missing
     }
@@ -113,8 +113,8 @@ fn variable(name: &str) -> Setting {
 /// far as its bytes tell: wherever a name stands, in a table, a key, an
 /// experiment's patch, a value or a comment, in any case. Which file wins
 /// and whether a setting applies is the CLI's to work out, not TTAM's. An
-/// escape in a quoted key could spell a name, and a file that is not UTF-8
-/// is no TOML the CLI reads, so either counts as naming one.
+/// escape in a quoted key could spell a name, so it counts as naming one,
+/// and so does a file that is not UTF-8, which cannot be told.
 fn names_sign_in(bytes: &[u8]) -> bool {
     let named = VARIABLE_FAMILIES
         .iter()
@@ -256,7 +256,16 @@ impl Place {
             match raw {
                 Raw::Found(secret) if !names_sign_in(secret.bytes()) => {}
                 Raw::Missing => {}
-                Raw::Found(_) | Raw::NotRead => return Err(Saved::NotReadableHere),
+                Raw::Found(secret) if std::str::from_utf8(secret.bytes()).is_ok() => {
+                    return Err(Saved::NotReadableHere(Unread::Elsewhere));
+                }
+                // A damaged or refused file leaves the sign-in untold, as a
+                // sign-in file TTAM cannot read does.
+                Raw::Found(_) | Raw::NotRead => {
+                    return Err(Saved::Unreadable {
+                        account: Some(Account::NotRead),
+                    });
+                }
                 Raw::Failed => return Err(Saved::Unreadable { account: None }),
             }
         }
@@ -336,7 +345,7 @@ pub(crate) fn account(place: &Place) -> Option<Account> {
 fn parse(bytes: &[u8], now_ms: u64, without_login: bool) -> Saved {
     match object::<Logins<IgnoredAny>>(bytes) {
         None => Saved::Unreadable { account: None },
-        Some(Logins { others: 1.., .. }) => Saved::NotReadableHere,
+        Some(Logins { others: 1.., .. }) => Saved::NotReadableHere(Unread::Elsewhere),
         Some(Logins { xai: None, .. }) => without_xai_login(without_login),
         Some(_) => match object::<Logins<Object<Login>>>(bytes) {
             Some(Logins {
@@ -803,7 +812,10 @@ pub(crate) mod tests {
         ] {
             let (_dir, place) = home(&json);
             assert!(
-                matches!(read(&place, || BEFORE), Saved::NotReadableHere),
+                matches!(
+                    read(&place, || BEFORE),
+                    Saved::NotReadableHere(Unread::Elsewhere)
+                ),
                 "{json}"
             );
             assert_eq!(super::account(&place), Some(Account::NotRead));
@@ -892,7 +904,7 @@ pub(crate) mod tests {
             let (_dir, place) = configured(auth, &key);
             let saved = read(&place.unwrap(), || BEFORE);
             assert!(
-                matches!(saved, Saved::NotReadableHere),
+                matches!(saved, Saved::NotReadableHere(Unread::Elsewhere)),
                 "{auth:?}: {saved:?}"
             );
             let (_dir, place) = configured(auth, &Environment::default());
@@ -992,20 +1004,29 @@ pub(crate) mod tests {
                 .collect();
             let (saved, reads) = read_with_files(&bytes);
             assert!(
-                matches!(saved, Saved::NotReadableHere),
+                matches!(saved, Saved::NotReadableHere(Unread::Elsewhere)),
                 "{files:?}: {saved:?}"
             );
             assert_eq!(reads, 0, "{files:?}");
         }
     }
 
-    /// A file that cannot be told is taken as one that names a setting.
+    /// A damaged configuration, one too large, or one that is no file, is
+    /// a sign-in that cannot be read, not one kept where TTAM does not look.
     #[test]
-    fn a_configuration_that_cannot_be_told_leaves_the_file_unread() {
+    fn a_configuration_that_cannot_be_read_is_an_unreadable_sign_in() {
         let large = "#".repeat(CONFIG_MAX + 1);
         for content in [b"[ui]\ntheme = \"\xff\"\n".as_slice(), large.as_bytes()] {
             let (saved, reads) = read_with_files(&[("config.toml", content)]);
-            assert!(matches!(saved, Saved::NotReadableHere), "{saved:?}");
+            assert!(
+                matches!(
+                    saved,
+                    Saved::Unreadable {
+                        account: Some(Account::NotRead)
+                    }
+                ),
+                "{saved:?}"
+            );
             assert_eq!(reads, 0);
         }
         let (saved, _) = read_with_files(&[("config.toml", "#".repeat(CONFIG_MAX).as_bytes())]);
@@ -1014,7 +1035,12 @@ pub(crate) mod tests {
         std::fs::write(dir.path().join(AUTH_FILE), valid()).unwrap();
         std::fs::create_dir(dir.path().join("requirements.toml")).unwrap();
         let place = Place::of(dir.path(), &Environment::default()).unwrap();
-        assert!(matches!(read(&place, || BEFORE), Saved::NotReadableHere));
+        assert!(matches!(
+            read(&place, || BEFORE),
+            Saved::Unreadable {
+                account: Some(Account::NotRead)
+            }
+        ));
     }
 
     /// The keys the CLI writes in normal use name no setting that picks the
@@ -1095,8 +1121,40 @@ auth_token_ttl = 3600
         std::os::unix::fs::symlink(&target, dir.path().join("config.toml")).unwrap();
         assert!(matches!(
             read(&place.unwrap(), || BEFORE),
-            Saved::NotReadableHere
+            Saved::NotReadableHere(Unread::Elsewhere)
         ));
+    }
+
+    /// A configuration TTAM is refused is a sign-in it cannot read, and the
+    /// sign-in file is left unread.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_configuration_is_an_unreadable_sign_in() {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = tempfile::tempdir().unwrap();
+        let (dir, place) = configured(Some(&valid()), &Environment::default());
+        std::os::unix::fs::symlink(
+            locked.path().join("grok.toml"),
+            dir.path().join("config.toml"),
+        )
+        .unwrap();
+        std::fs::set_permissions(locked.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let refused = std::fs::canonicalize(dir.path().join("config.toml"))
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
+        let saved = refused.then(|| read(&place.unwrap(), || BEFORE));
+        std::fs::set_permissions(locked.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A process that may look into any folder cannot be refused here.
+        let Some(saved) = saved else { return };
+        assert!(
+            matches!(
+                saved,
+                Saved::Unreadable {
+                    account: Some(Account::NotRead)
+                }
+            ),
+            "{saved:?}"
+        );
+        assert_eq!(crate::secret::tests::reads_under(dir.path()), 0);
     }
 
     /// The other login decides, so the xAI login's token is not even
@@ -1109,7 +1167,10 @@ auth_token_ttl = 3600
         );
         let (_dir, place) = home(&json);
         let copies = crate::http::tests::copies();
-        assert!(matches!(read(&place, || BEFORE), Saved::NotReadableHere));
+        assert!(matches!(
+            read(&place, || BEFORE),
+            Saved::NotReadableHere(Unread::Elsewhere)
+        ));
         assert_eq!(crate::http::tests::copies(), copies);
     }
 

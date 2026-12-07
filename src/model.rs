@@ -980,6 +980,11 @@ pub enum Unusable {
     /// It names no account, so whose usage its token would read is unknown.
     #[serde(rename = "names_no_account")]
     Unnamed,
+    /// It may be kept where TTAM does not read it, such as the macOS
+    /// keychain, or a setting or second login picks one TTAM does not read.
+    /// Whether one is saved is unknown. Nothing failed.
+    #[serde(rename = "not_read_here")]
+    NotReadHere,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -1010,8 +1015,9 @@ pub enum Origin {
     /// its directory exists.
     Sibling,
     /// Found from the environment of a running provider process: listed
-    /// while its directory exists and until a complete scan finds no
-    /// process using it (see [`crate::homes::in_use`]).
+    /// until its directory is gone, or a complete scan finds no process
+    /// using it (see [`crate::homes::in_use`]), also while its directory
+    /// cannot be looked at.
     Process,
 }
 

@@ -6,7 +6,7 @@
 use crate::account_usage::same_path;
 use crate::secret::{Raw, Secret, file};
 use crate::sign_in::Account;
-use crate::token_usage::{self, Object, Token, object, unix_ms};
+use crate::token_usage::{self, Object, Token, Unread, object, unix_ms};
 use serde::Deserialize;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -97,7 +97,7 @@ pub fn read(place: &Place, clock: impl FnOnce() -> u64) -> (Saved, Store) {
         Place::DefaultHome(path) => match file(path, SAVED_MAX) {
             Raw::Missing => match keyring(path) {
                 Some(raw) => (raw, Store::CredentialManager),
-                None => return (Saved::NotReadableHere, Store::TokenFile),
+                None => return (Saved::NotReadableHere(Unread::Keyring), Store::TokenFile),
             },
             raw => (raw, Store::TokenFile),
         },
@@ -521,7 +521,7 @@ pub(crate) mod tests {
         let home = user.path().join(".gemini").join("antigravity-cli");
         assert!(matches!(
             read(&Place::of(&home, Some(user.path())), || 0).0,
-            Saved::NotReadableHere
+            Saved::NotReadableHere(Unread::Keyring)
         ));
     }
 

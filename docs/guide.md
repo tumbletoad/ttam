@@ -105,6 +105,7 @@ edge the reading's state:
 | `! refused · cached 6m` | the service turned TTAM away, and TTAM waits before it asks again |
 | `! unseen · cached 25m` | the home could not be looked at |
 | `⊘ expired · cached 3h00` | the sign-in has expired |
+| `⊘ sign-in not read` | the sign-in may be kept where TTAM does not read it, such as the macOS keychain; the note names the store when TTAM knows it |
 | `⊘ no plan usage` | the account has no plan usage to read, such as an API key sign-in |
 | `◌ asking` | the first query is running; `◌` before a state means a query runs |
 | `— not read` | no reading and no query |
@@ -389,7 +390,8 @@ refused. A command-line home replaces a file home whose label would show as the 
   drive or share that went away, the home stays listed with a note and is not read meanwhile. Its
   rows leave the panes without ending and come back without starting again.
 - A home known only from a running agent is listed while an agent uses it, and removed at the first
-  complete scan that finds none. Configure it to keep it listed.
+  complete scan that finds none, also when its folder cannot be looked at, as a temporary home
+  deleted with its folder. Configure it to keep it listed.
 - When an agent's environment cannot be read, its home is unknown and a coverage note says how to
   add it.
 

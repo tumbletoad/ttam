@@ -1306,6 +1306,32 @@ pub fn plan_states_at(now: u64) -> Snapshot {
         path: "/home/demo/share/.codex".into(),
         present: None,
     });
+    // Antigravity's sign-in in a store TTAM does not read. The note names
+    // one store, so the frames are the same on every system.
+    let agy = "/home/demo/.gemini/antigravity-cli";
+    let elsewhere = AccountUsage {
+        provider: Provider::Antigravity,
+        home_id: crate::wire::home_id_in_style(Provider::Antigravity, agy, false),
+        source: "Antigravity quota summary".into(),
+        ..codex(
+            "antigravity",
+            None,
+            AccountStatus {
+                unavailable: error(
+                    "No token file here: Antigravity keeps its sign-in in the system keyring, which TTAM does not read.",
+                ),
+                unusable: Some(Unusable::NotReadHere),
+                ..AccountStatus::default()
+            },
+        )
+    };
+    s.homes.push(HomeInfo {
+        id: elsewhere.home_id.clone(),
+        provider: Provider::Antigravity,
+        label: elsewhere.profile.clone(),
+        path: agy.into(),
+        present: Some(true),
+    });
     s.account_usage.extend([
         capped,
         codex(
@@ -1351,6 +1377,7 @@ pub fn plan_states_at(now: u64) -> Snapshot {
         ),
         unread,
         unseen,
+        elsewhere,
     ]);
     s
 }

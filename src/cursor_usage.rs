@@ -25,6 +25,21 @@ const MINUTE_MS: u64 = 60_000;
 const AUTO: &str = "Auto and Composer";
 const OTHER_MODELS: &str = "Other models";
 
+/// On Linux the CLI uses the keyring only where it has a session bus and a
+/// display, which TTAM cannot tell.
+#[cfg(any(target_os = "macos", windows))]
+macro_rules! keeps {
+    () => {
+        "keeps"
+    };
+}
+#[cfg(not(any(target_os = "macos", windows)))]
+macro_rules! keeps {
+    () => {
+        "may keep"
+    };
+}
+
 pub static WORDS: Words = Words {
     expired: "Sign-in expired: start the Cursor CLI. Any Cursor CLI launch renews the saved sign-in.",
     unnamed: "The Cursor CLI sign-in names no account, so whose usage it would read is unknown and nothing is asked.",
@@ -32,7 +47,14 @@ pub static WORDS: Words = Words {
     signed_out: "The Cursor CLI was signed out, so no sign-in is saved for this user.",
     without_quota: "This Cursor CLI sign-in holds no access token, for example an API key, so its plan usage is not asked.",
     sign_in_unreadable: "The saved Cursor CLI sign-in could not be read.",
-    not_read_here: "The Cursor CLI may keep its sign-in where TTAM does not read it, such as a keyring or another folder, so whether one is saved is unknown.",
+    keyring: concat!(
+        "The Cursor CLI ",
+        keeps!(),
+        " its sign-in in ",
+        crate::token_usage::keyring!(),
+        ", which TTAM does not read."
+    ),
+    elsewhere: "The Cursor CLI's settings keep its sign-in in memory or where TTAM does not read it.",
     unreachable: "Cursor's usage service could not be reached.",
     rejected: "Cursor's usage service did not accept the saved sign-in.",
     forbidden: "Cursor's usage service refused the request (HTTP 403).",
@@ -657,7 +679,7 @@ pub(crate) mod tests {
                         NotAsked::Unavailable(Unavailable::SignedOut)
                     )
                 ),
-                "not read here" => matches!(query, Query::Unreadable(Failure::NotReadHere)),
+                "not read here" => matches!(query, Query::Unreadable(Failure::NotReadHere(_))),
                 _ => matches!(query, Query::Unreadable(Failure::SignInUnreadable)),
             };
             assert!(matched, "{case}: {query:?}");
@@ -693,7 +715,8 @@ pub(crate) mod tests {
         texts.extend(
             [
                 Failure::SignInUnreadable,
-                Failure::NotReadHere,
+                Failure::NotReadHere(crate::token_usage::Unread::Keyring),
+                Failure::NotReadHere(crate::token_usage::Unread::Elsewhere),
                 Failure::Unreachable,
                 Failure::Rejected,
                 Failure::Forbidden,
