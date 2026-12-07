@@ -300,7 +300,7 @@ jobs:
 
           \`\`\`sh
           sha256sum --ignore-missing -c SHA256SUMS    # on macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
-          gh attestation verify ttam-$VERSION-linux-x64.tar.gz --repo $GH_REPO
+          gh attestation verify ttam-$VERSION-linux-x64.tar.gz --repo $GH_REPO --signer-workflow $GH_REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG
           \`\`\`
           EOF
             gh release create "$TAG" --draft --verify-tag --title "TTAM $VERSION" \

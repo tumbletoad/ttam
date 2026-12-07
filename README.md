@@ -47,7 +47,8 @@ repository's release workflow built it:
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS    # on macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
-gh attestation verify ttam-<version>-linux-x64.tar.gz --repo tumbletoad/ttam
+gh attestation verify ttam-<version>-linux-x64.tar.gz --repo tumbletoad/ttam \
+  --signer-workflow tumbletoad/ttam/.github/workflows/release.yml --source-ref refs/tags/v<version>
 ```
 
 The macOS binary is not signed yet: download it with `curl -LO` or `gh release download`, or
