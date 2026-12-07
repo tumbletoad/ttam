@@ -659,14 +659,18 @@ pub(crate) mod tests {
         assert_eq!(search_list(), before, "the search list changed");
         // No timeout and no lock on sleep: it stays unlocked while it is read.
         assert!(tool(&["set-keychain-settings", path]).success());
+        // Names no app uses, so that no lookup here can find a real item,
+        // whichever keychain the tool searches.
+        let saved = Item::of("ttam-test-saved", "ttam-test");
+        let absent = Item::of("ttam-test-absent", "ttam-test");
         let token = "synthetic-token";
         assert!(
             tool(&[
                 "add-generic-password",
                 "-s",
-                "cursor-access-token",
+                &saved.service,
                 "-a",
-                "cursor-user",
+                &saved.account,
                 "-w",
                 token,
                 path
@@ -674,11 +678,14 @@ pub(crate) mod tests {
             .success()
         );
         let keychain = Keychain::with(Path::new(TOOL), file.clone(), TIME_LIMIT);
-        assert_eq!(run(&keychain), ("found", Some(token.as_bytes().to_vec())));
-        assert!(matches!(
-            keychain.read(&Item::antigravity(), 64, &[]),
-            Read::Missing
-        ));
+        let Read::Found(secret) = keychain.read(&saved, 64, &[]) else {
+            panic!("the saved item was not read");
+        };
+        assert!(
+            secret.bytes() == token.as_bytes(),
+            "another secret was read"
+        );
+        assert!(matches!(keychain.read(&absent, 64, &[]), Read::Missing));
         assert_eq!(search_list(), before, "the search list changed");
     }
 
