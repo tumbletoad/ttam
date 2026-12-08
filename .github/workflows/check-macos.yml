@@ -7,6 +7,7 @@ on:
     paths:
       - "crates/ttam-core/src/platform/**"
       - "crates/ttam-core/src/*sign_in*.rs"
+      - crates/ttam-core/src/keychain.rs
       - "crates/ttam/src/web/**"
       - crates/ttam/tests/web.rs
       - crates/ttam/tests/web_page.rs

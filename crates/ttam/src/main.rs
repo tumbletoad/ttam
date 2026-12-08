@@ -81,11 +81,12 @@ struct Options {
     no_live_usage: bool,
     /// On macOS, read the sign-ins that Claude Code, Antigravity and the
     /// Cursor CLI keep in the login keychain for account usage, through
-    /// Apple's security tool, whatever `[usage] keychain` says. macOS may ask
-    /// for the login password.
+    /// Apple's security tool, also when `[usage] keychain = false`. On by
+    /// default.
     #[arg(long)]
     keychain: bool,
-    /// Read no sign-in from the macOS keychain, also when configured.
+    /// Read no sign-in from the macOS keychain, whatever `[usage] keychain`
+    /// says.
     #[arg(long)]
     no_keychain: bool,
     #[arg(

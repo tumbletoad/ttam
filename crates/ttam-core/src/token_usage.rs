@@ -300,11 +300,11 @@ macro_rules! keyring {
 pub(crate) use keyring;
 
 /// How a sentence about a sign-in kept in [`keyring`] ends. On macOS TTAM
-/// reads the keychain when the user turns that on.
+/// reads the keychain unless that is turned off.
 #[cfg(target_os = "macos")]
 macro_rules! keyring_unread {
     () => {
-        ", which TTAM reads only with [usage] keychain = true or --keychain."
+        ", and reading it is turned off."
     };
 }
 #[cfg(not(target_os = "macos"))]

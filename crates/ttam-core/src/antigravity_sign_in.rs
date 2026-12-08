@@ -218,6 +218,10 @@ fn with_credential<T>(
 /// `None`: the keyring is not read on this platform.
 #[cfg(windows)]
 fn keyring(token_file: &Path) -> Option<Raw> {
+    #[cfg(any(test, feature = "test-support"))]
+    if crate::test_support::bounded() {
+        return None;
+    }
     let raw = with_credential(token_file, |_, blob| {
         if blob.is_empty() {
             Raw::Missing
@@ -313,6 +317,10 @@ pub(crate) enum Keyring {
 /// mark differs from `known`, and the token never is.
 #[cfg(windows)]
 pub(crate) fn keyring_account(token_file: &Path, known: Option<KeyMark>) -> Keyring {
+    #[cfg(any(test, feature = "test-support"))]
+    if crate::test_support::bounded() {
+        return Keyring::NotReadHere;
+    }
     with_credential(token_file, |written_ms, blob| {
         entry(blob, written_ms, known)
     })
@@ -555,6 +563,59 @@ pub(crate) mod tests {
             panic!("not valid");
         };
         assert!(sign_in.token.is(TOKEN));
+    }
+
+    /// The default home in `user_home`, with no token file and a stand-in
+    /// for its Credential Manager entry.
+    #[cfg(windows)]
+    fn in_the_credential_manager(user_home: &Path) -> PathBuf {
+        let home = user_home.join(".gemini").join("antigravity-cli");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join(CREDENTIAL_MANAGER),
+            saved_json("consumer", EXPIRY),
+        )
+        .unwrap();
+        home
+    }
+
+    /// A build bounded to a test's fixture reads no Credential Manager
+    /// entry, also of a default home in the fixture: the entry is not in
+    /// any folder. Unbounded, the same home's entry is read.
+    #[cfg(windows)]
+    #[test]
+    fn a_bounded_build_reads_no_credential_manager_entry() {
+        let user = tempfile::tempdir().unwrap();
+        let home = in_the_credential_manager(user.path());
+        let place = Place::of(&home, Some(user.path()));
+        assert!(matches!(
+            read(&place, &[], || AN_HOUR_BEFORE),
+            (Saved::Valid(_), Store::CredentialManager)
+        ));
+        let fixture = tempfile::tempdir().unwrap();
+        crate::test_support::bounded_child(
+            "antigravity_sign_in::tests::bounded_credential_manager",
+            fixture.path(),
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "run by a_bounded_build_reads_no_credential_manager_entry"]
+    fn bounded_credential_manager() {
+        let Some(fixture) = std::env::var_os(crate::test_support::HOMES) else {
+            return;
+        };
+        let user = Path::new(&fixture);
+        let home = in_the_credential_manager(user);
+        assert!(matches!(
+            read(&Place::of(&home, Some(user)), &[], || AN_HOUR_BEFORE).0,
+            Saved::NotReadableHere(Unread::Keyring)
+        ));
+        assert_eq!(
+            keyring_account(&home.join(TOKEN_FILE), None),
+            Keyring::NotReadHere
+        );
     }
 
     #[cfg(not(windows))]

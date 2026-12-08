@@ -38,19 +38,48 @@ pub fn isolated<'a>(command: &'a mut Command, fixture: &Path) -> &'a mut Command
         .env(HOMES, fixture)
 }
 
-/// Whether `path` may be listed as a home: in a build bounded by [`HOMES`],
-/// only beneath that folder.
-pub(crate) fn admitted(path: &Path) -> bool {
+/// The folder this build is bounded to by [`HOMES`], if any.
+fn bound() -> Option<&'static Path> {
     static BOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
     BOUND
         .get_or_init(|| std::env::var_os(HOMES).map(|dir| resolved(Path::new(&dir))))
-        .as_ref()
-        .is_none_or(|bound| {
-            let bound = crate::wire::home_key(bound);
-            resolved(path)
-                .ancestors()
-                .any(|dir| crate::wire::home_key(dir) == bound)
-        })
+        .as_deref()
+}
+
+/// Whether this build is bounded by [`HOMES`]. A bounded build reads no
+/// secret store of the system, the macOS keychain or the Windows
+/// Credential Manager: no folder bounds them.
+pub(crate) fn bounded() -> bool {
+    bound().is_some()
+}
+
+/// Whether `path` may be listed as a home: in a build bounded by [`HOMES`],
+/// only beneath that folder.
+pub(crate) fn admitted(path: &Path) -> bool {
+    bound().is_none_or(|bound| {
+        let bound = crate::wire::home_key(bound);
+        resolved(path)
+            .ancestors()
+            .any(|dir| crate::wire::home_key(dir) == bound)
+    })
+}
+
+/// What the ignored test `name` of this binary does in a child process
+/// bounded by [`HOMES`] to `fixture`. Only the systems with a secret store
+/// that a folder does not bound have such a test.
+#[cfg(all(test, any(target_os = "macos", windows)))]
+pub(crate) fn bounded_child(name: &str, fixture: &Path) -> std::process::Output {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--ignored", "--test-threads=1"])
+        .env(HOMES, fixture)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{name}: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    output
 }
 
 /// `path` with its longest existing beginning resolved, so a home that does

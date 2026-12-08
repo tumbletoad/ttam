@@ -101,8 +101,8 @@ pub(crate) enum Store {
     /// it only when its environment has a session bus and a display, which
     /// TTAM cannot tell, so it is taken to.
     SecretService,
-    /// The macOS keychain, read only when the user turns that on. The CLI
-    /// then keeps no file.
+    /// The macOS keychain, read unless that is turned off. The CLI then
+    /// keeps no file.
     Keychain,
 }
 
