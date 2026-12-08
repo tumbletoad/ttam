@@ -47,7 +47,8 @@ codegen-units = 1
 strip = "debuginfo"
 
 # An app that embeds the core ships its program and counts every megabyte, so the program
-# `ttam-core` keeps no symbols. `ttam` keeps its own, so that a panic's backtrace names functions.
+# `ttam-core` keeps only the symbols its loader needs. `ttam` keeps its symbol table, so that a
+# panic's backtrace names functions.
 [profile.release.package.ttam-core]
 opt-level = "s"
 strip = "symbols"

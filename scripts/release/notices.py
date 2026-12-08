@@ -22,9 +22,9 @@ each program's notices end with the sections of its crates.
 
 `write` writes source-notices.txt for both programs: review the new notices and their files'
 licences before committing it. `check` fails when the notices in an archive of VERSION in DIST
-name a crate the program is not built from or lack one it is, or lack one of its crates' source
-notices, so a dependency update that brings a new notice stops the release until the list is
-written again. Standard library only.
+are not byte for byte the ones its program is built with, or lack a notice a scan of its crates'
+sources finds, so a dependency update that brings a new notice stops the release until the list
+is written again. Standard library only.
 """
 
 import json
@@ -199,14 +199,6 @@ def packaged(archive: Path) -> str:
         return t.extractfile(member).read().decode("utf-8")
 
 
-def named(text: str) -> set[str]:
-    """The crates the notices name: under each licence's "Used by:" and each source section."""
-    crates = set(re.findall(rf"^{SOURCES}(.+)$", text, re.M))
-    for used in re.findall(r"^Used by:\n((?:  .+\n)+)", text, re.M):
-        crates.update(line.strip() for line in used.splitlines())
-    return crates
-
-
 def section(text: str, crate: str) -> str:
     start = text.find(HEAD.format(crate))
     if start < 0:
@@ -225,14 +217,14 @@ def check(version: str, dist: Path) -> None:
         if not archives:
             sys.exit(f"no archive of {program} {version} in {dist}")
         data = inventory(program)
-        built = {key(c["package"]) for c in data["crates"]}
+        expected = render(program, data)
         texts = {a.name: packaged(a) for a in archives}
         for archive, text in texts.items():
-            missing, extra = sorted(built - named(text)), sorted(named(text) - built)
-            if missing or extra:
+            if text != expected:
                 failed += 1
-                print(f"{archive} lacks {missing} and names {extra}, which it is not built from")
-        print(f"{program}: {len(built)} crates, named in {len(texts)} archives' notices")
+                print(f"{archive}: its notices are not the ones {program} is built with")
+        print(f"{program}: {len(data['crates'])} crates, {len(texts)} archives")
+        # Read from the crates' sources again, not from source-notices.txt.
         for crate, found in source_notices(data).items():
             print(f"{crate}: {len(found)} notices beyond its licence texts")
             for notice, file in found.items():
@@ -241,12 +233,11 @@ def check(version: str, dist: Path) -> None:
                 failed += bool(absent)
     if failed:
         sys.exit(
-            f"{failed} failures. A crate missing from the notices or one too many: pack them again "
-            "with `notices.py PROGRAM OUT`. A source notice missing: run "
-            "`python3 scripts/release/notices.py write`, review the new notices and the licences "
-            "of their files, and commit source-notices.txt."
+            f"{failed} failures. Notices that differ: pack them again with `notices.py PROGRAM "
+            "OUT`. A source notice missing: run `python3 scripts/release/notices.py write`, review "
+            "the new notices and the licences of their files, and commit source-notices.txt."
         )
-    print("Every archive's notices name exactly its program's crates, with their source notices.")
+    print("Every archive holds its program's notices, with every source notice of its crates.")
 
 
 if __name__ == "__main__":

@@ -208,8 +208,28 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # Each archive's notices name exactly the crates its program is built from, and every
-      # copyright notice in their sources is under its crate.
+      # Every archive against SHA256SUMS, and the contract's archive against the tree it was packed
+      # from: its member list, and each file the same bytes. The programs' archives are checked on
+      # their own systems.
+      - env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/dist" && sha256sum -c SHA256SUMS)
+          root="ttam-json-$VERSION"
+          files=(LICENSE schemas/*.json conversations/query-usage-on.jsonl conversations/query-usage-off.jsonl)
+          diff <(tar -tzf "$RUNNER_TEMP/dist/$root.tar.gz" | sort) \
+            <(printf "$root/%s\n" "" schemas/ conversations/ "${files[@]}" | sort)
+          mkdir "$RUNNER_TEMP/json"
+          tar -xzf "$RUNNER_TEMP/dist/$root.tar.gz" -C "$RUNNER_TEMP/json"
+          for file in "${files[@]}"; do
+            source=$file
+            case $file in conversations/*) source=tests/fixtures/json/${file#conversations/} ;; esac
+            cmp "$source" "$RUNNER_TEMP/json/$root/$file"
+          done
+
+      # Each archive holds exactly the notices its program is built with, and every copyright
+      # notice in its crates' sources is under its crate.
       - env:
           VERSION: ${{ needs.version.outputs.version }}
         run: python3 scripts/release/notices.py check "$VERSION" "$RUNNER_TEMP/dist"
@@ -274,7 +294,7 @@ jobs:
             tar -xzf "$dir.tar.gz"
             ls -l "$dir"
           done
-          sh "$GITHUB_WORKSPACE/scripts/release/run.sh" "$VERSION" "$PLATFORM"
+          sh "$GITHUB_WORKSPACE/scripts/release/run.sh" "$VERSION" "${GITHUB_SHA::12}" "$PLATFORM"
 
       # The glibc the Linux archives promise: no symbol a program needs is newer, and both run on
       # Debian 10, whose glibc is that version, pinned by digest.
@@ -294,10 +314,11 @@ jobs:
               exit 1
             fi
           done
-          docker run --rm -e GLIBC -e VERSION -e PLATFORM -v "$PWD:/check:ro" -w /check \
+          docker run --rm -e GLIBC -e VERSION -e BUILD="${GITHUB_SHA::12}" -e PLATFORM \
+            -v "$PWD:/check:ro" -w /check \
             -v "$GITHUB_WORKSPACE/scripts/release/run.sh:/run.sh:ro" "$OLD_LINUX" sh -euc '
               test "$(getconf GNU_LIBC_VERSION)" = "glibc $GLIBC"
-              sh /run.sh "$VERSION" "$PLATFORM"'
+              sh /run.sh "$VERSION" "$BUILD" "$PLATFORM"'
           echo "$PLATFORM runs on Debian 10 (glibc $GLIBC)" >> "$GITHUB_STEP_SUMMARY"
 
       # The README's check, then the programs run from Git Bash.
@@ -324,7 +345,7 @@ jobs:
           }
       - if: runner.os == 'Windows'
         working-directory: ${{ runner.temp }}/check
-        run: sh "$GITHUB_WORKSPACE/scripts/release/run.sh" "$VERSION" "$PLATFORM"
+        run: sh "$GITHUB_WORKSPACE/scripts/release/run.sh" "$VERSION" "${GITHUB_SHA::12}" "$PLATFORM"
 
   # GitHub's build provenance for every archive, signed through Sigstore's public instance. Not for
   # a rehearsal: its archives must never carry this repository's attestation.
