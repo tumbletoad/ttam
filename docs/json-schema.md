@@ -19,6 +19,7 @@ TTAM's machine-readable output is its wire contract. This page is its field refe
 | `ttam --demo usage --json` | one synthetic usage report |
 | `ttam query` | [lines](#lines-ttam-query-and-ttam-stream): a hello, then one snapshot or error per request |
 | `ttam stream` | [lines](#lines-ttam-query-and-ttam-stream): a hello, then one snapshot per interval |
+| `ttam-core query` | [lines](#lines-ttam-query-and-ttam-stream) as `ttam query` |
 
 - [Versioning](#versioning)
 - [Numbers](#numbers)
@@ -661,6 +662,9 @@ that is not live (`status.live` false) can be old: compare `observed_at_ms` with
 
 `ttam query` is a child process that a consumer starts and talks to over its standard input and
 output: the consumer asks for a snapshot, and TTAM answers with one. How often it asks is its pace.
+`ttam-core query`, the program of [TTAM Core](embedding.md), writes and reads the same lines by the
+same rules. Its settings are its arguments: where this section names the configuration, it has
+none.
 
 - Between requests no pass runs and it waits for its input, while an account query that an earlier
   pass started may still finish.
@@ -803,9 +807,9 @@ When it says so is not part of the contract. Today:
 or usage queries are off for this process. Then it is `cached`, never an error. It does not say
 whether a query started. Usage queries are off:
 
-- with `--no-live-usage`;
-- with `[usage] live = false` and no `--live-usage`;
-- or with `usage = false` for every provider.
+- in `ttam query`, with `--no-live-usage`, with `[usage] live = false` and no `--live-usage`, or
+  with `usage = false` for every provider;
+- in `ttam-core query`, without `--live-usage`, or with `--no-usage` for every provider.
 
 The flags win over the file, as in [Account usage](account-usage.md).
 
@@ -874,9 +878,10 @@ One writer and a queue of 8 lines.
 `ttam stream` writes `hello`, then one snapshot line per pass, with `id` null. It reads nothing on
 standard input.
 
-- **Interval.** `--interval`, else `interval_seconds`, else 1 second on Linux and 3 on Windows, is
-  the least time between the starts of two passes: when a pass, or the write of its line to an
-  output that waits, takes longer, the next pass starts at once, and no snapshot is made up for.
+- **Interval.** `--interval`, else `interval_seconds`, else 1 second on Linux and macOS and 3 on
+  Windows, is the least time between the starts of two passes: when a pass, or the write of its
+  line to an output that waits, takes longer, the next pass starts at once, and no snapshot is
+  made up for.
 - **A reader that falls behind** gets the lines waiting in the queue described under output that
   is not read, several at once and some intervals old: `captured_at_ms` dates each.
 - **The end.** It ends as `ttam query` does when its output is not read or closed, and on Unix on
@@ -940,7 +945,7 @@ open set, and a consumer shows what it does not know.
 ## Validation
 
 - `cargo test` validates the demo snapshot, the samples, every line of the recorded conversations,
-  provider rows built from synthetic fixtures and the binary's `--demo --json`, `usage --json` and
+  provider rows built from synthetic fixtures and `ttam`'s `--demo --json`, `usage --json` and
   `query` output with a strict test validator
   ([crates/ttam-core/src/wire/schema_check.rs](../crates/ttam-core/src/wire/schema_check.rs)).
   Strict mode rejects fields and enum values the schema does not document, so a change in Rust must
