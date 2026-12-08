@@ -129,7 +129,7 @@ const NOT_A_PROVIDER: [&str; 4] = [
 pub(crate) struct Environment {
     other_sign_in: bool,
     /// On macOS Claude Code keeps the sign-in in the keychain, which TTAM
-    /// reads only when the user turns that on.
+    /// reads unless that is turned off.
     pub(crate) keychain: bool,
 }
 

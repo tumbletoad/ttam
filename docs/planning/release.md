@@ -80,8 +80,8 @@ Every channel uses the payloads of the GitHub release, built once.
 
 - **macOS** (Apple silicon) ships in the GitHub releases, unsigned. Its process backend shows the
   sessions of every agent app TTAM knows and ends them as on the other systems. The sign-ins
-  Claude Code, Antigravity and Cursor keep in the keychain are read only with `[usage] keychain`
-  turned on, which is off by default until the app is signed and on by default from then. Signing
+  Claude Code, Antigravity and Cursor keep in the keychain are read by default, and
+  `[usage] keychain = false` turns that off. Signing
   and notarisation, and Homebrew on macOS, are still to come.
 - **Arm Linux** is built and tested in CI but was not checked against a real agent app.
 - The Linux binaries need glibc 2.28 or later. There is no musl build.

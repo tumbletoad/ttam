@@ -21,8 +21,8 @@ pub struct Settings {
     /// The master switch over every provider's own.
     pub live_usage: Option<bool>,
     /// Live queries read the sign-ins that Claude Code, Antigravity and the
-    /// Cursor CLI keep in the macOS keychain. Off by default; no effect on
-    /// other systems.
+    /// Cursor CLI keep in the macOS keychain. Off unless the program that
+    /// hosts the core turns it on; no effect on other systems.
     pub keychain: bool,
     pub queries: PerProvider<LiveQuery>,
 }

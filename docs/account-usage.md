@@ -94,9 +94,17 @@ For Claude, Antigravity, Cursor and Grok:
 ## The macOS keychain
 
 On macOS Claude Code, the Cursor CLI and Antigravity's default home keep their sign-ins in the
-login keychain. TTAM reads them only with `[usage] keychain = true` or `--keychain`; it is off by
-default, and `--no-keychain` turns it off for one run. Off, those accounts show
-`⊘ sign-in not read` with how to turn it on, and Claude Code answers for Claude.
+login keychain. TTAM reads them by default, through the same Apple tool the apps use, so normally
+no dialog shows. `[usage] keychain = false` turns that off, and `--no-keychain` for one run;
+`--keychain` turns it on for one run over the file. Off, those accounts show `⊘ sign-in not read`
+and say that reading is turned off, and TTAM can ask Claude Code for a Claude home again. On, a Claude
+item the keychain withholds (a refusal, a read that ran out of time, or no login keychain file)
+shows `⊘ sign-in not read`, and TTAM keeps the home's cached reading and starts no Claude Code for
+it, also once its account file names no account, since Claude Code would read the same item and
+macOS could ask again. With an item the tool does not find, TTAM still asks Claude Code. In an SSH
+session without access to the Mac's screen, a locked keychain cannot ask: the read fails, nothing
+appears on the screen and those accounts show `⊘ sign-in not read`. A keychain already unlocked
+answers there too, for an item that lets the tool read it without confirmation.
 
 | Provider | Service | Account | What it holds |
 |---|---|---|---|
@@ -112,17 +120,15 @@ default, and `--no-keychain` turns it off for one run. Off, those accounts show
   keychains when it cannot open the one it is given. The secret is read into a buffer that is
   zeroed after, and only what the sections below name is taken of it. The checks
   at each collection pass start no process: they use the account the latest query found.
-- **macOS may ask.** Each app lets Apple's tool read its own item, so normally nothing shows. A
-  locked keychain, as over SSH, or an item that asks for confirmation shows a dialog on the Mac's
-  screen. An item whose read ran out of time, was refused or did not answer clearly is not asked
-  again until TTAM starts again; meanwhile the account shows `⊘ sign-in not read` and says why.
-  For Claude, TTAM then does not start Claude Code for that home either, also once its account
-  file names no account, since it would read the same item and macOS could ask again; its cached
-  readings stay. An item the tool does not find brings no dialog and is
-  looked for again at the usual pace, so a sign-in made meanwhile appears; so is an item whose
-  content TTAM cannot make out. The tool says "not
+- **macOS may ask.** Each app lets Apple's tool read its own item, so normally nothing shows. At
+  the Mac's screen, a locked keychain or an item that asks for confirmation can show a dialog, and
+  ending the tool at its time limit does not take it back. An item whose read ran out of time,
+  was refused or did not answer clearly is not asked again until TTAM starts again; meanwhile the
+  account shows `⊘ sign-in not read` and says why. An item the tool does not find is looked for
+  again at the usual pace, so a sign-in made meanwhile appears; so is an item
+  whose content TTAM cannot make out, and one whose read TTAM cancelled. The tool says "not
   found" also for some errors of its search, so the account then shows `⊘ sign-in not read`
-  with that note, never that no sign-in is saved; for Claude, Claude Code answers.
+  with that note, never that no sign-in is saved; for Claude, TTAM then asks Claude Code.
 - **Who the sign-in is for.** As on the other systems: Claude's against the account file and its
   profile, Cursor's and Antigravity's by the account the first read names, which every later read
   must name too. An item has no stamp to tell that it changed, so Claude Code's answer for a home

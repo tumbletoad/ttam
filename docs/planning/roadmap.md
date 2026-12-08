@@ -145,5 +145,4 @@ updating, waits until a hung home is actually observed. The design constraints a
 - Notifications, remote aggregation, further management actions, further architectures and
   package-manager channels.
 - No daemon, cloud account or orchestration.
-- The rest of macOS support: signing (see [Release](release.md#platforms)), after which the sign-ins
-  in the keychain are read by default.
+- The rest of macOS support: signing (see [Release](release.md#platforms)).

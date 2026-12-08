@@ -1,5 +1,5 @@
 //! Sign-ins that Claude Code, Antigravity and the Cursor CLI keep in the
-//! macOS login keychain, read only when `[usage] keychain` is on. Each app
+//! macOS login keychain, read when the host turns that on. Each app
 //! writes and reads its item through Apple's own `security` tool, so every
 //! such item lets that tool read it (docs/design.md), and TTAM reads it the
 //! same way: the tool by its absolute path, as a short-lived child of the
@@ -8,8 +8,10 @@
 //! The tool has no mode that fails instead of asking. A locked keychain, or
 //! an item whose access list wants confirmation, brings a dialog to the
 //! screen, and ending the tool at its time limit does not take the dialog
-//! back. So an item whose read did not end in the item or a certain absence
-//! is not read again in that run of TTAM. The tool also searches the user's
+//! back. So an item whose read was refused, ran out of time or gave an
+//! unclear answer is not read again in that run of TTAM. One the tool says
+//! it did not find, which can also be an error of its search, and a read
+//! TTAM cancelled are read again. The tool also searches the user's
 //! other keychains when it cannot open the one it is given, so an answer is
 //! taken only when it says it came from the login keychain.
 
@@ -138,11 +140,20 @@ impl Keychain {
     /// The login keychain of the user whose home directory is `user_home`,
     /// when reading it is `on`, on macOS.
     pub fn login(on: bool, user_home: Option<&Path>) -> Option<Self> {
+        Self::login_read_by(Path::new(TOOL), on, user_home)
+    }
+
+    /// [`Self::login`], read by `tool`.
+    fn login_read_by(tool: &Path, on: bool, user_home: Option<&Path>) -> Option<Self> {
+        #[cfg(any(test, feature = "test-support"))]
+        if crate::test_support::bounded() {
+            return None;
+        }
         let file = user_home?
             .join("Library")
             .join("Keychains")
             .join("login.keychain-db");
-        (on && cfg!(target_os = "macos")).then(|| Self::with(Path::new(TOOL), file, TIME_LIMIT))
+        (on && cfg!(target_os = "macos")).then(|| Self::with(tool, file, TIME_LIMIT))
     }
 
     /// The keychain `file`, read by `tool`.
@@ -707,6 +718,81 @@ pub(crate) mod tests {
             cfg!(target_os = "macos")
         );
         assert!(Keychain::login(true, None).is_none());
+    }
+
+    /// The login keychain of a user home that has none, as every test's
+    /// own home, starts no tool: with the keychain read by default, this
+    /// keeps a test that runs TTAM in a home it made away from the real
+    /// keychain.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_login_keychain_of_a_home_without_one_starts_no_tool() {
+        let (tool, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        holding(tool.path(), None);
+        let keychain =
+            Keychain::login_read_by(&tool.path().join("security"), true, Some(home.path()))
+                .unwrap();
+        let items = [
+            Item::claude(None, Some("synthetic")).unwrap(),
+            Item::cursor(),
+            Item::antigravity(),
+        ];
+        for item in &items {
+            assert!(matches!(keychain.read(item, 64, &[]), Read::Withheld));
+        }
+        assert_eq!(runs(tool.path()), 0);
+        // The same home with a login keychain: the tool is asked.
+        let folder = home.path().join("Library").join("Keychains");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("login.keychain-db"), "").unwrap();
+        let keychain =
+            Keychain::login_read_by(&tool.path().join("security"), true, Some(home.path()))
+                .unwrap();
+        assert!(matches!(keychain.read(&items[1], 64, &[]), Read::NotFound));
+        assert_eq!(runs(tool.path()), 1);
+    }
+
+    /// A login keychain in `user_home`, read by a stand-in in `tool` that
+    /// notes each run.
+    #[cfg(target_os = "macos")]
+    fn login_with_a_file(tool: &Path, user_home: &Path) -> Option<Keychain> {
+        holding(tool, None);
+        let folder = user_home.join("Library").join("Keychains");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("login.keychain-db"), "").unwrap();
+        Keychain::login_read_by(&tool.join("security"), true, Some(user_home))
+    }
+
+    /// A build bounded to a test's fixture reads no keychain, also where
+    /// the fixture holds a login keychain: no folder bounds the keychain.
+    /// Unbounded, the same home's keychain is read.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_bounded_build_reads_no_keychain() {
+        let (tool, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let keychain = login_with_a_file(tool.path(), home.path()).unwrap();
+        assert!(matches!(
+            keychain.read(&Item::cursor(), 64, &[]),
+            Read::NotFound
+        ));
+        assert_eq!(runs(tool.path()), 1);
+        let fixture = tempfile::tempdir().unwrap();
+        crate::test_support::bounded_child("keychain::tests::bounded_keychain", fixture.path());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "run by a_bounded_build_reads_no_keychain"]
+    fn bounded_keychain() {
+        let Some(fixture) = std::env::var_os(crate::test_support::HOMES) else {
+            return;
+        };
+        let fixture = Path::new(&fixture);
+        let tool = fixture.join("tool");
+        std::fs::create_dir(&tool).unwrap();
+        assert!(login_with_a_file(&tool, fixture).is_none());
+        assert!(Keychain::login(true, Some(fixture)).is_none());
+        assert_eq!(runs(&tool), 0);
     }
 
     /// The real tool, against a keychain file of the test's own, never the
