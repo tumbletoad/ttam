@@ -510,8 +510,13 @@ impl Config {
             layout,
             written,
         } = parse_file(&text)?;
+        // The app reads the macOS keychain unless told not to. The core
+        // leaves that choice to the program that hosts it.
+        let keychain = written.keychain.unwrap_or(cfg!(target_os = "macos"));
+        let mut settings = Settings::resolve(written, given, seconds, env)?;
+        settings.keychain = keychain;
         Ok(Self {
-            settings: Settings::resolve(written, given, seconds, env)?,
+            settings,
             theme: theme.unwrap_or_else(|| "auto".into()),
             layout,
             loaded_from: source.read,
@@ -1080,15 +1085,17 @@ reset_credits = false
         let config = load(&path).unwrap();
         assert_eq!(config.settings.live_usage, Some(true));
         assert_eq!(config.theme, "light");
-        assert!(!config.settings.keychain);
+        assert_eq!(config.settings.keychain, cfg!(target_os = "macos"));
         fs::write(&path, "[usage]\nlive = false\nkeychain = true\n").unwrap();
         let config = load(&path).unwrap();
         assert_eq!(config.settings.live_usage, Some(false));
         assert!(config.settings.keychain);
+        fs::write(&path, "[usage]\nkeychain = false\n").unwrap();
+        assert!(!load(&path).unwrap().settings.keychain);
         fs::write(&path, "").unwrap();
         let config = load(&path).unwrap();
         assert_eq!(config.settings.live_usage, None);
-        assert!(!config.settings.keychain);
+        assert_eq!(config.settings.keychain, cfg!(target_os = "macos"));
         assert!(!config.settings.live_usage_for(false));
         assert!(config.settings.live_usage_for(true));
         fs::write(&path, "theme = 'unknown'\n").unwrap();

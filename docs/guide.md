@@ -305,10 +305,12 @@ its thread. Known limits:
   that takes over an ended session's PID within the same second would be taken for it.
 - Another user's processes on the same Mac are not read, so their sessions are not seen.
 - A T3 Code thread renamed after its session started may keep its earlier name in the row.
-- Sign-ins kept in the keychain are read only with `[usage] keychain = true` or `--keychain`,
-  and macOS may then ask for the login password ([account usage](account-usage.md#the-macos-keychain)).
-  An item that was not given is not asked again until TTAM starts again. Over SSH the keychain is
-  usually locked, so nothing is read there. A Claude home is found under the path TTAM knows it by:
+- Sign-ins kept in the keychain are read by default, through Apple's own tool as the apps read
+  them, so normally nothing shows. A locked keychain or an item that wants confirmation can still
+  bring a dialog on the Mac's screen ([account usage](account-usage.md#the-macos-keychain));
+  `--no-keychain` or `[usage] keychain = false` turns the read off. An item that was not given is
+  not asked again until TTAM starts again. Over SSH the keychain is locked, so Claude, Antigravity
+  and Cursor accounts show `⊘ sign-in not read` there. A Claude home is found under the path TTAM knows it by:
   one that Claude Code was given under another spelling, or one whose path is not ASCII, is not
   read. A Claude sign-in large enough for Claude Code to split it over more items is not read, and
   Claude Code answers for it. A Cursor CLI signed in with an API key shows that no sign-in was found.
@@ -459,7 +461,7 @@ spacing = 1                  # extra spaces in every gap between columns: 0, 1 o
 
 [usage]
 # live = false                 # no live account queries
-# keychain = false             # on macOS, read the sign-ins kept in the login keychain
+# keychain = false             # on macOS, read no sign-in from the login keychain
 
 # One table per provider: claude, codex, antigravity, cursor or grok.
 [claude]

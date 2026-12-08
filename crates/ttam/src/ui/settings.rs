@@ -60,7 +60,8 @@ struct Def {
 }
 
 const THEMES: &[&str] = &["auto", "dark", "light", "ansi"];
-const LIVE_USAGE: &[&str] = &[NOT_SET, "on", "off"];
+/// A switch whose default is described, not shown.
+const SWITCH: &[&str] = &[NOT_SET, "on", "off"];
 /// `layout.spacing` as the page shows it, one per value of [`config::SPACING`].
 const SPACINGS: &[&str] = &["+0", "+1", "+2"];
 /// How a key that is not set is shown.
@@ -184,7 +185,7 @@ static DEFS: std::sync::LazyLock<Vec<Def>> = std::sync::LazyLock::new(|| {
         def(
             "USAGE",
             "usage.live",
-            Kind::Choice(LIVE_USAGE),
+            Kind::Choice(SWITCH),
             false,
             format!(
                 "Live {} account queries. Not set: on in the live view and off in one-shot modes.",
@@ -194,9 +195,9 @@ static DEFS: std::sync::LazyLock<Vec<Def>> = std::sync::LazyLock::new(|| {
         def(
             "USAGE",
             "usage.keychain",
-            Kind::Bool,
+            Kind::Choice(SWITCH),
             false,
-            "On macOS, live queries read the sign-ins that Claude Code, Antigravity and the Cursor CLI keep in the login keychain, through Apple's security tool. macOS may ask for the login password. No effect on other systems.",
+            "On macOS, live queries read the sign-ins that Claude Code, Antigravity and the Cursor CLI keep in the login keychain, through Apple's security tool. Not set: on. macOS asks for the login password only when the keychain is locked or an item wants confirmation. No effect on other systems.",
         ),
     ];
     for provider in Provider::ALL {
@@ -317,17 +318,22 @@ fn value_of(key: &str, s: &FileSettings) -> SettingValue {
         "layout.three_columns_width" => Integer(layout.three_columns_width.into()),
         "layout.stack_helpers_coverage" => Bool(layout.stack_helpers_coverage),
         "layout.spacing" => Text(format!("+{}", layout.spacing)),
-        "usage.keychain" => Bool(s.keychain.unwrap_or(false)),
-        "usage.live" => Text(
-            match s.live_usage {
-                None => NOT_SET,
-                Some(true) => "on",
-                Some(false) => "off",
-            }
-            .into(),
-        ),
+        "usage.keychain" => switch(s.keychain),
+        "usage.live" => switch(s.live_usage),
         _ => Text(String::new()),
     }
+}
+
+/// A [`SWITCH`] as the page shows it.
+fn switch(value: Option<bool>) -> SettingValue {
+    SettingValue::Text(
+        match value {
+            None => NOT_SET,
+            Some(true) => "on",
+            Some(false) => "off",
+        }
+        .into(),
+    )
 }
 
 fn show(value: &SettingValue) -> String {
@@ -355,8 +361,8 @@ fn number(value: &SettingValue) -> f64 {
 /// What a choice writes to the file. `not set` removes the key.
 fn choice_value(key: &str, choice: &str) -> Option<SettingValue> {
     match (key, choice) {
-        ("usage.live", NOT_SET) => None,
-        ("usage.live", choice) => Some(SettingValue::Bool(choice == "on")),
+        ("usage.live" | "usage.keychain", NOT_SET) => None,
+        ("usage.live" | "usage.keychain", choice) => Some(SettingValue::Bool(choice == "on")),
         ("layout.spacing", choice) => choice
             .trim_start_matches('+')
             .parse()

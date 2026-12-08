@@ -138,11 +138,16 @@ impl Keychain {
     /// The login keychain of the user whose home directory is `user_home`,
     /// when reading it is `on`, on macOS.
     pub fn login(on: bool, user_home: Option<&Path>) -> Option<Self> {
+        Self::login_read_by(Path::new(TOOL), on, user_home)
+    }
+
+    /// [`Self::login`], read by `tool`.
+    fn login_read_by(tool: &Path, on: bool, user_home: Option<&Path>) -> Option<Self> {
         let file = user_home?
             .join("Library")
             .join("Keychains")
             .join("login.keychain-db");
-        (on && cfg!(target_os = "macos")).then(|| Self::with(Path::new(TOOL), file, TIME_LIMIT))
+        (on && cfg!(target_os = "macos")).then(|| Self::with(tool, file, TIME_LIMIT))
     }
 
     /// The keychain `file`, read by `tool`.
@@ -707,6 +712,38 @@ pub(crate) mod tests {
             cfg!(target_os = "macos")
         );
         assert!(Keychain::login(true, None).is_none());
+    }
+
+    /// The login keychain of a user home that has none, as every test's
+    /// own home, starts no tool: with the keychain read by default, this
+    /// keeps a test that runs TTAM in a home it made away from the real
+    /// keychain.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_login_keychain_of_a_home_without_one_starts_no_tool() {
+        let (tool, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        holding(tool.path(), None);
+        let keychain =
+            Keychain::login_read_by(&tool.path().join("security"), true, Some(home.path()))
+                .unwrap();
+        let items = [
+            Item::claude(None, Some("synthetic")).unwrap(),
+            Item::cursor(),
+            Item::antigravity(),
+        ];
+        for item in &items {
+            assert!(matches!(keychain.read(item, 64, &[]), Read::Withheld));
+        }
+        assert_eq!(runs(tool.path()), 0);
+        // The same home with a login keychain: the tool is asked.
+        let folder = home.path().join("Library").join("Keychains");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("login.keychain-db"), "").unwrap();
+        let keychain =
+            Keychain::login_read_by(&tool.path().join("security"), true, Some(home.path()))
+                .unwrap();
+        assert!(matches!(keychain.read(&items[1], 64, &[]), Read::NotFound));
+        assert_eq!(runs(tool.path()), 1);
     }
 
     /// The real tool, against a keychain file of the test's own, never the

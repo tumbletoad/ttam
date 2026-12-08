@@ -94,9 +94,11 @@ For Claude, Antigravity, Cursor and Grok:
 ## The macOS keychain
 
 On macOS Claude Code, the Cursor CLI and Antigravity's default home keep their sign-ins in the
-login keychain. TTAM reads them only with `[usage] keychain = true` or `--keychain`; it is off by
-default, and `--no-keychain` turns it off for one run. Off, those accounts show
-`⊘ sign-in not read` with how to turn it on, and Claude Code answers for Claude.
+login keychain. TTAM reads them by default, through the same Apple tool the apps use, so normally
+no dialog shows. `[usage] keychain = false` turns that off, and `--no-keychain` for one run;
+`--keychain` turns it on for one run over the file. Off, those accounts show `⊘ sign-in not read`
+and say that reading is turned off, and Claude Code answers for Claude. Over SSH the keychain is
+locked, so those accounts show `⊘ sign-in not read` there too.
 
 | Provider | Service | Account | What it holds |
 |---|---|---|---|

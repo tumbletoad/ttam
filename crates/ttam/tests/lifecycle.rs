@@ -181,6 +181,9 @@ impl Case {
             format!("claude={}", claude_binary.display()),
             "--binary",
             format!("codex={}", missing.display()),
+            // On macOS a Claude sign-in the keychain did not give starts no
+            // Claude Code, and this home has no login keychain.
+            "--no-keychain",
             "query",
         ]);
         let mut parent = match self.parent {
