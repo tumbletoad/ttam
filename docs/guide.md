@@ -306,11 +306,16 @@ its thread. Known limits:
 - Another user's processes on the same Mac are not read, so their sessions are not seen.
 - A T3 Code thread renamed after its session started may keep its earlier name in the row.
 - Sign-ins kept in the keychain are read by default, through Apple's own tool as the apps read
-  them, so normally nothing shows. A locked keychain or an item that wants confirmation can still
-  bring a dialog on the Mac's screen ([account usage](account-usage.md#the-macos-keychain));
-  `--no-keychain` or `[usage] keychain = false` turns the read off. An item that was not given is
-  not asked again until TTAM starts again. Over SSH the keychain is locked, so Claude, Antigravity
-  and Cursor accounts show `⊘ sign-in not read` there. A Claude home is found under the path TTAM knows it by:
+  them, so normally nothing shows. At the Mac's screen, a locked keychain or an item that wants
+  confirmation can still bring a dialog ([account usage](account-usage.md#the-macos-keychain)).
+  In an SSH session without access to the screen, a locked keychain cannot ask, so nothing
+  appears and Claude, Antigravity and Cursor accounts show `⊘ sign-in not read`; an unlocked one
+  answers there too. An item whose read was refused, ran out of time or gave an unclear answer is
+  not read again until TTAM starts again. For Claude, TTAM then keeps the cached reading and
+  starts no Claude Code for that home, as when the home has no login keychain; an item the tool
+  does not find is looked for again, and Claude Code still answers. `--no-keychain` or
+  `[usage] keychain = false` turns the read off, and Claude Code then answers for Claude in every
+  case. A Claude home is found under the path TTAM knows it by:
   one that Claude Code was given under another spelling, or one whose path is not ASCII, is not
   read. A Claude sign-in large enough for Claude Code to split it over more items is not read, and
   Claude Code answers for it. A Cursor CLI signed in with an API key shows that no sign-in was found.

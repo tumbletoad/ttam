@@ -197,7 +197,7 @@ static DEFS: std::sync::LazyLock<Vec<Def>> = std::sync::LazyLock::new(|| {
             "usage.keychain",
             Kind::Choice(SWITCH),
             false,
-            "On macOS, live queries read the sign-ins that Claude Code, Antigravity and the Cursor CLI keep in the login keychain, through Apple's security tool. Not set: on. macOS asks for the login password only when the keychain is locked or an item wants confirmation. No effect on other systems.",
+            "On macOS, live queries read the sign-ins that Claude Code, Antigravity and the Cursor CLI keep in the login keychain, through Apple's security tool, unless this is off. macOS can ask for the login password when the keychain is locked or an item wants confirmation. No effect on other systems.",
         ),
     ];
     for provider in Provider::ALL {

@@ -1,5 +1,5 @@
 //! Sign-ins that Claude Code, Antigravity and the Cursor CLI keep in the
-//! macOS login keychain, read only when `[usage] keychain` is on. Each app
+//! macOS login keychain, read when the host turns that on. Each app
 //! writes and reads its item through Apple's own `security` tool, so every
 //! such item lets that tool read it (docs/design.md), and TTAM reads it the
 //! same way: the tool by its absolute path, as a short-lived child of the
@@ -8,8 +8,10 @@
 //! The tool has no mode that fails instead of asking. A locked keychain, or
 //! an item whose access list wants confirmation, brings a dialog to the
 //! screen, and ending the tool at its time limit does not take the dialog
-//! back. So an item whose read did not end in the item or a certain absence
-//! is not read again in that run of TTAM. The tool also searches the user's
+//! back. So an item whose read was refused, ran out of time or gave an
+//! unclear answer is not read again in that run of TTAM. One the tool says
+//! it did not find, which can also be an error of its search, and a read
+//! TTAM cancelled are read again. The tool also searches the user's
 //! other keychains when it cannot open the one it is given, so an answer is
 //! taken only when it says it came from the login keychain.
 
