@@ -216,10 +216,11 @@ impl Ending {
 pub struct Exit(mpsc::Receiver<EndReason>);
 
 impl Exit {
-    /// Exit once the end comes, after `settle` and the diagnostic, each
-    /// given until [`END`] after the end. `settle` gets that deadline and
-    /// returns once what the end still writes is written.
-    pub fn start(self, settle: impl FnOnce(Instant) + Send + 'static) {
+    /// Exit once the end comes, after `settle` and the diagnostic, which
+    /// names `program`, each given until [`END`] after the end. `settle`
+    /// gets that deadline and returns once what the end still writes is
+    /// written.
+    pub fn start(self, program: &'static str, settle: impl FnOnce(Instant) + Send + 'static) {
         std::thread::spawn(move || {
             let Ok(reason) = self.0.recv() else {
                 return;
@@ -230,7 +231,7 @@ impl Exit {
             let diagnosed = reason.diagnostic().map(|message| {
                 let (done, diagnosed) = mpsc::channel();
                 std::thread::spawn(move || {
-                    let _ = writeln!(std::io::stderr(), "ttam: {message}");
+                    let _ = writeln!(std::io::stderr(), "{program}: {message}");
                     let _ = done.send(());
                 });
                 diagnosed

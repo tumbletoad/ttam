@@ -24,6 +24,8 @@ pub mod providers;
 mod secret;
 pub mod settings;
 pub mod sign_in;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod token_usage;
 pub mod usage;
 pub mod watch;

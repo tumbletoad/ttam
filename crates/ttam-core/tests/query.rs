@@ -7,21 +7,19 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use ttam_core::test_support::isolated;
 use ttam_core::wire::schema_check;
 
 /// Generous: several test suites share the machine.
 const WAIT: Duration = Duration::from_secs(60);
 
-/// `ttam-core query` with a user home of its own and provider executables
-/// that do not exist, so no account query process can start, and live usage
-/// permitted when `live`. Process discovery skips the homes under the
-/// temporary directory, so with the root of the file system as that
-/// directory the agents that run on this machine add no home: a pass reads
-/// nothing of theirs and costs about the same anywhere.
+/// `ttam-core query` isolated in `tmp`, with provider executables that do
+/// not exist, so no account query process can start, and live usage
+/// permitted when `live`.
 fn core(tmp: &Path, live: bool) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ttam-core"));
+    isolated(&mut command, tmp);
     let missing = tmp.join("missing-provider");
-    let root = tmp.ancestors().last().unwrap();
     command.arg("query");
     if live {
         command.arg("--live-usage");
@@ -30,14 +28,7 @@ fn core(tmp: &Path, live: bool) -> Command {
         .arg("--binary")
         .arg(format!("claude={}", missing.display()))
         .arg("--binary")
-        .arg(format!("codex={}", missing.display()))
-        .env("HOME", tmp)
-        .env("USERPROFILE", tmp)
-        .env("TMPDIR", root)
-        .env("TMP", root)
-        .env("TEMP", root)
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CODEX_HOME");
+        .arg(format!("codex={}", missing.display()));
     command
 }
 

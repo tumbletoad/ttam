@@ -2,7 +2,9 @@
 //! when it stops reading, each at rest, during a pass and with an account
 //! query in flight, under a Rust parent and, where `node` is on the path, a
 //! Node parent. ttam and the account query processes it started must be
-//! gone.
+//! gone. Beside these, the cases that need its stand-in provider program:
+//! the default starts none, and no home outside the test's fixture is listed
+//! or asked.
 //!
 //! The harness is this file's own: the same executable is also the parent
 //! process, the fake provider executable that never answers, and a fake
@@ -18,6 +20,10 @@ use std::sync::{
     mpsc,
 };
 use std::time::{Duration, Instant};
+use ttam_core::test_support::isolated;
+
+/// A case that needs no parent.
+type Check = fn() -> Result<(), String>;
 
 const ROLE: &str = "TTAM_TEST_ROLE";
 /// The directory where each fake provider process leaves its PID.
@@ -77,11 +83,17 @@ fn main() {
             }
         }
     }
-    let name = "default-starts-no-provider";
-    if filters.is_empty() || filters.iter().any(|f| name.contains(f.as_str())) {
+    let others: [(&str, Check); 2] = [
+        ("default-starts-no-provider", the_default_starts_no_provider),
+        ("outside-homes-stay-out", homes_outside_the_fixture_stay_out),
+    ];
+    for (name, case) in others {
+        if !filters.is_empty() && !filters.iter().any(|f| name.contains(f.as_str())) {
+            continue;
+        }
         ran += 1;
-        match std::panic::catch_unwind(the_default_starts_no_provider) {
-            Ok(Ok(())) => println!("lifecycle {name} ... ok"),
+        match std::panic::catch_unwind(case) {
+            Ok(Ok(_)) => println!("lifecycle {name} ... ok"),
             Ok(Err(error)) => {
                 println!("lifecycle {name} ... FAILED: {error}");
                 failed.push(name.into());
@@ -206,11 +218,10 @@ impl Case {
                 command
             }
         };
-        parent
+        let mut child = isolated(&mut parent, root)
             .env(ROLE, "parent")
             .env(HELPERS, &helpers)
-            .env(COMMAND, command.to_string());
-        let mut child = isolated(&mut parent, root)
+            .env(COMMAND, command.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -302,20 +313,53 @@ impl Case {
     }
 }
 
-/// `command` with `root` as the user home and no provider's home variable.
-/// Process discovery skips the homes under the temporary directory, so with
-/// the root of the file system as that directory the agents that run on
-/// this machine add no home, and no account of theirs is asked.
-fn isolated<'a>(command: &'a mut Command, root: &Path) -> &'a mut Command {
-    let top = root.ancestors().last().unwrap();
-    command
-        .env("HOME", root)
-        .env("USERPROFILE", root)
-        .env("TMPDIR", top)
-        .env("TMP", top)
-        .env("TEMP", top)
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CODEX_HOME")
+/// `ttam-core query` with `args`, isolated in `root` and given the
+/// `variables`, that the stand-in provider program serves, asked for live
+/// usage `gets` times, each after the answer before: the answers, how many
+/// stand-in processes started, and how it ended at the close of its input.
+fn asked(
+    root: &Path,
+    args: &[String],
+    variables: &[(&str, &Path)],
+    gets: usize,
+) -> Result<(Vec<serde_json::Value>, usize, std::process::ExitStatus), String> {
+    let helpers = root.join("helpers");
+    std::fs::create_dir_all(&helpers).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam-core"));
+    isolated(&mut command, root)
+        .arg("query")
+        .args(args)
+        .env(ROLE, "provider")
+        .env(HELPERS, &helpers)
+        .envs(variables.iter().copied());
+    let mut core = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut input = core.stdin.take().unwrap();
+    let mut output = BufReader::new(core.stdout.take().unwrap());
+    let mut answers = Vec::new();
+    for id in 0..=gets {
+        if id > 0 {
+            writeln!(input, r#"{{"id":{id},"type":"get","usage":"live"}}"#).unwrap();
+            input.flush().unwrap();
+        }
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        answers.extend(serde_json::from_str::<serde_json::Value>(&line).ok());
+    }
+    // The grace the in-flight cases give a query to show up.
+    std::thread::sleep(Duration::from_millis(500));
+    let started = std::fs::read_dir(&helpers).unwrap().count();
+    drop(input);
+    let status = core.wait().unwrap();
+    if answers.len() != gets + 1 {
+        return Err(format!("{} lines for {gets} requests", answers.len()));
+    }
+    answers.remove(0);
+    Ok((answers, started, status))
 }
 
 /// Without `--live-usage` a request for live usage is answered from what
@@ -324,52 +368,101 @@ fn isolated<'a>(command: &'a mut Command, root: &Path) -> &'a mut Command {
 fn the_default_starts_no_provider() -> Result<(), String> {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let helpers = root.join("helpers");
     let (claude, codex) = (root.join("claude-fake"), root.join("codex-fake"));
-    for dir in [&helpers, &claude, &codex] {
+    for dir in [&claude, &codex] {
         std::fs::create_dir_all(dir).unwrap();
     }
     let this = std::env::current_exe().unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam-core"));
-    command
-        .arg("query")
-        .arg("--home")
-        .arg(format!("claude:fake={}", claude.display()))
-        .arg("--home")
-        .arg(format!("codex:fake={}", codex.display()))
-        .arg("--binary")
-        .arg(format!("claude={}", this.display()))
-        .arg("--binary")
-        .arg(format!("codex={}", this.display()))
-        .env(ROLE, "provider")
-        .env(HELPERS, &helpers);
-    let mut core = isolated(&mut command, root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut input = core.stdin.take().unwrap();
-    writeln!(input, r#"{{"id":1,"type":"get","usage":"live"}}"#).unwrap();
-    input.flush().unwrap();
-    let mut output = BufReader::new(core.stdout.take().unwrap());
-    let mut answer = None;
-    for _ in 0..2 {
-        let mut line = String::new();
-        output.read_line(&mut line).unwrap();
-        answer = serde_json::from_str::<serde_json::Value>(&line).ok();
-    }
-    // The grace the in-flight cases give a query to show up.
-    std::thread::sleep(Duration::from_millis(500));
-    let started = std::fs::read_dir(&helpers).unwrap().count();
-    drop(input);
-    let status = core.wait().unwrap();
-    let answer = answer.ok_or("no answer")?;
+    let args = [
+        "--home".into(),
+        format!("claude:fake={}", claude.display()),
+        "--home".into(),
+        format!("codex:fake={}", codex.display()),
+        "--binary".into(),
+        format!("claude={}", this.display()),
+        "--binary".into(),
+        format!("codex={}", this.display()),
+    ];
+    let (answers, started, status) = asked(root, &args, &[], 1)?;
+    let answer = &answers[0];
     if answer["type"] != "snapshot" || answer["usage"] != "cached" {
         return Err(format!(
             "answered {} with usage {}",
             answer["type"], answer["usage"]
         ));
+    }
+    if started > 0 {
+        return Err(format!("{started} provider processes started"));
+    }
+    if status.code() != Some(0) {
+        return Err(format!("ttam-core ended with {status}"));
+    }
+    Ok(())
+}
+
+/// Homes outside the fixture, named by a provider's variable, by `--home`
+/// and by a running provider process, are not listed, and with live usage
+/// on no stand-in provider program starts for them. A home in the fixture
+/// is.
+fn homes_outside_the_fixture_stay_out() -> Result<(), String> {
+    let (fixture, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = fixture.path();
+    let home = |dir: &Path, name: &str| {
+        let home = dir.join(name);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("auth.json"), r#"{"synthetic":true}"#).unwrap();
+        home
+    };
+    let (grok, claude, codex) = (
+        home(outside.path(), ".grok"),
+        home(outside.path(), ".claude"),
+        home(outside.path(), ".codex"),
+    );
+    let inside = home(root, "grok-inside");
+    let this = std::env::current_exe().unwrap();
+    let _running = fake_codex(root, &codex, &this);
+    // Its environment is read once it runs.
+    std::thread::sleep(Duration::from_millis(300));
+    let args = [
+        "--live-usage".into(),
+        "--home".into(),
+        format!("claude:outside={}", claude.display()),
+        "--home".into(),
+        format!("grok:inside={}", inside.display()),
+        "--binary".into(),
+        format!("claude={}", this.display()),
+        "--binary".into(),
+        format!("codex={}", this.display()),
+    ];
+    let (answers, started, status) = asked(root, &args, &[("GROK_HOME", &grok)], 2)?;
+    let bound = std::fs::canonicalize(root).unwrap();
+    let (mut listed, mut out) = (Vec::new(), Vec::new());
+    for answer in &answers {
+        for home in answer["snapshot"]["homes"]
+            .as_array()
+            .ok_or("no snapshot")?
+        {
+            let path = PathBuf::from(home["path"].as_str().unwrap());
+            let label = format!(
+                "{}:{}",
+                home["provider"].as_str().unwrap(),
+                home["label"].as_str().unwrap()
+            );
+            if path.starts_with(&bound) {
+                listed.push(label);
+            } else if !out.contains(&label) {
+                out.push(label);
+            }
+        }
+    }
+    if !out.is_empty() {
+        return Err(format!(
+            "listed homes outside the fixture: {}",
+            out.join(", ")
+        ));
+    }
+    if !listed.iter().any(|label| label == "grok:inside") {
+        return Err("the home in the fixture is not listed".into());
     }
     if started > 0 {
         return Err(format!("{started} provider processes started"));

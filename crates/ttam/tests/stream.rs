@@ -7,35 +7,27 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use ttam_core::test_support::isolated;
 use ttam_core::wire::schema_check;
 
 /// Generous: several test suites share the machine.
 const WAIT: Duration = Duration::from_secs(60);
 
-/// A configuration and user home of its own, and provider executables that
-/// do not exist, so no account query process can start. Process discovery
-/// skips the homes under the temporary directory, so with the root of the
-/// file system as that directory the agents that run on this machine add no
-/// home: a pass reads nothing of theirs and costs about the same anywhere.
-fn isolated(command: &mut Command, tmp: &Path, config: &str) {
+/// `ttam`, isolated in `tmp`, with the settings file `config` and provider
+/// executables that do not exist, so no account query process can start.
+fn ttam(tmp: &Path, config: &str) -> Command {
     let path = tmp.join("config.toml");
     std::fs::write(&path, config).unwrap();
     let missing = tmp.join("missing-provider");
-    let root = tmp.ancestors().last().unwrap();
-    command
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
+    isolated(&mut command, tmp)
         .arg("--config")
         .arg(&path)
         .arg("--binary")
         .arg(format!("claude={}", missing.display()))
         .arg("--binary")
-        .arg(format!("codex={}", missing.display()))
-        .env("HOME", tmp)
-        .env("USERPROFILE", tmp)
-        .env("TMPDIR", root)
-        .env("TMP", root)
-        .env("TEMP", root)
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CODEX_HOME");
+        .arg(format!("codex={}", missing.display()));
+    command
 }
 
 /// A running `ttam stream` and the lines it wrote.
@@ -46,8 +38,7 @@ struct Ttam {
 
 impl Ttam {
     fn start(tmp: &Path, config: &str, args: &[&str]) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
-        isolated(&mut command, tmp, config);
+        let mut command = ttam(tmp, config);
         let mut child = command
             .args(args)
             .stdin(Stdio::null())
@@ -89,8 +80,7 @@ impl Drop for Ttam {
 #[test]
 fn query_says_hello_first_and_alone_when_the_input_is_already_closed() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
-    isolated(&mut command, tmp.path(), "");
+    let mut command = ttam(tmp.path(), "");
     let began = Instant::now();
     let output = command
         .arg("query")
@@ -117,6 +107,37 @@ fn query_says_hello_first_and_alone_when_the_input_is_already_closed() {
     );
 }
 
+/// The app's settings reach `ttam query`: with `[usage] live = false` a
+/// request for live usage is answered from what the providers cached, where
+/// without it the request would be answered live.
+#[test]
+fn query_follows_the_settings_file() {
+    use std::io::Write;
+    for (config, usage) in [("", "live"), ("[usage]\nlive = false\n", "cached")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut child = ttam(tmp.path(), config)
+            .arg("query")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let mut input = child.stdin.take().unwrap();
+        let mut line = || {
+            let mut text = String::new();
+            output.read_line(&mut text).unwrap();
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()
+        };
+        assert_eq!(line()["type"], "hello");
+        writeln!(input, r#"{{"id":1,"type":"get","usage":"live"}}"#).unwrap();
+        input.flush().unwrap();
+        assert_eq!(line()["usage"], usage, "{config:?}");
+        drop(input);
+        assert_eq!(child.wait().unwrap().code(), Some(0));
+    }
+}
+
 /// The signal handlers are in place before `hello`: a consumer that ends
 /// `ttam stream` with SIGTERM as soon as it reads `hello` gets a clean end.
 #[cfg(unix)]
@@ -127,8 +148,7 @@ fn sigterm_right_after_hello_ends_stream_with_code_0() {
             std::thread::spawn(|| {
                 for _ in 0..25 {
                     let tmp = tempfile::tempdir().unwrap();
-                    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
-                    isolated(&mut command, tmp.path(), "");
+                    let mut command = ttam(tmp.path(), "");
                     let mut child = command
                         .arg("stream")
                         .stdin(Stdio::piped())
@@ -156,6 +176,7 @@ fn sigterm_right_after_hello_ends_stream_with_code_0() {
 
 #[test]
 fn arguments_the_machine_commands_do_not_take_exit_with_code_2() {
+    let tmp = tempfile::tempdir().unwrap();
     for args in [
         &["query", "--json"][..],
         &["query", "--once"],
@@ -165,7 +186,7 @@ fn arguments_the_machine_commands_do_not_take_exit_with_code_2() {
         &["stream", "--frobnicate"],
         &["frobnicate"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_ttam"))
+        let output = ttam(tmp.path(), "")
             .args(args)
             .stdin(Stdio::null())
             .output()
@@ -176,7 +197,6 @@ fn arguments_the_machine_commands_do_not_take_exit_with_code_2() {
     // What the command line alone refuses: a provider's executable named
     // twice (the isolation names Codex's), a home label given twice, and
     // more homes of one provider than are read.
-    let tmp = tempfile::tempdir().unwrap();
     let home = |label: &str| format!("codex:{label}={}", tmp.path().join(label).display());
     let mut many = vec!["query".to_owned()];
     for index in 0..33 {
@@ -193,10 +213,11 @@ fn arguments_the_machine_commands_do_not_take_exit_with_code_2() {
         ],
         many,
     ] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
-        command.args(&args);
-        isolated(&mut command, tmp.path(), "");
-        let output = command.stdin(Stdio::null()).output().unwrap();
+        let output = ttam(tmp.path(), "")
+            .args(&args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
         let shown = args.iter().take(5).collect::<Vec<_>>();
         assert_eq!(output.status.code(), Some(2), "{shown:?}");
         assert!(output.stdout.is_empty(), "{shown:?}: no hello");
@@ -233,8 +254,7 @@ fn stream_queries_usage_only_when_the_flag_or_the_configuration_asks() {
 fn stream_writes_hello_then_a_snapshot_per_interval_and_ends_with_its_output() {
     let tmp = tempfile::tempdir().unwrap();
     let schemas = schema_check::Schemas::load();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
-    isolated(&mut command, tmp.path(), "");
+    let mut command = ttam(tmp.path(), "");
     // It reads nothing, so a closed input changes nothing.
     let mut child = command
         .args(["stream", "--interval", "0.25"])

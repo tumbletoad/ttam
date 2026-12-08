@@ -6,22 +6,12 @@ use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use ttam_core::test_support::isolated;
 
-/// `ttam-core` with `args`, a user home of its own and the temporary
-/// directory at the root of the file system, so the agents that run on
-/// this machine add no home (see tests/query.rs).
+/// `ttam-core` with `args`, isolated in `tmp`.
 fn core(tmp: &Path, args: &[OsString]) -> Command {
-    let root = tmp.ancestors().last().unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_ttam-core"));
-    command
-        .args(args)
-        .env("HOME", tmp)
-        .env("USERPROFILE", tmp)
-        .env("TMPDIR", root)
-        .env("TMP", root)
-        .env("TEMP", root)
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CODEX_HOME");
+    isolated(&mut command, tmp).args(args);
     command
 }
 
@@ -99,6 +89,37 @@ fn version_and_help_print_and_exit_with_code_0() {
     ] {
         assert!(help.contains(option), "{option}");
     }
+    // The IDs the help names for `--home` and `--binary` are those taken.
+    let section = |from: &str, to: &str| {
+        let start = help.find(from).unwrap();
+        help[start..start + help[start..].find(to).unwrap()].to_owned()
+    };
+    let (homes, binaries) = (
+        section("--home ID", "--binary"),
+        section("--binary ID", "--live-usage"),
+    );
+    let named = |text: &str, id: &str| {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| word == id)
+    };
+    for id in ["claude", "codex", "antigravity", "cursor", "grok"] {
+        let path = tmp.path().join(id);
+        for (option, value, listed) in [
+            (
+                "--home",
+                format!("{id}:a={}", path.display()),
+                named(&homes, id),
+            ),
+            (
+                "--binary",
+                format!("{id}={}", path.display()),
+                named(&binaries, id),
+            ),
+        ] {
+            let taken = run(tmp.path(), &["query", option, &value]).status.code() == Some(0);
+            assert_eq!(taken, listed, "{option} {id}");
+        }
+    }
 }
 
 /// Every argument is taken, before or after the command. With the input
@@ -146,6 +167,8 @@ fn an_argument_not_understood_exits_with_code_2_and_one_line() {
         vec!["query".into(), "--once".into()],
         vec!["query".into(), "-x".into()],
         vec!["query".into(), "--live-usage=yes".into()],
+        vec!["query".into(), "--help=yes".into()],
+        vec!["--version=yes".into()],
         vec!["query".into(), "--home".into()],
         vec!["query".into(), "--home".into(), "/srv/claude".into()],
         vec!["query".into(), "--binary".into(), "cursor=/opt/x".into()],
@@ -279,29 +302,18 @@ fn contents(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
 fn the_core_reads_no_settings_file_and_writes_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let home = root.join("home");
-    std::fs::create_dir_all(home.join(".ttam")).unwrap();
-    std::fs::write(home.join(".ttam/config.toml"), "[usage\nlive = maybe\n").unwrap();
-    let folders = [
-        ("XDG_CONFIG_HOME", "config"),
-        ("XDG_CACHE_HOME", "cache"),
-        ("XDG_DATA_HOME", "data"),
-        ("XDG_STATE_HOME", "state"),
-        ("XDG_RUNTIME_DIR", "runtime"),
-        ("APPDATA", "appdata"),
-        ("LOCALAPPDATA", "localappdata"),
-        ("TMPDIR", "tmp"),
-        ("TMP", "tmp"),
-        ("TEMP", "tmp"),
-    ];
     let mut command = Command::new(env!("CARGO_BIN_EXE_ttam-core"));
-    command
-        .arg("query")
-        .env("HOME", &home)
-        .env("USERPROFILE", &home)
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CODEX_HOME");
-    for (variable, folder) in folders {
+    isolated(&mut command, root).arg("query");
+    std::fs::create_dir_all(root.join(".ttam")).unwrap();
+    std::fs::write(root.join(".ttam/config.toml"), "[usage\nlive = maybe\n").unwrap();
+    for (variable, folder) in [
+        ("XDG_CONFIG_HOME", ".config"),
+        ("XDG_CACHE_HOME", ".cache"),
+        ("XDG_DATA_HOME", ".local/share"),
+        ("XDG_STATE_HOME", ".local/state"),
+        ("APPDATA", "AppData/Roaming"),
+        ("LOCALAPPDATA", "AppData/Local"),
+    ] {
         std::fs::create_dir_all(root.join(folder)).unwrap();
         command.env(variable, root.join(folder));
     }
@@ -314,4 +326,31 @@ fn the_core_reads_no_settings_file_and_writes_nothing() {
         (Some("snapshot"), Some(1))
     );
     assert_eq!(contents(root), before);
+}
+
+/// An end that is not the consumer's own is said on standard error under
+/// the program's own name.
+#[test]
+fn an_output_closed_is_said_under_its_own_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut child = core(tmp.path(), &args(&["query"]))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut hello = String::new();
+    output.read_line(&mut hello).unwrap();
+    drop(output);
+    let mut input = child.stdin.take().unwrap();
+    writeln!(input, r#"{{"id":1,"type":"get"}}"#).unwrap();
+    input.flush().unwrap();
+    let ended = child.wait_with_output().unwrap();
+    drop(input);
+    assert_eq!(ended.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(ended.stderr).unwrap(),
+        "ttam-core: standard output was closed; ending\n"
+    );
 }

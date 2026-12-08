@@ -98,6 +98,8 @@ for people and coding agents alike.
 - JSON output is a wire contract. A field or enum change updates the schema, the reference and
   the samples (`TTAM_BLESS=1 cargo test json_samples`) in the same change. Every integer stays
   within JavaScript's safe range. Identities that might not fit are decimal strings.
+- An integration test starts `ttam` or `ttam-core` only through `ttam_core::test_support::isolated`,
+  which keeps it to the test's own homes and out of the developer's environment.
 - The debug toolkit in `tools/debug/` probes raw sources and writes sanitised captures. A capture
   is local diagnostic material. A committed fixture is rebuilt by hand from invented values.
 - Measure performance on the release build and say which OS it ran on.

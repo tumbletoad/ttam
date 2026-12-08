@@ -7,7 +7,7 @@ use clap_lex::RawArgs;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use ttam_core::model::Provider;
-use ttam_core::providers::joined;
+use ttam_core::providers::{joined, joined_where};
 use ttam_core::settings::{BinaryArg, Env, Given, HomeArg, Settings, Written};
 
 /// What a command line asks for.
@@ -63,12 +63,9 @@ fn parse(args: impl IntoIterator<Item = impl Into<OsString>>) -> Result<Asked, S
         let Some((Ok(name), attached)) = arg.to_long() else {
             return Err(format!("unexpected argument '{shown}'"));
         };
-        let flag = |set: &mut bool| match attached {
+        let bare = || match attached {
             Some(_) => Err(format!("--{name} takes no value")),
-            None => {
-                *set = true;
-                Ok(())
-            }
+            None => Ok(true),
         };
         let mut value = || -> Result<&OsStr, String> {
             attached
@@ -77,10 +74,10 @@ fn parse(args: impl IntoIterator<Item = impl Into<OsString>>) -> Result<Asked, S
         };
         let refused = |error: anyhow::Error| error.to_string();
         match name {
-            "help" => return Ok(Asked::Help),
-            "version" => return Ok(Asked::Version),
-            "live-usage" => flag(&mut query.live_usage)?,
-            "keychain" => flag(&mut query.keychain)?,
+            "help" if bare()? => return Ok(Asked::Help),
+            "version" if bare()? => return Ok(Asked::Version),
+            "live-usage" => query.live_usage = bare()?,
+            "keychain" => query.keychain = bare()?,
             "home" => homes.push(HomeArg::parse(value()?).map_err(refused)?),
             "binary" => binaries.push(BinaryArg::parse(value()?).map_err(refused)?),
             "no-usage" => {
@@ -104,7 +101,8 @@ fn parse(args: impl IntoIterator<Item = impl Into<OsString>>) -> Result<Asked, S
 }
 
 fn help() -> String {
-    let ids = joined(|spec| spec.id, "or");
+    let homes = joined_where(|p| p.spec().takes_homes(), |spec| spec.id, "or");
+    let binaries = joined_where(|p| p.spec().executable.is_some(), |spec| spec.id, "or");
     format!(
         "ttam-core {version}: the core of TTAM, for an app that embeds it
 
@@ -118,10 +116,11 @@ no sign-in token: a request for live usage is answered from what the
 providers cached.
 
 Options:
-  --home ID:LABEL=PATH  Add a home to the ones found, with ID {ids}.
+  --home ID:LABEL=PATH  Add a home to the ones found, with ID {homes}.
                         Repeat for more.
   --binary ID=PATH      The executable a provider's usage query runs, when
-                        not the one found on PATH. Once per provider.
+                        not the one found on PATH, with ID {binaries}.
+                        Once per provider.
   --live-usage          Ask the providers for account usage when a request
                         says \"usage\":\"live\".
   --keychain            On macOS, let usage queries read the sign-ins kept
@@ -154,7 +153,7 @@ fn main() {
         Err(message) => exit(2, &message),
     };
     let error = match query.settings() {
-        Ok(settings) => match ttam_core::machine::query(settings) {
+        Ok(settings) => match ttam_core::machine::query(settings, "ttam-core") {
             Err(error) => anyhow::Error::from(error),
         },
         Err(error) => error,
