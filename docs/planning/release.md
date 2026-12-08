@@ -23,11 +23,11 @@ is `Cargo.toml`'s and the tag is on a commit on main. Only the owner decides tha
   digest, so they link against a real glibc 2.28: the floor of Node's official Linux binaries too.
   The tests run on the Arm Linux runner, as no other workflow builds for Arm, and the terminal
   check runs both Linux binaries that are shipped. The Windows binaries carry their C runtime
-  (`.cargo/config.toml`). For an app that embeds it, `ttam-core` is built with
-  `strip = "symbols"`: on Linux it has no symbol table, and on macOS only the entries its loader
-  needs (its imports and the Mach-O header). `ttam` keeps its symbol table, so that a panic's
-  backtrace names functions. On Windows neither program holds a symbol table: the linker puts the
-  symbols in a PDB, which is not shipped.
+  (`.cargo/config.toml`). For an app that embeds it, `ttam-core` is built with `strip =
+  "symbols"`: on Linux its ordinary symbol table (`.symtab`) is removed and the dynamic one stays,
+  and on macOS only the entries its loader needs remain (its imports and the Mach-O header).
+  `ttam` keeps its symbol table, so that a panic's backtrace names functions. On Windows neither
+  program holds a symbol table: the linker puts the symbols in a PDB, which is not shipped.
 - **Notices.** `scripts/release/notices.py` writes each program's licence notices, naming exactly
   the crates Cargo builds that program from: cargo-about gives each crate's licence, and `cargo
   tree` without dev-dependencies which crates are in the program. `scripts/release/about.toml`
@@ -39,15 +39,18 @@ is `Cargo.toml`'s and the tag is on a commit on main. Only the owner decides tha
   crates' sources finds.
 - **Archives.** One job packs every archive with `scripts/release/package.py`: fixed order, the
   commit's time, fixed permissions and no owner, so the same binaries give the same archive bytes.
-- **Checks.** Each program's archive is unpacked on its own system and checked against
-  `SHA256SUMS` and its file list. Its programs run (`scripts/release/run.sh`), and each command
-  must exit 0 and write exactly what is expected: `ttam --version`, `ttam --demo --once`,
-  `ttam-core --version`, and `ttam-core query` with its input closed, in an empty home and an
-  otherwise empty environment, whose output must be one line: the hello of the release's version
-  and commit. A Linux program must need no glibc symbol newer than 2.28, and runs those commands
-  again in a Debian 10 container (glibc 2.28), pinned by digest. The packing job checks every
-  archive against `SHA256SUMS`, and the contract's archive against the tagged tree: its file list,
-  and each file the same bytes.
+- **Checks.** The packing job checks that the release is exactly the nine archives and
+  `SHA256SUMS`, that `SHA256SUMS` is their manifest byte for byte, and that the contract's archive
+  holds the tagged tree's files: its file list, and each file the same bytes. It also writes, from
+  the tagged tree, what the programs must print (`scripts/release/expected.py`): the version
+  lines, and the hello with the version, the commit's build and the lines schema's numbers. Each
+  program's archive is then unpacked on its own system and checked against `SHA256SUMS` and its
+  file list, and its programs run (`scripts/release/run.sh`). Each command must exit 0. `ttam
+  --version`, `ttam-core --version`, and `ttam-core query` with its input closed (in an empty home
+  and an otherwise empty environment) must print exactly the expected bytes. `ttam --demo --once`
+  only has to print something: it proves that the program starts and exits 0, nothing more. A
+  Linux program must need no glibc symbol newer than 2.28, and runs those commands again in a
+  Debian 10 container (glibc 2.28), pinned by digest.
 - **Trust.** Every archive gets a GitHub artifact attestation, signed through Sigstore's public
   instance. No long-lived secret or signing key exists; only the attesting job can mint an OIDC
   token and only the publishing job can write to the repository.

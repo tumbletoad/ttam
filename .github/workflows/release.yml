@@ -208,16 +208,26 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # Every archive against SHA256SUMS, and the contract's archive against the tree it was packed
-      # from: its member list, and each file the same bytes. The programs' archives are checked on
-      # their own systems.
+      # The release is exactly the nine archives and SHA256SUMS, which is their manifest byte for
+      # byte; and the contract's archive holds the tree's files: its member list, and each file the
+      # same bytes. The programs' archives are checked on their own systems.
       - env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          (cd "$RUNNER_TEMP/dist" && sha256sum -c SHA256SUMS)
+          names=("ttam-json-$VERSION.tar.gz")
+          for bins in "$RUNNER_TEMP"/bins/bin-*; do
+            platform=${bins##*/bin-}
+            ext=.tar.gz; [[ $platform == win-* ]] && ext=.zip
+            names+=("ttam-$VERSION-$platform$ext" "ttam-core-$VERSION-$platform$ext")
+          done
+          names=($(printf '%s\n' "${names[@]}" | LC_ALL=C sort))
+          diff <(ls "$RUNNER_TEMP/dist" | LC_ALL=C sort) \
+            <(printf '%s\n' "${names[@]}" SHA256SUMS | LC_ALL=C sort)
+          (cd "$RUNNER_TEMP/dist" && sha256sum "${names[@]}" | cmp - SHA256SUMS)
           root="ttam-json-$VERSION"
-          files=(LICENSE schemas/*.json conversations/query-usage-on.jsonl conversations/query-usage-off.jsonl)
+          files=(LICENSE schemas/*.json conversations/query-usage-on.jsonl
+            conversations/query-usage-off.jsonl)
           diff <(tar -tzf "$RUNNER_TEMP/dist/$root.tar.gz" | sort) \
             <(printf "$root/%s\n" "" schemas/ conversations/ "${files[@]}" | sort)
           mkdir "$RUNNER_TEMP/json"
@@ -233,6 +243,13 @@ jobs:
       - env:
           VERSION: ${{ needs.version.outputs.version }}
         run: python3 scripts/release/notices.py check "$VERSION" "$RUNNER_TEMP/dist"
+
+      # What the programs must print, for the checks on each system.
+      - env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python3 scripts/release/expected.py "$VERSION" "$RUNNER_TEMP/expected"
+          head -v "$RUNNER_TEMP"/expected/*
 
       # The head of the release notes, with the version and this repository filled in.
       - env:
@@ -251,6 +268,11 @@ jobs:
         with:
           name: notes
           path: ${{ runner.temp }}/notes/notes.md
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: expected
+          path: ${{ runner.temp }}/expected/
           if-no-files-found: error
 
   # Each archive is checked as a person checks it, on its own system: against SHA256SUMS, its file
@@ -276,6 +298,10 @@ jobs:
         with:
           name: release
           path: ${{ runner.temp }}/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: expected
+          path: ${{ runner.temp }}/expected
 
       - if: runner.os != 'Windows'
         working-directory: ${{ runner.temp }}
@@ -294,7 +320,7 @@ jobs:
             tar -xzf "$dir.tar.gz"
             ls -l "$dir"
           done
-          sh "$GITHUB_WORKSPACE/scripts/release/run.sh" "$VERSION" "${GITHUB_SHA::12}" "$PLATFORM"
+          sh "$GITHUB_WORKSPACE/scripts/release/run.sh" "$VERSION" "$PLATFORM" "$RUNNER_TEMP/expected"
 
       # The glibc the Linux archives promise: no symbol a program needs is newer, and both run on
       # Debian 10, whose glibc is that version, pinned by digest.
@@ -314,11 +340,11 @@ jobs:
               exit 1
             fi
           done
-          docker run --rm -e GLIBC -e VERSION -e BUILD="${GITHUB_SHA::12}" -e PLATFORM \
-            -v "$PWD:/check:ro" -w /check \
+          docker run --rm -e GLIBC -e VERSION -e PLATFORM -v "$PWD:/check:ro" -w /check \
+            -v "$RUNNER_TEMP/expected:/expected:ro" \
             -v "$GITHUB_WORKSPACE/scripts/release/run.sh:/run.sh:ro" "$OLD_LINUX" sh -euc '
               test "$(getconf GNU_LIBC_VERSION)" = "glibc $GLIBC"
-              sh /run.sh "$VERSION" "$BUILD" "$PLATFORM"'
+              sh /run.sh "$VERSION" "$PLATFORM" /expected'
           echo "$PLATFORM runs on Debian 10 (glibc $GLIBC)" >> "$GITHUB_STEP_SUMMARY"
 
       # The README's check, then the programs run from Git Bash.
@@ -345,7 +371,7 @@ jobs:
           }
       - if: runner.os == 'Windows'
         working-directory: ${{ runner.temp }}/check
-        run: sh "$GITHUB_WORKSPACE/scripts/release/run.sh" "$VERSION" "${GITHUB_SHA::12}" "$PLATFORM"
+        run: sh "$GITHUB_WORKSPACE/scripts/release/run.sh" "$VERSION" "$PLATFORM" "$RUNNER_TEMP/expected"
 
   # GitHub's build provenance for every archive, signed through Sigstore's public instance. Not for
   # a rehearsal: its archives must never carry this repository's attestation.
