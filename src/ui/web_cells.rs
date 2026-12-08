@@ -1535,22 +1535,22 @@ fn fixture() -> String {
 /// What the terminal says around its confirmation to end a session, and the
 /// browser view's own words for what only it meets, which the page writes.
 fn end() -> Value {
-    use crate::kill;
+    use crate::{confirm, kill};
     let why = kill::UNOBSERVED;
     json!({
-        "heading": kill::HEADING,
-        "demo_note": kill::DEMO_NOTE,
-        "demo_outcome": kill::DEMO_OUTCOME,
-        "dwell_ms": kill::DWELL.as_millis() as u64,
-        "cannot": [[why, kill::cannot(why)]],
-        "cancelled": [[null, kill::cancelled(None)], [why, kill::cancelled(Some(why))]],
-        "ending": [[4242, kill::ending(4242)]],
+        "heading": confirm::HEADING,
+        "demo_note": confirm::DEMO_NOTE,
+        "demo_outcome": confirm::DEMO_OUTCOME,
+        "dwell_ms": confirm::DWELL.as_millis() as u64,
+        "cannot": [[why, confirm::cannot(why)]],
+        "cancelled": [[null, confirm::cancelled(None)], [why, confirm::cancelled(Some(why))]],
+        "ending": [[4242, confirm::ending(4242)]],
         "gone": kill::Refusal::NoMatch(String::new()).brief(),
-        "gone_from": [["work", kill::unobserved_in("work")]],
-        "nothing_else": kill::ends_text(&kill::Ends::default()),
-        "refusals": kill::PAGE_REFUSALS.into_iter().map(|(reason, why)| (reason.to_owned(), json!(why))).collect::<serde_json::Map<_, _>>(),
-        "no_answer": kill::PAGE_NO_ANSWER,
-        "unknown": kill::PAGE_UNKNOWN,
+        "gone_from": [["work", confirm::unobserved_in("work")]],
+        "nothing_else": confirm::ends_text(&kill::Ends::default()),
+        "refusals": confirm::PAGE_REFUSALS.into_iter().map(|(reason, why)| (reason.to_owned(), json!(why))).collect::<serde_json::Map<_, _>>(),
+        "no_answer": confirm::PAGE_NO_ANSWER,
+        "unknown": confirm::PAGE_UNKNOWN,
     })
 }
 

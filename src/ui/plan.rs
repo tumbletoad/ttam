@@ -1594,6 +1594,46 @@ mod tests {
                 .ends_with(" · cached, read 1m ago; error: synthetic failure"),
             "{text}"
         );
+        // An Antigravity sign-in TTAM cannot use says why: expired without a
+        // reading, expired beside a cached one, and kept where TTAM does not
+        // read it, which is no lack of plan usage.
+        let expired_words = crate::antigravity_usage::WORDS.expired;
+        let antigravity = &s.account_usage[3];
+        let mut unread = antigravity.clone();
+        unread.windows.clear();
+        unread.observed_at_ms = None;
+        unread.status = AccountStatus {
+            unusable: Some(Unusable::Expired),
+            unavailable: Some(expired_words.into()),
+            ..AccountStatus::default()
+        };
+        let mut cached = antigravity.clone();
+        cached.observed_at_ms = Some(NOW - 40 * 60_000);
+        cached.note = Some(expired_words.into());
+        cached.status = AccountStatus {
+            unusable: Some(Unusable::Expired),
+            ..AccountStatus::default()
+        };
+        let mut elsewhere = unread.clone();
+        elsewhere.status = AccountStatus {
+            unusable: Some(Unusable::NotReadHere),
+            unavailable: Some("Synthetic sign-in kept elsewhere.".into()),
+            ..AccountStatus::default()
+        };
+        let text = format_usage_with(&[unread, cached, elsewhere], NOW, &|_| 0);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0], "Antigravity · no reading: sign-in expired: start Antigravity",
+            "{text}"
+        );
+        assert!(
+            lines[1].ends_with(" · cached, read 40m ago; sign-in expired: start Antigravity"),
+            "{text}"
+        );
+        assert_eq!(
+            lines[2], "Antigravity · no reading: Synthetic sign-in kept elsewhere.",
+            "{text}"
+        );
         assert_eq!(
             format_usage_with(&[], NOW, &|_| 0),
             format!(

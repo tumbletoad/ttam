@@ -959,13 +959,12 @@ fn unique_rows(agents: &mut Vec<Agent>, diagnostics: &mut Vec<Diagnostic>) {
     }
 }
 
-pub use crate::demo::snapshot as demo_snapshot;
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn demo_resources_are_not_multiplied_by_sessions() {
-        let s = demo_snapshot();
+        let s = crate::demo::snapshot();
         let owners: HashSet<_> = s.resources.iter().map(|r| r.owner).collect();
         assert_eq!(owners.len(), s.resources.len());
         assert!(s.resources.len() < s.agents.len());
@@ -1054,7 +1053,7 @@ mod tests {
 
     #[test]
     fn duplicate_row_ids_keep_the_first_row_with_a_diagnostic() {
-        let mut agents = demo_snapshot().agents;
+        let mut agents = crate::demo::snapshot().agents;
         let unique = agents.len();
         let mut copy = agents[0].clone();
         copy.name = "duplicate".into();
@@ -1068,8 +1067,10 @@ mod tests {
         assert_eq!(diagnostics.len(), 1);
     }
 
+    /// Usage is shown as of when its windows were chosen, not when the scan
+    /// began: a window that reset in between is over.
     #[test]
-    fn once_output_shows_usage_as_of_when_its_windows_were_chosen() {
+    fn usage_is_shown_as_of_when_its_windows_were_chosen() {
         let now = now_ms();
         let mut snapshot = Snapshot::empty();
         snapshot.generation = 1;
@@ -1103,10 +1104,12 @@ mod tests {
                 observed_at_ms: now - 10_000,
             }],
         );
-        show_usage(&mut snapshot, &[reading], now_ms());
-        let text = crate::ui::format_once(&snapshot);
-        assert!(text.contains("5h reset since reading"), "{text}");
-        assert!(!text.contains("90%"), "{text}");
+        show_usage(&mut snapshot, &[reading], now);
+        assert_eq!(snapshot.usage_at_ms, Some(now));
+        let row = &snapshot.account_usage[0];
+        let five_hours = row.own(WindowKind::Session).unwrap();
+        assert_eq!(row.windows.len(), 1);
+        assert!(five_hours.current(snapshot.captured_at_ms) && !five_hours.current(now));
     }
 
     #[test]
@@ -3089,13 +3092,11 @@ mod tests {
                 "{:?}",
                 held.events
             );
-            let text = crate::explain::render(&held, collector.verdicts(), None).unwrap();
             let shown = crate::wire::display_path(&b.path);
-            assert!(
-                text.contains(&format!(
-                    "Claude home \"b\" ({shown}): could not be looked at"
-                )),
-                "{text}"
+            let home = &held.homes[1];
+            assert_eq!(
+                (home.provider, home.label.as_str(), home.path.as_str()),
+                (Provider::Claude, "b", shown.as_str())
             );
             for cli in [&stays, &goes] {
                 let decision = collector
@@ -3111,7 +3112,6 @@ mod tests {
                         && decision.reason.contains("could not be looked at"),
                     "{decision:?}"
                 );
-                assert!(text.contains(&decision.reason), "{text}");
             }
         }
         // `goes` ends while its home cannot be looked at.
@@ -3317,7 +3317,7 @@ mod tests {
 
     #[test]
     fn a_held_home_keeps_its_rows_without_events_until_it_is_read() {
-        let agents = demo_snapshot().agents;
+        let agents = crate::demo::snapshot().agents;
         let row = &agents[0];
         let held = Held {
             homes: HashSet::from([row.home_id.clone()]),
@@ -3352,7 +3352,7 @@ mod tests {
     #[test]
     fn events_name_the_row_they_concern() {
         let mut history = History::default();
-        let agents = demo_snapshot().agents;
+        let agents = crate::demo::snapshot().agents;
         history.observe(&agents[..1], 1, false, &Held::default(), &Paused::default());
         history.observe(
             &agents[1..2],
@@ -3724,7 +3724,7 @@ mod tests {
     fn missing_evidence_is_not_a_confirmed_exit() {
         let mut history = History::default();
         history.observe(
-            &demo_snapshot().agents,
+            &crate::demo::snapshot().agents,
             1,
             false,
             &Held::default(),

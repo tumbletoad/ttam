@@ -16,8 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 use ttam::{
-    collector::{Collector, demo_snapshot, start_worker},
+    collector::{Collector, start_worker},
     config::Config,
+    demo,
     live_usage::Admission,
     model::Snapshot,
     once::Report,
@@ -453,7 +454,7 @@ fn run() -> Result<()> {
         anyhow::bail!("explain needs live observation; --demo has no detection candidates");
     }
     if cli.demo && (cli.once || cli.json || !io::stdout().is_terminal() || command.is_some()) {
-        return ttam::once::print(&demo_snapshot(), &report, &mut io::stdout());
+        return ttam::once::print(&demo::snapshot(), &report, &mut io::stdout());
     }
     if cli.once || cli.json || command.is_some() || !io::stdout().is_terminal() {
         return ttam::once::snapshot(
@@ -486,7 +487,7 @@ fn run() -> Result<()> {
         watch: Arc::clone(&watch),
     };
     let shared = Arc::new(Mutex::new(if cli.demo {
-        demo_snapshot()
+        demo::snapshot()
     } else {
         Snapshot::empty()
     }));
@@ -598,7 +599,7 @@ fn usage(cli: &Options, cached: bool) -> Result<()> {
         anyhow::bail!("--cached starts no account query; it contradicts --live-usage");
     }
     if cli.demo {
-        let demo = demo_snapshot();
+        let demo = demo::snapshot();
         let report = ttam::usage::UsageReport::new(
             demo.homes,
             demo.account_usage,
@@ -663,7 +664,7 @@ fn kill(cli: &Options, id: &str, force: bool, yes: bool) -> Result<()> {
         } else {
             ttam::platform::Stop::Graceful
         };
-        let stopped = ttam::kill::on_terminal(
+        let stopped = ttam::confirm::on_terminal(
             &target,
             stop,
             yes,

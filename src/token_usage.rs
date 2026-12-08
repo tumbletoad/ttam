@@ -751,18 +751,45 @@ pub(crate) mod tests {
     #[test]
     fn every_expired_reason_says_what_renews_it_within_a_line() {
         use crate::model::Provider;
-        let reasons = Provider::ALL
-            .into_iter()
-            .filter_map(Words::of)
-            .map(|words| words.expired)
-            .chain([
+        let clauses = [
+            (
+                crate::claude_usage::WORDS.expired,
+                "sign-in expired: TTAM renews it",
+            ),
+            (
+                crate::antigravity_usage::WORDS.expired,
+                "sign-in expired: start Antigravity",
+            ),
+            (
+                crate::cursor_usage::WORDS.expired,
+                "sign-in expired: start the Cursor CLI",
+            ),
+            (
+                crate::grok_usage::WORDS.expired,
+                "sign-in expired: start the Grok CLI",
+            ),
+            (
                 crate::claude_usage::NOT_RENEWED,
+                "sign-in expired: TTAM retries later",
+            ),
+            (
                 crate::claude_usage::NOT_RENEWED_OFFLINE,
+                "sign-in expired: start Claude Code",
+            ),
+            (
                 crate::antigravity_usage::NOT_RENEWED,
-            ]);
-        for reason in reasons {
-            let clause = expired_clause(Some(reason));
-            assert!(clause.starts_with("sign-in expired: "), "{clause}");
+                "sign-in expired: TTAM retries hourly",
+            ),
+        ];
+        for words in Provider::ALL.into_iter().filter_map(Words::of) {
+            assert!(
+                clauses.iter().any(|(reason, _)| *reason == words.expired),
+                "{}",
+                words.expired
+            );
+        }
+        for (reason, clause) in clauses {
+            assert_eq!(expired_clause(Some(reason)), clause);
             assert!(clause.chars().count() <= 40, "{clause}");
             assert!(reason.len() > clause.len() + 2, "{reason}");
         }

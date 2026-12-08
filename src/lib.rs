@@ -7,6 +7,7 @@ pub mod claude_status;
 pub mod claude_usage;
 pub mod collector;
 pub mod config;
+pub mod confirm;
 pub mod cursor_sign_in;
 pub mod cursor_usage;
 pub mod demo;

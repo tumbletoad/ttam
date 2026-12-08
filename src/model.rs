@@ -927,6 +927,20 @@ impl AccountUsage {
     pub(crate) fn scoped(&self) -> Vec<&UsageWindow> {
         self.windows.iter().filter(|w| w.scope.is_some()).collect()
     }
+
+    /// The shares a view shows at `at_ms`: none without a reading's time,
+    /// else one per window still running, as scope, kind, length in minutes
+    /// and share used, in order.
+    pub(crate) fn shares(&self, at_ms: u64) -> Vec<(Option<&str>, WindowKind, Option<u64>, f64)> {
+        if self.observed_at_ms.is_none() {
+            return Vec::new();
+        }
+        self.windows
+            .iter()
+            .filter(|w| w.current(at_ms))
+            .map(|w| (w.scope.as_deref(), w.kind, w.window_minutes, w.used_percent))
+            .collect()
+    }
 }
 
 /// The reading that shows `row`: its windows as one record per time they

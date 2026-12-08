@@ -11,6 +11,7 @@
 use super::gate::{self, Token};
 use super::hub::{Hub, Published};
 use super::respond::Refusal;
+use crate::confirm;
 use crate::kill::{self, Target};
 use crate::model::now_ms;
 use crate::platform::{GRACEFUL_STOP, Stop, TerminateReport};
@@ -212,10 +213,10 @@ impl Desk {
         } else {
             Stop::Graceful
         };
-        let stop = kill::stop(asked, GRACEFUL_STOP);
+        let stop = confirm::stop(asked, GRACEFUL_STOP);
         let offer = EndOffer {
             ticket: secret.as_str().into(),
-            facts: kill::facts(&target, stop, GRACEFUL_STOP, now_ms()),
+            facts: confirm::facts(&target, stop, GRACEFUL_STOP, now_ms()),
             forced: stop == Stop::Forced,
             demo: self.demo,
         };
@@ -258,15 +259,15 @@ impl Desk {
         let outcome = if self.demo {
             EndOutcome {
                 ok: false,
-                brief: kill::DEMO_OUTCOME.into(),
-                text: kill::DEMO_OUTCOME.into(),
+                brief: confirm::DEMO_OUTCOME.into(),
+                text: confirm::DEMO_OUTCOME.into(),
             }
         } else {
             let report = (self.act)(&now, ticket.stop);
-            let (text, ok) = kill::outcome_text(&now, ticket.stop, &report);
+            let (text, ok) = confirm::outcome_text(&now, ticket.stop, &report);
             EndOutcome {
                 ok,
-                brief: kill::outcome_brief(&now, ticket.stop, &report),
+                brief: confirm::outcome_brief(&now, ticket.stop, &report),
                 text,
             }
         };
@@ -283,7 +284,7 @@ impl Desk {
     /// lack rows that end with the process, and without the lineage the
     /// process may be this monitor or its ancestor.
     fn resolve(&self, pass: &Published, row_id: &str) -> Result<Target, kill::Refusal> {
-        let lineage = self.lineage.get().ok_or(kill::NO_LINEAGE)?;
+        let lineage = self.lineage.get().ok_or(confirm::NO_LINEAGE)?;
         if pass.settling {
             return Err(SETTLING);
         }
@@ -678,11 +679,11 @@ mod tests {
         let rig = Rig::new(snapshot);
         for force in [false, true] {
             let offer = offered(rig.offer("a", key(100), force));
-            let stop = kill::stop(
+            let stop = confirm::stop(
                 if force { Stop::Forced } else { Stop::Graceful },
                 GRACEFUL_STOP,
             );
-            assert_eq!(offer.facts, kill::facts(&target, stop, GRACEFUL_STOP, 0));
+            assert_eq!(offer.facts, confirm::facts(&target, stop, GRACEFUL_STOP, 0));
             assert_eq!(offer.forced, stop == Stop::Forced);
             assert!(!offer.demo);
             assert!(
@@ -758,7 +759,7 @@ mod tests {
         );
         assert_eq!(
             declined(rig.offer("a", key(100), false)),
-            EndRefused::from(&kill::NO_LINEAGE)
+            EndRefused::from(&confirm::NO_LINEAGE)
         );
     }
 
@@ -1037,14 +1038,14 @@ mod tests {
             rig.confirm(&offer.ticket).unwrap(),
             EndOutcome {
                 ok: false,
-                brief: kill::DEMO_OUTCOME.into(),
-                text: kill::DEMO_OUTCOME.into(),
+                brief: confirm::DEMO_OUTCOME.into(),
+                text: confirm::DEMO_OUTCOME.into(),
             }
         );
         assert_eq!(rig.acted(), 0);
         assert_eq!(
             rig.said_at_least(1),
-            [format!("ttam web: {}", kill::DEMO_OUTCOME)]
+            [format!("ttam web: {}", confirm::DEMO_OUTCOME)]
         );
     }
 
@@ -1135,7 +1136,7 @@ mod tests {
             );
             let offer = offered(rig.offer("a", key(100), force));
             let asked = if force { Stop::Forced } else { Stop::Graceful };
-            let shown = kill::stop(asked, crate::platform::GRACEFUL_STOP);
+            let shown = confirm::stop(asked, crate::platform::GRACEFUL_STOP);
             assert_eq!(offer.forced, shown == Stop::Forced, "force {force}");
             rig.then(sessions(&["a"]));
             assert!(rig.confirm(&offer.ticket).unwrap().ok);
