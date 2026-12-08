@@ -65,8 +65,9 @@ pub(crate) fn admitted(path: &Path) -> bool {
 }
 
 /// What the ignored test `name` of this binary does in a child process
-/// bounded by [`HOMES`] to `fixture`.
-#[cfg(test)]
+/// bounded by [`HOMES`] to `fixture`. Only the systems with a secret store
+/// that a folder does not bound have such a test.
+#[cfg(all(test, any(target_os = "macos", windows)))]
 pub(crate) fn bounded_child(name: &str, fixture: &Path) -> std::process::Output {
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", name, "--ignored", "--test-threads=1"])
