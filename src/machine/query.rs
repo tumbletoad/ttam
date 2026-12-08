@@ -5,9 +5,9 @@ use super::lines::{self, ErrorCode, Get, Received, Refusal, Request};
 use super::output::Output;
 use super::{EndReason, Ending, Event, OUTPUT_STALL};
 use crate::collector::{Collector, DEFAULT_GAP};
-use crate::config::Config;
 use crate::live_usage::Admission;
 use crate::model::{Snapshot, UsageMode};
+use crate::settings::Settings;
 use crate::watch::Watch;
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -38,9 +38,9 @@ impl Outstanding {
     }
 }
 
-/// Serve requests until the end. `config` decides whether live usage can be
+/// Serve requests until the end. `settings` decides whether live usage can be
 /// permitted at all; each request decides whether its pass permits it.
-pub fn run(config: Config) -> io::Result<Infallible> {
+pub fn run(settings: Settings) -> io::Result<Infallible> {
     let stop = Arc::new(AtomicBool::new(false));
     let (events, received) = mpsc::channel();
     let (ending, exit) = Ending::exiting(stop, events.clone());
@@ -59,7 +59,7 @@ pub fn run(config: Config) -> io::Result<Infallible> {
     super::tell_waiting(&watch, &output, &ending, Arc::clone(&answering))?;
     // A consumer's next pass may come a minute later, or never, so a
     // queue of usage queries would hardly move.
-    super::build(config, Admission::AtOnce, &ending, DEFAULT_GAP, &watch)?;
+    super::build(settings, Admission::AtOnce, &ending, DEFAULT_GAP, &watch)?;
     let serving = Serving {
         output: &output,
         ending: &ending,
@@ -818,20 +818,15 @@ mod tests {
         let answering = Arc::default();
         super::super::tell_waiting(&watch, &output, &ending, Arc::clone(&answering)).unwrap();
         let hold = watch.hold("codex:spare");
-        let config = Config {
+        let settings = Settings {
             homes: Default::default(),
             interval: Duration::from_secs(1),
             diagnostics: vec![],
-            theme: "auto".into(),
             live_usage: Some(false),
             keychain: false,
             queries: Default::default(),
-            layout: Default::default(),
-            loaded_from: None,
-            save_path: None,
-            file: Default::default(),
         };
-        let collector = Box::new(Collector::new(config, Admission::AtOnce));
+        let collector = Box::new(Collector::new(settings, Admission::AtOnce));
         let serving = {
             let (output, ending, watch) = (output.clone(), ending.clone(), Arc::clone(&watch));
             std::thread::spawn(move || {

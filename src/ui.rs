@@ -97,8 +97,8 @@ pub struct LiveUsage {
 impl LiveUsage {
     pub fn of(config: &crate::config::Config) -> Self {
         Self {
-            on: config.live_usage == Some(true),
-            enabled: PerProvider::from_fn(|p| config.queries[p].enabled),
+            on: config.settings.live_usage == Some(true),
+            enabled: PerProvider::from_fn(|p| config.settings.queries[p].enabled),
         }
     }
 
@@ -396,7 +396,7 @@ fn event_loop(
         theme_reason: detected.reason,
         interval: options.interval,
         live_usage: options.live_usage,
-        home: crate::config::user_home()
+        home: crate::settings::user_home()
             .ok()
             .map(|path| path.to_string_lossy().into_owned()),
         utc_offset_s: local_offset_seconds(now_ms()),
@@ -6655,7 +6655,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
             .unwrap_or(0),
     );
     let view = View::build(snapshot, "", at_ms);
-    let home = crate::config::user_home()
+    let home = crate::settings::user_home()
         .ok()
         .map(|path| path.to_string_lossy().into_owned());
     let c = view.counts();
@@ -9298,7 +9298,7 @@ mod tests {
             for a in &labels {
                 for b in &labels {
                     for first in [&one, &default] {
-                        let Ok(homes) = crate::config::homes_given(
+                        let Ok(homes) = crate::settings::homes_given(
                             provider,
                             &user,
                             &[(a, first.as_path()), (b, two.as_path())],

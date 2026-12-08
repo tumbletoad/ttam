@@ -64,7 +64,7 @@ fn answer_of(config: &Config, demo: bool, graceful: bool, build: Option<&str>) -
     let home = if demo {
         Some(crate::demo::HOME.to_owned())
     } else {
-        crate::config::user_home()
+        crate::settings::user_home()
             .ok()
             .map(|path| path.to_string_lossy().into_owned())
     };
@@ -72,8 +72,8 @@ fn answer_of(config: &Config, demo: bool, graceful: bool, build: Option<&str>) -
     let setup = Setup {
         hello: Hello::of(build),
         demo,
-        interval_ms: millis(config.interval),
-        stale_after_ms: crate::ui::stale_after(config.interval),
+        interval_ms: millis(config.settings.interval),
+        stale_after_ms: crate::ui::stale_after(config.settings.interval),
         quiet_after_ms: crate::ui::QUIET_AFTER_MS,
         home,
         live_usage: LiveUsage(crate::ui::LiveUsage::of(config)),
@@ -103,20 +103,15 @@ mod tests {
     use std::time::Duration;
 
     fn config(interval: Duration, live_usage: bool, codex: bool) -> Config {
-        let mut config = Config {
+        let mut config = Config::unsaved(crate::settings::Settings {
             homes: Default::default(),
             interval,
             diagnostics: vec![],
-            theme: "auto".into(),
             live_usage: Some(live_usage),
             keychain: false,
             queries: Default::default(),
-            layout: Default::default(),
-            loaded_from: None,
-            save_path: None,
-            file: Default::default(),
-        };
-        config.queries[Provider::Codex].enabled = codex;
+        });
+        config.settings.queries[Provider::Codex].enabled = codex;
         config
     }
 
@@ -133,7 +128,7 @@ mod tests {
     /// it on Linux, with the build of the recorded query conversations.
     #[test]
     fn json_samples_include_the_web_demo_setup() {
-        let config = crate::demo::config(Duration::from_secs(1));
+        let config = Config::unsaved(crate::demo::config(Duration::from_secs(1)));
         let answer = answer_of(&config, true, true, Some("0123456789ab"));
         let text = String::from_utf8(answer).unwrap() + "\n";
         let value: Value = serde_json::from_str(&text).unwrap();
@@ -152,7 +147,10 @@ mod tests {
 
     #[test]
     fn the_demo_setup_is_what_the_page_reads() {
-        let value = setup(&crate::demo::config(Duration::from_secs(1)), true);
+        let value = setup(
+            &Config::unsaved(crate::demo::config(Duration::from_secs(1))),
+            true,
+        );
         assert!(
             value.get("run").is_none(),
             "the mark is a header of the answer"
@@ -199,7 +197,10 @@ mod tests {
 
     #[test]
     fn the_setup_says_whether_the_system_can_stop_a_session_gracefully() {
-        let value = setup(&crate::demo::config(Duration::from_secs(1)), true);
+        let value = setup(
+            &Config::unsaved(crate::demo::config(Duration::from_secs(1))),
+            true,
+        );
         assert_eq!(value["graceful"], cfg!(unix));
     }
 
@@ -209,7 +210,7 @@ mod tests {
         assert_eq!(value["demo"], false);
         assert_eq!(value["interval_ms"], 250);
         assert_eq!(value["stale_after_ms"], 3000);
-        let home = crate::config::user_home().ok();
+        let home = crate::settings::user_home().ok();
         assert_eq!(
             value["home"].as_str(),
             home.as_ref().and_then(|home| home.to_str())

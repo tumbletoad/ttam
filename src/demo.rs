@@ -28,21 +28,16 @@ const MIN: u64 = 60 * S;
 const HOUR: u64 = 60 * MIN;
 const DAY: u64 = 24 * HOUR;
 
-/// The configuration of `--demo`, which reads no configuration file and no
+/// The settings of `--demo`, which reads no configuration file and no
 /// home, and queries no account.
-pub fn config(interval: std::time::Duration) -> crate::config::Config {
-    crate::config::Config {
+pub fn config(interval: std::time::Duration) -> crate::settings::Settings {
+    crate::settings::Settings {
         homes: PerProvider::default(),
         interval,
         diagnostics: vec![],
-        theme: "auto".into(),
         live_usage: Some(false),
         keychain: false,
         queries: PerProvider::default(),
-        layout: Default::default(),
-        loaded_from: None,
-        save_path: None,
-        file: Default::default(),
     }
 }
 

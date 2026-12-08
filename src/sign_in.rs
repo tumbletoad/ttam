@@ -241,7 +241,7 @@ impl SignIns {
     /// For this process's own user home and environment, which reads the
     /// macOS login keychain when `keychain` is on.
     pub fn from_env(keychain: bool) -> Self {
-        let user_home = crate::config::user_home().ok();
+        let user_home = crate::settings::user_home().ok();
         let mut sign_ins = Self::with(
             user_home.clone(),
             Provider::Claude

@@ -4,12 +4,12 @@
 //! live view. Passive, it reads only what the passive account readers give.
 //! It never acts on a process.
 
-use crate::config::Config;
 use crate::homes::Looks;
 use crate::live_usage::{LiveUsageService, Starts};
 use crate::model::{
     AccountUsage, Diagnostic, Home, HomeInfo, Moment, PerProvider, ProcessSnapshot,
 };
+use crate::settings::Settings;
 use crate::sign_in::SignIns;
 use serde::Serialize;
 
@@ -66,61 +66,61 @@ impl UsageReport {
     }
 }
 
-/// Read the accounts of `config`'s homes and of the homes that running
-/// provider processes use, which are added to `config`. The
+/// Read the accounts of `settings`'s homes and of the homes that running
+/// provider processes use, which are added to `settings`. The
 /// report carries the diagnostics of the configuration and of that scan,
 /// such as a process whose home is unknown. See [`read`].
-pub fn collect(config: &mut Config, live: bool) -> UsageReport {
-    collect_from(config, crate::platform::Platform::new().scan(), live)
+pub fn collect(settings: &mut Settings, live: bool) -> UsageReport {
+    collect_from(settings, crate::platform::Platform::new().scan(), live)
 }
 
 /// [`collect`] over an already scanned process inventory. Homes that are no
 /// longer listed are dropped before the processes' homes are added, as in a
 /// pass of the collector.
-fn collect_from(config: &mut Config, scan: ProcessSnapshot, live: bool) -> UsageReport {
+fn collect_from(settings: &mut Settings, scan: ProcessSnapshot, live: bool) -> UsageReport {
     let mut looks = Looks::default();
-    for (provider, homes) in config.homes.iter_mut() {
+    for (provider, homes) in settings.homes.iter_mut() {
         let in_use = crate::homes::in_use(provider, &scan.processes, &scan.missed);
         crate::homes::prune(homes, in_use.as_ref(), &mut looks);
     }
     let adopted = crate::homes::adopt(
-        &mut config.homes,
+        &mut settings.homes,
         &scan.processes,
-        crate::config::user_home().ok().as_deref(),
+        crate::settings::user_home().ok().as_deref(),
         &crate::homes::temp_dir(),
         &mut looks,
     );
-    let mut diagnostics = config.diagnostics.clone();
-    for (provider, homes) in config.homes.iter() {
+    let mut diagnostics = settings.diagnostics.clone();
+    for (provider, homes) in settings.homes.iter() {
         diagnostics.extend(crate::homes::absent(provider, homes, &mut looks));
     }
     diagnostics.extend(scan.diagnostics);
     diagnostics.extend(adopted.diagnostics);
-    read(config, live, diagnostics, &mut looks)
+    read(settings, live, diagnostics, &mut looks)
 }
 
-/// Read the accounts of `config`'s homes. The passive readers always run.
+/// Read the accounts of `settings`'s homes. The passive readers always run.
 /// With `live`, each home also gets one private account query, overlaid on
 /// the passive reading, and the call waits for them up to
 /// [`crate::live_usage::ONE_SHOT_WAIT`]. A query that has not finished by
 /// then is reported as refreshing, and its process is ended before this
 /// returns. `looks` is what the pass saw of the homes.
 pub fn read(
-    config: &Config,
+    settings: &Settings,
     live: bool,
     diagnostics: Vec<Diagnostic>,
     looks: &mut Looks,
 ) -> UsageReport {
-    let mut sign_ins = SignIns::from_env(config.keychain);
+    let mut sign_ins = SignIns::from_env(settings.keychain);
     let service = live.then(|| {
         LiveUsageService::new(
             sign_ins.user_home().map(Into::into),
-            config.homes.clone(),
-            &config.queries,
+            settings.homes.clone(),
+            &settings.queries,
         )
     });
     report(
-        &config.homes,
+        &settings.homes,
         looks,
         &mut sign_ins,
         crate::account_usage::AccountUsageCollector::new(),
@@ -180,19 +180,14 @@ mod tests {
     use crate::model::{AccountStatus, Home, Provider};
     use std::time::Duration;
 
-    fn config(claude: Vec<Home>, codex: Vec<Home>) -> Config {
-        Config {
+    fn settings(claude: Vec<Home>, codex: Vec<Home>) -> Settings {
+        Settings {
             homes: PerProvider::claude_codex(claude, codex),
             interval: Duration::from_secs(1),
             diagnostics: vec![],
-            theme: "auto".into(),
             live_usage: Some(false),
             keychain: false,
             queries: PerProvider::default(),
-            layout: Default::default(),
-            loaded_from: None,
-            save_path: None,
-            file: Default::default(),
         }
     }
 
@@ -208,7 +203,7 @@ mod tests {
             std::fs::create_dir_all(tmp.path().join(label)).unwrap();
         }
         let report = read(
-            &config(vec![home("claude")], vec![home("codex")]),
+            &settings(vec![home("claude")], vec![home("codex")]),
             false,
             vec![],
             &mut Looks::default(),
@@ -254,7 +249,12 @@ mod tests {
             home("second", Some("synthetic-one")),
         ];
         let first = homes[0].id(Provider::Codex);
-        let report = read(&config(vec![], homes), false, vec![], &mut Looks::default());
+        let report = read(
+            &settings(vec![], homes),
+            false,
+            vec![],
+            &mut Looks::default(),
+        );
         let same: Vec<_> = report
             .account_usage
             .iter()
@@ -287,11 +287,11 @@ mod tests {
             home("codex", crate::model::Origin::Named),
             home("codex-found", crate::model::Origin::Sibling),
         );
-        let mut config = config(vec![], vec![named.clone(), found.clone()]);
+        let mut settings = settings(vec![], vec![named.clone(), found.clone()]);
         for home in [&named, &found] {
             std::fs::remove_dir(&home.path).unwrap();
         }
-        let report = collect_from(&mut config, ProcessSnapshot::default(), false);
+        let report = collect_from(&mut settings, ProcessSnapshot::default(), false);
         let ids: Vec<_> = report.homes.iter().map(|home| home.id.clone()).collect();
         assert_eq!(ids, [named.id(Provider::Codex)]);
     }
@@ -390,7 +390,12 @@ mod tests {
                 origin: crate::model::Origin::Named,
             })
             .collect();
-        let report = read(&config(vec![], codex), false, vec![], &mut Looks::default());
+        let report = read(
+            &settings(vec![], codex),
+            false,
+            vec![],
+            &mut Looks::default(),
+        );
         assert_eq!(report.homes.len(), 17);
         assert_eq!(report.account_usage.len(), 17);
         let last = &report.account_usage[16];
@@ -409,8 +414,8 @@ mod tests {
     #[test]
     fn live_antigravity_homes_beyond_the_cap_keep_an_entry_that_says_why() {
         let tmp = tempfile::tempdir().unwrap();
-        let mut config = config(vec![], vec![]);
-        config.homes[Provider::Antigravity] = (0..17)
+        let mut settings = settings(vec![], vec![]);
+        settings.homes[Provider::Antigravity] = (0..17)
             .map(|n| {
                 let path = tmp.path().join(format!("antigravity-{n}"));
                 std::fs::create_dir_all(&path).unwrap();
@@ -421,11 +426,11 @@ mod tests {
                 }
             })
             .collect();
-        config.queries = PerProvider::from_fn(|provider| crate::config::LiveQuery {
+        settings.queries = PerProvider::from_fn(|provider| crate::settings::LiveQuery {
             enabled: provider == Provider::Antigravity,
             ..Default::default()
         });
-        let report = read(&config, true, vec![], &mut Looks::default());
+        let report = read(&settings, true, vec![], &mut Looks::default());
         assert_eq!(report.homes.len(), 17);
         assert_eq!(report.account_usage.len(), 17);
         let last = &report.account_usage[16];
