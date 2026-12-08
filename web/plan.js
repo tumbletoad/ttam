@@ -1,4 +1,4 @@
-// The PLAN pane as the terminal writes it (src/ui/blocks.rs): a block per
+// The PLAN pane as the terminal writes it (crates/ttam/src/ui/blocks.rs): a block per
 // account with its head, a line per limit, the account's own reached limit,
 // its extras and a reason. The lines are as the terminal writes them before
 // it fits them to a block; app.css lays the blocks out in columns.
@@ -106,7 +106,7 @@ function periodText(account, window) {
 
 /**
  * A scope's first word, or its last where an earlier scope of the account
- * begins with the same word (src/ui/plan.rs, scope_word).
+ * begins with the same word (crates/ttam/src/ui/plan.rs, scope_word).
  * @param {AccountUsage} account @param {string} scope
  */
 function scopeWord(account, scope) {
@@ -127,7 +127,7 @@ function limitLabel(account, window) {
 /**
  * The providers whose accounts have a five-hour and a weekly limit, which
  * show as unknown while one is missing. The "every provider" case of
- * cells.json fails when a provider's rule here and in src/ui.rs differ.
+ * cells.json fails when a provider's rule here and in crates/ttam/src/ui.rs differ.
  */
 const ACCOUNT_WIDE = new Set(["claude", "codex"]);
 
@@ -159,7 +159,7 @@ function windowState(window, atMs) {
   return { kind: "used", percent: used, resetIn: window.resets_at_ms === null ? null : window.resets_at_ms - atMs };
 }
 
-/** The period a reached limit's reason names (src/model.rs, Period::named_by). @param {string} reason @returns {Period | null} */
+/** The period a reached limit's reason names (crates/ttam-core/src/model.rs, Period::named_by). @param {string} reason @returns {Period | null} */
 function periodNamed(reason) {
   const words = asciiLower(trim(reason));
   const named = words.endsWith("_limit") ? words.slice(0, -"_limit".length) : words;
@@ -178,7 +178,7 @@ function limitText(reason) {
 }
 
 /**
- * A credit balance as the terminal shows it (src/ui.rs, credit_balance): a
+ * A credit balance as the terminal shows it (crates/ttam/src/ui.rs, credit_balance): a
  * number rounded half away from zero on its written digits, with thousands
  * separators from five digits; anything else as the provider wrote it.
  * @param {string} text
@@ -253,7 +253,7 @@ function creditsCell(account) {
 const canSpend = (account) => account.status.credits !== null && (account.status.credits.has_credits || account.status.credits.unlimited);
 
 /**
- * A Claude account's resets item (src/ui/plan.rs, ResetsCell): the resets it can
+ * A Claude account's resets item (crates/ttam/src/ui/plan.rs, ResetsCell): the resets it can
  * use and how long until the first ends, while the count read still holds.
  * `kept` when the latest read failed or asked nothing.
  * @param {AccountUsage} account @param {number} atMs
@@ -310,7 +310,7 @@ function tierLabel(plan) {
 }
 
 /**
- * Each state of a home's reading (src/ui/plan.rs, State): its mark and role,
+ * Each state of a home's reading (crates/ttam/src/ui/plan.rs, State): its mark and role,
  * and its word in full and compact. A sign-in this page does not know is
  * still one TTAM did not use.
  */
@@ -362,7 +362,7 @@ function stateSegs(state, readMs, full) {
 const readAge = (ms) => (ms < 60_000 ? "0m" : age(ms));
 
 /**
- * One account (src/ui/plan.rs, Account): its homes in listed order with
+ * One account (crates/ttam/src/ui/plan.rs, Account): its homes in listed order with
  * their states, and the one read most recently, whose entry it shows.
  * @typedef {{ homes: { entry: AccountUsage, state: State }[], shown: number }} Account
  */
@@ -422,10 +422,10 @@ function ownLimit(entry) {
 
 const METER = 10;
 
-/** How every reason for an expired sign-in begins (src/token_usage.rs, EXPIRED). */
+/** How every reason for an expired sign-in begins (crates/ttam-core/src/token_usage.rs, EXPIRED). */
 const EXPIRED = "Sign-in expired";
 
-/** What an unusable sign-in's state says on one line (src/ui/plan.rs, unusable_text). @param {AccountUsage} entry */
+/** What an unusable sign-in's state says on one line (crates/ttam/src/ui/plan.rs, unusable_text). @param {AccountUsage} entry */
 function unusableText(entry) {
   const why = entry.status.unusable_sign_in;
   // The reason is in the note beside a reading, else in place of one.
@@ -434,13 +434,13 @@ function unusableText(entry) {
   if (why === "not_read_here") return clean(trim(reason ?? "The sign-in may be kept where TTAM does not read it."));
   if (why !== "expired") return null;
   // An expired sign-in's reason says what renews it in its first sentence
-  // (src/token_usage.rs, expired_clause).
+  // (crates/ttam-core/src/token_usage.rs, expired_clause).
   const clause = reason !== null && reason.startsWith(EXPIRED) ? (reason.split(". ")[0] ?? EXPIRED).replace(/\.+$/, "") : EXPIRED;
   return clean(`s${clause.slice(1)}`);
 }
 
 /**
- * The reason line (src/ui/blocks.rs, reason): why the home could not be
+ * The reason line (crates/ttam/src/ui/blocks.rs, reason): why the home could not be
  * looked at or its sign-in is not used, and for an entry without a reading
  * why it has none.
  * @param {AccountUsage} entry @param {State} state @param {number} atMs
@@ -486,7 +486,7 @@ function limitOf(entry, label, title, window, atMs) {
 }
 
 /**
- * One account's block (src/ui/blocks.rs, Block): its head's parts, a line
+ * One account's block (crates/ttam/src/ui/blocks.rs, Block): its head's parts, a line
  * per limit, the account's own reached limit, its extras and its reason.
  * @param {Account} account @param {readonly ProviderInfo[]} providers @param {number} atMs
  */
@@ -545,7 +545,7 @@ export function planPane(snapshot, providers, atMs) {
 }
 
 /**
- * The main limit of an account (src/ui/plan.rs, main_window): the week, then
+ * The main limit of an account (crates/ttam/src/ui/plan.rs, main_window): the week, then
  * the month, then any other period, then five hours, the account-wide window
  * before a scoped one, and among scoped ones the provider's first.
  * @param {AccountUsage} entry
@@ -558,7 +558,7 @@ function mainWindow(entry) {
 }
 
 /**
- * What a group line of AGENTS says of its home's account (src/ui/plan.rs,
+ * What a group line of AGENTS says of its home's account (crates/ttam/src/ui/plan.rs,
  * GroupUsage): the main limit's label, its share and reset, the state, the
  * other reached limits, and the account's other homes.
  * @param {Account} account @param {string} homeId @param {readonly ProviderInfo[]} providers @param {number} atMs
@@ -624,7 +624,7 @@ function absoluteUtc(ms) {
 }
 
 /**
- * What is known of a Claude account's usage resets, in words (src/ui/plan.rs,
+ * What is known of a Claude account's usage resets, in words (crates/ttam/src/ui/plan.rs,
  * resets_text, as the `U` panel asks it).
  * @param {AccountUsage} account @param {number} atMs
  */
@@ -666,7 +666,7 @@ function reachedSegs(entry, atMs) {
 }
 
 /**
- * What the terminal's `U` panel says of one account (src/ui/plan.rs,
+ * What the terminal's `U` panel says of one account (crates/ttam/src/ui/plan.rs,
  * account_details): each line's label, `null` for a line of its own, and
  * its segments.
  * @param {Account} account @param {readonly ProviderInfo[]} providers @param {number} atMs

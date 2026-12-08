@@ -4,7 +4,7 @@
 // terminal's dwell; a confirm sends the ticket once and its answer is the
 // outcome. Every word
 // around the dialog is the terminal's
-// (tests/fixtures/web/cells.json), and facts, refusals and outcomes are the
+// (crates/ttam/tests/fixtures/web/cells.json), and facts, refusals and outcomes are the
 // server's. An answer that does not carry the mark of the link it was sent
 // with says nothing of the run: no dialog opens on it, and it is no outcome.
 // This module only decides; app.js shows and sends.

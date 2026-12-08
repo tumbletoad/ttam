@@ -77,9 +77,9 @@ The latest observed model call's input, cache and output tokens, with the observ
 DETAILS. A cumulative total is never shown as context.
 
 - **Claude Code.** After a compaction, Claude Code's own post-compaction count
-  (`compactMetadata.postTokens`) is current until the next call. The window comes from the
-  session's [status line export](account-usage.md#claude-codes-status-line-export), else from
-  TTAM's table of documented models (`src/claude_models.rs`, which knows the `[1m]` suffix). A
+  (`compactMetadata.postTokens`) is current until the next call. The window comes from the session's
+  [status line export](account-usage.md#claude-codes-status-line-export), else from TTAM's table of
+  documented models (`crates/ttam-core/src/claude_models.rs`, which knows the `[1m]` suffix). A
   model the table does not list leaves the window unknown.
 - **Codex.** Context and window come from the rollout's newest token count measured at or after
   the latest turn start, so a new turn shows unknown context until its first model call ends.

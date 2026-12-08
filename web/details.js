@@ -1,4 +1,4 @@
-// DETAILS of a chosen row as the terminal writes it (src/ui.rs,
+// DETAILS of a chosen row as the terminal writes it (crates/ttam/src/ui.rs,
 // detail_sections): its identity, its activity, and its resources and usage,
 // each a list of labelled values in a role.
 import { age, bytes, clean, cpuText, fixed, outTokens, plural, seg, shortPath, surfaceText, takeWidth, tokens, toolLabel, trim, truncate, width } from "./cells.js";

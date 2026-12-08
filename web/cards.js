@@ -1,5 +1,5 @@
 // EVENTS, HELPERS and COVERAGE as the terminal writes each of their lines
-// (src/ui.rs, event_segs, helper_segs and coverage_items), before it fits a
+// (crates/ttam/src/ui.rs, event_segs, helper_segs and coverage_items), before it fits a
 // line to its card.
 import { age, bytes, clean, fixed, plural, seg, trim } from "./cells.js";
 import { homeName, providerOf, providerRole } from "./agents.js";

@@ -7,13 +7,14 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-export const fixture = (/** @type {string} */ path) => readFileSync(join(ROOT, "tests", "fixtures", path), "utf8");
+/** A committed file, by its path from the repository's root. */
+export const fixture = (/** @type {string} */ path) => readFileSync(join(ROOT, path), "utf8");
 
 export const TOKEN = "a".repeat(64);
 export const OTHER_TOKEN = "0123456789abcdef".repeat(4);
 export const START_MS = 1_794_385_800_000;
 
-export const SETUP = fixture("web/setup-demo.json");
+export const SETUP = fixture("crates/ttam/tests/fixtures/web/setup-demo.json");
 /** The SHA-256 of `text`, in hex, as node computes it apart from the page. @param {string} text */
 export const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 /** The mark that every answer of SETUP's run carries. */
@@ -31,7 +32,7 @@ export const ELSEWHERE = { token: OTHER_TOKEN, fingerprint: sha256(OTHER_RUN) };
 /** The fragment of ACCESS's link. */
 export const LINK = `#token=${TOKEN}&run=${FINGERPRINT}`;
 /** @type {any} */
-const DEMO = JSON.parse(fixture("json/snapshot-demo.json"));
+const DEMO = JSON.parse(fixture("tests/fixtures/json/snapshot-demo.json"));
 
 /**
  * A snapshot answer's body.

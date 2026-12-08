@@ -1,0 +1,48 @@
+[package]
+name = "ttam"
+description = "Your coding agents at a glance — a lightweight terminal monitor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ttam"
+path = "src/main.rs"
+
+# Its own harness: the same executable is also the parent and the fake
+# provider processes it starts.
+[[test]]
+name = "lifecycle"
+harness = false
+
+[dependencies]
+ttam-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+crossterm.workspace = true
+getrandom.workspace = true
+httparse.workspace = true
+ratatui.workspace = true
+# rustls builds it already: the fingerprint of the web view's run mark.
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+unicode-segmentation.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+signal-hook.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_Threading"] }
+
+[dev-dependencies]
+ttam-core = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

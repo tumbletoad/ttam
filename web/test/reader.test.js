@@ -3,11 +3,11 @@ import { test } from "node:test";
 import { read, readLine, readRefusal, readSetup, readSnapshotAnswer } from "../reader.js";
 import { SETUP, fixture, snapshotBody, START_MS } from "./fakes.js";
 
-const DEMO = fixture("json/snapshot-demo.json");
+const DEMO = fixture("tests/fixtures/json/snapshot-demo.json");
 
 /** The lines ttam wrote in a recorded conversation. @param {string} name */
 function ttamLines(name) {
-  return fixture(`json/${name}`)
+  return fixture(`tests/fixtures/json/${name}`)
     .split("\n")
     .filter((row) => row !== "")
     .map((row) => JSON.parse(row))

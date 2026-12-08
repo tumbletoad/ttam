@@ -13,6 +13,7 @@
 *.sqlite*
 *.jsonl
 !tests/fixtures/**/*.jsonl
+!crates/*/tests/fixtures/**/*.jsonl
 .env
 
 # Python bytecode from the debug scripts and their self-test.

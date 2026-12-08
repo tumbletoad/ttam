@@ -76,7 +76,7 @@ Or build from this repository, with Rust 1.99 or later (pinned in `rust-toolchai
 toolchain for the bundled SQLite:
 
 ```sh
-cargo install --path . --locked
+cargo install --path crates/ttam --locked
 ```
 
 ## Run
