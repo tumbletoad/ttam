@@ -480,7 +480,7 @@ impl ClaudeCollector {
 
     pub fn collect(&mut self, home: &Home, processes: &[ProcessInfo]) -> ProviderResult {
         let now = now_ms();
-        let (statusline, mut diagnostics) = crate::config::user_home()
+        let (statusline, mut diagnostics) = crate::settings::user_home()
             .map(|user_home| crate::claude_status::read_cache(&user_home, home, now))
             .unwrap_or_default();
         let mut out = self.collect_with(home, processes, &statusline, now);

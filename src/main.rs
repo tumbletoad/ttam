@@ -17,11 +17,12 @@ use std::{
 };
 use ttam::{
     collector::{Collector, start_worker},
-    config::{BinaryArg, Config, Given, HomeArg},
+    config::Config,
     demo,
     live_usage::Admission,
     model::Snapshot,
     once::Report,
+    settings::{BinaryArg, Given, HomeArg},
     ui::{self, UiOptions},
     watch::{GIVE_UP, Watch, collecting},
 };
@@ -192,7 +193,7 @@ fn interval_seconds(value: &str) -> Result<f64, String> {
     let seconds = value
         .parse()
         .map_err(|_| format!("{value:?} is not a number of seconds"))?;
-    ttam::config::interval(seconds).map_err(|error| error.to_string())?;
+    ttam::settings::interval(seconds).map_err(|error| error.to_string())?;
     Ok(seconds)
 }
 fn long_about() -> String {
@@ -405,7 +406,7 @@ fn status(result: &Result<()>) -> (i32, Option<String>) {
 }
 fn run() -> Result<()> {
     let (command, cli) = parse(std::env::args_os()).unwrap_or_else(|error| error.exit());
-    let demo_interval = ttam::config::interval(cli.interval.unwrap_or(1.0))?;
+    let demo_interval = ttam::settings::interval(cli.interval.unwrap_or(1.0))?;
     let explain = match &command {
         Some(Command::Explain { id, .. }) => Some(id.clone()),
         _ => None,
@@ -427,23 +428,23 @@ fn run() -> Result<()> {
     }
     if let Some(Command::Query { .. } | Command::Stream { .. }) = &command {
         let query = matches!(command, Some(Command::Query { .. }));
-        let mut config = configured(&cli)?;
+        let mut settings = configured(&cli)?.settings;
         // A consumer of `query` permits live usage per request; `stream`
         // queries only when asked, as the one-shot modes do.
-        config.live_usage = Some(config.live_usage_for(query));
+        settings.live_usage = Some(settings.live_usage_for(query));
         // Each exits the process itself at the end.
         match if query {
-            ttam::machine::query(config)?
+            ttam::machine::query(settings)?
         } else {
-            ttam::machine::stream(config)?
+            ttam::machine::stream(settings)?
         } {}
     }
     if let Some(Command::Web { .. }) = &command {
         let config = if cli.demo {
-            ttam::demo::config(demo_interval)
+            Config::unsaved(ttam::demo::config(demo_interval))
         } else {
             let mut config = configured(&cli)?;
-            config.live_usage = Some(config.live_usage_for(true));
+            config.settings.live_usage = Some(config.settings.live_usage_for(true));
             config
         };
         // It exits the process itself at the end.
@@ -464,18 +465,18 @@ fn run() -> Result<()> {
         );
     }
     let mut config = if cli.demo {
-        ttam::demo::config(demo_interval)
+        Config::unsaved(ttam::demo::config(demo_interval))
     } else {
         configured(&cli)?
     };
     if let Some(theme) = &cli.theme {
         config.theme = theme.clone();
     }
-    config.live_usage = Some(!cli.demo && config.live_usage_for(true));
+    config.settings.live_usage = Some(!cli.demo && config.settings.live_usage_for(true));
     let watch = Watch::new();
     let refresh_usage = Arc::new(AtomicBool::new(false));
     let options = UiOptions {
-        interval: config.interval,
+        interval: config.settings.interval,
         plain: cli.plain,
         layout: config.layout.clone(),
         theme: config.theme.clone(),
@@ -502,7 +503,7 @@ fn run() -> Result<()> {
     let worker = if cli.demo {
         let shared = shared.clone();
         let stop = stop.clone();
-        let interval = config.interval;
+        let interval = config.settings.interval;
         std::thread::spawn(move || {
             while !stop.load(Ordering::Relaxed) {
                 if let Ok(mut snapshot) = shared.lock() {
@@ -512,7 +513,13 @@ fn run() -> Result<()> {
             }
         })
     } else {
-        start_worker(config, shared.clone(), stop.clone(), refresh_usage, watch)
+        start_worker(
+            config.settings,
+            shared.clone(),
+            stop.clone(),
+            refresh_usage,
+            watch,
+        )
     };
     let outcome = panic::catch_unwind(AssertUnwindSafe(|| ui::run(shared, stop.clone(), options)));
     finish(outcome, worker, &stop)
@@ -571,13 +578,13 @@ fn finish(
 fn configured(cli: &Options) -> Result<Config> {
     let mut config = Config::load(cli.config.as_deref(), &cli.given, cli.interval)?;
     if cli.live_usage {
-        config.live_usage = Some(true);
+        config.settings.live_usage = Some(true);
     }
     if cli.no_live_usage {
-        config.live_usage = Some(false);
+        config.settings.live_usage = Some(false);
     }
     if cli.keychain || cli.no_keychain {
-        config.keychain = cli.keychain;
+        config.settings.keychain = cli.keychain;
     }
     Ok(config)
 }
@@ -635,13 +642,14 @@ fn kill(cli: &Options, id: &str, force: bool, yes: bool) -> Result<()> {
     // written after the act, outside it too.
     ttam::watch::one_shot(&Watch::new(), GIVE_UP, || {
         let (mut collector, lineage, target) = collecting(|| -> Result<_> {
-            let mut config = Config::load(cli.config.as_deref(), &cli.given, cli.interval)?;
+            let mut settings =
+                Config::load(cli.config.as_deref(), &cli.given, cli.interval)?.settings;
             // Resolution needs processes and sessions, not account usage.
-            config.live_usage = Some(false);
+            settings.live_usage = Some(false);
             let Some(lineage) = ttam::platform::monitor_lineage() else {
                 anyhow::bail!("this monitor's ancestors could not be read. Nothing was killed.");
             };
-            let mut collector = Collector::new(config, Admission::AtOnce);
+            let mut collector = Collector::new(settings, Admission::AtOnce);
             // A cold first cycle can miss workflow members. The second sees
             // them, as the live view does, so "Also ends" counts them.
             collector.collect();

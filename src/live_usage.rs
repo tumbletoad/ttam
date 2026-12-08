@@ -31,7 +31,6 @@ use crate::account_usage::{CodexLimits, HOMES_MAX, Lenient, claude_usage, metada
 use crate::antigravity_usage::QuotaReader;
 use crate::claude_sign_in::Fingerprint;
 use crate::claude_usage::{ClaudeReader, Found, Halves, Outcome, Proof, Reached, Refused};
-use crate::config::LiveQuery;
 use crate::cursor_usage::UsageReader;
 use crate::grok_usage::BillingReader;
 use crate::homes::{Looks, Presence};
@@ -39,6 +38,7 @@ use crate::model::{
     AccountReading, AccountStatus, AccountUsage, Home, LIVE_FOR, Live, Moment, PerProvider,
     Provider, ResetCredits, Resets, Unusable, now_ms,
 };
+use crate::settings::LiveQuery;
 use crate::sign_in::{Account, AccountId, ClaudeConfigDir, Generation, SignIn, SignIns, Unknown};
 use crate::token_usage::{Failure, NotAsked, Query, TurnedAway, Unread, Words};
 use crate::watch::{Subject, reading};
@@ -4466,7 +4466,7 @@ pub(crate) mod tests {
     }
 
     fn missing_binaries() -> PerProvider<LiveQuery> {
-        crate::config::queries_with(PerProvider::claude_codex(
+        crate::settings::queries_with(PerProvider::claude_codex(
             Some(PathBuf::from("missing-synthetic-claude")),
             Some(PathBuf::from("missing-synthetic-codex")),
         ))
@@ -4529,7 +4529,7 @@ pub(crate) mod tests {
         let reads: [&(dyn Fn() + Sync); 3] = [
             &|| {
                 reading(Subject::Config, || {
-                    crate::config::expand_path(&spare, tmp.path()).unwrap()
+                    crate::settings::expand_path(&spare, tmp.path()).unwrap()
                 });
             },
             &|| {
@@ -5135,7 +5135,7 @@ pub(crate) mod tests {
                 vec![home(temp.path(), "claude")],
                 vec![home(temp.path(), "codex")],
             ),
-            &crate::config::queries_with(PerProvider::claude_codex(
+            &crate::settings::queries_with(PerProvider::claude_codex(
                 Some(temp.path().join("missing-claude.exe")),
                 Some(temp.path().join("missing-codex.exe")),
             )),
@@ -5366,7 +5366,7 @@ pub(crate) mod tests {
         let mut service = Live::new(LiveUsageService::new(
             None,
             PerProvider::claude_codex(Vec::new(), vec![profile.clone()]),
-            &crate::config::queries_with(PerProvider::claude_codex(
+            &crate::settings::queries_with(PerProvider::claude_codex(
                 None,
                 Some(temp.path().join("missing-codex.exe")),
             )),
@@ -7809,25 +7809,20 @@ pub(crate) mod tests {
         assert!(service.finish(&[]).is_empty());
         drop(service);
         // The master switch off, and the provider's own off, in `ttam usage`.
-        let config = |enabled: bool| crate::config::Config {
+        let settings = |enabled: bool| crate::settings::Settings {
             homes: homes.clone(),
             interval: Duration::from_secs(1),
             diagnostics: vec![],
-            theme: "auto".into(),
             live_usage: None,
             keychain: false,
             queries: PerProvider::from_fn(|p| LiveQuery {
                 enabled: enabled || p != Provider::Antigravity,
                 ..LiveQuery::default()
             }),
-            layout: Default::default(),
-            loaded_from: None,
-            save_path: None,
-            file: Default::default(),
         };
         for (live, enabled) in [(false, true), (true, false)] {
             let report =
-                crate::usage::read(&config(enabled), live, vec![], &mut Default::default());
+                crate::usage::read(&settings(enabled), live, vec![], &mut Default::default());
             assert!(
                 report.account_usage.is_empty(),
                 "{:?}",

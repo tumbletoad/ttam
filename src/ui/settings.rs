@@ -103,8 +103,8 @@ static DEFS: std::sync::LazyLock<Vec<Def>> = std::sync::LazyLock::new(|| {
             "GENERAL",
             "interval_seconds",
             Kind::Number {
-                min: *config::INTERVAL_SECONDS.start(),
-                max: *config::INTERVAL_SECONDS.end(),
+                min: *crate::settings::INTERVAL_SECONDS.start(),
+                max: *crate::settings::INTERVAL_SECONDS.end(),
                 step: 0.25,
                 whole: false,
             },
@@ -348,7 +348,7 @@ fn number(value: &SettingValue) -> f64 {
     match value {
         SettingValue::Integer(value) => *value as f64,
         SettingValue::Float(value) => *value,
-        _ => config::default_interval_seconds(),
+        _ => crate::settings::default_interval_seconds(),
     }
 }
 
@@ -1531,7 +1531,10 @@ mod tests {
         let Edit::Number(buffer) = state.settings.edit.clone() else {
             panic!("number edit");
         };
-        assert_eq!(buffer, config::default_interval_seconds().to_string());
+        assert_eq!(
+            buffer,
+            crate::settings::default_interval_seconds().to_string()
+        );
         for _ in 0..buffer.len() {
             press(&mut state, Backspace);
         }

@@ -3266,7 +3266,7 @@ pub(crate) mod tests {
         let mut live = crate::live_usage::LiveUsageService::new(
             None,
             PerProvider::claude_codex(Vec::new(), vec![codex.home.clone()]),
-            &crate::config::queries_with(PerProvider::claude_codex(
+            &crate::settings::queries_with(PerProvider::claude_codex(
                 None,
                 Some(codex.temp.path().join("missing-codex")),
             )),
@@ -3441,7 +3441,7 @@ pub(crate) mod tests {
         let mut live = crate::live_usage::LiveUsageService::new(
             None,
             PerProvider::claude_codex(Vec::new(), vec![codex.home.clone()]),
-            &crate::config::queries_with(PerProvider::claude_codex(
+            &crate::settings::queries_with(PerProvider::claude_codex(
                 None,
                 Some(codex.temp.path().join("missing-codex")),
             )),

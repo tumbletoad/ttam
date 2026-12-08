@@ -5,9 +5,9 @@ use super::lines;
 use super::output::Output;
 use super::{Ending, Event, OUTPUT_STALL};
 use crate::collector::{Collector, DEFAULT_GAP};
-use crate::config::Config;
 use crate::live_usage::Admission;
 use crate::model::UsageMode;
+use crate::settings::Settings;
 use crate::watch::Watch;
 use std::convert::Infallible;
 use std::io;
@@ -15,10 +15,10 @@ use std::sync::{Arc, atomic::AtomicBool, mpsc};
 use std::time::{Duration, Instant};
 
 /// Write a snapshot line per pass, the passes starting at least
-/// `config.interval` apart, until the output is not read or closed. A late
+/// `settings.interval` apart, until the output is not read or closed. A late
 /// pass is not made up for.
-pub fn run(config: Config) -> io::Result<Infallible> {
-    let interval = config.interval;
+pub fn run(settings: Settings) -> io::Result<Infallible> {
+    let interval = settings.interval;
     let stop = Arc::new(AtomicBool::new(false));
     let (events, received) = mpsc::channel();
     let (ending, exit) = Ending::exiting(stop, events);
@@ -31,7 +31,7 @@ pub fn run(config: Config) -> io::Result<Infallible> {
     super::tell_waiting(&watch, &output, &ending, Arc::default())?;
     // A consumer's next pass may come a minute later, or never, so a
     // queue of usage queries would hardly move.
-    super::build(config, Admission::AtOnce, &ending, DEFAULT_GAP, &watch)?;
+    super::build(settings, Admission::AtOnce, &ending, DEFAULT_GAP, &watch)?;
     let mut collector: Box<Collector> = match received.recv() {
         Ok(Event::Ready(collector)) => collector,
         _ => super::wait_for_exit(),

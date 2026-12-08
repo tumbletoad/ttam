@@ -77,8 +77,8 @@ pub fn run(config: Config, demo: bool) -> io::Result<Infallible> {
         let _ = settled.recv_timeout(deadline.saturating_duration_since(Instant::now()));
     });
     let pace = Pace {
-        interval: config.interval,
-        wait: Duration::from_millis(crate::ui::stale_after(config.interval)),
+        interval: config.settings.interval,
+        wait: Duration::from_millis(crate::ui::stale_after(config.settings.interval)),
     };
     let hub = Arc::new(Hub::new(pace));
     let site = gate::Site::new(address.port(), token);
@@ -116,7 +116,13 @@ pub fn run(config: Config, demo: bool) -> io::Result<Infallible> {
         serving = Some(serve(&hub, &ending, &watch, demo_passes())?);
     } else {
         // A rest that makes the page call a snapshot stale is a gap.
-        machine::build(config, Admission::Queued, &ending, pace.wait, &watch)?;
+        machine::build(
+            config.settings,
+            Admission::Queued,
+            &ending,
+            pace.wait,
+            &watch,
+        )?;
     }
     let mut out = io::stdout().lock();
     writeln!(out, "TTAM web: {link}")?;
