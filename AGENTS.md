@@ -122,7 +122,8 @@ for people and coding agents alike.
 - Every pull request is squash-merged: its title becomes the commit's subject and its body the
   commit's message.
 - Each push to main uploads the release binaries its runs built, as the artifacts `ttam-Linux-X64`,
-  `ttam-Windows-X64` and `ttam-macOS-ARM64`.
+  `ttam-Windows-X64` and `ttam-macOS-ARM64`, and the core's program `ttam-core` as
+  `ttam-core-Linux-X64`, `ttam-core-Windows-X64` and `ttam-core-macOS-ARM64`.
 - `.github/workflows/release.yml` makes a GitHub release from a pushed version tag (`v` and
   `Cargo.toml`'s version, on a commit on main), and rehearses it without publishing on a pull
   request that touches the packaging, the dependencies or the toolchain, and by hand.

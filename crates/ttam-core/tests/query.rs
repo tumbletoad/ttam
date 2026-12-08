@@ -1,5 +1,5 @@
-//! `ttam query` and `ttam stream` as a consumer sees them: the real binary,
-//! the recorded conversations and the rules of docs/json-schema.md.
+//! `ttam-core query` as a consumer sees it: the real program, the recorded
+//! conversations and the rules of docs/json-schema.md.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -12,19 +12,21 @@ use ttam_core::wire::schema_check;
 /// Generous: several test suites share the machine.
 const WAIT: Duration = Duration::from_secs(60);
 
-/// A configuration and user home of its own, and provider executables that
-/// do not exist, so no account query process can start. Process discovery
-/// skips the homes under the temporary directory, so with the root of the
-/// file system as that directory the agents that run on this machine add no
-/// home: a pass reads nothing of theirs and costs about the same anywhere.
-fn isolated(command: &mut Command, tmp: &Path, config: &str) {
-    let path = tmp.join("config.toml");
-    std::fs::write(&path, config).unwrap();
+/// `ttam-core query` with a user home of its own and provider executables
+/// that do not exist, so no account query process can start, and live usage
+/// permitted when `live`. Process discovery skips the homes under the
+/// temporary directory, so with the root of the file system as that
+/// directory the agents that run on this machine add no home: a pass reads
+/// nothing of theirs and costs about the same anywhere.
+fn core(tmp: &Path, live: bool) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam-core"));
     let missing = tmp.join("missing-provider");
     let root = tmp.ancestors().last().unwrap();
+    command.arg("query");
+    if live {
+        command.arg("--live-usage");
+    }
     command
-        .arg("--config")
-        .arg(&path)
         .arg("--binary")
         .arg(format!("claude={}", missing.display()))
         .arg("--binary")
@@ -36,21 +38,19 @@ fn isolated(command: &mut Command, tmp: &Path, config: &str) {
         .env("TEMP", root)
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CODEX_HOME");
+    command
 }
 
-/// A running `ttam query` or `ttam stream` and the lines it wrote.
-struct Ttam {
+/// A running `ttam-core query` and the lines it wrote.
+struct Core {
     child: Child,
     input: Option<ChildStdin>,
     lines: mpsc::Receiver<String>,
 }
 
-impl Ttam {
-    fn start(tmp: &Path, config: &str, args: &[&str]) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
-        isolated(&mut command, tmp, config);
-        let mut child = command
-            .args(args)
+impl Core {
+    fn start(tmp: &Path, live: bool) -> Self {
+        let mut child = core(tmp, live)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -104,7 +104,7 @@ impl Ttam {
     }
 }
 
-impl Drop for Ttam {
+impl Drop for Core {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -146,10 +146,10 @@ fn contract(line: &serde_json::Value, first_pass: bool) -> serde_json::Value {
 /// fixes. Every line is checked against the schemas. A `waiting` line comes
 /// only from a read that stood still, so neither the recording's nor the
 /// program's is compared.
-fn replay(name: &str, config: &str) {
+fn replay(name: &str, live: bool) {
     let schemas = schema_check::Schemas::load();
     let tmp = tempfile::tempdir().unwrap();
-    let mut ttam = Some(Ttam::start(tmp.path(), config, &["query"]));
+    let mut ttam = Some(Core::start(tmp.path(), live));
     let records = fixture(name);
     let mut index = 0;
     let mut answers = 0;
@@ -212,12 +212,12 @@ fn replay(name: &str, config: &str) {
 
 #[test]
 fn the_real_program_passes_the_recorded_conversation_with_usage_on() {
-    replay("query-usage-on.jsonl", "");
+    replay("query-usage-on.jsonl", true);
 }
 
 #[test]
 fn the_real_program_passes_the_recorded_conversation_with_usage_off() {
-    replay("query-usage-off.jsonl", "[usage]\nlive = false\n");
+    replay("query-usage-off.jsonl", false);
 }
 
 /// Each recorded conversation is a run one ttam process could make: its
@@ -471,11 +471,8 @@ fn the_recorded_conversations_are_runs_that_could_have_happened() {
 #[test]
 fn hello_comes_first_and_alone_when_the_input_is_already_closed() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
-    isolated(&mut command, tmp.path(), "");
     let began = Instant::now();
-    let output = command
-        .arg("query")
+    let output = core(tmp.path(), true)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -502,7 +499,7 @@ fn hello_comes_first_and_alone_when_the_input_is_already_closed() {
 #[test]
 fn an_answer_comes_from_a_pass_that_started_after_the_request() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut ttam = Ttam::start(tmp.path(), "", &["query"]);
+    let mut ttam = Core::start(tmp.path(), true);
     assert_eq!(ttam.line()["type"], "hello");
     let mut generations = Vec::new();
     for id in 1..=3 {
@@ -528,7 +525,7 @@ fn an_answer_comes_from_a_pass_that_started_after_the_request() {
 #[test]
 fn a_line_over_64_kib_is_too_long_and_skipped_to_its_end() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut ttam = Ttam::start(tmp.path(), "", &["query"]);
+    let mut ttam = Core::start(tmp.path(), true);
     assert_eq!(ttam.line()["type"], "hello");
     let long = format!(
         r#"{{"id":1,"type":"get","pad":"{}"}}"#,
@@ -553,7 +550,7 @@ fn a_line_over_64_kib_is_too_long_and_skipped_to_its_end() {
 #[test]
 fn a_request_of_64_kib_is_read_with_either_line_end() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut ttam = Ttam::start(tmp.path(), "", &["query"]);
+    let mut ttam = Core::start(tmp.path(), true);
     assert_eq!(ttam.line()["type"], "hello");
     let request = |id: i64| {
         let head = format!(r#"{{"id":{id},"type":"nope","pad":""#);
@@ -585,7 +582,7 @@ fn a_request_of_64_kib_is_read_with_either_line_end() {
 #[test]
 fn a_byte_order_mark_is_skipped_on_the_first_line_only() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut ttam = Ttam::start(tmp.path(), "", &["query"]);
+    let mut ttam = Core::start(tmp.path(), true);
     assert_eq!(ttam.line()["type"], "hello");
     ttam.send(&[
         "\u{feff}{\"id\":1,\"type\":\"nope\"}",
@@ -611,10 +608,7 @@ fn a_burst_of_requests_gets_one_answer_each_from_a_consumer_that_reads() {
     const BAD: usize = 2_000;
     const GETS: i64 = 40;
     let tmp = tempfile::tempdir().unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
-    isolated(&mut command, tmp.path(), "");
-    let mut child = command
-        .arg("query")
+    let mut child = core(tmp.path(), true)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -665,12 +659,10 @@ fn a_burst_of_requests_gets_one_answer_each_from_a_consumer_that_reads() {
     assert_eq!(status.code(), Some(0));
 }
 
-/// A `ttam query` whose output is read up to its hello and then not at all.
+/// A `ttam-core query` whose output is read up to its hello and then not at
+/// all.
 fn unread(tmp: &Path) -> (Child, BufReader<std::process::ChildStdout>) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
-    isolated(&mut command, tmp, "");
-    let mut child = command
-        .arg("query")
+    let mut child = core(tmp, true)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -718,7 +710,7 @@ fn an_end_read_with_unread_output_ends_query_within_a_quarter_second() {
 #[test]
 fn a_return_before_the_end_of_input_counts_against_the_bound() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut ttam = Ttam::start(tmp.path(), "", &["query"]);
+    let mut ttam = Core::start(tmp.path(), true);
     assert_eq!(ttam.line()["type"], "hello");
     let mut request = br#"{"id":7,"type":"x"}"#.to_vec();
     request.resize(64 * 1024, b' ');
@@ -741,7 +733,7 @@ fn a_return_before_the_end_of_input_counts_against_the_bound() {
 #[test]
 fn a_consumer_that_asks_again_as_each_answer_arrives_is_never_busy() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut ttam = Ttam::start(tmp.path(), "", &["query"]);
+    let mut ttam = Core::start(tmp.path(), true);
     assert_eq!(ttam.line()["type"], "hello");
     ttam.send(&[r#"{"id":1,"type":"get"}"#, r#"{"id":2,"type":"get"}"#]);
     for next in 3..=24 {
@@ -756,35 +748,30 @@ fn a_consumer_that_asks_again_as_each_answer_arrives_is_never_busy() {
 }
 
 /// The signal handlers are in place before `hello`: a consumer that ends
-/// ttam with SIGTERM as soon as it reads `hello` gets a clean end.
+/// ttam-core with SIGTERM as soon as it reads `hello` gets a clean end.
 #[cfg(unix)]
 #[test]
-fn sigterm_right_after_hello_ends_query_and_stream_with_code_0() {
+fn sigterm_right_after_hello_ends_query_with_code_0() {
     let rounds: Vec<_> = (0..4)
         .map(|_| {
             std::thread::spawn(|| {
-                for mode in ["query", "stream"] {
-                    for _ in 0..25 {
-                        let tmp = tempfile::tempdir().unwrap();
-                        let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
-                        isolated(&mut command, tmp.path(), "");
-                        let mut child = command
-                            .arg(mode)
-                            .stdin(Stdio::piped())
-                            .stdout(Stdio::piped())
-                            .stderr(Stdio::null())
-                            .spawn()
-                            .unwrap();
-                        let mut output = BufReader::new(child.stdout.take().unwrap());
-                        let mut hello = String::new();
-                        output.read_line(&mut hello).unwrap();
-                        assert!(hello.contains(r#""type":"hello""#), "{hello}");
-                        // SAFETY: kill takes a PID and a signal number.
-                        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
-                        let status = child.wait().unwrap();
-                        assert_eq!(status.code(), Some(0), "{mode}: {status}");
-                        drop(output);
-                    }
+                for _ in 0..25 {
+                    let tmp = tempfile::tempdir().unwrap();
+                    let mut child = core(tmp.path(), true)
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::null())
+                        .spawn()
+                        .unwrap();
+                    let mut output = BufReader::new(child.stdout.take().unwrap());
+                    let mut hello = String::new();
+                    output.read_line(&mut hello).unwrap();
+                    assert!(hello.contains(r#""type":"hello""#), "{hello}");
+                    // SAFETY: kill takes a PID and a signal number.
+                    unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+                    let status = child.wait().unwrap();
+                    assert_eq!(status.code(), Some(0), "{status}");
+                    drop(output);
                 }
             })
         })
@@ -802,10 +789,7 @@ fn sigterm_right_after_hello_ends_query_and_stream_with_code_0() {
 #[test]
 fn a_stalled_output_ends_query_with_an_end_behind_it_also_when_standard_error_is_closed() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
-    isolated(&mut command, tmp.path(), "");
-    let mut child = command
-        .arg("query")
+    let mut child = core(tmp.path(), true)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -830,134 +814,4 @@ fn a_stalled_output_ends_query_with_an_end_behind_it_also_when_standard_error_is
     assert!(took >= Duration::from_secs(9), "the end was read: {took:?}");
     drop(writer.join().unwrap());
     drop(output);
-}
-
-#[test]
-fn arguments_the_machine_commands_do_not_take_exit_with_code_2() {
-    for args in [
-        &["query", "--json"][..],
-        &["query", "--once"],
-        &["query", "--demo"],
-        &["query", "--interval", "2"],
-        &["--plain", "stream"],
-        &["stream", "--frobnicate"],
-        &["frobnicate"],
-    ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_ttam"))
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(2), "{args:?}");
-        assert!(output.stdout.is_empty(), "{args:?}: no hello");
-    }
-    // What the command line alone refuses: a provider's executable named
-    // twice (the isolation names Codex's), a home label given twice, and
-    // more homes of one provider than are read.
-    let tmp = tempfile::tempdir().unwrap();
-    let home = |label: &str| format!("codex:{label}={}", tmp.path().join(label).display());
-    let mut many = vec!["query".to_owned()];
-    for index in 0..33 {
-        many.extend(["--home".to_owned(), home(&format!("h{index}"))]);
-    }
-    for args in [
-        vec!["query".to_owned(), "--binary".into(), "codex=/b".into()],
-        vec![
-            "stream".to_owned(),
-            "--home".into(),
-            home("a"),
-            "--home".into(),
-            home("a"),
-        ],
-        many,
-    ] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
-        command.args(&args);
-        isolated(&mut command, tmp.path(), "");
-        let output = command.stdin(Stdio::null()).output().unwrap();
-        let shown = args.iter().take(5).collect::<Vec<_>>();
-        assert_eq!(output.status.code(), Some(2), "{shown:?}");
-        assert!(output.stdout.is_empty(), "{shown:?}: no hello");
-    }
-}
-
-/// Stream starts account queries only when the person asked for them: with
-/// `--live-usage`, or `[usage] live = true` that `--no-live-usage` does not
-/// override. A configuration that says nothing never makes it query.
-#[test]
-fn stream_queries_usage_only_when_the_flag_or_the_configuration_asks() {
-    const ON: &str = "[usage]\nlive = true\n";
-    const OFF: &str = "[usage]\nlive = false\n";
-    for (config, flag, usage) in [
-        ("", None, "cached"),
-        ("", Some("--live-usage"), "live"),
-        (ON, None, "live"),
-        (ON, Some("--no-live-usage"), "cached"),
-        (OFF, None, "cached"),
-        (OFF, Some("--live-usage"), "live"),
-    ] {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut args = vec!["stream", "--interval", "0.25"];
-        args.extend(flag);
-        let ttam = Ttam::start(tmp.path(), config, &args);
-        assert_eq!(ttam.line()["type"], "hello");
-        let line = ttam.line();
-        assert_eq!(line["type"], "snapshot");
-        assert_eq!(line["usage"], usage, "{config:?} {flag:?}");
-    }
-}
-
-#[test]
-fn stream_writes_hello_then_a_snapshot_per_interval_and_ends_with_its_output() {
-    let tmp = tempfile::tempdir().unwrap();
-    let schemas = schema_check::Schemas::load();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
-    isolated(&mut command, tmp.path(), "");
-    // It reads nothing, so a closed input changes nothing.
-    let mut child = command
-        .args(["stream", "--interval", "0.25"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut output = BufReader::new(child.stdout.take().unwrap());
-    let mut line = || {
-        let mut text = String::new();
-        assert!(
-            output.read_line(&mut text).unwrap() > 0,
-            "stream ended early"
-        );
-        serde_json::from_str::<serde_json::Value>(&text).unwrap()
-    };
-    assert_eq!(line()["type"], "hello");
-    let mut generations = Vec::new();
-    for _ in 0..3 {
-        let line = line();
-        schemas.assert_valid(schema_check::LINES, None, &line);
-        assert_eq!(line["type"], "snapshot");
-        assert!(line["id"].is_null());
-        // Live usage only when asked.
-        assert_eq!(line["usage"], "cached");
-        generations.push(line["snapshot"]["generation"].as_u64().unwrap());
-    }
-    assert_eq!(generations, [1, 2, 3]);
-    // Closing its output ends it, cleanly.
-    drop(output);
-    let began = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if began.elapsed() > WAIT {
-            let _ = child.kill();
-            panic!("stream did not end");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    assert_eq!(status.code(), Some(0));
-    eprintln!(
-        "stream ended {} ms after its output closed",
-        began.elapsed().as_millis()
-    );
 }

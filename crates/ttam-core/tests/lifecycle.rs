@@ -1,4 +1,4 @@
-//! `ttam query` ends with its parent: when the parent is killed hard, and
+//! `ttam-core query` ends with its parent: when the parent is killed hard, and
 //! when it stops reading, each at rest, during a pass and with an account
 //! query in flight, under a Rust parent and, where `node` is on the path, a
 //! Node parent. ttam and the account query processes it started must be
@@ -74,6 +74,21 @@ fn main() {
                         failed.push(name);
                     }
                 }
+            }
+        }
+    }
+    let name = "default-starts-no-provider";
+    if filters.is_empty() || filters.iter().any(|f| name.contains(f.as_str())) {
+        ran += 1;
+        match std::panic::catch_unwind(the_default_starts_no_provider) {
+            Ok(Ok(())) => println!("lifecycle {name} ... ok"),
+            Ok(Err(error)) => {
+                println!("lifecycle {name} ... FAILED: {error}");
+                failed.push(name.into());
+            }
+            Err(_) => {
+                println!("lifecycle {name} ... FAILED: panicked");
+                failed.push(name.into());
             }
         }
     }
@@ -156,7 +171,6 @@ impl Case {
         let codex = root.join("codex-fake");
         std::fs::create_dir_all(&claude).unwrap();
         std::fs::create_dir_all(&codex).unwrap();
-        std::fs::write(root.join("config.toml"), "").unwrap();
         let this = std::env::current_exe().unwrap();
         let missing = root.join("missing-provider");
         let claude_binary = if self.state == State::InFlight {
@@ -170,9 +184,9 @@ impl Case {
         let _codex =
             (self.state == State::Pass && cfg!(windows)).then(|| fake_codex(root, &codex, &this));
         let command = serde_json::json!([
-            env!("CARGO_BIN_EXE_ttam"),
-            "--config",
-            root.join("config.toml"),
+            env!("CARGO_BIN_EXE_ttam-core"),
+            "query",
+            "--live-usage",
             "--home",
             format!("claude:fake={}", claude.display()),
             "--home",
@@ -181,7 +195,6 @@ impl Case {
             format!("claude={}", claude_binary.display()),
             "--binary",
             format!("codex={}", missing.display()),
-            "query",
         ]);
         let mut parent = match self.parent {
             Parent::Rust => Command::new(&this),
@@ -193,14 +206,11 @@ impl Case {
                 command
             }
         };
-        let mut child = parent
+        parent
             .env(ROLE, "parent")
             .env(HELPERS, &helpers)
-            .env(COMMAND, command.to_string())
-            .env("HOME", root)
-            .env("USERPROFILE", root)
-            .env_remove("CLAUDE_CONFIG_DIR")
-            .env_remove("CODEX_HOME")
+            .env(COMMAND, command.to_string());
+        let mut child = isolated(&mut parent, root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -290,6 +300,84 @@ impl Case {
         }
         Ok(notes.join(", "))
     }
+}
+
+/// `command` with `root` as the user home and no provider's home variable.
+/// Process discovery skips the homes under the temporary directory, so with
+/// the root of the file system as that directory the agents that run on
+/// this machine add no home, and no account of theirs is asked.
+fn isolated<'a>(command: &'a mut Command, root: &Path) -> &'a mut Command {
+    let top = root.ancestors().last().unwrap();
+    command
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("TMPDIR", top)
+        .env("TMP", top)
+        .env("TEMP", top)
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+}
+
+/// Without `--live-usage` a request for live usage is answered from what
+/// the providers cached, and the stand-in provider program, which the
+/// in-flight cases see started, is never started.
+fn the_default_starts_no_provider() -> Result<(), String> {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let helpers = root.join("helpers");
+    let (claude, codex) = (root.join("claude-fake"), root.join("codex-fake"));
+    for dir in [&helpers, &claude, &codex] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let this = std::env::current_exe().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam-core"));
+    command
+        .arg("query")
+        .arg("--home")
+        .arg(format!("claude:fake={}", claude.display()))
+        .arg("--home")
+        .arg(format!("codex:fake={}", codex.display()))
+        .arg("--binary")
+        .arg(format!("claude={}", this.display()))
+        .arg("--binary")
+        .arg(format!("codex={}", this.display()))
+        .env(ROLE, "provider")
+        .env(HELPERS, &helpers);
+    let mut core = isolated(&mut command, root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut input = core.stdin.take().unwrap();
+    writeln!(input, r#"{{"id":1,"type":"get","usage":"live"}}"#).unwrap();
+    input.flush().unwrap();
+    let mut output = BufReader::new(core.stdout.take().unwrap());
+    let mut answer = None;
+    for _ in 0..2 {
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        answer = serde_json::from_str::<serde_json::Value>(&line).ok();
+    }
+    // The grace the in-flight cases give a query to show up.
+    std::thread::sleep(Duration::from_millis(500));
+    let started = std::fs::read_dir(&helpers).unwrap().count();
+    drop(input);
+    let status = core.wait().unwrap();
+    let answer = answer.ok_or("no answer")?;
+    if answer["type"] != "snapshot" || answer["usage"] != "cached" {
+        return Err(format!(
+            "answered {} with usage {}",
+            answer["type"], answer["usage"]
+        ));
+    }
+    if started > 0 {
+        return Err(format!("{started} provider processes started"));
+    }
+    if status.code() != Some(0) {
+        return Err(format!("ttam-core ended with {status}"));
+    }
+    Ok(())
 }
 
 /// A process named like Codex, so Windows asks about every writer lock of
