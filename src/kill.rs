@@ -18,6 +18,9 @@ use std::time::Duration;
 /// the stop was sent.
 pub const WAIT: Duration = Duration::from_secs(3);
 
+/// Why a confirmation no longer stands (see [`still_stands`]).
+pub const CHANGED: &str = "the row has changed since it was shown";
+
 /// Why a row that is not in a snapshot cannot be ended, which says nothing
 /// of whether the agent ended.
 pub const UNOBSERVED: &str = "the row is no longer observed";
@@ -562,8 +565,8 @@ pub(crate) fn checked(target: &Target) -> Result<platform::Armed, TerminateRepor
 pub fn still_stands(offered: &Target, snapshot: &Snapshot, lineage: &[u32]) -> Result<(), String> {
     match check_row(snapshot, &offered.row_id, lineage) {
         Ok(now) if now.process == offered.process && now.ends_with == offered.ends_with => Ok(()),
-        Ok(_) => Err("the row has changed since it was shown".into()),
-        Err(refusal) => Err(format!("the row has changed since it was shown: {refusal}")),
+        Ok(_) => Err(CHANGED.into()),
+        Err(refusal) => Err(format!("{CHANGED}: {refusal}")),
     }
 }
 
@@ -572,7 +575,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::model::{Conversation, Helper, OwnerProcess, Usage};
 
-    const NOW: u64 = 1_794_385_800_000;
+    pub(crate) const NOW: u64 = 1_794_385_800_000;
 
     fn key(pid: u32) -> ProcessKey {
         ProcessKey {

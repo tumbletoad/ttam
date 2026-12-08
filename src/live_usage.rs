@@ -6996,16 +6996,12 @@ pub(crate) mod tests {
         let mut service = service(vec![home.clone()], "same-name");
         service.poll(1000, false, &[]);
         let row = settle(&mut service, 1000, &[]).remove(0);
-        let scoped: Vec<_> = row
-            .running(1000)
-            .into_iter()
-            .filter(|(scope, ..)| scope.is_some())
-            .collect();
         assert_eq!(
-            scoped,
+            row.shares(1000),
             [
-                (Some("Synthetic"), WindowKind::Session, 30.0),
-                (Some("Synthetic"), WindowKind::Weekly, 60.0),
+                (None, WindowKind::Session, Some(300), 5.0),
+                (Some("Synthetic"), WindowKind::Session, Some(300), 30.0),
+                (Some("Synthetic"), WindowKind::Weekly, Some(10_080), 60.0),
             ]
         );
         service.shutdown();
@@ -7023,19 +7019,12 @@ pub(crate) mod tests {
         service.poll(1000, false, &passive);
         let row = settle(&mut service, 1000, &passive).remove(0);
         assert_eq!(row.plan.as_deref(), Some("free"));
-        let primary: Vec<_> = row
-            .windows
-            .iter()
-            .map(|w| {
-                (
-                    w.scope.as_deref(),
-                    w.kind,
-                    w.label.as_deref(),
-                    w.used_percent,
-                )
-            })
-            .collect();
-        assert_eq!(primary, [(None, WindowKind::Other, Some("primary"), 12.0)]);
+        assert_eq!(row.shares(1000), [(None, WindowKind::Other, None, 12.0)]);
+        let primary = &row.windows[0];
+        assert_eq!(
+            (primary.label.as_deref(), primary.resets_at_ms),
+            (Some("primary"), None)
+        );
         service.shutdown();
     }
 
@@ -8175,7 +8164,14 @@ pub(crate) mod tests {
         assert!(!row.status.live);
         assert_eq!(row.observed_at_ms, read.observed_at_ms);
         assert_eq!(asked.load(Ordering::SeqCst), 2);
-        assert_eq!(row.note.as_deref(), Some(crate::grok_usage::WORDS.expired));
+        // The note, not a reason of its own, says what renews the sign-in.
+        assert_eq!(row.status.unavailable, None);
+        let note = row.note.as_deref();
+        assert!(note.unwrap().contains("asks to sign in again"), "{row:?}");
+        assert_eq!(
+            crate::token_usage::expired_clause(note),
+            "sign-in expired: start the Grok CLI"
+        );
     }
 
     // Refusals: a service that turns a request away for now. Grok stands for
@@ -9810,7 +9806,14 @@ pub(crate) mod tests {
             &crate::model::Moment::now,
         );
         let row = &report.account_usage[0];
-        assert_eq!(row.status.error.as_deref(), Some(Unknown::Unreadable.why()));
+        // No query ran, so the reason names none and nothing waits.
+        assert_eq!(
+            row.status.error.as_deref(),
+            Some(
+                "The home's saved sign-in could not be read, so which account is signed in is unknown."
+            )
+        );
+        assert_eq!(row.status.retry_at_ms, None);
         assert_eq!(row.observed_at_ms, None);
         assert!(!row.status.refreshing && row.status.unavailable.is_none());
     }
@@ -13006,6 +13009,7 @@ pub(crate) mod tests {
         let row = settle(&mut service, 1003, &[]).remove(0);
         assert!(crate::secret::tests::reads_under(&home.path) > reads);
         assert_eq!(row.status.unusable, Some(Unusable::Unnamed));
+        assert!(!row.status.live && row.status.error.is_none(), "{row:?}");
         assert!(row.windows.is_empty() && row.observed_at_ms.is_none());
         assert_eq!(asked.load(Ordering::SeqCst), 0);
         // `ttam usage` counts it as answered, and its JSON keeps to the

@@ -1108,8 +1108,8 @@ mod tests {
         assert_eq!(snapshot.usage_at_ms, Some(now));
         let row = &snapshot.account_usage[0];
         let five_hours = row.own(WindowKind::Session).unwrap();
-        assert!(five_hours.current(snapshot.captured_at_ms));
-        assert_eq!(row.running(now), []);
+        assert_eq!(row.windows.len(), 1);
+        assert!(five_hours.current(snapshot.captured_at_ms) && !five_hours.current(now));
     }
 
     #[test]
@@ -3095,8 +3095,8 @@ mod tests {
             let shown = crate::wire::display_path(&b.path);
             let home = &held.homes[1];
             assert_eq!(
-                (home.label.as_str(), home.path.as_str()),
-                ("b", shown.as_str())
+                (home.provider, home.label.as_str(), home.path.as_str()),
+                (Provider::Claude, "b", shown.as_str())
             );
             for cli in [&stays, &goes] {
                 let decision = collector

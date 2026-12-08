@@ -2500,19 +2500,13 @@ pub(crate) mod tests {
             "model_scoped":[{"display_name":"Synthetic","utilization":99}]}"#,
         );
         // The repeat without a reset keeps what `limits` says of the window.
-        let scoped: Vec<_> = row
-            .scoped()
-            .iter()
-            .map(|w| {
-                (
-                    w.scope.as_deref(),
-                    w.used_percent,
-                    w.resets_at_ms.is_some(),
-                    w.limited.is_some(),
-                )
-            })
-            .collect();
-        assert_eq!(scoped, [(Some("Synthetic"), 99.0, true, true)]);
+        assert_eq!(
+            row.shares(now_ms()),
+            [(Some("Synthetic"), WindowKind::Weekly, Some(10_080), 99.0)]
+        );
+        let week = row.scoped()[0];
+        assert_eq!(week.resets_at_ms, Some(1_893_456_000_000));
+        assert!(week.limited.is_some());
         assert!(
             row.windows.iter().all(|w| w.used_percent != 64.0),
             "{row:?}"
@@ -2525,21 +2519,30 @@ pub(crate) mod tests {
             r#"{"seven_day":{"utilization":30},"limits":[{"kind":"weekly_all","group":"weekly","percent":32,"resets_at":"2030-01-01T00:00:00Z","scope":null},{"kind":"weekly_scoped","percent":7,"scope":{"model":{"display_name":""}}}]}"#,
         );
         // The same week twice: the higher share, once.
-        assert_eq!(row.running(now_ms()), [(None, WindowKind::Weekly, 32.0)]);
+        assert_eq!(
+            row.shares(now_ms()),
+            [(None, WindowKind::Weekly, Some(10_080), 32.0)]
+        );
+        let week = row.own(WindowKind::Weekly).unwrap();
+        assert_eq!(week.resets_at_ms, Some(1_893_456_000_000));
         // Without a separate `seven_day` it is still the account's week.
         // A scoped kind without its scope, or the limit of one surface, is
         // not.
         let row = claude_scoped(
             r#"{"limits":[{"kind":"weekly_all","group":"weekly","percent":32,"resets_at":"2030-01-01T00:00:00Z","scope":null},{"kind":"weekly_scoped","group":"weekly","percent":99},{"kind":"weekly_cowork","group":"weekly","percent":88,"scope":null}]}"#,
         );
-        assert_eq!(row.running(now_ms()), [(None, WindowKind::Weekly, 32.0)]);
+        assert_eq!(
+            row.shares(now_ms()),
+            [(None, WindowKind::Weekly, Some(10_080), 32.0)]
+        );
     }
 
     #[test]
     fn two_codex_buckets_of_one_name_keep_the_windows_of_both() {
         let mut codex = CodexHome::new();
         codex.sign_in("synthetic-a");
-        let at = time::OffsetDateTime::from_unix_timestamp(now_ms() as i64 / 1000 - 60)
+        let read_s = now_ms() as i64 / 1000 - 60;
+        let at = time::OffsetDateTime::from_unix_timestamp(read_s)
             .unwrap()
             .format(&time::format_description::well_known::Rfc3339)
             .unwrap();
@@ -2554,11 +2557,13 @@ pub(crate) mod tests {
                 + &record(r#"{"limit_id":"codex_b","limit_name":"Synthetic","secondary":{"used_percent":60,"window_minutes":10080}}"#),
         )
         .unwrap();
+        let row = codex.collect();
+        assert_eq!(row.observed_at_ms, Some(read_s as u64 * 1000));
         assert_eq!(
-            codex.collect().running(now_ms()),
+            row.shares(now_ms()),
             [
-                (Some("Synthetic"), WindowKind::Session, 30.0),
-                (Some("Synthetic"), WindowKind::Weekly, 60.0),
+                (Some("Synthetic"), WindowKind::Session, Some(300), 30.0),
+                (Some("Synthetic"), WindowKind::Weekly, Some(10_080), 60.0),
             ]
         );
     }
@@ -2996,8 +3001,12 @@ pub(crate) mod tests {
         let row = reading.resolve(at);
         let five_hours = row.own(WindowKind::Session).unwrap();
         assert_eq!(
-            (five_hours.used_percent, five_hours.resets_at_ms),
-            (10.0, Some(at + 4 * hour))
+            (
+                five_hours.used_percent,
+                five_hours.window_minutes,
+                five_hours.resets_at_ms
+            ),
+            (10.0, Some(300), Some(at + 4 * hour))
         );
         assert!(five_hours.current(at));
     }
@@ -3369,8 +3378,12 @@ pub(crate) mod tests {
             ),
         ]);
         assert_eq!(
-            row.running(now),
-            [(Some("Synthetic"), WindowKind::Session, 12.0)]
+            row.shares(now),
+            [(Some("Synthetic"), WindowKind::Session, Some(300), 12.0)]
+        );
+        assert_eq!(
+            row.scoped()[0].resets_at_ms,
+            Some((now + 2 * hour) / 1000 * 1000)
         );
     }
 
@@ -3463,9 +3476,15 @@ pub(crate) mod tests {
         // The failure says nothing of a record four seconds old.
         assert!(rows[0].status.live && rows[0].status.error.is_none());
         assert_eq!(
-            rows[0].running(at),
-            [(Some("Synthetic"), WindowKind::Session, 22.0)]
+            rows[0].shares(at),
+            [(Some("Synthetic"), WindowKind::Session, Some(300), 22.0)]
         );
+        let running = rows[0]
+            .scoped()
+            .into_iter()
+            .find(|w| w.current(at))
+            .unwrap();
+        assert_eq!(running.resets_at_ms, Some(later * 1000));
     }
 
     #[test]
@@ -3497,7 +3516,11 @@ pub(crate) mod tests {
         );
         let row = reading_now.resolve(at + 4000);
         let five_hours = row.own(WindowKind::Session).unwrap();
-        assert_eq!(five_hours.used_percent, 22.0);
+        assert_eq!(
+            (five_hours.used_percent, five_hours.window_minutes),
+            (22.0, Some(300))
+        );
+        assert_eq!(five_hours.resets_at_ms, Some(at + 3_600_000));
         assert!(five_hours.current(at + 4000));
     }
 

@@ -2,7 +2,7 @@
 //! its facts, its texts and outcomes, and the command line's question.
 //! What is checked and how the process is ended is [`crate::kill`]'s.
 
-use crate::kill::{Ends, Refusal, Target, UNOBSERVED, shown};
+use crate::kill::{CHANGED, Ends, Refusal, Target, UNOBSERVED, shown};
 use crate::model::Snapshot;
 use crate::platform::{self, Stop, TerminateReport, Termination};
 use std::io::{self, BufRead, Write};
@@ -70,7 +70,7 @@ pub fn ending(pid: u32) -> String {
 /// refusal's reason, for those that can meet the page's own requests.
 pub const PAGE_REFUSALS: [(&str, &str); 5] = [
     ("busy", BUSY),
-    ("changed", "the row has changed since it was shown"),
+    ("changed", CHANGED),
     ("ticket", "the confirmation is no longer valid"),
     ("starting", "ttam web has no fresh snapshot yet"),
     ("shutting_down", "ttam web is stopping"),
@@ -381,32 +381,14 @@ pub fn on_terminal(
 pub(crate) mod tests {
     use super::*;
     use crate::kill;
-    use crate::model::{ProcessKey, Provider};
+    use crate::kill::tests::{LINEAGE, NOW, snapshot};
+    use crate::model::Provider;
     use std::cell::Cell;
 
-    const NOW: u64 = 1_794_385_800_000;
-
-    /// A Claude session in pid 100, up 2h13, whose subagent and workflow
-    /// member end with it.
+    /// The synthetic snapshot's `solo`: a Claude session in pid 100, up
+    /// 2h13, whose subagent and workflow member end with it.
     fn target() -> Target {
-        Target {
-            row_id: "solo".into(),
-            home_id: "claude-home".into(),
-            name: "name solo".into(),
-            provider: Provider::Claude,
-            project: Some("/synthetic/project".into()),
-            process: ProcessKey {
-                pid: 100,
-                started: 1_100,
-            },
-            started_at_ms: Some(NOW - 2 * 3_600_000 - 13 * 60_000),
-            ends_with: Ends {
-                subagents: vec!["solo-sub".into()],
-                workflow_members: vec!["solo-wf".into()],
-                child_threads: vec![],
-            },
-            suspended: false,
-        }
+        kill::resolve(&snapshot(), "solo", LINEAGE).unwrap()
     }
 
     /// A [`Spawn`] that can start no thread, as when the system has none to
@@ -702,7 +684,6 @@ pub(crate) mod tests {
         };
         let (mode, position) = case.split_once(' ').unwrap();
         let yes = mode == "yes";
-        use crate::kill::tests::{LINEAGE, snapshot};
         let s = snapshot();
         let offered = kill::check_row(&s, "solo", LINEAGE).unwrap();
         let held = match position {
