@@ -722,12 +722,13 @@ lists alone, no secret read:
 - Each app writes and reads its item through `/usr/bin/security`, and each item's access list lets
   that tool alone decrypt it (partition `apple-tool:`), so the tool reads it without a dialog
   while the keychain is unlocked. It has no mode that fails instead of asking: at the Mac's
-  screen, a locked keychain or an item that wants confirmation shows a dialog, and ending the tool
+  screen, a locked keychain or an item that wants confirmation can show a dialog, and ending the tool
   does not take the dialog back.
 - Not observed with TTAM; Apple's documented behaviour, as of 2026-12-08: an SSH login neither
   locks nor unlocks the keychain. A process in an SSH session without access to the screen cannot
   present an unlock dialog, so a read of a locked keychain fails there and nothing appears on the
-  screen. A keychain that is already unlocked answers there.
+  screen. A keychain that is already unlocked answers there, for an item whose access list lets
+  the tool read it without confirmation.
 - `find-generic-password` searches the user's whole search list when it cannot open the keychain
   it is given. With `-g` it prints the attributes, the first line
   `keychain: "<resolved path>"` naming where it found the item, and the secret apart on standard
