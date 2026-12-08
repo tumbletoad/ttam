@@ -151,8 +151,9 @@ miss.
 
 TTAM supports Linux, Windows and macOS (Apple silicon). Cursor CLI and Grok CLI sessions are
 observed on Windows and macOS only. On macOS TTAM shows the sessions of every agent app it knows,
-ends them and serves `ttam web` as on the other systems. The default collection interval is 1 second on Linux and macOS and 3 seconds on Windows, where asking which
-process holds a file costs more.
+ends those it can check and serves `ttam web` as on the other systems; it never ends a Cursor CLI
+or Grok CLI session. The default collection interval is 1 second on Linux and macOS and 3 seconds
+on Windows, where asking which process holds a file costs more.
 
 ## Documentation
 

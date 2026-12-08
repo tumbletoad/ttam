@@ -1,7 +1,7 @@
 # Adding a provider
 
-The path through the code for a new agent app, in the order the work goes. The Grok CLI is the
-newest provider in the tree: each step names its files as the example to follow. Every path is
+The path through the code for a new agent app, in the order the work goes. Each step names the
+Grok CLI's files as the example to follow. Every path is
 under `crates/ttam-core/src/` unless it says otherwise. The compiler finds most of the work: a new
 variant of `Provider` breaks every exhaustive `match` that must say something about it.
 
@@ -18,6 +18,8 @@ provider is added only as far as its sessions and limits can be observed truthfu
 - `id`: the JSON value, the prefix of home IDs, and the name in options and configuration tables.
   A new value of the open `Provider` enum is an addition, not a breaking change.
 - `label`, `product` and `title`: the names the views show.
+- `default_aliases`: home labels that read as the default home besides the ID, `default` and an
+  empty label, such as the default home's folder name.
 - `home_variable` and `default_home`: where its homes are. `DefaultHome::Only` gives a provider
   one home that `--home` cannot add to, as for the Cursor CLI, whose sign-in is one per user.
 - `looks_like_home`: whether a folder is a home, by names only; nothing is opened.
@@ -33,10 +35,11 @@ from the specs and need nothing more.
 ## 2. Sessions
 
 Write `providers/<id>.rs` (Grok: `providers/grok.rs`) with a type that implements `Sessions`, and
-return it from `sessions()` in `providers/mod.rs`. A pass calls `collect` for each home, which
-gives each home's rows and decisions; `unowned` gives the one decision on a process of the
-provider that owns no row, which `ttam explain` shows; `forget` drops what is kept for a home
-that is no longer listed.
+return it from `sessions()` in `providers/mod.rs`. A pass calls `collect` once per provider with
+all of its homes, and gets each home's rows and decisions keyed by home ID. `unowned` gives the
+decision on a process of the provider that owns no row, which `ttam explain` shows, or `None`
+when `collect` already decided on it. `forget` drops what is kept for a home that is no longer
+listed.
 
 - **Liveness.** A row is live only on evidence that a process runs the session now: for Grok, a
   Grok process that holds the session's `events.jsonl` open. A provider that keeps a folder per
@@ -46,15 +49,22 @@ that is no longer listed.
 - **A prompt.** A session is a row only once TTAM has seen evidence that it started a prompt;
   until then its process is a helper. Add the provider's evidence to the table in the
   [guide](guide.md#what-counts-as-a-session).
-- **Bounds.** Every read is bounded in bytes, entries and time, as the constants at the top of
-  `providers/grok.rs` are. A provider's SQLite database is opened only through
-  `providers/database.rs`.
+- **Bounds.** Every read is bounded, as the constants at the top of `providers/grok.rs` bound the
+  sessions read, the bytes of each file and the length of each text. A provider's SQLite database
+  is opened only through `providers/database.rs`.
 - **Unknowns.** A value the app does not record, such as context before the first turn ends, is
-  `null` with a note, never a guess.
+  `null`, never a guess.
 
 ## 3. Recognising its processes
 
-`platform/mod.rs` decides what a process is. Each of these is a `match` the compiler points to:
+`platform/mod.rs` decides what a process is.
+
+- `plausible_provider_name` is the first filter: a process whose name it does not take is never
+  looked at again. Nothing fails to compile when a name is missing here, so add every name the
+  app's processes run under, with the `.exe` spelling for Windows, and add them to the test
+  `prefilter_keeps_supported_runtimes_and_truncated_infrastructure_names`.
+
+Each of the following is a `match` the compiler points to:
 
 - `provider_for_process`: the provider by the executable (Grok: `grok::is_executable`). This is a
   candidate only, never evidence of a session.
@@ -91,21 +101,24 @@ For a request with the home's saved sign-in, as for Grok:
 - **The usage reader**, `<id>_usage.rs` (Grok: `grok_usage.rs`): the one fixed address as an
   `Origin`, the request through `http.rs`'s `Client`, the answer read into `UsageWindow`s, and the
   provider's `Words` for each failure.
-- **The arms to fill:** `Reader` and `Reader::of` and `source_name` in `live_usage.rs`, `saved`
-  and `read_bound` in `sign_in.rs` (the check at each pass that notices another account), and
-  `Words::of` in `token_usage.rs`.
+- **The arms to fill:** in `live_usage.rs`, `Reader` with `Reader::of`, `Reader::ask` (which
+  reads the sign-in and asks), `Reader::words`, the test transport in `Reader::through`, and
+  `source_name`; `saved` and `read_bound` in `sign_in.rs` (the check at each pass that notices
+  another account); and `Words::of` in `token_usage.rs`.
 
 For a provider whose own program answers, as for Claude Code and Codex, `Spec.executable` names
 it and `live_usage.rs` gets an `Executable` and its exchange. The program runs in a private
 process that never sends a prompt, and its process carries TTAM's mark (`TTAM_USAGE_QUERY=1`) so
 that it is never taken for a session.
 
-For a usage cache the provider writes, `reader` in `account_usage.rs` reads it passively, with
-the source the entry names. A provider without one gets its arm there all the same, as Grok's
+For a usage cache the provider writes, `reader` in `account_usage.rs` reads it passively. Either
+way `empty` there names the source of an entry with no reading, as Grok's
 `no local Grok usage cache`.
 
-The PLAN pane needs one arm in the app's crate: `own_periods` in `crates/ttam/src/ui/plan.rs`,
-which says whether the provider's accounts have account-wide five-hour and weekly windows.
+PLAN needs the same answer in two places: whether the provider's accounts have account-wide
+five-hour and weekly windows. In the app's crate it is an arm of `own_periods` in
+`crates/ttam/src/ui/plan.rs`; for the browser view it is the `ACCOUNT_WIDE` set in `web/plan.js`,
+which no compiler checks. Where the two differ, the page's PLAN disagrees with the terminal's.
 
 ## 5. Fixtures, samples and schemas
 
@@ -140,11 +153,6 @@ which says whether the provider's accounts have account-wide five-hour and weekl
 
 ## What a review holds it to
 
-- **No live agent from weak evidence:** never from a file's time, a stale PID file, a process name
-  alone, an unfinished record or an open spawn edge. What is not known shows as unknown.
-- **Nothing of a real session** in a fixture, a sample, a test, a log or a document.
-- **A token is never shown:** never refreshed, written, logged, stored, shown or put into JSON,
-  and only sent to the provider's fixed address.
-- **Ending stays strict:** a row is ended only after confirmation, by PID plus native creation
-  time read again just before acting, and only when TTAM can prove what the process holds.
-- **The JSON contract:** schema, reference and samples change together.
+The rules of `AGENTS.md`'s "Product", as the steps above apply them. A review stops a provider
+that shows a live agent on weak evidence, puts anything of a real session into a fixture, lets a
+token out of the request it serves, or ends a session TTAM cannot prove.

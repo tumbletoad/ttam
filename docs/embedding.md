@@ -20,7 +20,8 @@ Each [release](https://github.com/tumbletoad/ttam/releases) holds, beside the ap
 `ttam-<version>-<platform>`, the core's: `ttam-core-<version>-<platform>.tar.gz` for `linux-x64`,
 `linux-arm64` and `darwin-arm64` (macOS on Apple silicon), and `ttam-core-<version>-win-x64.zip`.
 Each holds one folder of the same name with the program `ttam-core` (`ttam-core.exe` on Windows),
-`LICENSE` and `THIRD-PARTY-LICENSES.txt`.
+`LICENSE` and `THIRD-PARTY-LICENSES.txt`. `ttam-json-<version>.tar.gz` holds the JSON contract
+(see [Test your side without agents](#test-your-side-without-agents)).
 
 Check an archive as the README's [Install](../README.md#install) checks the app's, with the core's
 archive name in its place: against the release's `SHA256SUMS`, and with `gh attestation verify`
@@ -49,8 +50,10 @@ ended by `\n`.
    that stands still for 5 seconds, as on a home that does not answer, writes a `waiting` line
    before its answer.
 5. **The end.** Close the core's standard input, or send `{"type":"end"}`. The core exits with
-   code 0 within about a quarter of a second, and a request it has not answered by then gets no
-   answer. Closing only its standard output does not end a core that waits for a request.
+   code 0 about a quarter of a second after it reads the end, and a request it has not answered
+   by then gets no answer. While its output queue is full it reads no input, the end included,
+   so keep reading standard output until the core has exited, and drop a last piece that has no
+   line end. Closing only its standard output does not end a core that waits for a request.
 
 ```text
 core: {"type":"hello","version":"0.1.0-alpha.1","build":"0123456789ab","schema_version":8,"query_version":2}
@@ -89,11 +92,14 @@ The core's settings are its arguments. They may stand before or after `query`.
 | `--no-usage ID` | Never ask this provider for plan usage. Repeat for more. |
 | `--help`, `--version` | Print and exit with code 0. |
 
-The core finds homes as `ttam` does ([provider homes](guide.md#provider-homes)): from the user's
-home folder and the provider variables in the environment you start it with, such as
-`CODEX_HOME`. An argument it does not understand gives one line on standard error, no `hello` and
-exit code 2. The other exit codes are in the
-[reference](json-schema.md#exit-codes-and-generation).
+The core finds homes as `ttam` does ([provider homes](guide.md#provider-homes)): in the user's
+home folder and from the provider variables in the environment you start it with, such as
+`CODEX_HOME`. `HOME` (`USERPROFILE` on Windows) must reach it: without it the core exits with
+code 1 before its hello. It collects at most 32 homes per provider, found ones included, and reads
+plan usage for at most 16 of them, with a coverage note for the rest.
+
+An argument it does not understand gives one line on standard error, no `hello` and exit code 2.
+The other exit codes are in the [reference](json-schema.md#exit-codes-and-generation).
 
 ## What it reads, what it sends, what it never does
 
@@ -101,44 +107,58 @@ exit code 2. The other exit codes are in the
 
 - the agents' own files: session registrations, transcripts and databases, without a lock, and T3
   Code's thread state;
-- the running processes: their identity, arguments, CPU and memory, and of an agent's environment
-  only the variables that name its home and TTAM's own mark on its usage queries;
+- the running processes: their identity, arguments, CPU and memory. Of an agent's process it
+  reads the whole environment block, and keeps only the variables that name its home and TTAM's
+  own mark on its usage queries: nothing else leaves the reader;
 - what the providers cached of plan usage: Claude Code's account file, Codex's session files, and
   the Claude status line export if one is there;
 - to tell whose a cached reading is, the account and organization IDs in Claude Code's account
   file and the account ID in Codex's `auth.json`. That file also holds tokens; they are not used.
 
-The [guide](guide.md#what-ttam-reads) says this in detail. The core reads no settings file and
-never looks at `~/.ttam/config.toml`, and it writes no file.
+The [guide](guide.md#what-ttam-reads) says this in detail. The core reads no settings file of
+TTAM's own, never `~/.ttam/config.toml`, and it writes no file.
 
-**With no argument** it starts no provider's program, sends nothing over the network and uses no
-token. A `get` that asks for live usage is answered from what the providers cached.
+**`ttam-core query` without options** starts no provider's program, sends nothing over the network
+and uses no token. A `get` that asks for live usage is answered from what the providers cached.
 
-**With `--live-usage`** the pass of a `get` that says `"usage":"live"` asks the providers for plan
-usage that is due, as [account usage](account-usage.md) says per provider:
+**With `--live-usage`** every pass checks each home's saved sign-in, also for a `get` that does not
+say `"usage":"live"`: the request's `usage` decides only whether a query starts. A sign-in is read
+from the agent app's own files, its settings among them where the sign-in depends on one, such as
+the Grok CLI's `config.toml`. The pass of a `get` that says `"usage":"live"` asks the providers
+for the plan usage that is due, as [account usage](account-usage.md) says per provider:
 
-- Where the core can read a home's saved sign-in and tie it to the home's account, it sends one
-  request with that sign-in to the provider's usage endpoint at a fixed address. The token serves
-  only that request: it is never refreshed, written, logged, kept or put into a line.
-- Otherwise the provider's own program answers (Claude Code, or `codex app-server`), in a private
-  short-lived process that never sends a prompt and ends with the core. That program does its own
-  startup work in its own home: its logs, caches and sign-in, and Codex's may start the MCP
-  servers configured there. A provider's program may also be started only so that it renews an
-  expired sign-in.
+- **Claude, Antigravity, Cursor and Grok.** Where the core can read a home's saved sign-in and tie
+  it to the home's account, it sends requests with it to that provider's fixed addresses (two for
+  Claude: its profile, then its usage). The token serves only those requests: it is never
+  refreshed, written, logged, kept or put into a line. Where it cannot, or Claude's service
+  cannot be reached, Claude Code answers for Claude, and an Antigravity, Cursor or Grok account
+  says why it was not read and nothing starts.
+- **Codex** is always asked through `codex app-server`.
+- **The programs it starts.** Claude Code and `codex app-server` run in a private, short-lived
+  process that never sends a prompt. A program does its own startup work in its own home: its
+  logs, caches and sign-in, and Codex's may start the MCP servers configured there. A provider's
+  program may also be started only so that it renews an expired sign-in (Claude Code, or
+  `agy models` on Windows), and its answer is then not used.
+- **Their environment** is the one you started the core with, except the variables TTAM removes or
+  sets for the query, such as the provider's home variable and its mark `TTAM_USAGE_QUERY=1`.
+  Decide what you pass the core with that in mind, `PATH` included.
+- **Their end.** They end with the core on a normal end; when the core is killed, what survives
+  differs per system ([account query processes at the
+  end](json-schema.md#account-query-processes-at-the-end)).
 - `--no-usage` takes a provider out of this.
 
-**`--keychain`** matters only on macOS, where Claude Code, the Cursor CLI and Antigravity keep
-their sign-ins in the login keychain. It is off unless given, because a locked keychain or an
-item that asks for confirmation shows a dialog on the Mac's screen, over your app. Without it,
-the Cursor and Antigravity accounts there say that their sign-in was not read, and Claude Code
-answers for Claude.
+**`--keychain`** matters only on macOS and only with `--live-usage`. There Claude Code and the
+Cursor CLI keep their sign-ins in the login keychain, and so does Antigravity for its default
+home when that home has no token file. It is off unless given, because a locked keychain or an
+item that asks for confirmation can show a dialog on the Mac's screen, over your app. Without it,
+such a Cursor or Antigravity sign-in is reported as not read, and Claude Code answers for Claude.
 
 **It never** ends a session or a process of an agent: it has no request that acts. It opens no
 network listener, sends no telemetry and makes no model call.
 
-**Beside the user's `ttam`.** A `ttam` the user runs and your core share nothing. Each asks a
-home at most once a minute, so with both running a home can be asked twice a minute. [When TTAM
-asks](account-usage.md#when-ttam-asks) has the rest of the pace.
+**Beside the user's `ttam`.** A `ttam` the user runs and your core read the same provider files
+and each keep their own pace, so both can ask the same home for its usage. [When TTAM
+asks](account-usage.md#when-ttam-asks) says that pace.
 
 ## Versions
 
@@ -151,12 +171,18 @@ major version. Ignore fields you do not know, and treat an enum value you do not
 
 ## Test your side without agents
 
-[tests/fixtures/json/](../tests/fixtures/json/) holds two recorded conversations of invented
-data, `query-usage-on.jsonl` and `query-usage-off.jsonl`. Each line is one record: a line the
-core writes, a line the consumer writes, the consumer closing the input, or the exit code. Replay
-them against your reader and your view. [Recorded
-conversations](json-schema.md#recorded-conversations) says what each record means and what the
-invented machine holds. The schemas in [schemas/](../schemas/) validate every line.
+Each release holds `ttam-json-<version>.tar.gz`: one folder with `LICENSE`, the schemas under
+`schemas/` and two recorded conversations of invented data under `conversations/`,
+`query-usage-on.jsonl` and `query-usage-off.jsonl`. In a checkout they are [schemas/](../schemas/)
+and [tests/fixtures/json/](../tests/fixtures/json/).
+
+Each line of a conversation is one record: a line the core writes, a line the consumer writes,
+the consumer closing the input, or the exit code ([recorded
+conversations](json-schema.md#recorded-conversations) says what each means and what the invented
+machine holds). To replay one, feed the `line` of each record from the core to your reader in
+order, and compare what your app sends with the consumer's records. The schema
+`lines-v8.schema.json` validates the JSON inside each `line` the core wrote, not the records
+themselves.
 
 ## What it is not
 
