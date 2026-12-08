@@ -38,16 +38,17 @@ impl Outstanding {
     }
 }
 
-/// Serve requests until the end. `settings` decides whether live usage can be
-/// permitted at all; each request decides whether its pass permits it.
-pub fn run(settings: Settings) -> io::Result<Infallible> {
+/// Serve requests until the end, as `program`, which names itself on
+/// standard error. `settings` decides whether live usage can be permitted
+/// at all; each request decides whether its pass permits it.
+pub fn run(settings: Settings, program: &'static str) -> io::Result<Infallible> {
     let stop = Arc::new(AtomicBool::new(false));
     let (events, received) = mpsc::channel();
     let (ending, exit) = Ending::exiting(stop, events.clone());
     super::watch_signals(&ending)?;
     let output = Output::start(io::stdout(), ending.clone(), OUTPUT_STALL);
     let queued = output.clone();
-    exit.start(move |deadline| queued.drain(deadline));
+    exit.start(program, move |deadline| queued.drain(deadline));
     output.send(lines::hello());
     let outstanding = Arc::new(Outstanding::default());
     super::spawn("ttam-query-input", &ending, {
@@ -907,7 +908,7 @@ mod tests {
             OUTPUT_STALL,
         );
         let queued = output.clone();
-        exit.start(move |deadline| queued.drain(deadline));
+        exit.start("ttam", move |deadline| queued.drain(deadline));
         // One line held in the write, and a full queue.
         for n in 0..=QUEUE_LINES {
             output.send(format!(

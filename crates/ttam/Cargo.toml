@@ -13,12 +13,6 @@ publish.workspace = true
 name = "ttam"
 path = "src/main.rs"
 
-# Its own harness: the same executable is also the parent and the fake
-# provider processes it starts.
-[[test]]
-name = "lifecycle"
-harness = false
-
 [dependencies]
 ttam-core.workspace = true
 anyhow.workspace = true

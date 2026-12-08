@@ -70,8 +70,13 @@ fn the_web_page_type_checks() {
 fn the_web_page_passes_its_tests_against_this_build() {
     if node() {
         tsc();
+        // The tests start `ttam web`, which inherits this isolation; they
+        // need the path that finds `node`.
+        let fixture = tempfile::tempdir().unwrap();
         let mut command = Command::new("node");
-        command.args(["--test", "web/test/*.test.js"]);
+        ttam_core::test_support::isolated(&mut command, fixture.path())
+            .args(["--test", "web/test/*.test.js"])
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default());
         // `ttam web` starts only where it can keep other users out.
         if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
             command.env("TTAM_WEB_BIN", env!("CARGO_BIN_EXE_ttam"));

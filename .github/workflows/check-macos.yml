@@ -56,10 +56,17 @@ jobs:
         run: node scripts/web-smoke.mjs
       - if: github.event_name == 'push'
         run: python3 scripts/terminal-smoke.py target/release/ttam
-      # As in check.yml: the binary of each commit on main, ttam-macOS-ARM64.
+      # As in check.yml: the binaries of each commit on main, ttam-macOS-ARM64 and
+      # ttam-core-macOS-ARM64.
       - if: github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ttam-${{ runner.os }}-${{ runner.arch }}
           path: target/release/ttam
+          if-no-files-found: error
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ttam-core-${{ runner.os }}-${{ runner.arch }}
+          path: target/release/ttam-core
           if-no-files-found: error

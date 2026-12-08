@@ -73,7 +73,7 @@ pub fn run(config: Config, demo: bool) -> io::Result<Infallible> {
     let (ending, exit) = Ending::exiting(Arc::clone(&stop), events);
     machine::watch_signals(&ending)?;
     let (alive, settled) = mpsc::channel::<Infallible>();
-    exit.start(move |deadline| {
+    exit.start("ttam", move |deadline| {
         let _ = settled.recv_timeout(deadline.saturating_duration_since(Instant::now()));
     });
     let pace = Pace {

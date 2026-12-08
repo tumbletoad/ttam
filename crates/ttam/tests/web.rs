@@ -57,12 +57,22 @@ struct Web {
     fingerprint: String,
     /// The lines printed before the run serves, the link first.
     banner: Vec<String>,
+    /// The folder it is isolated in.
+    _fixture: tempfile::TempDir,
+}
+
+/// `ttam` isolated in `fixture`.
+fn ttam(fixture: &std::path::Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
+    ttam_core::test_support::isolated(&mut command, fixture);
+    command
 }
 
 impl Web {
-    /// `command`, a `ttam web`, once it has printed its link. The link holds
-    /// the run's token, so no failure here quotes what it printed.
-    fn start(command: &mut Command) -> Self {
+    /// `command`, a `ttam web` isolated in `fixture`, once it has printed
+    /// its link. The link holds the run's token, so no failure here quotes
+    /// what it printed.
+    fn start(command: &mut Command, fixture: tempfile::TempDir) -> Self {
         let mut child = Owned(
             command
                 .stdin(Stdio::null())
@@ -100,14 +110,16 @@ impl Web {
             token,
             fingerprint,
             banner,
+            _fixture: fixture,
         }
     }
 
     /// `ttam --demo -i 1 web`.
     fn demo() -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
+        let fixture = tempfile::tempdir().unwrap();
+        let mut command = ttam(fixture.path());
         command.args(["--demo", "-i", "1", "web"]);
-        Self::start(&mut command)
+        Self::start(&mut command, fixture)
     }
 
     fn host(&self) -> String {
@@ -787,7 +799,8 @@ fn options_web_does_not_take_exit_with_code_2() {
         &["web", "--demo", "--live-usage"],
         &["web", "--demo", "--actions"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_ttam"))
+        let tmp = tempfile::tempdir().unwrap();
+        let output = ttam(tmp.path())
             .args(args)
             .stdin(Stdio::null())
             .output()
@@ -799,11 +812,9 @@ fn options_web_does_not_take_exit_with_code_2() {
 
 #[test]
 fn web_is_a_documented_command_whose_link_can_end_sessions() {
+    let tmp = tempfile::tempdir().unwrap();
     let help = |args: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_ttam"))
-            .args(args)
-            .output()
-            .unwrap();
+        let output = ttam(tmp.path()).args(args).output().unwrap();
         assert!(output.status.success(), "{args:?}");
         String::from_utf8(output.stdout).unwrap()
     };
@@ -1117,7 +1128,7 @@ fn sigterm_ends_the_account_query_that_a_snapshot_started() {
     std::fs::write(
         &script,
         format!(
-            "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+            "#!/bin/sh\necho $$ > '{}'\nexec /bin/sleep 30\n",
             pid_file.display()
         ),
     )
@@ -1132,8 +1143,7 @@ fn sigterm_ends_the_account_query_that_a_snapshot_started() {
     .unwrap();
     let config = tmp.path().join("config.toml");
     std::fs::write(&config, "").unwrap();
-    let root = tmp.path().ancestors().last().unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
+    let mut command = ttam(tmp.path());
     command
         .args(["-i", "1", "web", "--config"])
         .arg(&config)
@@ -1142,15 +1152,8 @@ fn sigterm_ends_the_account_query_that_a_snapshot_started() {
         .arg("--binary")
         .arg(format!("codex={}", script.display()))
         .arg("--home")
-        .arg(format!("codex:synthetic={}", home.display()))
-        // Every home a running process names lies in the temporary folder,
-        // so none is added; a home named in this environment would be.
-        .env("HOME", tmp.path())
-        .env("TMPDIR", root)
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CODEX_HOME")
-        .env_remove("GROK_HOME");
-    let mut web = Web::start(&mut command);
+        .arg(format!("codex:synthetic={}", home.display()));
+    let mut web = Web::start(&mut command, tmp);
     let answer = web.api("/api/snapshot");
     assert_eq!(
         answer.code,
