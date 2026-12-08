@@ -24,8 +24,8 @@ is `Cargo.toml`'s and the tag is on a commit on main. Only the owner decides tha
   The tests run on the Arm Linux runner, as no other workflow builds for Arm, and the terminal
   check runs both Linux binaries that are shipped. The Windows binaries carry their C runtime
   (`.cargo/config.toml`). `ttam-core` keeps no symbols, for an app that embeds it; `ttam` keeps
-  its own, so that a panic's backtrace names functions. On Windows neither has symbols in the
-  program: they would go to a PDB, which a release build does not make.
+  its own, so that a panic's backtrace names functions. On Windows neither program holds symbols:
+  they go to a PDB beside it, which is not shipped.
 - **Notices.** `scripts/release/notices.py` writes each program's licence notices, naming exactly
   the crates Cargo builds that program from: cargo-about gives each crate's licence, and `cargo
   tree` without dev-dependencies which crates are in the program. `scripts/release/about.toml`
