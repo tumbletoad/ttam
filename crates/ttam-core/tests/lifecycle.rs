@@ -442,7 +442,10 @@ fn homes_outside_the_fixture_stay_out() -> Result<(), String> {
             .as_array()
             .ok_or("no snapshot")?
         {
+            // The snapshot shows a path without the prefix Windows gives a
+            // resolved one, so both sides are resolved before they compare.
             let path = PathBuf::from(home["path"].as_str().unwrap());
+            let path = std::fs::canonicalize(&path).unwrap_or(path);
             let label = format!(
                 "{}:{}",
                 home["provider"].as_str().unwrap(),
