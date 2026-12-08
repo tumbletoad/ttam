@@ -927,6 +927,16 @@ impl AccountUsage {
     pub(crate) fn scoped(&self) -> Vec<&UsageWindow> {
         self.windows.iter().filter(|w| w.scope.is_some()).collect()
     }
+
+    /// The windows still running at `at_ms`, whose share a view shows, as
+    /// scope, kind and share used, in order.
+    pub(crate) fn running(&self, at_ms: u64) -> Vec<(Option<&str>, WindowKind, f64)> {
+        self.windows
+            .iter()
+            .filter(|w| w.current(at_ms))
+            .map(|w| (w.scope.as_deref(), w.kind, w.used_percent))
+            .collect()
+    }
 }
 
 /// The reading that shows `row`: its windows as one record per time they

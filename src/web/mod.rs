@@ -86,7 +86,7 @@ pub fn run(config: Config, demo: bool) -> io::Result<Infallible> {
     let lineage = if demo {
         Arc::new(OnceLock::from(Vec::new()))
     } else {
-        crate::kill::read_lineage(crate::kill::spawn, crate::platform::monitor_lineage)
+        crate::confirm::read_lineage(crate::confirm::spawn, crate::platform::monitor_lineage)
     };
     let desk = act::Desk::new(
         Arc::clone(&hub),

@@ -16,7 +16,6 @@ pub(crate) mod t3_code;
 
 use crate::homes::Looks;
 use crate::model::{Home, Missed, ProcessInfo, ProcessKey, ProviderResult, Verdict};
-use ratatui::style::Color;
 use serde::Serialize;
 use std::fs;
 use std::ops::{Index, IndexMut};
@@ -346,7 +345,9 @@ pub struct Colour {
     pub dark: u32,
     /// Truecolor on a light background.
     pub light: u32,
-    pub ansi: Color,
+    /// The ANSI colour number: 0 to 15 the terminal theme's own colours,
+    /// above them the fixed 256-colour palette.
+    pub ansi: u8,
     /// The provider's letter in the golden frames' style maps.
     pub letter: char,
 }
@@ -382,7 +383,7 @@ static CLAUDE: Spec = Spec {
     colour: Colour {
         dark: 0xe07a50,
         light: 0xb9481d,
-        ansi: Color::Red,
+        ansi: 1, // red
         letter: 'c',
     },
 };
@@ -403,7 +404,7 @@ static CODEX: Spec = Spec {
     colour: Colour {
         dark: 0x3fbfa8,
         light: 0x0a7666,
-        ansi: Color::Cyan,
+        ansi: 6, // cyan
         letter: 'x',
     },
 };
@@ -430,7 +431,7 @@ static ANTIGRAVITY: Spec = Spec {
         // cyan. Magenta, the hue nearest this pink, also marks suspended
         // sessions and running tools, in Antigravity's rows too. There the
         // column tells them apart, as it tells Claude's red from errors.
-        ansi: Color::Magenta,
+        ansi: 5, // magenta
         letter: 'n',
     },
 };
@@ -458,7 +459,7 @@ static CURSOR: Spec = Spec {
         light: 0x5a7300,
         // Yellow, the hue nearest this lime, is shared with warnings, which
         // the PLAN pane shows apart from the providers' names.
-        ansi: Color::Yellow,
+        ansi: 3, // yellow
         letter: 'u',
     },
 };
@@ -486,7 +487,7 @@ static GROK: Spec = Spec {
         // are no hue. A colour of the 256-colour cube is painted the same in
         // every terminal theme. This violet reads on a dark and on a light
         // background, and a lighter one would come too near magenta.
-        ansi: Color::Indexed(129),
+        ansi: 129,
         letter: 'q',
     },
 };

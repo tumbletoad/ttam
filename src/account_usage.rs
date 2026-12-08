@@ -2493,25 +2493,30 @@ pub(crate) mod tests {
         assert!(output.contains(r#""scope":"Synthetic surface","kind":"other""#));
     }
 
-    /// `ttam usage` of one row at the current time.
-    fn usage_text(row: &AccountUsage) -> String {
-        crate::ui::format_usage(std::slice::from_ref(row), now_ms())
-    }
-
     #[test]
     fn a_scoped_week_in_limits_and_model_scoped_shows_its_higher_share() {
         let row = claude_scoped(
             r#"{"limits":[{"kind":"weekly_scoped","group":"weekly","percent":64,"resets_at":"2030-01-01T00:00:00Z","locked_reason":"weekly_limit","scope":{"model":{"display_name":"Synthetic"}}}],
             "model_scoped":[{"display_name":"Synthetic","utilization":99}]}"#,
         );
-        let text = usage_text(&row);
         // The repeat without a reset keeps what `limits` says of the window.
+        let scoped: Vec<_> = row
+            .scoped()
+            .iter()
+            .map(|w| {
+                (
+                    w.scope.as_deref(),
+                    w.used_percent,
+                    w.resets_at_ms.is_some(),
+                    w.limited.is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(scoped, [(Some("Synthetic"), 99.0, true, true)]);
         assert!(
-            text.contains("Synthetic 99% used, 1% left, resets in"),
-            "{text}"
+            row.windows.iter().all(|w| w.used_percent != 64.0),
+            "{row:?}"
         );
-        assert!(text.contains("(limited: "), "{text}");
-        assert!(!text.contains("64%"), "{text}");
     }
 
     #[test]
@@ -2520,18 +2525,14 @@ pub(crate) mod tests {
             r#"{"seven_day":{"utilization":30},"limits":[{"kind":"weekly_all","group":"weekly","percent":32,"resets_at":"2030-01-01T00:00:00Z","scope":null},{"kind":"weekly_scoped","percent":7,"scope":{"model":{"display_name":""}}}]}"#,
         );
         // The same week twice: the higher share, once.
-        let text = usage_text(&row);
-        assert!(text.contains(" · week 32% used"), "{text}");
-        assert_eq!(text.matches("week").count(), 1, "{text}");
+        assert_eq!(row.running(now_ms()), [(None, WindowKind::Weekly, 32.0)]);
         // Without a separate `seven_day` it is still the account's week.
         // A scoped kind without its scope, or the limit of one surface, is
         // not.
         let row = claude_scoped(
             r#"{"limits":[{"kind":"weekly_all","group":"weekly","percent":32,"resets_at":"2030-01-01T00:00:00Z","scope":null},{"kind":"weekly_scoped","group":"weekly","percent":99},{"kind":"weekly_cowork","group":"weekly","percent":88,"scope":null}]}"#,
         );
-        let text = usage_text(&row);
-        assert!(text.contains(" · week 32% used"), "{text}");
-        assert!(!text.contains("99%") && !text.contains("88%"), "{text}");
+        assert_eq!(row.running(now_ms()), [(None, WindowKind::Weekly, 32.0)]);
     }
 
     #[test]
@@ -2553,10 +2554,12 @@ pub(crate) mod tests {
                 + &record(r#"{"limit_id":"codex_b","limit_name":"Synthetic","secondary":{"used_percent":60,"window_minutes":10080}}"#),
         )
         .unwrap();
-        let text = usage_text(&codex.collect());
-        assert!(
-            text.contains("Synthetic 5h 30% used") && text.contains("Synthetic week 60% used"),
-            "{text}"
+        assert_eq!(
+            codex.collect().running(now_ms()),
+            [
+                (Some("Synthetic"), WindowKind::Session, 30.0),
+                (Some("Synthetic"), WindowKind::Weekly, 60.0),
+            ]
         );
     }
 
@@ -2990,11 +2993,13 @@ pub(crate) mod tests {
             .collect();
         let mut reading = unread(Provider::Claude, &home(temp.path(), ".claude"));
         merge_statusline(&mut reading, &readings, at, 0);
-        let text = crate::ui::format_usage(&[reading.resolve(at)], at);
-        assert!(
-            text.contains(" · 5h 10% used, 90% left, resets in 4h"),
-            "{text}"
+        let row = reading.resolve(at);
+        let five_hours = row.own(WindowKind::Session).unwrap();
+        assert_eq!(
+            (five_hours.used_percent, five_hours.resets_at_ms),
+            (10.0, Some(at + 4 * hour))
         );
+        assert!(five_hours.current(at));
     }
 
     #[test]
@@ -3363,9 +3368,10 @@ pub(crate) mod tests {
                 ),
             ),
         ]);
-        let text = usage_text(&row);
-        assert!(text.contains("Synthetic 5h 12% used"), "{text}");
-        assert!(!text.contains("98%"), "{text}");
+        assert_eq!(
+            row.running(now),
+            [(Some("Synthetic"), WindowKind::Session, 12.0)]
+        );
     }
 
     #[test]
@@ -3456,9 +3462,10 @@ pub(crate) mod tests {
             .collect();
         // The failure says nothing of a record four seconds old.
         assert!(rows[0].status.live && rows[0].status.error.is_none());
-        let text = crate::ui::format_usage(&rows, at);
-        assert!(text.contains("Synthetic 5h 22% used"), "{text}");
-        assert!(!text.contains("90%"), "{text}");
+        assert_eq!(
+            rows[0].running(at),
+            [(Some("Synthetic"), WindowKind::Session, 22.0)]
+        );
     }
 
     #[test]
@@ -3488,8 +3495,10 @@ pub(crate) mod tests {
             at,
             0,
         );
-        let text = crate::ui::format_usage(&[reading_now.resolve(at + 4000)], at + 4000);
-        assert!(text.contains(" · 5h 22% used"), "{text}");
+        let row = reading_now.resolve(at + 4000);
+        let five_hours = row.own(WindowKind::Session).unwrap();
+        assert_eq!(five_hours.used_percent, 22.0);
+        assert!(five_hours.current(at + 4000));
     }
 
     #[test]
@@ -3573,11 +3582,6 @@ pub(crate) mod tests {
             r#"{"limits":[{"kind":"weekly_all","group":"weekly","percent":100,"resets_at":"2030-01-01T00:00:00Z","locked_reason":"weekly_limit","scope":null}]}"#,
         );
         assert_eq!(row.status.limited.as_deref(), Some("weekly_limit"));
-        assert!(
-            usage_text(&row).contains("limit reached: "),
-            "{}",
-            usage_text(&row)
-        );
     }
 
     #[test]

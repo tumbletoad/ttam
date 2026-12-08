@@ -1436,6 +1436,41 @@ mod tests {
         assert!(claude.contains(" · 5h reset since the reading"), "{text}");
     }
 
+    /// One account line and one part per model family: beside a family with
+    /// two periods, a weekly-only one names its week.
+    #[test]
+    fn a_weekly_only_family_names_its_week_beside_one_with_two_periods() {
+        let mut account = demo()
+            .account_usage
+            .into_iter()
+            .find(|a| a.provider == Provider::Antigravity)
+            .unwrap();
+        let window = |scope: &str, kind, used_percent| UsageWindow {
+            scope: Some(scope.into()),
+            kind,
+            label: None,
+            used_percent,
+            window_minutes: None,
+            resets_at_ms: None,
+            limited: None,
+            observed_at_ms: NOW,
+        };
+        account.windows = vec![
+            window("Gemini Models", WindowKind::Session, 25.0),
+            window("Gemini Models", WindowKind::Weekly, 50.0),
+            window("Claude and GPT models", WindowKind::Weekly, 0.0),
+        ];
+        let text = format_usage_with(&[account], NOW, &|_| 0);
+        assert!(
+            text.starts_with("Antigravity · Gemini Models 5h 25% used, 75% left"),
+            "{text}"
+        );
+        assert!(
+            text.contains(" · Claude and GPT models week 0% used, 100% left · "),
+            "{text}"
+        );
+    }
+
     /// After a refusal the words say until when TTAM waits, rounded down so
     /// that "at least" holds, and nothing of a wait that is over; a second
     /// home of one account names the other.

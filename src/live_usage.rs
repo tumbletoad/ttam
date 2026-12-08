@@ -5700,15 +5700,14 @@ pub(crate) mod tests {
             &crate::model::Moment::now,
         );
         assert_eq!(report.homes[0].present, None);
+        // The home is listed, with its row.
+        assert_eq!(report.account_usage.len(), 1);
         let row = &report.account_usage[0];
         assert_eq!(row.sign_in, None);
         assert_eq!(
             row.status.error.as_deref(),
             Some(crate::account_usage::UNKNOWN_HOME)
         );
-        // The home is listed, so the text does not say that none was found.
-        let text = crate::ui::format_usage(&report.account_usage, report.captured_at_ms);
-        assert!(!text.contains("home was found"), "{text}");
         assert!(!report.complete());
         assert!(!home.path.join("synthetic-calls").exists());
     }
@@ -6996,10 +6995,18 @@ pub(crate) mod tests {
         let home = home(temp.path(), "first");
         let mut service = service(vec![home.clone()], "same-name");
         service.poll(1000, false, &[]);
-        let text = crate::ui::format_usage(&settle(&mut service, 1000, &[]), 1000);
-        assert!(
-            text.contains("Synthetic 5h 30% used") && text.contains("Synthetic week 60% used"),
-            "{text}"
+        let row = settle(&mut service, 1000, &[]).remove(0);
+        let scoped: Vec<_> = row
+            .running(1000)
+            .into_iter()
+            .filter(|(scope, ..)| scope.is_some())
+            .collect();
+        assert_eq!(
+            scoped,
+            [
+                (Some("Synthetic"), WindowKind::Session, 30.0),
+                (Some("Synthetic"), WindowKind::Weekly, 60.0),
+            ]
         );
         service.shutdown();
     }
@@ -7014,8 +7021,21 @@ pub(crate) mod tests {
         passive.observed_at_ms = Some(5);
         let passive = [passive];
         service.poll(1000, false, &passive);
-        let text = crate::ui::format_usage(&settle(&mut service, 1000, &passive), 1000);
-        assert!(text.contains(" · Free · primary 12% used"), "{text}");
+        let row = settle(&mut service, 1000, &passive).remove(0);
+        assert_eq!(row.plan.as_deref(), Some("free"));
+        let primary: Vec<_> = row
+            .windows
+            .iter()
+            .map(|w| {
+                (
+                    w.scope.as_deref(),
+                    w.kind,
+                    w.label.as_deref(),
+                    w.used_percent,
+                )
+            })
+            .collect();
+        assert_eq!(primary, [(None, WindowKind::Other, Some("primary"), 12.0)]);
         service.shutdown();
     }
 
@@ -7741,17 +7761,6 @@ pub(crate) mod tests {
         assert_eq!(row.plan, None);
         assert!(row.observed_at_ms.is_some());
         assert_eq!(asked.load(Ordering::SeqCst), 1);
-        // One account line and one line per family.
-        let text = crate::ui::format_usage(&rows, row.observed_at_ms.unwrap());
-        assert!(
-            text.starts_with("Antigravity · Gemini Models 5h 25% used, 75% left"),
-            "{text}"
-        );
-        // Beside a family with two periods, a weekly-only one names its week.
-        assert!(
-            text.contains(" · Claude and GPT models week 0% used, 100% left · "),
-            "{text}"
-        );
         let json = serde_json::to_string(&rows).unwrap();
         assert!(!json.contains("synthetic-families") && !json.contains("example.invalid"));
     }
@@ -8171,13 +8180,7 @@ pub(crate) mod tests {
         assert!(!row.status.live);
         assert_eq!(row.observed_at_ms, read.observed_at_ms);
         assert_eq!(asked.load(Ordering::SeqCst), 2);
-        let note = row.note.as_deref().unwrap_or_default();
-        assert!(note.contains("asks to sign in again"), "{note}");
-        let text = crate::ui::format_usage(&[row], 3000);
-        assert!(
-            text.contains("sign-in expired: start the Grok CLI"),
-            "{text}"
-        );
+        assert_eq!(row.note.as_deref(), Some(crate::grok_usage::WORDS.expired));
     }
 
     // Refusals: a service that turns a request away for now. Grok stands for
@@ -9811,11 +9814,10 @@ pub(crate) mod tests {
             Vec::new(),
             &crate::model::Moment::now,
         );
-        let why = Unknown::Unreadable.why();
-        assert_eq!(report.account_usage[0].status.error.as_deref(), Some(why));
-        let text = crate::ui::format_usage(&report.account_usage, report.captured_at_ms);
-        assert!(text.ends_with(&format!("no reading: {why}\n")), "{text}");
-        assert!(!text.contains("query"), "{text}");
+        let row = &report.account_usage[0];
+        assert_eq!(row.status.error.as_deref(), Some(Unknown::Unreadable.why()));
+        assert_eq!(row.observed_at_ms, None);
+        assert!(!row.status.refreshing && row.status.unavailable.is_none());
     }
 
     /// Whether TTAM's own reading is live follows the wall clock it is
@@ -12036,10 +12038,6 @@ pub(crate) mod tests {
         assert_eq!(entry["observed_at_ms"], serde_json::Value::Null);
         assert_eq!(entry["status"]["unavailable"], AGY_WORDS.expired);
         assert_eq!(entry["status"]["error"], serde_json::Value::Null);
-        assert!(
-            crate::ui::format_usage(&rows, 1000)
-                .ends_with("no reading: sign-in expired: start Antigravity\n")
-        );
         // Rechecked at the normal pace, without backoff: a check reads the
         // sign-in again a minute later, not before.
         let reads = crate::secret::tests::reads_under(&home.path);
@@ -12080,8 +12078,6 @@ pub(crate) mod tests {
             1000,
         );
         assert!(report.complete());
-        let text = crate::ui::format_usage(&rows, 1000);
-        assert!(!text.contains("no plan usage"), "{text}");
     }
 
     #[test]
@@ -12141,12 +12137,6 @@ pub(crate) mod tests {
         assert_eq!(
             entry["observed_at_ms"],
             serde_json::json!(read.observed_at_ms)
-        );
-        let at = read.observed_at_ms.unwrap() + 40 * 60_000;
-        let text = crate::ui::format_usage(&rows, at);
-        assert!(
-            text.ends_with("cached, read 40m ago; sign-in expired: start Antigravity\n"),
-            "{text}"
         );
         // A launch of the CLI renews the token: the next query reads anew.
         agy_sign_in(
@@ -13021,10 +13011,10 @@ pub(crate) mod tests {
         let row = settle(&mut service, 1003, &[]).remove(0);
         assert!(crate::secret::tests::reads_under(&home.path) > reads);
         assert_eq!(row.status.unusable, Some(Unusable::Unnamed));
-        assert!(row.windows.is_empty());
+        assert!(row.windows.is_empty() && row.observed_at_ms.is_none());
         assert_eq!(asked.load(Ordering::SeqCst), 0);
-        // `ttam usage` says it, counts it as answered, and its JSON keeps
-        // to the schema.
+        // `ttam usage` counts it as answered, and its JSON keeps to the
+        // schema.
         let report = crate::usage::UsageReport::new(
             vec![crate::model::HomeInfo::of(
                 Provider::Antigravity,
@@ -13045,11 +13035,6 @@ pub(crate) mod tests {
         assert_eq!(
             json["account_usage"][0]["status"]["unavailable"],
             AGY_WORDS.unnamed
-        );
-        let text = crate::ui::format_usage(&[row], 1003);
-        assert!(
-            text.ends_with("no reading: sign-in names no account, so it is not asked\n"),
-            "{text}"
         );
     }
 

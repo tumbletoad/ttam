@@ -405,7 +405,7 @@ fn event_loop(
     let mut state = UiState::with_layout(options.layout.clone());
     state.settings = SettingsPage::new(options.settings.clone());
     state.demo = options.demo;
-    state.lineage = monitor_lineage(options.demo, crate::kill::spawn);
+    state.lineage = monitor_lineage(options.demo, crate::confirm::spawn);
     // Confirmed kills run on their own thread and report here.
     let (kill_done, kill_results) = std::sync::mpsc::channel::<(String, bool)>();
     // The start's automatic detection, reused when the settings page picks
@@ -447,7 +447,7 @@ fn event_loop(
             dirty = true;
         }
         if state.start_kill_request(
-            crate::kill::spawn,
+            crate::confirm::spawn,
             crate::kill::execute,
             &kill_done,
             now_ms(),
@@ -512,11 +512,11 @@ fn event_loop(
 
 /// This monitor's ancestors, which `x` never offers to end: none in the
 /// demo, and otherwise read best effort off the UI thread.
-fn monitor_lineage(demo: bool, spawn: crate::kill::Spawn) -> Arc<OnceLock<Vec<u32>>> {
+fn monitor_lineage(demo: bool, spawn: crate::confirm::Spawn) -> Arc<OnceLock<Vec<u32>>> {
     if demo {
         Arc::new(OnceLock::from(Vec::new()))
     } else {
-        crate::kill::read_lineage(spawn, crate::platform::monitor_lineage)
+        crate::confirm::read_lineage(spawn, crate::platform::monitor_lineage)
     }
 }
 
@@ -526,7 +526,7 @@ fn monitor_lineage(demo: bool, spawn: crate::kill::Spawn) -> Arc<OnceLock<Vec<u3
 /// says so. A kill whose thread panics tells `done` that its outcome is
 /// not known, so the view does not wait for it for the rest of the run.
 fn start_kill(
-    spawn: crate::kill::Spawn,
+    spawn: crate::confirm::Spawn,
     act: fn(&crate::kill::Target, Stop) -> crate::platform::TerminateReport,
     dialog: KillDialog,
     done: std::sync::mpsc::Sender<(String, bool)>,
@@ -535,7 +535,7 @@ fn start_kill(
     impl Drop for Told {
         fn drop(&mut self) {
             if let Some(done) = self.0.take() {
-                let _ = done.send((crate::kill::OUTCOME_UNKNOWN.into(), false));
+                let _ = done.send((crate::confirm::OUTCOME_UNKNOWN.into(), false));
             }
         }
     }
@@ -544,14 +544,14 @@ fn start_kill(
         Box::new(move || {
             let mut told = Told(Some(done));
             let report = act(&dialog.target, dialog.stop);
-            let (_, ok) = crate::kill::outcome_text(&dialog.target, dialog.stop, &report);
-            let brief = crate::kill::outcome_brief(&dialog.target, dialog.stop, &report);
+            let (_, ok) = crate::confirm::outcome_text(&dialog.target, dialog.stop, &report);
+            let brief = crate::confirm::outcome_brief(&dialog.target, dialog.stop, &report);
             if let Some(done) = told.0.take() {
                 let _ = done.send((brief, ok));
             }
         }),
     )
-    .map_err(|_| crate::kill::NOT_STARTED.to_owned())
+    .map_err(|_| crate::confirm::NOT_STARTED.to_owned())
 }
 
 fn is_stale(snapshot: &Snapshot, at_ms: u64, interval: Duration) -> bool {
@@ -757,6 +757,33 @@ impl Theme {
         Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
     }
 
+    /// The ANSI colour `number` as the terminal is sent it: the theme's 16
+    /// colours by their own codes, the others from the 256-colour palette.
+    fn ansi(number: u8) -> Color {
+        const THEME: [Color; 16] = [
+            Color::Black,
+            Color::Red,
+            Color::Green,
+            Color::Yellow,
+            Color::Blue,
+            Color::Magenta,
+            Color::Cyan,
+            Color::Gray,
+            Color::DarkGray,
+            Color::LightRed,
+            Color::LightGreen,
+            Color::LightYellow,
+            Color::LightBlue,
+            Color::LightMagenta,
+            Color::LightCyan,
+            Color::White,
+        ];
+        THEME
+            .get(usize::from(number))
+            .copied()
+            .unwrap_or(Color::Indexed(number))
+    }
+
     fn color(self, role: Role) -> Option<Color> {
         match self.palette {
             Palette::Dark | Palette::Light => Some(Self::rgb(self.hex(role))),
@@ -771,7 +798,7 @@ impl Theme {
                 Role::Red => Some(Color::Red),
                 Role::Accent => Some(Color::Blue),
                 Role::Purple => Some(Color::Magenta),
-                Role::Provider(provider) => Some(provider.spec().colour.ansi),
+                Role::Provider(provider) => Some(Self::ansi(provider.spec().colour.ansi)),
             },
         }
     }
@@ -1444,7 +1471,7 @@ impl UiState {
         };
         let Some(lineage) = self.lineage.get() else {
             self.message = Some((
-                crate::kill::cannot(&crate::kill::NO_LINEAGE.brief()),
+                crate::confirm::cannot(&crate::confirm::NO_LINEAGE.brief()),
                 at_ms + 8_000,
                 Role::Yellow,
             ));
@@ -1452,13 +1479,13 @@ impl UiState {
         };
         match crate::kill::check_row(snapshot, id, lineage) {
             Ok(target) => {
-                let stop = crate::kill::stop(stop, self.graceful);
+                let stop = crate::confirm::stop(stop, self.graceful);
                 self.kill = Some(KillDialog { target, stop });
                 self.kill_shown = None;
             }
             Err(refusal) => {
                 self.message = Some((
-                    crate::kill::cannot(&refusal.brief()),
+                    crate::confirm::cannot(&refusal.brief()),
                     at_ms + 8_000,
                     Role::Yellow,
                 ));
@@ -1470,7 +1497,7 @@ impl UiState {
     /// Whether the view changed.
     fn start_kill_request(
         &mut self,
-        spawn: crate::kill::Spawn,
+        spawn: crate::confirm::Spawn,
         act: fn(&crate::kill::Target, Stop) -> crate::platform::TerminateReport,
         done: &std::sync::mpsc::Sender<(String, bool)>,
         at_ms: u64,
@@ -1479,7 +1506,7 @@ impl UiState {
             return false;
         };
         if self.kill_running {
-            self.message = Some((crate::kill::BUSY.into(), at_ms + 5_000, Role::Yellow));
+            self.message = Some((crate::confirm::BUSY.into(), at_ms + 5_000, Role::Yellow));
         } else {
             match start_kill(spawn, act, dialog, done.clone()) {
                 Ok(()) => self.kill_running = true,
@@ -1497,7 +1524,7 @@ impl UiState {
     }
 
     /// Every key goes to an open kill dialog. Only `y` confirms, and only
-    /// after the dialog has been on screen for [`crate::kill::DWELL`].
+    /// after the dialog has been on screen for [`crate::confirm::DWELL`].
     fn kill_key(&mut self, dialog: KillDialog, key: KeyEvent, at_ms: u64) -> InputResult {
         let y = key.code == KeyCode::Char('y')
             && !key
@@ -1505,18 +1532,18 @@ impl UiState {
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let shown = self.kill_shown.take();
         let (text, role) = match shown {
-            _ if !y => (crate::kill::cancelled(None), Role::Subtle),
+            _ if !y => (crate::confirm::cancelled(None), Role::Subtle),
             None => (
-                crate::kill::cancelled(Some("the dialog was not on screen")),
+                crate::confirm::cancelled(Some("the dialog was not on screen")),
                 Role::Yellow,
             ),
-            Some(at) if at_ms < at + crate::kill::DWELL.as_millis() as u64 => (
-                crate::kill::cancelled(Some("y came too soon after the dialog opened")),
+            Some(at) if at_ms < at + crate::confirm::DWELL.as_millis() as u64 => (
+                crate::confirm::cancelled(Some("y came too soon after the dialog opened")),
                 Role::Yellow,
             ),
-            Some(_) if self.demo => (crate::kill::DEMO_OUTCOME.to_owned(), Role::Subtle),
+            Some(_) if self.demo => (crate::confirm::DEMO_OUTCOME.to_owned(), Role::Subtle),
             Some(_) => {
-                let text = crate::kill::ending(dialog.target.process.pid);
+                let text = crate::confirm::ending(dialog.target.process.pid);
                 self.kill_request = Some(dialog);
                 (text, Role::Subtle)
             }
@@ -1568,13 +1595,13 @@ impl UiState {
                 }
                 Ok(_) => "its process changed".to_owned(),
                 Err(crate::kill::Refusal::NoMatch(_)) => {
-                    crate::kill::unobserved(snapshot, &dialog.target)
+                    crate::confirm::unobserved(snapshot, &dialog.target)
                 }
                 Err(refusal) => refusal.brief(),
             };
             self.kill_shown = None;
             self.message = Some((
-                crate::kill::cancelled(Some(&why)),
+                crate::confirm::cancelled(Some(&why)),
                 at_ms + 8_000,
                 Role::Yellow,
             ));
@@ -6499,7 +6526,7 @@ fn kill_layout(
     let value_w = content_w - label_w - 1;
     let forced = dialog.stop == Stop::Forced || !graceful;
     let mut facts = Vec::new();
-    for (label, value) in crate::kill::facts(&dialog.target, dialog.stop, graceful, at_ms) {
+    for (label, value) in crate::confirm::facts(&dialog.target, dialog.stop, graceful, at_ms) {
         let (value, style) = match label {
             "Agent" => (clean(&value), t.s(Role::Bright)),
             "Provider" => (value, t.s(t.provider(dialog.target.provider))),
@@ -6532,12 +6559,12 @@ fn kill_layout(
         }
     }
     let heading = Line::from(Span::styled(
-        truncate(crate::kill::HEADING, content_w),
+        truncate(crate::confirm::HEADING, content_w),
         t.bold(Role::Bright),
     ));
     let note = demo.then(|| {
         Line::from(Span::styled(
-            truncate(crate::kill::DEMO_NOTE, content_w),
+            truncate(crate::confirm::DEMO_NOTE, content_w),
             t.s(Role::Subtle),
         ))
     });
@@ -9884,6 +9911,32 @@ mod tests {
         s
     }
 
+    /// Plain output shows usage as of when its windows were chosen, which
+    /// can be after the scan began: a window that reset in between is over.
+    #[test]
+    fn once_output_shows_usage_as_of_when_its_windows_were_chosen() {
+        let mut s = Snapshot::empty();
+        s.generation = 1;
+        s.captured_at_ms = NOW - 4000;
+        s.usage_at_ms = Some(NOW);
+        let mut account = demo().account_usage[0].clone();
+        account.observed_at_ms = Some(NOW - 10_000);
+        account.windows = vec![UsageWindow {
+            scope: None,
+            kind: WindowKind::Session,
+            label: None,
+            used_percent: 90.0,
+            window_minutes: Some(300),
+            resets_at_ms: Some(NOW - 2000),
+            limited: None,
+            observed_at_ms: NOW - 10_000,
+        }];
+        s.account_usage = vec![account];
+        let text = format_once(&s);
+        assert!(text.contains("5h reset since reading"), "{text}");
+        assert!(!text.contains("90%"), "{text}");
+    }
+
     #[test]
     fn usage_blocks_cover_every_status_and_hide_expired_windows() {
         let s = usage_fixture();
@@ -13098,7 +13151,7 @@ mod tests {
             state,
             s,
             press(KeyCode::Char('y')),
-            NOW + crate::kill::DWELL.as_millis() as u64,
+            NOW + crate::confirm::DWELL.as_millis() as u64,
         )
     }
 
@@ -13199,7 +13252,7 @@ mod tests {
             &mut state,
             &s,
             y,
-            NOW + crate::kill::DWELL.as_millis() as u64 - 1,
+            NOW + crate::confirm::DWELL.as_millis() as u64 - 1,
         );
         assert!(state.kill.is_none() && state.kill_request.is_none());
         assert!(state.message.as_ref().unwrap().0.contains("too soon"));
@@ -13219,7 +13272,7 @@ mod tests {
             &mut state,
             &s,
             y,
-            NOW + crate::kill::DWELL.as_millis() as u64,
+            NOW + crate::confirm::DWELL.as_millis() as u64,
         );
         assert!(state.kill_request.is_some());
         // A window that shrank below the dialog: the footer says so and y
@@ -13301,12 +13354,12 @@ mod tests {
     fn a_lineage_whose_thread_cannot_start_leaves_x_refused() {
         let s = demo();
         let mut state = kill_state(&s, "Garden planner");
-        state.lineage = monitor_lineage(false, crate::kill::tests::cannot_start);
+        state.lineage = monitor_lineage(false, crate::confirm::tests::cannot_start);
         key(&mut state, &s, KeyCode::Char('x'));
         assert!(state.kill.is_none());
         assert_eq!(
             state.message.unwrap().0,
-            crate::kill::cannot(&crate::kill::NO_LINEAGE.brief())
+            crate::confirm::cannot(&crate::confirm::NO_LINEAGE.brief())
         );
     }
 
@@ -13354,7 +13407,7 @@ mod tests {
         fn act(_: &crate::kill::Target, _: Stop) -> crate::platform::TerminateReport {
             panic!("synthetic kill failure")
         }
-        /// A [`crate::kill::Spawn`] that waits for the work's thread.
+        /// A [`crate::confirm::Spawn`] that waits for the work's thread.
         fn joined(name: &str, work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
             let thread = std::thread::Builder::new().name(name.into()).spawn(work)?;
             assert!(thread.join().is_err());
@@ -13369,7 +13422,7 @@ mod tests {
         assert!(state.kill_running);
         state.kill_finished(results.try_recv().expect("the kill reported"), NOW);
         assert!(!state.kill_running);
-        assert_eq!(state.message.unwrap().0, crate::kill::OUTCOME_UNKNOWN);
+        assert_eq!(state.message.unwrap().0, crate::confirm::OUTCOME_UNKNOWN);
     }
 
     #[test]
@@ -13382,7 +13435,7 @@ mod tests {
                 method: "test",
             }
         }
-        /// A [`crate::kill::Spawn`] that runs the work on the calling thread.
+        /// A [`crate::confirm::Spawn`] that runs the work on the calling thread.
         fn inline(_: &str, work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
             work();
             Ok(())
@@ -13392,12 +13445,12 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('x'));
         confirm_kill(&mut state, &s);
         let (done, results) = std::sync::mpsc::channel();
-        assert!(state.start_kill_request(crate::kill::tests::cannot_start, act, &done, NOW));
+        assert!(state.start_kill_request(crate::confirm::tests::cannot_start, act, &done, NOW));
         assert_eq!(ACTED.load(Ordering::SeqCst), 0);
         assert!(results.try_recv().is_err());
         let frame = lines(&render(&s, &mut state, 80, 24));
         assert!(
-            frame.last().unwrap().contains(crate::kill::NOT_STARTED),
+            frame.last().unwrap().contains(crate::confirm::NOT_STARTED),
             "{frame:?}"
         );
         // No kill runs: x opens the confirmation again, and its y starts one.
@@ -13450,7 +13503,7 @@ mod tests {
         state.reconcile(&unknown, NOW);
         assert_eq!(
             state.message.as_ref().unwrap().0,
-            crate::kill::cancelled(Some(&crate::kill::unobserved_in(&label)))
+            crate::confirm::cancelled(Some(&crate::confirm::unobserved_in(&label)))
         );
         let mut changed = s.clone();
         let agent = changed
@@ -13527,7 +13580,7 @@ mod tests {
                 method: "pidfd",
             };
             texts.push((
-                crate::kill::outcome_brief(&target, Stop::Graceful, &report),
+                crate::confirm::outcome_brief(&target, Stop::Graceful, &report),
                 Role::Green,
             ));
         }
