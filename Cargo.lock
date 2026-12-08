@@ -1231,14 +1231,34 @@ name = "ttam"
 version = "0.1.0-alpha.1"
 dependencies = [
  "anyhow",
- "base64",
  "clap",
- "clap_lex",
  "crossterm",
  "getrandom 0.4.3",
  "httparse",
  "libc",
  "ratatui",
+ "ring",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "time",
+ "toml",
+ "toml_edit",
+ "ttam-core",
+ "unicode-segmentation",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ttam-core"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "base64",
+ "clap_lex",
+ "getrandom 0.4.3",
+ "libc",
  "ring",
  "rusqlite",
  "serde",
@@ -1247,9 +1267,6 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "time",
- "toml",
- "toml_edit",
- "unicode-segmentation",
  "ureq",
  "windows-sys 0.61.2",
  "zeroize",

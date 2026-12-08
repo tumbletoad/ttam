@@ -5,13 +5,14 @@ name: check-macos
 on:
   pull_request:
     paths:
-      - "src/platform/**"
-      - "src/*sign_in*.rs"
-      - "src/web/**"
-      - tests/web.rs
-      - tests/web_page.rs
+      - "crates/ttam-core/src/platform/**"
+      - "crates/ttam-core/src/*sign_in*.rs"
+      - "crates/ttam/src/web/**"
+      - crates/ttam/tests/web.rs
+      - crates/ttam/tests/web_page.rs
       - scripts/web-smoke.mjs
       - Cargo.toml
+      - "crates/*/Cargo.toml"
       - Cargo.lock
       - rust-toolchain.toml
       - .github/workflows/check-macos.yml
@@ -44,8 +45,8 @@ jobs:
           node-version: 26
       - run: npm ci --ignore-scripts
 
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked --all-targets
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --workspace --locked --all-targets
 
       # The release build, its web page in the runner's headless Edge or Chrome, and a real
       # terminal only on main: a pull request's run stays short.

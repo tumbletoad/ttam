@@ -1,5 +1,5 @@
-// The terminal view's text rules (src/ui.rs), so that a cell of the page says
-// what the same cell of the terminal says. tests/fixtures/web/cells.json holds
+// The terminal view's text rules (crates/ttam/src/ui.rs), so that a cell of the page says
+// what the same cell of the terminal says. crates/ttam/tests/fixtures/web/cells.json holds
 // the terminal's own output for the page's tests to compare against.
 import { CLASSES, STARTS } from "./widths.js";
 

@@ -1,4 +1,4 @@
-// The top bar as the terminal view writes it where nothing is cut (src/ui.rs,
+// The top bar as the terminal view writes it where nothing is cut (crates/ttam/src/ui.rs,
 // summary): the mark and the title, the counts, the machine's CPU, memory and
 // load, then the host and the clock, or how stale the snapshot is, or what
 // the collector's pass waits for while it stands still. app.css wraps it and

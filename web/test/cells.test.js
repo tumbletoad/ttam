@@ -1,5 +1,5 @@
-// The page against the terminal: tests/fixtures/web/cells.json holds what
-// src/ui.rs writes in the top bar and in every cell of the agents table for
+// The page against the terminal: crates/ttam/tests/fixtures/web/cells.json holds what
+// crates/ttam/src/ui.rs writes in the top bar and in every cell of the agents table for
 // the demo and invented variants, where nothing is cut, and in the short
 // forms of CONTEXT and LAST. The page must write the same text in the same
 // roles for the same snapshots, clock and setup.

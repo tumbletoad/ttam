@@ -401,14 +401,14 @@ test("the bar holds the terminal's items, and the pane shows only with a snapsho
 });
 
 /** @type {any} */
-const CELLS = JSON.parse(fixture("web/cells.json"));
+const CELLS = JSON.parse(fixture("crates/ttam/tests/fixtures/web/cells.json"));
 
 // The terminal's lines as the page draws them, not only as agents.js lists
 // them: two lines with one key would draw once.
 for (const at of CELLS.cases) {
   test(`the table draws the terminal's lines, in its order: ${at.name}`, () => {
     const { at: drawn, dom, setup } = page();
-    const value = at.snapshot.endsWith(".json") ? JSON.parse(fixture(at.snapshot)) : CELLS.snapshots[at.snapshot];
+    const value = at.snapshot.endsWith(".json") ? JSON.parse(fixture(`tests/fixtures/${at.snapshot}`)) : CELLS.snapshots[at.snapshot];
     const snapshot = read("Snapshot", value);
     assert.ok(snapshot.ok);
     const shown = { ...setup, home: at.home, quiet_after_ms: at.quiet_after_ms };

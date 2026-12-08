@@ -1,0 +1,13760 @@
+//! TTAM's passive terminal view.
+//!
+//! The collector worker owns all provider I/O. This module only formats a
+//! [`Snapshot`]. The interactive loop, the review exports in [`export`] and the
+//! golden-frame tests all draw through the same `draw` function.
+
+use crate::config::{LayoutSettings, Pane, Panes};
+use anyhow::{Context as _, Result};
+use crossterm::{
+    cursor::{Hide, Show},
+    event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
+    execute,
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+};
+use ratatui::{
+    Terminal,
+    backend::CrosstermBackend,
+    buffer::{Buffer, CellWidth},
+    layout::Rect,
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, BorderType, Borders, Clear, Widget},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    io::{self, IsTerminal, Write},
+    panic::{self, AssertUnwindSafe, PanicHookInfo},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use ttam_core::model::{
+    AccountUsage, Activity, Agent, EventKind, Liveness, PerProvider, Period, ProcessKey, Provider,
+    ResourceUsage, Severity, Snapshot, Unusable, UsageWindow, WindowKind, now_ms, same_scope,
+};
+use ttam_core::platform::Stop;
+use unicode_segmentation::UnicodeSegmentation;
+
+mod blocks;
+mod plan;
+mod settings;
+#[cfg(test)]
+mod web_cells;
+pub use plan::format_usage;
+#[cfg(test)]
+use plan::{Account, credit_balance, format_usage_with};
+use plan::{
+    Form, GroupUsage, State, WindowState, absolute_utc, account_name, accounts, credits_text,
+    error_text, limit_text, own_periods, period_name, period_text, resets_text, same_account_text,
+    scopes, source_name, tier_label, unusable_text, usage_detail_lines, window_for, window_lag,
+    window_name, window_state, windows_of,
+};
+use settings::SettingsPage;
+pub use settings::SettingsSource;
+
+const FRAME_TIME: Duration = Duration::from_millis(100);
+/// The product's name, in plain output and the help title.
+const PRODUCT_NAME: &str = "TTAM";
+/// The live view's own name, in its top bar.
+const APP_TITLE: &str = "Agent Monitor";
+/// A reported subagent silent this long displays as quiet. Display only.
+pub(crate) const QUIET_AFTER_MS: u64 = 15 * 60 * 1000;
+const EVENTS_DEFAULT: usize = 5;
+const EVENTS_MAX: usize = 30;
+const HELPERS_MAX: usize = 8;
+const COVERAGE_MAX: usize = 6;
+const GAP: usize = 2;
+const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const SPARK: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+
+pub struct UiOptions {
+    pub interval: Duration,
+    pub plain: bool,
+    pub layout: LayoutSettings,
+    pub theme: String,
+    pub live_usage: LiveUsage,
+    pub refresh_usage: Arc<AtomicBool>,
+    /// The configuration file, for the settings page.
+    pub settings: SettingsSource,
+    /// Synthetic data: the kill dialog opens, and confirming does nothing.
+    pub demo: bool,
+    /// What the collector reads now.
+    pub watch: Arc<ttam_core::watch::Watch>,
+}
+
+/// Whose account usage the collector queries live.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LiveUsage {
+    /// The master switch: `[usage] live`, `--live-usage` and `--no-live-usage`.
+    pub on: bool,
+    /// `usage` in each provider's table.
+    pub enabled: PerProvider<bool>,
+}
+
+impl LiveUsage {
+    pub fn of(config: &crate::config::Config) -> Self {
+        Self {
+            on: config.settings.live_usage == Some(true),
+            enabled: PerProvider::from_fn(|p| config.settings.queries[p].enabled),
+        }
+    }
+
+    fn queried(self, provider: Provider) -> bool {
+        self.on && self.enabled[provider]
+    }
+
+    fn any(self) -> bool {
+        Provider::ALL.into_iter().any(|p| self.queried(p))
+    }
+
+    fn switched_off(self) -> Vec<Provider> {
+        Provider::ALL
+            .into_iter()
+            .filter(|&p| !self.enabled[p])
+            .collect()
+    }
+
+    /// How to turn queries on while none runs.
+    fn off_hint(self) -> String {
+        let master = "remove --no-live-usage or [usage] live = false";
+        let off = self.switched_off();
+        match (self.on, off.len() == Provider::ALL.len()) {
+            (false, false) => master.into(),
+            (false, true) => {
+                let names: Vec<String> = off.iter().map(|p| format!("[{}]", p.id())).collect();
+                format!(
+                    "{master}, and usage = false from {}",
+                    ttam_core::providers::sentence(&names, "or")
+                )
+            }
+            (true, _) => format!("remove usage = false from {}", tables(&off)),
+        }
+    }
+
+    /// The providers switched off while another is queried, and the key that
+    /// does it: `; Codex is off: usage = false in [codex]`.
+    fn off_note(self) -> String {
+        let off = self.switched_off();
+        if !self.any() || off.is_empty() {
+            return String::new();
+        }
+        let names: Vec<&str> = off.iter().map(|p| p.label()).collect();
+        format!(
+            "; {} {} off: usage = false in {}",
+            ttam_core::providers::sentence(&names, "and"),
+            if off.len() == 1 { "is" } else { "are" },
+            tables(&off)
+        )
+    }
+}
+
+/// Configuration table names: `[claude] and [codex]`.
+fn tables(providers: &[Provider]) -> String {
+    let names: Vec<String> = providers.iter().map(|p| format!("[{}]", p.id())).collect();
+    ttam_core::providers::sentence(&names, "and")
+}
+
+// ---------------------------------------------------------------------------
+// Terminal lifecycle
+// ---------------------------------------------------------------------------
+
+/// Run until `q`, Ctrl-C, or the caller's stop flag. Never launch a terminal.
+pub fn run(shared: Arc<Mutex<Snapshot>>, stop: Arc<AtomicBool>, options: UiOptions) -> Result<()> {
+    let _stop_on_exit = StopOnExit(stop.clone());
+    if options.plain || !io::stdout().is_terminal() || !io::stdin().is_terminal() {
+        return run_plain(&shared, &stop, options.interval, &options.watch);
+    }
+
+    let guard = TerminalGuard::enter()?;
+    // Catch inside the guard's lifetime so its previous panic hook can be restored
+    // outside an unwind, including when this library's caller catches our panic.
+    let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        // Raw mode is on, so a bounded background query cannot echo.
+        let detected = detect_palette(&options.theme, true);
+        let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+        terminal.clear()?;
+        event_loop(&mut terminal, &shared, &stop, &options, detected)
+    }));
+    drop(guard);
+    match outcome {
+        Ok(result) => result,
+        Err(payload) => panic::resume_unwind(payload),
+    }
+}
+
+struct StopOnExit(Arc<AtomicBool>);
+impl Drop for StopOnExit {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+type PanicHook = Box<dyn Fn(&PanicHookInfo<'_>) + Send + Sync + 'static>;
+
+struct TerminalGuard {
+    raw: bool,
+    alternate: bool,
+    /// Dropped after the terminal is given back, so the messages it kept
+    /// reach the normal screen.
+    panics: Option<PanicGuard>,
+}
+
+impl TerminalGuard {
+    fn enter() -> Result<Self> {
+        let mut guard = Self {
+            raw: false,
+            alternate: false,
+            panics: None,
+        };
+        enable_raw_mode().context("could not enable terminal raw mode")?;
+        guard.raw = true;
+        // Mark first: an I/O error may occur after only part of this command.
+        guard.alternate = true;
+        execute!(io::stdout(), EnterAlternateScreen, Hide)
+            .context("could not enter terminal screen")?;
+        guard.panics = Some(PanicGuard::install(restore_terminal));
+        Ok(guard)
+    }
+}
+
+fn restore_terminal() {
+    let _ = disable_raw_mode();
+    let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        if self.raw {
+            let _ = disable_raw_mode();
+        }
+        if self.alternate {
+            let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
+        }
+    }
+}
+
+/// Panic messages of other threads kept while the view owns the terminal.
+const KEPT_PANICS: usize = 8;
+
+/// The panic hook while the live view owns the terminal. A panic of the
+/// thread that installed it, which draws the view, gives the terminal back
+/// before the earlier hook reports it. A panic of any other thread, a
+/// worker's, leaves the terminal to the view, which goes on drawing: its
+/// message is kept and printed once the guard goes, after the terminal is
+/// given back, since a message written over the view would stay on screen
+/// among its cells.
+struct PanicGuard {
+    previous: Option<Arc<PanicHook>>,
+    kept: Arc<Mutex<KeptPanics>>,
+}
+
+#[derive(Default)]
+struct KeptPanics {
+    messages: Vec<String>,
+    /// Panics beyond [`KEPT_PANICS`], whose messages are not kept.
+    omitted: usize,
+}
+
+impl KeptPanics {
+    fn keep(&mut self, message: String) {
+        if self.messages.len() < KEPT_PANICS {
+            self.messages.push(message);
+        } else {
+            self.omitted += 1;
+        }
+    }
+
+    /// What is printed once the terminal is given back.
+    fn lines(self) -> Vec<String> {
+        let mut lines = self.messages;
+        if self.omitted > 0 {
+            lines.push(format!(
+                "{} more panic messages of other threads were not kept",
+                self.omitted
+            ));
+        }
+        lines
+    }
+}
+
+impl PanicGuard {
+    fn install(restore: fn()) -> Self {
+        let owner = std::thread::current().id();
+        let previous = Arc::new(panic::take_hook());
+        let chained = previous.clone();
+        let kept = Arc::new(Mutex::new(KeptPanics::default()));
+        let keep = kept.clone();
+        panic::set_hook(Box::new(move |info| {
+            let thread = std::thread::current();
+            if thread.id() == owner {
+                restore();
+                chained(info);
+                return;
+            }
+            let mut message = format!("thread '{}' {info}", thread.name().unwrap_or("<unnamed>"));
+            let backtrace = std::backtrace::Backtrace::capture();
+            if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
+                message.push_str(&format!("\nstack backtrace:\n{backtrace}"));
+            }
+            let mut kept = keep.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            kept.keep(message);
+        }));
+        Self {
+            previous: Some(previous),
+            kept,
+        }
+    }
+
+    fn take_kept(&self) -> Vec<String> {
+        std::mem::take(
+            &mut *self
+                .kept
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+        .lines()
+    }
+}
+
+impl Drop for PanicGuard {
+    fn drop(&mut self) {
+        if let Some(previous) = self.previous.take() {
+            // run() catches the event-loop unwind before dropping this guard.
+            if !std::thread::panicking() {
+                drop(panic::take_hook());
+                match Arc::try_unwrap(previous) {
+                    Ok(hook) => panic::set_hook(hook),
+                    Err(hook) => panic::set_hook(Box::new(move |info| hook(info))),
+                }
+            }
+        }
+        let mut stderr = io::stderr().lock();
+        for message in self.take_kept() {
+            let _ = writeln!(stderr, "{message}");
+        }
+    }
+}
+
+fn snapshot(shared: &Mutex<Snapshot>) -> Result<Snapshot> {
+    Ok(shared
+        .lock()
+        .map_err(|_| anyhow::anyhow!("collector snapshot lock poisoned"))?
+        .clone())
+}
+
+fn run_plain(
+    shared: &Mutex<Snapshot>,
+    stop: &AtomicBool,
+    interval: Duration,
+    watch: &ttam_core::watch::Watch,
+) -> Result<()> {
+    let mut previous = None;
+    let mut stale_reported = false;
+    let mut waiting_reported: Option<ttam_core::watch::Stall> = None;
+    while !stop.load(Ordering::Acquire) {
+        let current = snapshot(shared)?;
+        let version = (current.generation, current.captured_at_ms);
+        if previous != Some(version) {
+            let mut out = io::stdout().lock();
+            if previous.is_some() {
+                writeln!(out)?;
+            }
+            write!(out, "{}", format_once(&current))?;
+            out.flush()?;
+            previous = Some(version);
+            stale_reported = false;
+        }
+        if !stale_reported && is_stale(&current, now_ms(), interval) {
+            writeln!(io::stdout().lock(), "STALE · collector snapshot is delayed")?;
+            stale_reported = true;
+        }
+        if let Some(stall) = watch.still(ttam_core::watch::STILL)
+            && !waiting_reported
+                .as_ref()
+                .is_some_and(|said| said.same(&stall))
+        {
+            writeln!(io::stdout().lock(), "{}", waiting(&stall, now_ms()))?;
+            waiting_reported = Some(stall);
+        }
+        std::thread::sleep(FRAME_TIME);
+    }
+    Ok(())
+}
+
+fn event_loop(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    shared: &Mutex<Snapshot>,
+    stop: &AtomicBool,
+    options: &UiOptions,
+    detected: Detected,
+) -> Result<()> {
+    let mut ctx = ViewContext {
+        theme: Theme::new(detected.palette),
+        theme_reason: detected.reason,
+        interval: options.interval,
+        live_usage: options.live_usage,
+        home: ttam_core::settings::user_home()
+            .ok()
+            .map(|path| path.to_string_lossy().into_owned()),
+        utc_offset_s: local_offset_seconds(now_ms()),
+        waiting: None,
+    };
+    let mut state = UiState::with_layout(options.layout.clone());
+    state.settings = SettingsPage::new(options.settings.clone());
+    state.demo = options.demo;
+    state.lineage = monitor_lineage(options.demo, crate::confirm::spawn);
+    // Confirmed kills run on their own thread and report here.
+    let (kill_done, kill_results) = std::sync::mpsc::channel::<(String, bool)>();
+    // The start's automatic detection, reused when the settings page picks
+    // auto again.
+    let mut auto = (options.theme == "auto").then_some(detected);
+    let mut current = snapshot(shared)?;
+    state.reconcile(&current, now_ms());
+    let mut dirty = true;
+    let mut last_frame = Instant::now()
+        .checked_sub(FRAME_TIME)
+        .unwrap_or_else(Instant::now);
+    let mut last_read = last_frame;
+    let mut last_second = 0;
+    let mut last_offset = now_ms();
+    while !stop.load(Ordering::Acquire) {
+        let now = Instant::now();
+        if now.duration_since(last_read) >= FRAME_TIME {
+            let fresh = snapshot(shared)?;
+            if (fresh.generation, fresh.captured_at_ms)
+                != (current.generation, current.captured_at_ms)
+            {
+                current = fresh;
+                state.reconcile(&current, now_ms());
+                dirty = true;
+            }
+            last_read = now;
+        }
+        let waiting = options.watch.still(ttam_core::watch::STILL);
+        let changed = match (&waiting, &ctx.waiting) {
+            (Some(now), Some(shown)) => !now.same(shown),
+            (now, shown) => now.is_some() != shown.is_some(),
+        };
+        if changed {
+            ctx.waiting = waiting;
+            dirty = true;
+        }
+        if let Ok(result) = kill_results.try_recv() {
+            state.kill_finished(result, now_ms());
+            dirty = true;
+        }
+        if state.start_kill_request(
+            crate::confirm::spawn,
+            ttam_core::kill::execute,
+            &kill_done,
+            now_ms(),
+        ) {
+            dirty = true;
+        }
+        let wall = now_ms();
+        if wall / 1000 != last_second {
+            // Clock, ages, countdowns and the stale counter move each second.
+            last_second = wall / 1000;
+            dirty = true;
+        }
+        if wall.saturating_sub(last_offset) >= 60_000 {
+            ctx.utc_offset_s = local_offset_seconds(wall);
+            last_offset = wall;
+        }
+        if current
+            .agents
+            .iter()
+            .any(|agent| agent.activity == Activity::Working)
+        {
+            // The working spinner animates at the frame rate.
+            dirty = true;
+        }
+        if dirty && last_frame.elapsed() >= FRAME_TIME {
+            terminal.draw(|frame| {
+                let area = frame.area();
+                draw(frame.buffer_mut(), area, &current, &mut state, &ctx, wall);
+            })?;
+            dirty = false;
+            last_frame = Instant::now();
+        }
+        let timeout = if dirty {
+            FRAME_TIME.saturating_sub(last_frame.elapsed())
+        } else {
+            FRAME_TIME
+        };
+        if event::poll(timeout)? {
+            match event::read()? {
+                Event::Key(key) => {
+                    let keys = KeyContext {
+                        live_usage: options.live_usage,
+                        refresh: Some(&options.refresh_usage),
+                        at_ms: now_ms(),
+                    };
+                    match state.key(key, &current, &keys) {
+                        InputResult::Quit => return Ok(()),
+                        InputResult::Changed => dirty = true,
+                        InputResult::Ignored => {}
+                    }
+                    if let Some(theme) = state.settings.theme.take() {
+                        apply_theme(&mut ctx, &theme, &mut auto);
+                    }
+                }
+                Event::Resize(_, _) => dirty = true,
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// This monitor's ancestors, which `x` never offers to end: none in the
+/// demo, and otherwise read best effort off the UI thread.
+fn monitor_lineage(demo: bool, spawn: crate::confirm::Spawn) -> Arc<OnceLock<Vec<u32>>> {
+    if demo {
+        Arc::new(OnceLock::from(Vec::new()))
+    } else {
+        crate::confirm::read_lineage(spawn, ttam_core::platform::monitor_lineage)
+    }
+}
+
+/// Start a confirmed kill on a thread of its own, since the platform waits
+/// for the exit, with `done` told its brief and whether the process
+/// stopped. A kill whose thread cannot start ends nothing, and the error
+/// says so. A kill whose thread panics tells `done` that its outcome is
+/// not known, so the view does not wait for it for the rest of the run.
+fn start_kill(
+    spawn: crate::confirm::Spawn,
+    act: fn(&ttam_core::kill::Target, Stop) -> ttam_core::platform::TerminateReport,
+    dialog: KillDialog,
+    done: std::sync::mpsc::Sender<(String, bool)>,
+) -> std::result::Result<(), String> {
+    struct Told(Option<std::sync::mpsc::Sender<(String, bool)>>);
+    impl Drop for Told {
+        fn drop(&mut self) {
+            if let Some(done) = self.0.take() {
+                let _ = done.send((crate::confirm::OUTCOME_UNKNOWN.into(), false));
+            }
+        }
+    }
+    spawn(
+        "ttam-kill",
+        Box::new(move || {
+            let mut told = Told(Some(done));
+            let report = act(&dialog.target, dialog.stop);
+            let (_, ok) = crate::confirm::outcome_text(&dialog.target, dialog.stop, &report);
+            let brief = crate::confirm::outcome_brief(&dialog.target, dialog.stop, &report);
+            if let Some(done) = told.0.take() {
+                let _ = done.send((brief, ok));
+            }
+        }),
+    )
+    .map_err(|_| crate::confirm::NOT_STARTED.to_owned())
+}
+
+fn is_stale(snapshot: &Snapshot, at_ms: u64, interval: Duration) -> bool {
+    snapshot.generation > 0 && at_ms.saturating_sub(snapshot.captured_at_ms) > stale_after(interval)
+}
+
+/// What the pass waits for at `at_ms`, as the view says it.
+fn waiting(stall: &ttam_core::watch::Stall, at_ms: u64) -> String {
+    clean(&stall.waiting(at_ms))
+}
+
+pub(crate) fn stale_after(interval: Duration) -> u64 {
+    Duration::from_secs(3)
+        .max(interval.saturating_mul(3))
+        .as_millis()
+        .min(u128::from(u64::MAX)) as u64
+}
+
+// ---------------------------------------------------------------------------
+// Palette, theme detection and local time
+// ---------------------------------------------------------------------------
+
+/// The color palette, chosen once at startup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Palette {
+    /// Truecolor roles for a dark background.
+    Dark,
+    /// The same roles, darkened for a light background.
+    Light,
+    /// The terminal's own 16 colors, and one fixed color of its 256 where a
+    /// provider needs a hue they lack.
+    Ansi,
+    /// `NO_COLOR`: bold, dim, italic and reverse only.
+    Mono,
+}
+
+impl Palette {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+            Self::Ansi => "ansi",
+            Self::Mono => "no color",
+        }
+    }
+}
+
+/// Text roles. Greys run from `Bright` to `Rule`. The rest carry meaning
+/// (state, severity, provider) or mark a kind of value (model, output, CPU).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    /// Names, counts, the clock.
+    Bright,
+    /// Values: tokens, CPU %, event labels.
+    Text,
+    /// Projects and memory.
+    Soft,
+    /// Secondary values: ages, uptime, plan tiers, key labels.
+    Subtle,
+    /// Labels and headings.
+    Dim,
+    /// PIDs and footer status.
+    Faint,
+    /// Placeholders and unknown values.
+    Shade,
+    /// Empty meter cells, card borders, tree connectors.
+    Track,
+    /// Header rules.
+    Rule,
+    /// Models, the shell state, the brand mark.
+    Accent,
+    /// Working, healthy meters, output deltas.
+    Green,
+    /// Waiting, meters from 60%.
+    Yellow,
+    /// Errors, stale data, meters from 90%.
+    Red,
+    /// Suspended, the running tool.
+    Purple,
+    /// Quiet subagents.
+    Orange,
+    /// The provider's own hue, from its spec.
+    Provider(Provider),
+}
+
+/// Every role, providers last, so a provider hue that matches a semantic
+/// colour reads as the semantic role.
+fn roles() -> impl Iterator<Item = Role> {
+    SEMANTIC_ROLES
+        .into_iter()
+        .chain(Provider::ALL.map(Role::Provider))
+}
+
+const SEMANTIC_ROLES: [Role; 15] = [
+    Role::Bright,
+    Role::Text,
+    Role::Soft,
+    Role::Subtle,
+    Role::Dim,
+    Role::Faint,
+    Role::Shade,
+    Role::Track,
+    Role::Rule,
+    Role::Accent,
+    Role::Green,
+    Role::Yellow,
+    Role::Red,
+    Role::Purple,
+    Role::Orange,
+];
+
+impl Role {
+    /// Roles outside the neutral greys. Used for the color share check.
+    fn is_accent(self) -> bool {
+        !matches!(
+            self,
+            Self::Bright
+                | Self::Text
+                | Self::Soft
+                | Self::Subtle
+                | Self::Dim
+                | Self::Faint
+                | Self::Shade
+                | Self::Track
+                | Self::Rule
+        )
+    }
+    fn letter(self) -> char {
+        match self {
+            Self::Bright => 't',
+            Self::Text => 'p',
+            Self::Soft => 's',
+            Self::Subtle => 'd',
+            Self::Dim => 'm',
+            Self::Faint => 'f',
+            Self::Shade => 'h',
+            Self::Track => 'k',
+            Self::Rule => 'l',
+            Self::Accent => 'a',
+            Self::Green => 'g',
+            Self::Yellow => 'y',
+            Self::Red => 'r',
+            Self::Purple => 'v',
+            Self::Orange => 'o',
+            Self::Provider(provider) => provider.spec().colour.letter,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Theme {
+    palette: Palette,
+}
+
+impl Theme {
+    fn new(palette: Palette) -> Self {
+        Self { palette }
+    }
+
+    /// Light values keep the dark palette's order of contrast on a light
+    /// background: every text role up to `Faint` is at least 4.3:1 on
+    /// `#fafafa`, every accent at least 4.8:1.
+    fn hex(self, role: Role) -> u32 {
+        let dark = self.palette != Palette::Light;
+        match (role, dark) {
+            (Role::Bright, true) => 0xe6e8eb,
+            (Role::Bright, false) => 0x1b1f24,
+            (Role::Text, true) => 0xd4d7dc,
+            (Role::Text, false) => 0x2c3138,
+            (Role::Soft, true) => 0xb8bec7,
+            (Role::Soft, false) => 0x3e444d,
+            (Role::Subtle, true) => 0x9aa1ab,
+            (Role::Subtle, false) => 0x525963,
+            (Role::Dim, true) => 0x7d848f,
+            (Role::Dim, false) => 0x646b76,
+            (Role::Faint, true) => 0x737a85,
+            (Role::Faint, false) => 0x6f7681,
+            (Role::Shade, true) => 0x5c636e,
+            (Role::Shade, false) => 0x8d939d,
+            (Role::Track, true) => 0x363b44,
+            (Role::Track, false) => 0xc5cad1,
+            (Role::Rule, true) => 0x2c3038,
+            (Role::Rule, false) => 0xdcdfe4,
+            (Role::Accent, true) => 0x7aa2f7,
+            (Role::Accent, false) => 0x2b62c9,
+            (Role::Green, true) => 0x6fcf97,
+            (Role::Green, false) => 0x1b7f45,
+            (Role::Yellow, true) => 0xe5b84f,
+            (Role::Yellow, false) => 0x8f6200,
+            (Role::Red, true) => 0xef5350,
+            (Role::Red, false) => 0xc62f2b,
+            (Role::Purple, true) => 0xc792ea,
+            (Role::Purple, false) => 0x8139b5,
+            (Role::Orange, true) => 0xd19a66,
+            // A desaturated brown, so it never reads as Claude's orange.
+            (Role::Orange, false) => 0x8a5a3c,
+            (Role::Provider(provider), true) => provider.spec().colour.dark,
+            (Role::Provider(provider), false) => provider.spec().colour.light,
+        }
+    }
+
+    fn rgb(hex: u32) -> Color {
+        Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+    }
+
+    /// The ANSI colour `number` as the terminal is sent it: the theme's 16
+    /// colours by their own codes, the others from the 256-colour palette.
+    fn ansi(number: u8) -> Color {
+        const THEME: [Color; 16] = [
+            Color::Black,
+            Color::Red,
+            Color::Green,
+            Color::Yellow,
+            Color::Blue,
+            Color::Magenta,
+            Color::Cyan,
+            Color::Gray,
+            Color::DarkGray,
+            Color::LightRed,
+            Color::LightGreen,
+            Color::LightYellow,
+            Color::LightBlue,
+            Color::LightMagenta,
+            Color::LightCyan,
+            Color::White,
+        ];
+        THEME
+            .get(usize::from(number))
+            .copied()
+            .unwrap_or(Color::Indexed(number))
+    }
+
+    fn color(self, role: Role) -> Option<Color> {
+        match self.palette {
+            Palette::Dark | Palette::Light => Some(Self::rgb(self.hex(role))),
+            Palette::Mono => None,
+            Palette::Ansi => match role {
+                Role::Bright | Role::Text | Role::Soft | Role::Subtle => None,
+                Role::Dim | Role::Faint | Role::Shade | Role::Track | Role::Rule => {
+                    Some(Color::DarkGray)
+                }
+                Role::Green => Some(Color::Green),
+                Role::Yellow | Role::Orange => Some(Color::Yellow),
+                Role::Red => Some(Color::Red),
+                Role::Accent => Some(Color::Blue),
+                Role::Purple => Some(Color::Magenta),
+                Role::Provider(provider) => Some(Self::ansi(provider.spec().colour.ansi)),
+            },
+        }
+    }
+
+    fn s(self, role: Role) -> Style {
+        let mut style = Style::default();
+        if let Some(color) = self.color(role) {
+            style = style.fg(color);
+        }
+        match (self.palette, role) {
+            // Without truecolor greys, weight carries the hierarchy.
+            (Palette::Ansi | Palette::Mono, Role::Bright) => style.add_modifier(Modifier::BOLD),
+            (Palette::Ansi, Role::Subtle | Role::Shade | Role::Orange) => {
+                style.add_modifier(Modifier::DIM)
+            }
+            (
+                Palette::Mono,
+                Role::Subtle | Role::Dim | Role::Faint | Role::Shade | Role::Track | Role::Rule,
+            ) => style.add_modifier(Modifier::DIM),
+            (Palette::Mono, Role::Yellow | Role::Red) => style.add_modifier(Modifier::BOLD),
+            _ => style,
+        }
+    }
+
+    fn bold(self, role: Role) -> Style {
+        self.s(role).add_modifier(Modifier::BOLD)
+    }
+
+    /// A reported subagent's state: the same hue, softened and italic.
+    fn soft(self, role: Role) -> Style {
+        let style = match self.palette {
+            Palette::Dark | Palette::Light => Style::default().fg(Self::rgb(blend(
+                self.hex(role),
+                self.hex(Role::Shade),
+                0.45,
+            ))),
+            Palette::Ansi => self.s(role).add_modifier(Modifier::DIM),
+            Palette::Mono => Style::default(),
+        };
+        style.add_modifier(Modifier::ITALIC)
+    }
+
+    fn ground_hex(self, ground: Ground) -> u32 {
+        let dark = self.palette != Palette::Light;
+        match (ground, dark) {
+            (Ground::Page, true) => 0x19191c,
+            (Ground::Page, false) => 0xfafafa,
+            (Ground::Selected, true) => 0x262c38,
+            (Ground::Selected, false) => 0xe3e8f1,
+            (Ground::Keycap, true) => 0x30353e,
+            (Ground::Keycap, false) => 0xe1e4e9,
+        }
+    }
+
+    /// A fill the terminal paints. ANSI and mono have none.
+    fn ground(self, ground: Ground) -> Option<Color> {
+        match self.palette {
+            Palette::Dark | Palette::Light => Some(Self::rgb(self.ground_hex(ground))),
+            Palette::Ansi | Palette::Mono => None,
+        }
+    }
+
+    /// The selected row: the only full-width background fill.
+    fn selected(self) -> Style {
+        match self.ground(Ground::Selected) {
+            Some(bg) => Style::default().bg(bg),
+            None => Style::default().add_modifier(Modifier::REVERSED),
+        }
+    }
+
+    /// The background of a footer key cap. ANSI and mono use bold keys instead.
+    fn keycap_bg(self) -> Option<Color> {
+        self.ground(Ground::Keycap)
+    }
+
+    /// A key in the footer: bright text on a small raised cap.
+    fn keycap(self) -> Style {
+        match self.keycap_bg() {
+            Some(bg) => self.s(Role::Bright).bg(bg),
+            None => self.bold(Role::Bright),
+        }
+    }
+
+    fn provider(self, provider: Provider) -> Role {
+        Role::Provider(provider)
+    }
+
+    /// The provider color on secondary details: subagent types, CPU
+    /// sparklines and event providers. ANSI's Claude color is the red of
+    /// errors and stale data, so there they recede to `Subtle` and only the
+    /// group bar, group label and plan name keep the provider color.
+    fn provider_detail(self, provider: Provider) -> Role {
+        if self.palette == Palette::Ansi {
+            Role::Subtle
+        } else {
+            self.provider(provider)
+        }
+    }
+
+    /// Reverse lookup for style maps and the color share.
+    fn role_of(self, color: Color) -> Option<Role> {
+        roles().find(|&role| {
+            self.color(role) == Some(color)
+                || (matches!(self.palette, Palette::Dark | Palette::Light)
+                    && Some(color)
+                        == Some(Self::rgb(blend(
+                            self.hex(role),
+                            self.hex(Role::Shade),
+                            0.45,
+                        ))))
+        })
+    }
+}
+
+fn blend(a: u32, b: u32, amount: f32) -> u32 {
+    let channel = |shift: u32| {
+        let x = ((a >> shift) & 0xff) as f32;
+        let y = ((b >> shift) & 0xff) as f32;
+        ((x + (y - x) * amount).round() as u32).min(255) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
+/// Backgrounds of the truecolor palettes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ground {
+    /// What the HTML export and the web page draw on. The terminal paints no
+    /// background of its own.
+    Page,
+    Selected,
+    Keycap,
+}
+
+/// What the web page may draw in a role, named by the prefix of its custom
+/// property. Its bounds hold on every page background.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageUse {
+    /// Text and marks, at 4.5:1 or more.
+    Text,
+    /// Marks that carry meaning, never text, at 3:1 or more.
+    Mark,
+    /// Borders, rules, tracks and connectors only.
+    Line,
+}
+
+impl PageUse {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Text => "fg",
+            Self::Mark => "mark",
+            Self::Line => "line",
+        }
+    }
+}
+
+impl Role {
+    fn page_use(self) -> PageUse {
+        match self {
+            Self::Faint => PageUse::Mark,
+            Self::Shade | Self::Track | Self::Rule => PageUse::Line,
+            _ => PageUse::Text,
+        }
+    }
+
+    /// The role whose colour the page draws this role's text in. The terminal
+    /// writes PIDs, placeholders and unknown values in `Faint` and `Shade`,
+    /// which fall below 4.5:1 on the page. `Track` and `Rule` draw only lines.
+    fn page_text(self) -> Option<Role> {
+        match self {
+            Self::Faint | Self::Shade => Some(Self::Dim),
+            Self::Track | Self::Rule => None,
+            _ => Some(self),
+        }
+    }
+
+    /// The custom property that carries the role in the web page's theme.
+    fn page_property(self) -> String {
+        format!("--{}-{}", self.page_use().prefix(), self.page_name())
+    }
+
+    fn page_name(self) -> String {
+        let name = match self {
+            Self::Bright => "bright",
+            Self::Text => "text",
+            Self::Soft => "soft",
+            Self::Subtle => "subtle",
+            Self::Dim => "dim",
+            Self::Faint => "faint",
+            Self::Shade => "shade",
+            Self::Track => "track",
+            Self::Rule => "rule",
+            Self::Accent => "accent",
+            Self::Green => "green",
+            Self::Yellow => "yellow",
+            Self::Red => "red",
+            Self::Purple => "purple",
+            Self::Orange => "orange",
+            Self::Provider(provider) => return format!("provider-{}", provider.id()),
+        };
+        name.to_owned()
+    }
+}
+
+/// The web page's theme: the terminal's dark and light roles as custom
+/// properties, the browser's colour scheme choosing between them, and
+/// `--provider` set on every element with a known `data-provider`. Every role
+/// the terminal writes text in has a `--fg-<role>`, so the page colours a
+/// cell by its terminal role.
+///
+/// The page has no ANSI or mono palette and no selected-row fill: `Dim` falls
+/// below 4.5:1 on the terminal's fill, so the page outlines the selected row.
+pub(crate) fn web_theme_css() -> String {
+    use std::fmt::Write as _;
+    let block = |palette: Palette, indent: &str| {
+        let theme = Theme::new(palette);
+        let mut out = format!("{indent}color-scheme: {};\n", palette.name());
+        let mut line = |property: &str, hex: u32| {
+            let _ = writeln!(out, "{indent}{property}: #{hex:06x};");
+        };
+        line("--bg-page", theme.ground_hex(Ground::Page));
+        for role in roles() {
+            line(&role.page_property(), theme.hex(role));
+        }
+        for role in roles().filter(|role| role.page_use() != PageUse::Text) {
+            if let Some(text) = role.page_text() {
+                let _ = writeln!(
+                    out,
+                    "{indent}--fg-{}: var({});",
+                    role.page_name(),
+                    text.page_property()
+                );
+            }
+        }
+        out
+    };
+    let mut css = String::from(
+        "/* Generated from the terminal view's roles. --fg-* may colour text,\n   \
+         --mark-* only marks, --line-* only lines. */\n",
+    );
+    let _ = write!(
+        css,
+        ":root {{\n{}}}\n\n@media (prefers-color-scheme: light) {{\n  :root {{\n{}  }}\n}}\n\n",
+        block(Palette::Dark, "  "),
+        block(Palette::Light, "    "),
+    );
+    // A provider this build does not know keeps a neutral colour.
+    let _ = writeln!(
+        css,
+        "[data-provider] {{\n  --provider: var({});\n}}",
+        Role::Subtle.page_property()
+    );
+    for provider in Provider::ALL {
+        let _ = writeln!(
+            css,
+            "\n[data-provider=\"{}\"] {{\n  --provider: var({});\n}}",
+            provider.id(),
+            Role::Provider(provider).page_property()
+        );
+    }
+    css
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Detected {
+    palette: Palette,
+    reason: &'static str,
+}
+
+fn detect_palette(requested: &str, probe: bool) -> Detected {
+    if std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()) {
+        return Detected {
+            palette: Palette::Mono,
+            reason: "NO_COLOR",
+        };
+    }
+    match requested {
+        "dark" => Detected {
+            palette: Palette::Dark,
+            reason: "configured",
+        },
+        "light" => Detected {
+            palette: Palette::Light,
+            reason: "configured",
+        },
+        "ansi" => Detected {
+            palette: Palette::Ansi,
+            reason: "configured",
+        },
+        _ => auto_palette(probe),
+    }
+}
+
+/// Apply a theme the settings page chose. `auto` reuses the detection made at
+/// start, or detects again without querying the terminal, so the view never
+/// waits for a reply.
+fn apply_theme(ctx: &mut ViewContext, theme: &str, auto: &mut Option<Detected>) {
+    let detected = if theme == "auto" {
+        *auto.get_or_insert_with(|| detect_palette("auto", false))
+    } else {
+        detect_palette(theme, false)
+    };
+    ctx.theme = Theme::new(detected.palette);
+    ctx.theme_reason = detected.reason;
+}
+
+fn auto_palette(probe: bool) -> Detected {
+    let truecolor = supports_truecolor();
+    let pick = |dark: bool, reason: &'static str| Detected {
+        palette: match (truecolor, dark) {
+            (false, _) => Palette::Ansi,
+            (true, true) => Palette::Dark,
+            (true, false) => Palette::Light,
+        },
+        reason,
+    };
+    #[cfg(unix)]
+    if probe && let Some(dark) = query_background(Duration::from_millis(100)) {
+        return pick(dark, "terminal background (OSC 11)");
+    }
+    #[cfg(not(unix))]
+    let _ = probe;
+    if let Some(dark) = colorfgbg_is_dark(std::env::var("COLORFGBG").ok().as_deref()) {
+        return pick(dark, "COLORFGBG");
+    }
+    #[cfg(windows)]
+    if let Some(light) = windows::apps_use_light_theme() {
+        return pick(!light, "Windows app theme");
+    }
+    Detected {
+        palette: Palette::Ansi,
+        reason: "background unknown, terminal colors",
+    }
+}
+
+fn supports_truecolor() -> bool {
+    if cfg!(windows) || std::env::var_os("WT_SESSION").is_some() {
+        return true;
+    }
+    let var = |name: &str| std::env::var(name).unwrap_or_default().to_lowercase();
+    matches!(var("COLORTERM").as_str(), "truecolor" | "24bit")
+        || matches!(
+            var("TERM_PROGRAM").as_str(),
+            "ghostty" | "wezterm" | "iterm.app" | "vscode" | "tabby" | "hyper"
+        )
+        || var("TERM").contains("direct")
+        || var("TERM").contains("ghostty")
+        || var("TERM").contains("kitty")
+}
+
+/// `COLORFGBG` is `fg;bg` or `fg;default;bg`. Background 0–6 and 8 are dark.
+fn colorfgbg_is_dark(value: Option<&str>) -> Option<bool> {
+    let background: u8 = value?.rsplit(';').next()?.trim().parse().ok()?;
+    match background {
+        0..=6 | 8 => Some(true),
+        7 | 9..=15 => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+/// Parse an OSC 11 reply such as `ESC ] 11 ; rgb:1919/1919/1c1c ESC \`.
+fn parse_osc11(bytes: &[u8]) -> Option<bool> {
+    let text = String::from_utf8_lossy(bytes);
+    let start = text.find("]11;")? + 4;
+    let rest = &text[start..];
+    let rest = rest
+        .strip_prefix("rgba:")
+        .or_else(|| rest.strip_prefix("rgb:"))?;
+    let end = rest.find(['\u{7}', '\u{1b}'])?;
+    let mut channels = rest[..end].split('/').map(|part| {
+        let digits = part.len().clamp(1, 4) as u32;
+        let value = u32::from_str_radix(part.get(..digits as usize)?, 16).ok()?;
+        Some(value as f64 / f64::from(16u32.pow(digits) - 1))
+    });
+    let (r, g, b) = (channels.next()??, channels.next()??, channels.next()??);
+    Some(0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5)
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+/// True once a primary device attributes reply (`ESC [ ? … c`) arrived.
+fn has_da1_reply(bytes: &[u8]) -> bool {
+    bytes.windows(3).enumerate().any(|(index, window)| {
+        window == b"\x1b[?"
+            && bytes[index + 3..]
+                .iter()
+                .find(|byte| !(byte.is_ascii_digit() || **byte == b';'))
+                == Some(&b'c')
+    })
+}
+
+/// Ask the terminal for its background, bounded by `timeout`. A DA1 query sent
+/// right after lets terminals without OSC 11 support answer immediately, so no
+/// late reply leaks into key input.
+#[cfg(unix)]
+fn query_background(timeout: Duration) -> Option<bool> {
+    let mut out = io::stdout();
+    out.write_all(b"\x1b]11;?\x1b\\\x1b[c").ok()?;
+    out.flush().ok()?;
+    let deadline = Instant::now() + timeout;
+    let mut bytes = Vec::with_capacity(128);
+    let mut result = None;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        let mut poll = libc::pollfd {
+            fd: 0,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let millis = left.as_millis().clamp(1, 1000) as libc::c_int;
+        // SAFETY: one valid pollfd for the duration of the call.
+        if unsafe { libc::poll(&mut poll, 1, millis) } <= 0 {
+            break;
+        }
+        let mut chunk = [0u8; 256];
+        // SAFETY: the buffer is valid for its full length.
+        let read = unsafe { libc::read(0, chunk.as_mut_ptr().cast(), chunk.len()) };
+        if read <= 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..read as usize]);
+        if result.is_none() {
+            result = parse_osc11(&bytes);
+        }
+        if has_da1_reply(&bytes) || bytes.len() > 4096 {
+            break;
+        }
+    }
+    result
+}
+
+/// The local UTC offset for the summary clock, in seconds.
+fn local_offset_seconds(at_ms: u64) -> i32 {
+    #[cfg(unix)]
+    {
+        let time = (at_ms / 1000) as libc::time_t;
+        // SAFETY: zeroed `tm` is a valid output buffer for localtime_r.
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        // SAFETY: both pointers are valid for the call.
+        if unsafe { libc::localtime_r(&time, &mut tm) }.is_null() {
+            return 0;
+        }
+        tm.tm_gmtoff as i32
+    }
+    #[cfg(windows)]
+    {
+        let _ = at_ms;
+        windows::utc_offset_seconds()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = at_ms;
+        0
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    #[repr(C)]
+    struct SystemTime([u16; 8]);
+    #[repr(C)]
+    struct TimeZoneInformation {
+        bias: i32,
+        standard_name: [u16; 32],
+        standard_date: SystemTime,
+        standard_bias: i32,
+        daylight_name: [u16; 32],
+        daylight_date: SystemTime,
+        daylight_bias: i32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetTimeZoneInformation(info: *mut TimeZoneInformation) -> u32;
+    }
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegGetValueW(
+            key: isize,
+            subkey: *const u16,
+            value: *const u16,
+            flags: u32,
+            kind: *mut u32,
+            data: *mut core::ffi::c_void,
+            size: *mut u32,
+        ) -> i32;
+    }
+
+    pub fn utc_offset_seconds() -> i32 {
+        // SAFETY: an all-zero TIME_ZONE_INFORMATION is a valid output buffer.
+        let mut info: TimeZoneInformation = unsafe { std::mem::zeroed() };
+        // SAFETY: the pointer is valid for the call.
+        let id = unsafe { GetTimeZoneInformation(&mut info) };
+        let extra = match id {
+            1 => info.standard_bias,
+            2 => info.daylight_bias,
+            u32::MAX => return 0,
+            _ => 0,
+        };
+        -(info.bias + extra) * 60
+    }
+
+    /// The per-user Windows app theme, which Windows Terminal can follow.
+    pub fn apps_use_light_theme() -> Option<bool> {
+        const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+        const RRF_RT_REG_DWORD: u32 = 0x10;
+        let key: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+            .encode_utf16()
+            .collect();
+        let value: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
+        let mut data = 0u32;
+        let mut size = 4u32;
+        // SAFETY: valid NUL-terminated strings and a 4-byte output buffer.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut data as *mut u32).cast(),
+                &mut size,
+            )
+        };
+        (status == 0).then_some(data != 0)
+    }
+}
+
+fn clock(at_ms: u64, offset_s: i32) -> String {
+    let seconds = ((at_ms / 1000) as i64 + i64::from(offset_s)).rem_euclid(86_400);
+    format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    )
+}
+
+struct ViewContext {
+    theme: Theme,
+    theme_reason: &'static str,
+    interval: Duration,
+    live_usage: LiveUsage,
+    home: Option<String>,
+    utc_offset_s: i32,
+    /// The collector's read that stands still.
+    waiting: Option<ttam_core::watch::Stall>,
+}
+
+// ---------------------------------------------------------------------------
+// Interaction state
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Panel {
+    #[default]
+    None,
+    Details,
+    Events,
+    Usage,
+}
+
+#[derive(Debug, Default)]
+struct UiState {
+    /// The selected session. Nothing is selected at start. The dashboard
+    /// shows DETAILS while a session is selected.
+    selected_id: Option<String>,
+    filter: String,
+    searching: bool,
+    /// The configured layout. The settings page may replace it at run time.
+    layout: LayoutSettings,
+    /// Panes shown in this session. The toggle keys change it.
+    shown: Panes,
+    /// A pane just turned on, or DETAILS after a first selection. The next
+    /// frame says so if it does not fit.
+    fit_check: Option<Pane>,
+    /// Panes the last frame placed, by `Pane as usize`. None before the
+    /// first frame and on screens that do not place panes.
+    placed: Option<[bool; 6]>,
+    help: bool,
+    help_scroll: usize,
+    panel: Panel,
+    panel_scroll: usize,
+    /// First visible table row (group rows count).
+    offset: usize,
+    /// Visible table data lines in the last frame.
+    viewport: usize,
+    /// The footer message, when it expires, and its colour.
+    message: Option<(String, u64, Role)>,
+    /// The settings page (`s`).
+    settings: SettingsPage,
+    /// The kill confirmation (`x`), while it is open.
+    kill: Option<KillDialog>,
+    /// When a frame first showed the open kill dialog with every fact.
+    /// `None` while no frame has, or the window became too small.
+    kill_shown: Option<u64>,
+    /// A confirmed kill, for the event loop to run off the UI thread.
+    kill_request: Option<KillDialog>,
+    /// A started kill has not reported its result yet.
+    kill_running: bool,
+    /// Synthetic data: confirming a kill does nothing.
+    demo: bool,
+    /// This monitor's PID and ancestors. They are never kill targets.
+    /// Unset until read, or when the process tree could not be read.
+    lineage: Arc<OnceLock<Vec<u32>>>,
+    /// Whether the platform can stop a process gracefully.
+    graceful: bool,
+}
+
+/// The kill confirmation: the target as resolved and how it would stop.
+#[derive(Debug, Clone)]
+struct KillDialog {
+    target: ttam_core::kill::Target,
+    stop: Stop,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum InputResult {
+    Ignored,
+    Changed,
+    Quit,
+}
+
+struct KeyContext<'a> {
+    live_usage: LiveUsage,
+    refresh: Option<&'a AtomicBool>,
+    at_ms: u64,
+}
+
+/// A pane's name as its card title spells it, for messages.
+fn pane_title(pane: Pane) -> String {
+    pane.name().to_uppercase()
+}
+
+impl UiState {
+    #[cfg(test)]
+    fn new() -> Self {
+        Self::with_layout(LayoutSettings::default())
+    }
+
+    fn with_layout(layout: LayoutSettings) -> Self {
+        Self {
+            shown: layout.panes,
+            layout,
+            graceful: ttam_core::platform::GRACEFUL_STOP,
+            ..Self::default()
+        }
+    }
+
+    /// Select a session, or none. A first selection brings DETAILS, so the
+    /// next frame says so when it does not fit.
+    fn select(&mut self, id: Option<String>) {
+        if self.selected_id.is_none() && id.is_some() {
+            self.fit_check = Some(Pane::Details);
+        }
+        self.selected_id = id;
+    }
+
+    /// `x` and `X`: open the confirmation for the selected row, or say why
+    /// it cannot be killed.
+    fn open_kill(&mut self, snapshot: &Snapshot, stop: Stop, at_ms: u64) {
+        let Some(id) = &self.selected_id else {
+            self.message = Some((
+                "select an agent to kill".into(),
+                at_ms + 4_000,
+                Role::Subtle,
+            ));
+            return;
+        };
+        let Some(lineage) = self.lineage.get() else {
+            self.message = Some((
+                crate::confirm::cannot(&crate::confirm::NO_LINEAGE.brief()),
+                at_ms + 8_000,
+                Role::Yellow,
+            ));
+            return;
+        };
+        match ttam_core::kill::check_row(snapshot, id, lineage) {
+            Ok(target) => {
+                let stop = crate::confirm::stop(stop, self.graceful);
+                self.kill = Some(KillDialog { target, stop });
+                self.kill_shown = None;
+            }
+            Err(refusal) => {
+                self.message = Some((
+                    crate::confirm::cannot(&refusal.brief()),
+                    at_ms + 8_000,
+                    Role::Yellow,
+                ));
+            }
+        }
+    }
+
+    /// Start the confirmed kill, if one waits, unless another still runs.
+    /// Whether the view changed.
+    fn start_kill_request(
+        &mut self,
+        spawn: crate::confirm::Spawn,
+        act: fn(&ttam_core::kill::Target, Stop) -> ttam_core::platform::TerminateReport,
+        done: &std::sync::mpsc::Sender<(String, bool)>,
+        at_ms: u64,
+    ) -> bool {
+        let Some(dialog) = self.kill_request.take() else {
+            return false;
+        };
+        if self.kill_running {
+            self.message = Some((crate::confirm::BUSY.into(), at_ms + 5_000, Role::Yellow));
+        } else {
+            match start_kill(spawn, act, dialog, done.clone()) {
+                Ok(()) => self.kill_running = true,
+                Err(text) => self.message = Some((text, at_ms + 10_000, Role::Red)),
+            }
+        }
+        true
+    }
+
+    /// A started kill's brief and whether the process stopped.
+    fn kill_finished(&mut self, (brief, ok): (String, bool), at_ms: u64) {
+        self.kill_running = false;
+        let role = if ok { Role::Green } else { Role::Red };
+        self.message = Some((brief, at_ms + 10_000, role));
+    }
+
+    /// Every key goes to an open kill dialog. Only `y` confirms, and only
+    /// after the dialog has been on screen for [`crate::confirm::DWELL`].
+    fn kill_key(&mut self, dialog: KillDialog, key: KeyEvent, at_ms: u64) -> InputResult {
+        let y = key.code == KeyCode::Char('y')
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let shown = self.kill_shown.take();
+        let (text, role) = match shown {
+            _ if !y => (crate::confirm::cancelled(None), Role::Subtle),
+            None => (
+                crate::confirm::cancelled(Some("the dialog was not on screen")),
+                Role::Yellow,
+            ),
+            Some(at) if at_ms < at + crate::confirm::DWELL.as_millis() as u64 => (
+                crate::confirm::cancelled(Some("y came too soon after the dialog opened")),
+                Role::Yellow,
+            ),
+            Some(_) if self.demo => (crate::confirm::DEMO_OUTCOME.to_owned(), Role::Subtle),
+            Some(_) => {
+                let text = crate::confirm::ending(dialog.target.process.pid);
+                self.kill_request = Some(dialog);
+                (text, Role::Subtle)
+            }
+        };
+        self.message = Some((text, at_ms + 5_000, role));
+        InputResult::Changed
+    }
+
+    fn toggle(&mut self, pane: Pane, at_ms: u64) {
+        let shown = !self.shown.shown(pane);
+        self.shown.set(pane, shown);
+        self.fit_check = shown.then_some(pane);
+        if !shown && self.placed.is_some_and(|placed| !placed[pane as usize]) {
+            // Nothing on screen changes, so say what the key did.
+            self.message = Some((
+                format!("{} hidden", pane_title(pane)),
+                at_ms + 3_000,
+                Role::Subtle,
+            ));
+        }
+    }
+
+    fn page(&self) -> isize {
+        self.viewport.saturating_sub(1).max(1) as isize
+    }
+
+    fn reconcile(&mut self, snapshot: &Snapshot, at_ms: u64) {
+        if let Some(id) = &self.selected_id {
+            let view = View::build(snapshot, &self.filter, at_ms);
+            if !view
+                .agent_ids()
+                .iter()
+                .any(|(_, candidate)| candidate == id)
+            {
+                self.selected_id = None;
+                if self.panel == Panel::Details {
+                    self.panel = Panel::None;
+                }
+            }
+        }
+        if let Some(dialog) = self.kill.take() {
+            // The dialog stays open only while the same row still resolves
+            // to the same process.
+            let lineage = self.lineage.get().map_or(&[][..], Vec::as_slice);
+            let why = match ttam_core::kill::check_row(snapshot, &dialog.target.row_id, lineage) {
+                Ok(target) if target.process == dialog.target.process => {
+                    self.kill = Some(KillDialog { target, ..dialog });
+                    return;
+                }
+                Ok(_) => "its process changed".to_owned(),
+                Err(ttam_core::kill::Refusal::NoMatch(_)) => {
+                    crate::confirm::unobserved(snapshot, &dialog.target)
+                }
+                Err(refusal) => refusal.brief(),
+            };
+            self.kill_shown = None;
+            self.message = Some((
+                crate::confirm::cancelled(Some(&why)),
+                at_ms + 8_000,
+                Role::Yellow,
+            ));
+        }
+    }
+
+    fn step(&mut self, snapshot: &Snapshot, delta: isize, at_ms: u64) {
+        let ids = View::build(snapshot, &self.filter, at_ms).agent_ids();
+        if ids.is_empty() {
+            self.select(None);
+            return;
+        }
+        let current = self
+            .selected_id
+            .as_ref()
+            .and_then(|id| ids.iter().position(|(_, candidate)| candidate == id));
+        let next = match current {
+            Some(index) => index.saturating_add_signed(delta).min(ids.len() - 1),
+            None if delta >= 0 => ids
+                .iter()
+                .position(|(row, _)| *row >= self.offset)
+                .unwrap_or(0),
+            None => ids
+                .iter()
+                .rposition(|(row, _)| *row < self.offset + self.viewport.max(1))
+                .unwrap_or(ids.len() - 1),
+        };
+        self.select(Some(ids[next].1.clone()));
+    }
+
+    fn jump(&mut self, snapshot: &Snapshot, last: bool, at_ms: u64) {
+        let ids = View::build(snapshot, &self.filter, at_ms).agent_ids();
+        let pick = if last { ids.last() } else { ids.first() };
+        self.select(pick.map(|(_, id)| id.clone()));
+    }
+
+    fn scroll(value: &mut usize, code: KeyCode) -> bool {
+        match code {
+            KeyCode::Up | KeyCode::Char('k') => *value = value.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => *value = value.saturating_add(1),
+            KeyCode::PageUp => *value = value.saturating_sub(10),
+            KeyCode::PageDown => *value = value.saturating_add(10),
+            KeyCode::Home => *value = 0,
+            KeyCode::End => *value = usize::MAX / 2,
+            _ => return false,
+        }
+        true
+    }
+
+    fn request_refresh(&mut self, keys: &KeyContext<'_>) {
+        if keys.live_usage.any() {
+            if let Some(flag) = keys.refresh {
+                // Never block: the collector picks this up on its next pass.
+                flag.store(true, Ordering::Release);
+            }
+            self.message = Some((
+                "◌ live usage refresh requested".into(),
+                keys.at_ms + 5_000,
+                Role::Subtle,
+            ));
+        } else {
+            self.message = Some((
+                format!("live usage is off · {}", keys.live_usage.off_hint()),
+                keys.at_ms + 8_000,
+                Role::Subtle,
+            ));
+        }
+    }
+
+    fn key(&mut self, key: KeyEvent, snapshot: &Snapshot, keys: &KeyContext<'_>) -> InputResult {
+        // Some terminals report Shift+u as `u` with a SHIFT modifier.
+        let mut key = key;
+        if let KeyCode::Char(c) = key.code
+            && c.is_ascii_lowercase()
+            && key.modifiers.contains(KeyModifiers::SHIFT)
+        {
+            key.code = KeyCode::Char(c.to_ascii_uppercase());
+        }
+        let navigation = matches!(
+            key.code,
+            KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::PageUp
+                | KeyCode::PageDown
+                | KeyCode::Home
+                | KeyCode::End
+        ) || (!self.searching && matches!(key.code, KeyCode::Char('j' | 'k')))
+            // A held Backspace erases in the settings editors.
+            || (key.code == KeyCode::Backspace && self.settings.open && self.settings.editing());
+        // Windows reports releases; repeats only make sense for movement.
+        if key.kind == KeyEventKind::Release || (key.kind == KeyEventKind::Repeat && !navigation) {
+            return InputResult::Ignored;
+        }
+        let at_ms = keys.at_ms;
+        // An open kill dialog takes every key, Ctrl-C included.
+        if let Some(dialog) = self.kill.take() {
+            return self.kill_key(dialog, key, at_ms);
+        }
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return InputResult::Quit;
+        }
+        if self.help {
+            if key.code == KeyCode::Char('q') {
+                return InputResult::Quit;
+            }
+            if !Self::scroll(&mut self.help_scroll, key.code) {
+                self.help = false;
+            }
+            return InputResult::Changed;
+        }
+        if self.settings.open {
+            return self.settings_key(key);
+        }
+        if self.searching {
+            match key.code {
+                KeyCode::Enter => self.searching = false,
+                KeyCode::Esc => {
+                    self.searching = false;
+                    self.filter.clear();
+                }
+                KeyCode::Backspace => {
+                    self.filter.pop();
+                }
+                KeyCode::Up => self.step(snapshot, -1, at_ms),
+                KeyCode::Down => self.step(snapshot, 1, at_ms),
+                KeyCode::PageUp => self.step(snapshot, -self.page(), at_ms),
+                KeyCode::PageDown => self.step(snapshot, self.page(), at_ms),
+                KeyCode::Char(c)
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                        && !c.is_control()
+                        && self.filter.chars().count() < 256 =>
+                {
+                    self.filter.push(c);
+                }
+                _ => return InputResult::Ignored,
+            }
+            self.reconcile(snapshot, at_ms);
+            return InputResult::Changed;
+        }
+        if self.panel != Panel::None {
+            match key.code {
+                KeyCode::Char('q') => return InputResult::Quit,
+                KeyCode::Char('?') => {
+                    self.help = true;
+                    self.help_scroll = 0;
+                }
+                KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
+                KeyCode::Char('E') if self.panel == Panel::Events => self.panel = Panel::None,
+                KeyCode::Char('U') if self.panel == Panel::Usage => self.panel = Panel::None,
+                KeyCode::Char('u') => self.request_refresh(keys),
+                code if Self::scroll(&mut self.panel_scroll, code) => {}
+                _ => return InputResult::Ignored,
+            }
+            return InputResult::Changed;
+        }
+        match key.code {
+            KeyCode::Char('q') => return InputResult::Quit,
+            KeyCode::Up | KeyCode::Char('k') => self.step(snapshot, -1, at_ms),
+            KeyCode::Down | KeyCode::Char('j') => self.step(snapshot, 1, at_ms),
+            KeyCode::PageUp => self.step(snapshot, -self.page(), at_ms),
+            KeyCode::PageDown => self.step(snapshot, self.page(), at_ms),
+            KeyCode::Home => self.jump(snapshot, false, at_ms),
+            KeyCode::End => self.jump(snapshot, true, at_ms),
+            KeyCode::Char('/') => self.searching = true,
+            // The filter goes first, then the selection, and DETAILS with it.
+            KeyCode::Esc => {
+                if !self.filter.is_empty() {
+                    self.filter.clear();
+                } else if self.selected_id.is_some() {
+                    self.select(None);
+                } else {
+                    return InputResult::Ignored;
+                }
+            }
+            KeyCode::Enter if self.selected_id.is_some() => {
+                self.panel = Panel::Details;
+                self.panel_scroll = 0;
+            }
+            KeyCode::Char('p') => self.toggle(Pane::Plan, at_ms),
+            KeyCode::Char('e') => self.toggle(Pane::Events, at_ms),
+            KeyCode::Char('h') => self.toggle(Pane::Helpers, at_ms),
+            KeyCode::Char('c') => self.toggle(Pane::Coverage, at_ms),
+            KeyCode::Char('E') => {
+                self.panel = Panel::Events;
+                self.panel_scroll = 0;
+            }
+            KeyCode::Char('u') => self.request_refresh(keys),
+            KeyCode::Char('U') => {
+                self.panel = Panel::Usage;
+                self.panel_scroll = 0;
+            }
+            KeyCode::Char('s') => self.open_settings(),
+            KeyCode::Char('x') => self.open_kill(snapshot, Stop::Graceful, at_ms),
+            KeyCode::Char('X') => self.open_kill(snapshot, Stop::Forced, at_ms),
+            KeyCode::Char('?') => {
+                self.help = true;
+                self.help_scroll = 0;
+            }
+            _ => return InputResult::Ignored,
+        }
+        InputResult::Changed
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The view model: grouped tree, display states and resource ownership
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shown {
+    Working,
+    Waiting,
+    Shell,
+    Idle,
+    Suspended,
+    Quiet,
+    Unknown,
+}
+
+impl Shown {
+    fn of(agent: &Agent, at_ms: u64) -> Self {
+        let silent = agent
+            .last_activity_ms
+            .is_some_and(|at| at_ms.saturating_sub(at) >= QUIET_AFTER_MS);
+        match agent.activity {
+            // Display only: liveness and counts of verified rows never change.
+            Activity::Working | Activity::Unknown
+                if agent.liveness == Liveness::Reported && silent =>
+            {
+                Self::Quiet
+            }
+            Activity::Working => Self::Working,
+            Activity::Waiting => Self::Waiting,
+            Activity::Shell => Self::Shell,
+            Activity::Idle => Self::Idle,
+            Activity::Suspended => Self::Suspended,
+            Activity::Unknown => Self::Unknown,
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Waiting => "waiting",
+            Self::Shell => "shell",
+            Self::Idle => "idle",
+            Self::Suspended => "suspended",
+            Self::Quiet => "quiet",
+            Self::Unknown => "unknown",
+        }
+    }
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::Working => "⠹",
+            Self::Waiting => "◆",
+            Self::Shell => "❯",
+            Self::Idle => "○",
+            Self::Suspended => "‖",
+            Self::Quiet => "…",
+            Self::Unknown => "?",
+        }
+    }
+    fn role(self) -> Role {
+        match self {
+            Self::Working => Role::Green,
+            Self::Waiting => Role::Yellow,
+            Self::Shell => Role::Accent,
+            Self::Idle => Role::Dim,
+            Self::Suspended => Role::Purple,
+            Self::Quiet => Role::Orange,
+            Self::Unknown => Role::Shade,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct GroupRow {
+    provider: Provider,
+    profile: String,
+    home_id: String,
+    sessions: usize,
+    subagents: usize,
+    /// Processes that host several of this group's rows. The group's header
+    /// line carries the first one; each further one gets a [`Row::Host`].
+    hosts: Vec<ProcessKey>,
+}
+
+#[derive(Clone, Debug)]
+struct AgentRow {
+    index: usize,
+    depth: usize,
+    /// For ancestor levels 1..depth: whether that level's line continues.
+    lines: Vec<bool>,
+    last: bool,
+}
+
+#[derive(Clone, Debug)]
+enum Row {
+    Group(GroupRow),
+    /// A group's second or later shared host, on its own line under the
+    /// group's header.
+    Host(Provider, ProcessKey),
+    Agent(AgentRow),
+    Gap,
+}
+
+impl Row {
+    fn is_group(&self) -> bool {
+        matches!(self, Self::Group(_))
+    }
+}
+
+/// Where a row's process numbers come from.
+#[derive(Clone, Copy)]
+enum Owned<'a> {
+    /// The row alone owns its process.
+    Own(Option<&'a ResourceUsage>),
+    /// Several rows share one host; its numbers show once, on the group row.
+    Hosted(ProcessKey),
+    /// An in-process subagent of the row above.
+    InParent,
+}
+
+struct View<'a> {
+    s: &'a Snapshot,
+    rows: Vec<Row>,
+    shown: Vec<Shown>,
+    is_root: Vec<bool>,
+    parent_owner: Vec<Option<ProcessKey>>,
+    // Process-owning rows, including children with their own process.
+    host_roots: HashMap<ProcessKey, usize>,
+    resources: HashMap<ProcessKey, &'a ResourceUsage>,
+    /// What each agent's SURFACE cell shows, by agent index.
+    surface: Vec<Option<String>>,
+    agent_rows: usize,
+}
+
+impl<'a> View<'a> {
+    fn build(s: &'a Snapshot, filter: &str, at_ms: u64) -> Self {
+        let query = filter.trim().to_lowercase();
+        let shown: Vec<Shown> = s.agents.iter().map(|a| Shown::of(a, at_ms)).collect();
+        let by_id: HashMap<&str, usize> = s
+            .agents
+            .iter()
+            .enumerate()
+            .map(|(index, agent)| (agent.id.as_str(), index))
+            .collect();
+        let parent_of = |index: usize| {
+            s.agents[index]
+                .parent_id
+                .as_deref()
+                .and_then(|id| by_id.get(id).copied())
+                .filter(|&parent| parent != index)
+        };
+        let is_root: Vec<bool> = (0..s.agents.len())
+            .map(|i| parent_of(i).is_none())
+            .collect();
+        let parent_owner: Vec<Option<ProcessKey>> = (0..s.agents.len())
+            .map(|i| parent_of(i).map(|p| s.agents[p].owner))
+            .collect();
+        let mut host_roots = HashMap::new();
+        for (index, agent) in s.agents.iter().enumerate() {
+            if parent_owner[index] != Some(agent.owner) {
+                *host_roots.entry(agent.owner).or_insert(0) += 1;
+            }
+        }
+        let resources = s.resources.iter().map(|r| (r.owner, r)).collect();
+        // A child repeats no surface: it shows one only when it differs
+        // from its parent's.
+        let surface: Vec<Option<String>> = (0..s.agents.len())
+            .map(|i| {
+                let own = surface_text(s.agents[i].surface.as_deref())?;
+                match parent_of(i) {
+                    Some(p)
+                        if surface_text(s.agents[p].surface.as_deref()).as_ref() == Some(&own) =>
+                    {
+                        None
+                    }
+                    _ => Some(own),
+                }
+            })
+            .collect();
+
+        // A group per home, in the order of `homes`, where PLAN lists the
+        // accounts. A home that is not listed follows its provider's listed
+        // homes, by label.
+        let listed: HashMap<&str, usize> = s
+            .homes
+            .iter()
+            .enumerate()
+            .map(|(at, home)| (home.id.as_str(), at))
+            .collect();
+        let mut by_home = HashMap::<&str, Vec<usize>>::new();
+        for (index, agent) in s.agents.iter().enumerate() {
+            by_home.entry(&agent.home_id).or_default().push(index);
+        }
+        let mut groups: Vec<Vec<usize>> = by_home.into_values().collect();
+        groups.sort_by_cached_key(|members| {
+            let agent = &s.agents[members[0]];
+            (
+                agent.provider.index(),
+                listed
+                    .get(agent.home_id.as_str())
+                    .copied()
+                    .unwrap_or(usize::MAX),
+                agent.profile.clone(),
+                agent.home_id.clone(),
+            )
+        });
+        let sort_key = |&index: &usize| {
+            (
+                s.agents[index].started_at_ms.unwrap_or(u64::MAX),
+                s.agents[index].id.clone(),
+            )
+        };
+        let mut rows = Vec::new();
+        let mut agent_rows = 0;
+        for mut members in groups {
+            members.sort_by_key(sort_key);
+            let profile = s.agents[members[0]].profile.clone();
+            let members_set: HashSet<usize> = members.iter().copied().collect();
+            let mut children = HashMap::<usize, Vec<usize>>::new();
+            for &index in &members {
+                if let Some(parent) = parent_of(index).filter(|p| members_set.contains(p)) {
+                    children.entry(parent).or_default().push(index);
+                }
+            }
+            let mut included: HashSet<usize> = members
+                .iter()
+                .copied()
+                .filter(|&i| query.is_empty() || matches_filter(&s.agents[i], shown[i], &query))
+                .collect();
+            // Keep actual ancestors of a match, bounded against cycles.
+            for index in included.clone() {
+                let mut parent = parent_of(index);
+                let mut guard = 0;
+                while let Some(ancestor) = parent.filter(|p| members_set.contains(p)) {
+                    if !included.insert(ancestor) || guard > members.len() {
+                        break;
+                    }
+                    guard += 1;
+                    parent = parent_of(ancestor);
+                }
+            }
+            if included.is_empty() {
+                continue;
+            }
+            let mut tree = Vec::new();
+            let mut visited = HashSet::new();
+            let top: Vec<usize> = members
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    included.contains(&i)
+                        && !parent_of(i)
+                            .is_some_and(|p| included.contains(&p) && members_set.contains(&p))
+                })
+                .collect();
+            append_tree(&top, &children, &included, &mut visited, &mut tree);
+            // Malformed cycles stay visible as top-level rows.
+            let rest: Vec<usize> = members
+                .iter()
+                .copied()
+                .filter(|i| included.contains(i) && !visited.contains(i))
+                .collect();
+            append_tree(&rest, &children, &included, &mut visited, &mut tree);
+            let provider = s.agents[members[0]].provider;
+            let sessions = tree
+                .iter()
+                .filter(|row| matches!(row, Row::Agent(a) if a.depth == 0))
+                .count();
+            let mut hosts: Vec<ProcessKey> = tree
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Agent(a) => {
+                        let owner = s.agents[a.index].owner;
+                        (host_roots.get(&owner).copied().unwrap_or(0) >= 2).then_some(owner)
+                    }
+                    _ => None,
+                })
+                .collect();
+            hosts.sort();
+            hosts.dedup();
+            agent_rows += tree.len();
+            let more_hosts: Vec<Row> = hosts
+                .iter()
+                .skip(1)
+                .map(|&host| Row::Host(provider, host))
+                .collect();
+            rows.push(Row::Group(GroupRow {
+                provider,
+                profile,
+                home_id: s.agents[members[0]].home_id.clone(),
+                sessions,
+                subagents: tree.len() - sessions,
+                hosts,
+            }));
+            rows.extend(more_hosts);
+            rows.extend(tree);
+        }
+        Self {
+            s,
+            rows,
+            shown,
+            is_root,
+            parent_owner,
+            host_roots,
+            resources,
+            surface,
+            agent_rows,
+        }
+    }
+
+    /// (row position, agent id) in display order.
+    fn agent_ids(&self) -> Vec<(usize, String)> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, row)| match row {
+                Row::Agent(a) => Some((pos, self.s.agents[a.index].id.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    fn selected_row(&self, id: Option<&String>) -> Option<usize> {
+        let id = id?;
+        self.rows
+            .iter()
+            .position(|row| matches!(row, Row::Agent(a) if &self.s.agents[a.index].id == id))
+    }
+
+    fn groups(&self) -> usize {
+        self.rows.iter().filter(|row| row.is_group()).count()
+    }
+
+    fn owned(&self, index: usize) -> Owned<'a> {
+        let agent = &self.s.agents[index];
+        if self.parent_owner[index] == Some(agent.owner) {
+            Owned::InParent
+        } else if self.host_roots.get(&agent.owner).copied().unwrap_or(0) >= 2 {
+            Owned::Hosted(agent.owner)
+        } else {
+            Owned::Own(self.resources.get(&agent.owner).copied())
+        }
+    }
+
+    fn counts(&self) -> Counts {
+        let mut counts = Counts::default();
+        for (index, agent) in self.s.agents.iter().enumerate() {
+            if self.is_root[index] {
+                counts.agents += 1;
+            } else {
+                counts.subagents += 1;
+            }
+            if agent.liveness == Liveness::Reported {
+                counts.reported += 1;
+            }
+            match self.shown[index] {
+                Shown::Working => counts.working += 1,
+                Shown::Waiting => counts.waiting += 1,
+                Shown::Shell => counts.shell += 1,
+                Shown::Idle => counts.idle += 1,
+                Shown::Suspended => counts.suspended += 1,
+                Shown::Quiet => counts.quiet += 1,
+                Shown::Unknown => counts.unknown += 1,
+            }
+        }
+        counts
+    }
+}
+
+#[derive(Default, Debug)]
+struct Counts {
+    agents: usize,
+    subagents: usize,
+    reported: usize,
+    working: usize,
+    waiting: usize,
+    shell: usize,
+    idle: usize,
+    suspended: usize,
+    quiet: usize,
+    unknown: usize,
+}
+
+fn append_tree(
+    roots: &[usize],
+    children: &HashMap<usize, Vec<usize>>,
+    included: &HashSet<usize>,
+    visited: &mut HashSet<usize>,
+    rows: &mut Vec<Row>,
+) {
+    // Iterative traversal bounds stack use for adversarial parent chains.
+    let mut pending: Vec<(usize, usize, Vec<bool>, bool)> = roots
+        .iter()
+        .rev()
+        .map(|&index| (index, 0, Vec::new(), true))
+        .collect();
+    while let Some((index, depth, lines, last)) = pending.pop() {
+        if !visited.insert(index) {
+            continue;
+        }
+        let kids: Vec<usize> = children
+            .get(&index)
+            .map(|kids| {
+                kids.iter()
+                    .copied()
+                    .filter(|k| included.contains(k) && !visited.contains(k))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut child_lines = lines.clone();
+        if depth > 0 {
+            child_lines.push(!last);
+        }
+        rows.push(Row::Agent(AgentRow {
+            index,
+            depth,
+            lines,
+            last,
+        }));
+        for (n, &kid) in kids.iter().enumerate().rev() {
+            pending.push((kid, depth + 1, child_lines.clone(), n + 1 == kids.len()));
+        }
+    }
+}
+
+fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
+    [
+        Some(agent.name.as_str()),
+        Some(agent.provider.label()),
+        Some(agent.profile.as_str()),
+        Some(agent.conversation.session_id.as_str()),
+        agent.project.as_deref(),
+        agent.model.as_deref(),
+        agent.effort.as_deref(),
+        agent.agent_type.as_deref(),
+        agent.surface.as_deref(),
+        agent.last_tool.as_deref(),
+        Some(shown.label()),
+        Some(if agent.liveness == Liveness::Reported {
+            "reported"
+        } else {
+            "verified"
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|text| text.to_lowercase().contains(query))
+        || agent.owner.pid.to_string().contains(query)
+}
+
+/// Tree connectors: `├─ └─ │`.
+fn tree_prefix(row: &AgentRow) -> String {
+    if row.depth == 0 {
+        return String::new();
+    }
+    let mut parts: Vec<&str> = row
+        .lines
+        .iter()
+        .map(|&more| if more { "│  " } else { "   " })
+        .collect();
+    parts.push(if row.last { "└─ " } else { "├─ " });
+    if row.depth > 6 {
+        // Keep the last two levels; never show a deep row at a shallow depth.
+        let keep = parts.split_off(parts.len() - 2);
+        return format!("…{}", keep.concat());
+    }
+    parts.concat()
+}
+
+// ---------------------------------------------------------------------------
+// Text helpers
+// ---------------------------------------------------------------------------
+
+fn clean(value: &str) -> String {
+    ttam_core::model::clean_text(value)
+}
+
+/// Cells one grapheme cluster takes when the buffer draws it, which skips
+/// clusters with a control character.
+fn gw(grapheme: &str) -> usize {
+    if grapheme.contains(char::is_control) {
+        0
+    } else {
+        usize::from(grapheme.cell_width())
+    }
+}
+
+/// Cells `text` takes when drawn: the sum over its grapheme clusters, each
+/// measured as the buffer measures it. A cluster such as `❤️` or a ZWJ
+/// sequence can be wider than the sum of its characters.
+fn tw(text: &str) -> usize {
+    if text.is_ascii() {
+        return text.bytes().filter(|b| !b.is_ascii_control()).count();
+    }
+    text.graphemes(true).map(gw).sum()
+}
+
+/// The longest start of `text` in at most `max` cells, cut between grapheme
+/// clusters, and its width.
+fn take_width(text: &str, max: usize) -> (String, usize) {
+    let mut used = 0;
+    let mut end = 0;
+    for (index, grapheme) in text.grapheme_indices(true) {
+        let width = gw(grapheme);
+        if used + width > max {
+            break;
+        }
+        used += width;
+        end = index + grapheme.len();
+    }
+    (text[..end].to_owned(), used)
+}
+
+/// The longest end of `text` in at most `max` cells, cut between grapheme
+/// clusters, and its width.
+fn take_width_end(text: &str, max: usize) -> (String, usize) {
+    let mut used = 0;
+    let mut start = text.len();
+    for (index, grapheme) in text.grapheme_indices(true).rev() {
+        let width = gw(grapheme);
+        if used + width > max {
+            break;
+        }
+        used += width;
+        start = index;
+    }
+    (text[start..].to_owned(), used)
+}
+
+/// Cut to `width` cells, ending in "…" when anything was removed.
+fn truncate(text: &str, width: usize) -> String {
+    if tw(text) <= width {
+        return text.to_owned();
+    }
+    if width == 0 {
+        return String::new();
+    }
+    let (cut, _) = take_width(text, width - 1);
+    format!("{}…", cut.trim_end())
+}
+
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let mut word = word.to_owned();
+        loop {
+            let need = tw(&word) + usize::from(!line.is_empty());
+            if tw(&line) + need <= width {
+                if !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(&word);
+                break;
+            }
+            if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+                continue;
+            }
+            let (head, used) = take_width(&word, width);
+            if used == 0 {
+                break;
+            }
+            lines.push(head.clone());
+            word = word[head.len()..].to_owned();
+            if word.is_empty() {
+                break;
+            }
+        }
+    }
+    if !line.is_empty() || lines.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+#[derive(Clone, Debug)]
+struct Seg {
+    text: String,
+    style: Style,
+}
+
+fn seg(text: impl Into<String>, style: Style) -> Seg {
+    Seg {
+        text: text.into(),
+        style,
+    }
+}
+
+fn width_of(segs: &[Seg]) -> usize {
+    segs.iter().map(|s| tw(&s.text)).sum()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Align {
+    Left,
+    Right,
+    Center,
+}
+
+/// Exactly `width` cells: pad, or cut with an ellipsis in the cut segment's style.
+fn fit(segs: Vec<Seg>, width: usize, align: Align) -> Vec<Span<'static>> {
+    let total = width_of(&segs);
+    let mut out = Vec::new();
+    if total <= width {
+        let pad = width - total;
+        let (left, right) = match align {
+            Align::Left => (0, pad),
+            Align::Right => (pad, 0),
+            Align::Center => (pad / 2, pad - pad / 2),
+        };
+        if left > 0 {
+            out.push(Span::raw(" ".repeat(left)));
+        }
+        out.extend(segs.into_iter().map(|s| Span::styled(s.text, s.style)));
+        if right > 0 {
+            out.push(Span::raw(" ".repeat(right)));
+        }
+        return out;
+    }
+    if width == 0 {
+        return out;
+    }
+    let budget = width - 1;
+    let mut used = 0;
+    let mut style = Style::default();
+    for s in segs {
+        let w = tw(&s.text);
+        style = s.style;
+        if used + w <= budget {
+            used += w;
+            out.push(Span::styled(s.text, s.style));
+            continue;
+        }
+        let (part, _) = take_width(&s.text, budget - used);
+        let part = part.trim_end().to_owned();
+        used += tw(&part);
+        if !part.is_empty() {
+            out.push(Span::styled(part, s.style));
+        }
+        break;
+    }
+    out.push(Span::styled("…", style));
+    used += 1;
+    if used < width {
+        out.push(Span::raw(" ".repeat(width - used)));
+    }
+    out
+}
+
+fn put(buf: &mut Buffer, x: u16, y: u16, width: usize, segs: Vec<Seg>, align: Align) {
+    if width == 0 {
+        return;
+    }
+    let line = Line::from(fit(segs, width, align));
+    buf.set_line(x, y, &line, width as u16);
+}
+
+fn put_line(buf: &mut Buffer, x: u16, y: u16, width: usize, line: &Line<'_>) {
+    if width > 0 {
+        buf.set_line(x, y, line, width as u16);
+    }
+}
+
+/// Compact age: `3s 18m 3h57 12h 1d3h 12d`. Never more than 4 cells.
+pub(crate) fn age(ms: u64) -> String {
+    let s = ms / 1000;
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        format!("{}m", s / 60)
+    } else if s < 36_000 {
+        format!("{}h{:02}", s / 3600, s / 60 % 60)
+    } else if s < 86_400 {
+        format!("{}h", s / 3600)
+    } else if s < 864_000 && s % 86_400 >= 3600 {
+        format!("{}d{}h", s / 86_400, s % 86_400 / 3600)
+    } else {
+        format!("{}d", (s / 86_400).min(999))
+    }
+}
+
+/// Token counts: `900 3.1k 64k 1.25M`.
+fn tokens(value: u64) -> String {
+    if value < 1_000 {
+        value.to_string()
+    } else if value < 9_950 {
+        format!("{:.1}k", value as f64 / 1e3)
+    } else if value < 999_500 {
+        format!("{:.0}k", value as f64 / 1e3)
+    } else if value < 9_995_000 {
+        format!("{:.2}M", value as f64 / 1e6)
+    } else if value < 99_950_000 {
+        format!("{:.1}M", value as f64 / 1e6)
+    } else {
+        format!("{:.0}M", value as f64 / 1e6)
+    }
+}
+
+fn out_tokens(value: u64) -> String {
+    if value >= 1_000_000 {
+        format!("+{:.1}M", value as f64 / 1e6)
+    } else {
+        format!("+{}", tokens(value))
+    }
+}
+
+/// Memory: `95M 1.1G`.
+fn bytes(value: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    let mb = value as f64 / MB;
+    if mb < 1.0 && value > 0 {
+        format!("{}K", value / 1024)
+    } else if mb < 1000.0 {
+        format!("{mb:.0}M")
+    } else {
+        format!("{:.1}G", mb / 1024.0)
+    }
+}
+
+fn percent(value: f32) -> String {
+    let value = value.max(0.0);
+    if value < 100.0 {
+        format!("{value:.1}")
+    } else {
+        format!("{value:.0}")
+    }
+}
+
+/// A CPU rate with its unit, or `—` while no rate is known.
+fn cpu_text(cpu: Option<f32>) -> String {
+    cpu.map_or_else(|| "—".into(), |cpu| format!("{}%", percent(cpu)))
+}
+
+/// The CPU of every hosting process together: unknown while any of them
+/// has no rate, since a sum without it would read as the whole.
+fn total_cpu(resources: &[ResourceUsage]) -> Option<f32> {
+    resources
+        .iter()
+        .map(|r| r.cpu_percent.map(|cpu| cpu.max(0.0)))
+        .sum()
+}
+
+/// `claude-opus-5-5` → `opus-5.5`; dates drop, `[1m]` stays.
+fn short_model(model: &str) -> String {
+    let model = clean(model);
+    let (base, suffix) = match model.find('[') {
+        Some(index) => (&model[..index], &model[index..]),
+        None => (model.as_str(), ""),
+    };
+    let base = base.strip_prefix("claude-").unwrap_or(base);
+    let parts: Vec<&str> = base
+        .split('-')
+        .filter(|part| !(part.len() == 8 && part.chars().all(|c| c.is_ascii_digit())))
+        .collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut index = 0;
+    while index < parts.len() {
+        let part = parts[index];
+        let numeric =
+            |p: &str| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit());
+        if numeric(part) && parts.get(index + 1).is_some_and(|next| numeric(next)) {
+            out.push(format!("{part}.{}", parts[index + 1]));
+            index += 2;
+        } else {
+            out.push(part.to_owned());
+            index += 1;
+        }
+    }
+    format!("{}{suffix}", out.join("-"))
+}
+
+fn short_effort(effort: &str) -> String {
+    match effort.trim() {
+        "medium" => "med".into(),
+        "minimal" => "min".into(),
+        other => clean(other),
+    }
+}
+
+/// Map raw provider surfaces to readable tags. `cli` is the default and hidden.
+fn surface_tag(surface: Option<&str>) -> Option<String> {
+    let raw = surface?.trim();
+    let lower = raw.to_lowercase();
+    let tag = match lower.as_str() {
+        "" | "cli" | "tui" | "terminal" => return None,
+        "t3-code" | "t3code" | "t3" => "T3 Code".into(),
+        "vscode" | "vs-code" | "claude-vscode" | "vscode-extension" => "VS Code".into(),
+        "exec" => "exec".into(),
+        "app-server" | "app_server" | "appserver" => "app-server".into(),
+        "mcp" => "MCP".into(),
+        "desktop" | "claude-desktop" | "codex-desktop" => "Desktop".into(),
+        "jetbrains" => "JetBrains".into(),
+        "workflow" => "workflow".into(),
+        "background" => "background".into(),
+        other if other.starts_with("sdk") => "SDK".into(),
+        _ => truncate(&clean(raw), 12),
+    };
+    Some(tag)
+}
+
+/// A surface as the SURFACE column shows it: its tag, `CLI` for a terminal,
+/// and None while it is unknown.
+fn surface_text(surface: Option<&str>) -> Option<String> {
+    let raw = surface.map(str::trim).filter(|raw| !raw.is_empty())?;
+    Some(surface_tag(Some(raw)).unwrap_or_else(|| "CLI".into()))
+}
+
+fn surface_label(surface: Option<&str>) -> String {
+    surface_text(surface).unwrap_or_else(|| "—".into())
+}
+
+/// `mcp__server__tool` → `server·tool`; Codex item types → short verbs.
+fn tool_label(tool: &str) -> String {
+    let tool = tool.trim();
+    if let Some(rest) = tool.strip_prefix("mcp__") {
+        let parts: Vec<&str> = rest.split("__").filter(|p| !p.is_empty()).collect();
+        if parts.len() >= 2 {
+            return clean(&format!("{}·{}", parts[0], parts[parts.len() - 1]));
+        }
+    }
+    match tool {
+        "commandExecution" => "shell".into(),
+        "fileChange" => "edit".into(),
+        "mcpToolCall" => "mcp".into(),
+        "dynamicToolCall" => "tool".into(),
+        "webSearch" => "web".into(),
+        "imageView" => "image".into(),
+        "collabAgentToolCall" => "agent".into(),
+        other => clean(other),
+    }
+}
+
+/// Home-shortened path, cut in the middle to fit `width`, so its beginning
+/// and its end both stay. See [`cut_path`].
+fn short_path(path: &str, home: Option<&str>, width: usize) -> String {
+    let mut path = clean(path);
+    if let Some(home) = home.filter(|h| !h.is_empty()) {
+        let trimmed = home.trim_end_matches(['/', '\\']);
+        // Windows paths compare without case: a provider can write the
+        // drive letter in either case.
+        let windows = trimmed.contains('\\');
+        let same = |a: &str, b: &str| {
+            if windows {
+                a.eq_ignore_ascii_case(b)
+            } else {
+                a == b
+            }
+        };
+        if same(&path, trimmed) {
+            path = "~".into();
+        } else if let Some(rest) = path
+            .get(..trimmed.len())
+            .filter(|start| same(start, trimmed))
+            .map(|_| &path[trimmed.len()..])
+            .filter(|rest| rest.starts_with(['/', '\\']))
+        {
+            path = format!("~{rest}");
+        }
+    }
+    cut_path(&path, width)
+}
+
+/// A path in at most `width` cells. One that does not fit loses components
+/// from its middle, replaced by `…`: it keeps the first component (`~` or the
+/// root), then adds components from the start and from the end in turn while
+/// they fit, the start first, so `~/Projects/…/docs/reference`. Both `/` and
+/// `\` separate components. When even the first and the last component do
+/// not fit, the last component stays whole after as much of the first as
+/// fits. Only when the last component alone is too long is the
+/// whole path cut once in its middle. There is never more than one `…`.
+fn cut_path(path: &str, width: usize) -> String {
+    if tw(path) <= width {
+        return path.to_owned();
+    }
+    // A trailing separator names no component.
+    let body = match path.trim_end_matches(['/', '\\']) {
+        "" => path,
+        trimmed => trimmed,
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    let mut seps: Vec<char> = Vec::new();
+    let mut start = 0;
+    for (index, c) in body.char_indices() {
+        if c == '/' || c == '\\' {
+            parts.push(&body[start..index]);
+            seps.push(c);
+            start = index + c.len_utf8();
+        }
+    }
+    parts.push(&body[start..]);
+    let n = parts.len();
+    // The first `head` components with the separator after each, the cut,
+    // and the last `tail` components with the separators between them.
+    let candidate = |head: usize, tail: usize| {
+        let mut out = String::new();
+        for index in 0..head {
+            out.push_str(parts[index]);
+            out.push(seps[index]);
+        }
+        out.push('…');
+        out.push(seps[n - tail - 1]);
+        for index in n - tail..n {
+            out.push_str(parts[index]);
+            if index + 1 < n {
+                out.push(seps[index]);
+            }
+        }
+        out
+    };
+    let fits = |head: usize, tail: usize| head + tail < n && tw(&candidate(head, tail)) <= width;
+    if n >= 3 && fits(1, 1) {
+        let (mut head, mut tail) = (1, 1);
+        let (mut more_head, mut more_tail) = (true, true);
+        while more_head || more_tail {
+            if more_head {
+                if fits(head + 1, tail) {
+                    head += 1;
+                } else {
+                    more_head = false;
+                }
+            }
+            if more_tail {
+                if fits(head, tail + 1) {
+                    tail += 1;
+                } else {
+                    more_tail = false;
+                }
+            }
+        }
+        return candidate(head, tail);
+    }
+    // No separator cut fits. When the last component fits whole, it keeps
+    // the end after as much of the first component as fits, so `~…/last`.
+    // Otherwise one cut in the middle of the whole path.
+    if n >= 2 {
+        let last = parts[n - 1];
+        let front = &body[..body.len() - last.len() - seps[n - 2].len_utf8()];
+        if let Some(room) = width.checked_sub(tw(last) + 2) {
+            let (start, _) = take_width(front, room);
+            return format!("{start}…{}{last}", seps[n - 2]);
+        }
+    }
+    cut_middle(body, width)
+}
+
+/// Text in at most `width` cells: when it does not fit, its middle becomes
+/// `…` and the end keeps the larger half.
+fn cut_middle(text: &str, width: usize) -> String {
+    if tw(text) <= width {
+        return text.to_owned();
+    }
+    if width == 0 {
+        return String::new();
+    }
+    let keep = width - 1;
+    let (head, used) = take_width(text, keep / 2);
+    let (tail, _) = take_width_end(&text[head.len()..], keep - used);
+    format!("{head}…{tail}")
+}
+
+fn spinner(agent: &Agent, at_ms: u64) -> &'static str {
+    let hash = agent.id.bytes().fold(0u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    SPINNER[((at_ms / 100).wrapping_add(hash) % SPINNER.len() as u64) as usize]
+}
+
+/// CPU history, newest on the right, scaled to at least 25%. Cells above the
+/// lowest level take `role`; flat ones sit on the track, so an idle session
+/// does not draw a colored line under the row above.
+fn sparkline(values: &[f32], width: usize, role: Role, t: Theme) -> Vec<Seg> {
+    let values = &values[values.len().saturating_sub(width)..];
+    let top = values.iter().copied().fold(25.0f32, f32::max);
+    values
+        .iter()
+        .map(|&v| {
+            let level = ((v.max(0.0) / top) * (SPARK.len() - 1) as f32).round() as usize;
+            let level = level.min(SPARK.len() - 1);
+            let role = if level == 0 { Role::Track } else { role };
+            seg(SPARK[level].to_string(), t.s(role))
+        })
+        .collect()
+}
+
+fn group_title(provider: Provider, profile: &str) -> String {
+    let base = provider.spec().title;
+    if provider.is_default_label(profile) {
+        base.into()
+    } else {
+        format!("{base} · {}", clean(profile))
+    }
+}
+
+/// Only what was observed: a coverage note in the same snapshot may say that
+/// a session was not reached.
+fn no_sessions() -> String {
+    format!(
+        "No {} session found.",
+        ttam_core::providers::joined(|spec| spec.label, "or")
+    )
+}
+
+fn plural(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+// ---------------------------------------------------------------------------
+// Top-level drawing
+// ---------------------------------------------------------------------------
+
+/// The single renderer behind the live view, exports and golden tests.
+fn draw(
+    buf: &mut Buffer,
+    area: Rect,
+    snapshot: &Snapshot,
+    state: &mut UiState,
+    ctx: &ViewContext,
+    at_ms: u64,
+) {
+    // Set again below only when this frame shows the whole kill dialog.
+    let kill_shown = state.kill_shown.take();
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    if state
+        .message
+        .as_ref()
+        .is_some_and(|(_, until, _)| *until <= at_ms)
+    {
+        state.message = None;
+    }
+    let view = View::build(snapshot, &state.filter, at_ms);
+    // Below five lines no table row fits under the bars and the header.
+    if area.width < 20 || area.height < 5 {
+        draw_minimum(buf, area, &view, ctx);
+        return;
+    }
+    // Up to 40 columns or 12 lines the table has no border and no panes.
+    let compact = area.width <= 40 || area.height <= 12;
+    draw_summary(
+        buf,
+        Rect::new(area.x, area.y, area.width, 1),
+        &view,
+        ctx,
+        at_ms,
+        (compact, state.layout.spacing.into()),
+    );
+    let body = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
+    let fit_check = state.fit_check.take();
+    state.placed = None;
+    if state.settings.open {
+        settings::draw_settings(buf, body, state, ctx);
+    } else {
+        match state.panel {
+            Panel::Details => draw_panel_details(buf, body, &view, state, ctx, at_ms),
+            Panel::Events => draw_panel_events(buf, body, &view, state, ctx, at_ms, compact),
+            Panel::Usage => draw_panel_usage(buf, body, &view, state, ctx, at_ms, compact),
+            Panel::None if compact => {
+                // No panes here, and a selection here is the whole point:
+                // only a pane turned on says it needs room.
+                if let Some(pane) = fit_check.filter(|&pane| pane != Pane::Details) {
+                    state.message = Some((
+                        format!("{} needs a larger window", pane_title(pane)),
+                        at_ms + 5_000,
+                        Role::Subtle,
+                    ));
+                }
+                state.placed = Some(Pane::ALL.map(|pane| pane == Pane::Agents));
+                draw_table(buf, body, &view, state, ctx, at_ms, false, false)
+            }
+            Panel::None => draw_dashboard(buf, body, &view, state, ctx, at_ms, fit_check),
+        }
+    }
+    // The footer says so when the window cannot show the whole dialog.
+    let kill = state
+        .kill
+        .as_ref()
+        .and_then(|dialog| kill_layout(area, dialog, state.demo, state.graceful, ctx, at_ms));
+    if kill.is_some() {
+        state.kill_shown = Some(kill_shown.unwrap_or(at_ms));
+    }
+    draw_footer(
+        buf,
+        Rect::new(area.x, area.y + area.height - 1, area.width, 1),
+        &view,
+        state,
+        ctx,
+        compact,
+    );
+    if state.help {
+        draw_help(buf, area, state, ctx);
+    }
+    if let Some((rect, lines)) = kill {
+        draw_kill(buf, area, rect, &lines, ctx);
+    }
+}
+
+fn draw_minimum(buf: &mut Buffer, area: Rect, view: &View<'_>, ctx: &ViewContext) {
+    let counts = view.counts();
+    let width = area.width as usize;
+    let tag = format!("{}·{}▸", counts.agents, counts.working);
+    let text = [
+        format!("{APP_TITLE} {tag}"),
+        format!("◆ {tag}"),
+        tag,
+        "enlarge".into(),
+        "◆".into(),
+    ]
+    .into_iter()
+    .find(|candidate| tw(candidate) <= width)
+    .unwrap_or_default();
+    put(
+        buf,
+        area.x,
+        area.y,
+        width,
+        vec![seg(text, ctx.theme.s(Role::Bright))],
+        Align::Left,
+    );
+    if area.height >= 2 && width >= 6 {
+        put(
+            buf,
+            area.x,
+            area.y + area.height - 1,
+            width,
+            vec![
+                seg("q", ctx.theme.s(Role::Bright)),
+                seg(" quit", ctx.theme.s(Role::Dim)),
+            ],
+            Align::Left,
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Summary line
+// ---------------------------------------------------------------------------
+
+/// One `label value` pair in the summary bar.
+struct Stat {
+    key: &'static str,
+    label: &'static str,
+    /// The label when space runs out; empty leaves the bare value.
+    short: &'static str,
+    /// The state glyph that replaces `short` in the last resort, attached to
+    /// the value (`⠹5`); empty leaves the bare value.
+    glyph: &'static str,
+    value: String,
+    style: Style,
+}
+
+/// What the summary bar gives up, in order, until it fits. Agents, working,
+/// waiting and the status dot always stay. `gap` narrows the spacing between
+/// groups from 3 to 2 when the layout adds no spacing, and `tight` to 1, `clock` shortens it to HH:MM, `short`
+/// abbreviates the count labels from the right, and `dot` keeps only the
+/// status dot. Rarely nonzero counts go before the machine's CPU and memory.
+/// The last resort for very narrow bars or long counts: `mark` drops the ◆
+/// and `glyphs` replaces `work` and `wait` with the state glyphs (`⠹5 ◆2`).
+const SUMMARY_DROPS: [&str; 18] = [
+    "brand",
+    "host",
+    "load",
+    "gap",
+    "unknown",
+    "quiet",
+    "mem",
+    "shell",
+    "idle",
+    "cpu",
+    "subagents",
+    "suspended",
+    "clock",
+    "short",
+    "dot",
+    "tight",
+    "mark",
+    "glyphs",
+];
+
+/// Inset of the summary and footer bars on both sides: two columns when
+/// cards are drawn, one otherwise.
+fn bar_margin(width: usize, compact: bool) -> usize {
+    if !compact && width >= 60 { 2 } else { 1 }
+}
+
+/// The top bar: `◆   agents 10   working 5   …   │   cpu 34.0%   mem 2.1G
+/// load …` on the left, host and clock on the right, with generous gaps that
+/// narrow before anything is dropped. `spacing` widens every gap, and with
+/// it the gaps stay that wide until the last-resort tight one.
+fn draw_summary(
+    buf: &mut Buffer,
+    rect: Rect,
+    view: &View<'_>,
+    ctx: &ViewContext,
+    at_ms: u64,
+    layout: (bool, usize),
+) {
+    let width = rect.width as usize;
+    let (l, r, _) = summary(view, ctx, at_ms, layout, width);
+    let rw = width_of(&r).min(width);
+    let lw = width.saturating_sub(rw + 1);
+    put(buf, rect.x, rect.y, lw, l, Align::Left);
+    put(
+        buf,
+        rect.x + (width - rw) as u16,
+        rect.y,
+        rw,
+        r,
+        Align::Right,
+    );
+}
+
+/// The top bar's left and right parts in `width` cells, and the gap between
+/// its items.
+fn summary(
+    view: &View<'_>,
+    ctx: &ViewContext,
+    at_ms: u64,
+    (compact, spacing): (bool, usize),
+    width: usize,
+) -> (Vec<Seg>, Vec<Seg>, usize) {
+    let t = ctx.theme;
+    let s = view.s;
+    let c = view.counts();
+    let collecting = s.generation == 0;
+    let margin = bar_margin(width, compact);
+    let stat = |key, label, short, value: String, style| Stat {
+        key,
+        label,
+        short,
+        glyph: match key {
+            "working" => Shown::Working.glyph(),
+            "waiting" => Shown::Waiting.glyph(),
+            _ => "",
+        },
+        value,
+        style,
+    };
+    let mut counts: Vec<Stat> = Vec::new();
+    if !collecting {
+        counts.push(stat(
+            "agents",
+            "agents",
+            "",
+            c.agents.to_string(),
+            t.bold(Role::Bright),
+        ));
+        counts.push(stat(
+            "working",
+            "working",
+            "work",
+            c.working.to_string(),
+            if c.working > 0 {
+                t.bold(Role::Green)
+            } else {
+                t.s(Role::Bright)
+            },
+        ));
+        if c.waiting > 0 {
+            counts.push(stat(
+                "waiting",
+                "waiting",
+                "wait",
+                c.waiting.to_string(),
+                t.bold(Role::Yellow),
+            ));
+        }
+        if c.shell > 0 {
+            counts.push(stat(
+                "shell",
+                "shell",
+                "sh",
+                c.shell.to_string(),
+                t.s(Role::Accent),
+            ));
+        }
+        counts.push(stat(
+            "idle",
+            "idle",
+            "idle",
+            c.idle.to_string(),
+            t.s(Role::Bright),
+        ));
+        if c.suspended > 0 {
+            counts.push(stat(
+                "suspended",
+                "suspended",
+                "susp",
+                c.suspended.to_string(),
+                t.s(Role::Purple),
+            ));
+        }
+        if c.quiet > 0 {
+            counts.push(stat(
+                "quiet",
+                "quiet",
+                "quiet",
+                c.quiet.to_string(),
+                t.s(Role::Orange),
+            ));
+        }
+        if c.unknown > 0 {
+            counts.push(stat(
+                "unknown",
+                "unknown",
+                "unk",
+                c.unknown.to_string(),
+                t.s(Role::Subtle),
+            ));
+        }
+        counts.push(stat(
+            "subagents",
+            "subagents",
+            "sub",
+            c.subagents.to_string(),
+            t.s(Role::Bright),
+        ));
+    }
+    let mut resources: Vec<Stat> = Vec::new();
+    if !s.resources.is_empty() {
+        let cpu = total_cpu(&s.resources);
+        let mem = s
+            .resources
+            .iter()
+            .map(|r| r.rss_bytes)
+            .fold(0, u64::saturating_add);
+        resources.push(stat(
+            "cpu",
+            "cpu",
+            "cpu",
+            cpu_text(cpu),
+            t.s(if cpu.is_some() {
+                Role::Text
+            } else {
+                Role::Shade
+            }),
+        ));
+        resources.push(stat("mem", "mem", "mem", bytes(mem), t.s(Role::Text)));
+    }
+    if let Some(load) = s.load_average {
+        resources.push(stat(
+            "load",
+            "load",
+            "load",
+            format!("{:.2} {:.2} {:.2}", load[0], load[1], load[2]),
+            t.s(Role::Text),
+        ));
+    }
+    let host = truncate(&clean(s.host.trim()), 30);
+    let stale = is_stale(s, at_ms, ctx.interval);
+    // 0: full clock, 1: HH:MM, 2: the dot alone.
+    let status = |mode: u8| -> Vec<Seg> {
+        if let Some(stall) = &ctx.waiting {
+            // Whatever else the bar drops, it says what the pass waits for.
+            let room = width.saturating_sub(2 * margin + 4);
+            let text = truncate(&format!("◌ {}", waiting(stall, at_ms)), room);
+            vec![seg(text, t.bold(Role::Yellow))]
+        } else if collecting {
+            vec![seg("◌ collecting…", t.s(Role::Dim))]
+        } else if stale {
+            let text = format!("● stale {}", age(at_ms.saturating_sub(s.captured_at_ms)));
+            vec![seg(
+                if mode == 2 { "●".to_owned() } else { text },
+                t.bold(Role::Red),
+            )]
+        } else {
+            let mut segs = vec![seg("●", t.s(Role::Green))];
+            let time = clock(at_ms, ctx.utc_offset_s);
+            match mode {
+                0 => segs.push(seg(format!(" {time}"), t.bold(Role::Bright))),
+                1 => segs.push(seg(format!(" {}", &time[..5]), t.bold(Role::Bright))),
+                _ => {}
+            }
+            segs
+        }
+    };
+    let render = |level: usize, shortened: usize| {
+        let dropped = |key: &str| SUMMARY_DROPS[..level].contains(&key);
+        // Extra spacing keeps the wide gap until the tight one.
+        let gap = if dropped("tight") {
+            1
+        } else if dropped("gap") && spacing == 0 {
+            2
+        } else {
+            3 + spacing
+        };
+        let space = || seg(" ".repeat(gap), Style::default());
+        let glyphs = dropped("glyphs");
+        let pair = |stat: &Stat, label: &str| {
+            if glyphs && !stat.glyph.is_empty() {
+                return vec![seg(format!("{}{}", stat.glyph, stat.value), stat.style)];
+            }
+            let mut segs = Vec::new();
+            if !label.is_empty() {
+                segs.push(seg(format!("{label} "), t.s(Role::Dim)));
+            }
+            segs.push(seg(stat.value.clone(), stat.style));
+            segs
+        };
+        let mark = !dropped("mark");
+        let mut l = vec![seg(" ".repeat(margin), Style::default())];
+        if mark {
+            l.push(seg("◆", t.s(Role::Accent)));
+        }
+        if !dropped("brand") {
+            l.push(seg(" ", Style::default()));
+            l.push(seg(APP_TITLE, t.bold(Role::Bright)));
+        }
+        let shown: Vec<&Stat> = counts.iter().filter(|st| !dropped(st.key)).collect();
+        let first_short = shown.len().saturating_sub(shortened);
+        for (index, st) in shown.iter().enumerate() {
+            // Without the ◆ the first count follows the margin directly.
+            if mark || index > 0 {
+                l.push(space());
+            }
+            l.extend(pair(
+                st,
+                if index >= first_short {
+                    st.short
+                } else {
+                    st.label
+                },
+            ));
+        }
+        let extra: Vec<&Stat> = resources.iter().filter(|st| !dropped(st.key)).collect();
+        if !extra.is_empty() {
+            if !shown.is_empty() {
+                l.push(space());
+                l.push(seg("│", t.s(Role::Track)));
+            }
+            for st in extra {
+                l.push(space());
+                l.extend(pair(st, st.label));
+            }
+        }
+        let mut r = Vec::new();
+        if !host.is_empty() && !dropped("host") {
+            r.push(seg(host.clone(), t.s(Role::Dim)));
+            r.push(space());
+        }
+        let mode = if dropped("dot") {
+            2
+        } else if dropped("clock") {
+            1
+        } else {
+            0
+        };
+        r.extend(status(mode));
+        r.push(seg(" ".repeat(margin), Style::default()));
+        (l, r, gap)
+    };
+    let mut level = 0;
+    let mut shortened = 0;
+    loop {
+        let (l, r, gap) = render(level, shortened);
+        if width_of(&l) + gap + width_of(&r) <= width {
+            break;
+        }
+        match SUMMARY_DROPS.get(level) {
+            Some(&"short") if shortened < counts.len() => shortened += 1,
+            Some(_) => level += 1,
+            None => break,
+        }
+    }
+    render(level, shortened)
+}
+
+// ---------------------------------------------------------------------------
+// Footer
+// ---------------------------------------------------------------------------
+
+fn draw_footer(
+    buf: &mut Buffer,
+    rect: Rect,
+    view: &View<'_>,
+    state: &UiState,
+    ctx: &ViewContext,
+    compact: bool,
+) {
+    let t = ctx.theme;
+    let s = view.s;
+    let width = rect.width as usize;
+    // (key, label, keep rank: lower drops first, u8::MAX stays)
+    let mut keys: Vec<(String, String, u8)> = Vec::new();
+    let mut right: Vec<Seg> = Vec::new();
+    let mut right_short: Vec<Seg>;
+    let mut message = state
+        .message
+        .as_ref()
+        .map(|(text, _, role)| (clean(text), *role));
+    if state.kill.is_some() && state.kill_shown.is_none() {
+        // The dialog is not on screen, so y cannot confirm.
+        keys.push(("any key".into(), "cancel".into(), u8::MAX));
+        message = Some(("window too small to confirm a kill".into(), Role::Yellow));
+    } else if state.kill.is_some() {
+        keys.push(("y".into(), "kill".into(), u8::MAX));
+        keys.push(("any other key".into(), "cancel".into(), u8::MAX));
+    } else if state.help {
+        keys.push(("↑↓".into(), "scroll".into(), 5));
+        keys.push(("any key".into(), "close".into(), u8::MAX));
+        keys.push(("q".into(), "quit".into(), u8::MAX));
+    } else if state.settings.open {
+        let editing = state.settings.editing();
+        if !state.settings.typing() {
+            keys.push(("q".into(), "quit".into(), u8::MAX));
+        }
+        if editing {
+            keys.push(("Esc".into(), "cancel".into(), u8::MAX));
+        } else {
+            keys.push(("s Esc".into(), "close".into(), u8::MAX));
+            keys.push(("?".into(), "help".into(), u8::MAX));
+        }
+    } else if state.searching {
+        keys.push(("/".into(), format!("{}▏", clean(&state.filter)), u8::MAX));
+        keys.push(("Enter".into(), "keep".into(), 4));
+        keys.push(("Esc".into(), "clear".into(), 5));
+        keys.push(("↑↓".into(), "select".into(), 3));
+        right.push(seg(
+            format!("{} of {}", view.agent_rows, s.agents.len()),
+            t.s(Role::Dim),
+        ));
+    } else if state.panel != Panel::None {
+        keys.push(("q".into(), "quit".into(), u8::MAX));
+        keys.push(("↑↓".into(), "scroll".into(), 6));
+        keys.push(("PgUp PgDn".into(), "page".into(), 3));
+        keys.push(("Esc".into(), "back".into(), u8::MAX));
+        if state.panel == Panel::Usage && ctx.live_usage.any() {
+            keys.push(("u".into(), "refresh".into(), 2));
+        }
+        keys.push(("?".into(), "help".into(), u8::MAX));
+    } else {
+        let any_rows = view.agent_rows > 0;
+        keys.push(("q".into(), "quit".into(), u8::MAX));
+        if any_rows {
+            keys.push(("↑↓".into(), "select".into(), 9));
+        }
+        keys.push(("/".into(), "filter".into(), 8));
+        if !state.filter.is_empty() || state.selected_id.is_some() {
+            keys.push(("Esc".into(), "clear".into(), 7));
+        }
+        if state.selected_id.is_some() {
+            keys.push(("Enter".into(), "open".into(), 2));
+            keys.push(("x".into(), "kill".into(), 1));
+        }
+        if !compact {
+            keys.push(("p e h c".into(), "panes".into(), 3));
+        }
+        keys.push(("E".into(), "events".into(), 6));
+        if !s.account_usage.is_empty() || ctx.live_usage.any() {
+            keys.push((
+                "u".into(),
+                if ctx.live_usage.any() {
+                    "refresh usage"
+                } else {
+                    "usage"
+                }
+                .into(),
+                4,
+            ));
+        }
+        keys.push(("s".into(), "settings".into(), 5));
+        keys.push(("?".into(), "help".into(), u8::MAX));
+    }
+    if message.is_some() {
+        // Set below, once the width of the keys is known.
+        right_short = vec![];
+    } else if right.is_empty() && s.generation > 0 {
+        let gaps = s
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity != Severity::Info)
+            .count();
+        let mark = if gaps > 0 {
+            vec![seg(
+                format!("◐ {}", plural(gaps, "coverage gap", "coverage gaps")),
+                t.s(Role::Yellow),
+            )]
+        } else {
+            vec![
+                seg("✓", t.s(Role::Green)),
+                seg(" coverage", t.s(Role::Faint)),
+            ]
+        };
+        right_short = if gaps > 0 {
+            vec![seg(
+                format!("◐ {}", plural(gaps, "gap", "gaps")),
+                t.s(Role::Yellow),
+            )]
+        } else {
+            vec![seg("✓", t.s(Role::Green))]
+        };
+        right = mark;
+        right.push(seg(
+            format!(" · scan {} ms", s.collection_ms),
+            t.s(Role::Faint),
+        ));
+    } else {
+        right_short = right.clone();
+    }
+    let margin = bar_margin(width, compact);
+    // Space left of the keys, before the status and after it. Level 0 keeps
+    // the bar's inset; 1 and then 2 (flush, as before the restyle) are the
+    // last steps before anything is dropped.
+    let insets = |level: u8| match level {
+        0 => (margin, 3, margin),
+        1 => (margin, 2, 1),
+        _ => (1, 2, 1),
+    };
+    // Key caps carry their own padding; ANSI and mono show bold keys instead,
+    // and so does a truecolor footer that would otherwise lose a key.
+    let render_keys = |keys: &[(String, String, u8)], gap: usize, capped: bool, level: u8| {
+        let mut segs = vec![seg(" ".repeat(insets(level).0), Style::default())];
+        for (index, (key, label, _)) in keys.iter().enumerate() {
+            if index > 0 {
+                segs.push(seg(" ".repeat(gap), Style::default()));
+            }
+            if capped {
+                segs.push(seg(format!(" {key} "), t.keycap()));
+            } else {
+                segs.push(seg(key.clone(), t.bold(Role::Bright)));
+            }
+            segs.push(seg(format!(" {label}"), t.s(Role::Subtle)));
+        }
+        segs
+    };
+    if let Some((text, role)) = &message {
+        // A message is never dropped. The other keys go first, then the
+        // message is shortened to what the keys that always stay leave.
+        let kept: Vec<_> = keys.iter().filter(|k| k.2 == u8::MAX).cloned().collect();
+        let (_, before, after) = insets(2);
+        let room =
+            width.saturating_sub(width_of(&render_keys(&kept, 2, false, 2)) + before + after);
+        right = vec![seg(truncate(text, room), t.s(*role))];
+        right_short = right.clone();
+    }
+    // 0 full status, 1 short, 2 none.
+    let right_of = |choice: u8| match choice {
+        0 => right.clone(),
+        1 => right_short.clone(),
+        _ => vec![],
+    };
+    let fits = |keys: &[(String, String, u8)], gap, capped, choice, level| {
+        let r = right_of(choice);
+        let (_, before, after) = insets(level);
+        let status = if r.is_empty() {
+            0
+        } else {
+            before + width_of(&r) + after
+        };
+        width_of(&render_keys(keys, gap, capped, level)) + status <= width
+    };
+    // Spacing and the long status go first, with key caps and then with plain
+    // bold keys, so the plain footer keeps every key the caps would lose.
+    // Once a key or the status has to go anyway, caps return if they fit.
+    let caps: &[bool] = if t.keycap_bg().is_some() {
+        &[true, false]
+    } else {
+        &[false]
+    };
+    let spacing = [(3, 0, 0), (2, 0, 0), (2, 1, 0), (2, 1, 1), (2, 1, 2)];
+    let found = caps.iter().find_map(|&capped| {
+        spacing
+            .into_iter()
+            .find(|&(gap, choice, level)| fits(&keys, gap, capped, choice, level))
+            .map(|(gap, choice, level)| (gap, capped, choice, level))
+    });
+    let (gap, capped, choice, level) = match found {
+        Some(layout) => layout,
+        None => {
+            let mut choice = 1;
+            loop {
+                let found = caps.iter().find_map(|&capped| {
+                    (0..=2)
+                        .find(|&level| fits(&keys, 2, capped, choice, level))
+                        .map(|level| (2, capped, choice, level))
+                });
+                if let Some(layout) = found {
+                    break layout;
+                }
+                let lowest = keys
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, _, rank))| *rank != u8::MAX)
+                    .min_by_key(|(_, (_, _, rank))| *rank)
+                    .map(|(index, (_, _, rank))| (index, *rank));
+                match lowest {
+                    // Navigation outranks the status on the right, but not
+                    // a message.
+                    Some((_, rank)) if rank >= 9 && choice < 2 && message.is_none() => choice = 2,
+                    Some((index, _)) => {
+                        keys.remove(index);
+                    }
+                    None if choice < 2 => choice = 2,
+                    None => break (2, false, choice, 2),
+                }
+            }
+        }
+    };
+    let mut r = right_of(choice);
+    if !r.is_empty() {
+        r.push(seg(" ".repeat(insets(level).2), Style::default()));
+    }
+    let rw = width_of(&r).min(width);
+    put(
+        buf,
+        rect.x,
+        rect.y,
+        width.saturating_sub(rw),
+        render_keys(&keys, gap, capped, level),
+        Align::Left,
+    );
+    if rw > 0 {
+        put(
+            buf,
+            rect.x + (width - rw) as u16,
+            rect.y,
+            rw,
+            r,
+            Align::Right,
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard layout (width ≥ 40 and height ≥ 12)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CardKind {
+    Events(usize),
+    Helpers,
+    Coverage,
+}
+
+/// One row of cards. Each column holds one card, or HELPERS over COVERAGE
+/// when they are stacked.
+#[derive(Clone, Debug)]
+struct CardRow {
+    columns: Vec<Vec<CardKind>>,
+    height: u16,
+    /// The EVENTS column, which gets three parts of the width where every
+    /// other column gets two.
+    wide: Option<usize>,
+}
+
+impl CardRow {
+    fn new(view: &View<'_>, columns: Vec<Vec<CardKind>>) -> Self {
+        let wide = if columns.len() > 1 {
+            columns
+                .iter()
+                .position(|column| matches!(column[..], [CardKind::Events(_)]))
+        } else {
+            None
+        };
+        Self {
+            height: row_height(view, &columns),
+            columns,
+            wide,
+        }
+    }
+}
+
+fn card_height(view: &View<'_>, kind: CardKind) -> u16 {
+    let s = view.s;
+    let lines = match kind {
+        CardKind::Events(shown) => shown.max(1),
+        CardKind::Helpers => {
+            s.helpers.len().min(HELPERS_MAX) + usize::from(s.helpers.len() > HELPERS_MAX)
+        }
+        CardKind::Coverage => {
+            1 + s.diagnostics.len().min(COVERAGE_MAX)
+                + usize::from(s.diagnostics.len() > COVERAGE_MAX)
+        }
+    };
+    lines as u16 + 2
+}
+
+fn row_height(view: &View<'_>, columns: &[Vec<CardKind>]) -> u16 {
+    columns
+        .iter()
+        .map(|column| column.iter().map(|&kind| card_height(view, kind)).sum())
+        .max()
+        .unwrap_or(0)
+}
+
+/// Rows for a run of adjacent card panes. With `stack`, HELPERS and COVERAGE
+/// share one column, next to EVENTS when there is room for two columns.
+fn card_rows(view: &View<'_>, kinds: &[CardKind], columns: usize, stack: bool) -> Vec<CardRow> {
+    let is_side = |kind: &CardKind| matches!(kind, CardKind::Helpers | CardKind::Coverage);
+    let side: Vec<CardKind> = kinds.iter().copied().filter(is_side).collect();
+    let events = kinds
+        .iter()
+        .position(|kind| matches!(kind, CardKind::Events(_)));
+    if stack && side.len() == 2 {
+        match events {
+            // Without EVENTS, the stacked column is the whole row.
+            None => return vec![CardRow::new(view, vec![side])],
+            Some(events) if columns >= 2 => {
+                let mut cols = vec![vec![kinds[events]], side];
+                if kinds.iter().position(is_side) < Some(events) {
+                    cols.reverse();
+                }
+                return vec![CardRow::new(view, cols)];
+            }
+            Some(_) => {}
+        }
+    }
+    kinds
+        .chunks(columns.max(1))
+        .map(|chunk| CardRow::new(view, chunk.iter().map(|&kind| vec![kind]).collect()))
+        .collect()
+}
+
+/// What each pane takes on the dashboard, indexed by pane: `None` leaves it
+/// out, otherwise the lines of PLAN, AGENTS and DETAILS or the events EVENTS
+/// shows.
+type Sizes = [Option<u16>; 6];
+
+/// One block of the dashboard, top to bottom, with its height.
+enum Slot {
+    Plan(u16),
+    Agents(u16),
+    Details(u16),
+    Cards(Vec<CardRow>),
+}
+
+impl Slot {
+    fn height(&self) -> u16 {
+        match self {
+            Slot::Plan(h) | Slot::Agents(h) | Slot::Details(h) => *h,
+            Slot::Cards(rows) => rows
+                .iter()
+                .map(|row| row.height)
+                .fold(0, u16::saturating_add),
+        }
+    }
+}
+
+/// The panes `sizes` admits, in configured order. Adjacent EVENTS, HELPERS
+/// and COVERAGE share rows of cards.
+fn slots(view: &View<'_>, layout: &LayoutSettings, columns: usize, sizes: &Sizes) -> Vec<Slot> {
+    let stack = layout.stack_helpers_coverage;
+    let mut slots = Vec::new();
+    let mut run = Vec::new();
+    for pane in layout.order {
+        let Some(size) = sizes[pane as usize] else {
+            continue;
+        };
+        let slot = match pane {
+            Pane::Events => {
+                run.push(CardKind::Events(size.into()));
+                continue;
+            }
+            Pane::Helpers => {
+                run.push(CardKind::Helpers);
+                continue;
+            }
+            Pane::Coverage => {
+                run.push(CardKind::Coverage);
+                continue;
+            }
+            Pane::Plan => Slot::Plan(size),
+            Pane::Agents => Slot::Agents(size),
+            Pane::Details => Slot::Details(size),
+        };
+        if !run.is_empty() {
+            let rows = card_rows(view, &std::mem::take(&mut run), columns, stack);
+            slots.push(Slot::Cards(rows));
+        }
+        slots.push(slot);
+    }
+    if !run.is_empty() {
+        slots.push(Slot::Cards(card_rows(view, &run, columns, stack)));
+    }
+    slots
+}
+
+fn total(slots: &[Slot]) -> u16 {
+    slots.iter().map(Slot::height).fold(0, u16::saturating_add)
+}
+
+/// Show more events in a row's EVENTS card while `spare` lines allow.
+fn grow_events(view: &View<'_>, row: &mut CardRow, spare: &mut u16, available: usize) {
+    for column in 0..row.columns.len() {
+        let [CardKind::Events(shown)] = row.columns[column][..] else {
+            continue;
+        };
+        let mut more = available.saturating_sub(shown);
+        while more > 0 {
+            let mut columns = row.columns.clone();
+            columns[column] = vec![CardKind::Events(shown + more)];
+            let new_height = row_height(view, &columns);
+            let extra = new_height.saturating_sub(row.height);
+            if extra <= *spare {
+                *spare -= extra;
+                row.height = row.height.max(new_height);
+                row.columns = columns;
+                break;
+            }
+            more -= 1;
+        }
+    }
+}
+
+fn draw_dashboard(
+    buf: &mut Buffer,
+    body: Rect,
+    view: &View<'_>,
+    state: &mut UiState,
+    ctx: &ViewContext,
+    at_ms: u64,
+    fit_check: Option<Pane>,
+) {
+    let t = ctx.theme;
+    let s = view.s;
+    if s.generation == 0 {
+        put(
+            buf,
+            body.x,
+            body.y + body.height / 2,
+            body.width as usize,
+            vec![seg("◌ Waiting for the first collection…", t.s(Role::Dim))],
+            Align::Center,
+        );
+        // Check the pane once there is something to place.
+        state.fit_check = fit_check;
+        return;
+    }
+    let x = body.x + 1;
+    let w = body.width.saturating_sub(2);
+    let a = body.height;
+    let accounts = accounts(&s.account_usage, &s.homes);
+    let plan = blocks::PlanPane::of(&accounts, w.saturating_sub(4) as usize, at_ms, t);
+    let plan_rules = plan.bands().len().saturating_sub(1) as u16;
+    let has_rows = view.agent_rows > 0;
+    let table_nat = if has_rows {
+        4 + view.rows.len() as u16
+    } else {
+        5
+    };
+    let table_min = if has_rows {
+        4 + 6.min(view.rows.len() as u16)
+    } else {
+        5
+    };
+    let ngaps = view.groups().saturating_sub(1) as u16;
+    let layout = state.layout.clone();
+    let shown = state.shown;
+    let columns = if body.width >= layout.three_columns_width {
+        3
+    } else if body.width >= layout.two_columns_width {
+        2
+    } else {
+        1
+    };
+    // DETAILS of the selected session, while one is selected.
+    let details = DetailsCard::build(view, state, ctx, at_ms, w.saturating_sub(4) as usize);
+    let details_full = details.as_ref().map_or(0, |card| card.height() as u16 + 2);
+    let events = s.events.len().clamp(1, EVENTS_DEFAULT) as u16;
+    // A shown pane with nothing to show takes no room.
+    let present = |pane: Pane| match pane {
+        Pane::Details => details.is_some(),
+        Pane::Plan => shown.plan && !accounts.is_empty(),
+        Pane::Helpers => shown.helpers && !s.helpers.is_empty(),
+        pane => shown.shown(pane),
+    };
+    let fits = |sizes: &Sizes| total(&slots(view, &layout, columns, sizes)) <= a;
+    // AGENTS always shows, at least at its smallest. Then each pane in
+    // priority order takes the largest of its sizes that fits beside the
+    // panes it outranks, so a pane only ever gives way to a higher one.
+    let mut sizes: Sizes = [None; 6];
+    sizes[Pane::Agents as usize] = Some(table_min);
+    for pane in layout.priority {
+        if !present(pane) {
+            continue;
+        }
+        let kept = sizes[pane as usize].take();
+        let room = a.saturating_sub(total(&slots(view, &layout, columns, &sizes)));
+        // Largest first. The table scrolls and DETAILS is clipped at any
+        // height between their full and smallest ones, so they take the
+        // room there is.
+        let candidates = match pane {
+            // PLAN's forms.
+            Pane::Plan => vec![plan.height(false) as u16],
+            Pane::Agents => vec![table_nat.min(room).max(table_min)],
+            Pane::Details => vec![details_full.min(room).max(details_full.min(4))],
+            Pane::Events => (1..=events).rev().collect(),
+            // A card as tall as its lines.
+            Pane::Helpers | Pane::Coverage => vec![0],
+        };
+        let admitted = candidates.into_iter().find(|&size| {
+            let mut trial = sizes;
+            trial[pane as usize] = Some(size);
+            fits(&trial)
+        });
+        sizes[pane as usize] = admitted.or(kept);
+    }
+    let mut slots = slots(view, &layout, columns, &sizes);
+    state.placed = Some(sizes.map(|size| size.is_some()));
+    if let Some(pane) = fit_check {
+        let note = if !present(pane) {
+            match pane {
+                Pane::Plan => Some("no account usage to show".to_owned()),
+                Pane::Helpers => Some("no helper processes right now".to_owned()),
+                _ => None,
+            }
+        } else if sizes[pane as usize].is_none() {
+            let hint = if pane == Pane::Details {
+                " · Enter opens the full view"
+            } else {
+                ""
+            };
+            Some(format!(
+                "{} does not fit at this height{hint}",
+                pane_title(pane)
+            ))
+        } else {
+            None
+        };
+        if let Some(note) = note {
+            state.message = Some((note, at_ms + 5_000, Role::Subtle));
+        }
+    }
+
+    let used = total(&slots);
+    // A table taller than the body at its smallest scrolls in the body.
+    if used > a {
+        for slot in &mut slots {
+            if let Slot::Agents(h) = slot {
+                *h = h.saturating_sub(used - a);
+            }
+        }
+    }
+    let mut spare = a.saturating_sub(used);
+    // What is left goes to decoration and then to more of the same panes:
+    // the rules between PLAN's bands, a line under the summary bar and the
+    // gaps between the table's groups, then more events.
+    let rules = sizes[Pane::Plan as usize].is_some() && plan_rules <= spare;
+    if rules {
+        spare -= plan_rules;
+    }
+    let natural = used <= a && sizes[Pane::Agents as usize] == Some(table_nat);
+    let header_gap = natural && spare >= 1;
+    if header_gap {
+        spare -= 1;
+    }
+    let gaps = natural && has_rows && ngaps > 0 && a + 2 >= 30 && spare >= ngaps;
+    if gaps {
+        spare -= ngaps;
+    }
+    let available = s.events.len().min(EVENTS_MAX);
+    if spare > 2 {
+        for slot in &mut slots {
+            if let Slot::Cards(rows) = slot {
+                for row in rows {
+                    grow_events(view, row, &mut spare, available);
+                }
+            }
+        }
+    }
+    // Whatever is left grows the bottom pane down to the footer instead of
+    // leaving blank lines under it.
+    match slots.last_mut() {
+        Some(Slot::Cards(rows)) => {
+            if let Some(row) = rows.last_mut() {
+                row.height += spare;
+            }
+        }
+        Some(Slot::Agents(h) | Slot::Details(h)) => *h += spare,
+        Some(Slot::Plan(_)) | None => {}
+    }
+    // An EVENTS card taller than its events, next to a taller card or at the
+    // bottom, fills its lines with older events.
+    for slot in &mut slots {
+        if let Slot::Cards(rows) = slot {
+            for row in rows {
+                let lines = (row.height as usize).saturating_sub(2);
+                for column in &mut row.columns {
+                    if let [CardKind::Events(shown)] = column.as_mut_slice() {
+                        *shown = available.min(lines).max(*shown);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut y = body.y + u16::from(header_gap);
+    for slot in &slots {
+        match *slot {
+            Slot::Plan(h) => {
+                let h = h + if rules { plan_rules } else { 0 };
+                plan.draw(buf, Rect::new(x, y, w, h), rules, t);
+                y += h;
+            }
+            Slot::Agents(h) => {
+                let h = h + if gaps { ngaps } else { 0 };
+                let rect = Rect::new(x, y, w, h);
+                draw_table(buf, rect, view, state, ctx, at_ms, gaps, true);
+                y += h;
+            }
+            Slot::Details(h) => {
+                if let Some(card) = &details {
+                    card.draw(buf, Rect::new(x, y, w, h), t, h < details_full);
+                }
+                y += h;
+            }
+            Slot::Cards(ref rows) => {
+                for row in rows {
+                    let rect = Rect::new(x, y, w, row.height);
+                    let spacing = state.layout.spacing.into();
+                    draw_card_row(buf, rect, row, view, ctx, (at_ms, spacing));
+                    y += row.height;
+                }
+            }
+        }
+    }
+}
+
+fn draw_card_row(
+    buf: &mut Buffer,
+    rect: Rect,
+    row: &CardRow,
+    view: &View<'_>,
+    ctx: &ViewContext,
+    (at_ms, spacing): (u64, usize),
+) {
+    let count = row.columns.len() as u16;
+    let gap = 1;
+    let free = rect.width.saturating_sub(gap * count.saturating_sub(1));
+    // EVENTS takes three parts and every other column two: 60/40 next to one
+    // column, about 43/29/29 in three.
+    let parts = if row.wide.is_some() {
+        2 * count + 1
+    } else {
+        count
+    };
+    let mut cx = rect.x;
+    for (index, column) in row.columns.iter().enumerate() {
+        let cw = if index + 1 == row.columns.len() {
+            (rect.x + rect.width).saturating_sub(cx)
+        } else if row.wide == Some(index) {
+            free * 3 / parts
+        } else if row.wide.is_some() {
+            free * 2 / parts
+        } else {
+            free / parts
+        };
+        let mut cy = rect.y;
+        for (n, &kind) in column.iter().enumerate() {
+            // The last card in a column reaches the bottom of the row.
+            let ch = if n + 1 == column.len() {
+                (rect.y + rect.height).saturating_sub(cy)
+            } else {
+                card_height(view, kind)
+            };
+            let card = Rect::new(cx, cy, cw, ch);
+            match kind {
+                CardKind::Events(shown) => {
+                    draw_events_card(buf, card, view, ctx, (at_ms, spacing), shown)
+                }
+                CardKind::Helpers => draw_helpers_card(buf, card, view, ctx, spacing),
+                CardKind::Coverage => draw_coverage_card(buf, card, view, ctx),
+            }
+            cy += ch;
+        }
+        cx += cw + gap;
+    }
+}
+
+fn card_block<'a>(t: Theme, title: Vec<Seg>, border: Role) -> Block<'a> {
+    let mut block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(t.s(border));
+    if !title.is_empty() {
+        let mut spans = vec![Span::raw(" ")];
+        spans.extend(title.into_iter().map(|s| Span::styled(s.text, s.style)));
+        spans.push(Span::raw(" "));
+        block = block.title_top(Line::from(spans));
+    }
+    block
+}
+
+fn card_title(t: Theme, title: &str, extra: Option<String>) -> Vec<Seg> {
+    let mut segs = vec![seg(title, t.bold(Role::Subtle))];
+    if let Some(extra) = extra {
+        segs.push(seg(format!(" · {extra}"), t.s(Role::Dim)));
+    }
+    segs
+}
+
+fn bottom_note<'a>(t: Theme, text: String) -> Line<'a> {
+    Line::from(vec![
+        Span::styled(format!(" {text} "), t.s(Role::Dim)),
+        Span::styled("─", t.s(Role::Track)),
+    ])
+    .right_aligned()
+}
+
+/// Content rectangle inside a bordered card with one column of padding.
+fn card_inner(rect: Rect) -> Rect {
+    Rect::new(
+        rect.x + 2,
+        rect.y + 1,
+        rect.width.saturating_sub(4),
+        rect.height.saturating_sub(2),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Session table
+// ---------------------------------------------------------------------------
+
+/// Session table columns, in display order. Whatever the width, visible
+/// columns always keep this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Col {
+    State,
+    Surface,
+    Agent,
+    Project,
+    Model,
+    Context,
+    Last,
+    Up,
+    Cpu,
+    Mem,
+    Pid,
+}
+
+const COLUMN_ORDER: [Col; 11] = [
+    Col::State,
+    Col::Surface,
+    Col::Agent,
+    Col::Project,
+    Col::Model,
+    Col::Context,
+    Col::Last,
+    Col::Up,
+    Col::Cpu,
+    Col::Mem,
+    Col::Pid,
+];
+
+/// One way the session table gives up width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shrink {
+    Drop(Col),
+    /// CONTEXT loses its output delta.
+    ContextDelta,
+    /// CONTEXT loses its meter.
+    ContextMeter,
+    /// LAST ACTIVITY loses the tool.
+    LastTool,
+    /// AGENT narrows down to 16 cells.
+    AgentNarrow,
+    /// STATE keeps its mark and loses the word.
+    StateWord,
+}
+
+/// How the session table gives up width, first step first, until the rest
+/// fits. STATE and AGENT always stay.
+const SHRINK_ORDER: [Shrink; 14] = [
+    Shrink::Drop(Col::Pid),
+    Shrink::Drop(Col::Up),
+    Shrink::Drop(Col::Mem),
+    // SURFACE goes before PROJECT and long before AGENT is narrowed: DETAILS
+    // still names the surface.
+    Shrink::Drop(Col::Surface),
+    Shrink::Drop(Col::Project),
+    Shrink::Drop(Col::Cpu),
+    Shrink::Drop(Col::Model),
+    Shrink::ContextDelta,
+    Shrink::ContextMeter,
+    Shrink::LastTool,
+    Shrink::AgentNarrow,
+    Shrink::Drop(Col::Context),
+    Shrink::StateWord,
+    Shrink::Drop(Col::Last),
+];
+
+/// The columns in the order the table drops them, first dropped first.
+const DROP_ORDER: [Col; 9] = {
+    let mut order = [Col::State; 9];
+    let (mut step, mut n) = (0, 0);
+    while step < SHRINK_ORDER.len() {
+        if let Shrink::Drop(col) = SHRINK_ORDER[step] {
+            order[n] = col;
+            n += 1;
+        }
+        step += 1;
+    }
+    assert!(n == order.len(), "nine columns drop");
+    order
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CtxMode {
+    Full,
+    NoOut,
+    NoMeter,
+}
+
+#[derive(Clone, Debug)]
+struct ColumnPlan {
+    cols: Vec<(Col, usize)>,
+    state_word: bool,
+    ctx: CtxMode,
+    tool: bool,
+    /// Cells between two columns: [`GAP`] plus the layout's spacing.
+    gap: usize,
+}
+
+impl ColumnPlan {
+    #[cfg(test)]
+    fn width(&self, col: Col) -> usize {
+        self.cols
+            .iter()
+            .find(|(c, _)| *c == col)
+            .map_or(0, |(_, w)| *w)
+    }
+
+    /// Where a visible column starts and how wide it is.
+    fn span(&self, col: Col) -> Option<(usize, usize)> {
+        let mut x = 0;
+        for (index, &(c, w)) in self.cols.iter().enumerate() {
+            if index > 0 {
+                x += self.gap;
+            }
+            if c == col {
+                return Some((x, w));
+            }
+            x += w;
+        }
+        None
+    }
+
+    /// The cell just past the last column.
+    fn end(&self) -> usize {
+        let cells: usize = self.cols.iter().map(|&(_, w)| w).sum();
+        cells + self.gap * self.cols.len().saturating_sub(1)
+    }
+}
+
+/// Spare cells for AGENT and PROJECT, three parts to two, each up to what it
+/// still needs. What one does not need goes to the other.
+fn share_names(spare: usize, agent_need: usize, project_need: usize) -> (usize, usize) {
+    if agent_need + project_need <= spare {
+        return (agent_need, project_need);
+    }
+    let agent = (spare * 3 / 5).min(agent_need);
+    let project = (spare - agent).min(project_need);
+    ((spare - project).min(agent_need), project)
+}
+
+fn ctx_width(mode: CtxMode) -> usize {
+    match mode {
+        CtxMode::Full => 22,
+        CtxMode::NoOut => 16,
+        CtxMode::NoMeter => 10,
+    }
+}
+
+/// The table's columns at `inner` cells with `spacing` extra cells per gap.
+/// The table gives up width by [`SHRINK_ORDER`] until the rest fits at its
+/// natural widths. Spare cells then go to AGENT and PROJECT, three parts to
+/// two, up to their longest value, and then to the tool and the model, so
+/// nothing is cut while cells are left over.
+fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize) -> ColumnPlan {
+    let s = view.s;
+    let gap = GAP + spacing;
+    let agents: Vec<&AgentRow> = view
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Agent(a) => Some(a),
+            _ => None,
+        })
+        .collect();
+    let mut has_last = false;
+    let mut tool_content = 0;
+    let mut has_ctx = false;
+    let mut has_out = false;
+    let mut has_meter = false;
+    let mut model_content = 0;
+    let mut has_cpu = false;
+    let mut project_content = 0;
+    let mut has_mem = false;
+    let mut has_up = false;
+    let mut pid_content = 0;
+    let mut agent_content = 0;
+    let mut surface_content = 0;
+    for row in &agents {
+        let agent = &s.agents[row.index];
+        has_last |= agent.last_activity_ms.is_some() || agent.last_tool.is_some();
+        if let Some(tool) = &agent.last_tool {
+            tool_content = tool_content.max(tw(&tool_label(tool)));
+        }
+        has_ctx |= agent.usage.context_tokens.is_some() || agent.shared_with.is_some();
+        has_out |= agent.usage.output_since_start.is_some_and(|n| n > 0);
+        has_meter |= agent.usage.context_tokens.is_some()
+            && agent.usage.context_capacity.is_some_and(|c| c > 0);
+        if let Some(model) = &agent.model {
+            model_content = model_content.max(tw(&model_text(agent, model)));
+        }
+        has_up |= agent.started_at_ms.is_some();
+        match view.owned(row.index) {
+            Owned::Own(resource) => {
+                has_cpu |= resource.is_some();
+                has_mem |= resource.is_some();
+                pid_content = pid_content.max(agent.owner.pid.to_string().len());
+            }
+            Owned::Hosted(_) => has_cpu = true,
+            Owned::InParent => {}
+        }
+        if row.depth == 0
+            && let Some(project) = &agent.project
+        {
+            project_content =
+                project_content.max(tw(&short_path(project, ctx.home.as_deref(), usize::MAX)));
+        }
+        if let Some(surface) = &view.surface[row.index] {
+            surface_content = surface_content.max(tw(surface));
+        }
+        agent_content =
+            agent_content.max(tw(&tree_prefix(row)) + tw(&agent_name_text(agent, row.depth)));
+    }
+    // Shared hosts draw their CPU, memory and PID in the same columns, on
+    // the group's header line and on their own host lines.
+    for host in view.rows.iter().flat_map(|row| match row {
+        Row::Group(g) => g.hosts.as_slice(),
+        _ => &[],
+    }) {
+        has_cpu = true;
+        has_mem |= view.resources.contains_key(host);
+        pid_content = pid_content.max(host.pid.to_string().len());
+    }
+    let mut ctx_mode = if has_out {
+        CtxMode::Full
+    } else {
+        CtxMode::NoOut
+    };
+    if !has_meter {
+        ctx_mode = CtxMode::NoMeter;
+    }
+    let mut tool = tool_content > 0;
+    let tool_natural = tool_content.clamp(4, 12);
+    let mut state_word = true;
+    let mut agent_w = 22usize;
+    let project_natural = project_content.clamp(7, 19);
+    let model_natural = model_content.clamp(5, 17);
+    // Columns that go whole at their natural width, in drop order. CONTEXT
+    // and LAST narrow first, so they keep their own flags.
+    let natural = |col: Col| match col {
+        Col::Pid => (pid_content > 0).then(|| pid_content.max(3)),
+        Col::Up => has_up.then_some(4),
+        Col::Mem => has_mem.then_some(5),
+        // As wide as its longest value, and at least its short header.
+        Col::Surface => (surface_content > 0).then(|| surface_content.max(4)),
+        Col::Project => (project_content > 0).then_some(project_natural),
+        Col::Cpu => has_cpu.then_some(12),
+        Col::Model => (model_content > 0).then_some(model_natural),
+        Col::State | Col::Agent | Col::Context | Col::Last => None,
+    };
+    let mut optional: Vec<(Col, usize)> = DROP_ORDER
+        .into_iter()
+        .filter_map(|col| natural(col).map(|w| (col, w)))
+        .collect();
+    let mut keep_context = has_ctx;
+    let mut keep_last = has_last;
+    let last_width = |tool: bool, tool_w: usize| if tool { 4 + 2 + tool_w } else { 4 };
+    let total = |optional: &[(Col, usize)],
+                 agent_w: usize,
+                 state_word: bool,
+                 keep_last: bool,
+                 tool: bool,
+                 keep_context: bool,
+                 ctx_mode: CtxMode| {
+        let mut widths = vec![if state_word { 11 } else { 1 }, agent_w];
+        if keep_last {
+            widths.push(last_width(tool, tool_natural));
+        }
+        if keep_context {
+            widths.push(ctx_width(ctx_mode));
+        }
+        widths.extend(optional.iter().map(|(_, w)| *w));
+        widths.iter().sum::<usize>() + gap * (widths.len() - 1)
+    };
+    // Names matter more than PIDs and uptime: those two only stay while the
+    // AGENT column can also have a comfortable width.
+    let agent_pref = agent_content.clamp(22, 28);
+    let effective = |optional: &[(Col, usize)], agent_w: usize| {
+        if optional
+            .iter()
+            .any(|(c, _)| matches!(c, Col::Pid | Col::Up))
+        {
+            agent_w.max(agent_pref)
+        } else {
+            agent_w
+        }
+    };
+    let mut steps = SHRINK_ORDER.into_iter();
+    loop {
+        let need = total(
+            &optional,
+            effective(&optional, agent_w),
+            state_word,
+            keep_last,
+            tool,
+            keep_context,
+            ctx_mode,
+        );
+        if need <= inner {
+            agent_w = effective(&optional, agent_w);
+            break;
+        }
+        match steps.next() {
+            Some(Shrink::Drop(Col::Context)) => keep_context = false,
+            Some(Shrink::Drop(Col::Last)) => keep_last = false,
+            Some(Shrink::Drop(col)) => optional.retain(|&(c, _)| c != col),
+            Some(Shrink::ContextDelta) if keep_context && ctx_mode == CtxMode::Full => {
+                ctx_mode = CtxMode::NoOut;
+            }
+            Some(Shrink::ContextMeter) if keep_context && ctx_mode == CtxMode::NoOut => {
+                ctx_mode = CtxMode::NoMeter;
+            }
+            Some(Shrink::LastTool) if keep_last => tool = false,
+            Some(Shrink::AgentNarrow) => agent_w = agent_w.saturating_sub(need - inner).max(16),
+            Some(Shrink::StateWord) => state_word = false,
+            Some(Shrink::ContextDelta | Shrink::ContextMeter | Shrink::LastTool) => {}
+            None => {
+                agent_w = inner.saturating_sub(need - agent_w).max(1);
+                break;
+            }
+        }
+    }
+    let mut spare = inner.saturating_sub(total(
+        &optional,
+        agent_w,
+        state_word,
+        keep_last,
+        tool,
+        keep_context,
+        ctx_mode,
+    ));
+    let grow = |current: &mut usize, max: usize, spare: &mut usize| {
+        let add = max.saturating_sub(*current).min(*spare);
+        *current += add;
+        *spare -= add;
+    };
+    // Names and paths first, up to the longest one shown, then the tool and
+    // the model.
+    let project = optional.iter().position(|(c, _)| *c == Col::Project);
+    let project_need = project.map_or(0, |i| project_content.saturating_sub(optional[i].1));
+    let (agent_add, project_add) =
+        share_names(spare, agent_content.saturating_sub(agent_w), project_need);
+    agent_w += agent_add;
+    if let Some(i) = project {
+        optional[i].1 += project_add;
+    }
+    spare -= agent_add + project_add;
+    let mut tool_w = tool_natural;
+    if keep_last && tool {
+        grow(&mut tool_w, tool_content, &mut spare);
+    }
+    if let Some((_, w)) = optional.iter_mut().find(|(c, _)| *c == Col::Model) {
+        grow(w, model_content, &mut spare);
+    }
+    let mut kept = optional;
+    kept.push((Col::State, if state_word { 11 } else { 1 }));
+    kept.push((Col::Agent, agent_w));
+    if keep_last {
+        kept.push((Col::Last, last_width(tool, tool_w)));
+    }
+    if keep_context {
+        kept.push((Col::Context, ctx_width(ctx_mode)));
+    }
+    let cols = COLUMN_ORDER
+        .iter()
+        .filter_map(|&col| kept.iter().find(|(c, _)| *c == col).copied())
+        .collect();
+    ColumnPlan {
+        cols,
+        state_word,
+        ctx: ctx_mode,
+        tool,
+        gap,
+    }
+}
+
+fn model_text(agent: &Agent, model: &str) -> String {
+    match agent.effort.as_deref().filter(|e| !e.trim().is_empty()) {
+        Some(effort) => format!("{}·{}", short_model(model), short_effort(effort)),
+        None => short_model(model),
+    }
+}
+
+fn agent_name_text(agent: &Agent, depth: usize) -> String {
+    let name = clean(agent.name.trim());
+    match agent.agent_type.as_deref().map(str::trim) {
+        Some(kind) if depth > 0 && !kind.is_empty() && kind != name => {
+            format!("{} · {name}", clean(kind))
+        }
+        _ => name,
+    }
+}
+
+/// One table data line: `(sticky group, start, end)` of the visible rows.
+#[derive(Clone, Copy, Debug)]
+struct Window {
+    sticky: Option<usize>,
+    start: usize,
+    end: usize,
+}
+
+fn max_offset(rows: &[Row], lines: usize) -> usize {
+    let n = rows.len();
+    if n <= lines || lines == 0 {
+        return 0;
+    }
+    let first = n - lines;
+    if first == 0 || lines == 1 || rows[first].is_group() {
+        first
+    } else {
+        first + 1
+    }
+}
+
+fn group_before(rows: &[Row], index: usize) -> Option<usize> {
+    (0..index).rev().find(|&i| rows[i].is_group())
+}
+
+fn window(rows: &[Row], lines: usize, offset: usize) -> Window {
+    let n = rows.len();
+    if lines == 0 {
+        return Window {
+            sticky: None,
+            start: 0,
+            end: 0,
+        };
+    }
+    if n <= lines {
+        return Window {
+            sticky: None,
+            start: 0,
+            end: n,
+        };
+    }
+    let start = offset.min(max_offset(rows, lines));
+    // A single line shows the row itself rather than its group.
+    let sticky = if start > 0 && lines > 1 && !rows[start].is_group() {
+        group_before(rows, start)
+    } else {
+        None
+    };
+    let cap = lines - usize::from(sticky.is_some());
+    Window {
+        sticky,
+        start,
+        end: (start + cap).min(n),
+    }
+}
+
+/// Keep the selection visible; otherwise leave the offset where it is.
+fn scroll_to(rows: &[Row], lines: usize, offset: &mut usize, selected: Option<usize>) {
+    *offset = (*offset).min(max_offset(rows, lines));
+    let Some(selected) = selected else {
+        return;
+    };
+    for _ in 0..4 {
+        let win = window(rows, lines, *offset);
+        if selected < win.start {
+            *offset = if selected > 0 && rows[selected - 1].is_group() {
+                selected - 1
+            } else {
+                selected
+            };
+        } else if selected >= win.end {
+            *offset += selected + 1 - win.end;
+        } else {
+            break;
+        }
+        *offset = (*offset).min(max_offset(rows, lines));
+    }
+}
+
+fn scroll_note(win: &Window, total: usize) -> Option<String> {
+    let visible = win.end - win.start;
+    if visible >= total {
+        return None;
+    }
+    let arrow = if win.start == 0 {
+        "↓"
+    } else if win.end >= total {
+        "↑"
+    } else {
+        "↕"
+    };
+    Some(format!("{}–{} of {total} {arrow}", win.start + 1, win.end))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_table(
+    buf: &mut Buffer,
+    rect: Rect,
+    view: &View<'_>,
+    state: &mut UiState,
+    ctx: &ViewContext,
+    at_ms: u64,
+    gaps: bool,
+    bordered: bool,
+) {
+    let t = ctx.theme;
+    let s = view.s;
+    if rect.height < 3 || rect.width < 8 {
+        return;
+    }
+    let mut title = Vec::new();
+    let filtered = !state.filter.is_empty() || state.searching;
+    if filtered {
+        if state.searching {
+            title.push(seg("/ ", t.s(Role::Dim)));
+            title.push(seg(format!("{}▏", clean(&state.filter)), t.s(Role::Bright)));
+        } else {
+            title.push(seg("filter ", t.s(Role::Dim)));
+            title.push(seg(
+                format!("\"{}\"", clean(&state.filter)),
+                t.s(Role::Bright),
+            ));
+        }
+        title.push(seg(
+            format!(" · {} of {}", view.agent_rows, s.agents.len()),
+            t.s(Role::Dim),
+        ));
+        if !state.searching {
+            title.push(seg(" · Esc clears", t.s(Role::Dim)));
+        }
+    }
+    let stale = is_stale(s, at_ms, ctx.interval);
+    let title_width = width_of(&title);
+    // Without a border, the rule under the header carries the title, the
+    // scroll note and the stale colour, and the cell left of the table the
+    // selection mark.
+    let (mut block, inner) = if bordered {
+        let border = if stale { Role::Red } else { Role::Track };
+        (card_block(t, title, border), card_inner(rect))
+    } else {
+        let rule = if stale { Role::Red } else { Role::Rule };
+        let block = card_block(t, title, rule).borders(Borders::TOP);
+        (
+            block,
+            Rect::new(rect.x + 1, rect.y, rect.width - 2, rect.height),
+        )
+    };
+    let frame = if bordered {
+        rect
+    } else {
+        Rect::new(inner.x, inner.y + 1, inner.width, 1)
+    };
+    let width = inner.width as usize;
+    let data_lines = inner.height.saturating_sub(2) as usize;
+    let plan = plan_columns(view, ctx, width, state.layout.spacing.into());
+
+    // Header and rule.
+    if inner.height >= 1 {
+        let mut header = Vec::new();
+        for (index, &(col, w)) in plan.cols.iter().enumerate() {
+            if index > 0 {
+                header.extend(fit(vec![], plan.gap, Align::Left));
+            }
+            let (label, align) = column_header(col, w, plan.state_word);
+            header.extend(fit(vec![seg(label, t.s(Role::Dim))], w, align));
+        }
+        put_line(buf, inner.x, inner.y, width, &Line::from(header));
+    }
+    if bordered && inner.height >= 2 {
+        put(
+            buf,
+            inner.x,
+            inner.y + 1,
+            width,
+            vec![seg("─".repeat(width), t.s(Role::Rule))],
+            Align::Left,
+        );
+    }
+    if view.agent_rows == 0 {
+        let message = if s.generation == 0 {
+            "◌ collecting…".to_owned()
+        } else if !state.filter.is_empty() {
+            format!(
+                "No sessions match \"{}\". Esc clears the filter.",
+                clean(&state.filter)
+            )
+        } else {
+            Some(no_sessions())
+                .filter(|long| long.chars().count() <= width)
+                .unwrap_or_else(|| "No sessions found.".to_owned())
+        };
+        if data_lines > 0 {
+            put(
+                buf,
+                inner.x,
+                inner.y + 2,
+                width,
+                vec![seg(message, t.s(Role::Dim))],
+                Align::Left,
+            );
+        }
+        block.render(frame, buf);
+        state.viewport = data_lines;
+        return;
+    }
+
+    // Rows, with blank gaps between groups only when everything fits.
+    let rows: Vec<Row> = if gaps {
+        let mut out = Vec::new();
+        for (index, row) in view.rows.iter().enumerate() {
+            if index > 0 && row.is_group() {
+                out.push(Row::Gap);
+            }
+            out.push(row.clone());
+        }
+        out
+    } else {
+        view.rows.clone()
+    };
+    let selected = state.selected_id.as_ref().and_then(|id| {
+        rows.iter()
+            .position(|row| matches!(row, Row::Agent(a) if &s.agents[a.index].id == id))
+    });
+    if state.viewport != data_lines && state.viewport > 0 && data_lines > 0 {
+        // Keep the selection at the same relative height across a resize.
+        if let Some(sel) = selected {
+            let rel = sel.saturating_sub(state.offset).min(state.viewport - 1);
+            let scaled = rel * data_lines / state.viewport;
+            state.offset = sel.saturating_sub(scaled.min(data_lines - 1));
+        }
+    }
+    scroll_to(&rows, data_lines, &mut state.offset, selected);
+    state.viewport = data_lines;
+    let win = window(&rows, data_lines, state.offset);
+    let lefts = group_lefts(
+        view,
+        |g, form| group_heading(g, form.sessions, form.subagents, t),
+        |g, left| title_room(view, g, left, &plan, width, t),
+        width,
+        at_ms,
+        t,
+    );
+    let draw_group = |buf: &mut Buffer, y: u16, g: &GroupRow| {
+        let left = lefts[g.home_id.as_str()].clone();
+        let host = (g.provider, g.hosts.first().copied());
+        draw_host_line(buf, (inner.x, y, width), view, left, host, &plan, t);
+    };
+    let mut y = inner.y + 2;
+    if let Some(group) = win.sticky
+        && let Row::Group(g) = &rows[group]
+    {
+        draw_group(buf, y, g);
+        y += 1;
+    }
+    for (pos, row) in rows.iter().enumerate().take(win.end).skip(win.start) {
+        match row {
+            Row::Group(g) => draw_group(buf, y, g),
+            Row::Host(provider, host) => draw_host_line(
+                buf,
+                (inner.x, y, width),
+                view,
+                vec![],
+                (*provider, Some(*host)),
+                &plan,
+                ctx.theme,
+            ),
+            Row::Agent(a) => {
+                let line = Line::from(agent_cells(view, a, &plan, ctx, at_ms));
+                put_line(buf, inner.x, y, width, &line);
+                if Some(pos) == selected {
+                    let row_rect = Rect::new(inner.x - 1, y, inner.width + 2, 1);
+                    buf.set_style(row_rect, t.selected());
+                    if let Some(cell) = buf.cell_mut((inner.x - 1, y)) {
+                        cell.set_symbol("›").set_style(t.s(Role::Bright));
+                    }
+                    // Strong text on the selected row.
+                    let (name_x, name_w) = plan.span(Col::Agent).unwrap_or((0, 0));
+                    let (name_x, name_w) = (inner.x + name_x as u16, name_w as u16);
+                    for cx in name_x..name_x + name_w {
+                        if let Some(cell) = buf.cell_mut((cx, y))
+                            && cell.symbol() != " "
+                            && cell.style().fg != t.color(Role::Shade)
+                        {
+                            cell.modifier.insert(Modifier::BOLD);
+                            if let Some(color) = t.color(Role::Bright) {
+                                cell.fg = color;
+                            }
+                        }
+                    }
+                }
+            }
+            Row::Gap => {}
+        }
+        y += 1;
+    }
+    let total = rows.len();
+    if let Some(note) = scroll_note(&win, total) {
+        let note = bottom_note(t, note);
+        block = if bordered {
+            block.title_bottom(note)
+        } else if title_width + note.width() + 2 <= frame.width as usize {
+            block.title_top(note)
+        } else {
+            // On one rule the filter's own count stands for the note.
+            block
+        };
+    }
+    block.render(frame, buf);
+}
+
+/// A column's header in `width` cells, and how the column aligns.
+fn column_header(col: Col, width: usize, state_word: bool) -> (&'static str, Align) {
+    match col {
+        Col::State => (if state_word { "STATE" } else { "" }, Align::Left),
+        Col::Surface if width >= 7 => ("SURFACE", Align::Left),
+        Col::Surface => ("SURF", Align::Left),
+        Col::Agent => ("AGENT", Align::Left),
+        Col::Last if width >= 13 => ("LAST ACTIVITY", Align::Left),
+        Col::Last => ("LAST", Align::Left),
+        Col::Context => ("CONTEXT", Align::Left),
+        Col::Model => ("MODEL", Align::Left),
+        Col::Cpu => ("CPU", Align::Left),
+        Col::Project => ("PROJECT", Align::Left),
+        Col::Mem => ("MEM", Align::Right),
+        Col::Up => ("UP", Align::Right),
+        Col::Pid => ("PID", Align::Right),
+    }
+}
+
+/// `▍CODEX · codex-work   4 sessions · 1 subagent`, the counts only with
+/// `sessions` and the subagents only with `subagents` too.
+fn group_heading(group: &GroupRow, sessions: bool, subagents: bool, t: Theme) -> Vec<Seg> {
+    let mut left = group_title_segs(group.provider, &group.profile, t);
+    if !sessions {
+        return left;
+    }
+    left.push(seg("   ", Style::default()));
+    left.push(seg(
+        plural(group.sessions, "session", "sessions"),
+        t.s(Role::Dim),
+    ));
+    if subagents && group.subagents > 0 {
+        left.push(seg(" · ", t.s(Role::Dim)));
+        left.push(seg(
+            plural(group.subagents, "subagent", "subagents"),
+            t.s(Role::Dim),
+        ));
+    }
+    left
+}
+
+/// Each group line's left part by home: its heading and the usage of its
+/// home's account, at one column for every line. A line fits
+/// where it ends within its `room`; a shared host narrows that room below
+/// `width`. Every line shows its usage in the fullest form, down to the reset
+/// time, that fits them all with whole labels and session counts. Failing
+/// that, lines narrowed by a host show no usage, and the others take the
+/// fullest form that fits them, down to a label of 8 cells and no session
+/// count. Where even that does not fit, no line shows usage. A line without
+/// usage keeps its whole heading.
+fn group_lefts<'v>(
+    view: &'v View<'_>,
+    heading: impl Fn(&GroupRow, &Form) -> Vec<Seg>,
+    room: impl Fn(&GroupRow, &[Seg]) -> usize,
+    width: usize,
+    at_ms: u64,
+    t: Theme,
+) -> HashMap<&'v str, Vec<Seg>> {
+    let groups: Vec<&GroupRow> = view
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Group(group) => Some(group),
+            _ => None,
+        })
+        .collect();
+    let accounts = accounts(&view.s.account_usage, &view.s.homes);
+    let usages: Vec<Option<GroupUsage>> = groups
+        .iter()
+        .map(|group| {
+            let account = accounts
+                .iter()
+                .find(|a| a.homes.iter().any(|(e, _)| e.home_id == group.home_id))?;
+            Some(GroupUsage::of(account, &group.home_id, at_ms, t))
+        })
+        .collect();
+    let widest = usages.iter().flatten().map(GroupUsage::label_width).max();
+    let full = Form {
+        sessions: true,
+        subagents: true,
+        long_cue: true,
+        full_state: true,
+        reset: true,
+        slot: widest.unwrap_or(0).min(20),
+    };
+    let mut forms = vec![full];
+    let steps: [fn(&mut Form); 4] = [
+        |form| form.subagents = false,
+        |form| form.long_cue = false,
+        |form| form.full_state = false,
+        |form| form.reset = false,
+    ];
+    for step in steps {
+        let mut form = forms[forms.len() - 1];
+        step(&mut form);
+        forms.push(form);
+    }
+    let whole = forms.len();
+    let last = forms[whole - 1];
+    forms.extend((8..last.slot).rev().map(|slot| Form { slot, ..last }));
+    forms.push(Form {
+        sessions: false,
+        ..forms[forms.len() - 1]
+    });
+    let lay = |form: &Form, hosts_go: bool| {
+        let headings: Vec<Vec<Seg>> = groups.iter().map(|group| heading(group, form)).collect();
+        let start = headings.iter().map(|h| width_of(h)).max().unwrap_or(0) + 3;
+        let mut lines = Vec::new();
+        for ((group, mut left), usage) in groups.iter().zip(headings).zip(&usages) {
+            if let Some(usage) = usage {
+                let segs = usage.segs(*form, t);
+                let room = room(group, &left);
+                if start + width_of(&segs) <= room {
+                    left.push(seg(" ".repeat(start - width_of(&left)), Style::default()));
+                    left.extend(segs);
+                    lines.push((group.home_id.as_str(), left));
+                    continue;
+                }
+                if !(hosts_go && room < width) {
+                    return None;
+                }
+            }
+            lines.push((group.home_id.as_str(), heading(group, &full)));
+        }
+        Some(lines)
+    };
+    let laid = widest.and_then(|_| {
+        forms[..whole]
+            .iter()
+            .find_map(|form| lay(form, false))
+            .or_else(|| forms.iter().find_map(|form| lay(form, true)))
+    });
+    laid.unwrap_or_else(|| {
+        groups
+            .iter()
+            .map(|group| (group.home_id.as_str(), heading(group, &full)))
+            .collect()
+    })
+    .into_iter()
+    .collect()
+}
+
+/// The cells a group line's `left` part may fill in a table `width` cells
+/// wide: up to its shared host's label or first column.
+fn title_room(
+    view: &View<'_>,
+    group: &GroupRow,
+    left: &[Seg],
+    plan: &ColumnPlan,
+    width: usize,
+    t: Theme,
+) -> usize {
+    let host = (group.provider, group.hosts.first().copied());
+    host_line(view, left.to_vec(), host, plan, width, t)
+        .into_iter()
+        .find(|placed| placed.piece == Piece::Title)
+        .map_or(0, |placed| placed.width)
+}
+
+/// A shared host's line: `left` from the start, then the host's CPU, memory
+/// and PID in the table's own CPU, MEM and PID columns, aligned like a
+/// session row's. `host · 3 threads` sits in the free cells just left of the
+/// first of those columns, with the PID after `host` when the PID column is
+/// not shown. The thread count goes first when `left` needs the room.
+/// Without any of those columns `host PID · 3 threads` ends at the table's
+/// last column, where the title leaves room for it.
+fn draw_host_line(
+    buf: &mut Buffer,
+    (x, y, width): (u16, u16, usize),
+    view: &View<'_>,
+    left: Vec<Seg>,
+    host: (Provider, Option<ProcessKey>),
+    plan: &ColumnPlan,
+    t: Theme,
+) {
+    // Blank the line first: the pieces below leave cells between them.
+    put(buf, x, y, width, vec![], Align::Left);
+    for placed in host_line(view, left, host, plan, width, t) {
+        put(
+            buf,
+            x + placed.x as u16,
+            y,
+            placed.width,
+            placed.segs,
+            placed.align,
+        );
+    }
+}
+
+/// What a part of a group's header line or a shared host's line holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Piece {
+    Title,
+    Label,
+    Cpu,
+    Mem,
+    Pid,
+}
+
+struct Placed {
+    piece: Piece,
+    x: usize,
+    width: usize,
+    segs: Vec<Seg>,
+    align: Align,
+}
+
+/// The pieces of [`draw_host_line`] that fit in `width` cells.
+fn host_line(
+    view: &View<'_>,
+    left: Vec<Seg>,
+    (provider, host): (Provider, Option<ProcessKey>),
+    plan: &ColumnPlan,
+    width: usize,
+    t: Theme,
+) -> Vec<Placed> {
+    let mut pieces: Vec<Placed> = Vec::new();
+    let mut label = None;
+    if let Some(host) = host {
+        let resource = view.resources.get(&host).copied();
+        let mut column = |piece, col, segs| {
+            if let Some((x, width)) = plan.span(col) {
+                pieces.push(Placed {
+                    piece,
+                    x,
+                    width,
+                    segs,
+                    align: Align::Right,
+                });
+            }
+        };
+        column(
+            Piece::Cpu,
+            Col::Cpu,
+            match resource {
+                Some(r) => cpu_segs(r, provider, t),
+                None => vec![seg("—", t.s(Role::Shade))],
+            },
+        );
+        if let Some(r) = resource {
+            column(
+                Piece::Mem,
+                Col::Mem,
+                vec![seg(bytes(r.rss_bytes), t.s(Role::Soft))],
+            );
+        }
+        column(
+            Piece::Pid,
+            Col::Pid,
+            vec![seg(host.pid.to_string(), t.s(Role::Faint))],
+        );
+        let pid = plan.span(Col::Pid);
+        // The label ends just left of the first host column, or without any
+        // of them at the end of the table's last column.
+        let end = match pieces.iter().map(|piece| piece.x).min() {
+            Some(anchor) => anchor.saturating_sub(plan.gap),
+            None => plan.end().min(width),
+        };
+        let mut segs = vec![seg("host", t.s(Role::Dim))];
+        if pid.is_none() {
+            segs.push(seg(format!(" {}", host.pid), t.s(Role::Faint)));
+        }
+        let threads = view.host_roots.get(&host).copied().unwrap_or(0);
+        let note = seg(
+            format!(" · {}", plural(threads, "thread", "threads")),
+            t.s(Role::Dim),
+        );
+        // The thread count goes first when the title needs the room.
+        if width_of(&left) + 2 + width_of(&segs) + tw(&note.text) <= end {
+            segs.push(note);
+        }
+        // Without room for the label, the title keeps the line, and without
+        // host columns the label never cuts the title. A line of its own
+        // always shows the label, cut when it must be.
+        label = if left.is_empty() {
+            let shown = width_of(&segs).min(end);
+            Some((end - shown, segs))
+        } else if pieces.is_empty() && width_of(&left) + 2 + width_of(&segs) > end {
+            None
+        } else {
+            end.checked_sub(width_of(&segs) + 2)
+                .map(|start| (start + 2, segs))
+        };
+    }
+    // The title gives way to the host's label and values, never the other
+    // way round.
+    let room = match &label {
+        Some((start, _)) => start.saturating_sub(2),
+        None => pieces
+            .iter()
+            .map(|piece| piece.x.saturating_sub(1))
+            .min()
+            .unwrap_or(width),
+    };
+    if !left.is_empty() {
+        pieces.insert(
+            0,
+            Placed {
+                piece: Piece::Title,
+                x: 0,
+                width: room.min(width),
+                segs: left,
+                align: Align::Left,
+            },
+        );
+    }
+    if let Some((start, segs)) = label {
+        let shown = width_of(&segs).min(width - start.min(width));
+        pieces.push(Placed {
+            piece: Piece::Label,
+            x: start,
+            width: shown,
+            segs,
+            align: Align::Left,
+        });
+    }
+    pieces.retain(|placed| placed.x + placed.width <= width);
+    pieces
+}
+
+/// A process's CPU cell: its sparkline of known rates, right-aligned in
+/// seven cells, and its percentage, `—` while no rate is known.
+fn cpu_segs(r: &ResourceUsage, provider: Provider, t: Theme) -> Vec<Seg> {
+    let spark = sparkline(&r.cpu_history, 7, t.provider_detail(provider), t);
+    let mut segs = Vec::new();
+    if spark.len() < 7 {
+        segs.push(seg(" ".repeat(7 - spark.len()), Style::default()));
+    }
+    segs.extend(spark);
+    segs.push(match r.cpu_percent {
+        Some(cpu) => seg(format!(" {:>4}", percent(cpu)), t.s(cpu_role(cpu))),
+        None => seg(format!(" {:>4}", "—"), t.s(Role::Shade)),
+    });
+    segs
+}
+
+/// `▍CODEX · codex-work`: the provider in bold, a named profile in the same hue.
+fn group_title_segs(provider: Provider, profile: &str, t: Theme) -> Vec<Seg> {
+    let role = t.provider(provider);
+    let title = group_title(provider, profile);
+    let mut segs = vec![seg("▍", t.s(role))];
+    match title.split_once(" · ") {
+        Some((base, rest)) => {
+            segs.push(seg(base.to_owned(), t.bold(role)));
+            segs.push(seg(format!(" · {rest}"), t.s(role)));
+        }
+        None => segs.push(seg(title, t.bold(role))),
+    }
+    segs
+}
+
+fn agent_cells(
+    view: &View<'_>,
+    row: &AgentRow,
+    plan: &ColumnPlan,
+    ctx: &ViewContext,
+    at_ms: u64,
+) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    for (index, &(col, width)) in plan.cols.iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::raw(" ".repeat(plan.gap)));
+        }
+        let (segs, align) = cell(view, row, plan, col, width, ctx, at_ms);
+        spans.extend(fit(segs, width, align));
+    }
+    spans
+}
+
+fn state_segs(view: &View<'_>, index: usize, word: bool, t: Theme, at_ms: u64) -> Vec<Seg> {
+    let agent = &view.s.agents[index];
+    let shown = view.shown[index];
+    let style = if agent.liveness == Liveness::Reported {
+        t.soft(shown.role())
+    } else {
+        t.s(shown.role())
+    };
+    let glyph = if shown == Shown::Working {
+        spinner(agent, at_ms)
+    } else {
+        shown.glyph()
+    };
+    let glyph_style = if agent.liveness == Liveness::Reported {
+        style.remove_modifier(Modifier::ITALIC)
+    } else {
+        style
+    };
+    let mut segs = vec![seg(glyph, glyph_style)];
+    if word {
+        segs.push(seg(format!(" {}", shown.label()), style));
+    }
+    segs
+}
+
+/// Last activity: green within 10 s, bright within 5 min, then subdued.
+fn last_age_role(ago_ms: u64) -> Role {
+    if ago_ms < 10_000 {
+        Role::Green
+    } else if ago_ms < 300_000 {
+        Role::Text
+    } else {
+        Role::Subtle
+    }
+}
+
+/// CPU percentages under 1% recede.
+fn cpu_role(cpu: f32) -> Role {
+    if cpu >= 1.0 { Role::Text } else { Role::Dim }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cell(
+    view: &View<'_>,
+    row: &AgentRow,
+    plan: &ColumnPlan,
+    col: Col,
+    width: usize,
+    ctx: &ViewContext,
+    at_ms: u64,
+) -> (Vec<Seg>, Align) {
+    let t = ctx.theme;
+    let agent = &view.s.agents[row.index];
+    let shade_dash = || vec![seg("—", t.s(Role::Shade))];
+    // A stopped process recedes: its name, project and model turn dim.
+    let stopped = view.shown[row.index] == Shown::Suspended;
+    match col {
+        Col::State => (
+            state_segs(view, row.index, plan.state_word, t, at_ms),
+            Align::Left,
+        ),
+        Col::Agent => {
+            let prefix = tree_prefix(row);
+            let mut segs = vec![seg(prefix.clone(), t.s(Role::Track))];
+            let name_style = if stopped {
+                t.s(Role::Dim)
+            } else if row.depth == 0 {
+                t.bold(Role::Bright)
+            } else {
+                t.s(Role::Text)
+            };
+            let name = clean(agent.name.trim());
+            match agent.agent_type.as_deref().map(str::trim) {
+                Some(kind) if row.depth > 0 && !kind.is_empty() && kind != name => {
+                    segs.push(seg(clean(kind), t.s(t.provider_detail(agent.provider))));
+                    segs.push(seg(" · ", t.s(Role::Dim)));
+                    segs.push(seg(name, name_style));
+                }
+                _ => segs.push(seg(name, name_style)),
+            }
+            (segs, Align::Left)
+        }
+        Col::Surface => match &view.surface[row.index] {
+            Some(surface) => (
+                vec![seg(
+                    surface.clone(),
+                    t.s(if stopped { Role::Dim } else { Role::Subtle }),
+                )],
+                Align::Left,
+            ),
+            None if row.depth == 0 => (shade_dash(), Align::Left),
+            None => (vec![], Align::Left),
+        },
+        Col::Last => {
+            let mut segs = match agent.last_activity_ms {
+                Some(at) => {
+                    let ago = at_ms.saturating_sub(at);
+                    vec![seg(format!("{:>4}", age(ago)), t.s(last_age_role(ago)))]
+                }
+                None => vec![seg("   —", t.s(Role::Shade))],
+            };
+            if plan.tool
+                && let Some(tool) = &agent.last_tool
+            {
+                segs.push(seg("  ", Style::default()));
+                let role = if view.shown[row.index] == Shown::Working {
+                    Role::Purple
+                } else {
+                    Role::Subtle
+                };
+                segs.push(seg(
+                    truncate(&tool_label(tool), width.saturating_sub(6)),
+                    t.s(role),
+                ));
+            }
+            (segs, Align::Left)
+        }
+        Col::Context => (context_segs(agent, plan.ctx, t), Align::Left),
+        Col::Model => match &agent.model {
+            Some(model) => {
+                let short = short_model(model);
+                let effort = agent
+                    .effort
+                    .as_deref()
+                    .filter(|e| !e.trim().is_empty())
+                    .map(short_effort);
+                let role = if stopped { Role::Dim } else { Role::Accent };
+                let mut segs = vec![seg(short.clone(), t.s(role))];
+                if let Some(effort) = effort
+                    && tw(&short) + 1 + tw(&effort) <= width
+                {
+                    segs.push(seg("·", t.s(Role::Dim)));
+                    segs.push(seg(effort, t.s(role)));
+                }
+                (segs, Align::Left)
+            }
+            None => (shade_dash(), Align::Left),
+        },
+        Col::Cpu => match view.owned(row.index) {
+            Owned::Own(Some(r)) => (cpu_segs(r, agent.provider, t), Align::Right),
+            Owned::Own(None) => (shade_dash(), Align::Right),
+            Owned::Hosted(host) => (
+                vec![seg(format!("↳ {}", host.pid), t.s(Role::Dim))],
+                Align::Left,
+            ),
+            Owned::InParent => (vec![], Align::Left),
+        },
+        Col::Project => match (&agent.project, row.depth) {
+            (Some(project), 0) => (
+                vec![seg(
+                    short_path(project, ctx.home.as_deref(), width),
+                    t.s(if stopped { Role::Dim } else { Role::Soft }),
+                )],
+                Align::Left,
+            ),
+            _ => (vec![], Align::Left),
+        },
+        Col::Mem => match view.owned(row.index) {
+            Owned::Own(Some(r)) => (vec![seg(bytes(r.rss_bytes), t.s(Role::Soft))], Align::Right),
+            _ => (vec![], Align::Right),
+        },
+        Col::Up => match agent.started_at_ms {
+            Some(start) => (
+                vec![seg(age(at_ms.saturating_sub(start)), t.s(Role::Subtle))],
+                Align::Right,
+            ),
+            None => (shade_dash(), Align::Right),
+        },
+        Col::Pid => match view.owned(row.index) {
+            Owned::Own(_) => (
+                vec![seg(agent.owner.pid.to_string(), t.s(Role::Faint))],
+                Align::Right,
+            ),
+            _ => (vec![], Align::Right),
+        },
+    }
+}
+
+/// Green below 60%, yellow from 60%, red from 90%.
+fn severity(fraction: f64) -> Role {
+    if fraction >= 0.9 {
+        Role::Red
+    } else if fraction >= 0.6 {
+        Role::Yellow
+    } else {
+        Role::Green
+    }
+}
+
+/// A heavy-line meter: the filled part in its severity color on an empty
+/// track. Without color the empty cells use a thin line instead.
+fn meter(fraction: f64, cells: usize, t: Theme) -> Vec<Seg> {
+    let fraction = fraction.clamp(0.0, 1.0);
+    let mut filled = (fraction * cells as f64).round() as usize;
+    if fraction > 0.0 {
+        filled = filled.max(1);
+    }
+    vec![
+        seg("━".repeat(filled), t.s(severity(fraction))),
+        seg(empty_track(t).repeat(cells - filled), t.s(Role::Track)),
+    ]
+}
+
+fn empty_track(t: Theme) -> &'static str {
+    if t.palette == Palette::Mono {
+        "─"
+    } else {
+        "━"
+    }
+}
+
+/// Fixed slots for every provider: `bar(5) tokens(5) percent(4) +output`,
+/// for example `━━━━━   59k   6% +3.4k`.
+fn context_segs(agent: &Agent, mode: CtxMode, t: Theme) -> Vec<Seg> {
+    let width = ctx_width(mode);
+    if let Some(writer) = agent.shared_with {
+        let text = if width >= 14 {
+            format!("↳ shared {}", writer.pid)
+        } else {
+            format!("↳ {}", writer.pid)
+        };
+        return vec![seg(text, t.s(Role::Shade))];
+    }
+    let meter_on = mode != CtxMode::NoMeter;
+    let usage = &agent.usage;
+    let mut segs = Vec::new();
+    match (
+        usage.context_tokens,
+        usage.context_capacity.filter(|&c| c > 0),
+    ) {
+        (Some(used), Some(capacity)) => {
+            let fraction = used as f64 / capacity as f64;
+            if meter_on {
+                segs.extend(meter(fraction, 5, t));
+                segs.push(seg(" ", Style::default()));
+            }
+            segs.push(seg(format!("{:>5}", tokens(used)), t.s(Role::Text)));
+            segs.push(seg(
+                format!(" {:>4}", format!("{:.0}%", fraction * 100.0)),
+                t.s(Role::Dim),
+            ));
+        }
+        (Some(used), None) => {
+            if meter_on {
+                segs.push(seg("╌╌╌╌╌", t.s(Role::Track)));
+                segs.push(seg(" ", Style::default()));
+            }
+            segs.push(seg(format!("{:>5}", tokens(used)), t.s(Role::Text)));
+            segs.push(seg("    ?", t.s(Role::Shade)));
+        }
+        (None, _) => {
+            let pad = if meter_on { 6 } else { 0 };
+            segs.push(seg(
+                format!("{}{:>5}", " ".repeat(pad), "—"),
+                t.s(Role::Shade),
+            ));
+        }
+    }
+    if mode == CtxMode::Full
+        && usage.context_tokens.is_some()
+        && let Some(out) = usage.output_since_start.filter(|&n| n > 0)
+    {
+        segs.push(seg(format!(" {}", out_tokens(out)), t.s(Role::Green)));
+    }
+    segs
+}
+
+// ---------------------------------------------------------------------------
+// Events, helpers and coverage cards
+// ---------------------------------------------------------------------------
+
+/// Events newest first, even if a producer stored them in another order.
+fn sorted_events(snapshot: &Snapshot) -> Vec<&ttam_core::model::Event> {
+    let mut events: Vec<_> = snapshot.events.iter().collect();
+    events.sort_by_key(|event| std::cmp::Reverse(event.at_ms));
+    events
+}
+
+/// One event: its age, its mark and what happened. `spacing` widens the gaps
+/// around the mark.
+fn event_segs(event: &ttam_core::model::Event, at_ms: u64, t: Theme, spacing: usize) -> Vec<Seg> {
+    let label = if event.label.trim().is_empty() {
+        clean(&event.message)
+    } else {
+        clean(event.label.trim())
+    };
+    let (mark, role, verb) = match event.kind {
+        EventKind::Started => ("▲", Role::Green, "started".to_owned()),
+        EventKind::Ended => ("▼", Role::Red, "ended".to_owned()),
+        EventKind::State => {
+            let word = event
+                .message
+                .strip_prefix(&format!("{}: ", event.label))
+                .map(str::trim)
+                .filter(|w| !w.is_empty() && !event.label.is_empty())
+                .unwrap_or("changed state");
+            let (mark, role) = match word {
+                "waiting" => ("◆", Role::Yellow),
+                "suspended" => ("‖", Role::Purple),
+                _ => ("◇", Role::Dim),
+            };
+            (mark, role, clean(word))
+        }
+    };
+    let pad = " ".repeat(1 + spacing);
+    let mut segs = vec![
+        seg(
+            format!("{:>4}", age(at_ms.saturating_sub(event.at_ms))),
+            t.s(Role::Dim),
+        ),
+        seg(format!("{pad}{mark}{pad}"), t.s(role)),
+    ];
+    if let Some(provider) = event.provider {
+        segs.push(seg(provider.label(), t.s(t.provider_detail(provider))));
+        segs.push(seg(" · ", t.s(Role::Dim)));
+    }
+    let unlabelled = event.label.trim().is_empty();
+    segs.push(seg(label, t.s(Role::Text)));
+    if !unlabelled {
+        segs.push(seg(format!(" {verb}"), t.s(Role::Subtle)));
+    }
+    segs
+}
+
+fn draw_events_card(
+    buf: &mut Buffer,
+    rect: Rect,
+    view: &View<'_>,
+    ctx: &ViewContext,
+    (at_ms, spacing): (u64, usize),
+    shown: usize,
+) {
+    let t = ctx.theme;
+    let events = sorted_events(view.s);
+    let more = events.len().saturating_sub(shown);
+    let title = card_title(t, "EVENTS", (more > 0).then(|| format!("{more} more · E")));
+    let block = card_block(t, title, Role::Track);
+    let inner = card_inner(rect);
+    if events.is_empty() {
+        put(
+            buf,
+            inner.x,
+            inner.y,
+            inner.width as usize,
+            vec![seg(
+                "No starts or exits since TTAM opened.",
+                t.s(Role::Shade),
+            )],
+            Align::Left,
+        );
+    }
+    for (index, event) in events
+        .iter()
+        .take(shown.min(inner.height as usize))
+        .enumerate()
+    {
+        put(
+            buf,
+            inner.x,
+            inner.y + index as u16,
+            inner.width as usize,
+            event_segs(event, at_ms, t, spacing),
+            Align::Left,
+        );
+    }
+    block.render(rect, buf);
+}
+
+/// One helper: its mark, label, detail, memory and PID, with `gap` cells
+/// between the columns.
+fn helper_line(
+    helper: &ttam_core::model::Helper,
+    label_w: usize,
+    width: usize,
+    gap: usize,
+    t: Theme,
+) -> Vec<Span<'static>> {
+    let [mark, label, detail, mem, pid] = helper_segs(helper, t);
+    let pid_w = pid.text.len().max(5);
+    let detail_w = width.saturating_sub(2 + label_w + gap + gap + 5 + gap + pid_w);
+    let space = || Span::raw(" ".repeat(gap));
+    let mut spans = fit(vec![mark], 2, Align::Left);
+    spans.extend(fit(vec![label], label_w, Align::Left));
+    spans.push(space());
+    spans.extend(fit(vec![detail], detail_w, Align::Left));
+    spans.push(space());
+    spans.extend(fit(vec![mem], 5, Align::Right));
+    spans.push(space());
+    spans.extend(fit(vec![pid], pid_w, Align::Right));
+    spans
+}
+
+/// A helper's mark, label, detail, memory and PID.
+fn helper_segs(helper: &ttam_core::model::Helper, t: Theme) -> [Seg; 5] {
+    let role = helper.provider.map_or(Role::Dim, |p| t.provider(p));
+    [
+        seg("■ ", t.s(role)),
+        seg(clean(&helper.label), t.s(Role::Text)),
+        seg(
+            clean(helper.detail.as_deref().unwrap_or("")),
+            t.s(Role::Dim),
+        ),
+        seg(bytes(helper.rss_bytes), t.s(Role::Soft)),
+        seg(helper.owner.pid.to_string(), t.s(Role::Faint)),
+    ]
+}
+
+fn draw_helpers_card(
+    buf: &mut Buffer,
+    rect: Rect,
+    view: &View<'_>,
+    ctx: &ViewContext,
+    spacing: usize,
+) {
+    let t = ctx.theme;
+    let s = view.s;
+    let block = card_block(
+        t,
+        card_title(t, "HELPERS", Some("not counted as agents".into())),
+        Role::Track,
+    );
+    let inner = card_inner(rect);
+    let width = inner.width as usize;
+    let label_w = s
+        .helpers
+        .iter()
+        .map(|h| tw(&clean(&h.label)))
+        .max()
+        .unwrap_or(0)
+        .min(26)
+        .min(width / 2);
+    for (index, helper) in s.helpers.iter().take(HELPERS_MAX).enumerate() {
+        if index as u16 >= inner.height {
+            break;
+        }
+        let line = Line::from(helper_line(helper, label_w, width, GAP + spacing, t));
+        put_line(buf, inner.x, inner.y + index as u16, width, &line);
+    }
+    if s.helpers.len() > HELPERS_MAX && (HELPERS_MAX as u16) < inner.height {
+        put(
+            buf,
+            inner.x,
+            inner.y + HELPERS_MAX as u16,
+            width,
+            vec![seg(
+                format!("+{} more", s.helpers.len() - HELPERS_MAX),
+                t.s(Role::Shade),
+            )],
+            Align::Left,
+        );
+    }
+    block.render(rect, buf);
+}
+
+fn coverage_mark(severity: Severity, t: Theme) -> Seg {
+    match severity {
+        Severity::Info => seg("○", t.s(Role::Dim)),
+        Severity::Warning => seg("◐", t.s(Role::Yellow)),
+        Severity::Error => seg("✗", t.s(Role::Red)),
+    }
+}
+
+fn exit_text(interval: Duration) -> String {
+    format!(
+        "exits are detected at the next collection (every {})",
+        interval_text(interval)
+    )
+}
+
+fn interval_text(interval: Duration) -> String {
+    let ms = interval.as_millis();
+    if ms.is_multiple_of(1000) {
+        format!("{} s", ms / 1000)
+    } else {
+        format!("{:.2} s", interval.as_secs_f64())
+    }
+}
+
+/// The COVERAGE card's lines: when exits are seen, then at most `max` notes,
+/// gaps first.
+fn coverage_lines(
+    view: &View<'_>,
+    ctx: &ViewContext,
+    width: usize,
+    max: usize,
+) -> Vec<Line<'static>> {
+    let t = ctx.theme;
+    let items = coverage_items(view.s, ctx.interval, t);
+    let notes = items.len() - 1;
+    let mut lines: Vec<Line<'static>> = items
+        .into_iter()
+        .take(1 + max)
+        .map(|segs| Line::from(fit(segs, width, Align::Left)))
+        .collect();
+    if notes > max {
+        lines.push(Line::from(fit(
+            vec![seg(
+                format!("+{} more · ttam doctor lists all", notes - max),
+                t.s(Role::Shade),
+            )],
+            width,
+            Align::Left,
+        )));
+    }
+    lines
+}
+
+/// What COVERAGE says: when exits are seen, then every note, gaps first.
+fn coverage_items(s: &Snapshot, interval: Duration, t: Theme) -> Vec<Vec<Seg>> {
+    let mut items = vec![vec![
+        seg("○ ", t.s(Role::Dim)),
+        seg(exit_text(interval), t.s(Role::Subtle)),
+    ]];
+    let mut diagnostics: Vec<_> = s.diagnostics.iter().collect();
+    // Gaps first, then notes.
+    diagnostics.sort_by_key(|d| match d.severity {
+        Severity::Error => 0,
+        Severity::Warning => 1,
+        Severity::Info => 2,
+    });
+    items.extend(diagnostics.into_iter().map(|diagnostic| {
+        vec![
+            coverage_mark(diagnostic.severity, t),
+            seg(
+                format!(" {}", source_name(&diagnostic.source)),
+                t.s(Role::Subtle),
+            ),
+            seg("  ", Style::default()),
+            seg(
+                clean(&diagnostic.message),
+                t.s(if diagnostic.severity == Severity::Info {
+                    Role::Dim
+                } else {
+                    Role::Text
+                }),
+            ),
+        ]
+    }));
+    items
+}
+
+/// COVERAGE's title: how many of its notes are gaps.
+fn coverage_title(s: &Snapshot, t: Theme) -> Vec<Seg> {
+    let gaps = s
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity != Severity::Info)
+        .count();
+    card_title(
+        t,
+        "COVERAGE",
+        (gaps > 0).then(|| plural(gaps, "gap", "gaps")),
+    )
+}
+
+fn draw_coverage_card(buf: &mut Buffer, rect: Rect, view: &View<'_>, ctx: &ViewContext) {
+    let t = ctx.theme;
+    let block = card_block(t, coverage_title(view.s, t), Role::Track);
+    let inner = card_inner(rect);
+    for (index, line) in coverage_lines(view, ctx, inner.width as usize, COVERAGE_MAX)
+        .iter()
+        .take(inner.height as usize)
+        .enumerate()
+    {
+        put_line(
+            buf,
+            inner.x,
+            inner.y + index as u16,
+            inner.width as usize,
+            line,
+        );
+    }
+    block.render(rect, buf);
+}
+
+// ---------------------------------------------------------------------------
+// Details
+// ---------------------------------------------------------------------------
+
+struct Field {
+    label: &'static str,
+    value: String,
+    role: Role,
+}
+
+fn field(label: &'static str, value: impl Into<String>, role: Role) -> Field {
+    Field {
+        label,
+        value: value.into(),
+        role,
+    }
+}
+
+struct Section {
+    title: &'static str,
+    fields: Vec<Field>,
+}
+
+fn session_short(id: &str) -> String {
+    let id = clean(id.trim());
+    if tw(&id) > 12 {
+        format!("{}…", take_width(&id, 8).0)
+    } else {
+        id
+    }
+}
+
+fn detail_sections(view: &View<'_>, index: usize, ctx: &ViewContext, at_ms: u64) -> Vec<Section> {
+    let s = view.s;
+    let agent = &s.agents[index];
+    let ago = |at: u64| format!("{} ago", age(at_ms.saturating_sub(at)));
+    let mut identity = Vec::new();
+    if let Some(kind) = &agent.agent_type {
+        identity.push(field("type", clean(kind), Role::Text));
+    }
+    identity.push(field(
+        "liveness",
+        match agent.liveness {
+            Liveness::Confirmed => "verified · exact live process identity",
+            Liveness::Reported => "reported by the provider · parent process verified",
+        },
+        Role::Text,
+    ));
+    let threads = view.host_roots.get(&agent.owner).copied().unwrap_or(0);
+    let pid = match view.owned(index) {
+        Owned::Own(_) => agent.owner.pid.to_string(),
+        Owned::Hosted(host) => format!(
+            "{} · host shared by {}",
+            host.pid,
+            plural(threads, "thread", "threads")
+        ),
+        Owned::InParent => format!("{} · inside the parent process", agent.owner.pid),
+    };
+    identity.push(field("pid", pid, Role::Text));
+    identity.push(field(
+        "session",
+        session_short(&agent.conversation.session_id),
+        Role::Text,
+    ));
+    identity.push(field(
+        "version",
+        agent
+            .version
+            .as_deref()
+            .map(clean)
+            .unwrap_or_else(|| "—".into()),
+        Role::Text,
+    ));
+    identity.push(field(
+        "surface",
+        match &agent.surface_source {
+            Some(source) if agent.surface.is_some() => format!(
+                "{} · {}",
+                surface_label(agent.surface.as_deref()),
+                clean(source)
+            ),
+            _ => surface_label(agent.surface.as_deref()),
+        },
+        Role::Text,
+    ));
+    identity.push(field(
+        "uptime",
+        agent
+            .started_at_ms
+            .map(|at| age(at_ms.saturating_sub(at)))
+            .unwrap_or_else(|| "—".into()),
+        Role::Text,
+    ));
+    identity.push(field("evidence", clean(&agent.evidence), Role::Subtle));
+
+    let shown = view.shown[index];
+    let mut activity = vec![field(
+        "state",
+        if shown == Shown::Quiet {
+            format!(
+                "quiet · reported {} with no activity for 15 min",
+                agent.activity.label()
+            )
+        } else {
+            shown.label().to_owned()
+        },
+        shown.role(),
+    )];
+    activity.push(field("source", clean(&agent.activity_source), Role::Subtle));
+    activity.push(field(
+        "last",
+        match (agent.last_activity_ms, &agent.last_tool) {
+            (Some(at), Some(tool)) => format!("{} · {}", ago(at), tool_label(tool)),
+            (Some(at), None) => ago(at),
+            (None, Some(tool)) => tool_label(tool),
+            (None, None) => "—".into(),
+        },
+        Role::Text,
+    ));
+    activity.push(field(
+        "model",
+        agent
+            .model
+            .as_deref()
+            .map(clean)
+            .unwrap_or_else(|| "—".into()),
+        if agent.model.is_some() {
+            Role::Accent
+        } else {
+            Role::Shade
+        },
+    ));
+    activity.push(field(
+        "effort",
+        agent
+            .effort
+            .as_deref()
+            .map(clean)
+            .unwrap_or_else(|| "—".into()),
+        Role::Text,
+    ));
+    activity.push(field(
+        "project",
+        agent
+            .project
+            .as_deref()
+            .map(|p| short_path(p, ctx.home.as_deref(), usize::MAX))
+            .unwrap_or_else(|| "—".into()),
+        Role::Subtle,
+    ));
+    if let Some(parent) = agent
+        .parent_id
+        .as_ref()
+        .and_then(|id| s.agents.iter().find(|a| &a.id == id))
+    {
+        activity.push(field("parent", clean(&parent.name), Role::Text));
+    }
+
+    let mut resources = Vec::new();
+    match view.owned(index) {
+        Owned::Own(Some(r)) => resources.push(field(
+            "cpu/mem",
+            format!("{} · {}", cpu_text(r.cpu_percent), bytes(r.rss_bytes)),
+            Role::Text,
+        )),
+        Owned::Own(None) => resources.push(field("cpu/mem", "— · not measured", Role::Shade)),
+        Owned::Hosted(host) => {
+            let numbers = view
+                .resources
+                .get(&host)
+                .map(|r| format!(" · {} · {}", cpu_text(r.cpu_percent), bytes(r.rss_bytes)))
+                .unwrap_or_default();
+            resources.push(field(
+                "cpu/mem",
+                format!(
+                    "host {}{numbers} · counted once for {}",
+                    host.pid,
+                    plural(threads, "thread", "threads")
+                ),
+                Role::Text,
+            ));
+        }
+        Owned::InParent => resources.push(field(
+            "cpu/mem",
+            "counted on the parent process",
+            Role::Subtle,
+        )),
+    }
+    let usage = &agent.usage;
+    let context = match (
+        usage.context_tokens,
+        usage.context_capacity.filter(|&c| c > 0),
+    ) {
+        (Some(used), Some(capacity)) => format!(
+            "{} of {} ({:.0}%)",
+            tokens(used),
+            tokens(capacity),
+            used as f64 * 100.0 / capacity as f64
+        ),
+        (Some(used), None) => format!("{} · window unknown", tokens(used)),
+        (None, _) if agent.shared_with.is_some() => "accounted to the writing process".into(),
+        (None, _) => "unknown".into(),
+    };
+    let mut context = context;
+    if let Some(source) = &usage.context_source {
+        context.push_str(&format!(" · {}", clean(source)));
+    }
+    if let Some(at) = usage.context_observed_at_ms {
+        context.push_str(&format!(" · {}", ago(at)));
+    }
+    resources.push(field("context", context, Role::Text));
+    // The capacity behind the percentage and where it came from.
+    match (
+        usage.context_capacity.filter(|&c| c > 0),
+        &usage.context_capacity_source,
+    ) {
+        (Some(capacity), source) => resources.push(field(
+            "window",
+            format!(
+                "{} · {}",
+                tokens(capacity),
+                source
+                    .as_deref()
+                    .map(clean)
+                    .unwrap_or_else(|| "source not recorded".into())
+            ),
+            Role::Text,
+        )),
+        (None, _) if usage.context_tokens.is_some() => resources.push(field(
+            "window",
+            "unknown · no measured or documented capacity, so no %",
+            Role::Subtle,
+        )),
+        (None, _) => {}
+    }
+    resources.push(match usage.output_since_start {
+        Some(n) => field(
+            "output",
+            format!("{} since TTAM started", out_tokens(n)),
+            Role::Green,
+        ),
+        None => field("output", "—", Role::Shade),
+    });
+    if let Some(total) = usage.stored_total_tokens {
+        resources.push(field(
+            "stored",
+            format!("{} tokens · historical total, not context", tokens(total)),
+            Role::Subtle,
+        ));
+    }
+    if let Some(source) = &usage.source {
+        resources.push(field("usage", clean(source), Role::Dim));
+    }
+    if let Some(writer) = agent.shared_with {
+        resources.push(field(
+            "shared",
+            format!("conversation written by PID {}", writer.pid),
+            Role::Subtle,
+        ));
+    }
+    for note in agent.notes.iter().take(8) {
+        resources.push(field("note", clean(note), Role::Subtle));
+    }
+    vec![
+        Section {
+            title: "IDENTITY",
+            fields: identity,
+        },
+        Section {
+            title: "ACTIVITY",
+            fields: activity,
+        },
+        Section {
+            title: "RESOURCES AND USAGE",
+            fields: resources,
+        },
+    ]
+}
+
+const LABEL_W: usize = 10;
+
+fn field_line(f: &Field, width: usize, t: Theme) -> Line<'static> {
+    Line::from(fit(
+        vec![
+            seg(format!("{:<LABEL_W$}", f.label), t.s(Role::Dim)),
+            seg(f.value.clone(), t.s(f.role)),
+        ],
+        width,
+        Align::Left,
+    ))
+}
+
+fn wrapped_field(f: &Field, width: usize, t: Theme) -> Vec<Line<'static>> {
+    let value_w = width.saturating_sub(LABEL_W).max(8);
+    wrap(&f.value, value_w)
+        .into_iter()
+        .enumerate()
+        .map(|(index, part)| {
+            let label = if index == 0 { f.label } else { "" };
+            Line::from(vec![
+                Span::styled(format!("{label:<LABEL_W$}"), t.s(Role::Dim)),
+                Span::styled(part, t.s(f.role)),
+            ])
+        })
+        .collect()
+}
+
+struct DetailsCard {
+    title: Vec<Seg>,
+    /// Each column's lines and width. The columns share the card's width:
+    /// cells that do not divide evenly go to the first ones.
+    columns: Vec<(Vec<Line<'static>>, usize)>,
+    /// Cells between the columns.
+    gap: usize,
+}
+
+impl DetailsCard {
+    /// The selected session's card. `None` while nothing is selected.
+    fn build(
+        view: &View<'_>,
+        state: &UiState,
+        ctx: &ViewContext,
+        at_ms: u64,
+        width: usize,
+    ) -> Option<Self> {
+        let t = ctx.theme;
+        let index = state
+            .selected_id
+            .as_ref()
+            .and_then(|id| view.s.agents.iter().position(|a| &a.id == id))?;
+        let sections = detail_sections(view, index, ctx, at_ms);
+        let gap = 3 + usize::from(state.layout.spacing);
+        // Three columns when wide, two at medium widths, else one.
+        let count = if width >= 108 {
+            3
+        } else if width >= 72 {
+            2
+        } else {
+            1
+        };
+        let cells = width.saturating_sub(gap * (count - 1));
+        let col_w = |index: usize| cells / count + usize::from(index < cells % count);
+        let section_lines = |section: &Section, w: usize| {
+            let mut lines = vec![Line::from(fit(
+                vec![seg(section.title, t.bold(Role::Subtle))],
+                w,
+                Align::Left,
+            ))];
+            lines.extend(section.fields.iter().map(|f| field_line(f, w, t)));
+            lines
+        };
+        let stack = |sections: &[Section], w: usize| {
+            let mut all = Vec::new();
+            for (index, section) in sections.iter().enumerate() {
+                if index > 0 {
+                    all.push(Line::default());
+                }
+                all.extend(section_lines(section, w));
+            }
+            all
+        };
+        let columns = match count {
+            3 => sections
+                .iter()
+                .enumerate()
+                .map(|(index, section)| (section_lines(section, col_w(index)), col_w(index)))
+                .collect(),
+            2 => vec![
+                (section_lines(&sections[0], col_w(0)), col_w(0)),
+                (stack(&sections[1..], col_w(1)), col_w(1)),
+            ],
+            _ => vec![(stack(&sections, col_w(0)), col_w(0))],
+        };
+        let agent = &view.s.agents[index];
+        Some(Self {
+            title: card_title(t, "DETAILS", Some(truncate(&clean(&agent.name), 40))),
+            columns,
+            gap,
+        })
+    }
+
+    fn height(&self) -> usize {
+        self.columns
+            .iter()
+            .map(|(lines, _)| lines.len())
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn draw(&self, buf: &mut Buffer, rect: Rect, t: Theme, clipped: bool) {
+        let mut block = card_block(t, self.title.clone(), Role::Track);
+        if clipped {
+            block = block.title_bottom(bottom_note(t, "Enter: full view ↓".into()));
+        }
+        let inner = card_inner(rect);
+        let mut x = inner.x;
+        for (column, col_w) in &self.columns {
+            let visible = inner.height as usize;
+            for (row, line) in column.iter().take(visible).enumerate() {
+                // Never leave a section heading without any of its fields.
+                let heading = line.spans.first().is_some_and(|span| {
+                    !span.content.trim().is_empty()
+                        && span
+                            .content
+                            .chars()
+                            .all(|c| c.is_ascii_uppercase() || c == ' ')
+                });
+                if heading && row + 1 == visible && column.len() > visible {
+                    continue;
+                }
+                put_line(buf, x, inner.y + row as u16, *col_w, line);
+            }
+            x += (col_w + self.gap) as u16;
+        }
+        block.render(rect, buf);
+    }
+}
+
+/// A full-body scrollable panel: details, all events, usage details.
+fn draw_scroll_panel(
+    buf: &mut Buffer,
+    body: Rect,
+    title: Vec<Seg>,
+    build: impl FnOnce(usize) -> Vec<Line<'static>>,
+    scroll: &mut usize,
+    t: Theme,
+) {
+    let bordered = body.width >= 24 && body.height >= 5;
+    let (outer, content) = if bordered {
+        let margin = u16::from(body.width >= 40);
+        let outer = Rect::new(
+            body.x + margin,
+            body.y,
+            body.width - 2 * margin,
+            body.height,
+        );
+        (outer, card_inner(outer))
+    } else {
+        put(
+            buf,
+            body.x,
+            body.y,
+            body.width as usize,
+            title.clone(),
+            Align::Left,
+        );
+        let content = Rect::new(
+            body.x,
+            body.y + 1,
+            body.width,
+            body.height.saturating_sub(1),
+        );
+        (body, content)
+    };
+    let lines = build(content.width as usize);
+    let height = content.height as usize;
+    let max = lines.len().saturating_sub(height);
+    *scroll = (*scroll).min(max);
+    for (row, line) in lines.iter().skip(*scroll).take(height).enumerate() {
+        put_line(
+            buf,
+            content.x,
+            content.y + row as u16,
+            content.width as usize,
+            line,
+        );
+    }
+    if bordered {
+        let mut block = card_block(t, title, Role::Track);
+        if lines.len() > height {
+            let win = Window {
+                sticky: None,
+                start: *scroll,
+                end: (*scroll + height).min(lines.len()),
+            };
+            if let Some(note) = scroll_note(&win, lines.len()) {
+                block = block.title_bottom(bottom_note(t, note));
+            }
+        }
+        block.render(outer, buf);
+    }
+}
+
+fn details_full_lines(
+    view: &View<'_>,
+    state: &UiState,
+    ctx: &ViewContext,
+    at_ms: u64,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let t = ctx.theme;
+    let selected = state
+        .selected_id
+        .as_ref()
+        .and_then(|id| view.s.agents.iter().position(|a| &a.id == id));
+    // The view closes when its session goes, so this is a moment's gap.
+    let Some(index) = selected else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    for (n, section) in detail_sections(view, index, ctx, at_ms).iter().enumerate() {
+        if n > 0 {
+            lines.push(Line::default());
+        }
+        lines.push(Line::from(vec![Span::styled(
+            section.title,
+            t.bold(Role::Subtle),
+        )]));
+        for f in &section.fields {
+            lines.extend(wrapped_field(f, width, t));
+        }
+    }
+    lines
+}
+
+fn draw_details_full(
+    buf: &mut Buffer,
+    body: Rect,
+    view: &View<'_>,
+    state: &mut UiState,
+    ctx: &ViewContext,
+    at_ms: u64,
+) {
+    let t = ctx.theme;
+    let name = state
+        .selected_id
+        .as_ref()
+        .and_then(|id| view.s.agents.iter().find(|a| &a.id == id))
+        .map(|agent| truncate(&clean(&agent.name), 40));
+    let title = card_title(t, "DETAILS", name);
+    let mut scroll = state.panel_scroll;
+    draw_scroll_panel(
+        buf,
+        body,
+        title,
+        |width| details_full_lines(view, state, ctx, at_ms, width),
+        &mut scroll,
+        t,
+    );
+    state.panel_scroll = scroll;
+}
+
+fn draw_panel_details(
+    buf: &mut Buffer,
+    body: Rect,
+    view: &View<'_>,
+    state: &mut UiState,
+    ctx: &ViewContext,
+    at_ms: u64,
+) {
+    draw_details_full(buf, body, view, state, ctx, at_ms);
+}
+
+/// Place a bottom panel under the session table when the table can keep at
+/// least six rows; otherwise the panel takes the whole body.
+#[allow(clippy::too_many_arguments)]
+fn panel_area(
+    buf: &mut Buffer,
+    body: Rect,
+    view: &View<'_>,
+    state: &mut UiState,
+    ctx: &ViewContext,
+    at_ms: u64,
+    compact: bool,
+    panel_lines: usize,
+) -> Rect {
+    if compact || view.s.generation == 0 {
+        return body;
+    }
+    let has_rows = view.agent_rows > 0;
+    let table_nat = if has_rows {
+        4 + view.rows.len() as u16
+    } else {
+        5
+    };
+    let keep = if has_rows {
+        4 + 6.min(view.rows.len() as u16)
+    } else {
+        5
+    };
+    let want = (panel_lines as u16 + 2).max(6);
+    let panel_min = want.min((body.height / 2).max(6));
+    let table_h = table_nat.min(body.height.saturating_sub(panel_min));
+    if table_h < keep {
+        return body;
+    }
+    let table = Rect::new(body.x + 1, body.y, body.width.saturating_sub(2), table_h);
+    draw_table(buf, table, view, state, ctx, at_ms, false, true);
+    let height = (body.height - table_h).min(want);
+    Rect::new(body.x, body.y + table_h, body.width, height)
+}
+
+fn event_lines(
+    view: &View<'_>,
+    at_ms: u64,
+    width: usize,
+    t: Theme,
+    spacing: usize,
+) -> Vec<Line<'static>> {
+    let events = sorted_events(view.s);
+    if events.is_empty() {
+        return vec![Line::from(fit(
+            vec![seg(
+                "No starts or exits since TTAM opened.",
+                t.s(Role::Shade),
+            )],
+            width,
+            Align::Left,
+        ))];
+    }
+    events
+        .iter()
+        .take(EVENTS_MAX)
+        .map(|e| Line::from(fit(event_segs(e, at_ms, t, spacing), width, Align::Left)))
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_panel_events(
+    buf: &mut Buffer,
+    body: Rect,
+    view: &View<'_>,
+    state: &mut UiState,
+    ctx: &ViewContext,
+    at_ms: u64,
+    compact: bool,
+) {
+    let t = ctx.theme;
+    let count = view.s.events.len().min(EVENTS_MAX);
+    let rect = panel_area(buf, body, view, state, ctx, at_ms, compact, count.max(1));
+    let title = card_title(
+        t,
+        "EVENTS",
+        Some(format!("{count} newest first · E closes")),
+    );
+    let mut scroll = state.panel_scroll;
+    let spacing = state.layout.spacing.into();
+    draw_scroll_panel(
+        buf,
+        rect,
+        title,
+        |width| event_lines(view, at_ms, width, t, spacing),
+        &mut scroll,
+        t,
+    );
+    state.panel_scroll = scroll;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_panel_usage(
+    buf: &mut Buffer,
+    body: Rect,
+    view: &View<'_>,
+    state: &mut UiState,
+    ctx: &ViewContext,
+    at_ms: u64,
+    compact: bool,
+) {
+    let t = ctx.theme;
+    let lines = usage_detail_lines(view, ctx, at_ms, body.width.saturating_sub(6) as usize).len();
+    let rect = panel_area(buf, body, view, state, ctx, at_ms, compact, lines);
+    let mut scroll = state.panel_scroll;
+    draw_scroll_panel(
+        buf,
+        rect,
+        card_title(
+            t,
+            "USAGE",
+            Some("sources and reset times · U closes".into()),
+        ),
+        |width| usage_detail_lines(view, ctx, at_ms, width),
+        &mut scroll,
+        t,
+    );
+    state.panel_scroll = scroll;
+}
+
+// ---------------------------------------------------------------------------
+// Help
+// ---------------------------------------------------------------------------
+
+enum HelpEntry {
+    Heading(&'static str),
+    Pair(&'static str, String),
+    /// A state's glyph and word, drawn in the table's style for that state.
+    State(Shown, &'static str),
+}
+
+fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
+    use HelpEntry::*;
+    vec![
+        Heading("KEYS"),
+        Pair("↑↓ j k", "select a session; DETAILS shows it and the list scrolls with it".into()),
+        Pair("PgUp PgDn", "move one page".into()),
+        Pair("Home End", "first or last session".into()),
+        Pair("/", "filter by name, project, model, state, provider or PID".into()),
+        Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
+        Pair("Enter", "full details for the selected session".into()),
+        Pair("p", "show or hide PLAN, the account usage".into()),
+        Pair("e", "show or hide EVENTS".into()),
+        Pair("h", "show or hide HELPERS, the helper processes".into()),
+        Pair("c", "show or hide COVERAGE, the coverage notes".into()),
+        Pair("", "Toggles last for this session. [panes] and [layout] in the configuration file set the defaults, the order, which panes stay longest when space is short and the spacing. s edits them".into()),
+        Pair("E", "all events, newest first".into()),
+        Pair(
+            "u",
+            if ctx.live_usage.any() {
+                format!(
+                    "refresh live usage now (private account queries, no model calls){}",
+                    ctx.live_usage.off_note()
+                )
+            } else {
+                format!("live usage is off; {}", ctx.live_usage.off_hint())
+            },
+        ),
+        Pair("U", "usage details: every window with its scope, reset and read time, sources and notes".into()),
+        Pair("s", "settings: every option with its file key, edited in place and saved to the configuration file at once".into()),
+        Pair("x", "end the selected session's process. A dialog shows what ends. Only y confirms, any other key cancels. Unix sends SIGTERM. Windows always ends the process forcibly".into()),
+        Pair("X", "the same with SIGKILL on Unix".into()),
+        Pair("?", "this help".into()),
+        Pair("q Ctrl-C", "quit".into()),
+        Heading("STATES"),
+        State(Shown::Working, "the agent is generating or running a tool"),
+        State(Shown::Waiting, "waiting for you (approval or input)"),
+        State(Shown::Shell, "running a shell command you started"),
+        State(Shown::Idle, "loaded and idle"),
+        State(Shown::Suspended, "process stopped"),
+        State(Shown::Quiet, "a reported subagent silent for 15 min; display only"),
+        State(Shown::Unknown, "no trustworthy activity signal"),
+        Heading("TERMS"),
+        Pair("verified", "an exact live process owns the row".into()),
+        Pair("reported", "softer italic state: the provider reports this subagent; its parent process is verified".into()),
+        Pair("surface", "where a session runs: T3 Code, VS Code, SDK, exec, CLI, or app-server for a Codex app-server whose client is not named. A child shows one only when it differs from its parent's. Details name the evidence".into()),
+        Pair("↳ pid", "one process hosts several threads; its CPU, memory and PID show once, in their columns on the group's host line".into()),
+        Pair("↳ shared", "another process writes this conversation; stats show there".into()),
+        Pair("context", "meter, latest-call tokens and %; green below 60%, yellow from 60%, red from 90%. % only with a known window; ? means the window is unknown. Details name the window's source".into()),
+        Pair("+out", "green: output tokens since TTAM started".into()),
+        Pair("● live", "usage read just now · ○ cached reading · – reset: the window restarted".into()),
+        Heading("ABOUT"),
+        Pair(
+            "theme",
+            format!("{} ({})", ctx.theme.palette.name(), ctx.theme_reason),
+        ),
+        Pair("actions", "TTAM monitors. Its one action is ending a session's process with x, after you confirm. It never launches or configures agents.".into()),
+    ]
+}
+
+fn help_lines(ctx: &ViewContext, width: usize) -> Vec<Line<'static>> {
+    let t = ctx.theme;
+    let key_w = 12.min(width / 3);
+    let mut lines = Vec::new();
+    for entry in help_entries(ctx) {
+        // Keys are bold; states use their table style, so help explains the
+        // colors too.
+        let (key, style, text) = match entry {
+            HelpEntry::Heading(title) => {
+                if !lines.is_empty() {
+                    lines.push(Line::default());
+                }
+                lines.push(Line::from(vec![Span::styled(title, t.bold(Role::Subtle))]));
+                continue;
+            }
+            HelpEntry::Pair(key, text) => (key.to_owned(), t.bold(Role::Bright), text),
+            HelpEntry::State(shown, text) => (
+                format!("{} {}", shown.glyph(), shown.label()),
+                t.s(shown.role()),
+                text.to_owned(),
+            ),
+        };
+        for (index, part) in wrap(&text, width.saturating_sub(key_w + 1))
+            .into_iter()
+            .enumerate()
+        {
+            let key_text = if index == 0 {
+                key.clone()
+            } else {
+                String::new()
+            };
+            let mut spans = fit(vec![seg(key_text, style)], key_w, Align::Left);
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(part, t.s(Role::Text)));
+            lines.push(Line::from(spans));
+        }
+    }
+    lines
+}
+
+fn draw_help(buf: &mut Buffer, area: Rect, state: &mut UiState, ctx: &ViewContext) {
+    let t = ctx.theme;
+    let body = Rect::new(
+        area.x,
+        area.y + 1,
+        area.width,
+        area.height.saturating_sub(2),
+    );
+    if body.height < 3 {
+        return;
+    }
+    let width = body.width.min(76);
+    let content_w = width.saturating_sub(4) as usize;
+    let total = help_lines(ctx, content_w).len() as u16;
+    let height = (total + 2).min(body.height);
+    let rect = Rect::new(
+        body.x + (body.width - width) / 2,
+        body.y + (body.height - height) / 2,
+        width,
+        height,
+    );
+    // Clear the whole body so no partial card shows around the overlay.
+    Clear.render(body, buf);
+    let mut scroll = state.help_scroll;
+    draw_scroll_panel(
+        buf,
+        rect,
+        card_title(t, "HELP", Some(PRODUCT_NAME.into())),
+        |w| help_lines(ctx, w),
+        &mut scroll,
+        t,
+    );
+    state.help_scroll = scroll;
+}
+
+// ---------------------------------------------------------------------------
+// Kill confirmation
+// ---------------------------------------------------------------------------
+
+/// The kill confirmation's rectangle and lines: a small centred modal over
+/// the dashboard, with the facts `ttam kill` prints. `None` when the window
+/// cannot show every fact, so the dialog cannot be confirmed. The heading,
+/// blank lines, demo note and key line go first, in that order (the footer
+/// also shows the keys), and the agent's name takes at most two lines.
+fn kill_layout(
+    area: Rect,
+    dialog: &KillDialog,
+    demo: bool,
+    graceful: bool,
+    ctx: &ViewContext,
+    at_ms: u64,
+) -> Option<(Rect, Vec<Line<'static>>)> {
+    let t = ctx.theme;
+    // draw() shows only a one-line summary below this size.
+    if area.width < 20 || area.height < 5 {
+        return None;
+    }
+    let body = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
+    // Room on both sides, so the dialog stays apart from the cards below.
+    // Narrow windows keep one column on each side.
+    let side = if body.width > 46 { 6 } else { 2 };
+    let width = body.width.saturating_sub(side).min(60);
+    let content_w = width.saturating_sub(4) as usize;
+    let label_w = 10;
+    if content_w < label_w + 1 + 8 {
+        return None;
+    }
+    let value_w = content_w - label_w - 1;
+    let forced = dialog.stop == Stop::Forced || !graceful;
+    let mut facts = Vec::new();
+    for (label, value) in crate::confirm::facts(&dialog.target, dialog.stop, graceful, at_ms) {
+        let (value, style) = match label {
+            "Agent" => (clean(&value), t.s(Role::Bright)),
+            "Provider" => (value, t.s(t.provider(dialog.target.provider))),
+            "Project" => (
+                short_path(&clean(&value), ctx.home.as_deref(), value_w),
+                t.s(Role::Soft),
+            ),
+            "Also ends" if dialog.target.ends_with.total() > 0 => (value, t.s(Role::Yellow)),
+            "Note" => (value, t.s(Role::Yellow)),
+            // Bold as well, so a forced stop stands out in mono.
+            "Stop" if forced => (value, t.bold(Role::Red)),
+            "Stop" => (value, t.s(Role::Yellow)),
+            _ => (value, t.s(Role::Text)),
+        };
+        let mut parts = wrap(&value, value_w);
+        if parts.is_empty() {
+            parts.push(String::new());
+        }
+        if label == "Agent" && parts.len() > 2 {
+            let rest = parts[1..].join(" ");
+            parts.truncate(1);
+            parts.push(truncate(&rest, value_w));
+        }
+        for (index, part) in parts.into_iter().enumerate() {
+            let key = if index == 0 { label } else { "" };
+            let mut spans = fit(vec![seg(key, t.s(Role::Dim))], label_w, Align::Left);
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(part, style));
+            facts.push(Line::from(spans));
+        }
+    }
+    let heading = Line::from(Span::styled(
+        truncate(crate::confirm::HEADING, content_w),
+        t.bold(Role::Bright),
+    ));
+    let note = demo.then(|| {
+        Line::from(Span::styled(
+            truncate(crate::confirm::DEMO_NOTE, content_w),
+            t.s(Role::Subtle),
+        ))
+    });
+    let capped = t.keycap_bg().is_some();
+    let key = |text: &str| {
+        if capped {
+            seg(format!(" {text} "), t.keycap())
+        } else {
+            seg(text.to_owned(), t.bold(Role::Bright))
+        }
+    };
+    let keys = Line::from(fit(
+        vec![
+            key("y"),
+            seg(" kill   ", t.s(Role::Subtle)),
+            key("any other key"),
+            seg(" cancel", t.s(Role::Subtle)),
+        ],
+        content_w,
+        Align::Left,
+    ));
+    let room = body.height.saturating_sub(2) as usize;
+    // (heading, blank lines, demo note, key line), fullest first.
+    let lines = [
+        (true, true, true, true),
+        (true, false, true, true),
+        (false, false, true, true),
+        (false, false, false, true),
+        (false, false, false, false),
+    ]
+    .into_iter()
+    .map(|(head, blanks, extra, with_keys)| {
+        let mut lines = Vec::new();
+        if head {
+            lines.push(heading.clone());
+            if blanks {
+                lines.push(Line::default());
+            }
+        }
+        lines.extend(facts.iter().cloned());
+        if blanks {
+            lines.push(Line::default());
+        }
+        if extra {
+            lines.extend(note.clone());
+        }
+        if with_keys {
+            lines.push(keys.clone());
+        }
+        lines
+    })
+    .find(|lines| lines.len() <= room)?;
+    let height = lines.len() as u16 + 2;
+    let rect = Rect::new(
+        body.x + (body.width - width) / 2,
+        body.y + (body.height - height) / 2,
+        width,
+        height,
+    );
+    Some((rect, lines))
+}
+
+/// Draw the dialog that [`kill_layout`] placed.
+fn draw_kill(buf: &mut Buffer, area: Rect, rect: Rect, lines: &[Line<'_>], ctx: &ViewContext) {
+    // A blank column on each side separates the dialog from the cards.
+    let margin = u16::from(rect.x > area.x);
+    Clear.render(
+        Rect::new(
+            rect.x - margin,
+            rect.y,
+            rect.width + 2 * margin,
+            rect.height,
+        ),
+        buf,
+    );
+    let inner = card_inner(rect);
+    for (row, line) in lines.iter().take(inner.height as usize).enumerate() {
+        put_line(
+            buf,
+            inner.x,
+            inner.y + row as u16,
+            inner.width as usize,
+            line,
+        );
+    }
+    card_block(ctx.theme, card_title(ctx.theme, "KILL", None), Role::Red).render(rect, buf);
+}
+
+// ---------------------------------------------------------------------------
+// Plain output (--once and redirected streams)
+// ---------------------------------------------------------------------------
+
+/// The most helpers and coverage notes `--once` lists.
+const ONCE_MAX: usize = 32;
+
+/// The line that counts the `what` beyond [`ONCE_MAX`], when there are any.
+fn once_more(out: &mut String, total: usize, what: &str) {
+    use std::fmt::Write as _;
+    if total > ONCE_MAX {
+        let _ = writeln!(out, "  … {} more {what}", total - ONCE_MAX);
+    }
+}
+
+/// A stable, escape-free snapshot for `--once` and redirection. Ages are
+/// relative to the snapshot's capture time, and usage to when its windows
+/// were chosen.
+pub fn format_once(snapshot: &Snapshot) -> String {
+    use std::fmt::Write as _;
+    let at_ms = snapshot.captured_at_ms.max(
+        snapshot
+            .agents
+            .iter()
+            .filter_map(|a| a.last_activity_ms)
+            .max()
+            .unwrap_or(0),
+    );
+    let view = View::build(snapshot, "", at_ms);
+    let home = ttam_core::settings::user_home()
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned());
+    let c = view.counts();
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{PRODUCT_NAME}{}",
+        if snapshot.host.trim().is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", clean(&snapshot.host))
+        }
+    );
+    let mut counts = vec![
+        plural(c.agents, "agent", "agents"),
+        format!("{} working", c.working),
+    ];
+    for (n, label) in [
+        (c.waiting, "waiting"),
+        (c.shell, "shell"),
+        (c.idle, "idle"),
+        (c.suspended, "suspended"),
+        (c.quiet, "quiet"),
+        (c.unknown, "unknown"),
+    ] {
+        if n > 0 {
+            counts.push(format!("{n} {label}"));
+        }
+    }
+    if c.subagents > 0 {
+        counts.push(format!(
+            "{} ({} reported)",
+            plural(c.subagents, "subagent", "subagents"),
+            c.reported
+        ));
+    }
+    let _ = writeln!(out, "{}", counts.join(" · "));
+    if snapshot.resources.is_empty() {
+        let _ = writeln!(out, "resources: not measured");
+    } else {
+        let cpu = total_cpu(&snapshot.resources);
+        let mem = snapshot
+            .resources
+            .iter()
+            .map(|r| r.rss_bytes)
+            .fold(0, u64::saturating_add);
+        let mut line = format!(
+            "cpu {} · mem {} · {} hosting process{}, each counted once",
+            cpu_text(cpu),
+            bytes(mem),
+            snapshot.resources.len(),
+            if snapshot.resources.len() == 1 {
+                ""
+            } else {
+                "es"
+            }
+        );
+        if let Some(load) = snapshot.load_average {
+            line.push_str(&format!(
+                " · load {:.2} {:.2} {:.2}",
+                load[0], load[1], load[2]
+            ));
+        }
+        let _ = writeln!(out, "{line}");
+    }
+    let _ = writeln!(
+        out,
+        "scan {} ms · generation {}",
+        snapshot.collection_ms, snapshot.generation
+    );
+    if snapshot.generation == 0 {
+        let _ = writeln!(out, "\nWaiting for the first collection.");
+    } else if snapshot.agents.is_empty() {
+        let _ = writeln!(out, "\n{}", no_sessions());
+    }
+    for row in &view.rows {
+        match row {
+            Row::Group(g) => {
+                let mut title = format!(
+                    "\n{} · {}",
+                    group_title(g.provider, &g.profile),
+                    plural(g.sessions, "session", "sessions")
+                );
+                if g.subagents > 0 {
+                    title.push_str(&format!(
+                        " · {}",
+                        plural(g.subagents, "subagent", "subagents")
+                    ));
+                }
+                for host in &g.hosts {
+                    let numbers = view
+                        .resources
+                        .get(host)
+                        .map(|r| {
+                            format!(
+                                " · cpu {} · mem {}",
+                                cpu_text(r.cpu_percent),
+                                bytes(r.rss_bytes)
+                            )
+                        })
+                        .unwrap_or_default();
+                    title.push_str(&format!(
+                        " · host {}{numbers} · {}",
+                        host.pid,
+                        plural(
+                            view.host_roots.get(host).copied().unwrap_or(0),
+                            "thread",
+                            "threads"
+                        )
+                    ));
+                }
+                let _ = writeln!(out, "{title}");
+            }
+            Row::Agent(a) => {
+                let _ = writeln!(
+                    out,
+                    "  {}{}",
+                    tree_prefix(a),
+                    once_agent(&view, a, at_ms, home.as_deref())
+                );
+            }
+            // The group's title lists every host.
+            Row::Host(..) | Row::Gap => {}
+        }
+    }
+    let usage_at = snapshot.usage_at_ms.unwrap_or(0).max(at_ms);
+    let _ = writeln!(out, "\nUsage:");
+    if snapshot.account_usage.is_empty() {
+        let _ = writeln!(
+            out,
+            "  no readings · passive mode reads provider caches only"
+        );
+    }
+    for account in &snapshot.account_usage {
+        let window =
+            |label: &str, window: Option<&UsageWindow>| match window_state(window, usage_at) {
+                WindowState::Missing => format!("{label} —"),
+                WindowState::Invalid => format!("{label} ?"),
+                WindowState::Reset => format!("{label} reset since reading"),
+                WindowState::Used(pct, Some(left)) => {
+                    format!("{label} {pct:.0}% (resets in {})", age(left))
+                }
+                WindowState::Used(pct, None) => format!("{label} {pct:.0}%"),
+            };
+        let status = match State::of(account, &snapshot.homes) {
+            state @ (State::Unseen | State::Refused | State::Failed) => {
+                let word = state.words().2;
+                match error_text(account, usage_at) {
+                    Some(error) => format!("{word}: {error}"),
+                    None => word.into(),
+                }
+            }
+            State::Unusable(why) => unusable_text(account, why),
+            state => state.words().2.into(),
+        };
+        let read = account
+            .observed_at_ms
+            .map(|at| format!(", read {} ago", age(usage_at.saturating_sub(at))))
+            .unwrap_or_default();
+        let mut extras = String::new();
+        if let Some(limit) = &account.status.limited {
+            extras.push_str(&format!(" · limited: {}", limit_text(limit)));
+        }
+        if let Some(same) = same_account_text(account, &snapshot.account_usage) {
+            extras.push_str(&format!(" · {same}"));
+        }
+        if let Some(credits) = credits_text(account) {
+            extras.push_str(&format!(" · {credits}"));
+        }
+        if let Some(resets) = resets_text(account, usage_at, &|at| absolute_utc(at), true) {
+            extras.push_str(&format!(" · usage resets {resets}"));
+        }
+        if let Some(extra) = &account.status.extra_usage {
+            extras.push_str(&format!(" · {}", clean(extra)));
+        }
+        for scope in scopes(account) {
+            if let Some(reason) = windows_of(account, Some(&scope))
+                .filter(|w| w.current(usage_at))
+                .find_map(|w| w.limited.as_deref())
+            {
+                extras.push_str(&format!(" · limited: {scope} ({})", limit_text(reason)));
+            }
+        }
+        let mut windows: Vec<String> = own_periods(account)
+            .iter()
+            .map(|period| {
+                let found = window_for(account, None, period);
+                window(
+                    &found.map_or_else(|| period_name(period), |w| period_text(account, w)),
+                    found,
+                )
+            })
+            .collect();
+        windows.extend(
+            account
+                .windows
+                .iter()
+                .filter(|w| w.scope.is_some())
+                .map(|w| {
+                    let read = window_lag(account, w)
+                        .map(|at| format!(" (read {} ago)", age(usage_at.saturating_sub(at))))
+                        .unwrap_or_default();
+                    format!("{}{read}", window(&window_name(account, w), Some(w)))
+                }),
+        );
+        windows.push(status);
+        let _ = writeln!(
+            out,
+            "  {} ({}) · {}{read}{extras}",
+            account_name(account),
+            tier_label(account.plan.as_deref()),
+            windows.join(" · "),
+        );
+    }
+    let events = sorted_events(snapshot);
+    if !events.is_empty() {
+        let _ = writeln!(out, "\nEvents (newest first):");
+        for event in events.iter().take(EVENTS_MAX) {
+            // Drop the right-aligned age cell; print it as a readable age.
+            let text: String = event_segs(event, at_ms, Theme::new(Palette::Mono), 0)
+                .into_iter()
+                .skip(1)
+                .map(|s| s.text)
+                .collect();
+            let _ = writeln!(
+                out,
+                "  {:>4} ago {}",
+                age(at_ms.saturating_sub(event.at_ms)),
+                text.trim()
+            );
+        }
+    }
+    if !snapshot.helpers.is_empty() {
+        let _ = writeln!(out, "\nHelpers (not counted as agents):");
+        for helper in snapshot.helpers.iter().take(ONCE_MAX) {
+            let detail = helper
+                .detail
+                .as_deref()
+                .map(|d| format!(" · {}", clean(d)))
+                .unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "  {}{detail} · pid {} · cpu {} · mem {}",
+                clean(&helper.label),
+                helper.owner.pid,
+                cpu_text(helper.cpu_percent),
+                bytes(helper.rss_bytes)
+            );
+        }
+        once_more(&mut out, snapshot.helpers.len(), "helpers");
+    }
+    if !snapshot.diagnostics.is_empty() {
+        let _ = writeln!(out, "\nCoverage:");
+        for diagnostic in snapshot.diagnostics.iter().take(ONCE_MAX) {
+            let label = match diagnostic.severity {
+                Severity::Info => "info",
+                Severity::Warning => "gap",
+                Severity::Error => "error",
+            };
+            let _ = writeln!(
+                out,
+                "  {label} · {}: {}",
+                source_name(&diagnostic.source),
+                clean(&diagnostic.message)
+            );
+        }
+        once_more(&mut out, snapshot.diagnostics.len(), "coverage notes");
+    }
+    let _ = writeln!(
+        out,
+        "\nVerified rows have an exact live owner. Reported subagents come from provider metadata under a verified parent. Context is the latest call only; unknown stays unknown."
+    );
+    out
+}
+
+fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -> String {
+    let agent = &view.s.agents[row.index];
+    let mut parts = vec![
+        agent_name_text(agent, row.depth),
+        view.shown[row.index].label().to_owned(),
+        match agent.liveness {
+            Liveness::Confirmed => "verified".into(),
+            Liveness::Reported => "reported".into(),
+        },
+    ];
+    if let Some(surface) = &view.surface[row.index] {
+        parts.push(format!("surface {surface}"));
+    }
+    match view.owned(row.index) {
+        Owned::Own(resource) => {
+            parts.push(format!("pid {}", agent.owner.pid));
+            if let Some(r) = resource {
+                parts.push(format!(
+                    "cpu {} · mem {}",
+                    cpu_text(r.cpu_percent),
+                    bytes(r.rss_bytes)
+                ));
+            }
+        }
+        Owned::Hosted(host) => parts.push(format!("hosted by pid {}", host.pid)),
+        Owned::InParent => parts.push(format!("in parent pid {}", agent.owner.pid)),
+    }
+    if let Some(model) = &agent.model {
+        parts.push(model_text(agent, model));
+    }
+    if let Some(writer) = agent.shared_with {
+        parts.push(format!("context on shared writer pid {}", writer.pid));
+    } else {
+        parts.push(
+            match (
+                agent.usage.context_tokens,
+                agent.usage.context_capacity.filter(|&c| c > 0),
+            ) {
+                (Some(used), Some(capacity)) => format!(
+                    "context {}/{} {:.0}%",
+                    tokens(used),
+                    tokens(capacity),
+                    used as f64 * 100.0 / capacity as f64
+                ),
+                (Some(used), None) => format!("context {} of unknown window", tokens(used)),
+                (None, _) => "context —".into(),
+            },
+        );
+    }
+    if let Some(out) = agent.usage.output_since_start.filter(|&n| n > 0) {
+        parts.push(format!("{} out", out_tokens(out)));
+    }
+    match (agent.last_activity_ms, &agent.last_tool) {
+        (Some(at), Some(tool)) => parts.push(format!(
+            "last {} ago {}",
+            age(at_ms.saturating_sub(at)),
+            tool_label(tool)
+        )),
+        (Some(at), None) => parts.push(format!("last {} ago", age(at_ms.saturating_sub(at)))),
+        (None, Some(tool)) => parts.push(format!("last tool {}", tool_label(tool))),
+        (None, None) => {}
+    }
+    if let Some(start) = agent.started_at_ms {
+        parts.push(format!("up {}", age(at_ms.saturating_sub(start))));
+    }
+    if row.depth == 0
+        && let Some(project) = &agent.project
+    {
+        parts.push(short_path(project, home, 60));
+    }
+    parts.join(" · ")
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic exports for review frames and golden tests
+// ---------------------------------------------------------------------------
+
+/// Render scripted frames through the production renderer.
+///
+/// Used by `examples/render_frames.rs` and the golden-frame tests. Every
+/// frame here is drawn by the same `draw` function as the live view.
+pub mod export {
+    use super::*;
+
+    /// One scripted interaction step before the final frame.
+    #[derive(Clone, Debug)]
+    pub enum Step {
+        Key(KeyCode),
+        /// Select the first session with this display name.
+        Select(&'static str),
+        /// Draw an intermediate frame at this size (a resize).
+        Frame(u16, u16),
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct Scenario {
+        pub name: String,
+        pub snapshot: Snapshot,
+        pub palette: Palette,
+        pub width: u16,
+        pub height: u16,
+        pub at_ms: u64,
+        pub steps: Vec<Step>,
+        pub live_usage: LiveUsage,
+        /// The configured panes and layout.
+        pub layout: LayoutSettings,
+        /// The configuration file the settings page shows. Scenarios with a
+        /// save path never change a setting, so nothing is written.
+        pub settings: SettingsSource,
+        /// Included in the committed golden frames.
+        pub golden: bool,
+        /// The collector's read that stands still.
+        pub waiting: Option<ttam_core::watch::Stall>,
+    }
+
+    impl Scenario {
+        pub fn new(name: impl Into<String>, snapshot: Snapshot, width: u16, height: u16) -> Self {
+            Self {
+                name: name.into(),
+                snapshot,
+                palette: Palette::Dark,
+                width,
+                height,
+                at_ms: ttam_core::demo::FROZEN_NOW_MS,
+                steps: vec![],
+                live_usage: LiveUsage::default(),
+                layout: LayoutSettings::default(),
+                settings: SettingsSource::default(),
+                golden: true,
+                waiting: None,
+            }
+        }
+        fn with(mut self, steps: Vec<Step>) -> Self {
+            self.steps = steps;
+            self
+        }
+        /// Rendered for review, not committed as a golden frame.
+        fn review(mut self) -> Self {
+            self.golden = false;
+            self
+        }
+        fn layout(mut self, layout: LayoutSettings) -> Self {
+            self.layout = layout;
+            self
+        }
+        fn palette(mut self, palette: Palette) -> Self {
+            self.palette = palette;
+            self
+        }
+        fn settings(mut self, settings: SettingsSource) -> Self {
+            self.settings = settings;
+            self
+        }
+    }
+
+    pub(super) fn context(palette: Palette, live_usage: LiveUsage) -> ViewContext {
+        ViewContext {
+            theme: Theme::new(palette),
+            theme_reason: "export",
+            interval: Duration::from_secs(1),
+            live_usage,
+            home: Some("/home/demo".into()),
+            utc_offset_s: 0,
+            waiting: None,
+        }
+    }
+
+    pub(super) fn run_steps(
+        scenario: &Scenario,
+        state: &mut UiState,
+        ctx: &mut ViewContext,
+        refresh: &AtomicBool,
+    ) {
+        let mut auto = None;
+        for step in &scenario.steps {
+            match step {
+                Step::Key(code) => {
+                    let keys = KeyContext {
+                        live_usage: scenario.live_usage,
+                        refresh: Some(refresh),
+                        at_ms: scenario.at_ms,
+                    };
+                    let key = KeyEvent::new(*code, KeyModifiers::NONE);
+                    state.key(key, &scenario.snapshot, &keys);
+                    if let Some(theme) = state.settings.theme.take() {
+                        apply_theme(ctx, &theme, &mut auto);
+                    }
+                }
+                // A selection made a while ago: the frame shows no note
+                // about DETAILS. Key steps select as a person does.
+                Step::Select(name) => {
+                    state.selected_id = scenario
+                        .snapshot
+                        .agents
+                        .iter()
+                        .find(|a| a.name == *name)
+                        .map(|a| a.id.clone());
+                }
+                Step::Frame(w, h) => {
+                    let area = Rect::new(0, 0, *w, *h);
+                    let mut buf = Buffer::empty(area);
+                    draw(
+                        &mut buf,
+                        area,
+                        &scenario.snapshot,
+                        state,
+                        ctx,
+                        scenario.at_ms,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Render a scenario's final frame.
+    pub fn render(scenario: &Scenario) -> Buffer {
+        let mut ctx = context(scenario.palette, scenario.live_usage);
+        ctx.waiting = scenario.waiting.clone();
+        let mut state = UiState::with_layout(scenario.layout.clone());
+        state.settings = SettingsPage::new(scenario.settings.clone());
+        // Frames look the same on every platform: the Unix kill dialog.
+        // Synthetic data has no monitor ancestors among its PIDs.
+        state.graceful = true;
+        state.lineage = Arc::new(OnceLock::from(vec![]));
+        let refresh = AtomicBool::new(false);
+        run_steps(scenario, &mut state, &mut ctx, &refresh);
+        let area = Rect::new(0, 0, scenario.width, scenario.height);
+        let mut buf = Buffer::empty(area);
+        draw(
+            &mut buf,
+            area,
+            &scenario.snapshot,
+            &mut state,
+            &ctx,
+            scenario.at_ms,
+        );
+        buf
+    }
+
+    /// `snapshot` as the first pass of a process, or the pass after a rest,
+    /// sees it: no CPU rate is known yet.
+    pub(super) fn without_cpu_rates(mut snapshot: Snapshot) -> Snapshot {
+        for resource in &mut snapshot.resources {
+            resource.cpu_percent = None;
+            resource.cpu_history.clear();
+        }
+        for helper in &mut snapshot.helpers {
+            helper.cpu_percent = None;
+        }
+        snapshot
+    }
+
+    /// The standard review set, frozen at [`ttam_core::demo::FROZEN_NOW_MS`].
+    pub fn scenarios() -> Vec<Scenario> {
+        use KeyCode::*;
+        let now = ttam_core::demo::FROZEN_NOW_MS;
+        let demo = ttam_core::demo::snapshot_at(now);
+        let mut out = Vec::new();
+        for (w, h) in [
+            (200, 50),
+            (160, 40),
+            (120, 30),
+            (100, 24),
+            (80, 24),
+            (60, 20),
+            (100, 12),
+            (80, 12),
+            (60, 10),
+            (40, 12),
+            (24, 8),
+            (20, 5),
+            (10, 3),
+            (1, 1),
+        ] {
+            out.push(Scenario::new(format!("dark-{w}x{h}"), demo.clone(), w, h));
+        }
+        for palette in [Palette::Light, Palette::Ansi, Palette::Mono] {
+            out.push(
+                Scenario::new(
+                    format!("{}-120x30", palette_slug(palette)),
+                    demo.clone(),
+                    120,
+                    30,
+                )
+                .palette(palette),
+            );
+        }
+        // The light theme at every review size.
+        for (w, h) in [(200, 50), (160, 40), (100, 24), (80, 24), (60, 20)] {
+            out.push(
+                Scenario::new(format!("light-{w}x{h}"), demo.clone(), w, h).palette(Palette::Light),
+            );
+        }
+        // At 160x48 EVENTS outranks DETAILS, so the selected session's
+        // DETAILS is the clipped card until EVENTS is hidden.
+        out.push(
+            Scenario::new("dark-160x48-selected", demo.clone(), 160, 48)
+                .with(vec![Step::Select("Garden planner")]),
+        );
+        out.push(
+            Scenario::new("dark-160x48-details", demo.clone(), 160, 48).with(vec![
+                Step::Select("Debug Bluetooth pairing"),
+                Step::Key(Char('e')),
+            ]),
+        );
+        // DETAILS while a session is selected, and the same size after Esc
+        // equals dark-200x50.
+        out.push(
+            Scenario::new("dark-200x50-selected", demo.clone(), 200, 50)
+                .with(vec![Step::Select("Debug Bluetooth pairing")]),
+        );
+        // Every provider in PLAN: Antigravity's families each on a line of
+        // their own, an account whose sign-in has expired, Cursor's monthly
+        // share with its two parts and Grok's week. Golden at 120x46 and
+        // 100x30; the other sizes and palettes are for review.
+        let providers = ttam_core::demo::with_providers_at(now);
+        for (w, h) in [
+            (80, 24),
+            (100, 30),
+            (120, 40),
+            (120, 46),
+            (160, 40),
+            (240, 60),
+        ] {
+            let scenario =
+                Scenario::new(format!("dark-{w}x{h}-providers"), providers.clone(), w, h);
+            out.push(if matches!((w, h), (120, 46) | (100, 30)) {
+                scenario
+            } else {
+                scenario.review()
+            });
+        }
+        // Cursor's month on its group line, beside an account of another
+        // provider.
+        let mut cursor = providers.clone();
+        cursor.account_usage.retain(|a| {
+            a.provider == ttam_core::providers::Provider::Cursor || a.profile == "codex-work"
+        });
+        for (w, h) in [(100, 20), (60, 20)] {
+            out.push(Scenario::new(format!("dark-{w}x{h}-cursor"), cursor.clone(), w, h).review());
+        }
+        // More accounts than sessions: those without a group line are in
+        // PLAN and `U` only.
+        let accounts = ttam_core::demo::accounts_at(now, ttam_core::demo::many_accounts());
+        for (w, h) in [(80, 24), (100, 30)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-accounts"), accounts.clone(), w, h).review(),
+            );
+        }
+        for palette in [Palette::Light, Palette::Ansi, Palette::Mono] {
+            out.push(
+                Scenario::new(
+                    format!("{}-120x46-providers", palette_slug(palette)),
+                    providers.clone(),
+                    120,
+                    46,
+                )
+                .palette(palette)
+                .review(),
+            );
+        }
+        // The demo at the review sizes the golden frames leave out.
+        for (w, h) in [(100, 30), (120, 40), (240, 60)] {
+            out.push(Scenario::new(format!("dark-{w}x{h}"), demo.clone(), w, h).review());
+        }
+        // PLAN with every state of a reading, two homes of one account, a
+        // line read before its account's, a reached limit and an account's
+        // own; and a scope far longer than a block.
+        let states = ttam_core::demo::plan_states_at(now);
+        out.push(Scenario::new(
+            "dark-200x70-plan-states",
+            states.clone(),
+            200,
+            70,
+        ));
+        out.push(Scenario::new(
+            "dark-110x90-plan-states",
+            states.clone(),
+            110,
+            90,
+        ));
+        for w in [80, 100, 120, 160, 240, 320] {
+            let name = format!("dark-{w}x100-plan-states");
+            out.push(Scenario::new(name, states.clone(), w, 100).review());
+        }
+        let mut long = demo.clone();
+        for window in &mut long.account_usage[3].windows {
+            if window.scope.as_deref() == Some("Gemini Models") {
+                window.scope =
+                    Some("Gemini Models with a synthetic name far longer than a block".into());
+            }
+        }
+        out.push(Scenario::new("dark-240x50-plan-long-scope", long, 240, 50));
+        // Wide terminals: names and paths grow to their full length, and the
+        // shared hosts sit in the CPU, MEM and PID columns.
+        let wide = ttam_core::demo::wide_at(now);
+        out.push(Scenario::new("dark-235x50-wide", wide.clone(), 235, 50));
+        out.push(Scenario::new("dark-320x60-wide", wide.clone(), 320, 60));
+        out.push(Scenario::new("dark-160x40-wide", wide.clone(), 160, 40));
+        // Without the CPU, MEM and PID columns the shared hosts keep their
+        // labels, the second one on a line of its own.
+        out.push(Scenario::new("dark-100x30-wide", wide, 100, 30));
+        // SURFACE at its widest, a client name cut at 12 cells, and at its
+        // narrowest, where only short values give it the short header.
+        let mut long = demo.clone();
+        for agent in &mut long.agents {
+            if agent.id == "codex-work-api" {
+                agent.surface = Some("Synthetic Client Suite".into());
+                agent.surface_source =
+                    Some("Codex thread row originator \"Synthetic Client Suite\"".into());
+            }
+        }
+        out.push(Scenario::new("dark-200x50-surface-long", long, 200, 50));
+        let mut short = demo.clone();
+        for agent in &mut short.agents {
+            agent.surface = agent.surface.take().map(|surface| match surface.as_str() {
+                "app-server" | "t3-code" => "exec".into(),
+                _ => surface,
+            });
+        }
+        out.push(Scenario::new("dark-160x40-surface-short", short, 160, 40));
+        out.push(Scenario::new(
+            "dark-160x40-no-cpu-rate",
+            without_cpu_rates(demo.clone()),
+            160,
+            40,
+        ));
+        // No extra spacing and the widest, with HELPERS. The default +1
+        // gives every other frame.
+        for (w, h, spacing) in [(200, 50, 0), (200, 50, 2)] {
+            let steps = vec![Step::Key(Char('h'))];
+            out.push(
+                Scenario::new(
+                    format!("dark-{w}x{h}-spacing-{spacing}"),
+                    demo.clone(),
+                    w,
+                    h,
+                )
+                .layout(LayoutSettings {
+                    spacing,
+                    ..LayoutSettings::default()
+                })
+                .with(steps),
+            );
+        }
+        // HELPERS over COVERAGE next to EVENTS, and side by side in three
+        // columns when stacking is off.
+        out.push(
+            Scenario::new("dark-200x52-panes", demo.clone(), 200, 52)
+                .with(vec![Step::Key(Char('h')), Step::Key(Char('c'))]),
+        );
+        out.push(
+            Scenario::new("dark-160x40-panes", demo.clone(), 160, 40)
+                .with(vec![Step::Key(Char('h')), Step::Key(Char('c'))]),
+        );
+        out.push(
+            Scenario::new("dark-240x50-unstacked", demo.clone(), 240, 50)
+                .layout(LayoutSettings {
+                    stack_helpers_coverage: false,
+                    ..LayoutSettings::default()
+                })
+                .with(vec![Step::Key(Char('h')), Step::Key(Char('c'))]),
+        );
+        // A first selection where DETAILS does not fit says so.
+        out.push(
+            Scenario::new("dark-100x24-details", demo.clone(), 100, 24).with(vec![Step::Key(Down)]),
+        );
+        out.push(
+            Scenario::new("dark-100x24-details-full", demo.clone(), 100, 24).with(vec![
+                Step::Select("Debug Bluetooth pairing"),
+                Step::Key(Enter),
+            ]),
+        );
+        out.push(
+            Scenario::new("dark-60x20-details-full", demo.clone(), 60, 20).with(vec![
+                Step::Select("Debug Bluetooth pairing"),
+                Step::Key(Enter),
+            ]),
+        );
+        // An Antigravity session that T3 Code started through `agy acp`, its
+        // context window unknown, and the CLI session kept by its lock.
+        out.push(
+            Scenario::new("dark-160x48-details-acp", demo.clone(), 160, 48).with(vec![
+                Step::Select("Port the tile cache to Rust"),
+                Step::Key(Char('e')),
+            ]),
+        );
+        out.push(
+            Scenario::new("dark-100x30-details-full-agy", demo.clone(), 100, 30).with(vec![
+                Step::Select("Fix the flaky upload test"),
+                Step::Key(Enter),
+            ]),
+        );
+        // The last group, Antigravity's, where the narrow table has room.
+        out.push(Scenario::new("dark-60x20-end", demo.clone(), 60, 20).with(vec![Step::Key(End)]));
+        out.push(
+            Scenario::new("dark-100x24-help", demo.clone(), 100, 24)
+                .with(vec![Step::Key(Char('?'))]),
+        );
+        out.push(
+            Scenario::new("dark-60x20-help", demo.clone(), 60, 20).with(vec![Step::Key(Char('?'))]),
+        );
+        out.push(
+            Scenario::new("dark-100x24-events", demo.clone(), 100, 24)
+                .with(vec![Step::Key(Char('E'))]),
+        );
+        out.push(
+            Scenario::new("dark-100x24-usage", demo.clone(), 100, 24)
+                .with(vec![Step::Key(Char('U'))]),
+        );
+        out.push(
+            Scenario::new("dark-100x24-filter", demo.clone(), 100, 24).with(vec![
+                Step::Key(Char('/')),
+                Step::Key(Char('g')),
+                Step::Key(Char('p')),
+                Step::Key(Char('t')),
+                Step::Key(Enter),
+            ]),
+        );
+        out.push(
+            Scenario::new("dark-100x24-nomatch", demo.clone(), 100, 24).with(vec![
+                Step::Key(Char('/')),
+                Step::Key(Char('z')),
+                Step::Key(Char('z')),
+                Step::Key(Enter),
+            ]),
+        );
+        let mut empty = demo.clone();
+        empty.agents.clear();
+        empty.resources.clear();
+        empty.events.clear();
+        empty.diagnostics.retain(|d| d.severity == Severity::Info);
+        out.push(Scenario::new("dark-100x24-empty", empty.clone(), 100, 24));
+        out.push(Scenario::new("dark-60x20-empty", empty, 60, 20));
+        let mut first = Snapshot::empty();
+        first.captured_at_ms = now;
+        out.push(Scenario::new(
+            "dark-80x24-collecting",
+            first.clone(),
+            80,
+            24,
+        ));
+        let mut stale = Scenario::new("dark-120x30-stale", demo.clone(), 120, 30);
+        stale.at_ms = now + 9_000;
+        out.push(stale);
+        // A pass that stands still on one home, then on the first pass.
+        let waiting = |name, snapshot, width, height, subject| {
+            let mut scenario = Scenario::new(name, snapshot, width, height);
+            scenario.at_ms = now + 12_400;
+            scenario.waiting = Some(ttam_core::watch::Stall::told(subject, now));
+            scenario
+        };
+        out.push(waiting(
+            "dark-120x30-waiting",
+            demo.clone(),
+            120,
+            30,
+            "codex:spare",
+        ));
+        out.push(waiting(
+            "dark-60x20-waiting",
+            demo.clone(),
+            60,
+            20,
+            "codex:spare",
+        ));
+        out.push(waiting(
+            "dark-80x24-collecting-waiting",
+            first,
+            80,
+            24,
+            "the folder /srv/share/a-home-with-a-long-name/.codex",
+        ));
+        // A step with no mark of its own, after the read before it.
+        out.push(waiting(
+            "dark-120x30-waiting-step",
+            demo.clone(),
+            120,
+            30,
+            "a step after the saved sign-in of claude:work",
+        ));
+        out.push(waiting(
+            "dark-60x20-waiting-step",
+            demo.clone(),
+            60,
+            20,
+            "a step after codex:spare",
+        ));
+        out.push(
+            Scenario::new(
+                "dark-100x24-overflow-30",
+                ttam_core::demo::overflow_at(now, 30),
+                100,
+                24,
+            )
+            .with(vec![Step::Key(End)]),
+        );
+        out.push(
+            Scenario::new("dark-60x20-resized", demo.clone(), 60, 20).with(vec![
+                Step::Select("Garden planner"),
+                Step::Frame(200, 50),
+                Step::Frame(120, 30),
+            ]),
+        );
+        // A selection made at full size stays on screen in the short form.
+        out.push(
+            Scenario::new("dark-80x12-resized", demo.clone(), 80, 12)
+                .with(vec![Step::Select("Garden planner"), Step::Frame(120, 30)]),
+        );
+        // The settings page. A synthetic file that is never written: these
+        // scenarios only select and start edits.
+        let file = SettingsSource {
+            file: crate::config::ConfigFile {
+                origin: crate::config::ConfigOrigin::Default,
+                text: "theme = \"dark\"\n\n[panes]\nhelpers = true\n".into(),
+            },
+            save_path: Some("/home/demo/.ttam/config.toml".into()),
+            exists: true,
+        };
+        let open = |down: usize, more: &[Step]| {
+            let mut steps = vec![Step::Key(Char('s'))];
+            steps.extend(std::iter::repeat_n(Step::Key(Down), down));
+            steps.extend_from_slice(more);
+            steps
+        };
+        out.push(
+            Scenario::new("dark-120x40-settings", demo.clone(), 120, 40)
+                .settings(file.clone())
+                .with(open(0, &[])),
+        );
+        out.push(
+            Scenario::new("dark-80x24-settings", demo.clone(), 80, 24)
+                .settings(file.clone())
+                .with(open(4, &[])),
+        );
+        out.push(
+            Scenario::new("dark-80x24-settings-number", demo.clone(), 80, 24)
+                .settings(file)
+                .with(open(
+                    8,
+                    &[
+                        Step::Key(Enter),
+                        Step::Key(Backspace),
+                        Step::Key(Backspace),
+                        Step::Key(Char('6')),
+                        Step::Key(Char('0')),
+                    ],
+                )),
+        );
+        // The demo saves nothing, so these may change settings.
+        out.push(
+            Scenario::new("dark-60x20-settings", demo.clone(), 60, 20)
+                .with(open(5, &[Step::Key(Enter)])),
+        );
+        out.push(
+            Scenario::new("dark-80x24-settings-order", demo.clone(), 80, 24).with(open(
+                6,
+                &[Step::Key(Enter), Step::Key(Down), Step::Key(Char('K'))],
+            )),
+        );
+        out.push(
+            Scenario::new("dark-80x24-settings-usage", demo.clone(), 80, 24)
+                .with(open(12, &[Step::Key(Enter), Step::Key(Enter)])),
+        );
+        // Homes added by hand, beside the ones found.
+        out.push(
+            Scenario::new("dark-100x30-settings-homes", demo.clone(), 100, 30)
+                .settings(SettingsSource {
+                    file: crate::config::ConfigFile {
+                        origin: crate::config::ConfigOrigin::Default,
+                        text: "[claude]\nhomes = { work = \"/srv/demo/claude-work\" }\n\n\
+                               [codex]\nhomes = { shared = \"/srv/demo/codex-shared\" }\n"
+                            .into(),
+                    },
+                    save_path: Some("/home/demo/.ttam/config.toml".into()),
+                    exists: true,
+                })
+                .with(open(20, &[])),
+        );
+        // The kill confirmation over the dashboard: a session with three
+        // subagents, a lone CLI session, and a forced stop.
+        out.push(
+            Scenario::new("dark-60x20-kill", demo.clone(), 60, 20)
+                .with(vec![Step::Select("Garden planner"), Step::Key(Char('x'))]),
+        );
+        out.push(
+            Scenario::new("dark-80x24-kill", demo.clone(), 80, 24)
+                .with(vec![Step::Select("ttam-ui"), Step::Key(Char('x'))]),
+        );
+        out.push(
+            Scenario::new("dark-120x40-kill", demo.clone(), 120, 40)
+                .with(vec![Step::Select("ttam-ui"), Step::Key(Char('X'))]),
+        );
+        out
+    }
+
+    fn palette_slug(palette: Palette) -> &'static str {
+        match palette {
+            Palette::Dark => "dark",
+            Palette::Light => "light",
+            Palette::Ansi => "ansi",
+            Palette::Mono => "mono",
+        }
+    }
+
+    /// Plain text, one line per row, exactly `width` cells each.
+    pub fn text(buf: &Buffer) -> String {
+        let area = buf.area;
+        let mut out = String::new();
+        for y in 0..area.height {
+            for x in 0..area.width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    /// One role letter per cell (uppercase when bold), `·` for blank cells,
+    /// `.` for the terminal default color. A trailing `  ‹bg›` marks a row
+    /// with a background fill.
+    pub fn style_map(buf: &Buffer, palette: Palette) -> String {
+        let theme = Theme::new(palette);
+        let area = buf.area;
+        let mut out = String::new();
+        for y in 0..area.height {
+            let mut any_bg = false;
+            for x in 0..area.width {
+                let cell = &buf[(x, y)];
+                any_bg |= cell.bg != Color::Reset || cell.modifier.contains(Modifier::REVERSED);
+                let letter = if cell.symbol().trim().is_empty() {
+                    '·'
+                } else if cell.fg == Color::Reset {
+                    '.'
+                } else {
+                    theme.role_of(cell.fg).map_or('?', Role::letter)
+                };
+                if cell.modifier.contains(Modifier::BOLD) {
+                    out.extend(letter.to_uppercase());
+                } else {
+                    out.push(letter);
+                }
+            }
+            if any_bg {
+                out.push_str("  ‹bg›");
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Share of non-blank cells drawn in accent (non-grey) colors.
+    pub fn accent_share(buf: &Buffer, palette: Palette) -> f64 {
+        let theme = Theme::new(palette);
+        let mut total = 0usize;
+        let mut accent = 0usize;
+        for cell in buf.content() {
+            if cell.symbol().trim().is_empty() {
+                continue;
+            }
+            total += 1;
+            if theme.role_of(cell.fg).is_some_and(Role::is_accent) {
+                accent += 1;
+            }
+        }
+        if total == 0 {
+            0.0
+        } else {
+            accent as f64 / total as f64
+        }
+    }
+
+    pub(super) fn ansi_hex(color: Color, dark: bool) -> Option<&'static str> {
+        Some(match (color, dark) {
+            (Color::Green, true) => "#98c379",
+            (Color::Green, false) => "#3a7d36",
+            (Color::Yellow, true) => "#e5c07b",
+            (Color::Yellow, false) => "#865d00",
+            (Color::Red, true) => "#e06c75",
+            (Color::Red, false) => "#c8323f",
+            (Color::Blue, true) => "#61afef",
+            (Color::Blue, false) => "#2f6bc0",
+            (Color::Magenta, true) => "#c678dd",
+            (Color::Magenta, false) => "#9d2c9e",
+            (Color::Cyan, true) => "#56b6c2",
+            (Color::Cyan, false) => "#00718f",
+            (Color::DarkGray, true) => "#6b6f76",
+            (Color::DarkGray, false) => "#8a8a8a",
+            // The 256-colour cube is fixed.
+            (Color::Indexed(129), _) => "#af00ff",
+            _ => return None,
+        })
+    }
+
+    /// Symbols outside ASCII, box drawing and block elements may come from a
+    /// fallback font with another advance width.
+    fn needs_cell_box(symbol: &str) -> bool {
+        symbol.chars().any(|c| {
+            !(c.is_ascii() || ('\u{2500}'..='\u{259f}').contains(&c) || matches!(c, '·' | '…'))
+        })
+    }
+
+    /// Self-contained HTML with exact cell colors, for screenshots.
+    pub fn html(buf: &Buffer, palette: Palette, title: &str) -> String {
+        use std::fmt::Write as _;
+        let theme = Theme::new(palette);
+        let bg = format!("#{:06x}", theme.ground_hex(Ground::Page));
+        let fg = format!("#{:06x}", theme.hex(Role::Text));
+        let dark = palette != Palette::Light;
+        let color = |c: Color| -> Option<String> {
+            match c {
+                Color::Rgb(r, g, b) => Some(format!("#{r:02x}{g:02x}{b:02x}")),
+                Color::Reset => None,
+                other => ansi_hex(other, dark).map(str::to_owned),
+            }
+        };
+        let mut out = format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title><style>html,body{{margin:0;background:{bg};}}pre{{margin:0;padding:12px;font-family:'Fira Code','Cascadia Mono',Consolas,monospace;font-size:14px;line-height:17px;color:{fg};background:{bg};font-variant-ligatures:none;}}i{{display:inline-block;width:1ch;font-style:normal;text-align:center;vertical-align:top}}</style></head><body><pre>"
+        );
+        let area = buf.area;
+        for y in 0..area.height {
+            let mut run_style = String::new();
+            let mut run = String::new();
+            let flush = |out: &mut String, style: &str, run: &str| {
+                if run.is_empty() {
+                    return;
+                }
+                let escaped = run
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;");
+                if style.is_empty() {
+                    out.push_str(&escaped);
+                } else {
+                    let _ = write!(out, "<span style=\"{style}\">{escaped}</span>");
+                }
+            };
+            for x in 0..area.width {
+                let cell = &buf[(x, y)];
+                let mut fg_color = color(cell.fg);
+                let mut bg_color = color(cell.bg);
+                if cell.modifier.contains(Modifier::REVERSED) {
+                    let f = fg_color.take().unwrap_or_else(|| fg.to_owned());
+                    let b = bg_color.take().unwrap_or_else(|| bg.to_owned());
+                    fg_color = Some(b);
+                    bg_color = Some(f);
+                }
+                let mut style = String::new();
+                if let Some(c) = fg_color {
+                    let _ = write!(style, "color:{c};");
+                }
+                if let Some(c) = bg_color {
+                    let _ = write!(style, "background:{c};");
+                }
+                if cell.modifier.contains(Modifier::BOLD) {
+                    style.push_str("font-weight:bold;");
+                }
+                if cell.modifier.contains(Modifier::ITALIC) {
+                    style.push_str("font-style:italic;");
+                }
+                if cell.modifier.contains(Modifier::DIM) {
+                    style.push_str("opacity:.62;");
+                }
+                let symbol = cell.symbol();
+                if needs_cell_box(symbol) {
+                    // A terminal keeps its grid even when a glyph comes from a
+                    // fallback font; pin such glyphs to exactly one cell.
+                    flush(&mut out, &run_style, &run);
+                    run.clear();
+                    let escaped = symbol.replace('&', "&amp;").replace('<', "&lt;");
+                    let _ = write!(out, "<i style=\"{style}\">{escaped}</i>");
+                    run_style = style;
+                    continue;
+                }
+                if style != run_style {
+                    flush(&mut out, &run_style, &run);
+                    run.clear();
+                    run_style = style;
+                }
+                run.push_str(symbol);
+            }
+            flush(&mut out, &run_style, &run);
+            out.push('\n');
+        }
+        out.push_str("</pre></body></html>\n");
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::export::{self, Scenario, Step};
+    use super::*;
+    use std::path::PathBuf;
+    use ttam_core::demo::{FROZEN_NOW_MS as NOW, overflow_at, snapshot_at};
+    use ttam_core::model::{
+        AccountStatus, Credits, Diagnostic, Event as LifecycleEvent, Helper, Usage,
+    };
+
+    const NAMES: [&str; 17] = [
+        "ttam-ui",
+        "Audit ren",
+        "scan fix",
+        "general-pur",
+        "dev-72",
+        "sdk-docs-6f",
+        "notes",
+        "dev-72",
+        "Garden planner",
+        "API documentation",
+        "Map endp",
+        "Debug Bluetooth",
+        "Release checklist",
+        "Old migration",
+        "Fix the flaky",
+        "Port the tile",
+        "Reviewer",
+    ];
+
+    fn demo() -> Snapshot {
+        snapshot_at(NOW)
+    }
+
+    /// The demo without its Antigravity sessions, account and home: for
+    /// layouts whose sizes are set by the amount of Claude and Codex content.
+    fn claude_and_codex() -> Snapshot {
+        let mut s = demo();
+        let agy = Provider::Antigravity;
+        let owners: HashSet<ProcessKey> = s
+            .agents
+            .iter()
+            .filter(|a| a.provider == agy)
+            .map(|a| a.owner)
+            .collect();
+        s.agents.retain(|a| a.provider != agy);
+        s.resources.retain(|r| !owners.contains(&r.owner));
+        s.account_usage.retain(|a| a.provider != agy);
+        s.homes.retain(|h| h.provider != agy);
+        s.events.retain(|e| e.provider != Some(agy));
+        s.diagnostics
+            .retain(|d| !d.source.starts_with("antigravity:"));
+        s
+    }
+
+    /// Every provider queried live.
+    fn all_live() -> LiveUsage {
+        LiveUsage {
+            on: true,
+            enabled: PerProvider::from_fn(|_| true),
+        }
+    }
+
+    fn ctx(palette: Palette, live: bool) -> ViewContext {
+        export::context(
+            palette,
+            if live {
+                all_live()
+            } else {
+                LiveUsage::default()
+            },
+        )
+    }
+
+    fn render_with(
+        snapshot: &Snapshot,
+        state: &mut UiState,
+        ctx: &ViewContext,
+        w: u16,
+        h: u16,
+        at: u64,
+    ) -> Buffer {
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        draw(&mut buf, area, snapshot, state, ctx, at);
+        buf
+    }
+
+    fn render(snapshot: &Snapshot, state: &mut UiState, w: u16, h: u16) -> Buffer {
+        render_with(snapshot, state, &ctx(Palette::Dark, false), w, h, NOW)
+    }
+
+    fn text(buf: &Buffer) -> String {
+        export::text(buf)
+    }
+
+    fn lines(buf: &Buffer) -> Vec<String> {
+        text(buf).lines().map(str::to_owned).collect()
+    }
+
+    /// The group line of `title` at `width` with PLAN hidden, inside the
+    /// table's border.
+    fn group_line(s: &Snapshot, width: u16, title: &str) -> String {
+        let mut state = UiState::new();
+        state.shown.plan = false;
+        let all = lines(&render(s, &mut state, width, 60));
+        let line = all
+            .iter()
+            .find(|l| l.contains(&format!("▍{title} ")))
+            .unwrap_or_else(|| {
+                panic!(
+                    "no {title}
+{}",
+                    all.join(
+                        "
+"
+                    )
+                )
+            });
+        line.trim_end()
+            .trim_end_matches('│')
+            .trim_start()
+            .trim_start_matches('│')
+            .trim_end()
+            .to_owned()
+    }
+
+    fn press(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn key(state: &mut UiState, snapshot: &Snapshot, code: KeyCode) -> InputResult {
+        let keys = KeyContext {
+            live_usage: LiveUsage::default(),
+            refresh: None,
+            at_ms: NOW,
+        };
+        state.key(press(code), snapshot, &keys)
+    }
+
+    fn select(state: &mut UiState, snapshot: &Snapshot, name: &str) {
+        state.selected_id = snapshot
+            .agents
+            .iter()
+            .find(|a| a.name == name)
+            .map(|a| a.id.clone());
+        assert!(state.selected_id.is_some(), "no session named {name}");
+    }
+
+    /// Lines that are session rows: they start with a state glyph.
+    fn session_rows(buf: &Buffer) -> Vec<String> {
+        let all = lines(buf);
+        let last = all.len().saturating_sub(1);
+        all.into_iter()
+            .enumerate()
+            .filter(|(index, _)| *index > 0 && *index < last)
+            .map(|(_, line)| line)
+            .filter(|line| {
+                let rest = line.trim_start_matches([' ', '│', '›']);
+                rest.chars().next().is_some_and(|c| {
+                    SPINNER.iter().any(|s| s.starts_with(c)) || "◆❯○‖…?".contains(c)
+                }) && !rest.starts_with("◆ Agent Monitor")
+            })
+            .collect()
+    }
+
+    fn visible_names(buf: &Buffer) -> usize {
+        let rows = session_rows(buf);
+        let mut found = 0;
+        let mut used = vec![false; rows.len()];
+        for name in NAMES {
+            if let Some(index) = rows
+                .iter()
+                .enumerate()
+                .position(|(i, row)| !used[i] && row.contains(name))
+            {
+                used[index] = true;
+                found += 1;
+            }
+        }
+        found
+    }
+
+    /// Every rounded card has all four corners and unbroken sides, which a
+    /// rule inside it may join.
+    fn assert_complete_cards(buf: &Buffer, label: &str) {
+        let area = buf.area;
+        let sym = |x: u16, y: u16| buf[(x, y)].symbol().to_owned();
+        for y in 0..area.height {
+            for x in 0..area.width {
+                if sym(x, y) != "╭" {
+                    continue;
+                }
+                let right = (x + 1..area.width)
+                    .find(|&rx| sym(rx, y) == "╮")
+                    .unwrap_or_else(|| panic!("{label}: ╭ at {x},{y} has no ╮\n{}", text(buf)));
+                let bottom = (y + 1..area.height)
+                    .find(|&by| sym(x, by) == "╰")
+                    .unwrap_or_else(|| panic!("{label}: ╭ at {x},{y} has no ╰\n{}", text(buf)));
+                assert_eq!(
+                    sym(right, bottom),
+                    "╯",
+                    "{label}: card at {x},{y} lacks ╯\n{}",
+                    text(buf)
+                );
+                for by in y + 1..bottom {
+                    assert!(
+                        ["│", "├"].contains(&sym(x, by).as_str()),
+                        "{label}: left side broken at {x},{by}\n{}",
+                        text(buf)
+                    );
+                    assert!(
+                        ["│", "┤"].contains(&sym(right, by).as_str()),
+                        "{label}: right side broken at {right},{by}\n{}",
+                        text(buf)
+                    );
+                }
+            }
+        }
+        for y in 0..area.height {
+            for x in 0..area.width {
+                if sym(x, y) == "╰" {
+                    assert!(
+                        (0..y).any(|ty| sym(x, ty) == "╭"),
+                        "{label}: ╰ at {x},{y} without a top\n{}",
+                        text(buf)
+                    );
+                }
+            }
+        }
+    }
+
+    fn assert_invariants(buf: &Buffer, label: &str, main_view: bool) {
+        let area = buf.area;
+        let all = lines(buf);
+        assert_eq!(all.len(), area.height as usize, "{label}: line count");
+        for line in &all {
+            assert_eq!(tw(line), area.width as usize, "{label}: line width: {line}");
+        }
+        if area.width >= 20 && area.height >= 4 {
+            // The ◆ goes last of all on narrow bars; the status dot (or the
+            // collecting marker) always stays.
+            assert!(
+                ['◆', '●', '◌'].iter().any(|&c| all[0].contains(c)),
+                "{label}: summary\n{}",
+                text(buf)
+            );
+            assert!(
+                all[all.len() - 1].contains("q"),
+                "{label}: footer\n{}",
+                text(buf)
+            );
+        }
+        assert_complete_cards(buf, label);
+        if main_view {
+            let body = text(buf);
+            assert!(!body.contains("UTC"), "{label}: absolute time in main view");
+            assert!(!body.contains("/home/"), "{label}: unshortened path");
+            assert!(
+                !body
+                    .split(|c: char| !c.is_ascii_digit())
+                    .any(|digits| digits.len() >= 12),
+                "{label}: raw epoch number"
+            );
+        }
+    }
+
+    // ---- golden frames, invariants and the size matrix ----
+
+    #[test]
+    fn golden_frames_match() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/frames");
+        let bless = std::env::var_os("TTAM_BLESS").is_some();
+        let mut failures = Vec::new();
+        for scenario in export::scenarios().into_iter().filter(|s| s.golden) {
+            let buf = export::render(&scenario);
+            for (ext, actual) in [
+                ("txt", export::text(&buf)),
+                ("styles", export::style_map(&buf, scenario.palette)),
+            ] {
+                let path = dir.join(format!("{}.{ext}", scenario.name));
+                if bless {
+                    std::fs::create_dir_all(&dir).unwrap();
+                    std::fs::write(&path, &actual).unwrap();
+                    continue;
+                }
+                match std::fs::read_to_string(&path) {
+                    Ok(expected) if expected.replace('\r', "") == actual => {}
+                    Ok(_) => failures.push(format!("{} differs", path.display())),
+                    Err(_) => failures.push(format!("{} is missing", path.display())),
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "golden frames changed; review with `cargo run --example render_frames` and refresh with TTAM_BLESS=1 cargo test golden:\n{}",
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn every_scenario_frame_keeps_layout_invariants() {
+        for scenario in export::scenarios() {
+            let buf = export::render(&scenario);
+            if scenario.name.contains("kill") {
+                // The dialog covers parts of the cards under it.
+                assert_kill_frame(&buf, &scenario.name);
+                continue;
+            }
+            let main = !scenario.name.contains("usage")
+                && !scenario.name.contains("details")
+                && !scenario.name.contains("help")
+                && !scenario.name.contains("settings");
+            assert_invariants(&buf, &scenario.name, main);
+        }
+    }
+
+    #[test]
+    fn tiny_and_odd_sizes_never_panic_and_stay_in_bounds() {
+        let snapshots = [demo(), Snapshot::empty(), overflow_at(NOW, 30)];
+        for snapshot in &snapshots {
+            for w in [0u16, 1, 2, 5, 10, 19, 20, 24, 39, 40, 41, 60, 80, 100, 120] {
+                for h in [0u16, 1, 2, 3, 4, 5, 8, 11, 12, 13, 20, 24] {
+                    for steps in [
+                        vec![],
+                        vec![KeyCode::Char('?')],
+                        vec![KeyCode::Char('E')],
+                        vec![KeyCode::Char('U')],
+                        vec![KeyCode::Down],
+                        vec![KeyCode::Down, KeyCode::Enter],
+                        // Every pane at once, and none but the table.
+                        vec![KeyCode::Down, KeyCode::Char('h'), KeyCode::Char('c')],
+                        vec![KeyCode::Char('p'), KeyCode::Char('e')],
+                        vec![KeyCode::Char('s')],
+                        vec![KeyCode::Char('s'), KeyCode::End, KeyCode::Up],
+                        vec![KeyCode::Char('s'), KeyCode::Char('?')],
+                    ] {
+                        let mut state = UiState::new();
+                        for code in steps {
+                            key(&mut state, snapshot, code);
+                        }
+                        let buf = render(snapshot, &mut state, w, h);
+                        if w > 0 && h > 0 {
+                            assert_complete_cards(&buf, &format!("{w}x{h}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn header(buf: &Buffer) -> String {
+        lines(buf)
+            .into_iter()
+            .find(|line| line.contains("STATE") || line.contains("AGENT"))
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn frame_matrix_meets_the_audit_row_and_column_targets() {
+        let s = claude_and_codex();
+        let frame = |w, h| render(&s, &mut UiState::new(), w, h);
+
+        let f = frame(200, 50);
+        let t = text(&f);
+        assert_eq!(visible_names(&f), 14, "200x50\n{t}");
+        for col in [
+            "STATE", "SURFACE", "AGENT", "LAST", "CONTEXT", "MODEL", "CPU", "PROJECT", "MEM", "UP",
+            "PID",
+        ] {
+            assert!(header(&f).contains(col), "200x50 lacks {col}\n{t}");
+        }
+        for part in ["PLAN", "EVENTS", "load 1.34", "demo-host", "08:30:00"] {
+            assert!(t.contains(part), "200x50 lacks {part}\n{t}");
+        }
+        // HELPERS and COVERAGE are hidden by default.
+        for part in ["HELPERS", "COVERAGE"] {
+            assert!(!t.contains(part), "200x50 shows {part}\n{t}");
+        }
+
+        let f = frame(160, 40);
+        let t = text(&f);
+        assert_eq!(visible_names(&f), 14, "160x40\n{t}");
+        // SURFACE outranks UP, MEM and PID, which the default spacing leaves
+        // no room for.
+        for col in [
+            "STATE", "SURFACE", "AGENT", "LAST", "CONTEXT", "MODEL", "PROJECT", "CPU",
+        ] {
+            assert!(header(&f).contains(col), "160x40 lacks {col}\n{t}");
+        }
+        for part in ["Edit", "━", "PLAN", "EVENTS"] {
+            assert!(t.contains(part), "160x40 lacks {part}\n{t}");
+        }
+
+        let f = frame(120, 30);
+        let t = text(&f);
+        assert_eq!(visible_names(&f), 14, "120x30\n{t}");
+        for col in ["STATE", "AGENT", "LAST", "CONTEXT", "MODEL"] {
+            assert!(header(&f).contains(col), "120x30 lacks {col}\n{t}");
+        }
+        // PLAN does not fit: each group line carries its account's week.
+        for usage in ["week  36%", "week  71%", "✗ week 100%"] {
+            assert!(t.contains(usage), "120x30 group lines lack {usage}\n{t}");
+        }
+
+        let f = frame(100, 24);
+        let t = text(&f);
+        assert_eq!(visible_names(&f), 14, "100x24\n{t}");
+        for part in ["LAST", "CONTEXT", "Edit", "+12k", "week  36%"] {
+            assert!(t.contains(part), "100x24 lacks {part}\n{t}");
+        }
+
+        let f = frame(80, 24);
+        let t = text(&f);
+        assert_eq!(visible_names(&f), 14, "80x24\n{t}");
+        for part in ["Edit", "646k", "65%", "week  36%"] {
+            assert!(t.contains(part), "80x24 lacks {part}\n{t}");
+        }
+
+        let f = frame(60, 20);
+        let t = text(&f);
+        let table_lines = lines(&f)
+            .iter()
+            .skip(4)
+            .take_while(|line| !line.contains('╰'))
+            .count();
+        assert!(table_lines >= 12, "60x20 shows {table_lines} lines\n{t}");
+        assert!(t.contains("of 17 ↓"), "60x20 scroll indicator\n{t}");
+        assert!(header(&f).contains("LAST"), "60x20\n{t}");
+
+        let f = frame(40, 12);
+        let t = text(&f);
+        assert!(session_rows(&f).len() >= 7, "40x12\n{t}");
+        assert!(t.contains("of 17 ↓") && t.contains("work 5"), "40x12\n{t}");
+        assert!(!t.contains('╭'), "40x12 is a borderless table\n{t}");
+
+        let f = frame(24, 8);
+        let t = text(&f);
+        assert!(
+            session_rows(&f).len() >= 3 && t.contains("of 17 ↓"),
+            "24x8\n{t}"
+        );
+
+        for (w, h) in [(20, 5), (10, 3), (1, 1), (0, 0)] {
+            let f = frame(w, h);
+            assert_invariants(&f, &format!("{w}x{h}"), true);
+        }
+    }
+
+    #[test]
+    fn tree_connectors_reach_grandchildren_at_every_width() {
+        let s = demo();
+        for (w, h, grandchild) in [
+            (200, 50, "│  └─ scout"),
+            (120, 30, "   └─ scout"),
+            (60, 20, "   └─ scout"),
+            (40, 12, "   └─ scout"),
+        ] {
+            let mut state = UiState::new();
+            let t = text(&render(&s, &mut state, w, h));
+            let found = t.contains(grandchild) || t.contains(&grandchild.replace("│", " "));
+            assert!(found, "{w}x{h} lacks a depth-2 connector\n{t}");
+            assert!(t.contains("├") && t.contains("└"), "{w}x{h}\n{t}");
+        }
+    }
+
+    /// The cell at the first occurrence of `needle` on the first line that
+    /// contains `row`. The demo fixture has no wide characters.
+    fn cell_at<'b>(buf: &'b Buffer, row: &str, needle: &str) -> &'b ratatui::buffer::Cell {
+        let all = lines(buf);
+        let y = all
+            .iter()
+            .position(|l| l.contains(row))
+            .unwrap_or_else(|| panic!("no line with {row}\n{}", text(buf)));
+        let line = &all[y];
+        let byte = line
+            .find(needle)
+            .unwrap_or_else(|| panic!("no {needle} on {line}"));
+        let x = line[..byte].chars().count() as u16;
+        &buf[(x, y as u16)]
+    }
+
+    #[test]
+    fn colors_mark_values_by_their_role() {
+        let s = demo();
+        let theme = Theme::new(Palette::Dark);
+        let buf = render(&s, &mut UiState::new(), 200, 50);
+        let role = |row: &str, needle: &str| theme.role_of(cell_at(&buf, row, needle).fg);
+        // Session table.
+        assert_eq!(role("ttam-ui", "opus-5.5"), Some(Role::Accent), "model");
+        assert_eq!(role("ttam-ui", "+12k"), Some(Role::Green), "output");
+        assert_eq!(role("ttam-ui", "━"), Some(Role::Green), "18% meter");
+        assert_eq!(role("646k", "━"), Some(Role::Yellow), "65%");
+        assert_eq!(role("Release checklist", "━"), Some(Role::Red), "93% meter");
+        assert_eq!(role("ttam-ui", "182k"), Some(Role::Text), "tokens");
+        assert_eq!(role("ttam-ui", "18%"), Some(Role::Dim), "percent");
+        assert_eq!(role("Garden planner", "╌"), Some(Role::Track), "no window");
+        assert_eq!(role("Garden planner", "?"), Some(Role::Shade), "unknown %");
+        assert_eq!(
+            role("ttam-ui", "▄"),
+            Some(Role::Provider(Provider::Claude)),
+            "Claude CPU"
+        );
+        assert_eq!(
+            role("API documentation", "▂"),
+            Some(Role::Provider(Provider::Codex)),
+            "Codex CPU"
+        );
+        assert_eq!(
+            role("Port the tile cache", "▂"),
+            Some(Role::Provider(Provider::Antigravity)),
+            "Antigravity CPU"
+        );
+        assert_eq!(
+            role("Port the tile cache", "╌"),
+            Some(Role::Track),
+            "no window"
+        );
+        assert_eq!(role("ttam-ui", "23.4"), Some(Role::Text), "CPU %");
+        assert_eq!(role("ttam-ui", "Edit"), Some(Role::Purple), "running tool");
+        assert_eq!(
+            role("Debug Bluetooth", "shell"),
+            Some(Role::Subtle),
+            "idle tool"
+        );
+        assert_eq!(role("ttam-ui", "3s"), Some(Role::Green), "fresh activity");
+        assert_eq!(role("ttam-ui", "~/Projects"), Some(Role::Soft), "project");
+        assert_eq!(role("ttam-ui", "412M"), Some(Role::Soft), "memory");
+        assert_eq!(role("ttam-ui", "41230"), Some(Role::Faint), "PID");
+        assert_eq!(role("ttam-ui", "1h12"), Some(Role::Subtle), "uptime");
+        assert_eq!(
+            role("Explore", "Explore"),
+            Some(Role::Provider(Provider::Claude)),
+            "child type"
+        );
+        assert_eq!(role("notes", "notes"), Some(Role::Dim), "suspended name");
+        let name = cell_at(&buf, "ttam-ui", "ttam-ui");
+        assert_eq!(theme.role_of(name.fg), Some(Role::Bright), "agent name");
+        assert!(name.modifier.contains(Modifier::BOLD), "agent name weight");
+        let description = cell_at(&buf, "Explore", "Audit");
+        assert!(!description.modifier.contains(Modifier::BOLD), "subagent");
+        assert_eq!(role("646k", "▁"), Some(Role::Track), "idle CPU");
+        // Summary bar: dim labels, colored values, a divider before resources.
+        assert_eq!(role("agents 12", "working"), Some(Role::Dim));
+        assert_eq!(role("agents 12", "7    waiting"), Some(Role::Green));
+        assert_eq!(role("agents 12", "2    shell"), Some(Role::Yellow));
+        assert_eq!(role("agents 12", "│"), Some(Role::Track));
+        assert_eq!(role("agents 12", "38.6%"), Some(Role::Text));
+        assert_eq!(role("agents 12", "◆"), Some(Role::Accent));
+        // Usage and events.
+        assert_eq!(
+            role("Max 20x", "Claude Code"),
+            Some(Role::Provider(Provider::Claude))
+        );
+        assert_eq!(role("100%", "━━━━━━━━━━ 100%"), Some(Role::Red), "100%");
+        assert_eq!(role("Draft the tile format", "▼"), Some(Role::Red), "ended");
+        assert_eq!(
+            role("scan fixtures started", "Claude"),
+            Some(Role::Provider(Provider::Claude))
+        );
+        assert_eq!(
+            role("Draft the tile format", "Antigravity"),
+            Some(Role::Provider(Provider::Antigravity))
+        );
+
+        // Color marks values, but greys still dominate.
+        let share = export::accent_share(&render(&s, &mut UiState::new(), 160, 40), Palette::Dark);
+        assert!((0.15..=0.40).contains(&share), "color share {share:.3}");
+    }
+
+    #[test]
+    fn ansi_keeps_claude_red_on_the_group_and_plan_only() {
+        let s = demo();
+        let buf = render_with(
+            &s,
+            &mut UiState::new(),
+            &ctx(Palette::Ansi, false),
+            200,
+            50,
+            NOW,
+        );
+        for (row, needle, what) in [
+            ("CLAUDE CODE", "▍", "group bar"),
+            ("CLAUDE CODE", "CLAUDE", "group label"),
+            ("Max 20x", "Claude Code", "plan name"),
+            ("Release checklist", "━", "93% meter"),
+        ] {
+            assert_eq!(cell_at(&buf, row, needle).fg, Color::Red, "{what}");
+        }
+        // Details that are not errors recede to Subtle (default, dim).
+        for (row, needle, what) in [
+            ("ttam-ui", "▄", "Claude sparkline"),
+            ("API documentation", "▂", "Codex sparkline"),
+            ("Explore", "Explore", "subagent type"),
+            ("scan fixtures started", "Claude", "event provider"),
+        ] {
+            let cell = cell_at(&buf, row, needle);
+            assert_eq!(cell.fg, Color::Reset, "{what}");
+            assert!(cell.modifier.contains(Modifier::DIM), "{what}");
+        }
+        assert_eq!(cell_at(&buf, "646k", "▁").fg, Color::DarkGray, "idle CPU");
+    }
+
+    #[test]
+    fn help_keys_are_bold_and_states_show_their_colors() {
+        let s = demo();
+        let theme = Theme::new(Palette::Dark);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('?'));
+        let buf = render(&s, &mut state, 100, 60);
+        let pgup = cell_at(&buf, "move one page", "PgUp");
+        assert_eq!(theme.role_of(pgup.fg), Some(Role::Bright));
+        assert!(pgup.modifier.contains(Modifier::BOLD), "key weight");
+        for (line, word, role) in [
+            ("generating or running", "working", Role::Green),
+            ("waiting for you", "waiting", Role::Yellow),
+            ("shell command you started", "shell", Role::Accent),
+            ("loaded and idle", "idle", Role::Dim),
+            ("process stopped", "suspended", Role::Purple),
+            ("silent for 15 min", "quiet", Role::Orange),
+            ("no trustworthy", "unknown", Role::Shade),
+        ] {
+            let cell = cell_at(&buf, line, word);
+            assert_eq!(theme.role_of(cell.fg), Some(role), "{word}");
+        }
+    }
+
+    /// The WCAG contrast ratio of two colours.
+    fn contrast(a: u32, b: u32) -> f64 {
+        let luminance = |hex: u32| {
+            let channel = |shift: u32| {
+                let v = f64::from((hex >> shift) & 0xff) / 255.0;
+                if v <= 0.03928 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn light_roles_keep_their_contrast_and_orange_is_not_claude() {
+        let t = Theme::new(Palette::Light);
+        let on_page = |hex| contrast(t.ground_hex(Ground::Page), hex);
+        for role in [
+            Role::Bright,
+            Role::Text,
+            Role::Soft,
+            Role::Subtle,
+            Role::Dim,
+            Role::Faint,
+        ] {
+            let ratio = on_page(t.hex(role));
+            assert!(ratio >= 4.3, "{role:?} {ratio:.2}");
+        }
+        for role in roles().filter(|role| role.is_accent()) {
+            let ratio = on_page(t.hex(role));
+            assert!(ratio >= 4.8, "{role:?} {ratio:.2}");
+        }
+        let distance = |a: u32, b: u32| {
+            [16, 8, 0]
+                .iter()
+                .map(|&s| {
+                    let d = f64::from((a >> s) & 0xff) - f64::from((b >> s) & 0xff);
+                    d * d
+                })
+                .sum::<f64>()
+                .sqrt()
+        };
+        let apart = distance(t.hex(Role::Orange), t.hex(Role::Provider(Provider::Claude)));
+        assert!(
+            apart >= 45.0,
+            "light orange and Claude are {apart:.0} apart"
+        );
+    }
+
+    #[test]
+    fn every_provider_hue_stands_apart_from_every_other_accent() {
+        // CIE L*a*b* from sRGB, D65.
+        fn lab(hex: u32) -> [f64; 3] {
+            let linear = |shift: u32| {
+                let v = f64::from((hex >> shift) & 0xff) / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            let (r, g, b) = (linear(16), linear(8), linear(0));
+            let x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+            let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+            let f = |t: f64| {
+                if t > 0.008856 {
+                    t.cbrt()
+                } else {
+                    7.787 * t + 16.0 / 116.0
+                }
+            };
+            [
+                116.0 * f(y) - 16.0,
+                500.0 * (f(x) - f(y)),
+                200.0 * (f(y) - f(z)),
+            ]
+        }
+        let distance = |a: u32, b: u32| {
+            let (a, b) = (lab(a), lab(b));
+            (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
+        };
+        for palette in [Palette::Dark, Palette::Light] {
+            let t = Theme::new(palette);
+            for provider in Provider::ALL {
+                let own = Role::Provider(provider);
+                for other in roles().filter(|r| r.is_accent() && *r != own) {
+                    let apart = distance(t.hex(own), t.hex(other));
+                    // Claude's orange and the red of errors are the closest
+                    // pair, at 16.5 on light.
+                    assert!(apart >= 16.0, "{palette:?} {own:?} {other:?} {apart:.1}");
+                }
+            }
+            // Every provider after the first two keeps clear of every other
+            // hue.
+            for later in Provider::ALL.into_iter().skip(2).map(Role::Provider) {
+                for other in roles().filter(|r| r.is_accent() && *r != later) {
+                    let apart = distance(t.hex(later), t.hex(other));
+                    assert!(apart >= 30.0, "{palette:?} {later:?} {other:?} {apart:.1}");
+                }
+            }
+            // With the terminal's own colors, as the review frames paint
+            // them, the providers keep clearly apart from each other.
+            let ansi = Theme::new(Palette::Ansi);
+            let hex = |provider: Provider| {
+                let color = ansi.color(Role::Provider(provider)).expect("a color");
+                let hex = export::ansi_hex(color, palette == Palette::Dark).expect("a hex");
+                hex_value(hex)
+            };
+            for a in Provider::ALL {
+                for b in Provider::ALL.into_iter().filter(|&b| b != a) {
+                    let apart = distance(hex(a), hex(b));
+                    assert!(apart >= 50.0, "ANSI {palette:?} {a:?} {b:?} {apart:.1}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_role_has_its_own_style_letter() {
+        let letters: Vec<char> = roles().map(Role::letter).collect();
+        let unique: std::collections::HashSet<_> = letters.iter().collect();
+        assert_eq!(unique.len(), letters.len(), "{letters:?}");
+    }
+
+    /// The custom properties of the web theme's dark and its light block.
+    fn web_theme_blocks(css: &str) -> [(Palette, HashMap<String, String>); 2] {
+        let declarations = |block: &str| {
+            let mut found = HashMap::new();
+            for line in block.lines() {
+                let Some((name, value)) = line
+                    .trim()
+                    .strip_suffix(';')
+                    .and_then(|l| l.split_once(": "))
+                else {
+                    continue;
+                };
+                if name.starts_with("--") {
+                    let earlier = found.insert(name.to_owned(), value.to_owned());
+                    assert!(earlier.is_none(), "{name} twice");
+                }
+            }
+            found
+        };
+        let (dark, light) = css
+            .split_once("@media (prefers-color-scheme: light) {")
+            .expect("a light block");
+        let dark = &dark[dark.find(":root {").expect("a dark block")..];
+        let light = &light[light.find(":root {").expect("a light :root")..];
+        let close = |block: &str| block[..block.find('}').unwrap()].to_owned();
+        [
+            (Palette::Dark, declarations(&close(dark))),
+            (Palette::Light, declarations(&close(light))),
+        ]
+    }
+
+    fn hex_value(value: &str) -> u32 {
+        let digits = value.strip_prefix('#').filter(|d| d.len() == 6);
+        u32::from_str_radix(digits.unwrap_or_else(|| panic!("{value}")), 16).unwrap()
+    }
+
+    /// The colour a property of one theme block resolves to.
+    fn resolved(declared: &HashMap<String, String>, property: &str) -> Option<u32> {
+        let value = declared.get(property)?;
+        match value.strip_prefix("var(").and_then(|v| v.strip_suffix(')')) {
+            Some(target) => resolved(declared, target),
+            None => Some(hex_value(value)),
+        }
+    }
+
+    #[test]
+    fn web_theme_has_a_text_colour_for_every_role_the_terminal_writes_text_in() {
+        let css = web_theme_css();
+        let blocks = web_theme_blocks(&css);
+        let theme = Theme::new(Palette::Dark);
+        // Box drawing and block elements are the terminal's lines, bars and
+        // tracks. Every other glyph is text.
+        let is_line = |symbol: &str| {
+            symbol
+                .chars()
+                .all(|c| c.is_whitespace() || ('\u{2500}'..='\u{259f}').contains(&c))
+        };
+        let mut written = Vec::new();
+        for (width, height) in [(200, 50), (120, 30), (80, 24)] {
+            let buf = render(&demo(), &mut UiState::new(), width, height);
+            for cell in buf.content() {
+                if !is_line(cell.symbol())
+                    && let Some(role) = theme.role_of(cell.fg)
+                    && !written.contains(&role)
+                {
+                    written.push(role);
+                }
+            }
+        }
+        assert!(written.contains(&Role::Faint), "the PIDs: {written:?}");
+        assert!(
+            written.contains(&Role::Shade),
+            "the placeholders: {written:?}"
+        );
+        for role in written {
+            let property = format!("--fg-{}", role.page_name());
+            for (palette, declared) in &blocks {
+                let text = resolved(declared, &property)
+                    .unwrap_or_else(|| panic!("{palette:?} has no {property}"));
+                let ratio = contrast(text, Theme::new(*palette).ground_hex(Ground::Page));
+                assert!(ratio >= 4.5, "{palette:?} {property}: {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn web_theme_gives_every_role_and_provider_the_terminal_colour() {
+        let css = web_theme_css();
+        let blocks = web_theme_blocks(&css);
+        for (palette, declared) in &blocks {
+            let theme = Theme::new(*palette);
+            assert_eq!(
+                declared.get("--bg-page").map(|v| hex_value(v)),
+                Some(theme.ground_hex(Ground::Page)),
+                "{palette:?}"
+            );
+            for role in roles() {
+                let Some(Color::Rgb(r, g, b)) = theme.color(role) else {
+                    panic!("{palette:?} {role:?} is not truecolor");
+                };
+                let drawn = u32::from_be_bytes([0, r, g, b]);
+                let property = role.page_property();
+                assert_eq!(
+                    declared.get(&property).map(|v| hex_value(v)),
+                    Some(drawn),
+                    "{palette:?} {property}"
+                );
+            }
+        }
+        // An element with a provider's id takes that provider's own colour.
+        for provider in Provider::ALL {
+            let selector = format!("[data-provider=\"{}\"] {{", provider.id());
+            let rule = &css[css.find(&selector).unwrap_or_else(|| panic!("{css}"))..];
+            let property = rule
+                .split_once("--provider: var(")
+                .and_then(|(_, rest)| rest.split_once(");"))
+                .map(|(name, _)| name)
+                .unwrap_or_else(|| panic!("{rule}"));
+            for (palette, declared) in &blocks {
+                let colour = &provider.spec().colour;
+                let expected = if *palette == Palette::Light {
+                    colour.light
+                } else {
+                    colour.dark
+                };
+                assert_eq!(
+                    declared.get(property).map(|v| hex_value(v)),
+                    Some(expected),
+                    "{palette:?} {provider:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn web_theme_has_no_colour_outside_the_role_table() {
+        let css = web_theme_css();
+        let blocks = web_theme_blocks(&css);
+        let mut table = HashSet::new();
+        for palette in [Palette::Dark, Palette::Light] {
+            let theme = Theme::new(palette);
+            table.insert(theme.ground_hex(Ground::Page));
+            table.extend(roles().map(|role| theme.hex(role)));
+        }
+        let mut values = 0;
+        for line in css.lines() {
+            let Some((name, value)) = line
+                .trim()
+                .strip_suffix(';')
+                .and_then(|l| l.split_once(": "))
+            else {
+                assert!(
+                    line.trim().is_empty()
+                        || line.trim_end().ends_with('{')
+                        || line.trim() == "}"
+                        || line.starts_with("/*")
+                        || line.trim_end().ends_with("*/"),
+                    "{line}"
+                );
+                continue;
+            };
+            values += 1;
+            match (
+                name.trim(),
+                value.strip_prefix("var(").and_then(|v| v.strip_suffix(')')),
+            ) {
+                ("color-scheme", _) => assert!(["dark", "light"].contains(&value), "{line}"),
+                (_, Some(property)) => assert!(
+                    blocks.iter().all(|(_, d)| d.contains_key(property)),
+                    "{line}"
+                ),
+                _ => assert!(table.contains(&hex_value(value)), "{line}"),
+            }
+        }
+        assert!(values > 2 * roles().count(), "{css}");
+        assert_eq!(css, web_theme_css(), "the same text every time");
+    }
+
+    #[test]
+    fn web_theme_text_and_marks_reach_their_contrast_on_every_page_background() {
+        let css = web_theme_css();
+        for (palette, declared) in web_theme_blocks(&css) {
+            let grounds: Vec<(&String, u32)> = declared
+                .iter()
+                .filter(|(name, _)| name.starts_with("--bg-"))
+                .map(|(name, value)| (name, hex_value(value)))
+                .collect();
+            assert!(!grounds.is_empty(), "{palette:?}");
+            for name in declared.keys() {
+                let bound = if name.starts_with("--fg-") {
+                    4.5
+                } else if name.starts_with("--mark-") {
+                    3.0
+                } else {
+                    continue;
+                };
+                let colour = resolved(&declared, name).unwrap_or_else(|| panic!("{name}"));
+                for (ground, fill) in &grounds {
+                    let ratio = contrast(colour, *fill);
+                    assert!(
+                        ratio >= bound,
+                        "{palette:?} {name} on {ground}: {ratio:.2} under {bound}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_table_gives_up_width_in_shrink_order() {
+        let mut no_tool = demo();
+        no_tool.agents.iter_mut().for_each(|a| a.last_tool = None);
+        let mut bare = demo();
+        bare.agents.iter_mut().for_each(|a| {
+            a.model = None;
+            a.project = None;
+            a.usage.context_tokens = None;
+            a.shared_with = None;
+        });
+        for snapshot in [
+            demo(),
+            ttam_core::demo::wide_at(NOW),
+            overflow_at(NOW, 30),
+            no_tool,
+            bare,
+        ] {
+            let view = View::build(&snapshot, "", NOW);
+            for spacing in 0..=2 {
+                let plan_at =
+                    |inner| plan_columns(&view, &ctx(Palette::Dark, false), inner, spacing);
+                let has = |plan: &ColumnPlan, col| plan.cols.iter().any(|(c, _)| *c == col);
+                // Each step the terminal takes as the table narrows, told
+                // apart by what it changes. AGENT narrows by degrees.
+                let took = |before: &ColumnPlan, after: &ColumnPlan, step: Shrink| match step {
+                    Shrink::Drop(col) => has(before, col) && !has(after, col),
+                    Shrink::ContextDelta => {
+                        before.ctx == CtxMode::Full && after.ctx != CtxMode::Full
+                    }
+                    Shrink::ContextMeter => {
+                        before.ctx != CtxMode::NoMeter && after.ctx == CtxMode::NoMeter
+                    }
+                    Shrink::LastTool => before.tool && !after.tool,
+                    Shrink::StateWord => before.state_word && !after.state_word,
+                    Shrink::AgentNarrow => false,
+                };
+                let widest = plan_at(400);
+                let mut taken = Vec::new();
+                let mut before = widest.clone();
+                for inner in (0..400).rev() {
+                    let after = plan_at(inner);
+                    for col in [Col::State, Col::Agent] {
+                        assert!(has(&after, col), "{col:?} at {inner}");
+                    }
+                    for col in COLUMN_ORDER {
+                        assert!(
+                            has(&before, col) || !has(&after, col),
+                            "{col:?} back at {inner}"
+                        );
+                    }
+                    taken.extend(
+                        SHRINK_ORDER
+                            .into_iter()
+                            .filter(|&s| took(&before, &after, s)),
+                    );
+                    before = after;
+                }
+                let narrowest = plan_at(0);
+                let expected: Vec<Shrink> = SHRINK_ORDER
+                    .into_iter()
+                    .filter(|&s| took(&widest, &narrowest, s))
+                    .collect();
+                assert_eq!(taken, expected, "spacing {spacing}");
+                let dropped: Vec<Col> = DROP_ORDER
+                    .into_iter()
+                    .filter(|&col| has(&widest, col))
+                    .collect();
+                let seen: Vec<Col> = taken
+                    .iter()
+                    .filter_map(|s| match s {
+                        Shrink::Drop(col) => Some(*col),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(seen, dropped, "spacing {spacing}");
+            }
+        }
+    }
+
+    #[test]
+    fn visible_columns_always_follow_the_requested_order() {
+        let order = [
+            "STATE", "SURFACE", "AGENT", "PROJECT", "MODEL", "CONTEXT", "LAST", "UP", "CPU", "MEM",
+            "PID",
+        ];
+        for snapshot in [demo(), overflow_at(NOW, 30)] {
+            let view = View::build(&snapshot, "", NOW);
+            for inner in 0..=300 {
+                let plan = plan_columns(&view, &ctx(Palette::Dark, false), inner, 0);
+                let ranks: Vec<usize> = plan
+                    .cols
+                    .iter()
+                    .map(|(c, _)| COLUMN_ORDER.iter().position(|o| o == c).unwrap())
+                    .collect();
+                assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{inner}: {ranks:?}");
+            }
+            for w in 41..=240 {
+                let buf = render(&snapshot, &mut UiState::new(), w, 40);
+                let ranks: Vec<usize> = header(&buf)
+                    .split_whitespace()
+                    .filter_map(|word| order.iter().position(|o| *o == word))
+                    .collect();
+                assert!(
+                    ranks.windows(2).all(|w| w[0] < w[1]),
+                    "{w} columns: {}",
+                    header(&buf)
+                );
+            }
+        }
+        let wide = header(&render(&demo(), &mut UiState::new(), 200, 50));
+        let words: Vec<&str> = wide
+            .split_whitespace()
+            .filter(|w| order.contains(w))
+            .collect();
+        assert_eq!(words, order, "{wide}");
+        assert!(wide.contains("LAST ACTIVITY"), "{wide}");
+    }
+
+    #[test]
+    fn surface_has_its_own_column_and_leaves_the_agent_cell() {
+        let s = demo();
+        let buf = render(&s, &mut UiState::new(), 200, 50);
+        let all = lines(&buf);
+        let row = |name: &str| {
+            all.iter()
+                .find(|l| l.contains(name))
+                .unwrap_or_else(|| panic!("no {name}\n{}", text(&buf)))
+                .clone()
+        };
+        let columns = header(&buf);
+        let start = |line: &str, needle: &str| line.find(needle).map(|b| line[..b].chars().count());
+        // The surface sits in its column, before the name, never after it.
+        for (name, surface) in [
+            ("ttam-ui", "T3 Code"),
+            ("sdk-docs-6f", "SDK"),
+            ("Garden planner", "CLI"),
+            ("Old migration plan", "app-server"),
+            ("API documentation", "T3 Code"),
+            ("Fix the flaky upload test", "CLI"),
+            ("Port the tile cache to Rust", "T3 Code"),
+        ] {
+            let line = row(name);
+            assert_eq!(start(&line, surface), start(&columns, "SURFACE"), "{line}");
+            assert!(start(&line, surface) < start(&line, name), "{line}");
+            assert!(
+                !line[line.find(name).unwrap()..].contains(surface),
+                "{line}"
+            );
+        }
+        // Children repeat no surface: the explorer runs where its parent does.
+        let explorer = row("explorer · Map endpoints");
+        assert!(!explorer.contains("T3 Code"), "{explorer}");
+        let reviewer = row("Reviewer · Review the cache");
+        assert!(!reviewer.contains("T3 Code"), "{reviewer}");
+        // Its width is that of the longest value shown, "app-server".
+        assert_eq!(
+            start(&columns, "AGENT").unwrap() - start(&columns, "SURFACE").unwrap(),
+            10 + GAP + usize::from(LayoutSettings::default().spacing),
+            "{columns}"
+        );
+        // DETAILS names the surface and its evidence.
+        let mut state = UiState::new();
+        state.selected_id = Some("codex-work-api".into());
+        let details = text(&render(&s, &mut state, 200, 58));
+        assert!(
+            details.contains(r#"surface   T3 Code · Codex thread row originator "T3 Code""#),
+            "{details}"
+        );
+
+        // A child with its own surface shows it.
+        let mut own = demo();
+        own.agents
+            .iter_mut()
+            .find(|a| a.id == "codex-work-api-explorer")
+            .unwrap()
+            .surface = Some("exec".into());
+        let line = lines(&render(&own, &mut UiState::new(), 200, 50))
+            .into_iter()
+            .find(|l| l.contains("explorer · Map endpoints"))
+            .unwrap();
+        assert!(line.contains("exec"), "{line}");
+
+        // Without any surface the column is gone, and unknown roots show —.
+        let mut none = demo();
+        for agent in &mut none.agents {
+            agent.surface = None;
+        }
+        let buf = render(&none, &mut UiState::new(), 200, 50);
+        assert!(!header(&buf).contains("SURF"), "{}", text(&buf));
+        let mut one = demo();
+        for agent in &mut one.agents {
+            if agent.id != "claude-ttam-ui" {
+                agent.surface = None;
+            }
+        }
+        let buf = render(&one, &mut UiState::new(), 200, 50);
+        assert!(header(&buf).contains("SURFACE"), "{}", text(&buf));
+        let notes = lines(&buf)
+            .into_iter()
+            .find(|l| l.contains(" notes "))
+            .unwrap();
+        let columns = header(&buf);
+        assert_eq!(
+            notes.find('—').map(|b| notes[..b].chars().count()),
+            columns
+                .find("SURFACE")
+                .map(|b| columns[..b].chars().count()),
+            "{notes}"
+        );
+
+        // Short values only: the column takes the short header.
+        let mut short = demo();
+        for agent in &mut short.agents {
+            agent.surface = agent.surface.take().map(|_| "cli".into());
+        }
+        let columns = header(&render(&short, &mut UiState::new(), 200, 50));
+        assert!(
+            columns.contains("SURF ") && !columns.contains("SURFACE"),
+            "{columns}"
+        );
+    }
+
+    #[test]
+    fn surface_is_dropped_after_pid_up_and_mem_and_before_project_and_agent() {
+        let c = ctx(Palette::Dark, false);
+        for snapshot in [demo(), ttam_core::demo::wide_at(NOW)] {
+            let view = View::build(&snapshot, "", NOW);
+            let mut seen_without = false;
+            for inner in (40..=320).rev() {
+                let plan = plan_columns(&view, &c, inner, 0);
+                let has = |col| plan.cols.iter().any(|(c, _)| *c == col);
+                if has(Col::Mem) || has(Col::Up) || has(Col::Pid) {
+                    assert!(has(Col::Surface), "{inner}: {:?}", plan.cols);
+                }
+                if has(Col::Surface) {
+                    // PROJECT goes after SURFACE, and AGENT is narrowed
+                    // below its natural width only once both are gone.
+                    assert!(
+                        has(Col::Project) && plan.width(Col::Agent) >= 22,
+                        "{inner}: {:?}",
+                        plan.cols
+                    );
+                } else {
+                    seen_without = true;
+                }
+            }
+            assert!(seen_without, "narrow tables drop SURFACE");
+            // SURFACE shows at 160 columns, where UP and PID are gone.
+            let plan = plan_columns(&view, &c, 156, 0);
+            assert!(plan.cols.iter().any(|(c, _)| *c == Col::Surface));
+        }
+    }
+
+    #[test]
+    fn once_names_the_surface() {
+        let s = demo();
+        let once = format_once(&s);
+        let line = once.lines().find(|l| l.contains("ttam-ui")).unwrap();
+        assert!(line.contains("surface T3 Code"), "{line}");
+        let explorer = once.lines().find(|l| l.contains("Map endpoints")).unwrap();
+        assert!(!explorer.contains("surface"), "{explorer}");
+    }
+
+    #[test]
+    fn summary_bar_keeps_generous_gaps_and_degrades_in_order() {
+        // Without extra spacing, where the gaps narrow before items go.
+        // `spacing_widens_every_column_gap_and_the_top_bar` covers +1 and +2.
+        let s = demo();
+        let zero = LayoutSettings {
+            spacing: 0,
+            ..LayoutSettings::default()
+        };
+        let first = |w, h| lines(&render_layout(&s, zero.clone(), &[], w, h)).remove(0);
+        let widest = first(220, 50);
+        assert!(
+            widest.starts_with(
+                "  ◆ Agent Monitor   agents 12   working 7   waiting 2   shell 1   idle 4   suspended 1"
+            ),
+            "{widest}"
+        );
+        let wide = first(200, 50);
+        assert!(
+            wide.starts_with(
+                "  ◆ Agent Monitor   agents 12   working 7   waiting 2   shell 1   idle 4   suspended 1"
+            ),
+            "{wide}"
+        );
+        assert!(
+            wide.contains("subagents 5   │   cpu 38.6%   mem 2.5G   load 1.34 2.31 6.54"),
+            "{wide}"
+        );
+        assert!(wide.ends_with("demo-host   ● 08:30:00  "), "{wide}");
+        // The host and load go first, then the brand; the gaps narrow before
+        // any count or the machine's CPU is dropped.
+        let mid = first(160, 40);
+        assert!(!mid.contains("demo-host") && !mid.contains("load"), "{mid}");
+        assert!(mid.contains("   │   cpu 38.6%   mem 2.5G"), "{mid}");
+        let narrow = first(120, 30);
+        assert!(
+            !narrow.contains("Agent Monitor") && narrow.contains("  │  cpu 38.6%"),
+            "{narrow}"
+        );
+        assert!(
+            !narrow.contains("quiet") && !narrow.contains("unknown"),
+            "{narrow}"
+        );
+        for w in 20..=240u16 {
+            let line = first(w, 30);
+            assert_eq!(tw(&line), w as usize);
+            assert!(line.contains('●'), "{w}: {line}");
+            assert!(line.contains(" 12"), "{w}: {line}");
+            let either = |a: &str, b: &str| line.contains(a) || line.contains(b);
+            assert!(
+                either("working 7", "work 7") && either("waiting 2", "wait 2"),
+                "{w}: {line}"
+            );
+            assert!(!line.contains('…'), "{w}: cut instead of dropped: {line}");
+            // The name is the first thing to go, before the host and load.
+            assert!(
+                !line.contains("Agent Monitor")
+                    || (line.contains("demo-host") && line.contains("load")),
+                "{w}: {line}"
+            );
+        }
+        assert_eq!(first(20, 5), " 12 work 7 wait 2 ● ");
+    }
+
+    /// 123 agents, 45 working and 12 waiting: counts the bar must never cut.
+    fn crowded() -> Snapshot {
+        let mut s = overflow_at(NOW, 123);
+        for (index, agent) in s.agents.iter_mut().enumerate() {
+            agent.activity = match index {
+                0..45 => Activity::Working,
+                45..57 => Activity::Waiting,
+                _ => Activity::Idle,
+            };
+            agent.last_activity_ms = Some(NOW - 1_000);
+        }
+        s
+    }
+
+    #[test]
+    fn narrow_summary_bars_keep_long_counts_whole() {
+        let s = crowded();
+        let c = View::build(&s, "", NOW).counts();
+        assert_eq!((c.agents, c.working, c.waiting), (123, 45, 12));
+        for w in 20..=240u16 {
+            for palette in [Palette::Dark, Palette::Mono] {
+                let buf = render_with(&s, &mut UiState::new(), &ctx(palette, false), w, 30, NOW);
+                let line = lines(&buf).remove(0);
+                let words: Vec<&str> = line.split_whitespace().collect();
+                let has = |forms: &[&str]| forms.iter().any(|f| words.contains(f));
+                assert_eq!(tw(&line), w as usize);
+                assert!(!line.contains('…'), "{w}: cut instead of dropped: {line}");
+                assert!(line.contains('●'), "{w}: status dot: {line}");
+                assert!(has(&["123"]), "{w}: agents: {line}");
+                assert!(has(&["45", "⠹45"]), "{w}: working: {line}");
+                assert!(has(&["12", "◆12"]), "{w}: waiting: {line}");
+            }
+        }
+        let first = |w| lines(&render(&s, &mut UiState::new(), w, 30)).remove(0);
+        let words = |w| {
+            first(w)
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(words(24), ["123", "work", "45", "wait", "12", "●"]);
+        assert_eq!(words(20), ["123", "⠹45", "◆12", "●"]);
+    }
+
+    #[test]
+    fn footer_turns_plain_before_it_drops_a_key() {
+        let s = demo();
+        let squeeze = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let all = "q quit ↑↓ select / filter p e h c panes E events u usage ? help ◐ 2 gaps";
+        let with_settings = all.replace("? help", "s settings ? help");
+        // Plain bold keys keep every key that caps would lose. The pane keys
+        // go first, the settings key stays down to 80 columns.
+        for (w, h, expected) in [
+            (100, 24, with_settings.as_str()),
+            (
+                90,
+                24,
+                "q quit ↑↓ select / filter E events u usage s settings ? help ◐ 2 gaps",
+            ),
+            (
+                80,
+                24,
+                "q quit ↑↓ select / filter E events u usage s settings ? help ◐ 2 gaps",
+            ),
+            (60, 20, "q quit ↑↓ select / filter E events ? help ◐ 2 gaps"),
+            (40, 12, "q quit ↑↓ select ? help ◐ 2 gaps"),
+        ] {
+            let buf = render(&s, &mut UiState::new(), w, h);
+            let footer = lines(&buf).pop().unwrap();
+            assert_eq!(squeeze(&footer), expected, "{w}x{h}");
+            let key = cell_at(&buf, &footer, "q quit");
+            assert_eq!(key.bg, Color::Reset, "{w}x{h}: plain key");
+            assert!(key.modifier.contains(Modifier::BOLD), "{w}x{h}: bold key");
+            if w >= 60 {
+                assert!(footer.starts_with("  q quit"), "{w}x{h}: inset {footer}");
+            }
+        }
+        // Caps stay wherever they keep every key, and come back once a key
+        // has to go anyway. The way to all events stays longer than the pane
+        // keys.
+        for (w, h, expected) in [
+            (120, 30, with_settings.as_str()),
+            (
+                92,
+                24,
+                "q quit ↑↓ select / filter E events u usage s settings ? help ◐ 2 gaps",
+            ),
+        ] {
+            let buf = render(&s, &mut UiState::new(), w, h);
+            let footer = lines(&buf).pop().unwrap();
+            assert_eq!(squeeze(&footer), expected, "{w}x{h}");
+            assert!(
+                footer.starts_with(' ') && footer.trim_start().starts_with("q  quit"),
+                "{w}x{h}: inset {footer}"
+            );
+        }
+        for (w, h) in [(120, 30), (92, 24), (24, 8), (20, 5)] {
+            let buf = render(&s, &mut UiState::new(), w, h);
+            let footer = lines(&buf).pop().unwrap();
+            let key = cell_at(&buf, &footer, "q");
+            assert_eq!(
+                Some(key.bg),
+                Theme::new(Palette::Dark).keycap_bg(),
+                "{w}x{h}: {footer}"
+            );
+        }
+        // With a filter (one more key) the footer turns plain and keeps every
+        // key.
+        let mut state = UiState::new();
+        state.filter = "gpt".into();
+        let footer = lines(&render(&s, &mut state, 100, 24)).pop().unwrap();
+        assert!(footer.starts_with("  q quit"), "{footer}");
+        assert!(
+            footer.contains("Esc clear") && footer.contains("E events") && footer.contains("◐"),
+            "{footer}"
+        );
+    }
+
+    #[test]
+    fn coverage_names_a_home_s_source_as_the_views_name_the_home() {
+        let mut s = demo();
+        s.diagnostics = vec![
+            Diagnostic::info(
+                "antigravity:antigravity-cli",
+                "Synthetic default home note.",
+            ),
+            Diagnostic::info("codex:codex-work", "Synthetic named home note."),
+            Diagnostic::info("collector", "Synthetic collector note."),
+        ];
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('c'));
+        let frame = text(&render(&s, &mut state, 200, 52));
+        for line in [
+            "○ Antigravity  Synthetic default home note.",
+            "○ codex-work  Synthetic named home note.",
+            "○ collector  Synthetic collector note.",
+        ] {
+            assert!(frame.contains(line), "{line}\n{frame}");
+        }
+        let once = format_once(&s);
+        assert!(
+            once.contains("info · Antigravity: Synthetic default home note."),
+            "{once}"
+        );
+    }
+
+    /// Every pair of `--home` labels that could read alike, each on its own
+    /// home beside the default one, or one of them on the default home: no
+    /// two rows of a provider share a name, and only the
+    /// default home may be named after the product alone.
+    #[test]
+    fn no_two_homes_of_a_provider_share_a_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        for provider in Provider::ALL.into_iter().filter(|p| p.spec().takes_homes()) {
+            let root = tmp.path().join(provider.id());
+            let user = root.join("user");
+            let default = ttam_core::homes::default_home(provider, &user);
+            std::fs::create_dir_all(&default).unwrap();
+            let default = std::fs::canonicalize(&default).unwrap();
+            let (one, two) = (root.join("one"), root.join("two"));
+            for dir in [&one, &two] {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            let (id, label) = (provider.id(), provider.label());
+            let mut labels: Vec<String> = ["default", "Default", "work", "Work", "2", "code"]
+                .map(String::from)
+                .into();
+            labels.extend([id.to_owned(), id.to_uppercase(), label.to_owned()]);
+            labels.extend(
+                provider
+                    .spec()
+                    .default_aliases
+                    .iter()
+                    .map(|a| a.to_string()),
+            );
+            for head in [id, label] {
+                for sep in ["-", "_"] {
+                    for rest in ["work", "Work", "2", "default", id] {
+                        labels.push(format!("{head}{sep}{rest}"));
+                    }
+                }
+            }
+            let mut accepted = 0;
+            for a in &labels {
+                for b in &labels {
+                    for first in [&one, &default] {
+                        let Ok(homes) = ttam_core::settings::homes_given(
+                            provider,
+                            &user,
+                            &[(a, first.as_path()), (b, two.as_path())],
+                        ) else {
+                            continue;
+                        };
+                        accepted += 1;
+                        let rows: Vec<AccountUsage> = homes
+                            .iter()
+                            .map(|home| ttam_core::account_usage::capped(provider, home).row)
+                            .collect();
+                        let full: Vec<String> = rows.iter().map(account_name).collect();
+                        let case = format!("{a} and {b}: {full:?}");
+                        let mut seen: Vec<String> =
+                            full.iter().map(|name| name.to_lowercase()).collect();
+                        seen.sort();
+                        seen.dedup();
+                        assert_eq!(seen.len(), full.len(), "{provider:?} {case}");
+                        for (home, name) in homes.iter().zip(&full) {
+                            if name == provider.spec().product {
+                                assert_eq!(home.path, default, "{provider:?} {case}");
+                            }
+                        }
+                    }
+                }
+            }
+            // The usual pairs are still taken.
+            assert!(accepted > labels.len(), "{provider:?}: {accepted}");
+        }
+    }
+
+    #[test]
+    fn bottom_cards_reach_the_footer() {
+        let s = demo();
+        for (w, h) in [(200, 50), (160, 40), (120, 30)] {
+            let all = lines(&render(&s, &mut UiState::new(), w, h));
+            let footer = all.len() - 1;
+            assert!(
+                all[footer - 1].contains('╰'),
+                "{w}x{h}: blank line above the footer\n{}",
+                all.join("\n")
+            );
+        }
+        // With no matches the events card fills its extra lines with events.
+        let mut state = UiState::new();
+        state.filter = "zz".into();
+        let t = text(&render(&s, &mut state, 100, 30));
+        assert!(event_lines(&t) > EVENTS_DEFAULT, "{t}");
+    }
+
+    #[test]
+    fn events_show_fewer_events_before_they_are_dropped() {
+        // Three Claude homes and a Codex home make PLAN two bands tall.
+        let mut s = demo();
+        let claude = s.account_usage[0].clone();
+        let codex = s.account_usage[2].clone();
+        s.account_usage = ["claude-a", "claude-b", "claude-c"]
+            .into_iter()
+            .map(|profile| AccountUsage {
+                home_id: profile.into(),
+                profile: profile.into(),
+                same_account: None,
+                ..claude.clone()
+            })
+            .chain([codex])
+            .collect();
+        for (w, h) in [(160, 43), (120, 43)] {
+            let t = text(&render(&s, &mut UiState::new(), w, h));
+            let all: Vec<&str> = t.lines().collect();
+            assert!(
+                (1..EVENTS_DEFAULT).contains(&event_lines(&t)),
+                "{w}x{h}\n{t}"
+            );
+            assert!(
+                all[all.len() - 2].contains('╰'),
+                "{w}x{h}: blank line above the footer\n{t}"
+            );
+        }
+    }
+
+    /// How many event lines a frame shows: a card line that starts with an
+    /// age and has an event mark.
+    fn event_lines(frame: &str) -> usize {
+        frame
+            .lines()
+            .filter_map(|l| l.split('│').nth(1))
+            .map(str::trim_start)
+            .filter(|cell| {
+                cell.starts_with(|c: char| c.is_ascii_digit())
+                    && ["  ▲  ", "  ◆  ", "  ▼  "].iter().any(|m| cell.contains(m))
+            })
+            .count()
+    }
+
+    /// A short table gives up the usage's parts in one order on every
+    /// group line alike, and then shows none: the subagents, the long cue,
+    /// the state's word, the reset, the label's length, the session count.
+    #[test]
+    fn short_group_lines_give_up_the_usage_in_order() {
+        let mut s = demo();
+        // No shared host, a cached Claude reading and a second Claude home of
+        // the same account.
+        s.agents.retain(|a| a.profile != "codex-work");
+        s.account_usage[0].status.live = false;
+        let mut second = s.account_usage[0].clone();
+        second.profile = "claude-2".into();
+        second.home_id = "claude-0000000000000002".into();
+        s.account_usage[0].same_account = Some(s.account_usage[0].home_id.clone());
+        second.same_account = s.account_usage[0].same_account.clone();
+        s.account_usage.insert(1, second);
+        let mut seen = Vec::new();
+        for width in (40..=200).rev() {
+            let claude = group_line(&s, width, "CLAUDE CODE");
+            let agy = group_line(&s, width, "ANTIGRAVITY");
+            let parts = [
+                claude.contains("3 subagents"),
+                claude.contains("also claude-2"),
+                claude.contains("○ cached"),
+                claude.contains("2d18h"),
+                agy.contains("week · Gemini"),
+                claude.contains("5 sessions"),
+                claude.contains("week  36%"),
+            ];
+            // A part stays only while every part after it does. Without
+            // usage the headings are whole again.
+            assert!(
+                !parts[6] || parts.windows(2).all(|pair| !pair[0] || pair[1]),
+                "{width}: {parts:?}\n{claude}\n{agy}"
+            );
+            let gone = if parts[6] {
+                parts.iter().filter(|&&kept| !kept).count()
+            } else {
+                7
+            };
+            if !seen.contains(&gone) {
+                seen.push(gone);
+            }
+            if gone == 1 {
+                assert!(claude.contains("5 sessions "), "{claude}");
+            }
+            if gone == 2 {
+                assert!(claude.ends_with("  +1"), "{claude}");
+            }
+            if gone == 5 {
+                assert!(agy.contains("…  30%"), "{agy}");
+            }
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, [0, 1, 2, 3, 4, 5, 6, 7]);
+        // At 60 columns, where PLAN has no room, every group line on
+        // screen shows its usage but the shared host's, which keeps its
+        // whole heading.
+        let frame = lines(&render(&demo(), &mut UiState::new(), 60, 20));
+        let groups: Vec<&String> = frame.iter().filter(|l| l.contains('▍')).collect();
+        assert!(groups.len() > 1, "{}", frame.join("\n"));
+        for line in groups {
+            let host = line.contains("codex-work");
+            assert_eq!(line.contains('%'), !host, "{}", frame.join("\n"));
+            assert!(!host || line.contains("4 sessions · 1 subagent"), "{line}");
+        }
+    }
+
+    /// A shared host's label keeps its place: the usage stands beside it
+    /// where it fits, and the line shows none where it does not.
+    #[test]
+    fn a_shared_host_keeps_its_label_beside_the_usage() {
+        let s = demo();
+        let without = {
+            let mut state = UiState::new();
+            state.shown.plan = false;
+            let mut s = s.clone();
+            s.account_usage.clear();
+            lines(&render(&s, &mut state, 100, 60))
+                .into_iter()
+                .find(|l| l.contains("▍CODEX · codex-work"))
+                .unwrap()
+        };
+        let with = group_line(&s, 100, "CODEX · codex-work");
+        assert!(with.contains("week  71%"), "{with}");
+        assert_eq!(
+            with.find("host 7700 · 3 threads")
+                .map(|x| with[..x].chars().count() + 2),
+            without
+                .find("host 7700 · 3 threads")
+                .map(|x| without[..x].chars().count()),
+            "{with}\n{without}"
+        );
+        // Where the usage does not fit beside the label with whole labels
+        // and session counts, that line goes without, and the others keep
+        // their labels whole and their resets.
+        let host = group_line(&s, 90, "CODEX · codex-work");
+        assert!(
+            host.ends_with("host 7700 · 3 threads") && !host.contains('%'),
+            "{host}"
+        );
+        let agy = group_line(&s, 90, "ANTIGRAVITY");
+        assert!(agy.contains("week · Gemini  30% 6d "), "{agy}");
+        assert!(group_line(&s, 90, "CLAUDE CODE").contains("week  36% 2d18h"));
+        let agy = group_line(&s, 100, "ANTIGRAVITY");
+        assert!(agy.contains("week · Gemini  30%"), "{agy}");
+    }
+
+    /// PLAN gives up the rules between its bands before it goes, and the
+    /// group lines carry the usage with it and without it.
+    #[test]
+    fn plan_gives_up_its_band_rules_first_and_then_its_place() {
+        let s = demo();
+        let mut shown = Vec::new();
+        for h in 24..=70u16 {
+            let t = text(&render(&s, &mut UiState::new(), 120, h));
+            let plan = t.contains("╭ PLAN");
+            let rule = t.lines().any(|l| l.trim().starts_with('├'));
+            let claude = t.lines().find(|l| l.contains("▍CLAUDE CODE")).unwrap();
+            assert!(claude.contains("week  36%"), "{h}\n{t}");
+            if plan {
+                shown.push(rule);
+            }
+        }
+        assert_eq!(shown.first(), Some(&false), "{shown:?}");
+        assert_eq!(shown.last(), Some(&true), "{shown:?}");
+    }
+
+    /// The group lines carry the usage beside PLAN and the USAGE panel.
+    #[test]
+    fn the_group_lines_carry_the_usage_beside_plan_and_the_usage_panel() {
+        let s = demo();
+        let t = text(&render(&s, &mut UiState::new(), 200, 50));
+        assert!(t.contains("╭ PLAN"), "{t}");
+        let claude = t.lines().find(|l| l.contains("▍CLAUDE CODE")).unwrap();
+        assert!(claude.contains("week  36% 2d18h  ● 0m"), "{t}");
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let t = text(&render(&s, &mut state, 200, 50));
+        assert!(t.contains("USAGE"), "{t}");
+        let claude = t.lines().find(|l| l.contains("▍CLAUDE CODE")).unwrap();
+        assert!(claude.contains("week  36% 2d18h  ● 0m"), "{t}");
+    }
+
+    /// A short window shows the same table without a border, and its
+    /// group lines carry the usage where it fits.
+    #[test]
+    fn a_short_table_carries_the_usage_where_it_fits() {
+        let s = demo();
+        let wide = text(&render(&s, &mut UiState::new(), 120, 12));
+        assert!(wide.contains("STATE") && !wide.contains('╭'), "{wide}");
+        let claude = wide.lines().find(|l| l.contains("▍CLAUDE CODE")).unwrap();
+        assert!(claude.contains("week  36% 2d18h  ● 0m"), "{claude}");
+        let narrow = text(&render(&s, &mut UiState::new(), 40, 12));
+        assert!(!narrow.contains('%'), "{narrow}");
+    }
+
+    /// Two homes of one account each show the account's figures and name
+    /// the other.
+    #[test]
+    fn two_groups_of_one_account_show_the_same_usage() {
+        let mut s = demo();
+        let id = s.account_usage[1].home_id.clone();
+        for account in &mut s.account_usage[1..3] {
+            account.same_account = Some(id.clone());
+        }
+        let work = group_line(&s, 200, "CODEX · codex-work");
+        let personal = group_line(&s, 200, "CODEX · codex-personal");
+        let usage = |line: &str| line[line.find("week").unwrap()..].to_owned();
+        // codex-personal was read last.
+        assert!(
+            usage(&work).starts_with("week 100% 5d15h  ● 1m  also codex-personal"),
+            "{work}"
+        );
+        assert!(
+            usage(&personal).starts_with("week 100% 5d15h  ● 1m  also codex-work"),
+            "{personal}"
+        );
+    }
+
+    #[test]
+    fn spare_height_puts_a_blank_line_under_the_summary() {
+        let s = demo();
+        for (w, h, gap) in [
+            (200, 50, true),
+            (160, 40, false),
+            (120, 30, false),
+            (80, 24, false),
+        ] {
+            let all = lines(&render(&s, &mut UiState::new(), w, h));
+            let first = all.iter().position(|l| l.contains('╭')).unwrap();
+            assert_eq!(
+                first,
+                if gap { 2 } else { 1 },
+                "{w}x{h}\n{}",
+                all.join("\n")
+            );
+            assert_eq!(all[1].trim().is_empty(), gap, "{w}x{h}: {}", all[1]);
+        }
+    }
+
+    #[test]
+    fn context_cells_use_fixed_slots() {
+        let t = text(&render(&demo(), &mut UiState::new(), 200, 50));
+        let row = |name: &str| t.lines().find(|l| l.contains(name)).unwrap().to_owned();
+        // bar(5) tokens(5) percent(4) +output
+        assert!(
+            row("ttam-ui").contains("━━━━━  182k  18% +12k "),
+            "{}",
+            row("ttam-ui")
+        );
+        assert!(
+            row("scout").contains("━━━━━   18k   9% +900 "),
+            "{}",
+            row("scout")
+        );
+        assert!(
+            row("notes").contains("━━━━━   12k   6%   "),
+            "{}",
+            row("notes")
+        );
+        assert!(
+            row("Garden planner").contains("╌╌╌╌╌   80k    ?"),
+            "{}",
+            row("Garden planner")
+        );
+        assert!(
+            row("Old migration").contains("     —"),
+            "{}",
+            row("Old migration")
+        );
+    }
+
+    #[test]
+    fn details_show_where_the_context_window_came_from() {
+        let s = demo();
+        for (name, expected) in [
+            (
+                "Debug Bluetooth pairing",
+                "400k · Codex token_count.info.model_context_window",
+            ),
+            ("ttam-ui", "1.00M · statusline cache context_window_size"),
+            ("dev-72", "1.00M · documented model table: claude-opus-5-5"),
+            (
+                "Garden planner",
+                "unknown · no measured or documented capacity",
+            ),
+        ] {
+            let mut state = UiState::new();
+            select(&mut state, &s, name);
+            key(&mut state, &s, KeyCode::Enter);
+            let t = text(&render(&s, &mut state, 120, 50));
+            let line = t
+                .lines()
+                .find(|l| l.trim_start_matches([' ', '│']).starts_with("window "))
+                .unwrap_or_else(|| panic!("{name}: no window line\n{t}"));
+            assert!(line.contains(expected), "{name}: {line}");
+        }
+    }
+
+    #[test]
+    fn footer_keys_are_caps_in_truecolor_and_bold_otherwise() {
+        let s = demo();
+        for palette in [Palette::Dark, Palette::Light, Palette::Ansi, Palette::Mono] {
+            let theme = Theme::new(palette);
+            let buf = render_with(&s, &mut UiState::new(), &ctx(palette, false), 120, 30, NOW);
+            let footer = lines(&buf).pop().unwrap();
+            let key = cell_at(&buf, &footer, "q");
+            let label = cell_at(&buf, &footer, "quit");
+            match theme.keycap_bg() {
+                Some(bg) => {
+                    assert_eq!(key.bg, bg, "{palette:?} key cap");
+                    assert!(footer.starts_with("   q  quit"), "{palette:?} {footer}");
+                }
+                None => {
+                    assert!(key.modifier.contains(Modifier::BOLD), "{palette:?} key");
+                    assert!(footer.starts_with("  q quit"), "{palette:?} {footer}");
+                }
+            }
+            assert_eq!(label.bg, Color::Reset, "{palette:?} label");
+        }
+    }
+
+    // ---- interaction scripts ----
+
+    fn selected_line(buf: &Buffer) -> Option<String> {
+        let area = buf.area;
+        (0..area.height).find_map(|y| {
+            let any = (0..area.width).any(|x| {
+                let cell = &buf[(x, y)];
+                cell.bg != Color::Reset || cell.modifier.contains(Modifier::REVERSED)
+            });
+            any.then(|| lines(buf)[y as usize].clone())
+        })
+    }
+
+    #[test]
+    fn resize_script_keeps_the_selection_visible_and_highlighted() {
+        let s = demo();
+        let mut state = UiState::new();
+        select(&mut state, &s, "Garden planner");
+        for (w, h) in [
+            (200, 50),
+            (120, 30),
+            (60, 20),
+            (100, 12),
+            (24, 8),
+            (20, 5),
+            (160, 40),
+        ] {
+            let buf = render(&s, &mut state, w, h);
+            let row = selected_line(&buf)
+                .unwrap_or_else(|| panic!("{w}x{h}: no highlight\n{}", text(&buf)));
+            assert!(row.contains("Garden"), "{w}x{h}: highlight on {row}");
+            assert!(
+                state.offset <= View::build(&s, "", NOW).rows.len(),
+                "{w}x{h}: offset"
+            );
+            // One line holds the row; above it the group line stays.
+            if h > 5 {
+                let t = text(&buf);
+                assert!(t.contains("CODEX · codex-p"), "{w}x{h}: group header\n{t}");
+            }
+        }
+    }
+
+    #[test]
+    fn scrolling_script_on_thirty_sessions() {
+        let s = overflow_at(NOW, 30);
+        let mut state = UiState::new();
+        render(&s, &mut state, 100, 24);
+        key(&mut state, &s, KeyCode::Down);
+        assert_eq!(
+            state.selected_id.as_deref(),
+            Some("claude-overflow-00"),
+            "↓ selects the first visible row"
+        );
+        key(&mut state, &s, KeyCode::End);
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert!(t.contains("session-29") && t.contains("of 31 ↑"), "{t}");
+        assert!(t.contains("▍CLAUDE CODE"), "sticky group header\n{t}");
+        key(&mut state, &s, KeyCode::Home);
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert!(
+            t.contains("session-00") && t.contains("1–") && t.contains("↓"),
+            "{t}"
+        );
+        let before = View::build(&s, "", NOW)
+            .selected_row(state.selected_id.as_ref())
+            .unwrap();
+        key(&mut state, &s, KeyCode::PageDown);
+        let after = View::build(&s, "", NOW)
+            .selected_row(state.selected_id.as_ref())
+            .unwrap();
+        assert_eq!(after - before, state.viewport - 1, "PgDn moves one page");
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert!(
+            selected_line(&render(&s, &mut state, 100, 24)).is_some(),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn filter_script_keeps_ancestors_and_escape_clears_without_quitting() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('/'));
+        for c in "gpt".chars() {
+            key(&mut state, &s, KeyCode::Char(c));
+        }
+        key(&mut state, &s, KeyCode::Enter);
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert!(t.contains("filter \"gpt\" · 6 of 17"), "{t}");
+        assert!(
+            t.contains("Garden planner") && !t.contains("ttam-ui"),
+            "{t}"
+        );
+        // A child match keeps its parent.
+        state.filter = "Map endpoints".into();
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert!(
+            t.contains("API documentation") && t.contains("└─ explorer"),
+            "{t}"
+        );
+        assert_eq!(key(&mut state, &s, KeyCode::Esc), InputResult::Changed);
+        assert!(state.filter.is_empty());
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert!(t.contains("ttam-ui"), "{t}");
+    }
+
+    #[test]
+    fn details_script_shows_identity_activity_and_resources() {
+        let s = demo();
+        let mut state = UiState::new();
+        select(&mut state, &s, "Debug Bluetooth pairing");
+        key(&mut state, &s, KeyCode::Enter);
+        assert_eq!(state.panel, Panel::Details);
+        let mut all = String::new();
+        for _ in 0..6 {
+            all.push_str(&text(&render(&s, &mut state, 100, 24)));
+            key(&mut state, &s, KeyCode::PageDown);
+        }
+        let session = session_short(
+            &s.agents
+                .iter()
+                .find(|a| a.name == "Debug Bluetooth pairing")
+                .unwrap()
+                .conversation
+                .session_id,
+        );
+        for part in [
+            "7700 · host shared by 3 threads",
+            session.as_str(),
+            "0.167.0",
+            "surface   CLI",
+            "gpt-6.1-sol",
+            "xhigh",
+            "50k of 400k (12%)",
+            "rollout token_count",
+            "3h57 ago · shell",
+            "uptime    4h10",
+            "host 7700 · 1.2% · 340M · counted once for 3 threads",
+            "exact process start identity",
+            "rollout turn events",
+            "Synthetic demo row.",
+        ] {
+            assert!(all.contains(part), "details lack {part:?}\n{all}");
+        }
+        // Full screen at 60x20 scrolls, and Esc closes. `d` does nothing.
+        state.panel_scroll = 0;
+        let first = text(&render(&s, &mut state, 60, 20));
+        assert!(first.contains("of ") && first.contains("↓"), "{first}");
+        key(&mut state, &s, KeyCode::Down);
+        let second = text(&render(&s, &mut state, 60, 20));
+        assert_ne!(first, second, "details scroll");
+        assert_eq!(
+            key(&mut state, &s, KeyCode::Char('d')),
+            InputResult::Ignored
+        );
+        assert_eq!(state.panel, Panel::Details);
+        key(&mut state, &s, KeyCode::Esc);
+        assert_eq!(state.panel, Panel::None);
+        assert!(state.selected_id.is_some(), "closing keeps the selection");
+        // At 160x55 EVENTS outranks DETAILS, so the card is clipped. With
+        // EVENTS hidden it fits whole under the table.
+        let t = text(&render(&s, &mut state, 160, 55));
+        assert!(
+            t.contains("DETAILS · Debug Bluetooth pairing")
+                && t.contains("Enter: full view ↓")
+                && t.contains("EVENTS"),
+            "{t}"
+        );
+        key(&mut state, &s, KeyCode::Char('e'));
+        let t = text(&render(&s, &mut state, 160, 55));
+        assert!(
+            t.contains("DETAILS · Debug Bluetooth pairing")
+                && !t.contains("Enter: full view ↓")
+                && t.contains("PLAN")
+                && !t.contains("EVENTS"),
+            "{t}"
+        );
+        // Esc clears the selection, and DETAILS goes with it.
+        assert_eq!(key(&mut state, &s, KeyCode::Esc), InputResult::Changed);
+        assert!(state.selected_id.is_none());
+        let t = text(&render(&s, &mut state, 160, 55));
+        assert!(!t.contains("DETAILS"), "{t}");
+        assert_eq!(key(&mut state, &s, KeyCode::Esc), InputResult::Ignored);
+        assert_eq!(
+            key(&mut state, &s, KeyCode::Char('d')),
+            InputResult::Ignored
+        );
+    }
+
+    fn usage_fixture() -> Snapshot {
+        let mut s = demo();
+        let base = s.account_usage[1].clone();
+        let mut no_reading = base.clone();
+        no_reading.profile = "codex-empty".into();
+        no_reading.observed_at_ms = None;
+        no_reading.windows.clear();
+        let mut failed = base.clone();
+        failed.profile = "codex-failed".into();
+        failed.status = AccountStatus {
+            error: Some("timeout".into()),
+            ..AccountStatus::default()
+        };
+        s.account_usage.push(no_reading);
+        s.account_usage.push(failed);
+        s
+    }
+
+    /// Plain output shows usage as of when its windows were chosen, which
+    /// can be after the scan began: a window that reset in between is over.
+    #[test]
+    fn once_output_shows_usage_as_of_when_its_windows_were_chosen() {
+        let mut s = Snapshot::empty();
+        s.generation = 1;
+        s.captured_at_ms = NOW - 4000;
+        s.usage_at_ms = Some(NOW);
+        let mut account = demo().account_usage[0].clone();
+        account.observed_at_ms = Some(NOW - 10_000);
+        account.windows = vec![UsageWindow {
+            scope: None,
+            kind: WindowKind::Session,
+            label: None,
+            used_percent: 90.0,
+            window_minutes: Some(300),
+            resets_at_ms: Some(NOW - 2000),
+            limited: None,
+            observed_at_ms: NOW - 10_000,
+        }];
+        s.account_usage = vec![account];
+        let text = format_once(&s);
+        assert!(text.contains("5h reset since reading"), "{text}");
+        assert!(!text.contains("90%"), "{text}");
+    }
+
+    #[test]
+    fn usage_blocks_cover_every_status_and_hide_expired_windows() {
+        let s = usage_fixture();
+        let buf = plan_buffer(&s, 160);
+        let t = text(&buf);
+        for part in [
+            "● 0m",
+            "○ cached 3h00",
+            "– reset",
+            "│ ✗ week ",
+            "— not read",
+            "! failed 3h00",
+        ] {
+            assert!(t.contains(part), "PLAN lacks {part}\n{t}");
+        }
+        assert!(
+            !t.contains("88%"),
+            "an expired window shows no percentage\n{t}"
+        );
+        // The group line and plain output never show the expired percentage
+        // either.
+        let work = group_line(&s, 100, "CODEX · codex-work");
+        assert!(
+            work.contains("week  71%") && !work.contains("88%"),
+            "{work}"
+        );
+        let once = format_once(&s);
+        assert!(
+            once.contains("5h reset since reading") && !once.contains("88%"),
+            "{once}"
+        );
+        // Cached is never styled as live: its mark is muted, not green.
+        let theme = Theme::new(Palette::Dark);
+        let y = lines(&buf)
+            .iter()
+            .position(|l| l.contains("○ cached 3h00"))
+            .unwrap() as u16;
+        let x = (0..buf.area.width)
+            .rev()
+            .find(|&x| buf[(x, y)].symbol() == "○")
+            .unwrap();
+        assert_eq!(theme.role_of(buf[(x, y)].fg), Some(Role::Dim));
+    }
+
+    #[test]
+    fn antigravity_accounts_show_their_families_and_the_expired_sign_in() {
+        let s = ttam_core::demo::with_providers_at(NOW);
+        let once = format_once(&s);
+        let line = |name: &str| {
+            once.lines()
+                .find(|l| l.trim_start().starts_with(name))
+                .unwrap_or_else(|| panic!("{name}\n{once}"))
+                .to_owned()
+        };
+        // Every window belongs to a model family: no account-wide period.
+        let live = line("Antigravity (—)");
+        assert!(
+            live.contains("Gemini Models 5h 15%") && !live.contains(" 5h —"),
+            "{live}"
+        );
+        assert!(
+            line("Antigravity · work (—)").contains("sign-in expired"),
+            "{once}"
+        );
+        let unread = line("Antigravity · new (—)");
+        assert!(
+            !unread.contains("5h") && unread.contains("sign-in expired"),
+            "{unread}"
+        );
+        let unnamed = line("Antigravity · team (—)");
+        assert!(
+            unnamed.contains("sign-in names no account, so it is not asked"),
+            "{unnamed}"
+        );
+        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
+        assert!(
+            usage.contains(
+                "Antigravity · team · no reading: sign-in names no account, so it is not asked\n"
+            ),
+            "{usage}"
+        );
+        // Each block says its state, and each family's line its period.
+        let card = plan_pane(&s, 240).join("\n");
+        assert!(card.contains("⊘ expired 40m"), "{card}");
+        assert!(card.contains("⊘ expired "), "{card}");
+        assert!(card.contains("⊘ no account"), "{card}");
+        for family in ["5h · Gemini ", "week · Claude ", "week · Argon "] {
+            assert!(card.contains(family), "{family}\n{card}");
+        }
+    }
+
+    #[test]
+    fn a_weekly_family_beside_families_with_periods_names_its_week() {
+        let s = ttam_core::demo::with_providers_at(NOW);
+        let once = format_once(&s);
+        assert!(
+            once.contains("Claude and GPT models week 0% · Gemini 4 Argon week 0%"),
+            "{once}"
+        );
+        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
+        assert!(
+            usage.contains(" · Gemini 4 Argon week 0% used, 100% left · "),
+            "{usage}"
+        );
+        // Claude's model limit is its account's only scope: a bare figure.
+        assert!(usage.contains(" · Fable 58% used, "), "{usage}");
+    }
+
+    #[test]
+    fn an_account_without_a_reading_says_why_in_the_details() {
+        let s = ttam_core::demo::with_providers_at(NOW);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let t = text(&render(&s, &mut state, 160, 120));
+        let new = t.find("Antigravity · new").unwrap_or_else(|| panic!("{t}"));
+        assert!(
+            t[new..].contains("Sign-in expired: start Antigravity. Any Antigravity launch"),
+            "{t}"
+        );
+        let team = t
+            .find("Antigravity · team")
+            .unwrap_or_else(|| panic!("{t}"));
+        assert!(
+            t[team..].contains("The Antigravity sign-in names no account"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn a_cursor_account_shows_its_plans_month_and_its_two_parts() {
+        let s = ttam_core::demo::with_providers_at(NOW);
+        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
+        let line = usage
+            .lines()
+            .find(|l| l.starts_with("Cursor CLI · "))
+            .unwrap_or_else(|| panic!("{usage}"));
+        for part in [
+            "month 34% used, 66% left",
+            "Auto and Composer month 52% used, 48% left",
+            "Other models month 9% used, 91% left",
+        ] {
+            assert!(line.contains(part), "{part}\n{line}");
+        }
+        let card = plan_pane(&s, 240).join("\n");
+        for part in ["  month ", "  month · Auto ", "  month · Other ", "34% 19d"] {
+            assert!(card.contains(part), "{part}\n{card}");
+        }
+        // The details say what each share is of.
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let t = text(&render(&s, &mut state, 160, 120));
+        assert!(t.contains("a share of its own allowance"), "{t}");
+    }
+
+    #[test]
+    fn a_label_two_providers_share_names_its_provider_in_plain_text() {
+        let mut s = demo();
+        let mut claude = s.account_usage[0].clone();
+        claude.profile = "work".into();
+        claude.home_id = "claude-0000000000000002".into();
+        s.account_usage.insert(1, claude);
+        s.account_usage[2].profile = "work".into();
+        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
+        let starts = [
+            "Claude Code · Max 20x · ",
+            "Claude · work · Max 20x · ",
+            "Codex · work · Business · ",
+            "codex-personal · Plus · ",
+            "Antigravity · Gemini Models ",
+        ];
+        assert_eq!(usage.lines().count(), starts.len());
+        for (line, start) in usage.lines().zip(starts) {
+            assert!(line.starts_with(start), "{line}");
+        }
+        let once = format_once(&s);
+        assert!(
+            once.contains("  Claude · work (Max 20x) · ")
+                && once.contains("  Codex · work (Business) · "),
+            "{once}"
+        );
+    }
+
+    #[test]
+    fn two_claude_accounts_are_named_apart_wherever_accounts_are_listed() {
+        let mut s = demo();
+        let mut second = s.account_usage[0].clone();
+        second.profile = "claude-2".into();
+        second.home_id = "claude-0000000000000002".into();
+        s.account_usage.insert(1, second);
+        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
+        let starts = [
+            "Claude Code · Max 20x · ",
+            "claude-2 · Max 20x · ",
+            "codex-work · Business · ",
+            "codex-personal · Plus · ",
+            "Antigravity · Gemini Models ",
+        ];
+        assert_eq!(usage.lines().count(), starts.len());
+        for (line, start) in usage.lines().zip(starts) {
+            assert!(line.starts_with(start), "{line}");
+        }
+        let card = plan_pane(&s, 200);
+        assert!(card[1].contains("│ ▍Claude Code "), "{}", card.join("\n"));
+        assert!(card[1].contains("│ ▍claude-2 "), "{}", card.join("\n"));
+    }
+
+    /// The head of `entry`'s block, 60 cells wide, as an account of its own.
+    fn head_of(entry: &AccountUsage) -> String {
+        let accounts = accounts(std::slice::from_ref(entry), &[]);
+        let t = Theme::new(Palette::Dark);
+        let head = blocks::Block::of(&accounts[0], NOW, t).head(60, t);
+        head.into_iter().map(|s| s.text).collect()
+    }
+
+    /// PLAN alone at width `w`, with the rules between its bands.
+    fn plan_buffer(s: &Snapshot, w: u16) -> Buffer {
+        let accounts = accounts(&s.account_usage, &s.homes);
+        let t = Theme::new(Palette::Dark);
+        let pane = blocks::PlanPane::of(&accounts, w.saturating_sub(4).into(), NOW, t);
+        let area = Rect::new(0, 0, w, pane.height(true) as u16);
+        let mut buf = Buffer::empty(area);
+        pane.draw(&mut buf, area, true, t);
+        buf
+    }
+
+    fn plan_pane(s: &Snapshot, w: u16) -> Vec<String> {
+        lines(&plan_buffer(s, w))
+    }
+
+    /// The head of the PLAN block `name` begins in `t`, up to its edge.
+    fn block_head(t: &str, name: &str) -> String {
+        let (_, rest) = t.lines().find_map(|l| l.split_once(name)).unwrap();
+        rest.split('│').next().unwrap().trim_end().to_owned()
+    }
+
+    #[test]
+    fn details_and_plain_output_carry_scoped_windows() {
+        let s = demo();
+        let once = format_once(&s);
+        assert!(
+            once.contains("week 36% (resets in 2d18h) · Fable 58% (resets in 2d18h)")
+                && !once.contains("binding"),
+            "{once}"
+        );
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let t = text(&render(&s, &mut state, 100, 40));
+        assert!(
+            t.contains("│ Fable   ") && t.contains("  week    58.0% used · resets in 2d18h"),
+            "{t}"
+        );
+        // A scoped window that blocks is marked on its line, and plain
+        // output says why.
+        let mut s = demo();
+        s.account_usage[0].windows[2].limited = Some("synthetic_lock".into());
+        let card = plan_pane(&s, 200).join("\n");
+        assert!(card.contains("│ ✗ week · Fable "), "{card}");
+        assert!(format_once(&s).contains("limited: Fable (synthetic lock)"));
+        let usage = |s: &Snapshot| format_usage_with(&s.account_usage, NOW, &|_| 0);
+        assert!(usage(&s).contains("(limited: synthetic lock)"));
+        // Not once that window has reset.
+        s.account_usage[0].windows[2].resets_at_ms = Some(NOW - 1);
+        assert!(!format_once(&s).contains("limited: Fable"));
+        assert!(!usage(&s).contains("limited:"), "{}", usage(&s));
+    }
+
+    #[test]
+    fn scoped_windows_older_than_the_reading_show_their_own_age() {
+        let mut s = demo();
+        // Read 3h before the status line windows.
+        s.account_usage[0].windows[2].observed_at_ms = NOW - 3 * 3_600_000;
+        let card = plan_pane(&s, 200).join("\n");
+        assert!(card.contains("│ ○ week · Fable "), "{card}");
+        let once = format_once(&s);
+        assert!(
+            once.contains("Fable 58% (resets in 2d18h) (read 3h00 ago)"),
+            "{once}"
+        );
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let t = text(&render(&s, &mut state, 160, 40));
+        assert!(
+            t.contains("58.0% used · resets in 2d18h (2026-11-14 02:30 UTC) · read 3h00 ago"),
+            "{t}"
+        );
+        // Five minutes before the reading it is older; under that it is the
+        // same reading.
+        let read = s.account_usage[0].observed_at_ms.unwrap();
+        s.account_usage[0].windows[2].observed_at_ms = read - 300_000;
+        assert!(plan_pane(&s, 200).join("\n").contains("○ week · Fable"));
+        assert!(format_once(&s).contains("(read 5m ago)"));
+        s.account_usage[0].windows[2].observed_at_ms = read - 299_000;
+        assert!(!plan_pane(&s, 200).join("\n").contains("○ week · Fable"));
+        assert!(!format_once(&s).contains("(read "));
+    }
+
+    #[test]
+    fn other_periods_have_their_own_lines_and_a_long_scope_reads_by_one_word() {
+        // A window of kind other is headed by its label, else its length.
+        let mut s = demo();
+        let other = |label: Option<&str>, minutes| UsageWindow {
+            kind: WindowKind::Other,
+            label: label.map(str::to_owned),
+            window_minutes: minutes,
+            ..s.account_usage[1].windows[0].clone()
+        };
+        let (quota, daily) = (other(Some("Quota"), None), other(None, Some(1440)));
+        s.account_usage[1].windows.extend([quota, daily]);
+        let card = plan_pane(&s, 240).join("\n");
+        for line in ["│   week ", "│   1d ", "│   Quota "] {
+            assert!(card.contains(line), "{line}\n{card}");
+        }
+        assert!(format_usage_with(&s.account_usage, NOW, &|_| 0).contains(" · Quota "));
+        // A long scope reads by its first word on each of its lines.
+        let mut s = demo();
+        s.account_usage[0].windows[2].scope = Some("Synthetic model with a long name".into());
+        let mut five = s.account_usage[0].windows[2].clone();
+        five.kind = WindowKind::Session;
+        five.window_minutes = Some(300);
+        s.account_usage[0].windows.push(five);
+        let card = plan_pane(&s, 120).join("\n");
+        for label in ["│   5h · Synthetic ", "│   week · Synthetic "] {
+            assert!(card.contains(label), "{label}\n{card}");
+        }
+    }
+
+    /// The demo's account of `provider`, read live a second before NOW with
+    /// `windows` alone.
+    fn read_with(
+        provider: Provider,
+        windows: &[(Option<&str>, f64, u64, Option<u64>)],
+    ) -> AccountUsage {
+        let at = NOW - 1_000;
+        let mut account = demo()
+            .account_usage
+            .into_iter()
+            .find(|a| a.provider == provider)
+            .unwrap();
+        account.windows = windows
+            .iter()
+            .map(|&(scope, used, minutes, resets)| {
+                ttam_core::demo::window(scope, used, minutes, resets, at)
+            })
+            .collect();
+        account.observed_at_ms = Some(at);
+        account.status = AccountStatus {
+            live: true,
+            ..AccountStatus::default()
+        };
+        account
+    }
+
+    #[test]
+    fn an_account_of_scoped_families_names_every_scope_and_shows_no_account_wide_figure() {
+        const HOUR: u64 = 3_600_000;
+        // Google's quota summary of three families, each with a five-hour
+        // and a weekly bucket; the third family's are untouched.
+        let families = read_with(
+            Provider::Antigravity,
+            &[
+                (Some("Gemini Models"), 25.0, 300, Some(NOW + 3 * HOUR)),
+                (Some("Gemini Models"), 50.0, 10_080, Some(NOW + 96 * HOUR)),
+                (Some("Claude and GPT models"), 81.25, 300, Some(NOW + HOUR)),
+                (
+                    Some("Claude and GPT models"),
+                    31.25,
+                    10_080,
+                    Some(NOW + 120 * HOUR),
+                ),
+                (Some("Gemini Argon"), 0.0, 300, None),
+                (Some("Gemini Argon"), 0.0, 10_080, None),
+            ],
+        );
+        let mut s = demo();
+        s.account_usage = vec![families];
+        let all = plan_pane(&s, 160);
+        let card = all.join("\n");
+        // No line is account-wide: each family names itself on each line,
+        // the later of two `Gemini` families by its last word.
+        // Antigravity's quota summary names no plan.
+        assert!(all[1].contains("│ ▍Antigravity "), "{card}");
+        assert!(!all[1].contains('—'), "{card}");
+        assert_eq!(all.len(), 2 + 1 + 6, "{card}");
+        for (label, share) in [
+            ("5h · Gemini", "25%"),
+            ("week · Gemini", "50%"),
+            ("5h · Claude", "81%"),
+            ("week · Claude", "31%"),
+            ("5h · Argon", "0%"),
+            ("week · Argon", "0%"),
+        ] {
+            let line = all
+                .iter()
+                .find(|l| l.contains(&format!("  {label} ")))
+                .unwrap_or_else(|| panic!("{label}\n{card}"));
+            assert!(line.contains(share), "{line}");
+        }
+        // Untouched windows have no reset time and show none.
+        let argon = all.iter().find(|l| l.contains("5h · Argon")).unwrap();
+        assert!(
+            argon.trim_end_matches(['│', ' ']).ends_with("0%"),
+            "{argon}"
+        );
+        // The details, the one-shot and `ttam usage` name every scope.
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let details = text(&render(&s, &mut state, 120, 40));
+        assert_eq!(details.matches("│ Gemini Models ").count(), 1, "{details}");
+        assert!(
+            !details.contains("5h        ") && !details.contains("week      "),
+            "{details}"
+        );
+        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
+        for part in [
+            "Antigravity · Gemini Models 5h 25% used",
+            " · Gemini Models week 50% used",
+            " · Claude and GPT models 5h 81% used",
+            " · Gemini Argon 5h 0% used, 100% left · Gemini Argon week 0% used",
+        ] {
+            assert!(usage.contains(part), "{part}\n{usage}");
+        }
+        assert!(!usage.contains("binding"), "{usage}");
+        assert!(!usage.contains("5h unknown"), "{usage}");
+        let once = format_once(&s);
+        assert!(
+            once.contains("Antigravity (—) · Gemini Models 5h 25%"),
+            "{once}"
+        );
+    }
+
+    #[test]
+    fn two_other_periods_of_one_name_are_told_apart_by_their_length() {
+        let mut s = demo();
+        let quota = |minutes, used| UsageWindow {
+            kind: WindowKind::Other,
+            label: Some("Quota".into()),
+            window_minutes: Some(minutes),
+            used_percent: used,
+            ..s.account_usage[0].windows[2].clone()
+        };
+        let (day, two_days) = (quota(1440, 34.0), quota(2880, 78.0));
+        s.account_usage[0].windows.extend([day, two_days]);
+        let all = plan_pane(&s, 150);
+        let card = all.join("\n");
+        for (label, share) in [("Quota 1d · Fable", "34%"), ("Quota 2d · Fable", "78%")] {
+            let line = all.iter().find(|l| l.contains(label)).unwrap();
+            assert!(line.contains(share), "{card}");
+        }
+        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
+        assert!(
+            usage.contains("Fable Quota 1d 34% used") && usage.contains("Fable Quota 2d 78% used"),
+            "{usage}"
+        );
+    }
+
+    /// As many homes as each provider collects: `--once` and the usage
+    /// details list every row, the last provider's too.
+    #[test]
+    fn once_and_usage_details_list_every_account() {
+        let mut s = demo();
+        let row = |provider: Provider, label: String| {
+            let path = std::path::PathBuf::from(format!("/synthetic/{label}"));
+            ttam_core::account_usage::capped(
+                provider,
+                &ttam_core::model::Home {
+                    label,
+                    path,
+                    origin: ttam_core::model::Origin::Named,
+                },
+            )
+            .row
+        };
+        s.account_usage = (1..=16)
+            .map(|n| row(Provider::Claude, format!("claude-{n}")))
+            .chain((1..=16).map(|n| row(Provider::Codex, format!("codex-{n}"))))
+            .chain([row(Provider::Antigravity, "last".into())])
+            .collect();
+        let last = "Antigravity · last";
+        let once = format_once(&s);
+        assert!(once.contains(last), "{once}");
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let details = text(&render(&s, &mut state, 120, 400));
+        assert!(details.contains(last), "{details}");
+    }
+
+    #[test]
+    fn once_counts_the_coverage_notes_and_helpers_it_leaves_out() {
+        let mut s = demo();
+        s.diagnostics = (1..=40)
+            .map(|n| ttam_core::model::Diagnostic::info(format!("source-{n}"), "Synthetic note."))
+            .collect();
+        let helper = s.helpers[0].clone();
+        s.helpers = vec![helper; 35];
+        let once = format_once(&s);
+        assert!(once.contains("source-32:"), "{once}");
+        assert!(!once.contains("source-33:"), "{once}");
+        assert!(once.contains("  … 8 more coverage notes"), "{once}");
+        assert!(once.contains("  … 3 more helpers"), "{once}");
+        s.diagnostics.truncate(32);
+        s.helpers.truncate(32);
+        assert!(!format_once(&s).contains(" more "), "{once}");
+    }
+
+    /// Rows come in provider order, so a cut would drop the last provider
+    /// first: PLAN lists every account.
+    #[test]
+    fn plan_lists_every_account() {
+        let row = |provider: Provider, label: String| {
+            let path = std::path::PathBuf::from(format!("/synthetic/{label}"));
+            ttam_core::account_usage::capped(
+                provider,
+                &ttam_core::model::Home {
+                    label,
+                    path,
+                    origin: ttam_core::model::Origin::Named,
+                },
+            )
+            .row
+        };
+        let rows = |each: usize| -> Vec<AccountUsage> {
+            (1..=each)
+                .map(|n| row(Provider::Claude, format!("c{n}")))
+                .chain((1..=each).map(|n| row(Provider::Codex, format!("x{n}"))))
+                .chain([row(Provider::Antigravity, "last".into())])
+                .collect()
+        };
+        let mut s = demo();
+        s.account_usage = rows(4);
+        let card = plan_pane(&s, 200).join("\n");
+        assert!(card.contains("Antigravity · last"), "{card}");
+    }
+
+    #[test]
+    fn usage_details_give_a_long_period_its_own_line() {
+        let mut s = demo();
+        let quota = |minutes, used| UsageWindow {
+            kind: WindowKind::Other,
+            label: Some("Quota".into()),
+            window_minutes: Some(minutes),
+            used_percent: used,
+            ..s.account_usage[0].windows[2].clone()
+        };
+        let (day, two_days) = (quota(1440, 34.0), quota(2880, 78.0));
+        s.account_usage[0].windows.extend([day, two_days]);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let details = lines(&render(&s, &mut state, 120, 70));
+        for (period, figure) in [
+            ("│   Quota 1d ", "34.0% used"),
+            ("│   Quota 2d ", "78.0% used"),
+        ] {
+            let at = details
+                .iter()
+                .position(|l| l.contains(period))
+                .unwrap_or_else(|| panic!("{}", details.join("\n")));
+            assert!(details[at + 1].contains(figure), "{}", details.join("\n"));
+        }
+    }
+
+    /// `U` gives a shared account once, by both names, with the state of
+    /// the home read last and each home's own state, time and source; a
+    /// refusal says when TTAM may ask again. No row says a binding limit.
+    #[test]
+    fn usage_details_give_a_shared_account_once_with_each_home() {
+        let mut s = demo();
+        let id = s.account_usage[1].home_id.clone();
+        for row in &mut s.account_usage[1..3] {
+            row.same_account = Some(id.clone());
+        }
+        let claude = &mut s.account_usage[0];
+        claude.status.live = false;
+        claude.status.error = Some("Synthetic service turned the request away.".into());
+        claude.status.retry_at_ms = Some(NOW + 125_000);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let mut all = String::new();
+        for _ in 0..4 {
+            all.push_str(&text(&render(&s, &mut state, 160, 40)));
+            key(&mut state, &s, KeyCode::PageDown);
+        }
+        let retry = absolute_utc(NOW + 125_000);
+        for part in [
+            "status    ! refused · cached 0m",
+            &format!(
+                "error     Synthetic service turned the request away. TTAM may ask again from {retry}, in 2m."
+            ),
+            "codex-work + codex-personal  Plus",
+            "status    ● live · ✗ weekly limit",
+            "homes     codex-work · ○ cached · read 3h00 ago",
+            "          codex-personal · ● live · read 1m ago",
+        ] {
+            assert!(all.contains(part), "{part}\n{all}");
+        }
+        assert!(!all.contains("binding"), "{all}");
+        // PLAN has one block for the account, by both names.
+        let card = plan_pane(&s, 200).join("\n");
+        assert_eq!(card.matches("codex-work").count(), 1, "{card}");
+        assert!(card.contains("▍codex-work + codex-personal "), "{card}");
+    }
+
+    /// A hold says when TTAM may ask again in `U`, beside a live reading
+    /// and without an error text too, and `--once` says `refused` alone. A home that could not be
+    /// looked at says why in `--once`.
+    #[test]
+    fn a_hold_without_an_error_and_an_unseen_home_say_what_they_know() {
+        let mut s = demo();
+        s.account_usage[0].status.retry_at_ms = Some(NOW + 125_000);
+        let panel = |s: &Snapshot| {
+            let mut state = UiState::new();
+            key(&mut state, s, KeyCode::Char('U'));
+            text(&render(s, &mut state, 160, 40))
+        };
+        let retry = absolute_utc(NOW + 125_000);
+        let again = format!("retry     TTAM may ask again from {retry}, in 2m.");
+        // Beside a live reading too: it says from when `u` asks.
+        let all = panel(&s);
+        assert!(all.contains("status    ● live"), "{all}");
+        assert!(all.contains(&again), "{again}\n{all}");
+        s.account_usage[0].status.live = false;
+        s.account_usage[0].status.error = None;
+        let all = panel(&s);
+        assert!(all.contains("status    ! refused · cached 0m"), "{all}");
+        assert!(all.contains(&again), "{again}\n{all}");
+        let once = format_once(&s);
+        assert!(
+            once.contains("refused, read") && !once.contains("refused:"),
+            "{once}"
+        );
+        let id = s.account_usage[0].home_id.clone();
+        s.account_usage[0].status.retry_at_ms = None;
+        s.account_usage[0].status.error = Some("Synthetic home did not answer.".into());
+        s.homes.iter_mut().find(|h| h.id == id).unwrap().present = None;
+        let once = format_once(&s);
+        assert!(
+            once.contains("unseen: Synthetic home did not answer."),
+            "{once}"
+        );
+    }
+
+    #[test]
+    fn usage_details_name_the_period_of_each_scoped_window() {
+        let mut s = demo();
+        let mut five = s.account_usage[0].windows[2].clone();
+        five.kind = WindowKind::Session;
+        five.window_minutes = Some(300);
+        five.used_percent = 20.0;
+        s.account_usage[0].windows.push(five);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let details = lines(&render(&s, &mut state, 120, 40));
+        let fable = details
+            .iter()
+            .position(|l| l.contains("│ Fable "))
+            .unwrap_or_else(|| panic!("{}", details.join("\n")));
+        // The scope heads its windows, each labelled by its period.
+        assert!(
+            details[fable + 1].contains("│   week    58.0% used"),
+            "{}",
+            details.join("\n")
+        );
+        assert!(
+            details[fable + 2].contains("│   5h      20.0% used"),
+            "{}",
+            details.join("\n")
+        );
+    }
+
+    /// The resets say what is known and since when, apart from the usage:
+    /// a count that may have dropped is not shown as current, a failure
+    /// keeps the count read before, and without a count nothing reads as
+    /// zero.
+    #[test]
+    fn usage_resets_say_what_is_known_and_since_when() {
+        use ttam_core::model::{ResetCredits, Resets};
+        let stamp = |at: u64| absolute_utc(at);
+        let mut s = demo();
+        let account = &mut s.account_usage[0];
+        let reading = Resets {
+            available: 2,
+            next_expires_at_ms: Some(NOW + 4 * 86_400_000),
+            observed_at_ms: NOW - 40_000,
+        };
+        let text =
+            |account: &AccountUsage, errors_only| resets_text(account, NOW, &stamp, errors_only);
+        let with = |resets: ResetCredits| AccountUsage {
+            reset_credits: Some(resets),
+            ..account.clone()
+        };
+        let current = with(ResetCredits {
+            reading: Some(reading),
+            ..ResetCredits::default()
+        });
+        assert_eq!(
+            text(&current, false).unwrap(),
+            format!(
+                "2 available, the next expires in 4d at {}, read 40s ago",
+                stamp(NOW + 4 * 86_400_000)
+            )
+        );
+        let ended = with(ResetCredits {
+            reading: Some(Resets {
+                next_expires_at_ms: Some(NOW - 1),
+                ..reading
+            }),
+            ..ResetCredits::default()
+        });
+        assert_eq!(
+            text(&ended, false).unwrap(),
+            "2 available when read, one has expired since, read 40s ago"
+        );
+        assert!(plan::ResetsCell::of(&ended, NOW).is_none());
+        let failed = with(ResetCredits {
+            reading: Some(reading),
+            error: Some("Claude's usage service could not be reached.".into()),
+            unavailable: None,
+        });
+        assert!(
+            text(&failed, true).unwrap().ends_with(
+                "read 40s ago; refresh failed: Claude's usage service could not be reached."
+            ),
+            "{:?}",
+            text(&failed, true)
+        );
+        assert!(plan::ResetsCell::of(&failed, NOW).unwrap().kept);
+        let outside = with(ResetCredits {
+            unavailable: Some(ttam_core::claude_usage::NOT_ELIGIBLE.into()),
+            ..ResetCredits::default()
+        });
+        assert_eq!(
+            text(&outside, false).as_deref(),
+            Some(ttam_core::claude_usage::NOT_ELIGIBLE)
+        );
+        assert_eq!(text(&outside, true), None);
+        assert!(plan::ResetsCell::of(&outside, NOW).is_none());
+        let unknown = with(ResetCredits {
+            error: Some("synthetic failure".into()),
+            ..ResetCredits::default()
+        });
+        assert_eq!(
+            text(&unknown, true).as_deref(),
+            Some("unknown: synthetic failure")
+        );
+        account.reset_credits = None;
+        assert_eq!(text(account, false), None);
+        // An account outside the programme has no resets item.
+        let mut s = demo();
+        s.account_usage[1].reset_credits = outside.reset_credits.clone();
+        let card = plan_pane(&s, 200).join("\n");
+        assert_eq!(card.matches("resets ").count(), 1, "{card}");
+        assert!(card.contains("resets 2 · 4d6h"), "{card}");
+    }
+
+    #[test]
+    fn a_month_line_shows_only_with_a_monthly_window() {
+        assert!(!plan_pane(&demo(), 200).join("\n").contains("month"));
+        // A Codex home on the Free plan, whose one window is a month with no
+        // boundaries.
+        let mut free = read_with(Provider::Codex, &[(None, 12.0, 0, None)]);
+        free.windows[0].kind = WindowKind::Monthly;
+        free.windows[0].window_minutes = None;
+        (free.home_id, free.profile, free.plan) =
+            ("codex-free".into(), "free".into(), Some("free".into()));
+        let free = &free;
+        let mut s = demo();
+        s.account_usage.push(free.clone());
+        // Its block has the month alone: no five-hour or weekly line, and
+        // the month without boundaries shows its share and nothing invented.
+        let t = Theme::new(Palette::Dark);
+        let block = blocks::Block::of(&accounts(std::slice::from_ref(free), &[])[0], NOW, t);
+        let periods: Vec<&str> = block.limits.iter().map(|l| l.label.as_str()).collect();
+        assert_eq!(periods, ["month"]);
+        let card = plan_pane(&s, 200).join("\n");
+        let month = card.lines().find(|l| l.contains("  month ")).unwrap();
+        assert!(month.contains(" 12%  "), "{card}");
+        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
+        let free_line = usage
+            .lines()
+            .find(|l| l.starts_with("Codex · free"))
+            .unwrap();
+        assert_eq!(
+            free_line,
+            "Codex · free · Free · month 12% used, 88% left · live, read 1s ago"
+        );
+        assert!(format_once(&s).contains("Codex · free (Free) · month 12% · live"));
+    }
+
+    #[test]
+    fn credits_and_extra_items_are_colored() {
+        let s = demo();
+        let theme = Theme::new(Palette::Dark);
+        let buf = plan_buffer(&s, 200);
+        let all = lines(&buf);
+        let role_at = |part: &str| {
+            let y = all.iter().position(|l| l.contains(part)).unwrap();
+            let x = all[y][..all[y].find(part).unwrap()].chars().count();
+            theme.role_of(buf[(x as u16, y as u16)].fg)
+        };
+        assert_eq!(role_at("1,200"), Some(Role::Green));
+        assert_eq!(role_at("credits "), Some(Role::Dim));
+        assert_eq!(role_at("12% "), Some(Role::Green));
+        assert_eq!(blocks::extra_role("95%"), Role::Red);
+        assert_eq!(blocks::extra_role("off"), Role::Shade);
+    }
+
+    #[test]
+    fn usage_refresh_key_is_non_blocking_and_explains_when_disabled() {
+        let mut s = demo();
+        let refresh = AtomicBool::new(false);
+        let mut state = UiState::new();
+        let live = KeyContext {
+            live_usage: all_live(),
+            refresh: Some(&refresh),
+            at_ms: NOW,
+        };
+        state.key(press(KeyCode::Char('u')), &s, &live);
+        assert!(refresh.load(Ordering::Acquire), "u sets the refresh flag");
+        let t = text(&render_with(
+            &s,
+            &mut state,
+            &ctx(Palette::Dark, true),
+            160,
+            40,
+            NOW,
+        ));
+        // The footer says so at once; a row waits for its own query.
+        assert!(t.contains("◌ live usage refresh requested"), "{t}");
+        assert_eq!(t.matches('◌').count(), 1, "{t}");
+        // The collector answers with a new reading.
+        s.generation += 1;
+        s.account_usage[1].observed_at_ms = Some(NOW - 1_000);
+        s.account_usage[1].status.live = true;
+        state.reconcile(&s, NOW);
+        let t = text(&render_with(
+            &s,
+            &mut state,
+            &ctx(Palette::Dark, true),
+            160,
+            40,
+            NOW,
+        ));
+        assert!(block_head(&t, "▍codex-work").ends_with("● 0m"), "{t}");
+        assert!(!t.contains("◌ ●"), "{t}");
+        // Disabled: explain how to turn it back on, set nothing.
+        let off = AtomicBool::new(false);
+        let mut state = UiState::new();
+        let keys = KeyContext {
+            live_usage: LiveUsage::default(),
+            refresh: Some(&off),
+            at_ms: NOW,
+        };
+        state.key(press(KeyCode::Char('u')), &s, &keys);
+        assert!(!off.load(Ordering::Acquire));
+        let t = text(&render(&s, &mut state, 160, 40));
+        assert!(t.contains("remove --no-live-usage"), "{t}");
+        // U opens usage details with absolute reset times and sources.
+        key(&mut state, &s, KeyCode::Char('U'));
+        let mut all = String::new();
+        for _ in 0..4 {
+            all.push_str(&text(&render(&s, &mut state, 120, 40)));
+            key(&mut state, &s, KeyCode::PageDown);
+        }
+        assert!(
+            all.contains("UTC") && all.contains("cached Codex rollout rate_limits"),
+            "{all}"
+        );
+    }
+
+    /// `u` is acknowledged in the footer at once, and each row keeps what it
+    /// holds until its own query runs: a home the service turned away keeps
+    /// its refusal, and one that waits its turn keeps its reading.
+    #[test]
+    fn u_leaves_each_row_with_what_it_holds_until_its_own_query_runs() {
+        let mut s = demo();
+        s.account_usage[0].status.error = Some("Synthetic service turned the request away.".into());
+        s.account_usage[0].status.retry_at_ms = Some(NOW + 60_000);
+        s.account_usage[0].status.live = false;
+        s.account_usage[1].observed_at_ms = Some(NOW - 1_000);
+        s.account_usage[1].status.live = true;
+        s.account_usage[2].status.refreshing = true;
+        let flag = AtomicBool::new(false);
+        let mut state = UiState::new();
+        let keys = KeyContext {
+            live_usage: all_live(),
+            refresh: Some(&flag),
+            at_ms: NOW,
+        };
+        state.key(press(KeyCode::Char('u')), &s, &keys);
+        assert!(flag.load(Ordering::Acquire));
+        let ctx = export::context(Palette::Dark, all_live());
+        let t = text(&render_with(&s, &mut state, &ctx, 240, 50, NOW));
+        assert!(t.contains("◌ live usage refresh requested"), "{t}");
+        assert!(t.contains("! refused · cached 0m"), "{t}");
+        assert!(block_head(&t, "▍codex-work").ends_with("● 0m"), "{t}");
+        // Its block and its group line.
+        assert_eq!(t.matches("◌ ● 1m").count(), 2, "{t}");
+    }
+
+    #[test]
+    fn a_provider_switched_off_is_never_shown_as_queried() {
+        let s = demo();
+        let codex_off = LiveUsage {
+            on: true,
+            enabled: PerProvider::from_fn(|p| p != Provider::Codex),
+        };
+        let refreshing = |live: LiveUsage| {
+            let flag = AtomicBool::new(false);
+            let mut state = UiState::new();
+            let keys = KeyContext {
+                live_usage: live,
+                refresh: Some(&flag),
+                at_ms: NOW,
+            };
+            state.key(press(KeyCode::Char('u')), &s, &keys);
+            let ctx = export::context(Palette::Dark, live);
+            let t = text(&render_with(&s, &mut state, &ctx, 160, 40, NOW));
+            (flag.load(Ordering::Acquire), t)
+        };
+        let (asked, t) = refreshing(all_live());
+        assert!(asked && t.contains("◌ live usage refresh requested"), "{t}");
+        let (asked, t) = refreshing(codex_off);
+        assert!(asked && t.contains("◌ live usage refresh requested"), "{t}");
+        // The usage details and the help name who is queried and who is not.
+        let mut state = UiState::new();
+        let ctx = export::context(Palette::Dark, codex_off);
+        let keys = KeyContext {
+            live_usage: codex_off,
+            refresh: None,
+            at_ms: NOW,
+        };
+        state.key(press(KeyCode::Char('U')), &s, &keys);
+        let mut all = String::new();
+        for _ in 0..6 {
+            all.push_str(&text(&render_with(&s, &mut state, &ctx, 240, 40, NOW)));
+            state.key(press(KeyCode::PageDown), &s, &keys);
+        }
+        let asked =
+            ttam_core::providers::joined_where(|p| p != Provider::Codex, |s| s.label, "and");
+        assert!(
+            all.contains(&format!(
+                "on: u asks the collector for private {asked} account queries (no model calls); Codex is off: usage = false in [codex]"
+            )),
+            "{all}"
+        );
+        let help: String = help_entries(&ctx)
+            .into_iter()
+            .filter_map(|entry| match entry {
+                HelpEntry::Pair("u", text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            help.ends_with("; Codex is off: usage = false in [codex]"),
+            "{help}"
+        );
+        // Every provider switched off: nothing to refresh, and the keys that
+        // turn it back on.
+        let none = LiveUsage {
+            on: true,
+            enabled: PerProvider::from_fn(|_| false),
+        };
+        let (asked, t) = refreshing(none);
+        assert!(!asked);
+        assert!(!t.contains("refresh usage") && !t.contains("◌"), "{t}");
+        assert!(
+            t.contains(&format!(
+                "live usage is off · remove usage = false from {}",
+                every_table("and")
+            )),
+            "{t}"
+        );
+    }
+
+    /// Every provider's table, as a sentence: `[claude], [codex] or [grok]`.
+    fn every_table(conjunction: &str) -> String {
+        let tables: Vec<String> = Provider::ALL
+            .into_iter()
+            .map(|p| format!("[{}]", p.id()))
+            .collect();
+        ttam_core::providers::sentence(&tables, conjunction)
+    }
+
+    #[test]
+    fn with_every_switch_off_u_names_the_master_and_a_provider() {
+        let s = demo();
+        let flag = AtomicBool::new(false);
+        let mut state = UiState::new();
+        let keys = KeyContext {
+            live_usage: LiveUsage {
+                on: false,
+                enabled: PerProvider::from_fn(|_| false),
+            },
+            refresh: Some(&flag),
+            at_ms: NOW,
+        };
+        state.key(press(KeyCode::Char('u')), &s, &keys);
+        assert!(!flag.load(Ordering::Acquire));
+        let t = text(&render(&s, &mut state, 200, 40));
+        assert!(
+            t.contains(&format!(
+                "live usage is off · remove --no-live-usage or [usage] live = false, and usage = false from {}",
+                every_table("or")
+            )),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn events_are_newest_first_labelled_and_expand_to_thirty() {
+        let mut s = demo();
+        // Producer order must not matter.
+        s.events.reverse();
+        let t = text(&render(&s, &mut UiState::new(), 200, 50));
+        let first = t.find("scan fixtures started").unwrap();
+        let second = t.find("Audit renderer parity started").unwrap();
+        assert!(first < second, "{t}");
+        // The title counts the events the card has no line for.
+        let shown = event_lines(&t);
+        assert!(
+            t.contains("Claude · scan fixtures started")
+                && t.contains(&format!("EVENTS · {} more", s.events.len() - shown)),
+            "{t}"
+        );
+        let once = format_once(&s);
+        assert!(
+            once.find("1s ago").unwrap() < once.find("2h18 ago").unwrap(),
+            "{once}"
+        );
+        s.events = (0..40)
+            .map(|n| LifecycleEvent {
+                at_ms: NOW - n * 60_000,
+                message: format!("Observed task-{n:02}"),
+                kind: EventKind::Started,
+                provider: Some(Provider::Codex),
+                label: format!("task-{n:02}"),
+                row_id: None,
+            })
+            .collect();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('E'));
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert!(
+            t.contains("30 newest first") && t.contains("task-00"),
+            "{t}"
+        );
+        key(&mut state, &s, KeyCode::End);
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert!(t.contains("task-29") && !t.contains("task-30"), "{t}");
+        // e does not close the full view; E does.
+        assert_eq!(
+            key(&mut state, &s, KeyCode::Char('e')),
+            InputResult::Ignored
+        );
+        key(&mut state, &s, KeyCode::Char('E'));
+        assert_eq!(state.panel, Panel::None);
+        // Some terminals send Shift+e as e with SHIFT.
+        let keys = KeyContext {
+            live_usage: LiveUsage::default(),
+            refresh: None,
+            at_ms: NOW,
+        };
+        state.key(
+            KeyEvent::new(KeyCode::Char('e'), KeyModifiers::SHIFT),
+            &s,
+            &keys,
+        );
+        assert_eq!(state.panel, Panel::Events);
+    }
+
+    #[test]
+    fn help_scrolls_to_every_line_and_any_other_key_closes() {
+        let s = demo();
+        for (w, h) in [(100, 24), (60, 20)] {
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char('?'));
+            let top = text(&render(&s, &mut state, w, h));
+            assert!(top.contains("HELP") && top.contains("KEYS"), "{top}");
+            key(&mut state, &s, KeyCode::End);
+            let bottom = text(&render(&s, &mut state, w, h));
+            let (end, total) = bottom
+                .lines()
+                .find_map(|line| {
+                    let (_, rest) = line.split_once('–')?;
+                    let (end, rest) = rest.split_once(" of ")?;
+                    Some((end, rest.split_whitespace().next()?))
+                })
+                .unwrap_or_else(|| panic!("no scroll range\n{bottom}"));
+            assert_eq!(end, total, "{w}x{h}\n{bottom}");
+            assert_eq!(
+                key(&mut state, &s, KeyCode::Char('x')),
+                InputResult::Changed
+            );
+            assert!(!state.help);
+            key(&mut state, &s, KeyCode::Char('?'));
+            assert_eq!(key(&mut state, &s, KeyCode::Char('q')), InputResult::Quit);
+        }
+    }
+
+    /// Column and line of the first occurrence of `needle`.
+    fn find(buf: &Buffer, needle: &str) -> Option<(usize, usize)> {
+        lines(buf).iter().enumerate().find_map(|(y, line)| {
+            line.find(needle)
+                .map(|byte| (line[..byte].chars().count(), y))
+        })
+    }
+
+    fn render_layout(
+        snapshot: &Snapshot,
+        layout: LayoutSettings,
+        keys: &[KeyCode],
+        w: u16,
+        h: u16,
+    ) -> Buffer {
+        let mut state = UiState::with_layout(layout);
+        for &code in keys {
+            key(&mut state, snapshot, code);
+        }
+        render(snapshot, &mut state, w, h)
+    }
+
+    const HC: [KeyCode; 2] = [KeyCode::Char('h'), KeyCode::Char('c')];
+
+    #[test]
+    fn default_layout_runs_plan_agents_details_events_top_down() {
+        let s = demo();
+        let mut state = UiState::new();
+        select(&mut state, &s, "Garden planner");
+        let buf = render(&s, &mut state, 200, 60);
+        let y = |needle| {
+            find(&buf, needle)
+                .unwrap_or_else(|| panic!("no {needle}\n{}", text(&buf)))
+                .1
+        };
+        assert!(y("PLAN") < y("STATE"), "{}", text(&buf));
+        assert!(y("STATE") < y("DETAILS · Garden planner"), "{}", text(&buf));
+        assert!(
+            y("DETAILS · Garden planner") < y("EVENTS"),
+            "{}",
+            text(&buf)
+        );
+        // The configured order wins.
+        let layout = LayoutSettings {
+            order: [
+                Pane::Events,
+                Pane::Agents,
+                Pane::Details,
+                Pane::Helpers,
+                Pane::Coverage,
+                Pane::Plan,
+            ],
+            ..LayoutSettings::default()
+        };
+        let buf = render_layout(&s, layout, &[], 200, 50);
+        let y = |needle| find(&buf, needle).unwrap().1;
+        assert!(
+            y("EVENTS") < y("STATE") && y("STATE") < y("PLAN"),
+            "{}",
+            text(&buf)
+        );
+        assert_complete_cards(&buf, "custom order");
+    }
+
+    #[test]
+    fn short_bodies_drop_panes_from_the_lowest_priority_and_shrink_the_table_last() {
+        let s = demo();
+        let keys = [KeyCode::Down, KeyCode::Char('h'), KeyCode::Char('c')];
+        // Priority order, highest first.
+        let shown = |buf: &Buffer| {
+            let t = text(buf);
+            [
+                t.contains("STATE"),
+                t.contains("╭ PLAN"),
+                t.contains("EVENTS"),
+                t.contains("DETAILS ·"),
+                t.contains("HELPERS"),
+                t.contains("COVERAGE ·"),
+            ]
+        };
+        // The key that hides each pane of `shown`.
+        let hide = [
+            None,
+            Some(KeyCode::Char('p')),
+            Some(KeyCode::Char('e')),
+            Some(KeyCode::Esc),
+            Some(KeyCode::Char('h')),
+            Some(KeyCode::Char('c')),
+        ];
+        let mut previous: Option<([bool; 6], bool)> = None;
+        for h in (13..=70u16).rev() {
+            let buf = render_layout(&s, LayoutSettings::default(), &keys, 200, h);
+            let now = shown(&buf);
+            let t = text(&buf);
+            assert!(now[0], "{h}: the table always stays\n{t}");
+            // A pane shown without one it outranks takes none of the room
+            // that one needs: with it hidden, the other still does not fit.
+            for higher in 0..6 {
+                for lower in higher + 1..6 {
+                    if now[higher] || !now[lower] {
+                        continue;
+                    }
+                    let mut fewer = keys.to_vec();
+                    fewer.extend(hide[lower]);
+                    let without = render_layout(&s, LayoutSettings::default(), &fewer, 200, h);
+                    assert!(
+                        !shown(&without)[higher],
+                        "{h}: pane {lower} takes the room of pane {higher}\n{t}"
+                    );
+                }
+            }
+            // A pane comes back only into room that another one gives up.
+            let card = t.contains("╭ PLAN");
+            if let Some((previous, previous_card)) = previous {
+                let gave_up = (0..6).any(|pane| previous[pane] && !now[pane]);
+                for pane in 0..6 {
+                    assert!(
+                        previous[pane] || !now[pane] || gave_up || (previous_card && !card),
+                        "{h}: pane {pane} came back\n{t}"
+                    );
+                }
+            }
+            // The table keeps every row while any card below it is shown.
+            if now[2..].iter().any(|&on| on) || card {
+                assert_eq!(visible_names(&buf), 17, "{h}: the table shrank first\n{t}");
+            }
+            assert_complete_cards(&buf, &format!("200x{h}"));
+            previous = Some((now, card));
+        }
+        // Everything at 70 lines, and at 13 a scrolling table whose group
+        // lines carry the usage.
+        assert_eq!(
+            shown(&render_layout(
+                &s,
+                LayoutSettings::default(),
+                &keys,
+                200,
+                70
+            )),
+            [true; 6]
+        );
+        let t = text(&render_layout(
+            &s,
+            LayoutSettings::default(),
+            &keys,
+            200,
+            13,
+        ));
+        assert!(
+            t.contains("week  36%") && t.contains("of 21") && !t.contains("ACCOUNT"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn no_frame_leaves_rows_blank_that_a_hidden_pane_would_fit_in() {
+        let mixes = [
+            ("demo", demo()),
+            ("wide", ttam_core::demo::wide_at(NOW)),
+            ("providers", ttam_core::demo::with_providers_at(NOW)),
+            (
+                "33 accounts",
+                ttam_core::demo::accounts_at(NOW, ttam_core::demo::many_accounts()),
+            ),
+            (
+                "one account",
+                ttam_core::demo::accounts_at(
+                    NOW,
+                    PerProvider::from_fn(|p| usize::from(p == Provider::Claude)),
+                ),
+            ),
+            (
+                "no accounts",
+                ttam_core::demo::accounts_at(NOW, PerProvider::default()),
+            ),
+        ];
+        let panes: [&[KeyCode]; 3] = [&[], &HC, &[KeyCode::Down, KeyCode::Char('h')]];
+        let sizes = [
+            (80, 24),
+            (100, 24),
+            (100, 30),
+            (120, 30),
+            (120, 40),
+            (160, 40),
+            (200, 50),
+            (240, 60),
+        ];
+        let mut faults = Vec::new();
+        for (mix, s) in &mixes {
+            for keys in panes {
+                for (w, h) in sizes {
+                    let mut state = UiState::new();
+                    for &code in keys {
+                        key(&mut state, s, code);
+                    }
+                    let buf = render(s, &mut state, w, h);
+                    let t = text(&buf);
+                    let rows = lines(&buf);
+                    // A row with nothing between its borders: blank, the gap
+                    // under the summary bar or between groups, or a card's
+                    // empty line.
+                    let blank = rows[1..rows.len() - 1]
+                        .iter()
+                        .filter(|row| row.chars().all(|c| c == ' ' || c == '│'))
+                        .count();
+                    // The rules between PLAN's bands are decoration: their
+                    // rows are free for content too.
+                    let rules = rows
+                        .iter()
+                        .filter(|row| row.trim().starts_with('├'))
+                        .count();
+                    let free = blank + rules;
+                    let placed = state.placed.expect("a dashboard");
+                    let card = |lines: usize, max: usize| lines.min(max) + usize::from(lines > max);
+                    // PLAN without the rules between its bands.
+                    let accounts = accounts(&s.account_usage, &s.homes);
+                    let theme = Theme::new(Palette::Dark);
+                    let inner = usize::from(w).saturating_sub(6);
+                    let card_rows =
+                        blocks::PlanPane::of(&accounts, inner, NOW, theme).height(false);
+                    // Each hidden pane with its smallest form's rows.
+                    let hidden = [
+                        (
+                            Pane::Plan,
+                            state.shown.plan && !s.account_usage.is_empty(),
+                            card_rows,
+                        ),
+                        (Pane::Details, state.selected_id.is_some(), 4),
+                        (Pane::Events, state.shown.shown(Pane::Events), 3),
+                        (
+                            Pane::Helpers,
+                            state.shown.helpers && !s.helpers.is_empty(),
+                            card(s.helpers.len(), HELPERS_MAX) + 2,
+                        ),
+                        (
+                            Pane::Coverage,
+                            state.shown.shown(Pane::Coverage),
+                            1 + card(s.diagnostics.len(), COVERAGE_MAX) + 2,
+                        ),
+                    ];
+                    let at = format!("{mix} {keys:?} {w}x{h}");
+                    for (pane, present, smallest) in hidden {
+                        if present && !placed[pane as usize] && free >= smallest {
+                            faults.push(format!("{at}: {pane:?} fits in {free} free rows\n{t}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    #[test]
+    fn details_follow_the_selection_and_coverage_is_its_own_pane() {
+        let s = demo();
+        let mut state = UiState::new();
+        // Nothing is selected at start, so there is no DETAILS card, also
+        // with every pane turned on and room to spare.
+        key(&mut state, &s, KeyCode::Char('c'));
+        let t = text(&render(&s, &mut state, 200, 70));
+        assert!(state.selected_id.is_none(), "nothing selected at start");
+        assert!(
+            !t.contains("DETAILS") && t.matches("╭ COVERAGE").count() == 1,
+            "{t}"
+        );
+        // Each selection key selects, and DETAILS shows that session.
+        for code in [
+            KeyCode::Down,
+            KeyCode::Char('j'),
+            KeyCode::Up,
+            KeyCode::Char('k'),
+            KeyCode::End,
+            KeyCode::Home,
+            KeyCode::PageDown,
+            KeyCode::PageUp,
+        ] {
+            state.select(None);
+            key(&mut state, &s, code);
+            let name = s
+                .agents
+                .iter()
+                .find(|a| Some(&a.id) == state.selected_id.as_ref())
+                .map(|a| a.name.clone())
+                .unwrap_or_else(|| panic!("{code:?} selects"));
+            let t = text(&render(&s, &mut state, 200, 70));
+            assert!(
+                t.contains(&format!("DETAILS · {name}")) && t.contains("╭ COVERAGE"),
+                "{code:?}\n{t}"
+            );
+        }
+        // The reference frames: with a selection DETAILS shows, and Esc
+        // brings back the frame without one.
+        let find_scenario = |name: &str| {
+            export::scenarios()
+                .into_iter()
+                .find(|scenario| scenario.name == name)
+                .unwrap()
+        };
+        let plain = export::text(&export::render(&find_scenario("dark-200x50")));
+        let mut selected = find_scenario("dark-200x50-selected");
+        assert!(export::text(&export::render(&selected)).contains("DETAILS · "));
+        selected.steps.push(Step::Key(KeyCode::Esc));
+        assert_eq!(export::text(&export::render(&selected)), plain);
+        // Esc clears the selection and DETAILS goes. COVERAGE stays.
+        key(&mut state, &s, KeyCode::Esc);
+        let t = text(&render(&s, &mut state, 200, 70));
+        assert!(!t.contains("DETAILS") && t.contains("╭ COVERAGE"), "{t}");
+        // A selection that ends takes DETAILS with it.
+        select(&mut state, &s, "Garden planner");
+        let mut gone = s.clone();
+        gone.agents.retain(|a| a.name != "Garden planner");
+        gone.generation += 1;
+        state.reconcile(&gone, NOW);
+        let t = text(&render(&gone, &mut state, 200, 70));
+        assert!(state.selected_id.is_none() && !t.contains("DETAILS"), "{t}");
+    }
+
+    #[test]
+    fn escape_clears_the_filter_then_the_selection_and_keeps_other_modes() {
+        let s = demo();
+        let mut state = UiState::new();
+        select(&mut state, &s, "Garden planner");
+        state.filter = "garden".into();
+        assert_eq!(key(&mut state, &s, KeyCode::Esc), InputResult::Changed);
+        assert!(state.filter.is_empty() && state.selected_id.is_some());
+        let t = text(&render(&s, &mut state, 160, 40));
+        assert!(t.contains("Esc  clear"), "{t}");
+        assert_eq!(key(&mut state, &s, KeyCode::Esc), InputResult::Changed);
+        assert!(state.selected_id.is_none());
+        let t = text(&render(&s, &mut state, 160, 40));
+        assert!(!t.contains("Esc"), "{t}");
+        assert_eq!(key(&mut state, &s, KeyCode::Esc), InputResult::Ignored);
+        // In a full-screen view, help, the settings page and while typing a
+        // filter, Esc does what it did and keeps the selection.
+        select(&mut state, &s, "Garden planner");
+        for open in [
+            KeyCode::Enter,
+            KeyCode::Char('E'),
+            KeyCode::Char('U'),
+            KeyCode::Char('?'),
+            KeyCode::Char('s'),
+            KeyCode::Char('/'),
+        ] {
+            key(&mut state, &s, open);
+            key(&mut state, &s, KeyCode::Esc);
+            assert!(
+                state.panel == Panel::None
+                    && !state.help
+                    && !state.settings.open
+                    && !state.searching,
+                "{open:?}"
+            );
+            assert!(state.selected_id.is_some(), "{open:?} keeps the selection");
+        }
+    }
+
+    #[test]
+    fn details_that_outrank_the_table_shrink_it_first() {
+        let s = demo();
+        let layout = LayoutSettings {
+            priority: [
+                Pane::Details,
+                Pane::Agents,
+                Pane::Plan,
+                Pane::Events,
+                Pane::Helpers,
+                Pane::Coverage,
+            ],
+            ..LayoutSettings::default()
+        };
+        let mut state = UiState::with_layout(layout);
+        select(&mut state, &s, "Debug Bluetooth pairing");
+        // Too short for the table's minimum and a details card: the table
+        // is always shown, so the card goes.
+        let t = text(&render(&s, &mut state, 100, 15));
+        assert!(
+            !t.contains("DETAILS · Debug Bluetooth pairing") && t.contains("STATE"),
+            "{t}"
+        );
+        // The table gives up rows before the card does, and PLAN, which
+        // ranks below the table, goes first.
+        let buf = render(&s, &mut state, 100, 24);
+        let t = text(&buf);
+        assert!(
+            t.contains("DETAILS · Debug Bluetooth pairing")
+                && t.contains("STATE")
+                && !t.contains("usage  ●")
+                && visible_names(&buf) < 17,
+            "{t}"
+        );
+        // With room for both, the card sits under the whole table.
+        let buf = render(&s, &mut state, 200, 68);
+        let t = text(&buf);
+        assert!(
+            t.contains("DETAILS · Debug Bluetooth pairing") && visible_names(&buf) == 17,
+            "{t}"
+        );
+    }
+
+    /// Its sizes are set for the Claude and Codex content.
+    #[test]
+    fn helpers_and_coverage_stack_next_to_events_when_there_is_room() {
+        let s = claude_and_codex();
+        // Enough height: one column, HELPERS over COVERAGE, beside a wider
+        // EVENTS card.
+        let buf = render_layout(&s, LayoutSettings::default(), &HC, 200, 50);
+        let t = text(&buf);
+        let (events_x, events_y) = find(&buf, "EVENTS").unwrap();
+        let (helpers_x, helpers_y) = find(&buf, "HELPERS").unwrap();
+        let (coverage_x, coverage_y) = find(&buf, "COVERAGE").unwrap();
+        assert_eq!(events_y, helpers_y, "{t}");
+        assert_eq!(helpers_x, coverage_x, "{t}");
+        assert!(coverage_y > helpers_y, "{t}");
+        // EVENTS gets three fifths of the width.
+        let events_w = helpers_x - events_x;
+        assert!((115..=122).contains(&events_w), "{events_w}\n{t}");
+        assert_complete_cards(&buf, "stacked");
+        // Next to a single card, and in three columns, EVENTS stays widest.
+        let buf = render_layout(
+            &s,
+            LayoutSettings::default(),
+            &[KeyCode::Char('h')],
+            200,
+            50,
+        );
+        let events_x = find(&buf, "EVENTS").unwrap().0;
+        let helpers_x = find(&buf, "HELPERS").unwrap().0;
+        assert!(
+            (115..=122).contains(&(helpers_x - events_x)),
+            "{}",
+            text(&buf)
+        );
+        let unstacked = LayoutSettings {
+            stack_helpers_coverage: false,
+            ..LayoutSettings::default()
+        };
+        let buf = render_layout(&s, unstacked, &HC, 240, 70);
+        let x = |needle| find(&buf, needle).unwrap().0;
+        let (events_w, helpers_w) = (x("HELPERS") - x("EVENTS"), x("COVERAGE") - x("HELPERS"));
+        assert!(events_w > helpers_w + 20, "{}", text(&buf));
+        // Without EVENTS, HELPERS sits over COVERAGE across the whole row.
+        let keys = [KeyCode::Char('e'), KeyCode::Char('h'), KeyCode::Char('c')];
+        let buf = render_layout(&s, LayoutSettings::default(), &keys, 200, 50);
+        let t = text(&buf);
+        assert_eq!(
+            find(&buf, "HELPERS").unwrap().0,
+            find(&buf, "COVERAGE").unwrap().0,
+            "{t}"
+        );
+        assert!(
+            find(&buf, "COVERAGE").unwrap().1 > find(&buf, "HELPERS").unwrap().1,
+            "{t}"
+        );
+        assert_complete_cards(&buf, "stacked without events");
+        // Too short to stack at two columns: COVERAGE goes by priority.
+        let buf = render_layout(&s, LayoutSettings::default(), &HC, 200, 40);
+        let t = text(&buf);
+        assert!(t.contains("HELPERS") && !t.contains("COVERAGE ·"), "{t}");
+        assert_eq!(
+            find(&buf, "EVENTS").unwrap().1,
+            find(&buf, "HELPERS").unwrap().1
+        );
+        // Three columns keep the stack.
+        let buf = render_layout(&s, LayoutSettings::default(), &HC, 240, 50);
+        let t = text(&buf);
+        assert!(
+            find(&buf, "COVERAGE").unwrap().1 > find(&buf, "HELPERS").unwrap().1,
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn card_columns_start_at_the_configured_widths() {
+        let s = demo();
+        let unstacked = LayoutSettings {
+            stack_helpers_coverage: false,
+            ..LayoutSettings::default()
+        };
+        // (width, EVENTS and HELPERS share a line, HELPERS and COVERAGE do)
+        for (w, layout, events_helpers, helpers_coverage) in [
+            (149, unstacked.clone(), false, false),
+            (150, unstacked.clone(), true, false),
+            (239, unstacked.clone(), true, false),
+            (240, unstacked.clone(), true, true),
+            // Stacking needs two columns.
+            (149, LayoutSettings::default(), false, false),
+            (150, LayoutSettings::default(), true, false),
+            (
+                100,
+                LayoutSettings {
+                    two_columns_width: 100,
+                    three_columns_width: 120,
+                    stack_helpers_coverage: false,
+                    ..LayoutSettings::default()
+                },
+                true,
+                false,
+            ),
+            (
+                120,
+                LayoutSettings {
+                    two_columns_width: 100,
+                    three_columns_width: 120,
+                    stack_helpers_coverage: false,
+                    ..LayoutSettings::default()
+                },
+                true,
+                true,
+            ),
+            (
+                99,
+                LayoutSettings {
+                    two_columns_width: 100,
+                    three_columns_width: 120,
+                    ..LayoutSettings::default()
+                },
+                false,
+                false,
+            ),
+        ] {
+            let stacked = layout.stack_helpers_coverage;
+            let buf = render_layout(&s, layout, &HC, w, 70);
+            let t = text(&buf);
+            let line = |needle| {
+                find(&buf, needle)
+                    .unwrap_or_else(|| panic!("{w}: no {needle}\n{t}"))
+                    .1
+            };
+            let x = |needle| find(&buf, needle).unwrap().0;
+            assert_eq!(
+                line("EVENTS") == line("HELPERS"),
+                events_helpers,
+                "{w}\n{t}"
+            );
+            assert_eq!(
+                line("HELPERS") == line("COVERAGE"),
+                helpers_coverage,
+                "{w}\n{t}"
+            );
+            if stacked && events_helpers {
+                assert_eq!(x("HELPERS"), x("COVERAGE"), "{w}\n{t}");
+            }
+            assert_complete_cards(&buf, &format!("{w}x70"));
+        }
+    }
+
+    #[test]
+    fn compact_layouts_explain_that_panes_need_room() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('h'));
+        let t = text(&render(&s, &mut state, 100, 12));
+        assert!(t.contains("HELPERS needs a larger window"), "{t}");
+        assert!(!t.contains("p e h c"), "{t}");
+    }
+
+    #[test]
+    fn pane_toggles_show_and_hide_each_pane_and_gaps_stay_marked() {
+        let mut s = demo();
+        let mut state = UiState::new();
+        let render_text = |state: &mut UiState, s: &Snapshot| text(&render(s, state, 200, 52));
+        // HELPERS and COVERAGE are hidden by default, and the footer still
+        // marks the coverage gaps.
+        let t = render_text(&mut state, &s);
+        assert!(
+            t.contains("PLAN")
+                && t.contains("EVENTS")
+                && !t.contains("HELPERS")
+                && !t.contains("COVERAGE")
+                && t.contains("◐ 2 coverage gaps"),
+            "{t}"
+        );
+        key(&mut state, &s, KeyCode::Char('h'));
+        let t = render_text(&mut state, &s);
+        assert!(
+            t.contains("HELPERS") && t.contains("Codex daemon supervisor"),
+            "{t}"
+        );
+        key(&mut state, &s, KeyCode::Char('c'));
+        let t = render_text(&mut state, &s);
+        assert!(t.contains("COVERAGE · 2 gaps"), "{t}");
+        key(&mut state, &s, KeyCode::Char('h'));
+        key(&mut state, &s, KeyCode::Char('c'));
+        let t = render_text(&mut state, &s);
+        assert!(!t.contains("HELPERS") && !t.contains("COVERAGE"), "{t}");
+        key(&mut state, &s, KeyCode::Char('p'));
+        let t = render_text(&mut state, &s);
+        assert!(!t.contains("PLAN") && !t.contains("Max 20x"), "{t}");
+        key(&mut state, &s, KeyCode::Char('e'));
+        let t = render_text(&mut state, &s);
+        assert!(
+            !t.contains("EVENTS") && !t.contains("scan fixtures started"),
+            "{t}"
+        );
+        // Only the table is left, and it keeps its place under the bar.
+        let all = lines(&render(&s, &mut state, 200, 50));
+        assert!(all[3].contains("STATE"), "{}", all.join("\n"));
+        key(&mut state, &s, KeyCode::Char('p'));
+        key(&mut state, &s, KeyCode::Char('e'));
+        let t = render_text(&mut state, &s);
+        assert!(t.contains("PLAN") && t.contains("EVENTS"), "{t}");
+        // A HELPERS pane with no helpers takes no room, and says why.
+        let mut no_helpers = s.clone();
+        no_helpers.helpers.clear();
+        let mut bare = UiState::new();
+        key(&mut bare, &no_helpers, KeyCode::Char('h'));
+        let t = text(&render(&no_helpers, &mut bare, 200, 50));
+        assert!(
+            !t.contains("HELPERS") && t.contains("no helper processes right now"),
+            "{t}"
+        );
+        // Without gaps the COVERAGE card stays when turned on, with no gap
+        // count in its title.
+        s.diagnostics.retain(|d| d.severity == Severity::Info);
+        key(&mut state, &s, KeyCode::Char('c'));
+        let t = render_text(&mut state, &s);
+        assert!(
+            t.contains("COVERAGE ─")
+                && !t.contains("COVERAGE ·")
+                && t.contains("Synthetic data")
+                && t.contains("✓ coverage"),
+            "{t}"
+        );
+        // There is no key for DETAILS: it follows the selection.
+        assert_eq!(
+            key(&mut state, &s, KeyCode::Char('d')),
+            InputResult::Ignored
+        );
+    }
+
+    #[test]
+    fn hiding_a_pane_that_is_not_on_screen_says_so() {
+        let s = demo();
+        let mut state = UiState::new();
+        // At 100x24 EVENTS is on but has no room.
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert!(!t.contains("EVENTS"), "{t}");
+        key(&mut state, &s, KeyCode::Char('e'));
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert!(t.contains("EVENTS hidden"), "{t}");
+        // A pane on screen just goes away.
+        state.message = None;
+        render(&s, &mut state, 100, 40);
+        key(&mut state, &s, KeyCode::Char('p'));
+        let t = text(&render(&s, &mut state, 100, 40));
+        assert!(!t.contains("PLAN") && !t.contains("hidden"), "{t}");
+    }
+
+    #[test]
+    fn a_first_selection_says_when_details_do_not_fit() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Down);
+        // The collecting frame keeps the check for the first real one.
+        let mut collecting = s.clone();
+        collecting.generation = 0;
+        render(&collecting, &mut state, 100, 24);
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert!(
+            t.contains("DETAILS does not fit at this height · Enter opens the full view"),
+            "{t}"
+        );
+        // Moving on with the selection says nothing again.
+        state.message = None;
+        key(&mut state, &s, KeyCode::Down);
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert!(!t.contains("does not fit"), "{t}");
+        // Where it fits, nothing is said; a short window never says so.
+        for (w, h) in [(200, 70), (40, 12)] {
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Down);
+            let t = text(&render(&s, &mut state, w, h));
+            assert!(
+                !t.contains("does not fit") && !t.contains("larger window"),
+                "{w}x{h}\n{t}"
+            );
+        }
+    }
+
+    #[test]
+    fn stale_snapshots_turn_the_clock_and_border_red_until_fresh() {
+        let s = demo();
+        let theme = Theme::new(Palette::Dark);
+        let buf = render_with(
+            &s,
+            &mut UiState::new(),
+            &ctx(Palette::Dark, false),
+            120,
+            30,
+            NOW + 9_000,
+        );
+        assert!(text(&buf).contains("● stale 9s"), "{}", text(&buf));
+        // The table's corner, under PLAN.
+        let corner = |buf: &Buffer| {
+            let y = lines(buf).iter().position(|l| l.contains("STATE")).unwrap() as u16 - 1;
+            assert_eq!(buf[(1, y)].symbol(), "╭");
+            theme.role_of(buf[(1, y)].fg)
+        };
+        assert_eq!(corner(&buf), Some(Role::Red));
+        let fresh = render(&s, &mut UiState::new(), 120, 30);
+        assert!(!text(&fresh).contains("stale"));
+        assert_eq!(corner(&fresh), Some(Role::Track));
+    }
+
+    #[test]
+    fn first_collection_empty_and_no_match_states() {
+        let mut empty = demo();
+        empty.agents.clear();
+        empty.resources.clear();
+        let mut first = Snapshot::empty();
+        first.captured_at_ms = NOW;
+        for (w, h) in [(100, 24), (60, 20)] {
+            let t = text(&render(&first, &mut UiState::new(), w, h));
+            assert!(t.contains("collecting") && !t.contains('╭'), "{t}");
+            let buf = render(&empty, &mut UiState::new(), w, h);
+            let t = text(&buf);
+            // The providers' names where they fit.
+            let named = no_sessions();
+            let expected = if named.chars().count() <= usize::from(w) - 4 {
+                named
+            } else {
+                "No sessions found.".to_owned()
+            };
+            assert!(t.contains(&expected), "{t}");
+            let all = lines(&buf);
+            let top = all.iter().position(|l| l.contains("STATE")).unwrap() - 1;
+            let bottom = top + all[top..].iter().position(|l| l.contains('╰')).unwrap();
+            assert_eq!(bottom - top + 1, 5, "the empty table card is 5 lines\n{t}");
+            let mut state = UiState::new();
+            state.filter = "zz".into();
+            let t = text(&render(&demo(), &mut state, w, h));
+            assert!(t.contains("No sessions match \"zz\""), "{t}");
+        }
+        let t = text(&render(&empty, &mut UiState::new(), 36, 10));
+        assert!(t.contains("No sessions found.") && !t.contains('╭'), "{t}");
+        let mut state = UiState::new();
+        state.filter = "e".into();
+        let t = text(&render(&demo(), &mut state, 24, 8));
+        assert!(t.contains("filter \"e\""), "{t}");
+    }
+
+    #[test]
+    fn every_palette_is_legible_and_paints_no_background() {
+        let s = demo();
+        for palette in [Palette::Dark, Palette::Light, Palette::Ansi, Palette::Mono] {
+            let theme = Theme::new(palette);
+            let mut state = UiState::new();
+            select(&mut state, &s, "Garden planner");
+            let buf = render_with(&s, &mut state, &ctx(palette, false), 120, 30, NOW);
+            let selected_y = lines(&buf)
+                .iter()
+                .position(|l| l.contains("Garden planner"))
+                .unwrap() as u16;
+            let footer_y = buf.area.height - 1;
+            for y in 0..buf.area.height {
+                for x in 0..buf.area.width {
+                    let cell = &buf[(x, y)];
+                    // Footer key caps are the only other fill, in truecolor only.
+                    let keycap = y == footer_y
+                        && theme.keycap_bg().is_some()
+                        && cell.bg == theme.keycap_bg().unwrap();
+                    if y != selected_y && !keycap {
+                        assert_eq!(cell.bg, Color::Reset, "{palette:?} background at {x},{y}");
+                        assert!(
+                            !cell.modifier.contains(Modifier::REVERSED),
+                            "{palette:?} reverse at {x},{y}"
+                        );
+                    }
+                    if palette == Palette::Mono {
+                        assert_eq!(cell.fg, Color::Reset, "NO_COLOR paints a color at {x},{y}");
+                    }
+                }
+            }
+            assert_eq!(visible_names(&buf), 17, "{palette:?}");
+        }
+    }
+
+    #[test]
+    fn key_releases_and_repeats_are_filtered() {
+        let s = demo();
+        let mut state = UiState::new();
+        let keys = KeyContext {
+            live_usage: LiveUsage::default(),
+            refresh: None,
+            at_ms: NOW,
+        };
+        let release = KeyEvent {
+            kind: KeyEventKind::Release,
+            ..press(KeyCode::Char('q'))
+        };
+        assert_eq!(state.key(release, &s, &keys), InputResult::Ignored);
+        let repeat = KeyEvent {
+            kind: KeyEventKind::Repeat,
+            ..press(KeyCode::Char('e'))
+        };
+        assert_eq!(state.key(repeat, &s, &keys), InputResult::Ignored);
+        let repeat_down = KeyEvent {
+            kind: KeyEventKind::Repeat,
+            ..press(KeyCode::Down)
+        };
+        assert_eq!(state.key(repeat_down, &s, &keys), InputResult::Changed);
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(state.key(ctrl_c, &s, &keys), InputResult::Quit);
+        assert_eq!(
+            state.key(press(KeyCode::Char('q')), &s, &keys),
+            InputResult::Quit
+        );
+    }
+
+    // ---- semantic invariants ----
+
+    #[test]
+    fn shared_host_numbers_appear_once_and_totals_sum_owners() {
+        let s = demo();
+        let t = text(&render(&s, &mut UiState::new(), 200, 50));
+        assert_eq!(t.matches("340M").count(), 1, "host memory once\n{t}");
+        assert_eq!(
+            t.matches("↳ 7700").count(),
+            3,
+            "hosted threads point at their host\n{t}"
+        );
+        assert!(t.contains("host · 3 threads"), "{t}");
+        assert_eq!(
+            t.matches("412M").count(),
+            1,
+            "in-process children repeat nothing\n{t}"
+        );
+        // An agy acp server's session and its subagent share its process.
+        assert_eq!(t.matches("270M").count(), 1, "server memory once\n{t}");
+        assert!(t.contains("cpu 38.6%") && t.contains("mem 2.5G"), "{t}");
+        let cpu: f32 = s.resources.iter().filter_map(|r| r.cpu_percent).sum();
+        assert!((cpu - 38.6).abs() < 0.05);
+    }
+
+    #[test]
+    fn an_unknown_cpu_rate_is_shown_as_unknown_never_as_zero() {
+        let s = export::without_cpu_rates(demo());
+        let once = format_once(&s);
+        assert!(once.contains("cpu — · mem"), "{once}");
+        assert!(!once.contains("cpu 0.0%"), "{once}");
+        let mut state = UiState::new();
+        let frame = text(&render(&s, &mut state, 160, 40));
+        assert!(frame.contains("cpu —"), "{frame}");
+        assert!(!frame.contains(" 0.0"), "{frame}");
+        // One process without a rate leaves the total unknown.
+        let mut one = demo();
+        one.resources[0].cpu_percent = None;
+        let frame = text(&render(&one, &mut UiState::new(), 160, 40));
+        assert!(frame.contains("cpu —"), "{frame}");
+    }
+
+    #[test]
+    fn separate_child_process_resources_are_visible_once() {
+        let mut s = demo();
+        let child = s
+            .agents
+            .iter()
+            .position(|a| a.provider == Provider::Codex && a.parent_id.is_some())
+            .unwrap();
+        let owner = ProcessKey {
+            pid: 9999,
+            started: 1234,
+        };
+        s.agents[child].owner = owner;
+        s.resources.push(ResourceUsage {
+            owner,
+            cpu_percent: Some(12.0),
+            rss_bytes: 181 * 1024 * 1024,
+            cpu_history: vec![12.0],
+        });
+        assert!(matches!(
+            View::build(&s, "", NOW).owned(child),
+            Owned::Own(Some(_))
+        ));
+        let t = text(&render(&s, &mut UiState::new(), 200, 50));
+        assert_eq!(t.matches("181M").count(), 1, "{t}");
+        assert!(!t.contains("↳ 9999"), "{t}");
+        assert!(format_once(&s).contains("181M"));
+
+        let mut sibling = s.agents[child].clone();
+        sibling.id = "other-child-on-9999".into();
+        sibling.name = "Other child".into();
+        s.agents.push(sibling);
+        assert!(matches!(View::build(&s, "", NOW).owned(child), Owned::Hosted(p) if p == owner));
+        let t = text(&render(&s, &mut UiState::new(), 200, 50));
+        assert_eq!(t.matches("181M").count(), 1, "{t}");
+        assert_eq!(t.matches("↳ 9999").count(), 2, "{t}");
+        // Its own host line, under the group's first host.
+        assert!(
+            t.contains("host · 2 threads") && t.contains("181M    9999"),
+            "{t}"
+        );
+        assert_eq!(format_once(&s).matches("181M").count(), 1);
+    }
+
+    #[test]
+    fn an_account_without_plan_usage_is_calm_until_a_check_fails() {
+        let mut s = demo();
+        let account = &mut s.account_usage[1];
+        account.windows.clear();
+        account.observed_at_ms = None;
+        account.status = AccountStatus {
+            unavailable: Some("Synthetic API key sign-in.".into()),
+            ..AccountStatus::default()
+        };
+        let status = |account: &AccountUsage| head_of(account);
+        assert!(status(&s.account_usage[1]).ends_with("  ⊘ no plan usage"));
+        assert!(format_once(&s).contains("no plan usage"));
+        let t = text(&render(&s, &mut UiState::new(), 200, 50));
+        assert!(t.contains("⊘"), "{t}");
+        s.account_usage[1].status.error = Some("timeout".into());
+        assert!(status(&s.account_usage[1]).ends_with("  ! failed"));
+    }
+
+    #[test]
+    fn limited_usage_keeps_refresh_and_failure_visible() {
+        let mut s = demo();
+        let index = s
+            .account_usage
+            .iter()
+            .position(|a| a.status.limited.is_some())
+            .unwrap();
+        s.account_usage[index].status.error = Some("timeout".into());
+        s.account_usage[index].status.live = false;
+        let account = &s.account_usage[index];
+        let status = head_of(account);
+        assert!(status.ends_with("  ! failed · cached 1m"), "{status}");
+        let once = format_once(&s);
+        assert!(
+            once.contains("failed: timeout") && once.contains("limited: weekly limit"),
+            "{once}"
+        );
+        s.account_usage[index].status.refreshing = true;
+        let t = text(&render(&s, &mut UiState::new(), 200, 50));
+        assert!(
+            t.contains("◌ ! failed · cached 1m") && t.contains("│ ✗ week "),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn context_percent_needs_an_authoritative_window() {
+        let mut s = demo();
+        let index = s.agents.iter().position(|a| a.name == "notes").unwrap();
+        s.agents[index].usage = Usage {
+            stored_total_tokens: Some(900_000),
+            context_capacity: Some(200_000),
+            ..Usage::default()
+        };
+        let t = text(&render(&s, &mut UiState::new(), 160, 40));
+        let row = t.lines().find(|l| l.contains("notes")).unwrap();
+        assert!(!row.contains('%') || row.contains("haiku"), "{row}");
+        assert!(!row.contains("450%") && !row.contains("900k"), "{row}");
+        let garden = t.lines().find(|l| l.contains("Garden planner")).unwrap();
+        assert!(garden.contains("80k") && garden.contains('?'), "{garden}");
+    }
+
+    #[test]
+    fn reported_rows_and_quiet_never_change_verification() {
+        let s = demo();
+        let view = View::build(&s, "", NOW);
+        let counts = view.counts();
+        assert_eq!(counts.agents, 12);
+        assert_eq!(counts.reported, 3);
+        let quiet = s
+            .agents
+            .iter()
+            .position(|a| a.name == "Check resize behaviour")
+            .unwrap();
+        assert_eq!(view.shown[quiet], Shown::Quiet);
+        assert_eq!(s.agents[quiet].liveness, Liveness::Reported);
+        assert_eq!(s.agents[quiet].activity, Activity::Working);
+        // A verified row never becomes quiet, however long it is silent.
+        let idle = s
+            .agents
+            .iter()
+            .position(|a| a.name == "Old migration plan")
+            .unwrap();
+        assert_eq!(view.shown[idle], Shown::Unknown);
+        let once = format_once(&s);
+        assert!(
+            once.contains("reported") && once.contains("verified"),
+            "{once}"
+        );
+        // Reported state words are softened and italic; verified are not.
+        let buf = render(&s, &mut UiState::new(), 160, 40);
+        let y = lines(&buf)
+            .iter()
+            .position(|l| l.contains("Explore"))
+            .unwrap() as u16;
+        assert!(
+            buf[(5, y)].modifier.contains(Modifier::ITALIC),
+            "{}",
+            lines(&buf)[y as usize]
+        );
+        let y = lines(&buf)
+            .iter()
+            .position(|l| l.contains("ttam-ui"))
+            .unwrap() as u16;
+        assert!(!buf[(5, y)].modifier.contains(Modifier::ITALIC));
+    }
+
+    #[test]
+    fn hosted_codex_threads_are_never_called_detached() {
+        let s = demo();
+        for (w, h) in [(200, 50), (80, 24)] {
+            let t = text(&render(&s, &mut UiState::new(), w, h));
+            assert!(!t.contains("detached"), "{t}");
+        }
+        assert!(!format_once(&s).contains("detached"));
+    }
+
+    #[test]
+    fn plain_output_is_escape_free_with_human_ages() {
+        let mut s = demo();
+        let hostile = "synthetic\u{1b}]0;title\u{7}\r\n\tvalue";
+        s.host = hostile.into();
+        s.agents[0].name = hostile.into();
+        s.agents[0].project = Some(hostile.into());
+        s.agents[0].notes = vec![hostile.into()];
+        s.diagnostics.push(Diagnostic::warning(hostile, hostile));
+        s.helpers.push(Helper {
+            owner: s.agents[0].owner,
+            label: hostile.into(),
+            detail: Some(hostile.into()),
+            provider: None,
+            cpu_percent: Some(0.0),
+            rss_bytes: 0,
+        });
+        s.account_usage[0].profile = hostile.into();
+        s.account_usage[0].status.credits = Some(Credits {
+            has_credits: true,
+            unlimited: false,
+            balance: Some(hostile.into()),
+        });
+        let once = format_once(&s);
+        for control in ['\u{1b}', '\u{7}', '\r', '\t'] {
+            assert!(!once.contains(control), "{control:?} in plain output");
+        }
+        assert!(
+            once.contains("Events (newest first):") && once.contains("1s ago"),
+            "{once}"
+        );
+        assert!(
+            !once
+                .split(|c: char| !c.is_ascii_digit())
+                .any(|d| d.len() >= 12),
+            "{once}"
+        );
+        assert!(
+            once.contains("context 182k/1.00M 18%") && once.contains("hosted by pid 7700"),
+            "{once}"
+        );
+        let mut state = UiState::new();
+        state.selected_id = Some(s.agents[0].id.clone());
+        for (w, h) in [(200, 50), (60, 20), (30, 8)] {
+            let buf = render(&s, &mut state, w, h);
+            for cell in buf.content() {
+                assert!(
+                    !cell.symbol().chars().any(char::is_control),
+                    "control in cell at {w}x{h}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_parent_cycles_and_vanishing_selection_are_safe() {
+        let mut s = demo();
+        let a = s.agents[0].id.clone();
+        let b = s.agents[1].id.clone();
+        s.agents[0].parent_id = Some(b);
+        s.agents[1].parent_id = Some(a);
+        let t = text(&render(&s, &mut UiState::new(), 120, 30));
+        assert!(t.contains("ttam-ui") && t.contains("Audit ren"), "{t}");
+        let mut state = UiState::new();
+        select(&mut state, &s, "ttam-ui");
+        s.agents.clear();
+        state.reconcile(&s, NOW);
+        assert!(state.selected_id.is_none());
+        key(&mut state, &s, KeyCode::Down);
+        key(&mut state, &s, KeyCode::End);
+        render(&s, &mut state, 120, 30);
+        // A deep chain renders without flattening or recursion.
+        let mut deep = demo();
+        let template = deep.agents[1].clone();
+        let mut parent = deep.agents[0].id.clone();
+        for n in 0..40 {
+            let mut agent = template.clone();
+            agent.id = format!("deep-{n}");
+            agent.name = format!("level-{n}");
+            agent.parent_id = Some(parent.clone());
+            parent = agent.id.clone();
+            deep.agents.push(agent);
+        }
+        let t = text(&render(&deep, &mut UiState::new(), 200, 120));
+        assert!(t.contains("…│  └─ ") || t.contains("…   └─ "), "{t}");
+    }
+
+    #[test]
+    fn selection_survives_refresh_and_scroll_offset_stays_put() {
+        let mut s = overflow_at(NOW, 30);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::End);
+        render(&s, &mut state, 100, 24);
+        let offset = state.offset;
+        s.generation += 1;
+        s.agents[29].activity = Activity::Waiting;
+        state.reconcile(&s, NOW);
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert_eq!(state.offset, offset);
+        assert!(t.contains("◆ waiting     session-29"), "{t}");
+    }
+
+    // ---- helpers and formats ----
+
+    #[test]
+    fn terminal_background_replies_parse() {
+        assert_eq!(parse_osc11(b"\x1b]11;rgb:1919/1919/1c1c\x1b\\"), Some(true));
+        assert_eq!(parse_osc11(b"\x1b]11;rgb:fafa/fafa/fafa\x07"), Some(false));
+        assert_eq!(parse_osc11(b"\x1b]11;rgb:ff/ff/ff\x07"), Some(false));
+        assert_eq!(parse_osc11(b"\x1b]11;rgb:zz/ff/ff\x07"), None);
+        assert_eq!(parse_osc11(b"\x1b[?62;22c"), None);
+        assert!(has_da1_reply(b"\x1b]11;rgb:0/0/0\x07\x1b[?62;22c"));
+        assert!(!has_da1_reply(b"\x1b[?62;22"));
+        assert_eq!(colorfgbg_is_dark(Some("15;0")), Some(true));
+        assert_eq!(colorfgbg_is_dark(Some("0;default;15")), Some(false));
+        assert_eq!(colorfgbg_is_dark(Some("default")), None);
+        assert_eq!(colorfgbg_is_dark(None), None);
+        assert_eq!(
+            detect_palette("light", false).palette,
+            if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
+                Palette::Mono
+            } else {
+                Palette::Light
+            }
+        );
+    }
+
+    #[test]
+    fn compact_formats() {
+        assert_eq!(age(3_000), "3s");
+        assert_eq!(age(18 * 60_000), "18m");
+        assert_eq!(age(3 * 3_600_000 + 57 * 60_000), "3h57");
+        assert_eq!(age(12 * 3_600_000), "12h");
+        assert_eq!(age(27 * 3_600_000), "1d3h");
+        assert_eq!(age(24 * 3_600_000), "1d");
+        assert_eq!(age(40 * 86_400_000), "40d");
+        assert_eq!(tokens(900), "900");
+        assert_eq!(tokens(3_100), "3.1k");
+        assert_eq!(tokens(64_000), "64k");
+        assert_eq!(tokens(1_250_000), "1.25M");
+        assert_eq!(out_tokens(12_400), "+12k");
+        assert_eq!(bytes(95 * 1024 * 1024), "95M");
+        assert_eq!(bytes(1200 * 1024 * 1024), "1.2G");
+        assert_eq!(short_model("claude-opus-5-5"), "opus-5.5");
+        assert_eq!(short_model("claude-haiku-4-5-20251001"), "haiku-4.5");
+        assert_eq!(short_model("claude-opus-5-5[1m]"), "opus-5.5[1m]");
+        assert_eq!(short_model("gpt-6.1-sol"), "gpt-6.1-sol");
+        assert_eq!(
+            tool_label("mcp__playwright__browser_snapshot"),
+            "playwright·browser_snapshot"
+        );
+        assert_eq!(tool_label("commandExecution"), "shell");
+        assert_eq!(tool_label("fileChange"), "edit");
+        assert_eq!(surface_tag(Some("cli")), None);
+        assert_eq!(surface_tag(Some("t3-code")).as_deref(), Some("T3 Code"));
+        assert_eq!(surface_tag(Some("sdk-ts")).as_deref(), Some("SDK"));
+        assert_eq!(surface_tag(Some("vscode")).as_deref(), Some("VS Code"));
+        assert_eq!(
+            short_path(
+                "/home/demo/Dev/Bookstore/docs/sdk/reference",
+                Some("/home/demo"),
+                20
+            ),
+            "~/Dev/…/reference"
+        );
+        assert_eq!(short_path("/home/demo", Some("/home/demo/"), 20), "~");
+        assert_eq!(
+            short_path("/home/demoX/a", Some("/home/demo"), 40),
+            "/home/demoX/a"
+        );
+        assert_eq!(
+            short_path(r"C:\Users\demo\Projects\ttam", Some(r"C:\Users\demo"), 30),
+            r"~\Projects\ttam"
+        );
+        assert_eq!(
+            short_path(r"c:\users\demo\Projects\thing", Some(r"C:\Users\demo"), 30),
+            r"~\Projects\thing"
+        );
+        assert_eq!(
+            short_path("/home/Demo/thing", Some("/home/demo"), 30),
+            "/home/Demo/thing"
+        );
+        assert_eq!(truncate("Debug Bluetooth pairing", 10), "Debug Blu…");
+        assert_eq!(clock(NOW, 0), "08:30:00");
+        assert_eq!(clock(NOW, 3600), "09:30:00");
+        assert_eq!(clock(NOW, -9 * 3600), "23:30:00");
+        let deep = AgentRow {
+            index: 0,
+            depth: 9,
+            lines: vec![true; 8],
+            last: true,
+        };
+        assert_eq!(tree_prefix(&deep), "…│  └─ ");
+        assert_eq!(
+            fit(vec![seg("abcdef", Style::default())], 4, Align::Left)
+                .iter()
+                .map(|s| s.content.to_string())
+                .collect::<String>(),
+            "abc…"
+        );
+    }
+
+    #[test]
+    fn paths_are_cut_in_the_middle_on_separator_boundaries() {
+        let cut = |path: &str, width| cut_path(path, width);
+        // Unix: the first components, then the last ones, as they fit.
+        let unix = "~/Projects/ttam/docs/sdk/reference";
+        assert_eq!(cut(unix, 100), unix);
+        assert_eq!(cut(unix, 26), "~/Projects/…/sdk/reference");
+        assert_eq!(cut(unix, 22), "~/Projects/…/reference");
+        assert_eq!(cut(unix, 15), "~/…/reference");
+        assert_eq!(
+            cut("/srv/data/archive/2026/report", 20),
+            "/srv/…/2026/report"
+        );
+        // A trailing separator names no component.
+        assert_eq!(
+            cut("/srv/data/archive/2026/report/", 20),
+            "/srv/…/2026/report"
+        );
+        // Windows separators, with and without the home prefix.
+        assert_eq!(
+            cut(r"C:\Users\demo\Projects\ttam\docs", 20),
+            r"C:\Users\…\ttam\docs"
+        );
+        assert_eq!(
+            short_path(
+                r"C:\Users\demo\Projects\ttam\docs\sdk",
+                Some(r"C:\Users\demo"),
+                16
+            ),
+            r"~\Projects\…\sdk"
+        );
+        // Mixed separators keep their own.
+        assert_eq!(cut(r"~/Projects\ttam/docs\sdk", 16), r"~/Projects\…\sdk");
+        assert_eq!(cut(r"~/Projects\ttam/docs\sdk", 14), r"~/…/docs\sdk");
+        // No separator cut fits, but the last component does: it stays
+        // whole after as much of the first component as fits, with one `…`.
+        let worktree = "~/Projects/ttam/.worktrees/feature-wide";
+        assert_eq!(cut(worktree, 20), "~/…/feature-wide");
+        assert_eq!(cut(worktree, 15), "~…/feature-wide");
+        assert_eq!(cut(worktree, 14), "…/feature-wide");
+        let windows = r"C:\Users\demo\a-very-long-folder-name";
+        assert_eq!(cut(windows, 28), r"C:\…\a-very-long-folder-name");
+        assert_eq!(cut(windows, 26), r"C…\a-very-long-folder-name");
+        assert_eq!(cut(windows, 25), r"…\a-very-long-folder-name");
+        // The last component alone too long: one cut in the middle of the
+        // whole path, so its start and its end both stay.
+        assert_eq!(
+            cut("~/w/feature-0a1b2c3d4e5f6a7b8c9d", 20),
+            "~/w/featu…5f6a7b8c9d"
+        );
+        assert_eq!(
+            cut("~/feature-0a1b2c3d4e5f6a7b8c9d", 16),
+            "~/featu…6a7b8c9d"
+        );
+        assert_eq!(
+            cut("a-very-long-file-name-without-separators", 11),
+            "a-ver…ators"
+        );
+        // Very small widths stay in bounds and end in the cut.
+        for path in [
+            unix,
+            r"C:\Users\demo\Projects",
+            "~/feature-0a1b2c3d4e5f6a7b8c9d",
+            "/",
+        ] {
+            assert_eq!(cut(path, 0), "", "{path}");
+            for width in 1..=8 {
+                let shown = cut(path, width);
+                assert!(tw(&shown) <= width, "{path} at {width}: {shown}");
+                assert!(
+                    shown.matches('…').count() <= 1,
+                    "{path} at {width}: {shown}"
+                );
+                assert!(
+                    shown == path || shown.contains('…'),
+                    "{path} at {width}: {shown}"
+                );
+            }
+        }
+        assert_eq!(cut(unix, 1), "…");
+        assert_eq!(cut(unix, 2), "…e");
+        // Wide characters count two cells and are never split.
+        let wide = "~/プロジェクト/設計/資料/最終版";
+        assert_eq!(tw(wide), 31);
+        assert_eq!(cut(wide, 31), wide);
+        assert_eq!(cut(wide, 24), "~/プロジェクト/…/最終版");
+        assert_eq!(cut(wide, 18), "~/…/資料/最終版");
+        for width in 0..=31 {
+            let shown = cut(wide, width);
+            assert!(tw(&shown) <= width, "{width}: {shown}");
+        }
+        // An odd cell left by a wide character goes to the end.
+        let single = "~/設計資料の最終版の最終版";
+        assert_eq!(cut(single, 13), "~/設計…最終版");
+        assert_eq!(cut(single, 12), "~/設…最終版");
+    }
+
+    /// Cells a string takes when the buffer draws it.
+    fn drawn_width(text: &str) -> usize {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 200, 1));
+        usize::from(buf.set_stringn(0, 0, text, usize::MAX, Style::default()).0)
+    }
+
+    #[test]
+    fn cuts_keep_grapheme_clusters_whole_and_within_the_width() {
+        // An emoji presentation sequence (base + U+FE0F) is two cells,
+        // although its characters alone sum to one.
+        assert_eq!(tw("❤️"), 2);
+        assert_eq!(drawn_width("❤️abc"), 5);
+        assert_eq!(cut_path("❤️abc", 3), "…bc");
+        assert_eq!(cut_middle("❤️abc", 3), "…bc");
+        assert_eq!(cut_middle("❤️abc", 4), "…abc");
+        assert_eq!(cut_middle("❤️abc❤️", 6), "❤️…c❤️");
+        assert_eq!(take_width("❤️abc", 1), (String::new(), 0));
+        assert_eq!(take_width("e\u{301}x", 1), ("e\u{301}".to_owned(), 1));
+        assert_eq!(take_width_end("ab👩‍💻", 1), (String::new(), 0));
+        assert_eq!(truncate("❤️❤️❤️", 4), "❤️…");
+        // A short session ID keeps eight cells of whole clusters.
+        assert_eq!(session_short("0a1b2c3d-4e5f-6a7b"), "0a1b2c3d…");
+        assert_eq!(session_short("❤️❤️❤️❤️❤️❤️❤️"), "❤️❤️❤️❤️…");
+        assert_eq!(session_short("👩‍💻👩‍💻👩‍💻"), "👩‍💻👩‍💻👩‍💻");
+        let samples = [
+            // Emoji presentation sequences.
+            "❤️abc",
+            "a❤️b❤️c❤️d",
+            "~/❤️/☀️☀️/notes",
+            // ZWJ sequences.
+            "👨‍👩‍👧👨‍👩‍👧abc",
+            "~/👩‍💻dev/👨‍👩‍👧/x",
+            "ab👩‍💻cd👩‍💻ef",
+            // Combining marks.
+            "e\u{301}e\u{301}e\u{301}abc",
+            "~/cafe\u{301}/re\u{301}sume\u{301}/docs",
+            "a\u{300}\u{301}\u{302}bcdefghij",
+            // Flags and wide characters.
+            "🇳🇱🇳🇱ab/cd",
+            "~/設計/資料❤️/最終版",
+        ];
+        let original = |text: &str| text.graphemes(true).map(str::to_owned).collect::<Vec<_>>();
+        for text in samples {
+            let parts = original(text);
+            type Cut = fn(&str, usize) -> String;
+            let cuts: [(&str, Cut); 3] = [
+                ("cut_path", cut_path),
+                ("cut_middle", cut_middle),
+                ("truncate", truncate),
+            ];
+            for (name, cut) in cuts {
+                for width in 0..=12 {
+                    let shown = cut(text, width);
+                    let at = format!("{name}({text:?}, {width}) = {shown:?}");
+                    assert!(tw(&shown) <= width, "tw: {at}");
+                    assert!(Span::raw(shown.as_str()).width() <= width, "span: {at}");
+                    assert!(drawn_width(&shown) <= width, "drawn: {at}");
+                    assert!(shown.matches('…').count() <= 1, "{at}");
+                    // Every cluster shown is one of the original's, whole.
+                    for grapheme in shown.graphemes(true).filter(|g| *g != "…") {
+                        assert!(parts.iter().any(|p| p == grapheme), "split: {at}");
+                    }
+                    if tw(text) <= width {
+                        assert_eq!(shown, text, "{at}");
+                    }
+                }
+            }
+            for width in 0..=12 {
+                let spans = fit(vec![seg(text, Style::default())], width, Align::Left);
+                let line = Line::from(spans);
+                let drawn: usize = line.spans.iter().map(|s| tw(&s.content)).sum();
+                assert_eq!(drawn, width, "fit({text:?}, {width})");
+                for part in wrap(text, width.max(2)) {
+                    assert!(
+                        tw(&part) <= width.max(2),
+                        "wrap({text:?}, {width}): {part:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn credit_balances_are_whole_numbers_with_separators() {
+        for (raw, shown) in [
+            ("53137.25257", "53,137"),
+            ("1200.5", "1201"),
+            ("1234", "1234"),
+            ("9999.5", "10,000"),
+            ("12345", "12,345"),
+            ("1234567.49", "1,234,567"),
+            ("0.4", "0"),
+            ("-0.4", "0"),
+            ("-12345.6", "-12,346"),
+            ("+7.5", "8"),
+            (".5", "1"),
+            (" 42 ", "42"),
+            ("1e5", "100,000"),
+            ("1e15", "1,000,000,000,000,000"),
+            ("2.5e16", "25,000,000,000,000,000"),
+            ("-1.25E+3", "-1250"),
+            ("5e-1", "1"),
+            ("4.9e-1", "0"),
+            ("1e-5", "0"),
+            ("12.5e1", "125"),
+            ("123456789012345678901.5", "123,456,789,012,345,678,902"),
+            // Not a number: shown as the provider wrote it.
+            ("1,200", "1,200"),
+            ("n/a", "n/a"),
+            ("inf", "inf"),
+            ("NaN", "NaN"),
+            ("1e", "1e"),
+            ("e5", "e5"),
+            ("1e+", "1e+"),
+            ("1e1001", "1e1001"),
+            ("1e-1001", "1e-1001"),
+            ("1e-1000", "0"),
+            // Exponents at and past the signed integer boundaries.
+            ("1e9223372036854775807", "1e9223372036854775807"),
+            ("1e-9223372036854775808", "1e-9223372036854775808"),
+            ("1e+9223372036854775807", "1e+9223372036854775807"),
+            ("1e9223372036854775808", "1e9223372036854775808"),
+            ("1e-9223372036854775809", "1e-9223372036854775809"),
+            ("-1e-9223372036854775808", "-1e-9223372036854775808"),
+            ("1e2147483647", "1e2147483647"),
+            ("1e-2147483648", "1e-2147483648"),
+            ("1e18446744073709551616", "1e18446744073709551616"),
+            ("", ""),
+        ] {
+            assert_eq!(credit_balance(raw), shown, "{raw:?}");
+        }
+        // The largest exponent still shifts: 10^1000 has 1001 digits.
+        assert_eq!(
+            credit_balance("1e1000"),
+            format!("10{}", ",000".repeat(333))
+        );
+        // Every place that shows a balance rounds it. JSON keeps the value.
+        let s = ttam_core::demo::wide_at(NOW);
+        let account = s
+            .account_usage
+            .iter()
+            .find(|a| a.status.credits.is_some())
+            .unwrap();
+        assert_eq!(plan::credits_cell(account).as_deref(), Some("53,137"));
+        assert_eq!(credits_text(account).as_deref(), Some("credits 53,137"));
+        let once = format_once(&s);
+        assert!(
+            once.contains("credits 53,137") && !once.contains("53137"),
+            "{once}"
+        );
+        let t = text(&render(&s, &mut UiState::new(), 200, 50));
+        assert!(t.contains("53,137") && !t.contains("53137"), "{t}");
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let mut all = String::new();
+        for _ in 0..4 {
+            all.push_str(&text(&render(&s, &mut state, 100, 24)));
+            key(&mut state, &s, KeyCode::PageDown);
+        }
+        assert!(
+            all.contains("credits   53,137") && !all.contains("53137"),
+            "{all}"
+        );
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"53137.25257\""), "{json}");
+    }
+
+    #[test]
+    fn spare_width_goes_to_names_and_paths_up_to_their_longest_value() {
+        assert_eq!(share_names(10, 20, 20), (6, 4));
+        assert_eq!(share_names(10, 2, 20), (2, 8));
+        assert_eq!(share_names(10, 20, 1), (9, 1));
+        assert_eq!(share_names(30, 10, 5), (10, 5));
+        assert_eq!(share_names(0, 10, 5), (0, 0));
+        let s = ttam_core::demo::wide_at(NOW);
+        let c = ctx(Palette::Dark, false);
+        let view = View::build(&s, "", NOW);
+        let longest = |col: Col| {
+            view.rows
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Agent(a) => Some(a),
+                    _ => None,
+                })
+                .map(|a| {
+                    let agent = &s.agents[a.index];
+                    match col {
+                        Col::Agent => {
+                            let tag = surface_tag(agent.surface.as_deref())
+                                .filter(|_| a.depth == 0)
+                                .map_or(0, |tag| 2 + tw(&tag));
+                            tw(&tree_prefix(a)) + tw(&agent_name_text(agent, a.depth)) + tag
+                        }
+                        _ => agent
+                            .project
+                            .as_deref()
+                            .filter(|_| a.depth == 0)
+                            .map_or(0, |p| tw(&short_path(p, c.home.as_deref(), usize::MAX))),
+                    }
+                })
+                .max()
+                .unwrap()
+        };
+        // Wide enough for everything: no cap stops AGENT or PROJECT.
+        let plan = plan_columns(&view, &c, 314, 0);
+        assert_eq!(plan.width(Col::Agent), longest(Col::Agent));
+        assert_eq!(plan.width(Col::Project), longest(Col::Project));
+        assert!(plan.width(Col::Agent) > 40 && plan.width(Col::Project) > 28);
+        let t = text(&render(&s, &mut UiState::new(), 320, 60));
+        // The quiet state's glyph is the only `…`.
+        for row in session_rows(&render(&s, &mut UiState::new(), 320, 60)) {
+            let glyphs = usize::from(row.contains("… quiet"));
+            assert_eq!(row.matches('…').count(), glyphs, "nothing is cut\n{t}");
+        }
+        // Narrower, while a name or a path is cut, every cell is used.
+        // AGENT and PROJECT get the spare cells three parts to two until one
+        // has its longest value, and the other gets the rest.
+        let (agent_need, project_need) = (longest(Col::Agent) - 28, longest(Col::Project) - 19);
+        for inner in [196usize, 205, 229, 250] {
+            let plan = plan_columns(&view, &c, inner, 0);
+            let used: usize =
+                plan.cols.iter().map(|(_, w)| w).sum::<usize>() + plan.gap * (plan.cols.len() - 1);
+            assert!(plan.width(Col::Pid) > 0, "{inner}");
+            assert_eq!(used, inner, "{inner}: no dead space while cut");
+            let agent_add = plan.width(Col::Agent) - 28;
+            let project_add = plan.width(Col::Project) - 19;
+            if agent_add < agent_need && project_add < project_need {
+                assert!(
+                    (agent_add * 2).abs_diff(project_add * 3) <= 5,
+                    "{inner}: {agent_add} and {project_add}"
+                );
+            } else {
+                assert!(
+                    agent_add == agent_need || project_add == project_need,
+                    "{inner}: {agent_add} and {project_add}"
+                );
+            }
+        }
+    }
+
+    /// The column just after the first occurrence of `needle` in `line`.
+    fn end_col(line: &str, needle: &str) -> usize {
+        let byte = line
+            .find(needle)
+            .unwrap_or_else(|| panic!("no {needle} in {line}"));
+        line[..byte].chars().count() + needle.chars().count()
+    }
+
+    #[test]
+    fn shared_hosts_sit_in_the_cpu_mem_and_pid_columns() {
+        let s = demo();
+        let row_of = |all: &[String], needle: &str| {
+            all.iter()
+                .find(|line| line.contains(needle))
+                .unwrap_or_else(|| panic!("no {needle}\n{}", all.join("\n")))
+                .clone()
+        };
+        // At 200 columns: CPU, MEM and PID end where a session row's do, and
+        // the label sits left of the CPU column.
+        let all = lines(&render(&s, &mut UiState::new(), 200, 50));
+        let host = row_of(&all, "▍CODEX · codex-work");
+        let own = row_of(&all, "API documentation");
+        assert_eq!(
+            end_col(&host, "1.2"),
+            end_col(&own, "6.8"),
+            "CPU\n{host}\n{own}"
+        );
+        assert_eq!(
+            end_col(&host, "340M"),
+            end_col(&own, "220M"),
+            "MEM\n{host}\n{own}"
+        );
+        assert_eq!(
+            end_col(&host, "7700"),
+            end_col(&own, "7801"),
+            "PID\n{host}\n{own}"
+        );
+        assert!(
+            end_col(&host, "host · 3 threads") < end_col(&own, "1h30") + 2 + 7,
+            "{host}"
+        );
+        let cpu = &host[host.find("host · 3 threads").unwrap()..];
+        assert!(!cpu.contains('%'), "no percent sign, like the rows: {host}");
+        // Without a PID column the label carries the PID; without CPU, MEM
+        // and PID the label alone ends at the table's last column.
+        let all = lines(&render(&s, &mut UiState::new(), 130, 30));
+        let host = row_of(&all, "▍CODEX · codex-work");
+        let own = row_of(&all, "API documentation");
+        assert!(host.contains("host 7700 · 3 threads"), "{host}");
+        assert_eq!(end_col(&host, "1.2"), end_col(&own, "6.8"), "{host}\n{own}");
+        let all = lines(&render(&s, &mut UiState::new(), 100, 24));
+        let host = row_of(&all, "▍CODEX · codex-work");
+        assert!(host.contains("host 7700 · 3 threads"), "{host}");
+        assert!(!host.contains("1.2") && !host.contains("340M"), "{host}");
+        // A narrow title gives up the thread count before the label.
+        let mut long = s.clone();
+        for agent in long.agents.iter_mut().filter(|a| a.profile == "codex-work") {
+            agent.profile = "codex-work-with-a-rather-long-profile-label-here-too".into();
+        }
+        let all = lines(&render(&long, &mut UiState::new(), 130, 60));
+        let host = row_of(&all, "▍CODEX · codex-work");
+        assert!(
+            host.contains("host 7700") && !host.contains("threads"),
+            "{host}"
+        );
+
+        // A second host in a group gets its own line under the header.
+        let wide = ttam_core::demo::wide_at(NOW);
+        let view = View::build(&wide, "", NOW);
+        let hosts: Vec<u32> = view
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Host(_, host) => Some(host.pid),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hosts, [7900]);
+        assert_eq!(view.agent_rows, 19, "host lines are not sessions");
+        let all = lines(&render(&wide, &mut UiState::new(), 235, 50));
+        let first = row_of(&all, "▍CODEX · codex-work");
+        let second = row_of(&all, "host · 2 threads");
+        assert!(first.contains("host · 3 threads"), "{first}");
+        assert_eq!(end_col(&first, "7700"), end_col(&second, "7900"));
+        assert_eq!(end_col(&first, "340M"), end_col(&second, "280M"));
+        let t = text(&render(&wide, &mut UiState::new(), 235, 50));
+        assert_eq!(t.matches("280M").count(), 1, "{t}");
+        assert_eq!(t.matches("↳ 7900").count(), 2, "{t}");
+        // Without the CPU, MEM and PID columns the label ends at the last
+        // column and carries the PID, and a host's own line is never blank.
+        for (w, h) in [(80, 24), (100, 30), (100, 40), (110, 40)] {
+            let buf = render(&wide, &mut UiState::new(), w, h);
+            let columns = header(&buf);
+            assert!(
+                !columns.contains("CPU") && !columns.contains("MEM") && !columns.contains("PID"),
+                "{columns}"
+            );
+            let all = lines(&buf);
+            let at = all
+                .iter()
+                .position(|l| l.contains("▍CODEX · codex-work"))
+                .unwrap();
+            assert!(
+                all[at].contains("host 7700 · 3 threads"),
+                "{w}x{h}: {}",
+                all[at]
+            );
+            assert!(
+                all[at + 1].contains("host 7900 · 2 threads"),
+                "{w}x{h}: {}",
+                all[at + 1]
+            );
+        }
+        // Selection skips host lines in a short window too.
+        let mut state = UiState::new();
+        state.selected_id = Some("codex-work-api".into());
+        for _ in 0..20 {
+            key(&mut state, &wide, KeyCode::Up);
+        }
+        let t = text(&render(&wide, &mut state, 40, 12));
+        assert!(
+            selected_line(&render(&wide, &mut state, 40, 12)).is_some(),
+            "{t}"
+        );
+        // Plain output lists both hosts on the group's line.
+        let once = format_once(&wide);
+        assert!(
+            once.contains("host 7700") && once.contains("host 7900"),
+            "{once}"
+        );
+    }
+
+    #[test]
+    fn shared_hosts_alone_still_get_the_mem_and_pid_columns() {
+        // Every session in view shares one host: its memory and PID still
+        // need the MEM and PID columns, at any spacing.
+        let mut s = ttam_core::demo::wide_at(NOW);
+        s.agents.retain(|a| a.owner.pid == 7700);
+        s.resources.retain(|r| r.owner.pid == 7700);
+        assert!(s.agents.len() >= 2);
+        let view = View::build(&s, "", NOW);
+        assert!(
+            s.agents
+                .iter()
+                .enumerate()
+                .all(|(i, _)| !matches!(view.owned(i), Owned::Own(_))),
+            "no row owns its process"
+        );
+        for spacing in 0..=2u8 {
+            let layout = LayoutSettings {
+                spacing,
+                ..LayoutSettings::default()
+            };
+            let buf = render_layout(&s, layout, &[], 235, 50);
+            let columns = header(&buf);
+            let t = text(&buf);
+            for col in ["CPU", "MEM", "PID"] {
+                assert!(columns.contains(col), "spacing {spacing}: no {col}\n{t}");
+            }
+            let all = lines(&buf);
+            let host = all
+                .iter()
+                .find(|l| l.contains("▍CODEX · codex-work"))
+                .unwrap_or_else(|| panic!("no host line\n{t}"));
+            assert_eq!(end_col(host, "340M"), end_col(&columns, "MEM"), "{t}");
+            assert_eq!(end_col(host, "7700"), end_col(&columns, "PID"), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_wide_shared_host_pid_sets_the_pid_column_width() {
+        // Rows with their own process have short PIDs; the second shared
+        // host's PID is wider and must show whole on its host line.
+        let mut s = ttam_core::demo::wide_at(NOW);
+        let wide = ProcessKey {
+            pid: 4_000_000_000,
+            started: 1,
+        };
+        for agent in s.agents.iter_mut().filter(|a| a.owner.pid == 7900) {
+            agent.owner = wide;
+        }
+        for resource in s.resources.iter_mut().filter(|r| r.owner.pid == 7900) {
+            resource.owner = wide;
+        }
+        let view = View::build(&s, "", NOW);
+        assert!(
+            (0..s.agents.len()).any(|i| matches!(view.owned(i), Owned::Own(_))),
+            "independent rows are present"
+        );
+        let plan = plan_columns(&view, &ctx(Palette::Dark, false), 314, 0);
+        assert_eq!(plan.width(Col::Pid), 10);
+        let buf = render(&s, &mut UiState::new(), 320, 60);
+        let t = text(&buf);
+        assert!(t.contains("4000000000") && !t.contains("4000…"), "{t}");
+        let columns = header(&buf);
+        let host = lines(&buf)
+            .into_iter()
+            .find(|l| l.contains("host · 2 threads"))
+            .unwrap_or_else(|| panic!("no second host line\n{t}"));
+        assert_eq!(
+            end_col(&host, "4000000000"),
+            end_col(&columns, "PID"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn spacing_widens_every_column_gap_and_the_top_bar() {
+        let s = demo();
+        let mut previous: Option<usize> = None;
+        let mut plans: Vec<Vec<String>> = Vec::new();
+        for spacing in 0..=2u8 {
+            let layout = LayoutSettings {
+                spacing,
+                ..LayoutSettings::default()
+            };
+            let buf = render_layout(&s, layout, &[KeyCode::Char('h')], 200, 50);
+            let all = lines(&buf);
+            let header = header(&buf);
+            let top = all.iter().position(|l| l.contains("╭ PLAN")).unwrap();
+            let end = top + all[top..].iter().position(|l| l.contains('╰')).unwrap();
+            plans.push(all[top..=end].to_vec());
+            let bar = &all[0];
+            let events = all
+                .iter()
+                .find(|l| l.contains("scan fixtures started"))
+                .unwrap();
+            let helper = all
+                .iter()
+                .find(|l| l.contains("Codex app server") && l.contains("VS Code"))
+                .unwrap();
+            let extra = usize::from(spacing);
+            // STATE is 11 cells: the gap after it is 2 plus the spacing.
+            assert_eq!(
+                end_col(&header, "SURFACE") - end_col(&header, "STATE"),
+                11 - 5 + 2 + extra + 7,
+                "{header}"
+            );
+            assert_eq!(
+                end_col(bar, "working") - end_col(bar, "agents 12"),
+                3 + extra + 7,
+                "{bar}"
+            );
+            assert!(
+                events.contains(&format!("1s{0}▲{0}Claude", " ".repeat(1 + extra))),
+                "{events}"
+            );
+            // HELPERS: the gap between the label and the detail.
+            assert!(
+                helper.contains(&format!(
+                    "Codex app server{}VS Code",
+                    " ".repeat(23 - 16 + 2 + extra)
+                )),
+                "{helper}"
+            );
+            let sample = end_col(events, "Claude");
+            if let Some(before) = previous {
+                assert!(sample > before, "{spacing}: {sample} after {before}");
+            }
+            previous = Some(sample);
+            assert_complete_cards(&buf, &format!("spacing {spacing}"));
+            assert_invariants(&buf, &format!("spacing {spacing}"), true);
+        }
+        // PLAN's blocks stand alike at every spacing.
+        assert!(plans.windows(2).all(|two| two[0] == two[1]), "{plans:?}");
+        // Extra spacing keeps the top bar's wide gaps where the reference
+        // layout narrows them: the bar drops items instead.
+        for (w, h) in [(160, 40), (120, 30), (100, 24)] {
+            let bars: Vec<String> = (0..=2u8)
+                .map(|spacing| {
+                    let layout = LayoutSettings {
+                        spacing,
+                        ..LayoutSettings::default()
+                    };
+                    lines(&render_layout(&s, layout, &[], w, h)).remove(0)
+                })
+                .collect();
+            for (spacing, bar) in bars.iter().enumerate().skip(1) {
+                assert_ne!(bar, &bars[spacing - 1], "{w}x{h} +{spacing}");
+                assert_eq!(
+                    end_col(bar, "working") - end_col(bar, "agents 12"),
+                    3 + spacing + 7,
+                    "{w}x{h} +{spacing}: {bar}"
+                );
+            }
+        }
+        // DETAILS columns share the card's width at every spacing: the gap
+        // grows, the cells that do not divide evenly go to the first
+        // columns, and none are left after the last one.
+        for (w, spacing) in (198..=200).flat_map(|w| (0..=2u8).map(move |sp| (w, sp))) {
+            let layout = LayoutSettings {
+                spacing,
+                ..LayoutSettings::default()
+            };
+            let all = lines(&render_layout(&s, layout, &[KeyCode::Down], w, 50));
+            let line = all
+                .iter()
+                .find(|l| l.contains("IDENTITY") && l.contains("RESOURCES"))
+                .unwrap_or_else(|| panic!("{w} +{spacing}: no DETAILS"));
+            let start = |needle: &str| end_col(line, needle) - needle.chars().count();
+            let gap = 3 + usize::from(spacing);
+            let end = line.chars().count() - 3;
+            let starts = [start("IDENTITY"), start("ACTIVITY"), start("RESOURCES")];
+            let widths = [
+                starts[1] - starts[0] - gap,
+                starts[2] - starts[1] - gap,
+                end - starts[2],
+            ];
+            assert!(
+                widths[0] >= widths[1] && widths[1] >= widths[2] && widths[0] - widths[2] <= 1,
+                "{w} +{spacing}: {widths:?}\n{line}"
+            );
+        }
+        // Every size keeps its bounds with the widest spacing.
+        for (w, h) in [
+            (160, 40),
+            (120, 30),
+            (100, 24),
+            (80, 24),
+            (60, 20),
+            (40, 12),
+        ] {
+            let layout = LayoutSettings {
+                spacing: 2,
+                ..LayoutSettings::default()
+            };
+            let buf = render_layout(&s, layout, &[KeyCode::Down], w, h);
+            assert_invariants(&buf, &format!("{w}x{h} spacing 2"), true);
+        }
+    }
+
+    #[test]
+    fn unknown_for_every_row_columns_collapse() {
+        let mut s = demo();
+        for agent in &mut s.agents {
+            agent.model = None;
+            agent.usage = Usage::default();
+            agent.shared_with = None;
+        }
+        s.resources.clear();
+        let view = View::build(&s, "", NOW);
+        let plan = plan_columns(&view, &ctx(Palette::Dark, false), 194, 0);
+        let cols: Vec<Col> = plan.cols.iter().map(|(c, _)| *c).collect();
+        assert!(
+            !cols.contains(&Col::Context) && !cols.contains(&Col::Model),
+            "{cols:?}"
+        );
+        // Hosted threads still point at their host; nothing else is measured.
+        assert!(!cols.contains(&Col::Mem), "{cols:?}");
+        let t = text(&render(&s, &mut UiState::new(), 200, 50));
+        assert!(
+            !header(&render(&s, &mut UiState::new(), 200, 50)).contains("CONTEXT"),
+            "{t}"
+        );
+    }
+
+    /// Each group's title and the names of its rows, in order.
+    fn groups_of(s: &Snapshot) -> Vec<(String, Vec<String>)> {
+        let view = View::build(s, "", NOW);
+        let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+        for row in &view.rows {
+            match row {
+                Row::Group(g) => groups.push((group_title(g.provider, &g.profile), Vec::new())),
+                Row::Agent(a) => groups
+                    .last_mut()
+                    .unwrap()
+                    .1
+                    .push(s.agents[a.index].name.clone()),
+                _ => {}
+            }
+        }
+        groups
+    }
+
+    fn titles(s: &Snapshot) -> Vec<String> {
+        groups_of(s).into_iter().map(|(title, _)| title).collect()
+    }
+
+    /// The demo with its two Codex homes listed the other way round.
+    fn codex_homes_swapped(s: &mut Snapshot) {
+        let codex: Vec<usize> = (0..s.homes.len())
+            .filter(|&at| s.homes[at].provider == Provider::Codex)
+            .collect();
+        s.homes.swap(codex[0], codex[1]);
+    }
+
+    #[test]
+    fn groups_follow_the_order_of_homes_not_the_labels_alphabet() {
+        let mut s = demo();
+        let listed = [
+            "CLAUDE CODE",
+            "CODEX · codex-work",
+            "CODEX · codex-personal",
+            "ANTIGRAVITY",
+        ];
+        assert_eq!(titles(&s), listed);
+        codex_homes_swapped(&mut s);
+        assert_eq!(
+            titles(&s),
+            [listed[0], listed[2], listed[1], listed[3]],
+            "the homes' order, not the rows'"
+        );
+        // A row whose home is not listed follows its provider's listed
+        // homes, though its label comes first in the alphabet.
+        let mut unlisted = s
+            .agents
+            .iter()
+            .find(|a| a.name == "Release checklist")
+            .unwrap()
+            .clone();
+        unlisted.id = "unlisted".into();
+        unlisted.home_id = "codex-0000000000000009".into();
+        unlisted.conversation.home_id = unlisted.home_id.clone();
+        unlisted.profile = "a-codex-home".into();
+        s.agents.push(unlisted);
+        assert_eq!(
+            titles(&s),
+            [
+                listed[0],
+                listed[2],
+                listed[1],
+                "CODEX · a-codex-home",
+                listed[3]
+            ]
+        );
+    }
+
+    #[test]
+    fn two_homes_under_one_label_stay_two_groups() {
+        let mut s = demo();
+        let personal = s
+            .homes
+            .iter()
+            .find(|h| h.label == "codex-personal")
+            .unwrap()
+            .id
+            .clone();
+        for home in s.homes.iter_mut().filter(|h| h.id == personal) {
+            home.label = "codex-work".into();
+        }
+        for a in s.agents.iter_mut().filter(|a| a.home_id == personal) {
+            a.profile = "codex-work".into();
+        }
+        let codex: Vec<_> = groups_of(&s)
+            .into_iter()
+            .filter(|(title, _)| title == "CODEX · codex-work")
+            .collect();
+        assert_eq!(codex.len(), 2, "{codex:?}");
+        assert!(
+            !codex[0].1.contains(&"Garden planner".to_owned()),
+            "{codex:?}"
+        );
+        assert!(
+            codex[0].1.contains(&"Release checklist".to_owned()),
+            "{codex:?}"
+        );
+        assert_eq!(codex[1].1, ["Garden planner"]);
+        let t = text(&render(&s, &mut UiState::new(), 200, 50));
+        assert!(t.contains("CODEX · codex-work   1 session "), "{t}");
+        assert!(t.contains("CODEX · codex-work   4 sessions"), "{t}");
+    }
+
+    #[test]
+    fn a_selection_survives_a_pass_that_reorders_the_groups() {
+        let mut s = demo();
+        let mut state = UiState::new();
+        select(&mut state, &s, "Garden planner");
+        let chosen = state.selected_id.clone();
+        render(&s, &mut state, 200, 50);
+        let before = View::build(&s, "", NOW).selected_row(chosen.as_ref());
+        codex_homes_swapped(&mut s);
+        s.generation += 1;
+        state.reconcile(&s, NOW);
+        let t = text(&render(&s, &mut state, 60, 20));
+        let after = View::build(&s, "", NOW).selected_row(chosen.as_ref());
+        assert_eq!(state.selected_id, chosen);
+        assert_ne!(before, after, "the groups moved");
+        assert!(t.contains("›◆ waiting     Garden planner"), "{t}");
+    }
+
+    #[test]
+    fn a_narrow_table_orders_groups_as_homes_are_listed() {
+        let s = demo();
+        let t = text(&render(&s, &mut UiState::new(), 40, 40));
+        let at = |title: &str| t.find(title).unwrap_or_else(|| panic!("{title}\n{t}"));
+        assert!(
+            at("▍CODEX · codex-work") < at("▍CODEX · codex-personal"),
+            "{t}"
+        );
+        assert!(at("▍CODEX · codex-personal") < at("▍ANTIGRAVITY"), "{t}");
+    }
+
+    #[test]
+    fn demo_fixture_matches_the_audit_scope() {
+        let s = demo();
+        let view = View::build(&s, "", NOW);
+        assert_eq!(s.agents.len(), 17);
+        assert_eq!(view.groups(), 4);
+        // An Antigravity CLI session, one an ACP client started, and its
+        // subagent, none with a context window.
+        let agy: Vec<&Agent> = s
+            .agents
+            .iter()
+            .filter(|a| a.provider == Provider::Antigravity)
+            .collect();
+        assert!(agy.iter().any(|a| a.surface.as_deref() == Some("cli")));
+        assert!(agy.iter().any(|a| a.surface.as_deref() == Some("t3-code")));
+        assert!(agy.iter().any(|a| a.parent_id.is_some()));
+        assert!(agy.iter().all(|a| a.usage.context_capacity.is_none()));
+        assert!(
+            s.diagnostics
+                .iter()
+                .any(|d| d.source.starts_with("antigravity:") && d.severity == Severity::Info)
+        );
+        assert!(
+            view.rows
+                .iter()
+                .any(|r| matches!(r, Row::Agent(a) if a.depth == 2))
+        );
+        let shown: HashSet<_> = view.shown.iter().map(|s| s.label()).collect();
+        for state in [
+            "working",
+            "waiting",
+            "shell",
+            "idle",
+            "suspended",
+            "quiet",
+            "unknown",
+        ] {
+            assert!(shown.contains(state), "missing {state}");
+        }
+        assert!(s.agents.iter().any(|a| a.shared_with.is_some()));
+        assert_eq!(view.host_roots.values().filter(|&&n| n == 3).count(), 1);
+        assert!(
+            s.agents
+                .iter()
+                .any(|a| a.usage.context_tokens.is_some() && a.usage.context_capacity.is_none())
+        );
+        assert!(s.agents.iter().any(|a| a.usage.context_tokens.is_none()));
+        assert_eq!(s.account_usage.len(), 4);
+        assert!(s.account_usage.iter().any(|a| a.status.live));
+        assert!(
+            s.account_usage
+                .iter()
+                .any(|a| !a.status.live && a.observed_at_ms.is_some())
+        );
+        assert!(
+            s.account_usage
+                .iter()
+                .any(|a| a.status.limited.is_some() && a.status.credits.is_some())
+        );
+        assert!(s.account_usage.iter().any(|a| matches!(
+            window_state(plan::own(a, WindowKind::Session), NOW),
+            WindowState::Reset
+        )));
+        assert_eq!(s.helpers.len(), 5);
+        assert_eq!(
+            s.diagnostics
+                .iter()
+                .filter(|d| d.severity != Severity::Info)
+                .count(),
+            2
+        );
+        assert_eq!(s.events.len(), 10);
+        assert_eq!(s.host, "demo-host");
+        // Scenario exports are frozen: the same input renders the same frame.
+        let a = export::render(&Scenario::new("x", demo(), 80, 24));
+        let b = export::render(&Scenario::new("x", demo(), 80, 24).clone());
+        assert_eq!(export::text(&a), export::text(&b));
+        let _ = Step::Frame(1, 1);
+    }
+
+    // ---- kill: the x dialog ----
+
+    fn kill_state(s: &Snapshot, name: &str) -> UiState {
+        let mut state = UiState::new();
+        state.graceful = true;
+        state.lineage = Arc::new(OnceLock::from(vec![]));
+        select(&mut state, s, name);
+        state
+    }
+
+    fn event(code: KeyCode, modifiers: KeyModifiers, kind: KeyEventKind) -> KeyEvent {
+        KeyEvent::new_with_kind(code, modifiers, kind)
+    }
+
+    fn send_at(state: &mut UiState, s: &Snapshot, key: KeyEvent, at_ms: u64) -> InputResult {
+        let keys = KeyContext {
+            live_usage: LiveUsage::default(),
+            refresh: None,
+            at_ms,
+        };
+        state.key(key, s, &keys)
+    }
+
+    fn send(state: &mut UiState, s: &Snapshot, key: KeyEvent) -> InputResult {
+        send_at(state, s, key, NOW)
+    }
+
+    /// Show the open dialog in a frame, then press y once the dwell passed.
+    fn confirm_kill(state: &mut UiState, s: &Snapshot) -> InputResult {
+        render(s, state, 80, 24);
+        assert!(state.kill_shown.is_some(), "the dialog is on screen");
+        send_at(
+            state,
+            s,
+            press(KeyCode::Char('y')),
+            NOW + crate::confirm::DWELL.as_millis() as u64,
+        )
+    }
+
+    #[test]
+    fn x_opens_the_dialog_and_only_y_confirms() {
+        let s = demo();
+        let cancels = [
+            press(KeyCode::Char('n')),
+            press(KeyCode::Esc),
+            press(KeyCode::Char('q')),
+            press(KeyCode::Char('x')),
+            press(KeyCode::Down),
+            press(KeyCode::Enter),
+            press(KeyCode::Char('/')),
+            press(KeyCode::Char('Y')),
+            event(KeyCode::Char('y'), KeyModifiers::SHIFT, KeyEventKind::Press),
+            event(
+                KeyCode::Char('y'),
+                KeyModifiers::CONTROL,
+                KeyEventKind::Press,
+            ),
+            event(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL,
+                KeyEventKind::Press,
+            ),
+            event(KeyCode::Down, KeyModifiers::NONE, KeyEventKind::Repeat),
+        ];
+        for cancel in cancels {
+            let mut state = kill_state(&s, "Garden planner");
+            let selected = state.selected_id.clone();
+            assert_eq!(
+                key(&mut state, &s, KeyCode::Char('x')),
+                InputResult::Changed
+            );
+            let dialog = state.kill.as_ref().expect("dialog opens");
+            assert_eq!(dialog.target.name, "Garden planner");
+            assert_eq!(dialog.stop, Stop::Graceful);
+            // A release or a repeat of a non-navigation key leaves it open.
+            for ignored in [
+                event(
+                    KeyCode::Char('x'),
+                    KeyModifiers::NONE,
+                    KeyEventKind::Release,
+                ),
+                event(KeyCode::Char('y'), KeyModifiers::NONE, KeyEventKind::Repeat),
+            ] {
+                assert_eq!(send(&mut state, &s, ignored), InputResult::Ignored);
+                assert!(state.kill.is_some());
+            }
+            // The key closes the dialog and does nothing else: no quit, no
+            // movement, no search, no panel, no kill.
+            assert_eq!(
+                send(&mut state, &s, cancel),
+                InputResult::Changed,
+                "{cancel:?}"
+            );
+            assert!(
+                state.kill.is_none() && state.kill_request.is_none(),
+                "{cancel:?}"
+            );
+            assert_eq!(state.selected_id, selected, "{cancel:?}");
+            assert!(!state.searching && state.panel == Panel::None && !state.help);
+            assert_eq!(state.message.as_ref().unwrap().0, "kill cancelled");
+        }
+        let mut state = kill_state(&s, "Garden planner");
+        key(&mut state, &s, KeyCode::Char('x'));
+        assert_eq!(confirm_kill(&mut state, &s), InputResult::Changed);
+        assert!(state.kill.is_none());
+        let request = state.kill_request.take().expect("confirmed");
+        assert_eq!(request.target.process.pid, 9001);
+        assert_eq!(request.stop, Stop::Graceful);
+        assert!(
+            state
+                .message
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("ending pid 9001")
+        );
+    }
+
+    #[test]
+    fn y_confirms_only_after_the_dialog_was_on_screen_for_a_moment() {
+        let s = demo();
+        let y = press(KeyCode::Char('y'));
+        // x and y together, as from a paste: no frame showed the dialog.
+        let mut state = kill_state(&s, "Garden planner");
+        key(&mut state, &s, KeyCode::Char('x'));
+        send_at(&mut state, &s, y, NOW + 5_000);
+        assert!(state.kill.is_none() && state.kill_request.is_none());
+        assert!(state.message.as_ref().unwrap().0.contains("not on screen"));
+        // Shown, but y came within the dwell.
+        let mut state = kill_state(&s, "Garden planner");
+        key(&mut state, &s, KeyCode::Char('x'));
+        render(&s, &mut state, 80, 24);
+        send_at(
+            &mut state,
+            &s,
+            y,
+            NOW + crate::confirm::DWELL.as_millis() as u64 - 1,
+        );
+        assert!(state.kill.is_none() && state.kill_request.is_none());
+        assert!(state.message.as_ref().unwrap().0.contains("too soon"));
+        // The dwell counts from the first frame, not from later ones.
+        let mut state = kill_state(&s, "Garden planner");
+        key(&mut state, &s, KeyCode::Char('x'));
+        render(&s, &mut state, 80, 24);
+        render_with(
+            &s,
+            &mut state,
+            &ctx(Palette::Dark, false),
+            80,
+            24,
+            NOW + 200,
+        );
+        send_at(
+            &mut state,
+            &s,
+            y,
+            NOW + crate::confirm::DWELL.as_millis() as u64,
+        );
+        assert!(state.kill_request.is_some());
+        // A window that shrank below the dialog: the footer says so and y
+        // cancels.
+        let mut state = kill_state(&s, "Garden planner");
+        key(&mut state, &s, KeyCode::Char('x'));
+        render(&s, &mut state, 80, 24);
+        let frame = lines(&render(&s, &mut state, 30, 6));
+        assert!(state.kill_shown.is_none());
+        assert!(!frame.iter().any(|line| line.contains("KILL")), "{frame:?}");
+        assert!(frame.last().unwrap().contains("window too"), "{frame:?}");
+        send_at(&mut state, &s, y, NOW + 5_000);
+        assert!(state.kill.is_none() && state.kill_request.is_none());
+    }
+
+    #[test]
+    fn shift_x_forces_and_windows_always_forces() {
+        let s = demo();
+        let mut state = kill_state(&s, "ttam-ui");
+        key(&mut state, &s, KeyCode::Char('X'));
+        let dialog = state.kill.as_ref().unwrap();
+        assert_eq!(dialog.stop, Stop::Forced);
+        assert_eq!(dialog.target.ends_with.subagents.len(), 3);
+        assert_eq!(dialog.target.ends_with.total(), 3);
+        let mut state = kill_state(&s, "ttam-ui");
+        state.graceful = false;
+        key(&mut state, &s, KeyCode::Char('x'));
+        assert_eq!(state.kill.as_ref().unwrap().stop, Stop::Forced);
+        let frame = text(&render(&s, &mut state, 80, 24));
+        assert!(frame.contains("Windows has only forced"), "{frame}");
+    }
+
+    #[test]
+    fn rows_that_cannot_be_killed_show_why_instead_of_a_dialog() {
+        let s = demo();
+        for (name, why) in [
+            ("Audit renderer parity", "subagent"),
+            ("Map endpoints", "child thread"),
+            ("API documentation", "Codex app server"),
+            ("Debug Bluetooth pairing", "hosts 3 sessions"),
+        ] {
+            let mut state = kill_state(&s, name);
+            key(&mut state, &s, KeyCode::Char('x'));
+            assert!(state.kill.is_none(), "{name}");
+            let message = &state.message.as_ref().unwrap().0;
+            assert!(
+                message.starts_with("cannot kill") && message.contains(why),
+                "{name}: {message}"
+            );
+        }
+        let cursor = ttam_core::demo::with_providers_at(NOW);
+        let mut state = kill_state(&cursor, "Tidy the billing exports");
+        key(&mut state, &cursor, KeyCode::Char('x'));
+        assert!(state.kill.is_none());
+        assert_eq!(
+            state.message.as_ref().unwrap().0,
+            "cannot kill: a Cursor CLI may hold other chats"
+        );
+        // No selection: no dialog.
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('x'));
+        assert!(state.kill.is_none());
+        assert!(state.message.as_ref().unwrap().0.contains("select"));
+        // This monitor's ancestors are not read (yet): no dialog.
+        let mut state = kill_state(&s, "Garden planner");
+        state.lineage = Arc::default();
+        key(&mut state, &s, KeyCode::Char('x'));
+        assert!(state.kill.is_none());
+        assert!(state.message.as_ref().unwrap().0.contains("process tree"));
+        // Search mode types the letter.
+        let mut state = kill_state(&s, "Garden planner");
+        key(&mut state, &s, KeyCode::Char('/'));
+        key(&mut state, &s, KeyCode::Char('x'));
+        assert!(state.kill.is_none());
+        assert_eq!(state.filter, "x");
+    }
+
+    #[test]
+    fn a_lineage_whose_thread_cannot_start_leaves_x_refused() {
+        let s = demo();
+        let mut state = kill_state(&s, "Garden planner");
+        state.lineage = monitor_lineage(false, crate::confirm::tests::cannot_start);
+        key(&mut state, &s, KeyCode::Char('x'));
+        assert!(state.kill.is_none());
+        assert_eq!(
+            state.message.unwrap().0,
+            crate::confirm::cannot(&crate::confirm::NO_LINEAGE.brief())
+        );
+    }
+
+    /// The hook gives the terminal back only for a panic of the thread that
+    /// holds it. No real terminal is touched: `restore` only counts.
+    #[test]
+    fn a_panic_on_another_thread_leaves_the_terminal_to_the_view() {
+        static RESTORED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        fn restore() {
+            RESTORED.fetch_add(1, Ordering::SeqCst);
+        }
+        let panics = PanicGuard::install(restore);
+        let worker = std::thread::Builder::new()
+            .name("ttam-synthetic-worker".into())
+            .spawn(|| panic!("synthetic worker failure"))
+            .unwrap();
+        assert!(worker.join().is_err());
+        assert_eq!(RESTORED.load(Ordering::SeqCst), 0);
+        // Kept for the normal screen, not written over the view.
+        let kept = panics.take_kept();
+        assert!(
+            kept.iter()
+                .any(|message| message.contains("ttam-synthetic-worker")
+                    && message.contains("synthetic worker failure")),
+            "{kept:?}"
+        );
+        // Beyond the bound a message is not kept, and the count says so.
+        let mut many = KeptPanics::default();
+        for n in 0..KEPT_PANICS + 2 {
+            many.keep(format!("synthetic {n}"));
+        }
+        let lines = many.lines();
+        assert_eq!(lines.len(), KEPT_PANICS + 1, "{lines:?}");
+        assert!(lines.last().unwrap().starts_with("2 more"), "{lines:?}");
+        let own = panic::catch_unwind(|| panic!("synthetic view failure"));
+        assert!(own.is_err());
+        assert_eq!(RESTORED.load(Ordering::SeqCst), 1);
+        drop(panics);
+    }
+
+    /// A kill whose thread panics before it reports would leave the view
+    /// waiting: every later confirmation would say another kill runs.
+    #[test]
+    fn a_kill_whose_thread_panics_says_its_outcome_is_not_known_and_frees_the_view() {
+        fn act(_: &ttam_core::kill::Target, _: Stop) -> ttam_core::platform::TerminateReport {
+            panic!("synthetic kill failure")
+        }
+        /// A [`crate::confirm::Spawn`] that waits for the work's thread.
+        fn joined(name: &str, work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+            let thread = std::thread::Builder::new().name(name.into()).spawn(work)?;
+            assert!(thread.join().is_err());
+            Ok(())
+        }
+        let s = demo();
+        let mut state = kill_state(&s, "Garden planner");
+        key(&mut state, &s, KeyCode::Char('x'));
+        confirm_kill(&mut state, &s);
+        let (done, results) = std::sync::mpsc::channel();
+        assert!(state.start_kill_request(joined, act, &done, NOW));
+        assert!(state.kill_running);
+        state.kill_finished(results.try_recv().expect("the kill reported"), NOW);
+        assert!(!state.kill_running);
+        assert_eq!(state.message.unwrap().0, crate::confirm::OUTCOME_UNKNOWN);
+    }
+
+    #[test]
+    fn a_kill_whose_thread_cannot_start_ends_nothing_and_says_so() {
+        static ACTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        fn act(_: &ttam_core::kill::Target, _: Stop) -> ttam_core::platform::TerminateReport {
+            ACTED.fetch_add(1, Ordering::SeqCst);
+            ttam_core::platform::TerminateReport {
+                outcome: ttam_core::platform::Termination::Ended,
+                method: "test",
+            }
+        }
+        /// A [`crate::confirm::Spawn`] that runs the work on the calling thread.
+        fn inline(_: &str, work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+            work();
+            Ok(())
+        }
+        let s = demo();
+        let mut state = kill_state(&s, "Garden planner");
+        key(&mut state, &s, KeyCode::Char('x'));
+        confirm_kill(&mut state, &s);
+        let (done, results) = std::sync::mpsc::channel();
+        assert!(state.start_kill_request(crate::confirm::tests::cannot_start, act, &done, NOW));
+        assert_eq!(ACTED.load(Ordering::SeqCst), 0);
+        assert!(results.try_recv().is_err());
+        let frame = lines(&render(&s, &mut state, 80, 24));
+        assert!(
+            frame.last().unwrap().contains(crate::confirm::NOT_STARTED),
+            "{frame:?}"
+        );
+        // No kill runs: x opens the confirmation again, and its y starts one.
+        key(&mut state, &s, KeyCode::Char('x'));
+        assert!(state.kill.is_some(), "{:?}", state.message);
+        confirm_kill(&mut state, &s);
+        assert!(state.start_kill_request(inline, act, &done, NOW));
+        assert_eq!(ACTED.load(Ordering::SeqCst), 1);
+        state.kill_finished(results.try_recv().expect("the kill reported"), NOW);
+        assert_eq!(state.message.unwrap().0, "ended pid 9001 (Garden planner)");
+    }
+
+    #[test]
+    fn the_dialog_closes_when_its_row_ends_or_changes_process() {
+        let s = demo();
+        let open = || {
+            let mut state = kill_state(&s, "Garden planner");
+            key(&mut state, &s, KeyCode::Char('x'));
+            assert!(state.kill.is_some());
+            state
+        };
+        // A new snapshot with the same row keeps it open.
+        let mut state = open();
+        state.reconcile(&s, NOW);
+        assert!(state.kill.is_some());
+        let mut gone = s.clone();
+        gone.agents.retain(|a| a.name != "Garden planner");
+        let mut state = open();
+        state.reconcile(&gone, NOW);
+        assert!(state.kill.is_none());
+        assert!(
+            state
+                .message
+                .as_ref()
+                .unwrap()
+                .0
+                .ends_with(ttam_core::kill::UNOBSERVED)
+        );
+        // A row whose home could not be looked at names that home.
+        let mut unknown = gone.clone();
+        let planner = s.agents.iter().find(|a| a.name == "Garden planner");
+        let home = unknown
+            .homes
+            .iter_mut()
+            .find(|home| home.id == planner.unwrap().home_id)
+            .unwrap();
+        home.present = None;
+        let label = home.label.clone();
+        let mut state = open();
+        state.reconcile(&unknown, NOW);
+        assert_eq!(
+            state.message.as_ref().unwrap().0,
+            crate::confirm::cancelled(Some(&crate::confirm::unobserved_in(&label)))
+        );
+        let mut changed = s.clone();
+        let agent = changed
+            .agents
+            .iter_mut()
+            .find(|a| a.name == "Garden planner")
+            .unwrap();
+        agent.owner.started += 1;
+        let owner = agent.owner;
+        changed
+            .owners
+            .insert(owner, ttam_core::model::OwnerProcess::cli(Provider::Codex));
+        let mut state = open();
+        state.reconcile(&changed, NOW);
+        assert!(state.kill.is_none());
+        assert!(
+            state
+                .message
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("process changed")
+        );
+    }
+
+    #[test]
+    fn demo_confirmation_does_nothing_and_says_so() {
+        let s = demo();
+        let mut state = kill_state(&s, "Garden planner");
+        state.demo = true;
+        key(&mut state, &s, KeyCode::Char('x'));
+        let frame = text(&render(&s, &mut state, 80, 24));
+        assert!(
+            frame.contains("Demo data: confirming does nothing."),
+            "{frame}"
+        );
+        assert_eq!(confirm_kill(&mut state, &s), InputResult::Changed);
+        assert!(state.kill.is_none() && state.kill_request.is_none());
+        assert!(
+            state
+                .message
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("nothing was killed")
+        );
+    }
+
+    #[test]
+    fn kill_messages_stay_visible_in_small_footers() {
+        let s = demo();
+        let mut texts: Vec<(String, Role)> = Vec::new();
+        for name in [
+            "Debug Bluetooth pairing",
+            "Audit renderer parity",
+            "Map endpoints",
+            "API documentation",
+            "Old migration plan",
+        ] {
+            let mut state = kill_state(&s, name);
+            key(&mut state, &s, KeyCode::Char('x'));
+            let (text, _, role) = state.message.clone().expect("refused");
+            texts.push((text, role));
+        }
+        let target = ttam_core::kill::check_row(&s, "claude-ttam-ui", &[]).unwrap();
+        for outcome in [
+            ttam_core::platform::Termination::Ended,
+            ttam_core::platform::Termination::Sent,
+            ttam_core::platform::Termination::AccessDenied,
+            ttam_core::platform::Termination::Failed("OS error 1".into()),
+        ] {
+            let report = ttam_core::platform::TerminateReport {
+                outcome,
+                method: "pidfd",
+            };
+            texts.push((
+                crate::confirm::outcome_brief(&target, Stop::Graceful, &report),
+                Role::Green,
+            ));
+        }
+        for (text, role) in texts {
+            for (w, h) in [(60, 20), (80, 24)] {
+                let mut state = kill_state(&s, "Garden planner");
+                state.message = Some((text.clone(), NOW + 5_000, role));
+                let frame = lines(&render(&s, &mut state, w, h));
+                let footer = frame.last().unwrap();
+                // At least the first words, shortened with an ellipsis.
+                let head: String = text.chars().take(16).collect();
+                assert!(footer.contains(&head), "{w}x{h}: {text}\n{footer}");
+                assert!(footer.contains("quit"), "{w}x{h}: {footer}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_footer_and_help_name_the_kill_key() {
+        let s = demo();
+        let mut state = kill_state(&s, "Garden planner");
+        let frame = lines(&render(&s, &mut state, 160, 40));
+        assert!(frame.last().unwrap().contains("x  kill"), "{frame:?}");
+        key(&mut state, &s, KeyCode::Char('x'));
+        let frame = lines(&render(&s, &mut state, 160, 40));
+        let footer = frame.last().unwrap();
+        assert!(
+            footer.contains("kill") && footer.contains("cancel"),
+            "{footer}"
+        );
+        let entries = help_entries(&ctx(Palette::Dark, false));
+        assert!(entries.iter().any(|e| matches!(e, HelpEntry::Pair("x", _))));
+    }
+
+    /// The dialog is one complete card that fits the frame.
+    fn assert_kill_frame(buf: &Buffer, label: &str) {
+        let all = lines(buf);
+        assert_eq!(all.len(), buf.area.height as usize, "{label}");
+        for line in &all {
+            assert_eq!(tw(line), buf.area.width as usize, "{label}: {line}");
+        }
+        // The footer always names the keys. The dialog may leave them out.
+        let footer = all.last().unwrap();
+        assert!(
+            footer.contains("kill") && footer.contains("cancel"),
+            "{label}: {footer}"
+        );
+        let (top, row) = all
+            .iter()
+            .enumerate()
+            .find(|(_, line)| line.contains("╭ KILL "))
+            .unwrap_or_else(|| panic!("{label}: no dialog\n{}", text(buf)));
+        let chars: Vec<char> = row.chars().collect();
+        let left = row[..row.find("╭ KILL ").unwrap()].chars().count();
+        let right = left + chars[left..].iter().position(|&c| c == '╮').unwrap();
+        let bottom = (top + 1..all.len())
+            .find(|&y| all[y].chars().nth(left) == Some('╰'))
+            .unwrap_or_else(|| panic!("{label}: open dialog\n{}", text(buf)));
+        let frame = text(buf);
+        assert_eq!(
+            all[bottom].chars().nth(right),
+            Some('╯'),
+            "{label}\n{frame}"
+        );
+        for line in &all[top + 1..bottom] {
+            assert_eq!(line.chars().nth(left), Some('│'), "{label}\n{frame}");
+            assert_eq!(line.chars().nth(right), Some('│'), "{label}\n{frame}");
+        }
+        let dialog = all[top..=bottom].join("\n");
+        for fact in ["Agent", "Provider", "Project", "PID", "Also ends", "Stop"] {
+            assert!(dialog.contains(fact), "{label}: {fact}\n{dialog}");
+        }
+    }
+
+    #[test]
+    fn kill_dialog_fits_every_size_and_never_leaves_the_frame() {
+        let s = demo();
+        for (w, h) in [(60, 20), (80, 24), (120, 40), (100, 16), (200, 50)] {
+            let mut state = kill_state(&s, "ttam-ui");
+            key(&mut state, &s, KeyCode::Char('x'));
+            assert_kill_frame(&render(&s, &mut state, w, h), &format!("{w}x{h}"));
+        }
+        // Small windows show every fact or no dialog at all, and then the
+        // dialog cannot be confirmed.
+        for (w, h) in [
+            (40, 12),
+            (40, 10),
+            (30, 10),
+            (30, 6),
+            (24, 8),
+            (20, 5),
+            (10, 3),
+        ] {
+            for stop in ['x', 'X'] {
+                let mut state = kill_state(&s, "ttam-ui");
+                key(&mut state, &s, KeyCode::Char(stop));
+                let buf = render(&s, &mut state, w, h);
+                let label = format!("{w}x{h} {stop}");
+                assert_eq!(lines(&buf).len(), h as usize, "{label}");
+                if state.kill_shown.is_some() {
+                    assert_kill_frame(&buf, &label);
+                } else {
+                    let frame = text(&buf);
+                    assert!(!frame.contains("KILL"), "{label}\n{frame}");
+                    // y does not confirm, and the footer says so as far as it fits.
+                    if w >= 20 && h >= 4 {
+                        let footer = lines(&buf).pop().unwrap();
+                        assert!(footer.contains("any key cancel"), "{label}\n{frame}");
+                    }
+                }
+            }
+            if (w, h) == (40, 12) {
+                let mut state = kill_state(&s, "ttam-ui");
+                key(&mut state, &s, KeyCode::Char('X'));
+                render(&s, &mut state, w, h);
+                assert!(state.kill_shown.is_some(), "40x12 shows the dialog");
+            }
+        }
+        // A long name takes two lines at most and leaves room for the rest.
+        let mut long = s.clone();
+        for agent in &mut long.agents {
+            if agent.name == "ttam-ui" {
+                agent.name = "word ".repeat(40);
+            }
+        }
+        let mut state = UiState::new();
+        state.graceful = true;
+        state.lineage = Arc::new(OnceLock::from(vec![]));
+        state.selected_id = Some("claude-ttam-ui".into());
+        key(&mut state, &long, KeyCode::Char('x'));
+        let buf = render(&long, &mut state, 40, 14);
+        assert!(state.kill_shown.is_some(), "{}", text(&buf));
+        assert_kill_frame(&buf, "40x14 long name");
+    }
+}

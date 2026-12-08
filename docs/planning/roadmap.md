@@ -120,8 +120,8 @@ program before it is claimed.
   `ttam query` accepts IDs such as `10e-1` and works out whether they are integers; it should
   accept only signed decimal integers in the safe range, which narrows the input syntax.
 - **A standard schema validator in the tests** waits until the schemas need a keyword that the
-  tests' own JSON Schema checker (`src/wire/schema_check.rs`) lacks, when a Draft 2020-12
-  validator crate's build cost pays off.
+  tests' own JSON Schema checker (`crates/ttam-core/src/wire/schema_check.rs`) lacks, when a Draft
+  2020-12 validator crate's build cost pays off.
 
 ### A home that does not answer
 

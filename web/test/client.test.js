@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createClient } from "../client.js";
 import { ACCESS, ELSEWHERE, FINGERPRINT, OTHER_ACCESS, OTHER_RUN, OTHER_TOKEN, RUN, SETUP, TOKEN, clock, flush, snapshotBody, world } from "./fakes.js";
 
-const STALE_AFTER_MS = 3000; // tests/fixtures/web/setup-demo.json
+const STALE_AFTER_MS = 3000; // crates/ttam/tests/fixtures/web/setup-demo.json
 const INTERVAL_MS = 1000;
 /** What ttam web may take to write an answer, past a snapshot's wait. */
 const ANSWER_MS = 10_000;

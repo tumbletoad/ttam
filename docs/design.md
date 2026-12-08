@@ -41,7 +41,7 @@ statement here about how an operating system waits is an inference:
   the client's session timeout: tens of seconds on Windows, and without end on a Linux NFS or CIFS
   mount with hard semantics.
 - Such a call cannot be interrupted from another thread, so a pass that makes it waits with it. TTAM
-  therefore only says what a pass waits for (`src/watch.rs`; the
+  therefore only says what a pass waits for (`crates/ttam-core/src/watch.rs`; the
   [guide](guide.md#a-home-that-does-not-answer) says what a user sees).
 
 A pass stands still once the innermost mark has stayed the same for 5 seconds. That is twice the
@@ -50,8 +50,8 @@ machine interface](#the-machine-interface)).
 
 ## Provider homes
 
-`src/homes.rs` finds the homes. Only names are looked at: no file in a home is opened to decide.
-What marks each provider's home is in its section.
+`crates/ttam-core/src/homes.rs` finds the homes. Only names are looked at: no file in a home is
+opened to decide. What marks each provider's home is in its section.
 
 - A home that went and is used again is a new home, whose sign-in begins when TTAM reads it then:
   what the folder held before, such as a Codex rollout, which names no account, may be another
@@ -65,11 +65,12 @@ What marks each provider's home is in its section.
 ### A process's home
 
 A running Claude Code, Codex or Grok process names its home in `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or
-`GROK_HOME`, else uses the default home in its own home directory (`src/platform/mod.rs`). Codex
-uses the Rust `dirs` home: on Windows the profile folder of the process's user, whatever
-`USERPROFILE` says. The 0.169.0 binary links `SHGetKnownFolderPath`. How the variables are read is
-under [Process environments](#process-environments), and a Cursor CLI process's folder under [The
-Cursor home](#the-cursor-home).
+`GROK_HOME`, else uses the default home in its own home directory
+(`crates/ttam-core/src/platform/mod.rs`). Codex uses the Rust `dirs` home: on Windows the profile
+folder of the process's user, whatever `USERPROFILE` says. The 0.169.0 binary links
+`SHGetKnownFolderPath`. How the variables are read is under [Process
+environments](#process-environments), and a Cursor CLI process's folder under [The Cursor
+home](#the-cursor-home).
 
 ## Claude Code
 
@@ -142,8 +143,9 @@ absent, the subagent's transcript gets a record per message and tool result.
 ### Context windows
 
 - Claude context windows come from the session's status line export (see [Account
-  usage](account-usage.md#claude-codes-status-line-export)), else from `src/claude_models.rs`, which
-  follows Anthropic's model table as cached on 2026-11-03; the `[1m]` suffix means 1,000,000.
+  usage](account-usage.md#claude-codes-status-line-export)), else from
+  `crates/ttam-core/src/claude_models.rs`, which follows Anthropic's model table as cached on
+  2026-11-03; the `[1m]` suffix means 1,000,000.
 - Transcripts record the API model ID, never the `[1m]` alias, and SDK-hosted sessions never run a
   status line, so the table is the usual source there.
 - Claude Code transcripts record no context window: none of three sessions' transcripts named the
@@ -252,8 +254,8 @@ its program text):
 TTAM does not work out which sign-in it would use. Where a variable of one of those families is set
 in TTAM's own environment, which Claude Code would inherit, or one of those files is there or cannot
 be looked for, it reads no sign-in and asks nothing. A family goes by the start of its variables'
-names (`src/claude_sign_in.rs`), so that a variable Claude Code adds to it later is covered, in any
-letter case, since Windows finds a variable under any case of its name.
+names (`crates/ttam-core/src/claude_sign_in.rs`), so that a variable Claude Code adds to it later is
+covered, in any letter case, since Windows finds a variable under any case of its name.
 
 ## Codex
 
@@ -406,7 +408,7 @@ program rather than seen. No Cursor CLI was observed on Linux.
 ### The root and the transcript
 
 - Row `0` of `meta` is hex-encoded JSON that names the chat's newest root blob (`latestRootBlobId`),
-  a protobuf message; `src/providers/cursor.rs` gives its fields.
+  a protobuf message; `crates/ttam-core/src/providers/cursor.rs` gives its fields.
 - The transcript is `projects/<folder>/agent-transcripts/<id>/<id>.jsonl`, the folder being the
   working directory with each character that is not an ASCII letter or digit a `-`, runs of them one
   and none at either end (`workspace-paths.js` in the bundle). It carries no model or token count,
@@ -802,8 +804,8 @@ again. The kernel would take the new process for the old one.
 
 ## Provider databases
 
-`src/providers/database.rs` opens every provider database, and clippy refuses any other open
-(`clippy.toml`). What a user can rely on is in the [guide](guide.md#what-ttam-reads).
+`crates/ttam-core/src/providers/database.rs` opens every provider database, and clippy refuses any
+other open (`clippy.toml`). What a user can rely on is in the [guide](guide.md#what-ttam-reads).
 
 SQLite's own read-only open changes a database in WAL mode and makes its writer wait. Observed with
 the bundled SQLite 3.54.1 on Windows 11 build 26300 (2026-11-23):
@@ -827,7 +829,8 @@ keeps the WAL index in the connection's own memory.
 
 ### What the check proves
 
-`src/providers/database.rs` says what the check compares and why only WAL mode is read.
+`crates/ttam-core/src/providers/database.rs` says what the check compares and why only WAL mode is
+read.
 
 - SQLite's recovery (`walIndexRecover`) reads a `-wal` only when it is longer than its 32-byte
   header, and then every whole frame up to the first one that is not valid. A commit writes its
@@ -1007,7 +1010,8 @@ So a connection stays open after an answer that passed, and a page that polls ke
 
 ## Terminal UI
 
-The golden frames in `tests/fixtures/frames/` are the visual reference. The session table outranks
-every card, and cards never take a fixed share of the screen. Narrow and short layouts drop whole
-columns, cards and summary items in a defined order, never by accident. Unknown looks unknown: `—`
-or `?` in the same slot, never a guessed number. Greys dominate; colour marks values (`src/ui.rs`).
+The golden frames in `crates/ttam/tests/fixtures/frames/` are the visual reference. The session
+table outranks every card, and cards never take a fixed share of the screen. Narrow and short
+layouts drop whole columns, cards and summary items in a defined order, never by accident. Unknown
+looks unknown: `—` or `?` in the same slot, never a guessed number. Greys dominate; colour marks
+values (`crates/ttam/src/ui.rs`).

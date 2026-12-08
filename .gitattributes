@@ -4,5 +4,5 @@
 
 # Golden frames are compared byte for byte with the renderer's output, trailing cells included:
 # never converted, and trailing blanks are not whitespace errors.
-tests/fixtures/frames/*.txt -text whitespace=-blank-at-eol,-blank-at-eof
-tests/fixtures/frames/*.styles -text whitespace=-blank-at-eol,-blank-at-eof
+crates/ttam/tests/fixtures/frames/*.txt -text whitespace=-blank-at-eol,-blank-at-eof
+crates/ttam/tests/fixtures/frames/*.styles -text whitespace=-blank-at-eol,-blank-at-eof

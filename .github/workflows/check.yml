@@ -46,8 +46,9 @@ jobs:
         run: |
           web=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
-            git diff --quiet --no-renames HEAD^1 HEAD -- web src/web src/ui.rs src/ui/web_cells.rs \
-              src/demo.rs 'tests/web*.rs' scripts/web-smoke.mjs 'Cargo.*' rust-toolchain.toml \
+            git diff --quiet --no-renames HEAD^1 HEAD -- web crates/ttam/src/web crates/ttam/src/ui.rs \
+              crates/ttam/src/ui/web_cells.rs crates/ttam-core/src/demo.rs 'crates/ttam/tests/web*.rs' \
+              scripts/web-smoke.mjs 'Cargo.*' 'crates/*/Cargo.toml' rust-toolchain.toml \
               .github/workflows/check.yml
           then
             web=false
@@ -63,7 +64,7 @@ jobs:
       # Caches the cargo registry and the target directory, keyed by the toolchain and Cargo.lock.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      # The web page's checks in cargo test (tests/web_page.rs) need Node and TypeScript, the one
+      # The web page's checks in cargo test (crates/ttam/tests/web_page.rs) need Node and TypeScript, the one
       # package of package-lock.json, installed without running any package's scripts. Without
       # Node on PATH those tests pass without checking anything.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -74,8 +75,8 @@ jobs:
       # cargo fmt resolves no dependencies, so it takes no --locked. Every other step does:
       # Cargo.lock is committed, and a build that would change it fails.
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked --all-targets
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --workspace --locked --all-targets
       - if: steps.scope.outputs.web == 'true'
         run: cargo build --locked --release
 

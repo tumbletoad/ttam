@@ -1,4 +1,4 @@
-// The AGENTS pane as the terminal view builds it (src/ui.rs, View::build and
+// The AGENTS pane as the terminal view builds it (crates/ttam/src/ui.rs, View::build and
 // cell): groups per provider and home, each session's tree of subagents, who
 // owns which process, and every cell's text and role, at a width where
 // nothing is cut. app.css sizes the columns, cuts their text and leaves
@@ -521,7 +521,7 @@ function groupTitle(provider, profile) {
 
 /**
  * A shared host's numbers: CPU, memory and PID in the table's own columns,
- * and `host · 3 threads` before them (src/ui.rs, host_line).
+ * and `host · 3 threads` before them (crates/ttam/src/ui.rs, host_line).
  * @param {Table} table
  * @param {string} provider
  * @param {ProcessKey} host

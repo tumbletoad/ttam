@@ -48,6 +48,7 @@ def about() -> dict:
         out = Path(tmp) / "about.json"
         subprocess.run(
             ["cargo", "about", "generate", "--locked", "--format", "json",
+             "--manifest-path", str(HERE.parent.parent / "crates" / "ttam" / "Cargo.toml"),
              "-c", str(HERE / "about.toml"), "-o", str(out)],
             check=True,
         )

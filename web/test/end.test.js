@@ -1,6 +1,6 @@
 // Ending a session from the page: the dialog's states as the reducer in
 // end.js steps them, the answers it reads, and the words it writes, which
-// are the terminal's (tests/fixtures/web/cells.json) or the server's.
+// are the terminal's (crates/ttam/tests/fixtures/web/cells.json) or the server's.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as end from "../end.js";

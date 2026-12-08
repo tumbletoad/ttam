@@ -1,0 +1,898 @@
+//! PLAN as blocks: one per account, in columns and bands. A block's head
+//! names the account and says its state; a line per limit has the same
+//! slots in every block, so the meters stand under each other.
+
+use super::plan::{
+    Account, Mark, ResetsCell, State, WindowState, account_name, credits_cell, extra_cell,
+    limit_label, limit_text, mark, own_limit, own_periods, period_name, read_age, scopes,
+    tier_label, unusable_text, window_for, window_state, windows_of,
+};
+use super::*;
+
+/// The cells of a limit line beside its label: mark 2, then 1, meter 10,
+/// 1, share 4, 1 and reset 5.
+pub(super) const LINE: usize = 24;
+const METER: usize = 10;
+/// ` │ ` between two columns.
+pub(super) const GAP: usize = 3;
+/// The narrowest label slot, where a pane is narrower than one block.
+const SLOT_MIN: usize = 8;
+/// The label slot of a block at its narrowest, which gives a head room for
+/// a name, a plan and a state in compact words.
+const SLOT: usize = 20;
+/// The cells a state's age is fitted as, so a ticking age moves nothing.
+const AGE: usize = 5;
+/// The narrowest a name is cut to.
+const NAME_MIN: usize = 8;
+/// The most rows a reason wraps over.
+const REASON_ROWS: usize = 3;
+
+/// A limit line before its label is fitted.
+pub(super) struct Limit {
+    /// `✗ `, `○ ` or blank, in two cells.
+    pub(super) mark: Seg,
+    pub(super) label: String,
+    /// The meter, the share and the reset, with a cell before each.
+    pub(super) figure: Vec<Seg>,
+}
+
+impl Limit {
+    fn of(
+        entry: &AccountUsage,
+        label: String,
+        window: Option<&UsageWindow>,
+        at_ms: u64,
+        t: Theme,
+    ) -> Self {
+        let reached = window
+            .and_then(|w| mark(entry, w, at_ms))
+            .map(|mark| match mark {
+                Mark::Reached(_) => true,
+                Mark::Older(_) => false,
+            });
+        let gap = || seg(" ", Style::default());
+        let dashed = || seg("╌".repeat(METER), t.s(Role::Track));
+        let (meter_segs, share, reset, marked) = match window_state(window, at_ms) {
+            WindowState::Used(pct, reset_in) => {
+                let style = if reached == Some(true) {
+                    t.bold(Role::Text)
+                } else {
+                    t.s(Role::Text)
+                };
+                (
+                    meter(pct / 100.0, METER, t),
+                    seg(format!("{:>4}", format!("{pct:.0}%")), style),
+                    seg(
+                        format!("{:<5}", reset_in.map(age).unwrap_or_default()),
+                        t.s(Role::Dim),
+                    ),
+                    true,
+                )
+            }
+            WindowState::Reset => (
+                vec![seg(empty_track(t).repeat(METER), t.s(Role::Track))],
+                seg("   –", t.s(Role::Shade)),
+                seg("reset", t.s(Role::Shade)),
+                false,
+            ),
+            WindowState::Missing => (
+                vec![dashed()],
+                seg("   —", t.s(Role::Shade)),
+                seg("     ", Style::default()),
+                false,
+            ),
+            WindowState::Invalid => (
+                vec![dashed()],
+                seg("   ?", t.s(Role::Dim)),
+                seg("     ", Style::default()),
+                true,
+            ),
+        };
+        let mark = match reached.filter(|_| marked) {
+            Some(true) => seg("✗ ", t.bold(Role::Red)),
+            Some(false) => seg("○ ", t.s(Role::Dim)),
+            None => seg("  ", Style::default()),
+        };
+        let mut figure = vec![gap()];
+        figure.extend(meter_segs);
+        figure.extend([gap(), share, gap(), reset]);
+        Self {
+            mark,
+            label,
+            figure,
+        }
+    }
+}
+
+/// One account's block before it is fitted to a width.
+pub(super) struct Block {
+    pub(super) provider: Provider,
+    /// The account's homes' names, in listed order.
+    pub(super) names: Vec<String>,
+    pub(super) plan: Option<String>,
+    /// `◌`: a query runs for one of its homes.
+    pub(super) asking: bool,
+    /// The state in full and compact words.
+    pub(super) state: [Vec<Seg>; 2],
+    /// The cells of the age the state ends with.
+    age_w: Option<usize>,
+    pub(super) limits: Vec<Limit>,
+    /// The account's own reached limit, in words.
+    pub(super) own: Option<String>,
+    /// Each extra: the resets, extra usage and credits.
+    pub(super) extras: Vec<Vec<Seg>>,
+    /// Why the state is as it is, where the state alone leaves it open.
+    pub(super) reason: Option<String>,
+}
+
+impl Block {
+    pub(super) fn of(account: &Account<'_>, at_ms: u64, t: Theme) -> Self {
+        let entry = account.entry();
+        let state = account.state();
+        let read_ms = entry.observed_at_ms.map(|at| at_ms.saturating_sub(at));
+        let mut limits = Vec::new();
+        if entry.observed_at_ms.is_some() {
+            for period in own_periods(entry) {
+                let window = window_for(entry, None, &period);
+                let label = window.map_or_else(|| period_name(&period), |w| limit_label(entry, w));
+                limits.push((period, Limit::of(entry, label, window, at_ms, t)));
+            }
+            for scope in scopes(entry) {
+                for window in windows_of(entry, Some(&scope)) {
+                    let label = limit_label(entry, window);
+                    limits.push((
+                        window.period(),
+                        Limit::of(entry, label, Some(window), at_ms, t),
+                    ));
+                }
+            }
+            // Stable: within a period the account-wide limit, then the scopes in their order.
+            limits.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+        let limits = limits.into_iter().map(|(_, limit)| limit).collect();
+        let item = |label: &str, value: Vec<Seg>| {
+            let mut segs = vec![seg(format!("{label} "), t.s(Role::Dim))];
+            segs.extend(value);
+            segs
+        };
+        let mut extras = Vec::new();
+        if let Some(cell) = ResetsCell::of(entry, at_ms) {
+            extras.push(item("resets", cell.segs(t)));
+        }
+        if let Some(text) = extra_cell(entry) {
+            let role = extra_role(&text);
+            extras.push(item("extra", vec![seg(text, t.s(role))]));
+        }
+        if let Some(text) = credits_cell(entry) {
+            extras.push(item("credits", vec![seg(text, t.s(credits_role(entry)))]));
+        }
+        let plan = entry
+            .plan
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| tier_label(Some(p)));
+        Self {
+            provider: entry.provider,
+            names: account.homes.iter().map(|(e, _)| account_name(e)).collect(),
+            plan,
+            asking: account.asking(),
+            state: [true, false].map(|full| state.segs(read_ms, full, t)),
+            age_w: read_ms.map(|ms| tw(&read_age(ms))),
+            limits,
+            own: own_limit(entry).map(limit_text),
+            extras,
+            reason: reason(entry, state, at_ms),
+        }
+    }
+
+    /// The widest label of its limit lines.
+    pub(super) fn label_w(&self) -> usize {
+        self.limits.iter().map(|l| tw(&l.label)).max().unwrap_or(0)
+    }
+
+    pub(super) fn height(&self, width: usize) -> usize {
+        1 + self.limits.len()
+            + usize::from(self.own.is_some())
+            + usize::from(!self.extras.is_empty())
+            + self.reason_rows(width).len()
+    }
+
+    /// The reason wrapped at spaces to rows of `width` cells, its last row
+    /// cut with `…` where more is left.
+    fn reason_rows(&self, width: usize) -> Vec<String> {
+        let Some(reason) = &self.reason else {
+            return Vec::new();
+        };
+        let room = width.saturating_sub(2);
+        let mut rows = wrap(reason, room);
+        if rows.len() > REASON_ROWS {
+            let rest = rows.split_off(REASON_ROWS - 1).join(" ");
+            rows.push(truncate(&rest, room));
+        }
+        rows
+    }
+
+    /// The head in `width` cells: the names and the plan left, the refresh
+    /// slot and the state right. A short head gives up the state's full
+    /// words, then the plan, then the other homes' names for their count,
+    /// and only then cuts the name, never below [`NAME_MIN`] cells.
+    pub(super) fn head(&self, width: usize, t: Theme) -> Vec<Seg> {
+        let role = t.provider(self.provider);
+        let (first, others) = self.names.split_first().expect("an account has a home");
+        let others_text = |long: bool| match (others.len(), long) {
+            (0, _) => String::new(),
+            (_, true) => format!(" + {}", others.join(" + ")),
+            (n, false) => format!(" +{n}"),
+        };
+        let plan_text = |shown: bool| match (&self.plan, shown) {
+            (Some(plan), true) => format!("  {plan}"),
+            _ => String::new(),
+        };
+        // The state's age counts as [`AGE`] cells whatever it says now.
+        let right = |full: bool| {
+            let age = self.age_w.map_or(0, |w| AGE.saturating_sub(w));
+            2 + width_of(&self.state[usize::from(!full)]) + age
+        };
+        let left =
+            |plan: bool, long: bool| 1 + tw(first) + tw(&others_text(long)) + tw(&plan_text(plan));
+        let forms = [
+            (true, true, true),
+            (true, true, false),
+            (false, true, false),
+            (false, false, false),
+        ];
+        let (plan, long, full) = forms
+            .into_iter()
+            .find(|&(plan, long, full)| left(plan, long) + 1 + right(full) <= width)
+            .unwrap_or((false, false, false));
+        let room = width.saturating_sub(1 + tw(&others_text(long)) + 1 + right(full));
+        let name = truncate(first, room.max(NAME_MIN));
+        let mut segs = vec![seg("▍", t.s(role)), seg(name, t.bold(role))];
+        let others = others_text(long);
+        if !others.is_empty() {
+            segs.push(seg(others, t.s(role)));
+        }
+        let plan = plan_text(plan);
+        if !plan.is_empty() {
+            segs.push(seg(plan, t.s(Role::Subtle)));
+        }
+        let state = &self.state[usize::from(!full)];
+        let pad = width.saturating_sub(width_of(&segs) + 2 + width_of(state));
+        segs.push(seg(" ".repeat(pad.max(1)), Style::default()));
+        segs.push(if self.asking {
+            seg("◌ ", t.s(Role::Dim))
+        } else {
+            seg("  ", Style::default())
+        });
+        segs.extend(state.iter().cloned());
+        segs
+    }
+
+    /// Every line of the block in `width` cells, before each is fitted.
+    pub(super) fn lines(&self, width: usize, t: Theme) -> Vec<Vec<Seg>> {
+        let slot = slot(width);
+        let mut lines = vec![self.head(width, t)];
+        for limit in &self.limits {
+            let label = truncate(&limit.label, slot);
+            let pad = " ".repeat(slot.saturating_sub(tw(&label)));
+            let mut line = vec![limit.mark.clone(), seg(label + &pad, t.s(Role::Subtle))];
+            line.extend(limit.figure.iter().cloned());
+            lines.push(line);
+        }
+        if let Some(own) = &self.own {
+            lines.push(vec![seg(format!("✗ {own}"), t.bold(Role::Red))]);
+        }
+        if !self.extras.is_empty() {
+            // As many items as fit, each whole.
+            let mut line = vec![seg("  ", Style::default())];
+            for (index, item) in self.extras.iter().enumerate() {
+                let gap = if index == 0 { 0 } else { 3 };
+                if width_of(&line) + gap + width_of(item) > width {
+                    break;
+                }
+                if gap > 0 {
+                    line.push(seg(" ".repeat(gap), Style::default()));
+                }
+                line.extend(item.iter().cloned());
+            }
+            lines.push(line);
+        }
+        for row in self.reason_rows(width) {
+            lines.push(vec![seg(format!("  {row}"), t.s(Role::Dim))]);
+        }
+        lines
+    }
+}
+
+/// The label slot of a block `width` cells wide.
+fn slot(width: usize) -> usize {
+    width.saturating_sub(LINE).max(SLOT_MIN)
+}
+
+/// The reason line: why the home could not be looked at or its sign-in is
+/// not used, and for an entry without a reading why it has none. A failed
+/// or refused request beside figures says so in its state alone.
+fn reason(entry: &AccountUsage, state: State, at_ms: u64) -> Option<String> {
+    let text = |text: Option<&String>| text.map(|t| clean(t.trim())).filter(|t| !t.is_empty());
+    let error = text(entry.status.error.as_ref());
+    match state {
+        State::Unseen => error.or_else(|| text(entry.note.as_ref())),
+        State::Unusable(why) => Some(unusable_text(entry, why)),
+        _ if entry.observed_at_ms.is_some() => None,
+        State::Refused => {
+            let wait = entry
+                .status
+                .retry_at_ms
+                .filter(|&at| at >= at_ms.saturating_add(1000))
+                .map(|at| format!("May ask again in {}", age(at - at_ms)));
+            let parts: Vec<String> = wait.into_iter().chain(error).collect();
+            (!parts.is_empty()).then(|| parts.join(" · "))
+        }
+        State::Failed => error,
+        State::NoPlan => text(entry.status.unavailable.as_ref()),
+        _ => text(entry.note.as_ref()),
+    }
+}
+
+/// The CREDITS item's role: green while credits can be spent.
+fn credits_role(account: &AccountUsage) -> Role {
+    match &account.status.credits {
+        Some(c) if c.has_credits || c.unlimited => Role::Green,
+        _ => Role::Subtle,
+    }
+}
+
+/// The EXTRA item's role: a share used by severity, like the meters.
+pub(super) fn extra_role(text: &str) -> Role {
+    match text {
+        "off" => Role::Shade,
+        "on" => Role::Green,
+        _ => match text.strip_suffix('%').and_then(|p| p.parse::<f64>().ok()) {
+            Some(pct) => severity(pct / 100.0),
+            None => Role::Subtle,
+        },
+    }
+}
+
+/// How many columns `count` blocks of `natural` cells take in `inner`
+/// cells: as many as fit, one per block at most.
+pub(super) fn columns(count: usize, inner: usize, natural: usize) -> usize {
+    count.clamp(1, ((inner + GAP) / (natural + GAP)).max(1))
+}
+
+/// The width the longest label of `blocks` needs, with a slot of at least
+/// [`SLOT`] cells.
+fn natural(blocks: &[Block]) -> usize {
+    let longest = blocks.iter().map(Block::label_w).max().unwrap_or(0);
+    longest.max(SLOT) + LINE
+}
+
+/// The blocks of a pane and where they stand.
+pub(super) struct PlanPane {
+    pub(super) blocks: Vec<Block>,
+    pub(super) columns: usize,
+    /// Every block's width.
+    pub(super) width: usize,
+}
+
+impl PlanPane {
+    /// Each block takes its share of the `inner` cells, up to the width its
+    /// longest label needs; what is left stays open at the right.
+    pub(super) fn of(accounts: &[Account<'_>], inner: usize, at_ms: u64, t: Theme) -> Self {
+        let blocks: Vec<Block> = accounts.iter().map(|a| Block::of(a, at_ms, t)).collect();
+        let natural = natural(&blocks);
+        let columns = columns(blocks.len(), inner, natural);
+        let share = inner.saturating_sub(GAP * (columns - 1)) / columns;
+        Self {
+            blocks,
+            columns,
+            width: share.min(natural),
+        }
+    }
+
+    /// Each band's height: its tallest block.
+    pub(super) fn bands(&self) -> Vec<usize> {
+        self.blocks
+            .chunks(self.columns)
+            .map(|band| band.iter().map(|b| b.height(self.width)).max().unwrap_or(0))
+            .collect()
+    }
+
+    /// The pane's height in rows, with its borders, and the rules between
+    /// bands while `rules`.
+    pub(super) fn height(&self, rules: bool) -> usize {
+        let bands = self.bands();
+        2 + bands.iter().sum::<usize>()
+            + if rules {
+                bands.len().saturating_sub(1)
+            } else {
+                0
+            }
+    }
+
+    /// Draw the pane in `rect`, with the rules between bands while `rules`.
+    /// A rule between columns stands only between two blocks.
+    pub(super) fn draw(&self, buf: &mut Buffer, rect: Rect, rules: bool, t: Theme) {
+        let inner = card_inner(rect);
+        card_block(t, card_title(t, "PLAN", None), Role::Track).render(rect, buf);
+        let step = self.width + GAP;
+        let bottom = inner.y + inner.height;
+        // Each band's first row, height and number of blocks.
+        let mut bands = Vec::new();
+        let mut y = inner.y;
+        for (band, height) in self.blocks.chunks(self.columns).zip(self.bands()) {
+            if y > inner.y && rules {
+                y += 1;
+            }
+            for (index, block) in band.iter().enumerate() {
+                let x = inner.x + (index * step) as u16;
+                for (row, line) in block.lines(self.width, t).into_iter().enumerate() {
+                    let at = y + row as u16;
+                    if at < bottom {
+                        put(buf, x, at, self.width, line, Align::Left);
+                    }
+                }
+            }
+            bands.push((y, height as u16, band.len()));
+            y += height as u16;
+        }
+        let style = t.s(Role::Track);
+        let mut set = |x: u16, y: u16, symbol: &str| {
+            if x < rect.x + rect.width && y < rect.y + rect.height {
+                buf[(x, y)].set_symbol(symbol).set_style(style);
+            }
+        };
+        // The rule before column `c`, in the middle of the gap.
+        let rule = |c: usize| inner.x + (c * step - 2) as u16;
+        let right = rect.x + rect.width.saturating_sub(1);
+        for (index, &(top, height, count)) in bands.iter().enumerate() {
+            for c in 1..count {
+                if index == 0 {
+                    set(rule(c), rect.y, "┬");
+                }
+                for y in top..(top + height).min(bottom) {
+                    set(rule(c), y, "│");
+                }
+            }
+            let y = top + height;
+            if let Some(&(_, _, below)) = bands.get(index + 1)
+                && rules
+                && y < bottom
+            {
+                set(rect.x, y, "├");
+                for x in rect.x + 1..right {
+                    set(x, y, "─");
+                }
+                set(right, y, "┤");
+                for c in 1..count {
+                    set(rule(c), y, if c < below { "┼" } else { "┴" });
+                }
+            }
+        }
+        if let Some(&(_, _, count)) = bands.last() {
+            for c in 1..count {
+                set(rule(c), rect.y + rect.height.saturating_sub(1), "┴");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ttam_core::demo::{FROZEN_NOW_MS as NOW, snapshot_at, with_providers_at};
+    use ttam_core::model::{AccountStatus, Credits};
+
+    const MIN: u64 = 60_000;
+
+    fn t() -> Theme {
+        Theme::new(Palette::Dark)
+    }
+
+    fn words(segs: &[Seg]) -> String {
+        segs.iter().map(|s| s.text.as_str()).collect()
+    }
+
+    /// The blocks of `entries`, each its own account unless they share one.
+    fn blocks_of(entries: &[AccountUsage]) -> Vec<Block> {
+        accounts(entries, &[])
+            .iter()
+            .map(|a| Block::of(a, NOW, t()))
+            .collect()
+    }
+
+    fn block(entry: &AccountUsage) -> Block {
+        blocks_of(std::slice::from_ref(entry)).remove(0)
+    }
+
+    fn lines(block: &Block, width: usize) -> Vec<String> {
+        block.lines(width, t()).iter().map(|l| words(l)).collect()
+    }
+
+    #[test]
+    fn the_column_count_depends_on_the_accounts_and_the_width_alone() {
+        for count in 1..=9 {
+            let mut before = 0;
+            for inner in 35..=394 {
+                let columns = columns(count, inner, 40);
+                let fit = |c: usize| c == 1 || c * 40 + GAP * (c - 1) <= inner;
+                assert!((1..=count).contains(&columns), "{count} at {inner}");
+                assert!(columns >= before, "{count} at {inner}: fewer columns");
+                // As many as fit, one per account at most.
+                assert!(fit(columns), "{count} at {inner}");
+                assert!(columns == count || !fit(columns + 1), "{count} at {inner}");
+                before = columns;
+            }
+        }
+        // Four accounts: four where four fit, else as many as fit.
+        assert_eq!(columns(4, 194, 45), 4);
+        assert_eq!(columns(4, 143, 45), 3);
+        assert_eq!(columns(4, 114, 45), 2);
+        assert_eq!(columns(4, 40, 45), 1);
+        assert_eq!(columns(5, 194, 45), 4);
+    }
+
+    #[test]
+    fn blocks_take_their_share_up_to_their_widest_and_no_line_is_wider() {
+        for s in [snapshot_at(NOW), with_providers_at(NOW)] {
+            let accounts = accounts(&s.account_usage, &s.homes);
+            for terminal in 41..=400 {
+                let inner = terminal - 6;
+                let pane = PlanPane::of(&accounts, inner, NOW, t());
+                let area = Rect::new(0, 0, terminal as u16 - 2, pane.height(true) as u16);
+                let mut buf = Buffer::empty(area);
+                pane.draw(&mut buf, area, true, t());
+                let (columns, width) = (pane.columns, pane.width);
+                let widest = natural(&pane.blocks);
+                let used = columns * width + GAP * (columns - 1);
+                // At their widest, or sharing the width with less than a
+                // cell per column left over.
+                assert!(used <= inner, "{terminal}");
+                assert!(width == widest || inner - used < columns, "{terminal}");
+                assert!(width <= widest, "{terminal}");
+                // A rule between columns stands only between two blocks.
+                let mut y = 1;
+                for (band, height) in pane.blocks.chunks(columns).zip(pane.bands()) {
+                    for row in y..y + height {
+                        let rules = (3..area.width - 1)
+                            .filter(|&x| buf[(x, row as u16)].symbol() == "│")
+                            .count();
+                        assert_eq!(rules, band.len() - 1, "{terminal}: row {row}");
+                    }
+                    y += height + 1;
+                }
+                for block in &pane.blocks {
+                    for line in block.lines(width, t()) {
+                        assert!(width_of(&line) <= width, "{terminal}: {}", words(&line));
+                    }
+                    // The label slot is the block's width less the figures.
+                    for line in &block.limits {
+                        assert_eq!(width_of(&line.figure), LINE - 2);
+                    }
+                    assert_eq!(slot(width), width.saturating_sub(LINE).max(8));
+                }
+            }
+        }
+    }
+
+    /// A label is the period and one word of a scope; one that is still
+    /// too long for its slot is cut at its end.
+    #[test]
+    fn a_label_of_any_length_is_cut_at_its_end_within_the_block() {
+        let mut entry = snapshot_at(NOW).account_usage[0].clone();
+        entry.windows[2].scope = Some("Synthetic model family ".repeat(20_000));
+        assert_eq!(block(&entry).limits[2].label, "week · Synthetic");
+        entry.windows[2].scope = Some("Synthetic".repeat(20_000));
+        let block = block(&entry);
+        for width in [40, 52, 60] {
+            let all = lines(&block, width);
+            for line in &all {
+                assert!(tw(line) <= width, "{line}");
+            }
+            assert!(all[3].starts_with("  week · Synth"), "{all:?}");
+            assert!(all[3].contains("… ━"), "{all:?}");
+        }
+    }
+
+    /// The head gives up, in order, the state's full words, the plan, the
+    /// other homes' names, and then cuts the name down to eight cells.
+    #[test]
+    fn a_short_head_gives_up_its_parts_in_order() {
+        let mut work = snapshot_at(NOW).account_usage[1].clone();
+        work.profile = "codex-synthetic-workstation".into();
+        work.same_account = Some(work.home_id.clone());
+        work.status.error = Some("synthetic failure".into());
+        work.status.live = false;
+        let mut other = work.clone();
+        other.home_id = "codex:ci".into();
+        other.profile = "codex-ci".into();
+        other.observed_at_ms = None;
+        let block = blocks_of(&[work, other]).remove(0);
+        let head = |width: usize| words(&block.head(width, t()));
+        assert_eq!(block.names, ["codex-synthetic-workstation", "codex-ci"]);
+        let full = "▍codex-synthetic-workstation + codex-ci  Business";
+        let forms = [
+            (full, "! failed · cached 3h00"),
+            (full, "! failed 3h00"),
+            ("▍codex-synthetic-workstation + codex-ci ", "! failed 3h00"),
+            ("▍codex-synthetic-workstation +1 ", "! failed 3h00"),
+            ("▍codex-synth… +1 ", "! failed 3h00"),
+            ("▍codex-s… +1 ", "! failed 3h00"),
+        ];
+        let mut seen = vec![false; forms.len()];
+        for width in (10..=90).rev() {
+            let text = head(width);
+            let form = forms
+                .iter()
+                .position(|(left, state)| text.starts_with(left) && text.ends_with(state));
+            if let Some(form) = form {
+                assert!(seen[form + 1..].iter().all(|s| !s), "{width}: {text}");
+                seen[form] = true;
+            }
+            // The name is never cut below eight cells.
+            assert!(!text.contains("codex-…"), "{width}: {text}");
+            // The state is never cut.
+            assert!(text.ends_with(" 3h00"), "{width}: {text}");
+        }
+        assert!(seen.iter().all(|&s| s), "{seen:?}");
+    }
+
+    /// A refused account in a block of the narrowest width keeps its plan
+    /// and says its state in compact words.
+    #[test]
+    fn a_head_keeps_its_plan_beside_a_long_state() {
+        let mut entry = snapshot_at(NOW).account_usage[0].clone();
+        entry.profile = "claude-3".into();
+        entry.plan = Some("Synthetic Ultra".into());
+        entry.status.live = false;
+        entry.status.retry_at_ms = Some(NOW + MIN);
+        entry.observed_at_ms = Some(NOW - 6 * MIN);
+        let block = block(&entry);
+        let head = |width: usize| words(&block.head(width, t()));
+        assert_eq!(
+            head(SLOT + LINE),
+            format!("▍claude-3  Synthetic Ultra{}! refused 6m", " ".repeat(6))
+        );
+        let wide = head(80);
+        assert!(wide.starts_with("▍claude-3  Synthetic Ultra "), "{wide}");
+        assert!(wide.ends_with("  ! refused · cached 6m"), "{wide}");
+    }
+
+    #[test]
+    fn a_query_and_a_ticking_age_move_nothing_else_on_the_head() {
+        let mut entry = snapshot_at(NOW).account_usage[0].clone();
+        for width in 24..=80 {
+            entry.observed_at_ms = Some(NOW - 9 * MIN);
+            entry.status.refreshing = false;
+            let before = words(&block(&entry).head(width, t()));
+            entry.status.refreshing = true;
+            let asking = words(&block(&entry).head(width, t()));
+            let at = before.find("  ● 9m").expect("a slot before the state");
+            assert_eq!(before.replacen("  ● 9m", "◌ ● 9m", 1), asking, "{width}");
+            assert_eq!(asking.find("◌ ● 9m"), Some(at));
+            entry.observed_at_ms = Some(NOW - 10 * MIN);
+            entry.status.refreshing = false;
+            let later = words(&block(&entry).head(width, t()));
+            assert_eq!(later[..at], before[..at], "{width}: {later}");
+        }
+    }
+
+    /// Every provider's limits stand in the same slots: the meter starts
+    /// two cells and a label slot in, and the share and reset follow.
+    #[test]
+    fn every_providers_limits_draw_in_the_same_slots() {
+        let s = with_providers_at(NOW);
+        for block in blocks_of(&s.account_usage) {
+            for width in [40, 52, 60] {
+                let all = lines(&block, width);
+                let meter = 2 + slot(width) + 1;
+                for line in &all[1..=block.limits.len()] {
+                    let cells: Vec<char> = line.chars().collect();
+                    assert!(matches!(cells[meter], '━' | '╌'), "{line}");
+                    assert!(matches!(cells[meter + METER - 1], '━' | '╌'), "{line}");
+                    assert_eq!(cells[meter + METER], ' ', "{line}");
+                }
+            }
+        }
+        let periods = |block: &Block| -> Vec<String> {
+            block.limits.iter().map(|l| l.label.clone()).collect()
+        };
+        let all = blocks_of(&s.account_usage);
+        let named = |name: &str| all.iter().find(|b| b.names[0] == name).unwrap();
+        assert_eq!(
+            periods(named("Claude Code")),
+            ["5h", "week", "week · Fable"]
+        );
+        assert_eq!(periods(named("codex-personal")), ["5h", "week"]);
+        assert!(
+            named("codex-personal")
+                .extras
+                .iter()
+                .any(|e| words(e) == "credits 1,200")
+        );
+        assert_eq!(
+            periods(named("Antigravity")),
+            // Two scopes begin with `Gemini`: the later one reads by its last word.
+            [
+                "5h · Gemini",
+                "5h · Claude",
+                "week · Gemini",
+                "week · Claude",
+                "week · Argon"
+            ]
+        );
+        let cursor = all.iter().find(|b| b.provider == Provider::Cursor).unwrap();
+        assert_eq!(periods(cursor), ["month", "month · Auto", "month · Other"]);
+    }
+
+    #[test]
+    fn each_window_state_and_mark_has_its_line() {
+        let mut entry = snapshot_at(NOW).account_usage[0].clone();
+        entry.windows[0].resets_at_ms = Some(NOW - 1);
+        entry.windows[1].limited = Some("weekly_limit".into());
+        entry.windows[2].observed_at_ms = entry.observed_at_ms.unwrap() - 5 * MIN;
+        let all = lines(&block(&entry), 52);
+        assert_eq!(
+            all[1],
+            format!("  5h{} {}    – reset", " ".repeat(26), "━".repeat(10))
+        );
+        assert!(
+            all[2].starts_with("✗ week ") && all[2].ends_with(" 36% 2d18h"),
+            "{all:?}"
+        );
+        assert!(all[3].starts_with("○ week · Fable "), "{all:?}");
+        // A missing week has no mark and a dashed track; a share out of
+        // range reads as unknown.
+        entry.windows.remove(1);
+        entry.windows[1].used_percent = 140.0;
+        let all = lines(&block(&entry), 52);
+        assert_eq!(
+            all[2].trim_end(),
+            format!("  week{} {}    —", " ".repeat(24), "╌".repeat(10))
+        );
+        assert!(
+            all[3]
+                .trim_end()
+                .ends_with(&format!("{}    ?", "╌".repeat(10))),
+            "{all:?}"
+        );
+        // A reached limit's share is bold.
+        let mut entry = snapshot_at(NOW).account_usage[2].clone();
+        let block = block(&entry);
+        let week = &block.limits[1];
+        assert_eq!(words(std::slice::from_ref(&week.mark)), "✗ ");
+        let share = week.figure.iter().find(|s| s.text.contains('%')).unwrap();
+        assert!(share.style.add_modifier.contains(Modifier::BOLD));
+        // The account's own reached limit has a line after the limits.
+        entry.status.limited = Some("spend_cap".into());
+        let all = lines(&super::tests::block(&entry), 52);
+        assert_eq!(all[3], "✗ spend cap");
+    }
+
+    #[test]
+    fn an_extras_item_is_never_cut() {
+        let mut entry = snapshot_at(NOW).account_usage[0].clone();
+        entry.status.credits = Some(Credits {
+            has_credits: true,
+            unlimited: false,
+            balance: Some("53137.2".into()),
+        });
+        let block = block(&entry);
+        let extras = |width: usize| lines(&block, width)[4].clone();
+        assert_eq!(extras(60), "  resets 2 · 4d6h   extra 12%   credits 53,137");
+        assert_eq!(extras(45), "  resets 2 · 4d6h   extra 12%");
+        assert_eq!(extras(20), "  resets 2 · 4d6h");
+        assert_eq!(extras(17), "  resets 2 · 4d6h");
+        assert_eq!(extras(16), "  ");
+    }
+
+    #[test]
+    fn a_reason_line_says_what_the_state_leaves_open() {
+        let base = AccountUsage {
+            windows: Vec::new(),
+            observed_at_ms: None,
+            note: None,
+            status: AccountStatus::default(),
+            reset_credits: None,
+            ..snapshot_at(NOW).account_usage[1].clone()
+        };
+        let reason = |entry: &AccountUsage, homes: &[ttam_core::model::HomeInfo]| {
+            let accounts = accounts(std::slice::from_ref(entry), homes);
+            Block::of(&accounts[0], NOW, t()).reason
+        };
+        let with = |f: &dyn Fn(&mut AccountUsage)| {
+            let mut entry = base.clone();
+            f(&mut entry);
+            entry
+        };
+        let failed = with(&|e| e.status.error = Some("Synthetic failure.".into()));
+        assert_eq!(reason(&failed, &[]).as_deref(), Some("Synthetic failure."));
+        let refused = with(&|e| {
+            e.status.error = Some("Synthetic refusal.".into());
+            e.status.retry_at_ms = Some(NOW + 9 * MIN);
+        });
+        assert_eq!(
+            reason(&refused, &[]).as_deref(),
+            Some("May ask again in 9m · Synthetic refusal.")
+        );
+        let none = with(&|e| e.status.unavailable = Some("Synthetic API key.".into()));
+        assert_eq!(reason(&none, &[]).as_deref(), Some("Synthetic API key."));
+        let unread = with(&|e| e.note = Some("Synthetic note.".into()));
+        assert_eq!(reason(&unread, &[]).as_deref(), Some("Synthetic note."));
+        assert_eq!(reason(&base, &[]), None);
+        let expired = with(&|e| e.status.unusable = Some(Unusable::Expired));
+        assert!(
+            reason(&expired, &[])
+                .unwrap()
+                .starts_with("sign-in expired")
+        );
+        let unnamed = with(&|e| e.status.unusable = Some(Unusable::Unnamed));
+        assert_eq!(
+            reason(&unnamed, &[]).as_deref(),
+            Some("sign-in names no account, so it is not asked")
+        );
+        let home = ttam_core::model::HomeInfo {
+            id: base.home_id.clone(),
+            provider: base.provider,
+            label: base.profile.clone(),
+            path: "/invented".into(),
+            present: None,
+        };
+        let unseen = with(&|e| {
+            e.status.error = Some("Synthetic home was not looked at.".into());
+            e.observed_at_ms = Some(NOW - MIN);
+        });
+        assert_eq!(
+            reason(&unseen, &[home]).as_deref(),
+            Some("Synthetic home was not looked at.")
+        );
+        // Beside figures a failed or refused request says so in the state.
+        let mut beside = snapshot_at(NOW).account_usage[1].clone();
+        beside.status.error = Some("Synthetic failure.".into());
+        assert_eq!(reason(&beside, &[]), None);
+        beside.status.retry_at_ms = Some(NOW + 9 * MIN);
+        assert_eq!(reason(&beside, &[]), None);
+        // An account without a reading has no limit lines: the reason says why.
+        let block = Block::of(&accounts(std::slice::from_ref(&failed), &[])[0], NOW, t());
+        assert!(block.limits.is_empty());
+        assert_eq!(lines(&block, 40)[1], "  Synthetic failure.");
+    }
+
+    /// A reason wraps at spaces over at most three rows, and the third ends
+    /// in `…` where more is left.
+    #[test]
+    fn a_reason_wraps_over_at_most_three_rows() {
+        let reason = |words: usize| {
+            let mut entry = AccountUsage {
+                windows: Vec::new(),
+                observed_at_ms: None,
+                ..snapshot_at(NOW).account_usage[1].clone()
+            };
+            entry.status = AccountStatus {
+                error: Some(vec!["synthetic"; words].join(" ")),
+                ..AccountStatus::default()
+            };
+            let block = block(&entry);
+            let all = lines(&block, 40);
+            assert_eq!(block.height(40), all.len());
+            all[1..].to_vec()
+        };
+        let three = "  synthetic synthetic synthetic";
+        assert_eq!(reason(3), [three]);
+        assert_eq!(reason(5), [three, "  synthetic synthetic"]);
+        let cut = "  synthetic synthetic synthetic synthet…";
+        assert_eq!(reason(12), [three, three, cut]);
+        assert_eq!(tw(cut), 40);
+    }
+
+    #[test]
+    fn a_shared_account_is_one_block_named_by_its_homes() {
+        let mut s = snapshot_at(NOW);
+        let id = s.account_usage[1].home_id.clone();
+        s.account_usage[1].same_account = Some(id.clone());
+        s.account_usage[2].same_account = Some(id);
+        let all = blocks_of(&s.account_usage);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[1].names, ["codex-work", "codex-personal"]);
+    }
+}

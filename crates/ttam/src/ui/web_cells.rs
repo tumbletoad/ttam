@@ -1,0 +1,1688 @@
+//! The web page's oracle: what the terminal view writes in the top bar, in
+//! every cell of the agents table, in PLAN's blocks, and in DETAILS, EVENTS,
+//! HELPERS and COVERAGE, and around its confirmation to end a session, for
+//! the demo and for invented variants, drawn by the terminal's own functions
+//! at a width where nothing is cut, and CONTEXT and LAST in their narrowest
+//! forms. The page's tests format the same snapshots and must write the same
+//! text in the same roles. Refresh with `TTAM_BLESS=1 cargo test web_cells`.
+
+use super::*;
+use serde_json::{Value, json};
+use ttam_core::demo::{FROZEN_NOW_MS as NOW, HOME, snapshot_at, wide_at};
+
+const FIXTURE: &str = "crates/ttam/tests/fixtures/web/cells.json";
+/// Wider than any table the export draws, so no cell is cut.
+const UNLIMITED: usize = 100_000;
+
+fn col_id(col: Col) -> &'static str {
+    match col {
+        Col::State => "state",
+        Col::Surface => "surface",
+        Col::Agent => "agent",
+        Col::Project => "project",
+        Col::Model => "model",
+        Col::Context => "context",
+        Col::Last => "last",
+        Col::Up => "up",
+        Col::Cpu => "cpu",
+        Col::Mem => "mem",
+        Col::Pid => "pid",
+    }
+}
+
+fn align_id(align: Align) -> &'static str {
+    match align {
+        Align::Left => "left",
+        Align::Right => "right",
+        Align::Center => "center",
+    }
+}
+
+/// A segment as `[text]` without a colour, else `[text, role, flags...]`,
+/// with `bold`, `italic` and `soft` (the role's hue softened, as a reported
+/// row's state is) as the flags.
+fn seg_value(seg: &Seg, t: Theme) -> Value {
+    let style = seg.style;
+    let Some(colour) = style.fg else {
+        assert!(
+            style.add_modifier.is_empty() && seg.text.trim().is_empty(),
+            "{seg:?} has no colour"
+        );
+        return json!([seg.text]);
+    };
+    let role = t
+        .role_of(colour)
+        .unwrap_or_else(|| panic!("{seg:?}: a colour of no role"));
+    let mut out = vec![json!(seg.text), json!(role.page_name())];
+    let known = Modifier::BOLD | Modifier::ITALIC;
+    assert!(known.contains(style.add_modifier), "{seg:?}");
+    if style.add_modifier.contains(Modifier::BOLD) {
+        out.push(json!("bold"));
+    }
+    if style.add_modifier.contains(Modifier::ITALIC) {
+        out.push(json!("italic"));
+    }
+    if t.color(role) != Some(colour) {
+        out.push(json!("soft"));
+    }
+    Value::Array(out)
+}
+
+fn segs_value(segs: &[Seg], t: Theme) -> Value {
+    Value::Array(segs.iter().map(|seg| seg_value(seg, t)).collect())
+}
+
+/// The top bar's segments without the blank ones between its items, which
+/// the page draws as gaps.
+fn bar_value(segs: &[Seg], t: Theme) -> Value {
+    let shown: Vec<Seg> = segs
+        .iter()
+        .filter(|seg| seg.style.fg.is_some() || !seg.text.trim().is_empty())
+        .cloned()
+        .collect();
+    segs_value(&shown, t)
+}
+
+struct Case {
+    name: &'static str,
+    /// The snapshot's name in the fixture's `snapshots`, or the JSON sample.
+    snapshot: &'static str,
+    at_ms: u64,
+    utc_offset_s: i32,
+    /// What the pass waits for, and since when.
+    waiting: Option<(&'static str, u64)>,
+}
+
+/// The cells of one case, as `ui.rs` draws them. A row in `unfamiliar` has an
+/// activity the terminal cannot hold, which the contract reads as unknown.
+fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> Value {
+    let ctx = ViewContext {
+        theme: Theme::new(Palette::Dark),
+        theme_reason: "web cells",
+        interval: Duration::from_secs(1),
+        live_usage: LiveUsage::default(),
+        home: Some(HOME.into()),
+        utc_offset_s: case.utc_offset_s,
+        waiting: case
+            .waiting
+            .map(|(subject, since_ms)| ttam_core::watch::Stall::told(subject, since_ms)),
+    };
+    let t = ctx.theme;
+    let mut view = View::build(snapshot, "", case.at_ms);
+    for (id, _) in unfamiliar {
+        let index = snapshot.agents.iter().position(|a| a.id == *id).unwrap();
+        // No rule of the terminal, such as quiet, reads a value it never saw.
+        view.shown[index] = Shown::Unknown;
+    }
+    let (left, right, _) = summary(&view, &ctx, case.at_ms, (false, 0), UNLIMITED);
+    let plan = plan_columns(&view, &ctx, UNLIMITED, 0);
+    let columns: Vec<Value> = plan
+        .cols
+        .iter()
+        .map(|&(col, width)| {
+            let (_, align) = column_header(col, width, plan.state_word);
+            json!({ "id": col_id(col), "align": align_id(align) })
+        })
+        .collect();
+    let host = |left: Vec<Seg>, host: (Provider, Option<ProcessKey>)| {
+        let mut parts = serde_json::Map::new();
+        for placed in host_line(&view, left, host, &plan, plan.end(), t) {
+            let name = match placed.piece {
+                Piece::Title => "title",
+                Piece::Label => "label",
+                Piece::Cpu => "cpu",
+                Piece::Mem => "mem",
+                Piece::Pid => "pid",
+            };
+            parts.insert(name.into(), segs_value(&placed.segs, t));
+        }
+        parts
+    };
+    let accounts = accounts(&snapshot.account_usage, &snapshot.homes);
+    let rows: Vec<Value> = view
+        .rows
+        .iter()
+        .map(|row| match row {
+            Row::Group(group) => {
+                let mut parts = host(
+                    group_heading(group, true, true, t),
+                    (group.provider, group.hosts.first().copied()),
+                );
+                parts.insert("kind".into(), json!("group"));
+                parts.insert("provider".into(), json!(group.provider.id()));
+                if let Some(usage) = group_usage(&accounts, &group.home_id, case.at_ms, t) {
+                    parts.insert("usage".into(), usage);
+                }
+                Value::Object(parts)
+            }
+            Row::Host(provider, key) => {
+                let mut parts = host(vec![], (*provider, Some(*key)));
+                parts.insert("kind".into(), json!("host"));
+                parts.insert("provider".into(), json!(provider.id()));
+                Value::Object(parts)
+            }
+            Row::Agent(agent) => {
+                let mut cells = serde_json::Map::new();
+                for &(col, width) in &plan.cols {
+                    let (segs, align) = cell(&view, agent, &plan, col, width, &ctx, case.at_ms);
+                    cells.insert(
+                        col_id(col).into(),
+                        json!({ "align": align_id(align), "segs": segs_value(&segs, t) }),
+                    );
+                }
+                json!({
+                    "kind": "agent",
+                    "row_id": snapshot.agents[agent.index].id,
+                    "cells": cells,
+                })
+            }
+            Row::Gap => unreachable!("the view has no gaps"),
+        })
+        .collect();
+    json!({
+        "name": case.name,
+        "snapshot": case.snapshot,
+        "now_ms": case.at_ms,
+        "utc_offset_s": case.utc_offset_s,
+        "waiting": case.waiting.map(|(subject, since_ms)| json!({ "subject": subject, "since_ms": since_ms })),
+        "interval_ms": ctx.interval.as_millis() as u64,
+        "stale_after_ms": stale_after(ctx.interval),
+        "quiet_after_ms": QUIET_AFTER_MS,
+        "home": HOME,
+        "bar": { "left": bar_value(&left, t), "right": bar_value(&right, t) },
+        "columns": columns,
+        "compact": compact_value(&view, &ctx, case.at_ms),
+        "rows": rows,
+        "empty": (view.agent_rows == 0).then(no_sessions),
+        "plan_blocks": plan_blocks(snapshot, case.at_ms, t),
+        // Every home's, also where the home has no session and so no line.
+        "group_usages": snapshot
+            .account_usage
+            .iter()
+            .filter_map(|entry| {
+                let usage = group_usage(&accounts, &entry.home_id, case.at_ms, t)?;
+                Some(json!([entry.home_id, usage]))
+            })
+            .collect::<Vec<_>>(),
+        "details": details_value(&view, &ctx, case.at_ms),
+        "cards": cards_value(snapshot, &ctx, case.at_ms),
+    })
+}
+
+/// What a group line says of its home's account in the parts the page lays
+/// out: the main limit's label, its share and reset, the state, the other
+/// reached limits and the other homes.
+fn group_usage(accounts: &[Account<'_>], home_id: &str, at_ms: u64, t: Theme) -> Option<Value> {
+    let account = accounts
+        .iter()
+        .find(|a| a.homes.iter().any(|(e, _)| e.home_id == home_id))?;
+    let usage = GroupUsage::of(account, home_id, at_ms, t);
+    Some(json!({
+        "label": usage.label.as_ref().map(|(reached, label)| json!({ "reached": reached, "text": label })),
+        "share": seg_value(&usage.share, t),
+        "reset": seg_value(&usage.reset, t),
+        "state": segs_value(&usage.state[0], t),
+        "note": segs_value(&usage.note, t),
+        "cue": usage.cue(true),
+    }))
+}
+
+/// The `U` panel's lines of an account before they are fitted: a line of
+/// its own without a label, else its label and segments.
+fn details_of(account: &Account<'_>, at_ms: u64, t: Theme) -> Vec<Value> {
+    plan::account_details(account, at_ms, t)
+        .into_iter()
+        .map(|detail| match detail {
+            plan::Detail::Own(segs) => json!([null, segs_value(&segs, t)]),
+            plan::Detail::Cut(label, segs) => json!([label, segs_value(&segs, t)]),
+            plan::Detail::Field(label, text, role) => {
+                json!([label, segs_value(&[seg(text, t.s(role))], t)])
+            }
+        })
+        .collect()
+}
+
+/// What each block of PLAN says before it is fitted to a width: its head's
+/// parts, its limit lines with their labels whole, the account's own limit,
+/// its extras and its reason.
+fn plan_blocks(s: &Snapshot, at_ms: u64, t: Theme) -> Vec<Value> {
+    accounts(&s.account_usage, &s.homes)
+        .iter()
+        .map(|account| {
+            let block = blocks::Block::of(account, at_ms, t);
+            let lines: Vec<Value> = block
+                .limits
+                .iter()
+                .map(|limit| {
+                    json!({
+                        "mark": segs_value(std::slice::from_ref(&limit.mark), t),
+                        "label": limit.label,
+                        "figure": segs_value(&limit.figure, t),
+                    })
+                })
+                .collect();
+            json!({
+                "provider": block.provider.id(),
+                "names": block.names,
+                "plan": block.plan,
+                "asking": block.asking,
+                "state": segs_value(&block.state[0], t),
+                "lines": lines,
+                "own": block.own,
+                "extras": block.extras.iter().map(|item| segs_value(item, t)).collect::<Vec<_>>(),
+                "reason": block.reason,
+                "details": details_of(account, at_ms, t),
+            })
+        })
+        .collect()
+}
+
+fn details_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
+    let t = ctx.theme;
+    view.rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Agent(agent) => Some(agent.index),
+            _ => None,
+        })
+        .map(|index| {
+            let agent = &view.s.agents[index];
+            let sections: Vec<Value> = detail_sections(view, index, ctx, at_ms)
+                .iter()
+                .map(|section| {
+                    let fields: Vec<Value> = section
+                        .fields
+                        .iter()
+                        .map(|f| json!([f.label, f.value, f.role.page_name()]))
+                        .collect();
+                    json!({ "title": section.title, "fields": fields })
+                })
+                .collect();
+            let title = card_title(t, "DETAILS", Some(truncate(&clean(&agent.name), 40)));
+            json!({ "row_id": agent.id, "title": segs_value(&title, t), "sections": sections })
+        })
+        .collect()
+}
+
+/// EVENTS, HELPERS and COVERAGE as the terminal writes each line before it
+/// fits the line to its card.
+fn cards_value(s: &Snapshot, ctx: &ViewContext, at_ms: u64) -> Value {
+    let t = ctx.theme;
+    let events: Vec<Value> = sorted_events(s)
+        .into_iter()
+        .take(EVENTS_MAX)
+        .map(|event| segs_value(&event_segs(event, at_ms, t, 0), t))
+        .collect();
+    let helpers: Vec<Value> = s
+        .helpers
+        .iter()
+        .map(|helper| {
+            Value::Array(
+                helper_segs(helper, t)
+                    .iter()
+                    .map(|seg| seg_value(seg, t))
+                    .collect(),
+            )
+        })
+        .collect();
+    let coverage: Vec<Value> = coverage_items(s, ctx.interval, t)
+        .iter()
+        .map(|segs| segs_value(segs, t))
+        .collect();
+    json!({
+        "events_title": segs_value(&card_title(t, "EVENTS", None), t),
+        "no_events": seg_value(&seg("No starts or exits since TTAM opened.", t.s(Role::Shade)), t),
+        "events": events,
+        "helpers_title": segs_value(&card_title(t, "HELPERS", Some("not counted as agents".into())), t),
+        "helpers": helpers,
+        "coverage_title": segs_value(&coverage_title(s, t), t),
+        "coverage": coverage,
+    })
+}
+
+/// What CONTEXT and LAST say in each agent row in the terminal's narrowest
+/// forms, without the meter, the output and the tool, as the page shows them
+/// in a narrow table.
+fn compact_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
+    let plan = ColumnPlan {
+        ctx: CtxMode::NoMeter,
+        tool: false,
+        ..plan_columns(view, ctx, UNLIMITED, 0)
+    };
+    view.rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Agent(agent) => Some(agent),
+            _ => None,
+        })
+        .map(|agent| {
+            let mut cells = serde_json::Map::new();
+            for col in [Col::Context, Col::Last] {
+                if plan.span(col).is_none() {
+                    continue;
+                }
+                let (segs, align) = cell(view, agent, &plan, col, UNLIMITED, ctx, at_ms);
+                cells.insert(
+                    col_id(col).into(),
+                    json!({ "align": align_id(align), "segs": segs_value(&segs, ctx.theme) }),
+                );
+            }
+            json!([view.s.agents[agent.index].id, cells])
+        })
+        .collect()
+}
+
+fn agent<'a>(s: &'a mut Snapshot, id: &str) -> &'a mut Agent {
+    s.agents
+        .iter_mut()
+        .find(|agent| agent.id == id)
+        .unwrap_or_else(|| panic!("no demo row {id}"))
+}
+
+/// The demo while no CPU rate is known, with every other value a cell can
+/// lack taken away from some row, and names and models as a provider may
+/// write them.
+fn unknowns() -> Snapshot {
+    let mut s = export::without_cpu_rates(snapshot_at(NOW));
+    {
+        let a = agent(&mut s, "claude-dev-72");
+        a.surface = None;
+        a.surface_source = None;
+        a.model = None;
+        a.project = Some(format!("{HOME}/Dev/scratch"));
+        a.started_at_ms = None;
+    }
+    {
+        let a = agent(&mut s, "claude-notes");
+        a.last_activity_ms = None;
+        a.last_tool = None;
+        a.usage.context_tokens = None;
+        a.effort = Some("minimal".into());
+    }
+    {
+        let a = agent(&mut s, "claude-sdk-docs");
+        a.model = Some("claude-sonnet-5-5-20261101[1m]".into());
+        a.effort = Some("  ".into());
+        a.surface = Some("A provider's own surface".into());
+        a.usage.context_capacity = Some(0);
+        a.usage.output_since_start = Some(1_500_000);
+        a.last_tool = Some("mcp__browser__tabs__open_page".into());
+    }
+    {
+        let a = agent(&mut s, "claude-ttam-ui-general");
+        a.agent_type = Some(a.name.clone());
+    }
+    agent(&mut s, "codex-personal-garden").profile = "Codex Default".into();
+    {
+        let a = agent(&mut s, "codex-work-release");
+        a.name = "Release\tchecklist".into();
+        a.last_tool = Some("commandExecution".into());
+    }
+    s.resources.retain(|r| r.owner.pid != 9001);
+    for r in &mut s.resources {
+        match r.owner.pid {
+            5520 => r.rss_bytes = 512 * 1024,
+            3812 => r.rss_bytes = 3 << 30,
+            _ => {}
+        }
+    }
+    s
+}
+
+/// Two rows without a context window, an output delta, a model or a
+/// project: the columns and the context cell that only such a table has.
+fn bare() -> Snapshot {
+    let mut s = snapshot_at(NOW);
+    s.agents
+        .retain(|a| ["codex-personal-garden", "codex-work-api"].contains(&a.id.as_str()));
+    {
+        let a = agent(&mut s, "codex-work-api");
+        a.model = None;
+        a.project = None;
+        a.last_activity_ms = None;
+        a.last_tool = None;
+        a.usage.context_tokens = None;
+        a.usage.output_since_start = None;
+        a.started_at_ms = Some(NOW - 13 * 86_400_000);
+    }
+    let pids: Vec<u32> = s.agents.iter().map(|a| a.owner.pid).collect();
+    s.resources.retain(|r| pids.contains(&r.owner.pid));
+    for r in &mut s.resources {
+        if r.owner.pid == 9001 {
+            r.cpu_percent = Some(150.0);
+            r.cpu_history = vec![40.0, 150.0];
+            r.rss_bytes = 1536 << 20;
+        } else {
+            // An f32 that reads 23.5 at one decimal, where the f64 of its
+            // JSON text reads 23.4.
+            r.cpu_percent = Some(23.45);
+        }
+    }
+    s.load_average = None;
+    s
+}
+
+type Set = Box<dyn Fn(&mut Agent, &mut ResourceUsage)>;
+
+/// Rows copied from the demo's `template`, each in a process of its own with
+/// the CPU and memory `set` gives it.
+fn rows_like(template: &str, rows: Vec<(String, Set)>) -> Snapshot {
+    let mut s = snapshot_at(NOW);
+    let base = agent(&mut s, template).clone();
+    let resource = |pid: u32| ResourceUsage {
+        owner: ProcessKey {
+            pid,
+            started: u64::from(pid) + 7_000,
+        },
+        cpu_percent: Some(0.0),
+        rss_bytes: 100 << 20,
+        cpu_history: Vec::new(),
+    };
+    s.agents.clear();
+    s.resources.clear();
+    for (n, (id, set)) in rows.into_iter().enumerate() {
+        let mut a = base.clone();
+        let mut r = resource(20_000 + n as u32);
+        a.name.clone_from(&id);
+        a.id = id;
+        a.owner = r.owner;
+        a.parent_id = None;
+        a.shared_with = None;
+        a.agent_type = None;
+        a.started_at_ms = Some(NOW - 3_600_000);
+        a.last_activity_ms = Some(NOW - 30_000);
+        set(&mut a, &mut r);
+        s.agents.push(a);
+        s.resources.push(r);
+    }
+    s
+}
+
+/// Values at the edges of the terminal's rules: the quiet rule, the age,
+/// context and CPU colours and every rounding of a cell, and text whose width
+/// only a cluster-aware count gets right.
+fn edges() -> Snapshot {
+    let ago = |ms: u64| NOW - ms;
+    let mut rows: Vec<(String, Set)> = vec![
+        (
+            "edge-thinking".into(),
+            Box::new(move |a, _| {
+                a.activity = Activity::Unknown;
+                a.liveness = Liveness::Reported;
+                a.last_activity_ms = Some(ago(QUIET_AFTER_MS));
+            }),
+        ),
+        (
+            "edge-unknown-quiet".into(),
+            Box::new(move |a, _| {
+                a.activity = Activity::Unknown;
+                a.liveness = Liveness::Reported;
+                a.last_activity_ms = Some(ago(QUIET_AFTER_MS));
+            }),
+        ),
+        (
+            "edge-working-quiet".into(),
+            Box::new(move |a, _| {
+                a.activity = Activity::Working;
+                a.liveness = Liveness::Reported;
+                a.last_activity_ms = Some(ago(QUIET_AFTER_MS));
+            }),
+        ),
+        (
+            "edge-working-not-yet".into(),
+            Box::new(move |a, _| {
+                a.activity = Activity::Working;
+                a.liveness = Liveness::Reported;
+                a.last_activity_ms = Some(ago(QUIET_AFTER_MS - 1));
+            }),
+        ),
+    ];
+    // LAST and UP at each step of an age and of its colour.
+    let ages: [(u64, u64); 9] = [
+        (9_999, 59_999),
+        (10_000, 60_000),
+        (299_999, 3_599_999),
+        (300_000, 3_600_000),
+        (999, 35_999_999),
+        (1_000, 36_000_000),
+        (59_999, 86_399_999),
+        (60_000, 86_400_000 + 3_599_999),
+        (3_600_000, 864_000_000 - 1),
+    ];
+    for (n, (last, up)) in ages.into_iter().enumerate() {
+        rows.push((
+            format!("edge-age-{n}"),
+            Box::new(move |a, _| {
+                a.last_activity_ms = Some(ago(last));
+                a.started_at_ms = Some(ago(up));
+            }),
+        ));
+    }
+    rows.push((
+        "edge-age-long".into(),
+        Box::new(move |a, _| {
+            a.last_activity_ms = Some(ago(86_400_000 + 3_600_000));
+            a.started_at_ms = Some(ago(1_000 * 86_400_000));
+        }),
+    ));
+    // CONTEXT at each rounding of its share, its colour and its meter, with
+    // token counts and output deltas at each unit's edge.
+    let contexts: [(u64, u64, u64); 14] = [
+        (5, 1_000, 999),
+        (15, 1_000, 1_000),
+        (25, 1_000, 9_949),
+        (100, 1_000, 9_950),
+        (300, 1_000, 999_499),
+        (599, 1_000, 999_500),
+        (600, 1_000, 999_999),
+        (899, 1_000, 1_000_000),
+        (900, 1_000, 1_049_999),
+        (1_000, 1_000, 1_050_000),
+        (1_200, 1_000, 99_949_999),
+        (9_950, 1_000_000, 99_950_000),
+        (999_500, 2_000_000, 0),
+        (9_995_000, 20_000_000, 1),
+    ];
+    for (n, (used, capacity, out)) in contexts.into_iter().enumerate() {
+        rows.push((
+            format!("edge-ctx-{n}"),
+            Box::new(move |a, _| {
+                a.usage.context_tokens = Some(used);
+                a.usage.context_capacity = Some(capacity);
+                a.usage.output_since_start = Some(out);
+            }),
+        ));
+    }
+    // CPU and MEM at each rounding of a percentage, of a sparkline level and
+    // of a unit, and the colour's edge at 1%.
+    let cpus: [(f32, &[f32], u64); 10] = [
+        (0.99, &[0.99, 1.0], 0),
+        (1.0, &[1.785_714_3, 5.357_143], 1),
+        (0.95, &[8.928_572, 12.5], 1_023),
+        (0.05, &[16.071_428, 19.642_857], 1_024),
+        (9.95, &[23.214_285, 25.0], (1 << 20) - 1),
+        (99.94, &[30.0, 0.0], 1 << 20),
+        (99.95, &[99.95, 99.94], 1_048_051_712),
+        (99.96, &[0.0, 200.0], (1_000 << 20) - 1),
+        (100.0, &[100.0], 1_000 << 20),
+        (100.5, &[0.5; 9], 1_127_428_915),
+    ];
+    for (n, (cpu, history, rss)) in cpus.into_iter().enumerate() {
+        rows.push((
+            format!("edge-cpu-{n}"),
+            Box::new(move |_, r| {
+                r.cpu_percent = Some(cpu);
+                r.cpu_history = history.to_vec();
+                r.rss_bytes = rss;
+            }),
+        ));
+    }
+    // Surfaces cut to the terminal's 12 cells, and names, models, tools and
+    // projects whose clusters are wide, zero-width, combined or emoji.
+    let texts: [(&str, &str); 6] = [
+        ("ｶﾞｷﾞｸﾞｹﾞｺﾞｻﾞｼﾞ", "👩\u{200d}👩\u{200d}👧\u{200d}👦 family plan"),
+        (
+            "日本語のサーフェス",
+            "❤\u{fe0f} e\u{301}te\u{301} ⌚\u{fe0e}",
+        ),
+        ("👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽", "🇳🇱🇧🇪 1\u{fe0f}\u{20e3} नमस्ते"),
+        ("ｈｅｌｌｏ ｗｏｒｌｄ", "a\u{200b}b\u{ad}c\u{feff}d"),
+        (
+            "e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}",
+            "한국어 \u{1100}\u{1161}\u{11a8}",
+        ),
+        (
+            "ｶ\u{3099}ｷ\u{3099}ｸ\u{3099}ｹ\u{3099}ｺ\u{3099}ｻ\u{3099}ｼ\u{3099}",
+            "🧑🏽\u{200d}💻 ☝🏽 🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+        ),
+    ];
+    for (n, (surface, text)) in texts.into_iter().enumerate() {
+        rows.push((
+            format!("edge-text-{n}"),
+            Box::new(move |a, _| {
+                a.surface = Some(surface.into());
+                a.name = text.into();
+                a.model = Some(format!("{text}-5-5"));
+                a.last_tool = Some(format!("mcp__{text}__tool"));
+                a.project = Some(format!("{HOME}/Dev/{text}/src/{surface}"));
+            }),
+        ));
+    }
+    rows_like("claude-dev-72", rows)
+}
+
+/// Two homes with sessions on the same two host processes: each group draws
+/// its own line for the second host.
+fn two_homes() -> Snapshot {
+    let mut s = snapshot_at(NOW);
+    let base = agent(&mut s, "codex-work-release").clone();
+    let host = |pid: u32| ProcessKey {
+        pid,
+        started: u64::from(pid) + 7_000,
+    };
+    s.agents.clear();
+    s.resources.clear();
+    for (id, profile, pid) in [
+        ("work-one", "codex-work", 7_100),
+        ("work-two", "codex-work", 7_200),
+        ("personal-one", "codex-personal", 7_100),
+        ("personal-two", "codex-personal", 7_200),
+    ] {
+        let home = s.homes.iter().find(|home| home.label == profile).unwrap();
+        let mut a = base.clone();
+        a.id = id.into();
+        a.name = id.into();
+        a.home_id = home.id.clone();
+        a.conversation.home_id = home.id.clone();
+        a.profile = profile.into();
+        a.owner = host(pid);
+        s.agents.push(a);
+    }
+    for (pid, cpu) in [(7_100, 3.5), (7_200, 0.4)] {
+        s.resources.push(ResourceUsage {
+            owner: host(pid),
+            cpu_percent: Some(cpu),
+            rss_bytes: 200 << 20,
+            cpu_history: vec![cpu],
+        });
+    }
+    s
+}
+
+/// [`two_homes`] with both homes under one label: each group still draws its
+/// own line for the second host.
+fn two_homes_one_label() -> Snapshot {
+    let mut s = two_homes();
+    for home in s
+        .homes
+        .iter_mut()
+        .filter(|home| home.label == "codex-personal")
+    {
+        home.label = "codex-work".into();
+    }
+    for a in s
+        .agents
+        .iter_mut()
+        .filter(|a| a.profile == "codex-personal")
+    {
+        a.profile = "codex-work".into();
+    }
+    s
+}
+
+/// Codex's second home under the first one's label, and a row of a home that
+/// is not listed: groups follow `homes` and part by home, whatever the label.
+fn one_label() -> Snapshot {
+    let mut s = snapshot_at(NOW);
+    let personal = agent(&mut s, "codex-personal-garden").home_id.clone();
+    for home in s.homes.iter_mut().filter(|home| home.id == personal) {
+        home.label = "codex-work".into();
+    }
+    for a in s.agents.iter_mut().filter(|a| a.home_id == personal) {
+        a.profile = "codex-work".into();
+    }
+    let mut unlisted = agent(&mut s, "codex-work-release").clone();
+    unlisted.id = "unlisted-release".into();
+    unlisted.home_id = "codex-0000000000000009".into();
+    unlisted.conversation.home_id = unlisted.home_id.clone();
+    unlisted.profile = "a-codex-home".into();
+    s.agents.push(unlisted);
+    s
+}
+
+/// A row that reads another's context, in a table where no row has a known
+/// context window: the context cell is ten cells wide.
+fn shared_without_window() -> Snapshot {
+    let mut s = snapshot_at(NOW);
+    s.agents
+        .retain(|a| ["claude-dev-72", "claude-dev-72-reader"].contains(&a.id.as_str()));
+    for a in &mut s.agents {
+        a.usage.context_capacity = None;
+    }
+    let pids: Vec<u32> = s.agents.iter().map(|a| a.owner.pid).collect();
+    s.resources.retain(|r| pids.contains(&r.owner.pid));
+    s
+}
+
+/// One row with nothing but its state, its name and its process.
+fn lone() -> Snapshot {
+    let mut s = snapshot_at(NOW);
+    s.agents.retain(|a| a.id == "claude-dev-72");
+    let a = agent(&mut s, "claude-dev-72");
+    a.surface = None;
+    a.surface_source = None;
+    a.project = None;
+    a.model = None;
+    a.effort = None;
+    a.last_activity_ms = None;
+    a.last_tool = None;
+    a.started_at_ms = None;
+    a.usage.context_tokens = None;
+    a.usage.output_since_start = None;
+    s.resources.clear();
+    s
+}
+
+/// One terminal row with a last activity and no tool: SURFACE and LAST
+/// ACTIVITY are too narrow for their long headers.
+fn cli_row() -> Snapshot {
+    let mut s = snapshot_at(NOW);
+    s.agents.retain(|a| a.id == "claude-dev-72");
+    agent(&mut s, "claude-dev-72").last_tool = None;
+    s.resources.retain(|r| r.owner.pid == 3812);
+    s
+}
+
+fn empty(generation: u64) -> Snapshot {
+    let mut s = snapshot_at(NOW);
+    s.generation = generation;
+    s.agents.clear();
+    s.resources.clear();
+    s
+}
+
+/// A snapshot with no rows, for the PLAN card of `accounts`.
+fn accounts_only(accounts: Vec<AccountUsage>) -> Snapshot {
+    let mut s = empty(4);
+    s.helpers.clear();
+    s.diagnostics.clear();
+    s.events.clear();
+    s.account_usage = accounts;
+    s
+}
+
+/// The demo's accounts beside each other provider's: Antigravity's model
+/// families, with a sign-in expired after a reading, one expired before any
+/// and one that names no account, Cursor's month and Grok's week.
+fn providers() -> Snapshot {
+    accounts_only(ttam_core::demo::with_providers_at(NOW).account_usage)
+}
+
+/// An account of `provider` on the home `profile`, read `read` ms ago.
+fn account(
+    provider: Provider,
+    profile: &str,
+    read: Option<u64>,
+    windows: Vec<UsageWindow>,
+) -> AccountUsage {
+    AccountUsage {
+        provider,
+        home_id: ttam_core::wire::home_id_in_style(provider, &format!("{HOME}/{profile}"), false),
+        profile: profile.into(),
+        same_account: None,
+        plan: None,
+        windows,
+        observed_at_ms: read.map(|ms| NOW - ms),
+        source: "invented".into(),
+        note: None,
+        status: ttam_core::model::AccountStatus::default(),
+        reset_credits: None,
+        sign_in: None,
+    }
+}
+
+/// Each limit cell's forms, and the CREDITS, RESETS and EXTRA cells: an
+/// account read 2 s ago with a scoped window read 3 h ago and resets whose
+/// latest read failed, a refused and a refreshing query with older
+/// readings, a live reading 20 minutes old with no resets left, no reading
+/// with resets of which one has expired since, no plan usage, a reached
+/// limit read from a cache, other periods and odd lengths.
+fn usage_states() -> Snapshot {
+    use ttam_core::demo::window;
+    use ttam_core::model::{Credits, ResetCredits, Resets};
+    const MIN: u64 = 60_000;
+    const HOUR: u64 = 60 * MIN;
+    let ago = |ms: u64| NOW - ms;
+    let ahead = |ms: u64| Some(NOW + ms);
+    let mut lagging = account(
+        Provider::Claude,
+        "claude",
+        Some(2_000),
+        vec![
+            window(None, 40.0, 300, ahead(2 * HOUR), ago(2_000)),
+            window(None, 20.0, 10_080, ahead(50 * HOUR), ago(2_000)),
+            window(Some("Fable"), 30.0, 10_080, ahead(50 * HOUR), ago(3 * HOUR)),
+            // Longer than any account's name: cut scope lines give room back.
+            window(
+                Some("Haiku with a long family name"),
+                70.0,
+                300,
+                ahead(HOUR),
+                ago(2_000),
+            ),
+        ],
+    );
+    lagging.plan = Some("max".into());
+    lagging.status.live = true;
+    let resets = |available, next_expires_at_ms, read| Resets {
+        available,
+        next_expires_at_ms,
+        observed_at_ms: ago(read),
+    };
+    lagging.reset_credits = Some(ResetCredits {
+        reading: Some(resets(12, ahead(239 * HOUR + 30 * MIN), HOUR)),
+        error: Some("the usage service answered 500".into()),
+        unavailable: None,
+    });
+    let mut failed = account(
+        Provider::Codex,
+        "codex-error",
+        Some(3 * HOUR),
+        vec![
+            window(None, 30.0, 300, ahead(HOUR), ago(3 * HOUR)),
+            window(None, 50.0, 10_080, ahead(70 * HOUR), ago(3 * HOUR)),
+        ],
+    );
+    failed.status.error = Some("the usage endpoint answered 503".into());
+    failed.status.retry_at_ms = ahead(2 * MIN + 5_000);
+    failed.plan = Some("pro_lite".into());
+    let mut refreshing = account(
+        Provider::Codex,
+        "work",
+        Some(10 * MIN),
+        vec![window(None, 12.0, 10_080, ahead(90 * HOUR), ago(10 * MIN))],
+    );
+    refreshing.status.refreshing = true;
+    let mut old = account(
+        Provider::Claude,
+        "claude-2",
+        Some(20 * MIN),
+        vec![
+            window(None, 150.0, 240, ahead(HOUR), ago(20 * MIN)),
+            window(None, 64.5, 10_080, None, ago(20 * MIN)),
+        ],
+    );
+    old.status.live = true;
+    old.reset_credits = Some(ResetCredits {
+        reading: Some(resets(0, None, 20 * MIN)),
+        ..ResetCredits::default()
+    });
+    let mut none = account(Provider::Claude, "claude-3", None, Vec::new());
+    none.reset_credits = Some(ResetCredits {
+        reading: Some(resets(1, Some(ago(MIN)), HOUR)),
+        ..ResetCredits::default()
+    });
+    let mut unavailable = account(Provider::Cursor, "cursor", None, Vec::new());
+    unavailable.status.unavailable = Some("an API key sign-in has no plan usage".into());
+    let mut limited = account(
+        Provider::Codex,
+        "codex-limited",
+        Some(HOUR),
+        vec![
+            window(None, 100.0, 300, ahead(2 * HOUR), ago(HOUR)),
+            window(None, 80.0, 10_080, ahead(30 * HOUR), ago(HOUR)),
+        ],
+    );
+    limited.status.limited = Some("five_hour".into());
+    limited.plan = Some("Team annual prepaid".into());
+    limited.status.credits = Some(Credits {
+        has_credits: false,
+        unlimited: true,
+        balance: None,
+    });
+    limited.status.extra_usage = Some("extra usage disabled".into());
+    let mut daily = window(None, 91.0, 1_440, ahead(5 * HOUR), ago(2_000));
+    daily.label = Some("Daily tokens".into());
+    let mut other = account(
+        Provider::Grok,
+        "grok",
+        Some(2_000),
+        vec![
+            daily,
+            window(None, 33.0, 43_200, ahead(400 * HOUR), ago(2_000)),
+        ],
+    );
+    other.status.live = true;
+    other.status.credits = Some(Credits {
+        has_credits: true,
+        unlimited: false,
+        balance: None,
+    });
+    other.status.extra_usage = Some("extra usage enabled".into());
+    let mut lone = account(
+        Provider::Antigravity,
+        "work",
+        Some(2_000),
+        vec![window(
+            Some("Gemini Models"),
+            45.0,
+            43_200,
+            ahead(300 * HOUR),
+            ago(2 * HOUR),
+        )],
+    );
+    lone.status.live = true;
+    let mut s = accounts_only(vec![
+        lagging,
+        failed,
+        refreshing,
+        old,
+        none,
+        unavailable,
+        limited,
+        other,
+        lone,
+    ]);
+    // The state changes EVENTS words in its own way, and the events it
+    // cannot name a row or a provider for.
+    let event = |ms: u64, kind, provider, label: &str, message: &str| ttam_core::model::Event {
+        at_ms: NOW - ms,
+        message: message.into(),
+        kind,
+        provider,
+        label: label.into(),
+        row_id: None,
+    };
+    s.events = vec![
+        event(
+            5_000,
+            EventKind::State,
+            Some(Provider::Claude),
+            "notes",
+            "notes: suspended",
+        ),
+        event(
+            9_000,
+            EventKind::State,
+            Some(Provider::Codex),
+            "Release",
+            "Release: compacting",
+        ),
+        event(
+            70_000,
+            EventKind::State,
+            Some(Provider::Grok),
+            "",
+            "a state change without a row",
+        ),
+        event(
+            4 * HOUR,
+            EventKind::Started,
+            None,
+            "  ",
+            "Started: an unnamed session",
+        ),
+        event(
+            26 * HOUR,
+            EventKind::Ended,
+            Some(Provider::Cursor),
+            "Composer",
+            "Composer ended",
+        ),
+    ];
+    s
+}
+
+/// What the resolver decides: two homes of one account where the newer
+/// shows, a tie that shows the first, a home without a reading beside one
+/// with, and a home of another account apart; each state of a home, a hold
+/// under a live reading and a query beside a cached one; scopes read 4:59
+/// and 5:00 before the reading; a reached window, one read well before the
+/// reading, one restarted since, and an account's own reason beside a window
+/// it names and without one.
+fn resolved() -> Snapshot {
+    use ttam_core::demo::window;
+    use ttam_core::model::HomeInfo;
+    const MIN: u64 = 60_000;
+    const HOUR: u64 = 60 * MIN;
+    let ahead = |ms: u64| Some(NOW + ms);
+    let codex = |profile: &str, read: Option<u64>, week: f64| {
+        let at = NOW - read.unwrap_or(0);
+        account(
+            Provider::Codex,
+            profile,
+            read,
+            vec![
+                window(None, 10.0, 300, ahead(HOUR), at),
+                window(None, week, 10_080, ahead(50 * HOUR), at),
+            ],
+        )
+    };
+    let joined = |rows: &mut [&mut AccountUsage]| {
+        let id = rows[0].home_id.clone();
+        for row in rows {
+            row.same_account = Some(id.clone());
+        }
+    };
+    let mut older = codex("older", Some(10 * MIN), 20.0);
+    let mut newer = codex("newer", Some(MIN), 30.0);
+    newer.status.live = true;
+    joined(&mut [&mut older, &mut newer]);
+    let mut tie_a = codex("tie-a", Some(3 * MIN), 40.0);
+    let mut tie_b = codex("tie-b", Some(3 * MIN), 60.0);
+    joined(&mut [&mut tie_a, &mut tie_b]);
+    let mut unread = codex("unread", None, 0.0);
+    unread.windows.clear();
+    let mut read = codex("read", Some(2 * MIN), 50.0);
+    joined(&mut [&mut unread, &mut read]);
+    let mut apart = codex("apart", Some(4 * MIN), 70.0);
+    apart.same_account = Some("codex:elsewhere".into());
+    let unseen = codex("unseen", Some(25 * MIN), 10.0);
+    let mut refused = codex("refused", Some(6 * MIN), 10.0);
+    refused.status.error = Some("the usage service turned the request away".into());
+    refused.status.retry_at_ms = ahead(2 * MIN);
+    let mut held = codex("held", Some(18_000), 10.0);
+    held.status.live = true;
+    held.status.retry_at_ms = ahead(MIN);
+    let mut asked = codex("asked", Some(14 * MIN), 10.0);
+    asked.status.refreshing = true;
+    let mut asking = codex("asking", None, 0.0);
+    asking.windows.clear();
+    asking.status.refreshing = true;
+    let mut unused = codex("unused", Some(3 * HOUR), 10.0);
+    unused.status.unusable = Some(ttam_core::model::Unusable::Expired);
+    let mut elsewhere = codex("elsewhere", None, 0.0);
+    elsewhere.windows.clear();
+    elsewhere.status.unusable = Some(ttam_core::model::Unusable::NotReadHere);
+    elsewhere.status.unavailable =
+        Some("The sign-in is kept in a synthetic vault, which TTAM does not read.".into());
+    let mut reached = codex("reached", Some(MIN), 100.0);
+    reached.windows[1].limited = Some("weekly_limit".into());
+    reached.windows[0].limited = Some("five_hour".into());
+    reached.windows[0].resets_at_ms = Some(NOW - MIN);
+    // A reached week read ten minutes before the reading: the mark, and the
+    // week's own age.
+    let mut reached_older = codex("reached-older", Some(MIN), 100.0);
+    reached_older.status.live = true;
+    reached_older.windows[1].limited = Some("weekly_limit".into());
+    reached_older.windows[1].observed_at_ms = NOW - 11 * MIN;
+    let mut named = codex("named", Some(MIN), 100.0);
+    named.status.limited = Some("seven_day".into());
+    let mut own = codex("own", Some(MIN), 40.0);
+    own.status.limited = Some("spend_cap".into());
+    own.status.credits = Some(ttam_core::model::Credits {
+        has_credits: true,
+        unlimited: false,
+        balance: None,
+    });
+    // The entry repeats a window's reason that names no period, and the
+    // window has reset since: the reason was the window's.
+    let mut repeated = codex("repeated", Some(MIN), 40.0);
+    repeated.windows[0].limited = Some("synthetic_lock".into());
+    repeated.windows[0].resets_at_ms = Some(NOW - MIN);
+    repeated.status.limited = Some("synthetic_lock".into());
+    let mut scoped = account(
+        Provider::Claude,
+        "claude",
+        Some(2_000),
+        vec![
+            window(None, 40.0, 300, ahead(2 * HOUR), NOW - 2_000),
+            window(
+                Some("Fable"),
+                30.0,
+                10_080,
+                ahead(50 * HOUR),
+                NOW - 2_000 - 299_000,
+            ),
+            window(
+                Some("Haiku"),
+                50.0,
+                10_080,
+                ahead(50 * HOUR),
+                NOW - 2_000 - 300_000,
+            ),
+        ],
+    );
+    scoped.status.live = true;
+    let mut s = accounts_only(vec![
+        scoped,
+        older,
+        tie_a,
+        unread,
+        apart,
+        newer,
+        tie_b,
+        read,
+        unseen,
+        refused,
+        held,
+        asked,
+        asking,
+        unused,
+        elsewhere,
+        reached,
+        reached_older,
+        named,
+        own,
+        repeated,
+    ]);
+    s.homes = s
+        .account_usage
+        .iter()
+        .map(|row| HomeInfo {
+            id: row.home_id.clone(),
+            provider: row.provider,
+            label: row.profile.clone(),
+            path: format!("{HOME}/{}", row.profile),
+            present: (row.profile != "unseen").then_some(true),
+        })
+        .collect();
+    s
+}
+
+/// One account of each provider on its default home, none of them read:
+/// which periods each provider's card shows without a reading. COVERAGE
+/// names a home by the home's name, and keeps the source of a provider TTAM
+/// does not know as it is.
+fn every_provider() -> Snapshot {
+    let mut s = accounts_only(
+        Provider::ALL
+            .into_iter()
+            .map(|provider| account(provider, provider.id(), None, Vec::new()))
+            .collect(),
+    );
+    s.diagnostics = Provider::ALL
+        .into_iter()
+        .flat_map(|provider| {
+            let id = provider.id();
+            [
+                ttam_core::model::Diagnostic::info(format!("{id}:{id}"), "the default home"),
+                ttam_core::model::Diagnostic::info(
+                    format!("{id}:{id}-work"),
+                    "a home that repeats it",
+                ),
+                ttam_core::model::Diagnostic::info(format!("{id}:Team"), "a home of its own name"),
+            ]
+        })
+        .chain([
+            ttam_core::model::Diagnostic::warning("example:work", "a provider TTAM does not know"),
+            ttam_core::model::Diagnostic::warning("collector:", "a source of no home"),
+        ])
+        .collect();
+    s
+}
+
+/// The snapshots the cases draw, but the demo, which is the JSON sample.
+/// Those for the agents table leave out the parts no cell reads.
+fn snapshots() -> Vec<(&'static str, Snapshot)> {
+    let mut named = vec![
+        ("wide", wide_at(NOW)),
+        ("unknowns", unknowns()),
+        ("bare", bare()),
+        ("empty", empty(4)),
+        ("collecting", empty(0)),
+        ("edges", edges()),
+        ("two homes", two_homes()),
+        ("two homes one label", two_homes_one_label()),
+        ("one label", one_label()),
+        ("shared without a window", shared_without_window()),
+        ("lone", lone()),
+        ("cli row", cli_row()),
+        // A Cursor CLI session among the other providers' rows.
+        ("more providers", ttam_core::demo::with_providers_at(NOW)),
+    ];
+    for (_, s) in &mut named {
+        s.helpers.clear();
+        s.diagnostics.clear();
+        s.events.clear();
+        s.account_usage.clear();
+    }
+    named.extend([
+        ("providers", providers()),
+        ("usage states", usage_states()),
+        ("resolved", resolved()),
+        ("every provider", every_provider()),
+    ]);
+    named
+}
+
+const DEMO: &str = "json/snapshot-demo.json";
+
+/// Rows whose activity the wire carries as a value no build of TTAM writes
+/// today, by snapshot.
+fn unfamiliar(snapshot: &str) -> &'static [(&'static str, &'static str)] {
+    match snapshot {
+        "edges" => &[("edge-thinking", "thinking")],
+        _ => &[],
+    }
+}
+
+fn cases() -> Vec<Case> {
+    let case = |name, snapshot, at_ms, utc_offset_s| Case {
+        name,
+        snapshot,
+        at_ms,
+        utc_offset_s,
+        waiting: None,
+    };
+    let waiting = |name, snapshot, subject| Case {
+        waiting: Some((subject, NOW - 12_400)),
+        ..case(name, snapshot, NOW, 0)
+    };
+    vec![
+        case("demo", DEMO, NOW, 0),
+        case("demo, 16 minutes later", DEMO, NOW + 16 * 60_000, 0),
+        case("wide", "wide", NOW, 0),
+        case(
+            "unknowns, an hour east of UTC",
+            "unknowns",
+            NOW + 1_500,
+            3_600,
+        ),
+        case("bare", "bare", NOW, 0),
+        case("empty", "empty", NOW, 0),
+        case("collecting", "collecting", NOW, 0),
+        waiting("waiting", DEMO, "codex:spare"),
+        waiting(
+            "collecting, waiting",
+            "collecting",
+            "the folder /srv/share/a-home-with-a-long-name/.codex",
+        ),
+        case("edges", "edges", NOW, 0),
+        case("two homes", "two homes", NOW, 0),
+        case("two homes one label", "two homes one label", NOW, 0),
+        case("one label", "one label", NOW, 0),
+        case("shared without a window", "shared without a window", NOW, 0),
+        case("lone", "lone", NOW, 0),
+        case("cli row", "cli row", NOW, 0),
+        case("more providers", "more providers", NOW, 0),
+        case("providers", "providers", NOW, 0),
+        case("usage states", "usage states", NOW, 0),
+        case("resolved", "resolved", NOW, 0),
+        case("every provider", "every provider", NOW, 0),
+    ]
+}
+
+/// Paths as PROJECT shortens them by the home.
+fn paths() -> Vec<Value> {
+    let windows = r"C:\Users\Demo";
+    [
+        ("/home/demo", HOME),
+        ("/home/demo/Projects/ttam", HOME),
+        ("/home/demo/", "/home/demo/"),
+        ("/home/demox/notes", HOME),
+        ("/srv/home/demo/notes", HOME),
+        (r"c:\users\demo\src\app", windows),
+        (r"C:\Users\Demo", r"C:\Users\Demo\"),
+    ]
+    .into_iter()
+    .map(|(path, home)| {
+        json!({ "path": path, "home": home, "text": short_path(path, Some(home), usize::MAX) })
+    })
+    .collect()
+}
+
+/// A snapshot as the page receives it. `to_value` would widen each f32 to
+/// its f64 digits, which the wire never writes.
+fn wire(snapshot: &Snapshot) -> Value {
+    serde_json::from_str(&serde_json::to_string(snapshot).unwrap()).unwrap()
+}
+
+/// The wire of a named snapshot, with its unfamiliar values written in.
+fn patched(name: &str, snapshot: &Snapshot) -> Value {
+    let mut value = wire(snapshot);
+    for (id, activity) in unfamiliar(name) {
+        let rows = value["agents"].as_array_mut().unwrap();
+        let row = rows.iter_mut().find(|row| row["row_id"] == *id).unwrap();
+        row["activity"] = json!(activity);
+    }
+    value
+}
+
+/// What each formatter writes at both sides of each of its rounding and unit
+/// edges.
+fn formats() -> Value {
+    const DAY: u64 = 86_400_000;
+    let tokens_at = [
+        0,
+        999,
+        1_000,
+        1_049,
+        1_050,
+        1_051,
+        1_150,
+        9_949,
+        9_950,
+        9_951,
+        10_499,
+        10_500,
+        999_499,
+        999_500,
+        999_999,
+        1_000_000,
+        1_005_000,
+        1_015_000,
+        9_994_999,
+        9_995_000,
+        9_995_001,
+        10_050_000,
+        99_949_999,
+        99_950_000,
+        100_500_000,
+        9_007_199_254_740_991,
+    ];
+    let bytes_at = [
+        0,
+        1,
+        1_023,
+        1_024,
+        (1 << 20) - 1,
+        1 << 20,
+        (1 << 20) + (1 << 19) - 1,
+        (1 << 20) + (1 << 19),
+        (5 << 20) / 2,
+        1_048_051_712,
+        (1_000 << 20) - 1,
+        1_000 << 20,
+        (1_075 << 20) - 1,
+        1_075 << 20,
+        1_127_428_915,
+        9_007_199_254_740_991,
+    ];
+    let percent_at: [f32; 15] = [
+        0.0, 0.04, 0.05, 0.15, 0.25, 0.95, 0.99, 1.0, 9.95, 99.94, 99.95, 99.96, 100.0, 100.5,
+        101.5,
+    ];
+    let age_at = [
+        0,
+        999,
+        1_000,
+        59_999,
+        60_000,
+        3_599_999,
+        3_600_000,
+        3_660_000,
+        35_999_999,
+        36_000_000,
+        DAY - 1,
+        DAY,
+        DAY + 3_599_999,
+        DAY + 3_600_000,
+        10 * DAY - 1,
+        10 * DAY,
+        999 * DAY,
+        1_000 * DAY,
+    ];
+    json!({
+        "tokens": tokens_at.map(|n| json!([n, tokens(n)])),
+        "out_tokens": tokens_at.map(|n| json!([n, out_tokens(n)])),
+        "bytes": bytes_at.map(|n| json!([n, bytes(n)])),
+        "percent": percent_at.map(|v| json!([v, percent(v)])),
+        "cpu": percent_at.map(|v| json!([v, cpu_text(Some(v))])),
+        "age": age_at.map(|ms| json!([ms, age(ms)])),
+        "credits": credits_at().iter().map(|&text| json!([text, credit_balance(text)])).collect::<Vec<_>>(),
+    })
+}
+
+/// Credit balances at the edges of how a number can be written: exponents
+/// with leading zeros, at and past the bounds kept and past the integers the
+/// terminal parses, negative zero, a fraction that rounds up into one more
+/// digit or one more group, and text that is no number.
+fn credits_at() -> Vec<&'static str> {
+    vec![
+        "53137.25257",
+        "1200.5",
+        "-12345.5",
+        "2.5e16",
+        "0.5e-1",
+        "1e00000000000000000002",
+        "1e+00000000000000000002",
+        "1e-00000000000000000001",
+        "5e-0001",
+        "1e0000000000000000000000000000001000",
+        "1e0000000000000000000000000000001001",
+        "1e1000",
+        "1e1001",
+        "1e-1000",
+        "1e-1001",
+        "1e9223372036854775807",
+        "1e9223372036854775808",
+        "1e-9223372036854775808",
+        "1e-9223372036854775809",
+        "1e-0",
+        "1e+0",
+        "-0",
+        "-0.0",
+        "-0e5",
+        "-0.4",
+        "-0.5",
+        "+0",
+        "0.5",
+        "0.49",
+        ".5",
+        "5.",
+        "999.5",
+        "9999.4",
+        "9999.5",
+        "99999.5",
+        "999999.5",
+        "-9999.5",
+        "9.9995e3",
+        "0.00099995e7",
+        "00012345",
+        "123456789012345678901.5",
+        " 42 ",
+        "\t7\n",
+        "1,200",
+        "1e",
+        "1e+",
+        "1e+-1",
+        "1e--1",
+        "e5",
+        ".",
+        "-",
+        "+",
+        "",
+        "1.2.3",
+        "0x10",
+        "inf",
+        "NaN",
+    ]
+}
+
+/// Text in each class of cluster the terminal measures: wide, fullwidth and
+/// halfwidth, zero-width, combining and emoji sequences, with its width and
+/// how `truncate` cuts it at each width up to one past it.
+fn widths() -> Vec<Value> {
+    [
+        "plain ascii",
+        "\u{ff76}\u{ff9e}\u{ff77}\u{ff9e}\u{ff78}\u{ff9e}\u{ff79}\u{ff9e}\u{ff7a}\u{ff9e}\u{ff7b}\u{ff9e}\u{ff7c}\u{ff9e}",
+        "\u{ff76}\u{3099}\u{ff77}\u{3099}\u{ff78}\u{3099}",
+        "\u{30ab}\u{3099}\u{30ad}\u{3099}",
+        "日本語テキスト",
+        "ｈｅｌｌｏ",
+        "한국어 \u{1100}\u{1161}\u{11a8}",
+        "e\u{301}le\u{300}ve Z\u{351}\u{352}\u{353}",
+        "a\u{200b}b\u{ad}c\u{feff}d\u{200d}e",
+        "a\u{7}b\u{1b}c",
+        "👩\u{200d}👩\u{200d}👧\u{200d}👦 family",
+        "👍🏽 ok ☝🏽",
+        "❤\u{fe0f} ❤ ❤\u{fe0f}\u{200d}🔥 ❤\u{200d}🔥",
+        "⌚\u{fe0e} ⌚ ⌚\u{fe0f}",
+        "1\u{fe0f}\u{20e3} #\u{fe0f}\u{20e3} 1\u{20e3}",
+        "🇳🇱🇧🇪 🇳",
+        "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} flag",
+        "🧑🏽\u{200d}💻 dev",
+        "नमस्ते क्षत्रिय",
+        "กำ ไทย",
+        "لا عربي",
+        "葛\u{e0100} 漢\u{fe00}",
+        "abc日本😀x",
+        "↳ ▍━╌▁█ ·…",
+    ]
+    .into_iter()
+    .map(|text| {
+        let width = tw(text);
+        let cuts: Vec<String> = (0..=width + 1).map(|cells| truncate(text, cells)).collect();
+        json!({ "text": text, "width": width, "cuts": cuts })
+    })
+    .collect()
+}
+
+fn fixture() -> String {
+    let mut named = serde_json::Map::new();
+    let mut by_name = HashMap::new();
+    for (name, snapshot) in snapshots() {
+        named.insert(name.into(), patched(name, &snapshot));
+        by_name.insert(name, snapshot);
+    }
+    by_name.insert(DEMO, snapshot_at(NOW));
+    let cases: Vec<Value> = cases()
+        .iter()
+        .map(|case| case_value(case, &by_name[case.snapshot], unfamiliar(case.snapshot)))
+        .collect();
+    let value = json!({
+        "column_order": COLUMN_ORDER.map(col_id),
+        "cases": cases,
+        "paths": paths(),
+        "formats": formats(),
+        "widths": widths(),
+        "end": end(),
+        "snapshots": named,
+    });
+    let mut out = String::new();
+    write_value(&mut out, &value, 0);
+    out + "\n"
+}
+
+/// What the terminal says around its confirmation to end a session, and the
+/// browser view's own words for what only it meets, which the page writes.
+fn end() -> Value {
+    use crate::confirm;
+    use ttam_core::kill;
+    let why = kill::UNOBSERVED;
+    json!({
+        "heading": confirm::HEADING,
+        "demo_note": confirm::DEMO_NOTE,
+        "demo_outcome": confirm::DEMO_OUTCOME,
+        "dwell_ms": confirm::DWELL.as_millis() as u64,
+        "cannot": [[why, confirm::cannot(why)]],
+        "cancelled": [[null, confirm::cancelled(None)], [why, confirm::cancelled(Some(why))]],
+        "ending": [[4242, confirm::ending(4242)]],
+        "gone": kill::Refusal::NoMatch(String::new()).brief(),
+        "gone_from": [["work", confirm::unobserved_in("work")]],
+        "nothing_else": confirm::ends_text(&kill::Ends::default()),
+        "refusals": confirm::PAGE_REFUSALS.into_iter().map(|(reason, why)| (reason.to_owned(), json!(why))).collect::<serde_json::Map<_, _>>(),
+        "no_answer": confirm::PAGE_NO_ANSWER,
+        "unknown": confirm::PAGE_UNKNOWN,
+    })
+}
+
+/// `value` indented down to the depth of a table row or a snapshot's agent,
+/// each deeper value on one line, so a changed cell shows as one changed row.
+fn write_value(out: &mut String, value: &Value, depth: usize) {
+    const OPEN: usize = 4;
+    let indent = |depth: usize| "  ".repeat(depth);
+    let mut list = |open: char, close: char, items: Vec<(Option<&String>, &Value)>| {
+        out.push(open);
+        out.push('\n');
+        let count = items.len();
+        for (index, (name, item)) in items.into_iter().enumerate() {
+            out.push_str(&indent(depth + 1));
+            if let Some(name) = name {
+                out.push_str(&Value::String(name.clone()).to_string());
+                out.push_str(": ");
+            }
+            write_value(out, item, depth + 1);
+            out.push_str(if index + 1 < count { ",\n" } else { "\n" });
+        }
+        out.push_str(&indent(depth));
+        out.push(close);
+    };
+    match value {
+        Value::Array(items) if depth < OPEN && !items.is_empty() => {
+            list('[', ']', items.iter().map(|item| (None, item)).collect());
+        }
+        Value::Object(fields) if depth < OPEN && !fields.is_empty() => {
+            list('{', '}', fields.iter().map(|(k, v)| (Some(k), v)).collect());
+        }
+        _ => out.push_str(&value.to_string()),
+    }
+}
+
+const WIDTHS: &str = "web/widths.js";
+
+/// What the terminal's width rule says of each code point, found by asking
+/// `gw` itself: unicode-width's own width of the character alone, and how it
+/// joins the characters around it in one cluster. The bits are those of
+/// web/cells.js.
+fn width_class(c: char) -> u8 {
+    let gw = |text: String| gw(&text);
+    let sound_mark = u8::from(matches!(c, '\u{ff9e}' | '\u{ff9f}'));
+    let alone = gw(c.to_string()) as u8 - sound_mark;
+    let after = |tail: &str| gw(format!("{c}{tail}"));
+    let woman = "\u{200d}\u{1f469}";
+    let presentation = if alone == 0 {
+        after("\u{fe0f}") == 2
+    } else {
+        after(&format!("\u{fe0f}{woman}")) == 2
+    };
+    let modifier_base = alone > 0 && after("\u{1f3fb}") == 2;
+    let text_presentation = alone != 1 && after("\u{fe0e}") == 1;
+    let emoji = alone == 2 && after(woman) == 2 && !matches!(c, '\u{1f3fb}'..='\u{1f3ff}');
+    alone
+        | u8::from(emoji) << 2
+        | u8::from(presentation) << 3
+        | u8::from(modifier_base) << 4
+        | u8::from(text_presentation) << 5
+}
+
+/// web/widths.js: each run of code points with one class, as the distance
+/// from the previous run's start and the class.
+fn widths_module() -> String {
+    let (mut starts, mut classes) = (Vec::new(), Vec::new());
+    let mut at = 0u32;
+    let mut current = None;
+    for cp in 0..=0x10_ffffu32 {
+        let Some(c) = char::from_u32(cp) else {
+            continue;
+        };
+        let class = width_class(c);
+        if current != Some(class) {
+            starts.push((cp - at).to_string());
+            classes.push(class.to_string());
+            at = cp;
+            current = Some(class);
+        }
+    }
+    let list = |items: Vec<String>| {
+        let mut out = String::new();
+        for line in items.chunks(40) {
+            out.push_str("  ");
+            out.push_str(&line.join(", "));
+            out.push_str(",\n");
+        }
+        out
+    };
+    format!(
+        "// Generated by crates/ttam/src/ui/web_cells.rs from the terminal's own width rule, which is the\n\
+         // unicode-width crate's (MIT OR Apache-2.0, https://github.com/unicode-rs/unicode-width).\n\
+         // Refresh with `TTAM_BLESS=1 cargo test web_cells`.\n\n\
+         /** How far each run of code points starts after the one before. */\n\
+         export const STARTS = [\n{}];\n\n\
+         /** Each run's class: its width alone and how it joins a cluster, as web/cells.js reads it. */\n\
+         export const CLASSES = [\n{}];\n",
+        list(starts),
+        list(classes)
+    )
+}
+
+/// `text` as the committed `file`, a path from the repository's root, holds
+/// it, or the file written anew under `TTAM_BLESS`.
+fn assert_committed(file: &str, text: &str) {
+    let path = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join(file);
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
+        assert!(
+            std::env::var_os("TTAM_BLESS").is_some(),
+            "{file} changed; review and refresh with TTAM_BLESS=1 cargo test web_cells"
+        );
+        std::fs::write(&path, text).unwrap();
+    }
+}
+
+#[test]
+fn web_widths_match_the_committed_module() {
+    assert_committed(WIDTHS, &widths_module());
+}
+
+#[test]
+fn web_cells_match_the_committed_fixture() {
+    use ttam_core::wire::schema_check::{SNAPSHOT, Schemas};
+    let (strict, published) = (Schemas::load(), Schemas::published());
+    for (name, snapshot) in snapshots() {
+        strict.assert_valid(SNAPSHOT, None, &wire(&snapshot));
+        // An unfamiliar value is one the published contract allows.
+        published.assert_valid(SNAPSHOT, None, &patched(name, &snapshot));
+    }
+    assert_committed(FIXTURE, &fixture());
+}

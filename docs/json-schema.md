@@ -942,8 +942,9 @@ open set, and a consumer shows what it does not know.
 - `cargo test` validates the demo snapshot, the samples, every line of the recorded conversations,
   provider rows built from synthetic fixtures and the binary's `--demo --json`, `usage --json` and
   `query` output with a strict test validator
-  ([src/wire/schema_check.rs](../src/wire/schema_check.rs)). Strict mode rejects fields and enum
-  values the schema does not document, so a change in Rust must update the schema.
+  ([crates/ttam-core/src/wire/schema_check.rs](../crates/ttam-core/src/wire/schema_check.rs)).
+  Strict mode rejects fields and enum values the schema does not document, so a change in Rust must
+  update the schema.
 - `uv run --locked --script tools/schema/validate.py` checks the samples and every record of the
   recorded conversations with the reference `jsonschema` package. It prints only counts and JSON
   paths.
