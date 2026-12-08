@@ -710,8 +710,8 @@ pub(crate) mod tests {
                 },
                 // The checks before the act, and a synthetic act.
                 |target, _| {
-                    kill::checked(target)
-                        .map(|_| {
+                    kill::test_support::passes_checks(target)
+                        .map(|()| {
                             println!("ACTED");
                             TerminateReport {
                                 outcome: Termination::Ended,

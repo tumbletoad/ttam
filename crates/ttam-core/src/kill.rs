@@ -544,7 +544,7 @@ pub fn execute(target: &Target, stop: Stop) -> TerminateReport {
 /// arguments itself, whether it is the agent's own CLI is read again (see
 /// [`platform::refusal_by_arguments_now`] for why in this order). A command
 /// that gives up in them has sent nothing.
-pub fn checked(target: &Target) -> Result<platform::Armed, TerminateReport> {
+pub(crate) fn checked(target: &Target) -> Result<platform::Armed, TerminateReport> {
     crate::watch::collecting(|| {
         let armed = platform::arm(target.process)?;
         match platform::refusal_by_arguments_now(target.process, target.provider) {
@@ -586,7 +586,13 @@ pub mod test_support {
         }
     }
 
-    pub fn row(id: &str, session: &str, pid: u32, parent: Option<&str>, kind: RowKind) -> Agent {
+    pub(crate) fn row(
+        id: &str,
+        session: &str,
+        pid: u32,
+        parent: Option<&str>,
+        kind: RowKind,
+    ) -> Agent {
         Agent {
             id: id.into(),
             parent_id: parent.map(str::to_owned),
@@ -736,6 +742,12 @@ pub mod test_support {
     }
 
     pub const LINEAGE: &[u32] = &[600, 4242];
+
+    /// Whether every check before the act passes on `target`, without the
+    /// handle the act would go through.
+    pub fn passes_checks(target: &Target) -> Result<(), TerminateReport> {
+        checked(target).map(drop)
+    }
 }
 
 #[cfg(test)]

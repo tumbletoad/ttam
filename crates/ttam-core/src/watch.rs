@@ -561,7 +561,7 @@ pub mod test_support {
 
     /// One subject held by a test.
     #[derive(Debug)]
-    pub struct Held {
+    pub(super) struct Held {
         subject: String,
         /// Entered, released.
         state: Mutex<(bool, bool)>,

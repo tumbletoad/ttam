@@ -1750,9 +1750,11 @@ pub mod test_support {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     impl Sleeper {
         /// The core's own sleeper.
+        #[cfg(test)]
         pub(crate) const CHILD: &str = "platform::tests::sleeper_child";
 
-        pub fn start() -> Self {
+        #[cfg(test)]
+        pub(crate) fn start() -> Self {
             Self::run(std::env::current_exe().unwrap(), None, Self::CHILD)
         }
 
@@ -1806,7 +1808,8 @@ pub mod test_support {
         }
 
         /// A child that keeps one core busy, once it has begun.
-        pub fn spinning() -> Self {
+        #[cfg(test)]
+        pub(crate) fn spinning() -> Self {
             use std::io::BufRead;
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
