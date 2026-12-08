@@ -127,7 +127,8 @@ for people and coding agents alike.
   `ttam-Windows-X64` and `ttam-macOS-ARM64`, and the core's program `ttam-core` as
   `ttam-core-Linux-X64`, `ttam-core-Windows-X64` and `ttam-core-macOS-ARM64`.
 - `.github/workflows/release.yml` makes a GitHub release from a pushed version tag (`v` and
-  `Cargo.toml`'s version, on a commit on main), and rehearses it without publishing on a pull
+  `Cargo.toml`'s version, on a commit on main): an archive of `ttam` and one of `ttam-core` for
+  each platform, the JSON contract and `SHA256SUMS`. It rehearses it without publishing on a pull
   request that touches the packaging, the dependencies or the toolchain, and by hand.
 - A UI change shows its evidence: rendered, populated frames at several sizes
   (`cargo run --example render_frames`, `scripts/ui-review.ps1`), looked at, and compared by an
