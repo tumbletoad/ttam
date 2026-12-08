@@ -47,9 +47,9 @@ pub fn snapshot(
 ) -> Result<()> {
     let collected = one_shot(watch, GIVE_UP, || {
         collecting(|| -> Result<_> {
-            let mut config = load()?;
-            config.live_usage = Some(config.live_usage_for(false));
-            let mut collector = Collector::new(config, Admission::AtOnce);
+            let mut settings = load()?.settings;
+            settings.live_usage = Some(settings.live_usage_for(false));
+            let mut collector = Collector::new(settings, Admission::AtOnce);
             let snapshot = collector.collect_once();
             let collected = match &report {
                 Report::Explain { filter, json: true } => Collected::Report(Box::new(
@@ -144,9 +144,9 @@ pub fn usage(
 ) -> Result<()> {
     let report = one_shot(watch, GIVE_UP, || {
         collecting(|| -> Result<_> {
-            let mut config = load()?;
-            let live = !cached && config.live_usage_for(true);
-            Ok(crate::usage::collect(&mut config, live))
+            let mut settings = load()?.settings;
+            let live = !cached && settings.live_usage_for(true);
+            Ok(crate::usage::collect(&mut settings, live))
         })
     })?;
     print_usage(&report, json, out)
@@ -190,19 +190,14 @@ mod tests {
 
     /// A configuration with no home, which reads nothing of the machine.
     fn config() -> Config {
-        Config {
+        Config::unsaved(crate::settings::Settings {
             homes: Default::default(),
             interval: Duration::from_secs(1),
             diagnostics: vec![],
-            theme: "auto".into(),
             live_usage: Some(false),
             keychain: false,
             queries: Default::default(),
-            layout: Default::default(),
-            loaded_from: None,
-            save_path: None,
-            file: Default::default(),
-        }
+        })
     }
 
     /// Run the command `case` names, printing on `out`.

@@ -4,11 +4,11 @@ use crate::providers::t3_code::{
 };
 use crate::watch::Subject;
 use crate::{
-    config::Config,
     homes::{Looks, PassHomes},
     model::*,
     platform::{Platform, owner_process, process_label, provider_for_process, rejected_candidate},
     providers::Sessions,
+    settings::Settings,
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -52,7 +52,7 @@ fn show_usage(snapshot: &mut Snapshot, readings: &[AccountReading], at_ms: u64) 
 }
 
 pub struct Collector {
-    config: Config,
+    settings: Settings,
     platform: Platform,
     sessions: PerProvider<Box<dyn Sessions>>,
     generation: u64,
@@ -91,21 +91,21 @@ pub struct Collector {
 }
 impl Collector {
     /// A collector whose live passes admit usage queries as `admission` says.
-    pub fn new(config: Config, admission: Admission) -> Self {
-        crate::watch::collecting(|| Self::build(config, admission))
+    pub fn new(settings: Settings, admission: Admission) -> Self {
+        crate::watch::collecting(|| Self::build(settings, admission))
     }
-    fn build(config: Config, admission: Admission) -> Self {
-        let sign_ins = crate::sign_in::SignIns::from_env(config.keychain);
-        let live_usage = (config.live_usage == Some(true)).then(|| {
+    fn build(settings: Settings, admission: Admission) -> Self {
+        let sign_ins = crate::sign_in::SignIns::from_env(settings.keychain);
+        let live_usage = (settings.live_usage == Some(true)).then(|| {
             crate::live_usage::LiveUsageService::new(
                 sign_ins.user_home().map(Into::into),
-                config.homes.clone(),
-                &config.queries,
+                settings.homes.clone(),
+                &settings.queries,
             )
         });
-        let pending = PerProvider::from_fn(|p| crate::homes::pending(&config.homes[p]));
+        let pending = PerProvider::from_fn(|p| crate::homes::pending(&settings.homes[p]));
         Self {
-            config,
+            settings,
             pending,
             temp_dir: crate::homes::temp_dir(),
             platform: Platform::new(),
@@ -131,7 +131,7 @@ impl Collector {
     /// with the usage queries they started, and for which a rest longer
     /// than `gap` is a gap.
     pub fn with_stop(
-        config: Config,
+        settings: Settings,
         admission: Admission,
         stop: Arc<AtomicBool>,
         gap: Duration,
@@ -139,7 +139,7 @@ impl Collector {
         Self {
             stop,
             gap,
-            ..Self::new(config, admission)
+            ..Self::new(settings, admission)
         }
     }
     /// Whether the latest pass may be incomplete, so another one is worth
@@ -154,7 +154,7 @@ impl Collector {
     }
     /// The homes of the latest collection, also those found since start.
     pub fn homes(&self) -> &PerProvider<Vec<Home>> {
-        &self.config.homes
+        &self.settings.homes
     }
     /// One pass, starting the live usage queries that are due.
     pub fn collect(&mut self) -> Snapshot {
@@ -208,14 +208,16 @@ impl Collector {
                 .ok()
                 .map(|load| [load.one, load.five, load.fifteen]);
         }
-        snapshot.diagnostics.extend(self.config.diagnostics.clone());
+        snapshot
+            .diagnostics
+            .extend(self.settings.diagnostics.clone());
         snapshot.diagnostics.extend(process_snapshot.diagnostics);
         let mut processes = process_snapshot.processes;
         let usage_queries = process_snapshot.usage_queries;
         let missed = process_snapshot.missed;
         let mut looks = Looks::default();
         let mut gone = Vec::new();
-        for (provider, homes) in self.config.homes.iter_mut() {
+        for (provider, homes) in self.settings.homes.iter_mut() {
             crate::homes::settle(homes, &mut self.pending[provider], &mut looks);
             let in_use = crate::homes::in_use(provider, &processes, &missed);
             let pruned = crate::homes::prune(homes, in_use.as_ref(), &mut looks);
@@ -225,14 +227,14 @@ impl Collector {
             self.forget(*provider, home);
         }
         let adopted = crate::homes::adopt(
-            &mut self.config.homes,
+            &mut self.settings.homes,
             &processes,
             self.sign_ins.user_home(),
             &self.temp_dir,
             &mut looks,
         );
         snapshot.diagnostics.extend(adopted.diagnostics);
-        let homes = self.config.homes.clone();
+        let homes = self.settings.homes.clone();
         if let Some(service) = &mut self.live_usage {
             for (provider, homes) in homes.iter() {
                 service.set_homes(provider, homes);
@@ -702,7 +704,7 @@ impl History {
     }
 }
 pub fn start_worker(
-    config: Config,
+    settings: Settings,
     shared: Arc<Mutex<Snapshot>>,
     stop: Arc<AtomicBool>,
     refresh_usage: Arc<AtomicBool>,
@@ -710,8 +712,8 @@ pub fn start_worker(
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let _watched = watch.install();
-        let cadence = config.interval;
-        let mut collector = Collector::new(config, Admission::Queued);
+        let cadence = settings.interval;
+        let mut collector = Collector::new(settings, Admission::Queued);
         collector.refresh_usage = refresh_usage;
         collector.stop = Arc::clone(&stop);
         while !stop.load(Ordering::Relaxed) {
@@ -1116,7 +1118,7 @@ mod tests {
             origin: crate::model::Origin::Named,
         };
         std::fs::create_dir(tmp.path().join(".codex-a")).unwrap();
-        let config = Config {
+        let settings = Settings {
             homes: PerProvider::from_fn(|provider| match provider {
                 Provider::Claude => vec![home("claude", ".claude")],
                 Provider::Codex => vec![home("a", ".codex-a"), home("a", ".codex_a")],
@@ -1125,16 +1127,11 @@ mod tests {
             }),
             interval: Duration::from_secs(1),
             diagnostics: vec![],
-            theme: "auto".into(),
             live_usage: Some(false),
             keychain: false,
             queries: PerProvider::default(),
-            layout: Default::default(),
-            loaded_from: None,
-            save_path: None,
-            file: Default::default(),
         };
-        let homes = home_infos(&config.homes, &mut Looks::default());
+        let homes = home_infos(&settings.homes, &mut Looks::default());
         assert_eq!(homes.len(), 4);
         assert_eq!(homes[0].provider, Provider::Claude);
         assert_eq!(homes[0].present, Some(false));
@@ -1147,7 +1144,7 @@ mod tests {
         assert_eq!(homes[3].present, Some(true));
         let ids: HashSet<_> = homes.iter().map(|h| h.id.as_str()).collect();
         assert_eq!(ids.len(), 4);
-        assert_eq!(home_infos(&config.homes, &mut Looks::default()), homes);
+        assert_eq!(home_infos(&settings.homes, &mut Looks::default()), homes);
         assert!(
             homes
                 .iter()
@@ -1155,21 +1152,16 @@ mod tests {
         );
     }
 
-    fn synthetic_config(claude: Vec<Home>) -> Config {
+    fn synthetic_settings(claude: Vec<Home>) -> Settings {
         let mut homes = PerProvider::default();
         homes[Provider::Claude] = claude;
-        Config {
+        Settings {
             homes,
             interval: Duration::from_secs(1),
             diagnostics: vec![],
-            theme: "auto".into(),
             live_usage: Some(false),
             keychain: false,
             queries: PerProvider::default(),
-            layout: Default::default(),
-            loaded_from: None,
-            save_path: None,
-            file: Default::default(),
         }
     }
 
@@ -1355,7 +1347,8 @@ mod tests {
         const S: &str = "33333333-3333-4333-8333-333333333333";
         let tmp = tempfile::tempdir().unwrap();
         let home = made_home(tmp.path(), "home");
-        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let mut collector =
+            Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
         let cli = FakeCli::start(Some(&home));
         cli.register(&home, S);
         let key = cli.1.key;
@@ -1438,7 +1431,8 @@ mod tests {
         const PROBE: &str = "55555555-5555-4555-8555-555555555555";
         let tmp = tempfile::tempdir().unwrap();
         let home = made_home(tmp.path(), "home");
-        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let mut collector =
+            Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
         let (cli, probe) = (FakeCli::start(Some(&home)), FakeCli::start(Some(&home)));
         cli.register_with(&home, S, serde_json::json!({}));
         transcript(&home, S, NO_TURN);
@@ -1538,7 +1532,7 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let home = made_home(tmp.path(), "home");
             let mut collector =
-                Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+                Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
             let mut cli = FakeCli::start(Some(&home));
             cli.register_with(&home, S, idle.clone());
             let mut events = 0;
@@ -1569,7 +1563,8 @@ mod tests {
         const AFTER: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
         let tmp = tempfile::tempdir().unwrap();
         let home = made_home(tmp.path(), "home");
-        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let mut collector =
+            Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
         let cli = FakeCli::start(Some(&home));
         let start = now_ms() - 60_000;
         let ended = serde_json::json!({"status": "idle", "startedAt": start, "statusUpdatedAt": start + 4_000});
@@ -1587,7 +1582,7 @@ mod tests {
         assert_eq!(sessions(&snapshot), [BEFORE]);
         cli.register_with(&home, AFTER, ended);
         transcript(&home, AFTER, NO_TURN);
-        let mut fresh = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let mut fresh = Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
         pass(&mut fresh, &[]);
         for collector in [&mut collector, &mut fresh] {
             let snapshot = pass(collector, &[&cli]);
@@ -1609,7 +1604,8 @@ mod tests {
         const HELPER: &str = "88888888-8888-4888-8888-888888888888";
         let tmp = tempfile::tempdir().unwrap();
         let home = made_home(tmp.path(), "home");
-        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let mut collector =
+            Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
         let (row, helper) = (FakeCli::start(Some(&home)), FakeCli::start(Some(&home)));
         row.register_with(&home, ROW, serde_json::json!({}));
         prompted(&home, ROW);
@@ -1644,7 +1640,8 @@ mod tests {
         const S: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
         let tmp = tempfile::tempdir().unwrap();
         let home = made_home(tmp.path(), "home");
-        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let mut collector =
+            Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
         let cli = FakeCli::start(Some(&home));
         cli.register(&home, S);
         transcript(&home, S, NO_TURN);
@@ -1678,7 +1675,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (real, copy) = (made_home(tmp.path(), "real"), made_home(tmp.path(), "copy"));
         let mut collector = Collector::new(
-            synthetic_config(vec![real.clone(), copy.clone()]),
+            synthetic_settings(vec![real.clone(), copy.clone()]),
             Admission::Queued,
         );
         // Its environment is unknown. The copy registers it as S1; the real
@@ -1708,7 +1705,8 @@ mod tests {
         const S2: &str = "22222222-2222-4222-8222-222222222222";
         let tmp = tempfile::tempdir().unwrap();
         let home = made_home(tmp.path(), "home");
-        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let mut collector =
+            Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
         // Started with S1, since resumed to S2, which its registration names
         // behind more registrations than one cycle reads.
         let mut cli = FakeCli::start(Some(&home));
@@ -1737,7 +1735,8 @@ mod tests {
             path: tmp.path().join("later"),
             origin: crate::model::Origin::Named,
         };
-        let mut collector = Collector::new(synthetic_config(vec![home.clone()]), Admission::Queued);
+        let mut collector =
+            Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
         let cycle = |collector: &mut Collector| {
             let snapshot = collector.collect_from(
                 ProcessSnapshot {
@@ -1765,10 +1764,10 @@ mod tests {
     fn a_stopped_pass_starts_no_usage_query() {
         let tmp = tempfile::tempdir().unwrap();
         let home = made_home(tmp.path(), "claude");
-        let mut config = synthetic_config(vec![home]);
-        config.live_usage = Some(true);
-        config.queries[Provider::Claude].binary = Some(tmp.path().join("missing-claude"));
-        let mut collector = Collector::new(config, Admission::Queued);
+        let mut settings = synthetic_settings(vec![home]);
+        settings.live_usage = Some(true);
+        settings.queries[Provider::Claude].binary = Some(tmp.path().join("missing-claude"));
+        let mut collector = Collector::new(settings, Admission::Queued);
         collector.sign_ins = crate::sign_in::SignIns::new(None, None);
         let stop = Arc::clone(&collector.stop);
         let mut pass = || {
@@ -1800,9 +1799,9 @@ mod tests {
     fn a_pass_held_in_one_home_waits_for_that_home() {
         use crate::watch::{STILL, Watch};
         let tmp = tempfile::tempdir().unwrap();
-        let mut config = synthetic_config(vec![]);
-        config.homes[Provider::Codex] = vec![made_home(tmp.path(), "spare")];
-        let mut collector = Collector::new(config, Admission::Queued);
+        let mut settings = synthetic_settings(vec![]);
+        settings.homes[Provider::Codex] = vec![made_home(tmp.path(), "spare")];
+        let mut collector = Collector::new(settings, Admission::Queued);
         collector.sign_ins = crate::sign_in::SignIns::new(None, None);
         let watch = Watch::new();
         let hold = watch.hold("codex:spare");
@@ -1831,10 +1830,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let home = made_home(tmp.path(), "codex");
         crate::live_usage::tests::sign_in(&home.path, "synthetic-a");
-        let mut config = synthetic_config(vec![]);
-        config.homes[Provider::Codex] = vec![home.clone()];
-        config.live_usage = Some(true);
-        let mut collector = Collector::new(config, Admission::Queued);
+        let mut settings = synthetic_settings(vec![]);
+        settings.homes[Provider::Codex] = vec![home.clone()];
+        settings.live_usage = Some(true);
+        let mut collector = Collector::new(settings, Admission::Queued);
         collector.sign_ins = crate::sign_in::SignIns::new(None, None);
         collector.live_usage = collector
             .live_usage
@@ -1924,12 +1923,12 @@ mod tests {
                     record("session.json", "five_hour", at_ms, 81);
                 }
             }
-            let mut config = synthetic_config(vec![default.clone()]);
+            let mut settings = synthetic_settings(vec![default.clone()]);
             if service {
-                config.live_usage = Some(true);
-                config.queries[Provider::Claude].enabled = false;
+                settings.live_usage = Some(true);
+                settings.queries[Provider::Claude].enabled = false;
             }
-            let mut collector = Collector::new(config, Admission::Queued);
+            let mut collector = Collector::new(settings, Admission::Queued);
             collector.sign_ins = crate::sign_in::SignIns::new(Some(user.into()), None);
             collector.account_usage = AccountUsageCollector::with_cache_home(None);
             assert_eq!(collector.live_usage.is_some(), service);
@@ -1942,7 +1941,7 @@ mod tests {
                 at_ms: began_ms,
                 at: Instant::now(),
             };
-            let homes = collector.config.homes.clone();
+            let homes = collector.settings.homes.clone();
             let (passive, _) = collector.account_usage.collect(
                 &mut collector.sign_ins,
                 &homes,
@@ -2090,10 +2089,10 @@ mod tests {
     fn a_cached_pass_starts_no_usage_query() {
         let tmp = tempfile::tempdir().unwrap();
         let home = made_home(tmp.path(), "claude");
-        let mut config = synthetic_config(vec![home]);
-        config.live_usage = Some(true);
-        config.queries[Provider::Claude].binary = Some(tmp.path().join("missing-claude"));
-        let mut collector = Collector::new(config, Admission::Queued);
+        let mut settings = synthetic_settings(vec![home]);
+        settings.live_usage = Some(true);
+        settings.queries[Provider::Claude].binary = Some(tmp.path().join("missing-claude"));
+        let mut collector = Collector::new(settings, Admission::Queued);
         collector.sign_ins = crate::sign_in::SignIns::new(None, None);
         assert!(collector.queries_usage());
         let mut attempted = |usage| {
@@ -2117,14 +2116,14 @@ mod tests {
 
     #[test]
     fn usage_queries_need_live_usage_and_a_provider_queried() {
-        let mut config = synthetic_config(vec![]);
-        assert!(!Collector::new(config.clone(), Admission::Queued).queries_usage());
-        config.live_usage = Some(true);
-        assert!(Collector::new(config.clone(), Admission::Queued).queries_usage());
+        let mut settings = synthetic_settings(vec![]);
+        assert!(!Collector::new(settings.clone(), Admission::Queued).queries_usage());
+        settings.live_usage = Some(true);
+        assert!(Collector::new(settings.clone(), Admission::Queued).queries_usage());
         for provider in Provider::ALL {
-            config.queries[provider].enabled = false;
+            settings.queries[provider].enabled = false;
         }
-        assert!(!Collector::new(config, Admission::Queued).queries_usage());
+        assert!(!Collector::new(settings, Admission::Queued).queries_usage());
     }
 
     /// When a pass that begins `rest` after the latest complete pass of
@@ -2143,7 +2142,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let home = made_home(tmp.path(), "claude");
         let mut collector = Collector::with_stop(
-            synthetic_config(vec![home.clone()]),
+            synthetic_settings(vec![home.clone()]),
             Admission::Queued,
             Arc::default(),
             GAP,
@@ -2218,7 +2217,7 @@ mod tests {
                 cli
             });
             let mut collector = Collector::with_stop(
-                synthetic_config(vec![home.clone()]),
+                synthetic_settings(vec![home.clone()]),
                 Admission::Queued,
                 Arc::default(),
                 GAP,
@@ -2285,9 +2284,9 @@ mod tests {
             )
             .unwrap();
         }
-        let mut config = synthetic_config(vec![]);
-        config.homes[Provider::Codex] = vec![home];
-        let mut collector = Collector::new(config, Admission::Queued);
+        let mut settings = synthetic_settings(vec![]);
+        settings.homes[Provider::Codex] = vec![home];
+        let mut collector = Collector::new(settings, Admission::Queued);
         let codex = ProcessInfo {
             key: ProcessKey {
                 pid: 4_100_001,
@@ -2340,10 +2339,10 @@ mod tests {
         };
         crate::live_usage::tests::sign_in(&named.path, "synthetic-a");
         crate::live_usage::tests::sign_in(&found.path, "synthetic-b");
-        let mut config = synthetic_config(vec![]);
-        config.homes[Provider::Codex] = vec![named.clone(), found.clone()];
-        config.live_usage = Some(true);
-        let mut collector = Collector::new(config, Admission::Queued);
+        let mut settings = synthetic_settings(vec![]);
+        settings.homes[Provider::Codex] = vec![named.clone(), found.clone()];
+        settings.live_usage = Some(true);
+        let mut collector = Collector::new(settings, Admission::Queued);
         collector.sign_ins = crate::sign_in::SignIns::new(None, None);
         collector.live_usage = collector
             .live_usage
@@ -2444,10 +2443,10 @@ mod tests {
         for (home, account) in [(&named, "a"), (&sibling, "b"), (&adopted, "c")] {
             crate::live_usage::tests::sign_in(&home.path, &format!("synthetic-{account}"));
         }
-        let mut config = synthetic_config(vec![]);
-        config.homes[Provider::Codex] = vec![named.clone(), sibling.clone()];
-        config.live_usage = Some(true);
-        let mut collector = Collector::new(config, Admission::Queued);
+        let mut settings = synthetic_settings(vec![]);
+        settings.homes[Provider::Codex] = vec![named.clone(), sibling.clone()];
+        settings.live_usage = Some(true);
+        let mut collector = Collector::new(settings, Admission::Queued);
         collector.temp_dir = temp_dir;
         collector.sign_ins = crate::sign_in::SignIns::new(None, None);
         collector.live_usage = collector
@@ -2531,9 +2530,9 @@ mod tests {
         let (root, temp_dir) = homes_beside_temp(&tmp);
         let adopted = made_home(&root.join("launch"), "codex");
         let named = made_home(&root.join("share"), "named");
-        let mut config = synthetic_config(vec![]);
-        config.homes[Provider::Codex] = vec![named.clone()];
-        let mut collector = Collector::new(config, Admission::Queued);
+        let mut settings = synthetic_settings(vec![]);
+        settings.homes[Provider::Codex] = vec![named.clone()];
+        let mut collector = Collector::new(settings, Admission::Queued);
         collector.temp_dir = temp_dir;
         collector.sign_ins = crate::sign_in::SignIns::new(None, None);
         let pass = |collector: &mut Collector, processes: Vec<ProcessInfo>, missed: Missed| {
@@ -2582,7 +2581,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (root, temp_dir) = homes_beside_temp(&tmp);
         let home = made_home(&root, "adopted");
-        let mut collector = Collector::new(synthetic_config(vec![]), Admission::Queued);
+        let mut collector = Collector::new(synthetic_settings(vec![]), Admission::Queued);
         collector.temp_dir = temp_dir;
         let cli = FakeCli::start(Some(&home));
         cli.register(&home, S);
@@ -2628,10 +2627,10 @@ mod tests {
         };
         crate::live_usage::tests::sign_in(&outer.path, "synthetic-a");
         crate::live_usage::tests::sign_in(&inner.path, "synthetic-b");
-        let mut config = synthetic_config(vec![]);
-        config.homes[Provider::Codex] = vec![outer.clone(), inner.clone()];
-        config.live_usage = Some(true);
-        let mut collector = Collector::new(config, Admission::Queued);
+        let mut settings = synthetic_settings(vec![]);
+        settings.homes[Provider::Codex] = vec![outer.clone(), inner.clone()];
+        settings.live_usage = Some(true);
+        let mut collector = Collector::new(settings, Admission::Queued);
         collector.sign_ins = crate::sign_in::SignIns::new(None, None);
         collector.live_usage = collector
             .live_usage
@@ -2678,7 +2677,7 @@ mod tests {
                 ..made_home(&share, "gone")
             };
             let mut collector =
-                Collector::new(synthetic_config(vec![gone.clone()]), Admission::Queued);
+                Collector::new(synthetic_settings(vec![gone.clone()]), Admission::Queued);
             let cli = FakeCli::start(Some(&gone));
             cli.register(&gone, "44444444-4444-4444-8444-444444444444");
             let (rows, _) = decisions_about(&mut collector, vec![cli.1.clone()], cli.1.key);
@@ -2722,7 +2721,7 @@ mod tests {
             made_home(tmp.path(), "c"),
         );
         let mut collector = Collector::new(
-            synthetic_config(vec![a.clone(), b.clone(), c.clone()]),
+            synthetic_settings(vec![a.clone(), b.clone(), c.clone()]),
             Admission::Queued,
         );
         let cli = FakeCli::start(None);
@@ -2770,7 +2769,7 @@ mod tests {
         let (a, b) = (home("a"), home("b"));
         let run = |cli: &FakeCli| {
             let mut collector = Collector::new(
-                synthetic_config(vec![a.clone(), b.clone()]),
+                synthetic_settings(vec![a.clone(), b.clone()]),
                 Admission::Queued,
             );
             let snapshot = collector.collect_from(
@@ -2850,7 +2849,7 @@ mod tests {
             origin: crate::model::Origin::Named,
         };
         let mut collector = Collector::new(
-            synthetic_config(vec![configured.clone(), default.clone()]),
+            synthetic_settings(vec![configured.clone(), default.clone()]),
             Admission::Queued,
         );
         collector.sign_ins = crate::sign_in::SignIns::new(Some(user.clone()), None);
@@ -2980,11 +2979,11 @@ mod tests {
         let gone = home("gone", tmp.path().join("gone"));
         let unknown = home("unknown", tmp.path().join("share").join("unknown"));
         let homes = vec![there, unlisted, gone, unknown];
-        let mut config = synthetic_config(homes.clone());
+        let mut settings = synthetic_settings(homes.clone());
         // Another provider's home of the same label has a note of its own.
-        config.homes[Provider::Codex] =
+        settings.homes[Provider::Codex] =
             vec![home("unknown", tmp.path().join("share").join("codex"))];
-        let mut collector = Collector::new(config, Admission::Queued);
+        let mut collector = Collector::new(settings, Admission::Queued);
         let snapshot = collector.collect_from(
             ProcessSnapshot::default(),
             Instant::now(),
@@ -3050,7 +3049,7 @@ mod tests {
         let away = tmp.path().join("away");
         let b = made_home(&share, "b");
         let mut collector = Collector::new(
-            synthetic_config(vec![a.clone(), b.clone()]),
+            synthetic_settings(vec![a.clone(), b.clone()]),
             Admission::Queued,
         );
         let in_a = FakeCli::start(Some(&a));
@@ -3154,7 +3153,7 @@ mod tests {
         let away = tmp.path().join("away");
         let b = made_home(&share, "b");
         let mut collector = Collector::new(
-            synthetic_config(vec![a.clone(), b.clone()]),
+            synthetic_settings(vec![a.clone(), b.clone()]),
             Admission::Queued,
         );
         let cli = FakeCli::start(None);
@@ -3216,7 +3215,7 @@ mod tests {
         let share = tmp.path().join("share");
         let b = made_home(&share, "b");
         let mut collector = Collector::new(
-            synthetic_config(vec![a.clone(), b.clone()]),
+            synthetic_settings(vec![a.clone(), b.clone()]),
             Admission::Queued,
         );
         let cli = FakeCli::start(None);
@@ -3250,7 +3249,7 @@ mod tests {
             path: share.join(provider.id()),
             origin: crate::model::Origin::Named,
         };
-        let mut config = synthetic_config(Vec::new());
+        let mut settings = synthetic_settings(Vec::new());
         let processes: Vec<_> = [
             (Provider::Claude, "/tools/claude", vec!["claude"]),
             (Provider::Codex, "/tools/codex", vec!["codex"]),
@@ -3268,7 +3267,7 @@ mod tests {
         .into_iter()
         .enumerate()
         .map(|(n, (provider, executable, args))| {
-            config.homes[provider] = vec![home(provider)];
+            settings.homes[provider] = vec![home(provider)];
             ProcessInfo {
                 key: ProcessKey {
                     pid: 4_100_000 + n as u32,
@@ -3288,7 +3287,7 @@ mod tests {
             }
         })
         .collect();
-        let mut collector = Collector::new(config, Admission::Queued);
+        let mut collector = Collector::new(settings, Admission::Queued);
         collector.collect_from(
             ProcessSnapshot {
                 processes: processes.clone(),

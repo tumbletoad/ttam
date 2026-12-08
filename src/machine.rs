@@ -18,8 +18,8 @@ pub use query::run as query;
 pub use stream::run as stream;
 
 use crate::collector::Collector;
-use crate::config::Config;
 use crate::live_usage::Admission;
+use crate::settings::Settings;
 use crate::watch::Watch;
 use lines::Get;
 use std::io::Write;
@@ -91,7 +91,7 @@ pub(crate) enum Event {
 /// provider executable that live usage resolves, and an end must not wait
 /// for it: a collector being built has started no process.
 pub(crate) fn build(
-    config: Config,
+    settings: Settings,
     admission: Admission,
     ending: &Ending,
     gap: Duration,
@@ -103,7 +103,7 @@ pub(crate) fn build(
         // The passes read only once the collector is handed over, so what
         // they read and what building it reads are one watch.
         let _watched = watch.install();
-        let collector = Collector::with_stop(config, admission, stop, gap);
+        let collector = Collector::with_stop(settings, admission, stop, gap);
         let _ = events.send(Event::Ready(Box::new(collector)));
     })
     .map(drop)

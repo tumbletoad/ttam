@@ -24,6 +24,7 @@ pub mod once;
 pub mod platform;
 pub mod providers;
 mod secret;
+pub mod settings;
 pub mod sign_in;
 pub mod token_usage;
 pub mod ui;
