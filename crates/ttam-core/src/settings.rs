@@ -379,11 +379,14 @@ fn provider_homes(
         {
             return Err(one_account(provider, &other.label, &label));
         }
-        homes.push(Home {
-            label,
-            path,
-            origin: crate::model::Origin::Named,
-        });
+        crate::homes::enter(
+            &mut homes,
+            Home {
+                label,
+                path,
+                origin: crate::model::Origin::Named,
+            },
+        );
     }
     // The default homes and their siblings are in the user folder.
     let found = crate::watch::reading(crate::watch::Subject::UserFolder, || {

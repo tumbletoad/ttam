@@ -439,6 +439,20 @@ pub enum Added {
     Listed,
     /// [`HOMES_MAX`] homes are listed.
     Full,
+    /// It is outside the folder a test build is bounded to.
+    Outside,
+}
+
+/// The one way a home enters a list. A test build bounded to a folder
+/// ([`crate::test_support::HOMES`]) lists no home outside it, whatever found
+/// or named it.
+pub(crate) fn enter(homes: &mut Vec<Home>, home: Home) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    if !crate::test_support::admitted(&home.path) {
+        return false;
+    }
+    homes.push(home);
+    true
 }
 
 /// Add a home found without configuration at `path`, labelled after `name`
@@ -469,7 +483,9 @@ pub fn add(
         path,
         origin: if default { Origin::Named } else { origin },
     };
-    homes.push(home.clone());
+    if !enter(homes, home.clone()) {
+        return Added::Outside;
+    }
     Added::Added(home)
 }
 
@@ -570,7 +586,7 @@ fn adopt_outside_temp(
             };
             match add(provider, homes, path.to_path_buf(), None, user_home, origin) {
                 Added::Added(home) => adopted.added.push((provider, home)),
-                Added::Listed => {}
+                Added::Listed | Added::Outside => {}
                 Added::Full => {
                     missed.insert(format!("{shown}, beyond the {HOMES_MAX} homes collected"));
                 }

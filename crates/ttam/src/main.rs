@@ -437,7 +437,7 @@ fn run() -> Result<()> {
         settings.live_usage = Some(settings.live_usage_for(query));
         // Each exits the process itself at the end.
         match if query {
-            ttam_core::machine::query(settings)?
+            ttam_core::machine::query(settings, "ttam")?
         } else {
             ttam_core::machine::stream(settings)?
         } {}

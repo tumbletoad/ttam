@@ -39,7 +39,15 @@ signal-hook = "0.3"
 windows-sys = "0.61.2"
 tempfile = "3"
 
+# A pass is bound by system calls and file reads, not by the code these build,
+# so they are built for size: smaller binaries, and a pass measured no slower.
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "debuginfo"
+
+[profile.release.package.ttam-core]
+opt-level = "s"
+
+[profile.release.package.libsqlite3-sys]
+opt-level = "s"

@@ -2,11 +2,17 @@ use std::process::Command;
 
 use ttam_core::wire::schema_check;
 
+/// `ttam` isolated in `tmp`.
+fn ttam(tmp: &std::path::Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ttam"));
+    ttam_core::test_support::isolated(&mut command, tmp);
+    command
+}
+
+/// `ttam` with `args`, isolated in a folder of its own.
 fn run(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_ttam"))
-        .args(args)
-        .output()
-        .unwrap()
+    let tmp = tempfile::tempdir().unwrap();
+    ttam(tmp.path()).args(args).output().unwrap()
 }
 #[test]
 fn demo_json_is_a_versioned_snapshot_without_live_data() {
@@ -115,10 +121,10 @@ fn kill_is_the_one_documented_control() {
     }
 }
 
-/// A synthetic configuration with empty homes. The homes of this machine are
-/// still found, so its live sessions can appear as rows. Tests that pass
-/// `--yes` use only IDs that cannot name them: a PID of a child the test
-/// spawned (a number is only ever a PID) or a word that is not a hex prefix.
+/// A synthetic configuration with empty homes in `tmp`, to run isolated in
+/// it. Tests that pass `--yes` use only IDs that could not name a session
+/// even if one were seen: a PID of a child the test spawned (a number is
+/// only ever a PID) or a word that is not a hex prefix.
 fn empty_homes(tmp: &std::path::Path) -> Vec<String> {
     let config = tmp.join("config.toml");
     std::fs::write(&config, "").unwrap();
@@ -140,8 +146,7 @@ fn kill_refuses_without_a_terminal_or_with_demo_data_before_collecting() {
     let tmp = tempfile::tempdir().unwrap();
     let mut args = empty_homes(tmp.path());
     args.extend(["kill".into(), "no-such-agent".into()]);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let output = run(&args);
+    let output = ttam(tmp.path()).args(&args).output().unwrap();
     assert!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -165,8 +170,7 @@ fn kill_refuses_without_a_terminal_or_with_demo_data_before_collecting() {
     // even a regressed guard could not resolve a real session.
     let mut args = empty_homes(tmp.path());
     args.extend(["--json", "kill", "no-such-agent", "--yes"].map(String::from));
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let output = run(&args);
+    let output = ttam(tmp.path()).args(&args).output().unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("no output mode"));
 }
@@ -188,8 +192,7 @@ fn kill_refuses_a_pid_that_is_not_a_detected_agent() {
     let tmp = tempfile::tempdir().unwrap();
     let mut args = empty_homes(tmp.path());
     args.extend(["kill".into(), pid.clone(), "--yes".into()]);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let output = run(&args);
+    let output = ttam(tmp.path()).args(&args).output().unwrap();
     let running = sleeper.try_wait().unwrap().is_none();
     let _ = sleeper.kill();
     let _ = sleeper.wait();
@@ -225,21 +228,16 @@ fn explain_is_documented_passive_and_refuses_demo_data() {
     assert!(String::from_utf8_lossy(&demo.stderr).contains("explain needs live observation"));
 }
 
-/// `ttam` with a synthetic user home and configuration, so it finds no real
-/// provider home through the defaults or its own environment.
+/// `ttam` with `args` and a synthetic configuration, isolated in `tmp`.
 fn isolated(tmp: &std::path::Path, args: &[&str]) -> std::process::Output {
     let config = tmp.join("config.toml");
     if !config.exists() {
         std::fs::write(&config, "").unwrap();
     }
-    Command::new(env!("CARGO_BIN_EXE_ttam"))
+    ttam(tmp)
         .arg("--config")
         .arg(&config)
         .args(args)
-        .env("HOME", tmp)
-        .env("USERPROFILE", tmp)
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CODEX_HOME")
         .output()
         .unwrap()
 }

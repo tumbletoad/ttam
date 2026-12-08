@@ -1267,6 +1267,7 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "time",
+ "ttam-core",
  "ureq",
  "windows-sys 0.61.2",
  "zeroize",

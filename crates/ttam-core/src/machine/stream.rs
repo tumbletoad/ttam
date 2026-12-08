@@ -25,7 +25,7 @@ pub fn run(settings: Settings) -> io::Result<Infallible> {
     super::watch_signals(&ending)?;
     let output = Output::start(io::stdout(), ending.clone(), OUTPUT_STALL);
     let queued = output.clone();
-    exit.start(move |deadline| queued.drain(deadline));
+    exit.start("ttam", move |deadline| queued.drain(deadline));
     output.send(lines::hello());
     let watch = Watch::new();
     super::tell_waiting(&watch, &output, &ending, Arc::default())?;

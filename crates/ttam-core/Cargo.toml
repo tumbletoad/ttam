@@ -9,9 +9,15 @@ repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# Its own harness: the same executable is also the parent and the fake
+# provider processes it starts.
+[[test]]
+name = "lifecycle"
+harness = false
+
 [features]
-# The helpers the app's tests share with the core's own. Only the app's
-# dev-dependency turns it on.
+# The helpers the tests share: the core's integration tests and the app's
+# turn it on through their dev-dependency.
 test-support = ["dep:tempfile"]
 
 [dependencies]
@@ -38,4 +44,5 @@ signal-hook.workspace = true
 windows-sys = { workspace = true, features = ["Wdk_Storage_FileSystem", "Wdk_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_Threading", "Win32_UI_Shell"] }
 
 [dev-dependencies]
+ttam-core = { path = ".", features = ["test-support"] }
 tempfile.workspace = true
