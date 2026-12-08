@@ -16,23 +16,28 @@ for people and coding agents alike.
 - `docs/design.md`: what the code cannot say. Mostly facts about how each provider behaves, with
   the version and date they were observed.
 - `docs/json-schema.md` and `schemas/`: the JSON wire contract.
+- `docs/embedding.md`: TTAM Core for the author of an app that embeds it.
+- `docs/adding-a-provider.md`: the path through the code for a new agent app.
 - `docs/planning/`: what is planned and not yet built.
 
 ## Product
-- One app: one Rust codebase, one install and one shared backend (the collector), with several
-  entry points. `ttam` (terminal), `ttam explain` (why a session is shown, hidden or unknown),
-  `ttam kill` (end one session's process after confirmation), `ttam query` and `ttam stream` (the
-  JSON Lines machine interface) and `ttam web` (the browser view, which can end a session).
-- `ttam query` and `ttam stream` are the public machine interface for other tools. Keep them
-  generic: no logic for one particular consumer.
-- Linux first, Windows and macOS (Apple silicon) supported where validated. Sessions of Claude Code, Codex, Antigravity, the
-  Cursor CLI and the Grok CLI, hosted, nested and workflow agents included, and the plan usage of
-  Claude, Codex, Antigravity, Cursor and Grok accounts.
+- One Rust codebase: the core (`crates/ttam-core`, the collector, with the program `ttam-core` for
+  an app that embeds it) and the app built on it (`crates/ttam`), with the entry points `ttam`
+  (terminal), `ttam explain` (why a session is shown, hidden or unknown), `ttam kill` (end one
+  session's process after confirmation), `ttam query` and `ttam stream` (the JSON Lines machine
+  interface) and `ttam web` (the browser view, which can end a session).
+- `ttam-core query`, `ttam query` and `ttam stream` are the public machine interface: their lines
+  are what another app is promised, and the Rust library is not. Keep them generic: no logic for
+  one particular consumer.
+- TTAM strives to support Linux, Windows and macOS (Apple silicon) fully. Sessions of Claude Code,
+  Codex, Antigravity, the Cursor CLI and the Grok CLI, hosted, nested and workflow agents
+  included, and the plan usage of Claude, Codex, Antigravity, Cursor and Grok accounts.
 - Monitoring first, with deliberate management actions. Ending a session is the first action.
   Every action needs explicit user confirmation, verifies the exact process identity (PID plus
   native creation time) immediately before it acts, and never runs from a passive mode (`--once`,
-  `--json`, `doctor`, `explain`, `query`, `stream`). Launching agents, approval controls, hooks
-  and agent configuration edits stay out unless the owner decides otherwise.
+  `--json`, `doctor`, `explain`, `query`, `stream`) or from `ttam-core`. Launching agents,
+  approval controls, hooks and agent configuration edits stay out unless the owner decides
+  otherwise.
 - What is shown must be true. Identity, liveness, activity and historical metadata are distinct.
   Never infer a live agent from an mtime, a stale PID file, a process name alone, unfinished
   metadata or an open spawn edge. Show unknowns and coverage diagnostics when evidence is missing.

@@ -1,6 +1,6 @@
 # Roadmap
 
-TTAM is one app with one Rust backend and several entry points. Detection comes before new
+TTAM is a core and the app built on it, in one Rust codebase. Detection comes before new
 surfaces, and the wire contract is stable before others build on it. A provider is added only as
 far as its sessions and limits can be observed truthfully. What TTAM does today is in the
 [README](../../README.md) and the [guide](../guide.md); how it is released is in

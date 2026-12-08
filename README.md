@@ -9,6 +9,9 @@ context, and the CPU and memory of its process. It also shows how much of each a
 left, for Claude, Codex, Antigravity, Cursor and Grok. It runs beside the agents, also beside
 hosts such as T3 Code, and needs nothing installed into them.
 
+An app of your own can use the same: TTAM Core, the program `ttam-core`, finds the sessions and
+plan usage and answers in JSON Lines. See [TTAM Core in your app](docs/embedding.md).
+
 TTAM is an early alpha (0.x): see [Versioning](#versioning).
 
 ```text
@@ -146,11 +149,11 @@ miss.
 
 ## Platforms
 
-Linux is the primary target, and Windows is supported. Cursor CLI and Grok CLI sessions are
-observed on Windows and macOS only. On macOS (Apple silicon) TTAM shows the sessions of every agent
-app it knows, ends them and serves `ttam web` as on the other systems. The default
-collection interval is 1 second on Linux and macOS and 3 seconds on Windows, where asking which
-process holds a file costs more.
+TTAM supports Linux, Windows and macOS (Apple silicon). Cursor CLI and Grok CLI sessions are
+observed on Windows and macOS only. On macOS TTAM shows the sessions of every agent app it knows,
+ends those it can check and serves `ttam web` as on the other systems; it never ends a Cursor CLI
+or Grok CLI session. The default collection interval is 1 second on Linux and macOS and 3 seconds
+on Windows, where asking which process holds a file costs more.
 
 ## Documentation
 
@@ -159,8 +162,10 @@ process holds a file costs more.
 - [Account usage](docs/account-usage.md): when TTAM asks each provider, what it reads of a saved
   sign-in and what it sends, per provider, and `ttam usage`.
 - [JSON reference](docs/json-schema.md): `--json`, `explain --json`, `usage --json` and the lines
-  of `ttam query` and `ttam stream`, with the schemas in [schemas/](schemas/).
+  of `ttam query`, `ttam stream` and `ttam-core query`, with the schemas in [schemas/](schemas/).
 - [Design](docs/design.md): how each provider behaves, as observed, with its version and date.
+- [TTAM Core in your app](docs/embedding.md): the program `ttam-core` for an app that embeds TTAM.
+- [Adding a provider](docs/adding-a-provider.md): the path through the code for a new agent app.
 - [Roadmap](docs/planning/roadmap.md).
 - [AGENTS.md](AGENTS.md): how to build, test and contribute, for people and coding agents.
 

@@ -30,7 +30,8 @@ last reading and its age, never a guessed figure.
   redirected output) ask only with `--live-usage` or `[usage] live = true`, and then wait up to
   about 25 seconds.
 - **`ttam query`** asks only in a pass whose request permits it, and never waits; **`ttam stream`**
-  asks only when told to, as the one-shot modes do.
+  asks only when told to, as the one-shot modes do. **`ttam-core query`** asks as `ttam query`
+  does, and only when started with `--live-usage` ([TTAM Core](embedding.md#the-arguments)).
 - In the live view and the browser view, queries that start a provider's program, Claude Code's or
   Codex's, run one at a time, so a home can wait its turn; a one-shot pass starts them all at once.
   A row shows `◌` while its own query runs.
