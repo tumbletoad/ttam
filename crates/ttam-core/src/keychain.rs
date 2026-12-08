@@ -145,6 +145,10 @@ impl Keychain {
 
     /// [`Self::login`], read by `tool`.
     fn login_read_by(tool: &Path, on: bool, user_home: Option<&Path>) -> Option<Self> {
+        #[cfg(any(test, feature = "test-support"))]
+        if crate::test_support::bounded() {
+            return None;
+        }
         let file = user_home?
             .join("Library")
             .join("Keychains")
@@ -746,6 +750,49 @@ pub(crate) mod tests {
                 .unwrap();
         assert!(matches!(keychain.read(&items[1], 64, &[]), Read::NotFound));
         assert_eq!(runs(tool.path()), 1);
+    }
+
+    /// A login keychain in `user_home`, read by a stand-in in `tool` that
+    /// notes each run.
+    #[cfg(target_os = "macos")]
+    fn login_with_a_file(tool: &Path, user_home: &Path) -> Option<Keychain> {
+        holding(tool, None);
+        let folder = user_home.join("Library").join("Keychains");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("login.keychain-db"), "").unwrap();
+        Keychain::login_read_by(&tool.join("security"), true, Some(user_home))
+    }
+
+    /// A build bounded to a test's fixture reads no keychain, also where
+    /// the fixture holds a login keychain: no folder bounds the keychain.
+    /// Unbounded, the same home's keychain is read.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_bounded_build_reads_no_keychain() {
+        let (tool, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let keychain = login_with_a_file(tool.path(), home.path()).unwrap();
+        assert!(matches!(
+            keychain.read(&Item::cursor(), 64, &[]),
+            Read::NotFound
+        ));
+        assert_eq!(runs(tool.path()), 1);
+        let fixture = tempfile::tempdir().unwrap();
+        crate::test_support::bounded_child("keychain::tests::bounded_keychain", fixture.path());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "run by a_bounded_build_reads_no_keychain"]
+    fn bounded_keychain() {
+        let Some(fixture) = std::env::var_os(crate::test_support::HOMES) else {
+            return;
+        };
+        let fixture = Path::new(&fixture);
+        let tool = fixture.join("tool");
+        std::fs::create_dir(&tool).unwrap();
+        assert!(login_with_a_file(&tool, fixture).is_none());
+        assert!(Keychain::login(true, Some(fixture)).is_none());
+        assert_eq!(runs(&tool), 0);
     }
 
     /// The real tool, against a keychain file of the test's own, never the
