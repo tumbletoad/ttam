@@ -12064,6 +12064,9 @@ pub(crate) mod tests {
         assert_eq!(row.status.unusable, Some(Unusable::NotReadHere), "{row:?}");
         assert_eq!(row.status.error, None);
         assert_eq!(row.status.unavailable.as_deref(), Some(AGY_WORDS.keyring));
+        // The reason is what the account's line shows after "no reading:".
+        let why = row.status.unavailable.as_deref().unwrap();
+        assert!(!why.contains("no plan usage"), "{why}");
         assert_eq!(asked.load(Ordering::SeqCst), 0);
         let report = crate::usage::UsageReport::new(
             vec![crate::model::HomeInfo::of(
