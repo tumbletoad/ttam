@@ -1654,7 +1654,7 @@ pub(crate) fn creation_token(pid: u32) -> std::io::Result<Option<u64>> {
 
 /// Whether this process runs elevated, or `None` when its token cannot say.
 #[cfg(windows)]
-pub(crate) fn elevated() -> Option<bool> {
+pub fn elevated() -> Option<bool> {
     windows::elevated()
 }
 
