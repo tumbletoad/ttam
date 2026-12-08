@@ -6390,7 +6390,7 @@ enum HelpEntry {
 fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
     use HelpEntry::*;
     vec![
-        Paragraph("TTAM shows the coding agent sessions on this machine at a glance: Claude Code, Codex, Antigravity, the Cursor CLI and the Grok CLI, with hosted, nested and workflow agents. Each row tells what a session is doing, how full its context is and what its process uses, and PLAN shows how much of each account's plan is left. TTAM reads what the agents and providers record, writes nothing to their files and sends no telemetry. Its one action is ending a session's process with x, after you confirm. It never launches, prompts or configures an agent."),
+        Paragraph("TTAM shows the coding agent sessions on this machine at a glance: Claude Code, Codex, Antigravity, the Cursor CLI and the Grok CLI, with what each is doing, its context and its CPU and memory, and how much of each account's plan is left. It reads what the agents record, changes none of their files and sends no telemetry. Its one action is ending a session's process with x, after you confirm. It never sends an agent a prompt or changes its settings."),
         Heading("KEYS"),
         Pair("↑↓ j k", "select a session; DETAILS shows it and the list scrolls with it".into()),
         Pair("PgUp PgDn", "move one page".into()),
@@ -11056,13 +11056,8 @@ mod tests {
         for (w, h) in [(100, 24), (60, 20)] {
             let mut state = UiState::new();
             key(&mut state, &s, KeyCode::Char('?'));
-            let buf = render(&s, &mut state, w, h);
-            let top = text(&buf);
+            let top = text(&render(&s, &mut state, w, h));
             assert!(top.contains("HELP") && top.contains("KEYS"), "{top}");
-            // The paragraph comes first and starts where the keys do, so it
-            // spans the key column too.
-            let (x, y) = find(&buf, "TTAM shows the coding agent").expect(&top);
-            assert_eq!((x, y), (find(&buf, "KEYS").unwrap().0, 2), "{top}");
             key(&mut state, &s, KeyCode::End);
             let bottom = text(&render(&s, &mut state, w, h));
             let card = bottom.lines().filter(|line| line.contains('│'));

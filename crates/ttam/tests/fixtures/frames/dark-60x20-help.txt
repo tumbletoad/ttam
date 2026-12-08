@@ -2,19 +2,19 @@
  ╭ HELP · TTAM ───────────────────────────────────────────╮ 
  │ TTAM shows the coding agent sessions on this machine   │ 
  │ at a glance: Claude Code, Codex, Antigravity, the      │ 
- │ Cursor CLI and the Grok CLI, with hosted, nested and   │ 
- │ workflow agents. Each row tells what a session is      │ 
- │ doing, how full its context is and what its process    │ 
- │ uses, and PLAN shows how much of each account's plan   │ 
- │ is left. TTAM reads what the agents and providers      │ 
- │ record, writes nothing to their files and sends no     │ 
+ │ Cursor CLI and the Grok CLI, with what each is doing,  │ 
+ │ its context and its CPU and memory, and how much of    │ 
+ │ each account's plan is left. It reads what the agents  │ 
+ │ record, changes none of their files and sends no       │ 
  │ telemetry. Its one action is ending a session's        │ 
- │ process with x, after you confirm. It never launches,  │ 
- │ prompts or configures an agent.                        │ 
+ │ process with x, after you confirm. It never sends an   │ 
+ │ agent a prompt or changes its settings.                │ 
  │                                                        │ 
  │ KEYS                                                   │ 
  │ ↑↓ j k       select a session; DETAILS shows it and    │ 
  │              the list scrolls with it                  │ 
  │ PgUp PgDn    move one page                             │ 
- ╰───────────────────────────────────────── 1–16 of 91 ↓ ─╯ 
+ │ Home End     first or last session                     │ 
+ │ /            filter by name, project, model, state,    │ 
+ ╰───────────────────────────────────────── 1–16 of 89 ↓ ─╯ 
    ↑↓  scroll   any key  close   q  quit          ◐ 2 gaps  
