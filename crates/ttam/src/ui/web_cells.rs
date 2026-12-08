@@ -106,6 +106,7 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
         waiting: case
             .waiting
             .map(|(subject, since_ms)| ttam_core::watch::Stall::told(subject, since_ms)),
+        versions: Versions::running(),
     };
     let t = ctx.theme;
     let mut view = View::build(snapshot, "", case.at_ms);
