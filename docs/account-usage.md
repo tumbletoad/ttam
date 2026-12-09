@@ -27,7 +27,7 @@ row shows is the newest reading, whichever route gave it.
 
 1. **A fresh reading the agent app saved itself.** It costs nothing. Claude only: while Claude
    Code's [saved answer](#claude) or TTAM's own reading is under five minutes old, the scheduled
-   query waits; a check of the resets that is due, the first among them, and `u` still ask.
+   query waits; a check of the resets that is due, as the first one is, and `u` still ask.
 2. **TTAM's own web request** with the home's saved sign-in, from TTAM's own process: one or two
    HTTPS requests. A small program can run beside it: Apple's `security` tool to read a macOS
    keychain item, and on Windows `agy models` to renew an expired Antigravity sign-in.
@@ -258,7 +258,7 @@ redeems one.
   file, without the resets. The row shows the newer of that answer and TTAM's own. While a reading
   under five minutes old is shown the scheduled query waits. `u` still asks, and so does a check
   of the resets, once at start and then every ten minutes (30 for an account outside the resets
-  programme), which in web mode reads the usage with them.
+  programme), which asks the service for the usage along with them.
 - **An expired sign-in.** A token that has expired, expires within a minute, or that the service
   rejects, asks nothing. TTAM starts Claude Code once, which renews it as it asks its own usage,
   and does not use that answer. If the token was not renewed, TTAM waits 30 minutes, then an hour,
