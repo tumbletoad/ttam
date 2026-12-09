@@ -17,40 +17,47 @@ least cost that stays true, and never with a prompt or a model turn.
 | Grok | xAI's billing service with the saved sign-in | `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` |
 
 None of these endpoints is a documented public API. Each is what the provider's own clients ask,
-so a provider can change or refuse it at any time; the account then shows the error beside the
-last reading and its age, never a guessed figure.
+so a provider can change or refuse it at any time; the account then keeps its last reading and
+says why once that is no longer live, never a guessed figure.
 
 ## The order of routes
 
-TTAM reads an account's plan usage by four kinds of route, and prefers them in this order:
+TTAM reads an account's plan usage by four kinds of route, and asks by them in this order. What a
+row shows is the newest reading, whichever route gave it.
 
 1. **A fresh reading the agent app saved itself.** It costs nothing. Claude only: while Claude
-   Code's [saved answer](#claude), or TTAM's own reading, is under five minutes old, TTAM does not
-   ask the home.
-2. **TTAM's own web request** with the home's saved sign-in: one or two HTTPS requests from TTAM's
-   process, and no process started.
+   Code's [saved answer](#claude) or TTAM's own reading is under five minutes old, the scheduled
+   query waits; a check of the resets that is due, the first among them, and `u` still ask.
+2. **TTAM's own web request** with the home's saved sign-in, from TTAM's own process: one or two
+   HTTPS requests. A small program can run beside it: Apple's `security` tool to read a macOS
+   keychain item, and on Windows `agy models` to renew an expired Antigravity sign-in.
 3. **The provider's own program** in a private, short-lived process that is sent no prompt: the
    CPU and memory of a program's start, and its own startup work.
-4. **An older saved reading**, shown with its age, while no route answers.
+4. **The newest saved reading.** The row shows the newer of TTAM's own reading and one the agent
+   app saved, such as a Codex rollout written after the app-server answered, and one five minutes
+   old or more with its age.
 
-No route costs a model turn. So some routes that would answer are not taken: `agy` sends a slash
-command it does not know, such as `/usage`, to the model; the Grok CLI shows its usage only inside
-a session; and the Cursor CLI prints none. Each table below names a provider's routes in the order
-TTAM tries them, the sign-in each reads on Windows, Linux and macOS, and when TTAM goes on to the
-next.
+No route costs a model turn, and three programs are not asked. `agy -p=/usage` answers without a
+turn today, but `agy` sends a slash command it does not know to the model, so a version that
+drops or renames it would cost a turn. `grok usage --json` refused on the install observed, without
+a request: its help says the plan's usage needs Grok's background service. The Cursor CLI prints no
+usage. The design notes have what was observed for
+[Antigravity](design.md#antigravity-plan-usage) and [Grok](design.md#grok-plan-usage). Each table
+below names a provider's routes in the order TTAM tries them, the sign-in each reads on Windows,
+Linux and macOS, and when TTAM goes on to the next.
 
 **Claude**
 
 | Route | Sign-in | Goes on when |
 |---|---|---|
-| 1. Claude Code's saved answer in the account file | none | it is five minutes old |
-| 2. The profile and usage requests | Windows and Linux: the home's `.credentials.json`; macOS: its [keychain item](#the-macos-keychain) | TTAM may not use the sign-in, or three requests in a row cannot reach the service, one in a one-shot pass ([When Claude Code answers](#claude)); a [keychain item](#the-macos-keychain) the keychain withholds goes to 4 |
+| 1. Claude Code's saved answer in the account file | none | neither it nor TTAM's own reading is under five minutes old, a reset check is due, or `u` asks |
+| 2. The profile and usage requests | Windows and Linux: the home's `.credentials.json`; macOS: its [keychain item](#the-macos-keychain) | TTAM may not use the sign-in, as where Claude Code keeps it in Windows Credential Manager, or three requests in a row cannot reach the service, one in a one-shot pass ([When Claude Code answers](#claude)); a keychain item the keychain withholds goes to 4 |
 | 3. Claude Code in a private process | Claude Code's own | its query fails: the next waits five minutes |
-| 4. The older saved answer, the [status line export](#claude-codes-status-line-export) or TTAM's own last reading | none | no next route |
+| 4. The newer of Claude Code's saved answer, the [status line export](#claude-codes-status-line-export) and TTAM's own last reading | none | no next route |
 
-A token that has expired or that the service rejects is no reason to go on: TTAM starts Claude Code
-once to renew it, does not use its answer, and asks the service again
-([An expired sign-in](#claude)).
+A token that expires within a minute, or that the service rejects with a 401, is no reason to go
+on: TTAM starts Claude Code once to renew it and drops its answer. If the token changed, the web
+request follows at once; if not, the renewal wait applies ([An expired sign-in](#claude)).
 
 **Codex**
 
@@ -59,29 +66,30 @@ once to renew it, does not use its answer, and asks the service again
 | 3. `codex app-server` in a private process | Codex's own; TTAM reads only the account ID in the home's `auth.json`, on every system | its query fails: the next waits twice as long, up to five minutes |
 | 4. The [session rollouts](#cached-readings) | none | no next route |
 
-`codex app-server` is Codex's only live route, and a rollout under five minutes old does not hold
-it back.
+`codex app-server` is Codex's only live query, and a rollout never delays it. The row shows the
+newer of the two readings.
 
 **Antigravity**
 
 | Route | Sign-in | Goes on when |
 |---|---|---|
-| 2. Google's quota summary | Windows: the home's `antigravity-oauth-token`, else for the default home Credential Manager; Linux: the token file; macOS: the token file, else for the default home the keychain item ([What is read](#antigravity)) | no next route |
+| 2. Google's quota summary | Windows: the home's `antigravity-oauth-token`, else for the default home Credential Manager; Linux: the token file, not the Secret Service; macOS: the token file, else for the default home the keychain item ([What is read](#antigravity)) | no next route: only this request gives usage. On Windows an expired sign-in in the default home's Credential Manager entry starts `agy models`, at most once an hour, to renew it before TTAM asks again ([An expired sign-in](#antigravity)) |
 
 **Cursor**
 
 | Route | Sign-in | Goes on when |
 |---|---|---|
-| 2. Cursor's usage service | Windows: `auth.json` in `%APPDATA%\Cursor`, else `auth.dpapi`; Linux: `auth.json` in `~/.config/cursor`; macOS: the keychain item ([What is read](#cursor)) | no next route |
+| 2. Cursor's usage service | where the CLI keeps it ([What is read](#cursor)). Windows: `auth.json` in `%APPDATA%\Cursor`, then `auth.dpapi` where DPAPI is the store; Linux: `auth.json` in `~/.config/cursor`, not the Secret Service; macOS: the keychain item, or with `AGENT_CLI_CREDENTIAL_STORE=file` `auth.json` in `~/.config/cursor` | no next route. An expired sign-in shows `⊘ expired`: TTAM asks nothing and starts no CLI to renew it |
 
 **Grok**
 
 | Route | Sign-in | Goes on when |
 |---|---|---|
-| 2. xAI's billing service | the home's `auth.json`, on every system | no next route |
+| 2. xAI's billing service | the home's `auth.json`, on every system | no next route. An expired sign-in shows `⊘ expired`: TTAM asks nothing and starts no CLI to renew it ([Grok](#grok)) |
 
-Antigravity, Cursor and Grok have only the web request and save no reading TTAM reads. When it
-fails, the account shows the error beside TTAM's own last reading of this run, with its age.
+Antigravity, Cursor and Grok have only the web request and save no reading TTAM reads. After a
+failed request the account keeps TTAM's own last reading of this run
+([Whose reading it is](#whose-reading-it-is)).
 
 ## When TTAM asks
 
@@ -97,8 +105,8 @@ fails, the account shows the error beside TTAM's own last reading of this run, w
   does, and only when started with `--live-usage` ([TTAM Core](embedding.md#the-arguments)).
 - In the live view and the browser view, queries that start a provider's program, Claude Code's or
   Codex's, run one at a time, so a home can wait its turn; a one-shot pass starts them all at once,
-  and no Claude Code once it would have under 10 seconds left to answer. A row shows `◌` while its
-  own query runs.
+  and no Claude Code once it would have under 10 seconds left to answer, except with
+  `reset_credits = false` in `[claude]`. A row shows `◌` while its own query runs.
 - An account with no plan usage, such as an API key sign-in or a signed-out home, shows
   `⊘ no plan usage` and is asked again every 30 minutes.
 - A home whose folder is missing is not asked until it appears.
@@ -124,10 +132,10 @@ Cursor and Grok keep no cache TTAM reads, so with their queries off their accoun
 
 - A reading of any source is live while it is under five minutes old: TTAM's own query, Claude
   Code's saved answer, the Claude status line export or a Codex rollout. Older, it is a cached
-  reading with its age. Only TTAM's own reading of a Claude home and Claude Code's saved answer
-  also hold back the next query ([the order of routes](#the-order-of-routes)). A query of Claude
-  Code is dated when TTAM asked, but Claude Code may answer from its own saved reading: under a
-  minute old, or up to an hour old after its fetch failed.
+  reading with its age. Which readings also hold back the next query is in
+  [the order of routes](#the-order-of-routes). A query of Claude Code is dated when TTAM asked,
+  but Claude Code may answer from its own saved reading: under a minute old, or up to an hour old
+  after its fetch failed.
 - A reading belongs to the account signed in when it was taken. When another account signs in to
   a home, its earlier readings are dropped, an answer on its way is discarded and the home is asked
   again.
@@ -217,9 +225,11 @@ authentication work, and possibly configured app-scoped MCP servers. A home whos
 account is asked all the same, and the answer says whether one is signed in.
 
 A query of Codex, or of Claude Code, runs the provider's executable in a private, short-lived
-process that ends after 20 seconds with everything it started, or after 10 for a start of Claude
-Code that only renews a sign-in. TTAM lists it, and those of another TTAM, under HELPERS as a
-`TTAM usage query`, never as a session. No running agent is contacted.
+process. It has 20 seconds to answer, 10 for a start of Claude Code that only renews a sign-in.
+TTAM ends the process with everything it started once it has answered or its time is up; after a
+reading, Claude Code first gets up to three seconds to exit by itself. TTAM lists it, and those of
+another TTAM, under HELPERS as a `TTAM usage query`, never as a session. No running agent is
+contacted.
 `--binary ID=PATH` or `binary` in the provider's table picks the executable when it is not on PATH;
 Claude Code is also looked for in `~/.local/bin`. TTAM never runs an npm shell wrapper.
 
@@ -246,8 +256,9 @@ redeems one.
   without the `user:inference` and `user:profile` scopes shows `⊘ no plan usage`.
 - **Claude Code's saved answer.** Claude Code saves each usage answer it fetches in the account
   file, without the resets. The row shows the newer of that answer and TTAM's own. While a reading
-  under five minutes old is shown TTAM does not ask, except that it reads the resets once at
-  start and then every ten minutes (30 for an account outside the resets programme).
+  under five minutes old is shown the scheduled query waits. `u` still asks, and so does a check
+  of the resets, once at start and then every ten minutes (30 for an account outside the resets
+  programme), which in web mode reads the usage with them.
 - **An expired sign-in.** A token that has expired, expires within a minute, or that the service
   rejects, asks nothing. TTAM starts Claude Code once, which renews it as it asks its own usage,
   and does not use that answer. If the token was not renewed, TTAM waits 30 minutes, then an hour,
