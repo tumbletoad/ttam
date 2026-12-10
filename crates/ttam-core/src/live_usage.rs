@@ -109,11 +109,11 @@ const _: () = assert!(
         + CLEANUP.as_secs()
         <= ONE_SHOT_WAIT.as_secs()
 );
-/// Why a Claude home's reading by its usage service is no longer live once
-/// TTAM finds that it may not use the home's saved sign-in.
 /// Why a Claude home found only from a running process shows its sign-in
 /// expired: Claude Code is not started there to renew it.
 const FOUND_EXPIRED: &str = "Sign-in expired: the Claude Code that uses this home renews it. TTAM starts none in a home it found only from a running process.";
+/// Why a Claude home's reading by its usage service is no longer live once
+/// TTAM finds that it may not use the home's saved sign-in.
 const TO_CHILD: &str = "TTAM may no longer use this home's saved Claude sign-in, so Claude Code is asked for its usage instead.";
 /// Why an answer of Claude Code is not taken.
 const CHANGED: &str = "The saved Claude sign-in changed while Claude Code answered, so whose usage it read is not known; asked again.";

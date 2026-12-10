@@ -140,8 +140,9 @@ answers there too, for an item that lets the tool read it without confirmation.
 
 A home TTAM knows only because a running agent's environment names it may be another program's
 scratch folder, so TTAM starts no provider program in it: no `codex app-server`, and no Claude Code
-to ask usage or to renew a sign-in. Its row shows its saved reading with its age, and a note says
-how to add the home, after which it is asked as any other.
+to ask usage or to renew a sign-in. Where that leaves a home unasked, its row shows its saved reading
+with its age, and once none is live a note says how to add the home, after which it is asked as any
+other.
 
 - A Codex home found so is not asked.
 - A Claude home found so is asked with its saved sign-in. Without one TTAM may use, it is not asked
