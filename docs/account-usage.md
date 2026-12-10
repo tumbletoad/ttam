@@ -136,9 +136,24 @@ answers there too, for an item that lets the tool read it without confirmation.
   whose item is in the keychain is taken only where a read of the item once it answered finds the
   token and account read before it started; a read the keychain does not give takes nothing.
 
+## A home found from a running agent
+
+A home TTAM knows only because a running agent's environment names it may be another program's
+scratch folder, so TTAM starts no provider program in it: no `codex app-server`, and no Claude Code
+to ask usage or to renew a sign-in. Its row shows its saved reading with its age, and a note says
+how to add the home, after which it is asked as any other.
+
+- A Codex home found so is not asked.
+- A Claude home found so is asked with its saved sign-in. Without one TTAM may use, it is not asked
+  and the note says so. One that has expired or that the service rejects shows `expired` until the
+  agent using the home renews it. A service that cannot be reached is asked again, never read
+  through Claude Code.
+- Antigravity, Cursor and Grok start no program in such a home anyway.
+
 ## Codex
 
-Each Codex home gets a `codex app-server` that is asked only for initialization, `account/read`
+Each Codex home, except [one found only from a running agent](#a-home-found-from-a-running-agent),
+gets a `codex app-server` that is asked only for initialization, `account/read`
 with `refreshToken:false` and `account/rateLimits/read`. TTAM reads no token and asks for no
 forced refresh; to tell which account is signed in it reads only the account ID in the home's
 `auth.json`. The query permits Codex's normal startup in that home: logs, caches, its own
@@ -150,11 +165,6 @@ process that ends after 20 seconds with everything it started. TTAM lists it, an
 TTAM, under HELPERS as a `TTAM usage query`, never as a session. No running agent is contacted.
 `--binary ID=PATH` or `binary` in the provider's table picks the executable when it is not on PATH;
 Claude Code is also looked for in `~/.local/bin`. TTAM never runs an npm shell wrapper.
-
-Neither is started in a home TTAM found only from a running process, which may be another
-program's scratch folder, not even to renew a sign-in: its row keeps its saved reading and says how
-to add the home. A Claude home found so is still asked with its saved sign-in, and one that has
-expired waits until the agent using the home renews it.
 
 ## Claude
 
