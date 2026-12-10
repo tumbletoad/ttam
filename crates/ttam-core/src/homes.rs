@@ -498,19 +498,28 @@ pub struct Adopted {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// The system temporary directory, beneath which a process alone adds no
-/// home (see [`adopt`]).
-pub fn temp_dir() -> PathBuf {
-    canonical(std::env::temp_dir())
+/// The system's temporary folders, canonical, beneath which a process alone
+/// adds no home (see [`adopt`]): TTAM's own, and the shared ones another
+/// process's `TMPDIR` may name, such as `/private/tmp` while TTAM's own is
+/// beneath `/private/var/folders` on macOS.
+pub fn temp_roots() -> Vec<PathBuf> {
+    let mut roots = vec![std::env::temp_dir()];
+    if cfg!(unix) {
+        roots.extend(["/tmp", "/var/tmp"].map(PathBuf::from));
+    }
+    if cfg!(target_os = "macos") {
+        roots.push("/var/folders".into());
+    }
+    roots.into_iter().map(canonical).collect()
 }
 
-/// Add process-discovered homes outside `temp_dir`, canonical, which is
-/// [`temp_dir`] but in tests.
+/// Add process-discovered homes outside `temp_roots`, canonical, which are
+/// [`temp_roots`] but in tests.
 pub fn adopt(
     homes: &mut PerProvider<Vec<Home>>,
     processes: &[ProcessInfo],
     user_home: Option<&Path>,
-    temp_dir: &Path,
+    temp_roots: &[PathBuf],
     looks: &mut Looks,
 ) -> Adopted {
     let cwd = std::env::current_dir().ok();
@@ -518,7 +527,7 @@ pub fn adopt(
         let own = own_variable(provider)?;
         process_home(provider, Some(&own), cwd.as_deref(), user_home)
     });
-    adopt_outside_temp(homes, processes, user_home, temp_dir, &selected, looks)
+    adopt_outside_temp(homes, processes, user_home, temp_roots, &selected, looks)
 }
 
 /// `selected` is the home TTAM's own environment selects, which a process
@@ -528,12 +537,15 @@ fn adopt_outside_temp(
     homes: &mut PerProvider<Vec<Home>>,
     processes: &[ProcessInfo],
     user_home: Option<&Path>,
-    temp_dir: &Path,
+    temp_roots: &[PathBuf],
     selected: &PerProvider<Option<PathBuf>>,
     looks: &mut Looks,
 ) -> Adopted {
     let mut adopted = Adopted::default();
-    let temp_key = crate::wire::home_key(temp_dir);
+    let temp_keys: Vec<Vec<u8>> = temp_roots
+        .iter()
+        .map(|root| crate::wire::home_key(root))
+        .collect();
     for (provider, homes) in homes.iter_mut() {
         let selected = selected[provider]
             .clone()
@@ -557,7 +569,7 @@ fn adopt_outside_temp(
             if !named
                 && path
                     .ancestors()
-                    .any(|p| crate::wire::home_key(p) == temp_key)
+                    .any(|p| temp_keys.contains(&crate::wire::home_key(p)))
             {
                 continue;
             }
@@ -987,7 +999,7 @@ mod tests {
             &mut homes,
             &[process],
             Some(&user),
-            &temp_dir(),
+            &temp_roots(),
             &mut Looks::default(),
         );
         assert!(adopted.added.is_empty(), "{:?}", adopted.added);
@@ -1072,7 +1084,7 @@ mod tests {
             &mut homes,
             &processes,
             Some(&user),
-            &temp_dir,
+            std::slice::from_ref(&temp_dir),
             &PerProvider::default(),
             &mut Looks::default(),
         );
@@ -1110,7 +1122,7 @@ mod tests {
             &mut homes,
             &processes,
             Some(&user),
-            &temp_dir,
+            std::slice::from_ref(&temp_dir),
             &PerProvider::default(),
             &mut Looks::default(),
         );
@@ -1139,7 +1151,7 @@ mod tests {
             &mut homes,
             &processes,
             Some(&user),
-            &temp_dir,
+            std::slice::from_ref(&temp_dir),
             &PerProvider::default(),
             &mut Looks::default(),
         );
@@ -1155,7 +1167,7 @@ mod tests {
             &mut homes,
             &processes,
             Some(&user),
-            &temp_dir,
+            std::slice::from_ref(&temp_dir),
             &PerProvider::default(),
             &mut Looks::default(),
         );
@@ -1173,7 +1185,7 @@ mod tests {
             &mut homes,
             &processes,
             Some(&user),
-            &temp_dir,
+            std::slice::from_ref(&temp_dir),
             &PerProvider::default(),
             &mut Looks::default(),
         );
@@ -1268,7 +1280,7 @@ mod tests {
                 &mut homes,
                 &processes,
                 Some(&user),
-                &temp_dir,
+                std::slice::from_ref(&temp_dir),
                 &selected,
                 &mut Looks::default(),
             );
@@ -1355,7 +1367,7 @@ mod tests {
             &mut homes,
             &processes,
             None,
-            &temp_dir,
+            std::slice::from_ref(&temp_dir),
             &PerProvider::default(),
             &mut Looks::default(),
         );
@@ -1384,6 +1396,39 @@ mod tests {
             }
             assert_eq!(homes, expected, "{provider:?}");
         }
+    }
+
+    /// Another process's `TMPDIR` may point at a shared temporary folder
+    /// that TTAM's own is not beneath, as on macOS.
+    #[test]
+    fn a_process_adds_no_home_under_any_temporary_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let own = mkdir(&tmp.path().join("own-temp"));
+        let shared = mkdir(&tmp.path().join("shared-temp"));
+        let durable = mkdir(&tmp.path().join("accounts").join("team"));
+        let mut homes = PerProvider::default();
+        let processes = [
+            process("/tools/codex", Some(mkdir(&own.join("a")))),
+            process("/tools/codex", Some(mkdir(&shared.join("run").join("b")))),
+            process("/tools/codex", Some(durable.clone())),
+        ];
+        let adopted = adopt_outside_temp(
+            &mut homes,
+            &processes,
+            None,
+            &[own, shared],
+            &PerProvider::default(),
+            &mut Looks::default(),
+        );
+        assert!(adopted.diagnostics.is_empty(), "{:?}", adopted.diagnostics);
+        assert_eq!(
+            homes[Provider::Codex],
+            [Home {
+                label: "team".into(),
+                path: durable,
+                origin: Origin::Process,
+            }]
+        );
     }
 
     #[test]
