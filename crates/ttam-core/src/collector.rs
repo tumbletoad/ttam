@@ -2473,7 +2473,14 @@ mod tests {
                 .map(|row| row.home_id.clone())
                 .collect();
             let slots = collector.live_usage.as_ref().unwrap().slot_homes();
-            assert!(snapshot.account_usage.iter().all(|row| row.status.live));
+            // A home found from a process starts no Codex for its usage.
+            let found = adopted.id(Provider::Codex);
+            assert!(
+                snapshot
+                    .account_usage
+                    .iter()
+                    .all(|row| { row.status.live == (row.home_id != found) })
+            );
             let sign_in = snapshot
                 .account_usage
                 .iter()

@@ -151,6 +151,11 @@ TTAM, under HELPERS as a `TTAM usage query`, never as a session. No running agen
 `--binary ID=PATH` or `binary` in the provider's table picks the executable when it is not on PATH;
 Claude Code is also looked for in `~/.local/bin`. TTAM never runs an npm shell wrapper.
 
+Neither is started in a home TTAM found only from a running process, which may be another
+program's scratch folder, not even to renew a sign-in: its row keeps its saved reading and says how
+to add the home. A Claude home found so is still asked with its saved sign-in, and one that has
+expired waits until the agent using the home renews it.
+
 ## Claude
 
 Claude's usage service answers an account's plan usage and its usage resets at once. TTAM asks it

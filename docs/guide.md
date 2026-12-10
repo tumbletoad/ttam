@@ -406,7 +406,8 @@ refused. A command-line home replaces a file home whose label would show as the 
   rows leave the panes without ending and come back without starting again.
 - A home known only from a running agent is listed while an agent uses it, and removed at the first
   complete scan that finds none, also when its folder cannot be looked at, as a temporary home
-  deleted with its folder. Configure it to keep it listed.
+  deleted with its folder. TTAM starts no Codex or Claude Code in it for the plan usage: its account
+  shows the saved reading with its age. Configure it to keep it listed and have it asked.
 - When an agent's environment cannot be read, its home is unknown and a coverage note says how to
   add it.
 

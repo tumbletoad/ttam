@@ -35,7 +35,7 @@ use crate::cursor_usage::UsageReader;
 use crate::grok_usage::BillingReader;
 use crate::homes::{Looks, Presence};
 use crate::model::{
-    AccountReading, AccountStatus, AccountUsage, Home, LIVE_FOR, Live, Moment, PerProvider,
+    AccountReading, AccountStatus, AccountUsage, Home, LIVE_FOR, Live, Moment, Origin, PerProvider,
     Provider, ResetCredits, Resets, Unusable, now_ms,
 };
 use crate::settings::LiveQuery;
@@ -2108,6 +2108,10 @@ impl LiveUsageService {
                         });
                         return slot.start(at, seen.generation, work, cancel, job);
                     }
+                    // The program writes to the home it runs in, and a home
+                    // a running process alone named may be another
+                    // program's scratch folder.
+                    _ if home.origin == Origin::Process => Err(found_only(slot.provider)),
                     Ok(Source::Child(launcher)) => Ok((
                         launcher_query(
                             launcher,
@@ -3146,6 +3150,16 @@ fn launcher_query(
             },
         )
     })
+}
+
+/// Why a home found only from a running process is not asked through
+/// `provider`'s program, and how the user has it asked.
+fn found_only(provider: Provider) -> String {
+    format!(
+        "{} is not started in a home TTAM found only from a running process. Add the home with {} to have its usage asked.",
+        provider.spec().product,
+        crate::homes::how_to_add(provider),
+    )
 }
 
 /// Whether Claude Code, started by `launcher`, fetches nothing, so renews
@@ -10849,6 +10863,103 @@ pub(crate) mod tests {
         assert!(row.status.live, "{row:?}");
         assert_eq!(code.started(), 1);
         assert_eq!(anthropic.asked(), ["profile", "usage", "profile", "usage"]);
+    }
+
+    /// A home found only from a running process may be another program's
+    /// scratch folder: no program is started in it for its usage, in a pass
+    /// or on `u`, and its row says how to have it asked. Named, the same
+    /// homes start theirs.
+    #[test]
+    fn no_program_is_started_in_a_home_found_only_from_a_process() {
+        use crate::claude_sign_in::{CREDENTIALS_FILE, tests::ACCOUNT};
+        for origin in [Origin::Process, Origin::Named] {
+            let temp = TempDir::new().unwrap();
+            let claude = Home {
+                origin,
+                ..claude_home(temp.path(), ACCOUNT)
+            };
+            // Without a sign-in TTAM reads, only Claude Code could answer.
+            fs::remove_file(claude.path.join(CREDENTIALS_FILE)).unwrap();
+            let codex = Home {
+                origin,
+                ..home(temp.path(), "codex-run")
+            };
+            sign_in(&codex.path, "synthetic-a");
+            let started: Arc<PerProvider<AtomicU64>> = Arc::default();
+            let lines: Lines = {
+                let started = Arc::clone(&started);
+                Arc::new(move |provider, _: &Home| {
+                    started[provider].fetch_add(1, Ordering::SeqCst);
+                    Vec::new()
+                })
+            };
+            let mut service = Live {
+                service: LiveUsageService::scripted(
+                    Some(temp.path().into()),
+                    PerProvider::claude_codex(vec![claude], vec![codex]),
+                    lines,
+                    claude_clock,
+                    |_| Box::new(crate::token_usage::tests::Offline),
+                ),
+                sign_ins: SignIns::new(Some(temp.path().into()), None),
+                admission: Admission::AtOnce,
+                wall: claude_clock,
+                late: 0,
+                moves: None,
+            };
+            for (at_ms, u) in [(1000, false), (2000, true)] {
+                service.poll(at_ms, u, &[]);
+                service.service.settle();
+                let rows = service.poll(at_ms, false, &[]);
+                for provider in [Provider::Claude, Provider::Codex] {
+                    let started = started[provider].load(Ordering::SeqCst);
+                    assert_eq!(started > 0, origin == Origin::Named, "{provider:?}");
+                    if origin == Origin::Process {
+                        let row = rows.iter().find(|row| row.provider == provider).unwrap();
+                        assert_eq!(row.status.error, Some(found_only(provider)), "{row:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A found Claude home whose token the service rejects starts no Claude
+    /// Code to renew it: it waits for the agent that uses the home to renew
+    /// it, and asks with the new one. Nor does a service that cannot be
+    /// reached have Claude Code read it.
+    #[test]
+    fn a_found_claude_home_is_asked_only_by_ttams_own_request() {
+        use crate::claude_sign_in::{CREDENTIALS_FILE, tests::ACCOUNT};
+        use crate::claude_usage::SOURCE;
+        let found = |temp: &TempDir| Home {
+            origin: Origin::Process,
+            ..claude_home(temp.path(), ACCOUNT)
+        };
+        let temp = TempDir::new().unwrap();
+        let home = found(&temp);
+        let (mut service, anthropic, code) = claude_web(temp.path(), &home);
+        anthropic.then_usage([Err(HttpError::status(401))]);
+        let row = run(&mut service, 1000, false);
+        assert_eq!(code.started(), 0);
+        assert_eq!(
+            row.status.error,
+            Some(found_only(Provider::Claude)),
+            "{row:?}"
+        );
+        fs::write(home.path.join(CREDENTIALS_FILE), renewed(Some(ACCOUNT))).unwrap();
+        *anthropic.0.token.lock().unwrap() = RENEWED.into();
+        let row = run(&mut service, 1000 + CADENCE_MS, false);
+        assert!(row.status.live && row.source == SOURCE, "{row:?}");
+        assert_eq!(code.started(), 0);
+
+        let temp = TempDir::new().unwrap();
+        let home = found(&temp);
+        let (mut service, anthropic, code) = claude_web(temp.path(), &home);
+        anthropic.then_profile((0..3).map(|_| Err(HttpError::Unreachable)));
+        for at_ms in [1000, 2000, 3000, 3000 + FRESH_MS] {
+            run(&mut service, at_ms, true);
+        }
+        assert_eq!(code.started(), 0);
     }
 
     /// Three attempts in a row that cannot reach the service read the home

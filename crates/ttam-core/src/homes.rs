@@ -23,7 +23,7 @@ const SIBLINGS_SCANNED: usize = 4096;
 pub const LABEL_MAX: usize = 64;
 
 /// The option that adds a home, and the configuration table that lists them.
-fn how_to_add(provider: Provider) -> String {
+pub(crate) fn how_to_add(provider: Provider) -> String {
     format!("--home {0}:LABEL=PATH or homes in [{0}]", provider.id())
 }
 
