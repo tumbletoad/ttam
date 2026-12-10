@@ -1402,6 +1402,16 @@ mod tests {
     /// that TTAM's own is not beneath, as on macOS.
     #[test]
     fn a_process_adds_no_home_under_any_temporary_root() {
+        #[cfg(unix)]
+        {
+            let roots = temp_roots();
+            assert!(roots.contains(&canonical("/tmp".into())), "{roots:?}");
+            #[cfg(target_os = "macos")]
+            assert!(
+                roots.contains(&canonical("/var/folders".into())),
+                "{roots:?}"
+            );
+        }
         let tmp = tempfile::tempdir().unwrap();
         let own = mkdir(&tmp.path().join("own-temp"));
         let shared = mkdir(&tmp.path().join("shared-temp"));
