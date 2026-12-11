@@ -17,6 +17,9 @@ pub const QUERY_VERSION: u32 = 2;
 /// The longest request line, without its line end.
 pub const REQUEST_MAX_BYTES: usize = 64 * 1024;
 
+/// This build of TTAM Core's version, as the hello names it.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// The commit this build was made from, when the build knew it.
 pub const BUILD: Option<&str> = option_env!("TTAM_BUILD");
 
@@ -270,7 +273,7 @@ impl<'a> Hello<'a> {
     pub fn of(build: Option<&'a str>) -> Self {
         Self {
             kind: Kind::Hello,
-            version: env!("CARGO_PKG_VERSION"),
+            version: VERSION,
             build,
             schema_version: SCHEMA_VERSION,
             query_version: QUERY_VERSION,

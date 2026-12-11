@@ -1,24 +1,24 @@
   ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
-             ╭ HELP · TTAM ───────────────────────────────────────────────────────────╮             
-             │ KEYS                                                                   │             
-             │ ↑↓ j k       select a session; DETAILS shows it and the list scrolls   │             
-             │              with it                                                   │             
-             │ PgUp PgDn    move one page                                             │             
-             │ Home End     first or last session                                     │             
-             │ /            filter by name, project, model, state, provider or PID    │             
-             │ Esc          clear the filter, close a panel, or clear the selection,  │             
-             │              which hides DETAILS                                       │             
-             │ Enter        full details for the selected session                     │             
-             │ p            show or hide PLAN, the account usage                      │             
-             │ e            show or hide EVENTS                                       │             
-             │ h            show or hide HELPERS, the helper processes                │             
-             │ c            show or hide COVERAGE, the coverage notes                 │             
-             │              Toggles last for this session. [panes] and [layout] in    │             
-             │              the configuration file set the defaults, the order, which │             
-             │              panes stay longest when space is short and the spacing. s │             
-             │              edits them                                                │             
-             │ E            all events, newest first                                  │             
-             │ u            live usage is off; remove --no-live-usage or [usage] live │             
-             │              = false, and usage = false from [claude], [codex],        │             
-             ╰───────────────────────────────────────────────────────── 1–20 of 66 ↓ ─╯             
+ ╭ HELP · TTAM ───────────────────────────────────────────────────────────────────────────────────╮ 
+ │ TTAM shows the coding agent sessions on this machine at a glance: Claude Code, Codex,          │ 
+ │ Antigravity, the Cursor CLI and the Grok CLI, with what each is doing, its context and its CPU │ 
+ │ and memory, and how much of each account's plan is left. It reads what the agents record,      │ 
+ │ changes none of their files and sends no telemetry. Its one action is ending a session's       │ 
+ │ process with x, after you confirm. It never sends an agent a prompt or changes its settings.   │ 
+ │                                                                                                │ 
+ │ KEYS                                                                                           │ 
+ │ ↑↓ j k       select a session; DETAILS shows it and the list scrolls with it                   │ 
+ │ PgUp PgDn    move one page                                                                     │ 
+ │ Home End     first or last session                                                             │ 
+ │ /            filter by name, project, model, state, provider or PID                            │ 
+ │ Esc          clear the filter, close a panel, or clear the selection, which hides DETAILS      │ 
+ │ Enter        full details for the selected session                                             │ 
+ │ p            show or hide PLAN, the account usage                                              │ 
+ │ e            show or hide EVENTS                                                               │ 
+ │ h            show or hide HELPERS, the helper processes                                        │ 
+ │ c            show or hide COVERAGE, the coverage notes                                         │ 
+ │              Toggles last for this session. [panes] and [layout] in the configuration file set │ 
+ │              the defaults, the order, which panes stay longest when space is short and the     │ 
+ │              spacing. s edits them                                                             │ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 63 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  

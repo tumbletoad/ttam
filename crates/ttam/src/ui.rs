@@ -418,6 +418,7 @@ fn event_loop(
             .map(|path| path.to_string_lossy().into_owned()),
         utc_offset_s: local_offset_seconds(now_ms()),
         waiting: None,
+        versions: Versions::running(),
     };
     let mut state = UiState::with_layout(options.layout.clone());
     state.settings = SettingsPage::new(options.settings.clone());
@@ -1422,6 +1423,33 @@ struct ViewContext {
     utc_offset_s: i32,
     /// The collector's read that stands still.
     waiting: Option<ttam_core::watch::Stall>,
+    versions: Versions,
+}
+
+/// What HELP names as running, so a frame can fix it.
+struct Versions {
+    /// The app's version and the commit it was built from.
+    app: String,
+    /// TTAM Core's version and its contract versions, named as its hello
+    /// names them.
+    core: String,
+}
+
+impl Versions {
+    fn running() -> Self {
+        use ttam_core::machine::lines::{BUILD, QUERY_VERSION, VERSION};
+        let app = env!("CARGO_PKG_VERSION");
+        Self {
+            app: match BUILD {
+                Some(build) => format!("{app} · build {build}"),
+                None => app.to_owned(),
+            },
+            core: format!(
+                "{VERSION} · schema_version {} · query_version {QUERY_VERSION}",
+                ttam_core::wire::SCHEMA_VERSION
+            ),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -6426,6 +6454,8 @@ fn draw_panel_usage(
 // ---------------------------------------------------------------------------
 
 enum HelpEntry {
+    /// Text across the whole width, without a key.
+    Paragraph(&'static str),
     Heading(&'static str),
     Pair(&'static str, String),
     /// A state's glyph and word, drawn in the table's style for that state.
@@ -6435,6 +6465,7 @@ enum HelpEntry {
 fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
     use HelpEntry::*;
     vec![
+        Paragraph("TTAM shows the coding agent sessions on this machine at a glance: Claude Code, Codex, Antigravity, the Cursor CLI and the Grok CLI, with what each is doing, its context and its CPU and memory, and how much of each account's plan is left. It reads what the agents record, changes none of their files and sends no telemetry. Its one action is ending a session's process with x, after you confirm. It never sends an agent a prompt or changes its settings."),
         Heading("KEYS"),
         Pair("↑↓ j k", "select a session; DETAILS shows it and the list scrolls with it".into()),
         Pair("PgUp PgDn", "move one page".into()),
@@ -6487,7 +6518,8 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
             "theme",
             format!("{} ({})", ctx.theme.palette.name(), ctx.theme_reason),
         ),
-        Pair("actions", "TTAM monitors. Its one action is ending a session's process with x, after you confirm. It never launches or configures agents.".into()),
+        Pair("version", ctx.versions.app.clone()),
+        Pair("core", ctx.versions.core.clone()),
     ]
 }
 
@@ -6499,6 +6531,14 @@ fn help_lines(ctx: &ViewContext, width: usize) -> Vec<Line<'static>> {
         // Keys are bold; states use their table style, so help explains the
         // colors too.
         let (key, style, text) = match entry {
+            HelpEntry::Paragraph(text) => {
+                lines.extend(
+                    wrap(text, width)
+                        .into_iter()
+                        .map(|part| Line::from(Span::styled(part, t.s(Role::Text)))),
+                );
+                continue;
+            }
             HelpEntry::Heading(title) => {
                 if !lines.is_empty() {
                     lines.push(Line::default());
@@ -6542,7 +6582,7 @@ fn draw_help(buf: &mut Buffer, area: Rect, state: &mut UiState, ctx: &ViewContex
     if body.height < 3 {
         return;
     }
-    let width = body.width.min(76);
+    let width = body.width.min(100);
     let content_w = width.saturating_sub(4) as usize;
     let total = help_lines(ctx, content_w).len() as u16;
     let height = (total + 2).min(body.height);
@@ -7197,6 +7237,10 @@ pub mod export {
             home: Some("/home/demo".into()),
             utc_offset_s: 0,
             waiting: None,
+            versions: Versions {
+                app: "0.9.0 · build 0123456789ab".into(),
+                core: "0.9.0 · schema_version 9 · query_version 9".into(),
+            },
         }
     }
 
@@ -11091,6 +11135,17 @@ mod tests {
             assert!(top.contains("HELP") && top.contains("KEYS"), "{top}");
             key(&mut state, &s, KeyCode::End);
             let bottom = text(&render(&s, &mut state, w, h));
+            let card = bottom.lines().filter(|line| line.contains('│'));
+            let words: Vec<_> = card
+                .flat_map(|line| line.split_whitespace())
+                .filter(|word| *word != "│")
+                .collect();
+            assert!(
+                words.join(" ").ends_with(
+                    "version 0.9.0 · build 0123456789ab core 0.9.0 · schema_version 9 · query_version 9"
+                ),
+                "{w}x{h}\n{bottom}"
+            );
             let (end, total) = bottom
                 .lines()
                 .find_map(|line| {
