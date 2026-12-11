@@ -24,10 +24,17 @@ pub struct Settings {
     /// Cursor CLI keep in the macOS keychain. Off unless the program that
     /// hosts the core turns it on; no effect on other systems.
     pub keychain: bool,
+    /// `requests` in `[usage]`, or its flag: off, no provider is asked by
+    /// TTAM's own request. Each provider's [`LiveQuery`] holds it too.
+    pub requests: bool,
+    /// `programs` in `[usage]`, or its flag: off, no provider's program is
+    /// started. Each provider's [`LiveQuery`] holds it too.
+    pub programs: bool,
     pub queries: PerProvider<LiveQuery>,
 }
 
-/// A provider's live usage queries: `usage` and `binary` in its table.
+/// A provider's live usage queries: `usage` and `binary` in its table, and
+/// the kinds of route that may ask it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveQuery {
     /// Off: the provider's homes are never queried, whatever
@@ -35,9 +42,13 @@ pub struct LiveQuery {
     pub enabled: bool,
     /// The executable a query runs, when not found on `PATH`.
     pub binary: Option<PathBuf>,
-    /// Claude only: whether its usage resets are asked beside its usage,
-    /// which TTAM does with the home's saved sign-in (`reset_credits`).
-    pub reset_credits: bool,
+    /// TTAM may ask the provider's service itself, with a home's saved
+    /// sign-in: off by `requests` in `[usage]`, and for Claude in its table.
+    /// Off for Claude, no Claude sign-in is read.
+    pub requests: bool,
+    /// TTAM may start the provider's program, to ask its usage or to renew a
+    /// sign-in: off by `programs` in `[usage]`, and for Claude in its table.
+    pub programs: bool,
 }
 
 impl Default for LiveQuery {
@@ -45,8 +56,22 @@ impl Default for LiveQuery {
         Self {
             enabled: true,
             binary: None,
-            reset_credits: true,
+            requests: true,
+            programs: true,
         }
+    }
+}
+
+impl LiveQuery {
+    /// Whether `provider`, whose query this is, is asked at all: its usage
+    /// is on, and so is a kind of route that asks it.
+    pub fn asks(&self, provider: Provider) -> bool {
+        self.enabled
+            && match provider {
+                Provider::Claude => self.requests || self.programs,
+                Provider::Codex => self.programs,
+                Provider::Antigravity | Provider::Cursor | Provider::Grok => self.requests,
+            }
     }
 }
 
@@ -213,6 +238,10 @@ pub struct Written {
     pub live_usage: Option<bool>,
     /// `[usage] keychain`.
     pub keychain: Option<bool>,
+    /// `[usage] requests`.
+    pub requests: Option<bool>,
+    /// `[usage] programs`.
+    pub programs: Option<bool>,
     pub providers: PerProvider<ProviderTable>,
 }
 
@@ -223,7 +252,10 @@ pub struct ProviderTable {
     pub homes: BTreeMap<String, PathBuf>,
     pub binary: Option<PathBuf>,
     pub usage: Option<bool>,
-    pub reset_credits: Option<bool>,
+    /// Claude's alone, as every other provider is asked one way, which
+    /// `usage` turns off.
+    pub requests: Option<bool>,
+    pub programs: Option<bool>,
 }
 
 impl ProviderTable {
@@ -238,27 +270,43 @@ impl ProviderTable {
         LiveQuery {
             enabled: self.usage.unwrap_or(true),
             binary: self.binary.clone(),
-            reset_credits: self.reset_credits.unwrap_or(true),
+            requests: self.requests.unwrap_or(true),
+            programs: self.programs.unwrap_or(true),
         }
     }
     fn check_queries(&self, provider: Provider) -> Result<()> {
         if self.binary.is_some() {
             takes_binary(provider, &format!("binary in [{}]", provider.id()))?;
         }
-        takes_reset_credits(provider, self.reset_credits)
+        for (key, given) in [("requests", self.requests), ("programs", self.programs)] {
+            if given.is_some() {
+                takes_routes(provider, key)?;
+            }
+        }
+        Ok(())
     }
 }
 
-/// A provider asked without an executable has no binary to name.
-/// Only Claude has usage resets to ask.
-fn takes_reset_credits(provider: Provider, given: Option<bool>) -> Result<()> {
-    if given.is_some() && provider != Provider::Claude {
-        bail!(
-            "reset_credits in [{}] does not apply: only Claude accounts have usage resets",
-            provider.id()
-        );
-    }
-    Ok(())
+/// Only Claude is asked both by TTAM's own request and by its program, so
+/// only its table turns one of them off: every other provider is asked one
+/// way, which `usage = false` in its table turns off.
+fn takes_routes(provider: Provider, key: &str) -> Result<()> {
+    let id = provider.id();
+    let asked = match provider {
+        Provider::Claude => return Ok(()),
+        Provider::Codex => "only by codex app-server",
+        Provider::Antigravity | Provider::Cursor | Provider::Grok => "only by TTAM's own request",
+    };
+    let renewal = match (provider, key) {
+        (Provider::Antigravity, "programs") => {
+            "; programs = false in [usage] keeps agy models from renewing an expired sign-in"
+        }
+        _ => "",
+    };
+    bail!(
+        "{key} in [{id}] does not apply: {} is asked {asked}, which usage = false in [{id}] turns off{renewal}",
+        provider.label()
+    )
 }
 
 fn takes_binary(provider: Provider, given: &str) -> Result<()> {
@@ -503,6 +551,8 @@ impl Settings {
                 provider_homes(provider, written_homes, &given.homes, env, &mut diagnostics)?;
             table.check_queries(provider)?;
             let mut query = table.query();
+            query.requests &= written.requests.unwrap_or(true);
+            query.programs &= written.programs.unwrap_or(true);
             query.binary = query
                 .binary
                 .map(|p| expand_path(&p, &env.user_home))
@@ -520,8 +570,26 @@ impl Settings {
             diagnostics,
             live_usage: written.live_usage,
             keychain: written.keychain.unwrap_or(false),
+            requests: written.requests.unwrap_or(true),
+            programs: written.programs.unwrap_or(true),
             queries,
         })
+    }
+
+    /// Ask no provider by TTAM's own request, as `--no-usage-requests` says.
+    pub fn no_requests(&mut self) {
+        self.requests = false;
+        for (_, query) in self.queries.iter_mut() {
+            query.requests = false;
+        }
+    }
+
+    /// Start no provider's program, as `--no-usage-programs` says.
+    pub fn no_programs(&mut self) {
+        self.programs = false;
+        for (_, query) in self.queries.iter_mut() {
+            query.programs = false;
+        }
     }
 }
 

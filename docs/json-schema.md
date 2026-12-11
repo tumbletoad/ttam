@@ -421,8 +421,8 @@ at least 200 ms earlier; it can exceed 100 on several cores. It is null while no
   reading is live and with `cached ` once it is not.
 - **`reset_credits`**: read beside its usage with the home's saved sign-in.
   - null where they are not asked (every other provider, Claude without live usage or with
-    `reset_credits = false`), and before the first read has finished while the home's sign-in
-    check succeeds.
+    `requests = false`), and before the first read has finished while the home's sign-in check
+    succeeds.
   - An object can come before any request was made: one with only `error` when the sign-in check
     or the read of the sign-in failed, or the sign-in is not read here, and one with only
     `unavailable` when the read asked nothing.
@@ -808,8 +808,11 @@ or usage queries are off for this process. Then it is `cached`, never an error. 
 whether a query started. Usage queries are off:
 
 - in `ttam query`, with `--no-live-usage`, with `[usage] live = false` and no `--live-usage`, or
-  with `usage = false` for every provider;
-- in `ttam-core query`, without `--live-usage`, or with `--no-usage` for every provider.
+  with no provider asked: each has `usage = false`, or every kind of route that asks it turned off
+  by `requests` and `programs` or their flags ([Account usage](account-usage.md#when-ttam-asks));
+- in `ttam-core query`, without `--live-usage`, or with no provider asked: each has `--no-usage`,
+  or every kind of route that asks it turned off by `--no-usage-requests` and
+  `--no-usage-programs`.
 
 The flags win over the file, as in [Account usage](account-usage.md).
 

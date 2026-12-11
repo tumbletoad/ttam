@@ -79,6 +79,16 @@ struct Options {
     /// Disable account usage queries, also when configured.
     #[arg(long)]
     no_live_usage: bool,
+    /// Make no usage request of TTAM's own with a saved sign-in, whatever
+    /// `[usage] requests` says: Claude is then asked by Claude Code alone,
+    /// and Antigravity, Cursor and Grok not at all.
+    #[arg(long)]
+    no_usage_requests: bool,
+    /// Start no provider program, to ask usage or to renew a sign-in,
+    /// whatever `[usage] programs` says: Claude is then asked by request
+    /// alone, and Codex not at all.
+    #[arg(long)]
+    no_usage_programs: bool,
     /// On macOS, read the sign-ins that Claude Code, Antigravity and the
     /// Cursor CLI keep in the login keychain for account usage, through
     /// Apple's security tool, also when `[usage] keychain = false`. On by
@@ -133,6 +143,16 @@ impl Options {
             home,
             live_usage: flag("--live-usage", self.live_usage, after.live_usage)?,
             no_live_usage: flag("--no-live-usage", self.no_live_usage, after.no_live_usage)?,
+            no_usage_requests: flag(
+                "--no-usage-requests",
+                self.no_usage_requests,
+                after.no_usage_requests,
+            )?,
+            no_usage_programs: flag(
+                "--no-usage-programs",
+                self.no_usage_programs,
+                after.no_usage_programs,
+            )?,
             keychain: flag("--keychain", self.keychain, after.keychain)?,
             no_keychain: flag("--no-keychain", self.no_keychain, after.no_keychain)?,
             binary,
@@ -228,9 +248,11 @@ fn usage_about() -> String {
     format!(
         "Print the remaining plan usage of each account.
 
-One line per account: plan, each usage window (five hours, week, month, and any limit on part of the account, named by its scope) with the share used and left and when it resets, credits, a Claude account's usage resets and how old the reading is. Claude accounts are queried live by Claude's usage service with the saved sign-in, and by Claude Code only where that sign-in may not be used, the service cannot be reached or the sign-in has to be renewed. {} accounts are queried by the provider's own executable. Such a process is private and short-lived, sends no message and creates no model turn, and the report can take up to about 25 seconds. {} accounts are queried by one request to the provider's usage service with the saved sign-in, which is never refreshed, and so are a Claude account's usage resets unless `reset_credits = false` in `[claude]`. --cached, --no-live-usage or `[usage] live = false` read only what the providers cached, start no process and make no request, and `usage = false` in a provider's table does so for that provider. {} keep no cache, so their accounts are then not listed. With --json, prints a versioned JSON report with coverage diagnostics; as text, coverage warnings go to stderr. Collects no session rows, though Codex's cached rate limits are read from its session files. Exits with 3 when a listed home has neither a reading nor an answer that its account has no plan usage, or no home is listed, and with 4 when it gave up on a read that did not answer for 30 seconds.",
+One line per account: plan, each usage window (five hours, week, month, and any limit on part of the account, named by its scope) with the share used and left and when it resets, credits, a Claude account's usage resets and how old the reading is. Claude accounts are queried live by Claude's usage service with the saved sign-in, and by Claude Code only where that sign-in may not be used, the service cannot be reached or the sign-in has to be renewed. {} accounts are queried by the provider's own executable. Such a process is private and short-lived, sends no message and creates no model turn, and the report can take up to about 25 seconds. {} accounts are queried by one request to the provider's usage service with the saved sign-in, which is never refreshed, and so are a Claude account's usage resets. --no-usage-requests or `[usage] requests = false` makes no such request: Claude is then asked by Claude Code alone, without its resets, and {} not at all. --no-usage-programs or `[usage] programs = false` starts no provider process: Claude is then asked by request alone, and {} not at all. `requests = false` or `programs = false` in `[claude]` does either for Claude alone. --cached, --no-live-usage or `[usage] live = false` read only what the providers cached, start no process and make no request, and `usage = false` in a provider's table does so for that provider. {} keep no cache, so their accounts are then not listed. With --json, prints a versioned JSON report with coverage diagnostics; as text, coverage warnings go to stderr. Collects no session rows, though Codex's cached rate limits are read from its session files. Exits with 3 when a listed home has neither a reading nor an answer that its account has no plan usage, or no home is listed, and with 4 when it gave up on a read that did not answer for 30 seconds.",
         named(|p| p.spec().executable.is_some() && p != ttam_core::model::Provider::Claude),
         named(|p| p.spec().executable.is_none()),
+        named(|p| p.spec().executable.is_none()),
+        named(|p| p.spec().executable.is_some() && p != ttam_core::model::Provider::Claude),
         named(|p| !ttam_core::account_usage::reads_passively(p)),
     )
 }
@@ -588,6 +610,12 @@ fn configured(cli: &Options) -> Result<Config> {
     }
     if cli.no_live_usage {
         config.settings.live_usage = Some(false);
+    }
+    if cli.no_usage_requests {
+        config.settings.no_requests();
+    }
+    if cli.no_usage_programs {
+        config.settings.no_programs();
     }
     if cli.keychain || cli.no_keychain {
         config.settings.keychain = cli.keychain;

@@ -199,6 +199,20 @@ static DEFS: std::sync::LazyLock<Vec<Def>> = std::sync::LazyLock::new(|| {
             false,
             "On macOS, live queries read the sign-ins that Claude Code, Antigravity and the Cursor CLI keep in the login keychain, through Apple's security tool, unless this is off. macOS can ask for the login password when the keychain is locked or an item wants confirmation. No effect on other systems.",
         ),
+        def(
+            "USAGE",
+            "usage.requests",
+            Kind::Bool,
+            false,
+            "TTAM's own usage requests with a home's saved sign-in. false: Claude is asked by Claude Code alone, without its resets, and Antigravity, Cursor and Grok not at all.",
+        ),
+        def(
+            "USAGE",
+            "usage.programs",
+            Kind::Bool,
+            false,
+            "The provider programs TTAM starts to ask usage or to renew a sign-in: Claude Code, codex app-server and on Windows agy models. false: Claude is asked by request alone, and Codex not at all.",
+        ),
     ];
     for provider in Provider::ALL {
         let spec = provider.spec();
@@ -215,10 +229,17 @@ static DEFS: std::sync::LazyLock<Vec<Def>> = std::sync::LazyLock::new(|| {
         if provider == Provider::Claude {
             defs.push(def(
                 spec.title,
-                format!("{id}.reset_credits"),
+                format!("{id}.requests"),
                 Kind::Bool,
                 false,
-                "Ask Claude's usage service for each account's usage resets with the home's saved sign-in. false keeps the usage and reads no Claude sign-in.",
+                "Ask Claude's usage service for each account's usage and resets with the home's saved sign-in. false reads no Claude sign-in: Claude Code answers, without resets.",
+            ));
+            defs.push(def(
+                spec.title,
+                format!("{id}.programs"),
+                Kind::Bool,
+                false,
+                "Start Claude Code where the saved sign-in cannot be used or the service cannot be reached, and to renew an expired sign-in. false: the usage service alone answers.",
             ));
         }
         if spec.executable.is_some() {
@@ -299,7 +320,8 @@ fn value_of(key: &str, s: &FileSettings) -> SettingValue {
     if let Some((provider, name)) = provider_setting(key) {
         return match name {
             "usage" => Bool(s.queries[provider].enabled),
-            "reset_credits" => Bool(s.queries[provider].reset_credits),
+            "requests" => Bool(s.queries[provider].requests),
+            "programs" => Bool(s.queries[provider].programs),
             "binary" => path(&s.queries[provider].binary),
             "homes" => homes(&s.homes[provider]),
             _ => Text(String::new()),
@@ -320,6 +342,8 @@ fn value_of(key: &str, s: &FileSettings) -> SettingValue {
         "layout.spacing" => Text(format!("+{}", layout.spacing)),
         "usage.keychain" => switch(s.keychain),
         "usage.live" => switch(s.live_usage),
+        "usage.requests" => Bool(s.requests.unwrap_or(true)),
+        "usage.programs" => Bool(s.programs.unwrap_or(true)),
         _ => Text(String::new()),
     }
 }
@@ -1781,7 +1805,8 @@ mod tests {
             // and one with one home no homes to add.
             let expected: Vec<String> = [
                 Some("usage"),
-                (provider == Provider::Claude).then_some("reset_credits"),
+                (provider == Provider::Claude).then_some("requests"),
+                (provider == Provider::Claude).then_some("programs"),
                 spec.executable.map(|_| "binary"),
                 spec.takes_homes().then_some("homes"),
             ]

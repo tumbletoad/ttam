@@ -20,5 +20,5 @@
  │ read      2s ago (2026-11-11 08:29 UTC)                                                        │ 
  │ source    live Claude usage service                                                            │ 
  │ resets    2 available, the next expires in 4d6h at 2026-11-15 14:30 UTC, read 40s ago          │ 
- ╰────────────────────────────────────────────────────────────────────────────────── 1–9 of 42 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────── 1–9 of 41 ↓ ─╯ 
    q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  

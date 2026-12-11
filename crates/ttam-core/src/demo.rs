@@ -37,6 +37,8 @@ pub fn config(interval: std::time::Duration) -> crate::settings::Settings {
         diagnostics: vec![],
         live_usage: Some(false),
         keychain: false,
+        requests: true,
+        programs: true,
         queries: PerProvider::default(),
     }
 }

@@ -472,11 +472,14 @@ spacing = 1                  # extra spaces in every gap between columns: 0, 1 o
 [usage]
 # live = false                 # no live account queries
 # keychain = false             # on macOS, read no sign-in from the login keychain
+# requests = false             # no usage request of TTAM's own with a saved sign-in
+# programs = false             # no provider program started for usage
 
 # One table per provider: claude, codex, antigravity, cursor or grok.
 [claude]
 # usage = false                # no live account queries for Claude
-# reset_credits = false        # read no Claude sign-in; Claude Code answers, without resets
+# requests = false             # read no Claude sign-in; Claude Code answers, without resets
+# programs = false             # start no Claude Code; Claude's usage service alone answers
 # binary = "/absolute/path/to/native/claude"   # when it is not on PATH
 # homes = { work = "/srv/accounts/claude-work" }
 

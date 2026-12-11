@@ -86,6 +86,8 @@ fn version_and_help_print_and_exit_with_code_0() {
         "--live-usage",
         "--keychain",
         "--no-usage",
+        "--no-usage-requests",
+        "--no-usage-programs",
     ] {
         assert!(help.contains(option), "{option}");
     }
@@ -130,7 +132,14 @@ fn the_arguments_are_taken_on_either_side_of_the_command() {
     let home = format!("codex:a={}", tmp.path().join("a").display());
     let binary = format!("codex={}", tmp.path().join("codex").display());
     for given in [
-        &["query", "--keychain", "--live-usage", "--no-usage", "grok"][..],
+        &[
+            "query",
+            "--keychain",
+            "--live-usage",
+            "--no-usage",
+            "grok",
+            "--no-usage-requests",
+        ][..],
         &[
             "--home",
             &home,
@@ -139,6 +148,7 @@ fn the_arguments_are_taken_on_either_side_of_the_command() {
             "query",
             "--no-usage",
             "codex",
+            "--no-usage-programs",
         ],
     ] {
         let output = run(tmp.path(), given);
@@ -173,6 +183,7 @@ fn an_argument_not_understood_exits_with_code_2_and_one_line() {
         vec!["query".into(), "--home".into(), "/srv/claude".into()],
         vec!["query".into(), "--binary".into(), "cursor=/opt/x".into()],
         vec!["query".into(), "--no-usage".into(), "nope".into()],
+        vec!["query".into(), "--no-usage-requests=yes".into()],
         vec![
             "query".into(),
             "--binary".into(),
@@ -200,7 +211,9 @@ fn an_argument_not_understood_exits_with_code_2_and_one_line() {
 }
 
 /// `--live-usage` lets a request ask the providers; `--no-usage` takes a
-/// provider out of that, and with every one out nothing is asked.
+/// provider out of that, `--no-usage-requests` and `--no-usage-programs` a
+/// kind of route, and with every provider or both kinds out nothing is
+/// asked.
 #[test]
 fn live_usage_is_asked_only_with_the_flag_and_a_provider_not_taken_out() {
     let tmp = tempfile::tempdir().unwrap();
@@ -219,6 +232,11 @@ fn live_usage_is_asked_only_with_the_flag_and_a_provider_not_taken_out() {
         (&["--live-usage", "--binary", &missing], "live"),
         (&all_out[..all_out.len() - 2], "live"),
         (&all_out, "cached"),
+        (&["--live-usage", "--no-usage-programs"], "live"),
+        (
+            &["--live-usage", "--no-usage-requests", "--no-usage-programs"],
+            "cached",
+        ),
     ] {
         assert_eq!(usage_applied(tmp.path(), given), usage, "{given:?}");
     }

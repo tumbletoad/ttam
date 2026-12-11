@@ -23,7 +23,8 @@ says why once that is no longer live, never a guessed figure.
 ## The order of routes
 
 TTAM reads an account's plan usage by four kinds of route, and asks by them in this order. What a
-row shows is the newest reading, whichever route gave it.
+row shows is the newest reading, whichever route gave it. Routes 2 and 3 can each be turned off
+([Turning it off](#when-ttam-asks)).
 
 1. **A fresh reading the agent app saved itself.** It costs nothing. Claude: while Claude Code's
    [saved answer](#claude) or TTAM's own reading is under five minutes old, the scheduled query
@@ -118,8 +119,8 @@ failed request the account keeps TTAM's own last reading of this run
   does, and only when started with `--live-usage` ([TTAM Core](embedding.md#the-arguments)).
 - In the live view and the browser view, queries that start a provider's program, Claude Code's or
   Codex's, run one at a time, so a home can wait its turn; a one-shot pass starts them all at once,
-  and no Claude Code once it would have under 10 seconds left to answer, except with
-  `reset_credits = false` in `[claude]`. A row shows `◌` while its own query runs.
+  and no Claude Code once it would have under 10 seconds left to answer, except where TTAM reads no
+  Claude sign-in (`requests = false`). A row shows `◌` while its own query runs.
 - An account with no plan usage, such as an API key sign-in or a signed-out home, shows
   `⊘ no plan usage` and is asked again every 30 minutes.
 - A home whose folder is missing is not asked until it appears.
@@ -136,10 +137,20 @@ service could not be reached three times in a row, and renews a token the servic
 
 **Turning it off.** `--no-live-usage` or `[usage] live = false` turns off every query: TTAM then
 starts no helper and makes no request. `usage = false` in a provider's table turns off that
-provider's, and `--live-usage` does not override it. Either way TTAM still reads, to tell whose a
-cached reading is, the account ID in a Codex home's `auth.json` and the account and organization
-IDs in Claude Code's account file, never a token. The flags win over `[usage] live`. Antigravity,
-Cursor and Grok keep no cache TTAM reads, so with their queries off their accounts are not listed.
+provider's, and `--live-usage` does not override it. Two switches turn off one kind of route for
+every provider: `--no-usage-requests` or `[usage] requests = false` makes no request of TTAM's own
+with a saved sign-in, and `--no-usage-programs` or `[usage] programs = false` starts no provider
+program, to ask usage or to renew a sign-in (Claude Code, `codex app-server`, and on Windows
+`agy models`). Only Claude is asked both ways, and `requests` or `programs` in `[claude]` turns
+either off for Claude alone. Every other provider is asked one way, so with that way off it is not
+asked, as with `usage = false`; its table refuses the two keys and says so. With programs off, no
+provider program is started and no sign-in renewed, and requests go on with the saved sign-in, so an
+expired Antigravity sign-in shows `⊘ expired`. With requests off, TTAM uses no token for a request
+of its own, and for Claude reads none. With every query off, with `usage = false`, and for a
+provider with no kind of route left on, TTAM still reads, to tell whose a cached reading is, the
+account ID in a Codex home's `auth.json` and the account and organization IDs in Claude Code's
+account file, never a token. The flags win over `[usage] live`. Antigravity, Cursor and Grok keep no
+cache TTAM reads, so with their queries off their accounts are not listed.
 
 ## Whose reading it is
 
@@ -237,10 +248,10 @@ with its age, and once none is live a note says how to add the home, after which
 other.
 
 - A Codex home found so is not asked.
-- A Claude home found so is asked with its saved sign-in. Without one TTAM may use, it is not asked
-  and the note says so. One that has expired or that the service rejects shows `expired` until the
-  agent using the home renews it. A service that cannot be reached is asked again, never read
-  through Claude Code.
+- A Claude home found so is asked with its saved sign-in, so with `requests = false` it is not
+  asked. Without a sign-in TTAM may use, it is not asked and the note says so. One that has expired
+  or that the service rejects shows `expired` until the agent using the home renews it. A service
+  that cannot be reached is asked again, never read through Claude Code.
 - Antigravity, Cursor and Grok start no program in such a home anyway.
 
 ## Codex
@@ -314,8 +325,15 @@ redeems one.
   Manager; on Linux when its remote sign-in files are there; and on macOS without the
   [keychain](#the-macos-keychain). Claude Code's settings
   and managed policy, such as an `apiKeyHelper`, are not read.
-- **Switching it off.** `reset_credits = false` in `[claude]` reads no Claude sign-in: Claude Code
-  answers every home, without resets. `usage = false` asks nothing and reads only the account file.
+- **Switching it off.** `requests = false` in `[claude]` or `[usage]` reads no Claude sign-in and
+  makes no request: no token is read, and Claude Code answers for the homes it may be started in,
+  without resets. A [found home](#a-home-found-from-a-running-agent) then has only its saved
+  reading, with the words on adding it unless Claude's programs are off too. The account and
+  organization IDs in Claude Code's account file are still read, to tell whose a reading is.
+  `programs = false` starts no Claude Code: the usage service alone answers, a home whose sign-in
+  TTAM may not use is not asked and its row says so, and an expired sign-in shows `⊘ expired` until
+  the Claude Code that uses the home renews it. `usage = false` asks nothing and reads no token: the
+  saved readings stay.
 
 ## Antigravity
 

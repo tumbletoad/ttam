@@ -39,21 +39,14 @@ pub(super) struct On {
     pub(super) program: bool,
 }
 
-/// A kind of route that can be off for a home.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
-    /// The provider's program, which TTAM starts in no home it found only
-    /// from a running process.
-    Program,
-}
-
 /// Why a home is not asked now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Not {
     /// A one-shot pass has too little time left for Claude Code to answer.
     Later,
-    /// The route the home needs is off for it, which its row says.
-    Off(Kind),
+    /// Only the provider's program could ask the home, and it may not
+    /// start there, which its row says.
+    Off,
 }
 
 /// What [`next`] chose for a home.
@@ -122,7 +115,7 @@ fn claude(on: On, mode: &Mode, usable: impl FnOnce() -> bool, short: bool, at: I
                 to_program = true;
                 if !on.program {
                     return Next {
-                        route: Err(Not::Off(Kind::Program)),
+                        route: Err(Not::Off),
                         to_program,
                     };
                 }
@@ -130,9 +123,10 @@ fn claude(on: On, mode: &Mode, usable: impl FnOnce() -> bool, short: bool, at: I
             }
         }
     };
-    // Only this home has the floor: every other program starts as a one-shot
-    // pass begins, with its whole time, while this one can start Claude Code
-    // later in the pass, after a renewal or a miss.
+    // Only this home has the floor: it starts Claude Code late in a one-shot
+    // pass as a matter of course, after a renewal or a miss in the same
+    // pass. Any other program starts late only when its home's sign-in
+    // changed during the pass, and then without one.
     let route = match route.work() {
         Work::Process if short => Err(Not::Later),
         _ => Ok(route),
@@ -146,7 +140,7 @@ fn program(on: On) -> Next {
         asked(Route::Program { read: false })
     } else {
         Next {
-            route: Err(Not::Off(Kind::Program)),
+            route: Err(Not::Off),
             to_program: false,
         }
     }

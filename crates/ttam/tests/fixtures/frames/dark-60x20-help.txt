@@ -16,5 +16,5 @@
  │ PgUp PgDn    move one page                             │ 
  │ Home End     first or last session                     │ 
  │ /            filter by name, project, model, state,    │ 
- ╰───────────────────────────────────────── 1–16 of 89 ↓ ─╯ 
+ ╰───────────────────────────────────────── 1–16 of 87 ↓ ─╯ 
    ↑↓  scroll   any key  close   q  quit          ◐ 2 gaps  

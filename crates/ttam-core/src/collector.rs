@@ -1159,6 +1159,8 @@ mod tests {
             diagnostics: vec![],
             live_usage: Some(false),
             keychain: false,
+            requests: true,
+            programs: true,
             queries: PerProvider::default(),
         };
         let homes = home_infos(&settings.homes, &mut Looks::default());
@@ -1191,6 +1193,8 @@ mod tests {
             diagnostics: vec![],
             live_usage: Some(false),
             keychain: false,
+            requests: true,
+            programs: true,
             queries: PerProvider::default(),
         }
     }
@@ -2219,10 +2223,21 @@ mod tests {
         assert!(!Collector::new(settings.clone(), Admission::Queued).queries_usage());
         settings.live_usage = Some(true);
         assert!(Collector::new(settings.clone(), Admission::Queued).queries_usage());
+        let mut off = settings.clone();
         for provider in Provider::ALL {
-            settings.queries[provider].enabled = false;
+            off.queries[provider].enabled = false;
         }
-        assert!(!Collector::new(settings, Admission::Queued).queries_usage());
+        assert!(!Collector::new(off, Admission::Queued).queries_usage());
+        // With either kind of route off, the other still asks some provider;
+        // with both off, none is asked.
+        let mut off = settings.clone();
+        off.no_requests();
+        assert!(Collector::new(off.clone(), Admission::Queued).queries_usage());
+        off.no_programs();
+        assert!(!Collector::new(off, Admission::Queued).queries_usage());
+        let mut off = settings;
+        off.no_programs();
+        assert!(Collector::new(off, Admission::Queued).queries_usage());
     }
 
     /// When a pass that begins `rest` after the latest complete pass of

@@ -96,71 +96,152 @@ pub struct UiOptions {
 pub struct LiveUsage {
     /// The master switch: `[usage] live`, `--live-usage` and `--no-live-usage`.
     pub on: bool,
-    /// `usage` in each provider's table.
-    pub enabled: PerProvider<bool>,
+    /// What keeps each provider from being asked while `on`, if anything.
+    pub off: PerProvider<Option<Off>>,
+    /// TTAM's own requests are off for every provider: `--no-usage-requests`
+    /// or `[usage] requests = false`.
+    pub no_requests: bool,
+    /// Provider programs are off for every provider: `--no-usage-programs` or
+    /// `[usage] programs = false`.
+    pub no_programs: bool,
+}
+
+/// What keeps a provider from being asked for its usage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Off {
+    /// `usage = false` in its table.
+    Usage,
+    /// Every kind of route that asks it is off.
+    Routes,
 }
 
 impl LiveUsage {
     pub fn of(config: &crate::config::Config) -> Self {
+        let settings = &config.settings;
         Self {
-            on: config.settings.live_usage == Some(true),
-            enabled: PerProvider::from_fn(|p| config.settings.queries[p].enabled),
+            on: settings.live_usage == Some(true),
+            off: PerProvider::from_fn(|p| {
+                let query = &settings.queries[p];
+                if !query.enabled {
+                    Some(Off::Usage)
+                } else if !query.asks(p) {
+                    Some(Off::Routes)
+                } else {
+                    None
+                }
+            }),
+            no_requests: !settings.requests,
+            no_programs: !settings.programs,
         }
     }
 
     fn queried(self, provider: Provider) -> bool {
-        self.on && self.enabled[provider]
+        self.on && self.off[provider].is_none()
     }
 
     fn any(self) -> bool {
         Provider::ALL.into_iter().any(|p| self.queried(p))
     }
 
-    fn switched_off(self) -> Vec<Provider> {
+    /// The providers with `usage = false` in their table, and those words
+    /// with `preposition` before the tables and `conjunction` between them:
+    /// `usage = false in [claude] and [codex]`.
+    fn usage_off(self, preposition: &str, conjunction: &str) -> Option<(Vec<Provider>, String)> {
+        let off: Vec<Provider> = Provider::ALL
+            .into_iter()
+            .filter(|&p| self.off[p] == Some(Off::Usage))
+            .collect();
+        let names: Vec<String> = off.iter().map(|p| format!("[{}]", p.id())).collect();
+        let tables = ttam_core::providers::sentence(&names, conjunction);
+        (!off.is_empty()).then(|| (off, format!("usage = false {preposition} {tables}")))
+    }
+
+    /// The providers that no kind of route left on asks.
+    fn routes_off(self) -> impl Iterator<Item = Provider> {
         Provider::ALL
             .into_iter()
-            .filter(|&p| !self.enabled[p])
-            .collect()
+            .filter(move |&p| self.off[p] == Some(Off::Routes))
+    }
+
+    /// The switch that turns off each kind of route that asks `provider`,
+    /// with `preposition` before its table: the one for every provider, or
+    /// the one in its own table.
+    fn switches(self, provider: Provider, preposition: &str) -> Vec<String> {
+        let alone = |requests, programs| {
+            ttam_core::settings::LiveQuery {
+                requests,
+                programs,
+                ..Default::default()
+            }
+            .asks(provider)
+        };
+        let kind = |key: &str, everywhere: bool| match everywhere {
+            true => format!("--no-usage-{key} or [usage] {key} = false"),
+            false => format!("{key} = false {preposition} [{}]", provider.id()),
+        };
+        let mut switches = Vec::new();
+        if alone(true, false) {
+            switches.push(kind("requests", self.no_requests));
+        }
+        if alone(false, true) {
+            switches.push(kind("programs", self.no_programs));
+        }
+        switches
     }
 
     /// How to turn queries on while none runs.
     fn off_hint(self) -> String {
         let master = "remove --no-live-usage or [usage] live = false";
-        let off = self.switched_off();
-        match (self.on, off.len() == Provider::ALL.len()) {
-            (false, false) => master.into(),
-            (false, true) => {
-                let names: Vec<String> = off.iter().map(|p| format!("[{}]", p.id())).collect();
-                format!(
-                    "{master}, and usage = false from {}",
-                    ttam_core::providers::sentence(&names, "or")
-                )
+        let removed = |conjunction| {
+            let mut removed: Vec<String> = self
+                .usage_off("from", conjunction)
+                .map(|(_, words)| words)
+                .into_iter()
+                .collect();
+            for provider in self.routes_off() {
+                for switch in self.switches(provider, "from") {
+                    if !removed.contains(&switch) {
+                        removed.push(switch);
+                    }
+                }
             }
-            (true, _) => format!("remove usage = false from {}", tables(&off)),
+            removed.join(", and ")
+        };
+        let every = Provider::ALL.into_iter().all(|p| self.off[p].is_some());
+        match (self.on, every) {
+            (false, false) => master.into(),
+            (false, true) => format!("{master}, and {}", removed("or")),
+            (true, _) => format!("remove {}", removed("and")),
         }
     }
 
-    /// The providers switched off while another is queried, and the key that
-    /// does it: `; Codex is off: usage = false in [codex]`.
+    /// The providers not asked while another is, and what keeps each from
+    /// it: `; Codex is off: usage = false in [codex]`.
     fn off_note(self) -> String {
-        let off = self.switched_off();
-        if !self.any() || off.is_empty() {
+        if !self.any() {
             return String::new();
         }
-        let names: Vec<&str> = off.iter().map(|p| p.label()).collect();
-        format!(
-            "; {} {} off: usage = false in {}",
-            ttam_core::providers::sentence(&names, "and"),
-            if off.len() == 1 { "is" } else { "are" },
-            tables(&off)
-        )
+        let mut reasons: Vec<(Vec<Provider>, String)> =
+            self.usage_off("in", "and").into_iter().collect();
+        for provider in self.routes_off() {
+            let why = self.switches(provider, "in").join(" and ");
+            match reasons.iter_mut().find(|(_, words)| *words == why) {
+                Some((off, _)) => off.push(provider),
+                None => reasons.push((vec![provider], why)),
+            }
+        }
+        reasons
+            .into_iter()
+            .map(|(off, why)| {
+                let names: Vec<&str> = off.iter().map(|p| p.label()).collect();
+                format!(
+                    "; {} {} off: {why}",
+                    ttam_core::providers::sentence(&names, "and"),
+                    if off.len() == 1 { "is" } else { "are" },
+                )
+            })
+            .collect()
     }
-}
-
-/// Configuration table names: `[claude] and [codex]`.
-fn tables(providers: &[Provider]) -> String {
-    let names: Vec<String> = providers.iter().map(|p| format!("[{}]", p.id())).collect();
-    ttam_core::providers::sentence(&names, "and")
 }
 
 // ---------------------------------------------------------------------------
@@ -7771,7 +7852,7 @@ pub mod export {
                     save_path: Some("/home/demo/.ttam/config.toml".into()),
                     exists: true,
                 })
-                .with(open(20, &[])),
+                .with(open(23, &[])),
         );
         // The kill confirmation over the dashboard: a session with three
         // subagents, a lone CLI session, and a forced stop.
@@ -8042,7 +8123,7 @@ mod tests {
     fn all_live() -> LiveUsage {
         LiveUsage {
             on: true,
-            enabled: PerProvider::from_fn(|_| true),
+            ..LiveUsage::default()
         }
     }
 
@@ -11011,7 +11092,8 @@ mod tests {
         let s = demo();
         let codex_off = LiveUsage {
             on: true,
-            enabled: PerProvider::from_fn(|p| p != Provider::Codex),
+            off: PerProvider::from_fn(|p| (p == Provider::Codex).then_some(Off::Usage)),
+            ..LiveUsage::default()
         };
         let refreshing = |live: LiveUsage| {
             let flag = AtomicBool::new(false);
@@ -11067,7 +11149,8 @@ mod tests {
         // turn it back on.
         let none = LiveUsage {
             on: true,
-            enabled: PerProvider::from_fn(|_| false),
+            off: PerProvider::from_fn(|_| Some(Off::Usage)),
+            ..LiveUsage::default()
         };
         let (asked, t) = refreshing(none);
         assert!(!asked);
@@ -11098,7 +11181,8 @@ mod tests {
         let keys = KeyContext {
             live_usage: LiveUsage {
                 on: false,
-                enabled: PerProvider::from_fn(|_| false),
+                off: PerProvider::from_fn(|_| Some(Off::Usage)),
+                ..LiveUsage::default()
             },
             refresh: Some(&flag),
             at_ms: NOW,
@@ -11112,6 +11196,42 @@ mod tests {
                 every_table("or")
             )),
             "{t}"
+        );
+    }
+
+    /// A provider that no kind of route left on asks names the switch that
+    /// keeps it off: the one for every provider, or the one in Claude's
+    /// table, each once in how to turn queries back on.
+    #[test]
+    fn a_provider_off_by_its_routes_names_the_switch_that_is_set() {
+        let of = |change: fn(&mut ttam_core::settings::Settings)| {
+            let mut settings = ttam_core::demo::config(Duration::from_secs(1));
+            settings.live_usage = Some(true);
+            change(&mut settings);
+            LiveUsage::of(&crate::config::Config::unsaved(settings))
+        };
+        let requests = of(|s| s.no_requests());
+        assert!(requests.queried(Provider::Claude) && !requests.queried(Provider::Grok));
+        assert_eq!(
+            requests.off_note(),
+            "; Antigravity, Cursor and Grok are off: --no-usage-requests or [usage] requests = false"
+        );
+        let programs = of(|s| {
+            s.no_programs();
+            s.queries[Provider::Claude].requests = false;
+        });
+        assert_eq!(
+            programs.off_note(),
+            "; Claude is off: requests = false in [claude] and --no-usage-programs or [usage] programs = false; Codex is off: --no-usage-programs or [usage] programs = false"
+        );
+        let neither = of(|s| {
+            s.no_requests();
+            s.no_programs();
+        });
+        assert!(!neither.any());
+        assert_eq!(
+            neither.off_hint(),
+            "remove --no-usage-requests or [usage] requests = false, and --no-usage-programs or [usage] programs = false"
         );
     }
 

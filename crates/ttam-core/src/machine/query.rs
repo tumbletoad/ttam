@@ -825,6 +825,8 @@ mod tests {
             diagnostics: vec![],
             live_usage: Some(false),
             keychain: false,
+            requests: true,
+            programs: true,
             queries: Default::default(),
         };
         let collector = Box::new(Collector::new(settings, Admission::AtOnce));

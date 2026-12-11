@@ -32,7 +32,7 @@ impl Serialize for LiveUsage {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 let mut map = serializer.serialize_map(Some(Provider::COUNT))?;
                 for provider in Provider::ALL {
-                    map.serialize_entry(provider.id(), &self.0.enabled[provider])?;
+                    map.serialize_entry(provider.id(), &self.0.off[provider].is_none())?;
                 }
                 map.end()
             }
@@ -109,6 +109,8 @@ mod tests {
             diagnostics: vec![],
             live_usage: Some(live_usage),
             keychain: false,
+            requests: true,
+            programs: true,
             queries: Default::default(),
         });
         config.settings.queries[Provider::Codex].enabled = codex;
@@ -220,5 +222,11 @@ mod tests {
         assert_eq!(value["live_usage"]["enabled"]["claude"], true);
         let slow = setup(&config(Duration::from_secs(5), true, true), false);
         assert_eq!(slow["stale_after_ms"], 15_000);
+        // Codex is asked by its program alone.
+        let mut programs = config(Duration::from_secs(1), true, true);
+        programs.settings.no_programs();
+        let value = setup(&programs, false);
+        assert_eq!(value["live_usage"]["enabled"]["codex"], false);
+        assert_eq!(value["live_usage"]["enabled"]["claude"], true);
     }
 }

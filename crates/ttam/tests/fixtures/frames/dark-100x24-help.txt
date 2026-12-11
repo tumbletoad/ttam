@@ -20,5 +20,5 @@
  │              Toggles last for this session. [panes] and [layout] in the configuration file set │ 
  │              the defaults, the order, which panes stay longest when space is short and the     │ 
  │              spacing. s edits them                                                             │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 63 ↓ ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 62 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  
