@@ -1,4 +1,4 @@
-use crate::live_usage::{Admission, Starts};
+use crate::live_usage::{Admission, Starts, Working};
 use crate::providers::t3_code::{
     GRACE, Paused, SURFACE as T3_CODE, T3Code, Thread, Waiting, may_be_hosted,
 };
@@ -355,7 +355,7 @@ impl Collector {
                 .collect(&mut self.sign_ins, &homes, &mut looks, Moment::now());
         snapshot.diagnostics.append(&mut diagnostics);
         settle_order(&mut snapshot);
-        let readings = self.poll_usage(passive, usage, &mut looks);
+        let readings = self.poll_usage(passive, usage, &mut looks, &working(&snapshot.agents));
         let captured = now_ms();
         show_usage(&mut snapshot, &readings, captured);
         self.sign_ins
@@ -374,11 +374,14 @@ impl Collector {
         self.finished = Some(Instant::now());
         snapshot
     }
+    /// Poll the live usage with `passive`, the passive readings, and
+    /// `working` (see [`working`]).
     fn poll_usage(
         &mut self,
         passive: Vec<AccountReading>,
         usage: UsagePass,
         looks: &mut Looks,
+        working: &Working,
     ) -> Vec<AccountReading> {
         let Some(service) = &mut self.live_usage else {
             return passive;
@@ -408,6 +411,7 @@ impl Collector {
                 starts,
                 self.admission,
                 &self.passive_usage,
+                working,
             )
         }
     }
@@ -418,6 +422,16 @@ impl Collector {
             .as_ref()
             .is_some_and(crate::live_usage::LiveUsageService::queries)
     }
+}
+
+/// The homes in which one of a pass's `agents` may work: a helper, not
+/// among them, makes none active.
+pub(crate) fn working(agents: &[Agent]) -> Working {
+    agents
+        .iter()
+        .filter(|agent| agent.activity.may_work())
+        .map(|agent| (agent.provider, agent.home_id.clone()))
+        .collect()
 }
 
 /// The rows a pass cannot tell about: those of the homes whose directory
@@ -1964,7 +1978,12 @@ mod tests {
                 &mut Looks::default(),
                 now,
             );
-            let readings = collector.poll_usage(passive, UsagePass::Live, &mut Looks::default());
+            let readings = collector.poll_usage(
+                passive,
+                UsagePass::Live,
+                &mut Looks::default(),
+                &Working::new(),
+            );
             let mut snapshot = Snapshot::empty();
             show_usage(&mut snapshot, &readings, shown_ms);
             snapshot
@@ -2099,6 +2118,44 @@ mod tests {
                 (SAVED_CACHED, Some(SAVED_SHARE))
             );
         }
+    }
+
+    /// A shown row that works makes its home active for the usage queries;
+    /// a helper, a process without a prompt seen, does not.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn a_working_row_makes_its_home_active_and_a_helper_does_not() {
+        const S: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "home");
+        let mut settings = synthetic_settings(vec![home.clone()]);
+        settings.live_usage = Some(true);
+        settings.queries[Provider::Claude].binary = Some(tmp.path().join("missing-claude"));
+        let mut collector = Collector::new(settings, Admission::Queued);
+        collector.sign_ins = crate::sign_in::SignIns::new(None, None);
+        let cli = FakeCli::start(Some(&home));
+        transcript(&home, S, NO_TURN);
+        let active = |collector: &mut Collector| {
+            let snapshot = collector.collect_from(
+                ProcessSnapshot {
+                    processes: vec![cli.1.clone()],
+                    usage_queries: vec![],
+                    missed: Default::default(),
+                    diagnostics: vec![],
+                },
+                Instant::now(),
+                UsageMode::Cached,
+            );
+            let service = collector.live_usage.as_ref().unwrap();
+            (
+                snapshot.agents.len(),
+                service.told_working(Provider::Claude, &home),
+            )
+        };
+        cli.register_with(&home, S, serde_json::json!({}));
+        assert_eq!(active(&mut collector), (0, false), "a helper");
+        cli.register(&home, S);
+        assert_eq!(active(&mut collector), (1, true), "a working row");
     }
 
     #[test]

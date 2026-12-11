@@ -18,7 +18,7 @@
 
 use super::{DAY, HOUR, MIN, NOW, SESSION, Style, THREADS};
 use crate::account_usage::AccountUsageCollector;
-use crate::collector::{History, hosts, rejected, settle_order};
+use crate::collector::{History, hosts, rejected, settle_order, working};
 use crate::http::{Cancel, HttpError, Request, Transport};
 use crate::live_usage::{Admission, LiveUsageService, Starts};
 use crate::model::*;
@@ -1995,6 +1995,7 @@ impl Monitor {
                     starts,
                     Admission::AtOnce,
                     &passive,
+                    &working(&s.agents),
                 )
             }
             None => passive,

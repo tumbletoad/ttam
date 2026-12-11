@@ -3289,6 +3289,7 @@ pub(crate) mod tests {
                 crate::live_usage::Starts::Due,
                 crate::live_usage::Admission::Queued,
                 std::slice::from_ref(passive),
+                &crate::live_usage::Working::new(),
             )
             .remove(0)
             .resolve(now_ms())
@@ -3469,6 +3470,7 @@ pub(crate) mod tests {
                 crate::live_usage::Starts::All,
                 crate::live_usage::Admission::Queued,
                 &passive,
+                &crate::live_usage::Working::new(),
             )
             .iter()
             .map(|r| r.resolve(at))

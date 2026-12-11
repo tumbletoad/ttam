@@ -10,16 +10,6 @@ far as its sessions and limits can be observed truthfully. What TTAM does today 
 
 These wait for nothing.
 
-### Live usage that costs less
-
-Every home but a Claude home is asked every minute, a Codex home unless its rollouts already
-hold a newer reading, and a Codex query starts `codex app-server` (about 1.3 s, 0.3 s of CPU and
-90 MB on Windows). Most answers repeat the last one.
-
-- **Ask by activity.** A home with a working session, now or in the last two minutes, is asked
-  every 60 s; any other home every 300 s. A home that turns working is due at once once its last
-  query is a minute old. An idle account's figures change only when a window resets.
-
 ### Known defects
 
 - **Ending a process whose ownership scan was incomplete.** Two passes that both miss a second
@@ -103,8 +93,9 @@ program before it is claimed.
 - **Sign-ins in a Linux keyring.** Antigravity's default home and the Cursor CLI on Linux keep
   their sign-in in the Secret Service, which TTAM does not read, so their usage is unavailable
   there. This waits for a Linux machine with these installs to qualify on.
-- **Codex usage by web request** waits until the app-server's cost still matters after
-  [Live usage that costs less](#live-usage-that-costs-less). Codex's own route,
+- **Codex usage by web request** waits until a measurement shows that the app-server's cost
+  (about 1.3 s, 0.3 s of CPU and 90 MB a query on Windows) still matters now that a home is asked
+  by its activity ([When TTAM asks](../account-usage.md#when-ttam-asks)). Codex's own route,
   `GET https://chatgpt.com/backend-api/wham/usage` with the home's token and `ChatGPT-Account-Id`,
   answers with every window (codex-cli 0.171.0, Windows, 2026-11). TTAM keeps the app-server: the
   answer also carries the account's email and user ID, the scoped buckets' shape was not observed,
