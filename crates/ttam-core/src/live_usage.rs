@@ -56,8 +56,8 @@ use std::time::{Duration, Instant};
 /// How often an active home's usage is asked: one in which a session
 /// works, or did until [`ACTIVE_FOR`] ago.
 const CADENCE_MS: u64 = 60 * 1000;
-/// How often any other home's usage is asked: an idle account's figures
-/// change only when a window resets.
+/// How often any other home's usage is asked: nothing in it spends the
+/// account, so its figures change only with a reset or use elsewhere.
 const IDLE_CADENCE_MS: u64 = 5 * 60 * 1000;
 /// How long a home stays active after the last poll told a session works
 /// in it.
@@ -5659,8 +5659,7 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// A home in which no session works is asked every five minutes: an
-    /// idle account's figures change only when a window resets.
+    /// A home in which no session works is asked every five minutes.
     #[test]
     fn an_idle_home_is_asked_every_five_minutes() {
         let temp = TempDir::new().unwrap();

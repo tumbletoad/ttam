@@ -98,9 +98,9 @@ failed request the account keeps TTAM's own last reading of this run
 ## When TTAM asks
 
 - **The live view and the browser view** ask a home every minute while a session works in it or
-  did in the last two minutes, and every five minutes otherwise: an idle account's figures change
-  only when a window resets. A session without a known state, such as a Cursor session, counts as
-  working; a helper does not. A home that starts working is asked once its last query is a minute
+  did in the last two minutes, and every five minutes otherwise: nothing in such a home spends
+  the account, so its figures change only with a window's reset or the account's use elsewhere.
+  A session without a known state, such as a Cursor session, counts as working; a helper does not. A home that starts working is asked once its last query is a minute
   old. A Claude home is asked every five minutes either way, since Claude's service allows less
   than one request a minute per account, whoever asks. A home is asked at once when its sign-in
   changes (another account, or none), and in the terminal on `u`. A fresh reading the agent app
