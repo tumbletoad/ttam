@@ -87,7 +87,7 @@ fn collect_from(settings: &mut Settings, scan: ProcessSnapshot, live: bool) -> U
         &mut settings.homes,
         &scan.processes,
         crate::settings::user_home().ok().as_deref(),
-        &crate::homes::temp_dir(),
+        &crate::homes::temp_roots(),
         &mut looks,
     );
     let mut diagnostics = settings.diagnostics.clone();

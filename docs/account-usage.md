@@ -215,9 +215,25 @@ read it without confirmation.
   whose item is in the keychain is taken only where a read of the item once it answered finds the
   token and account read before it started; a read the keychain does not give takes nothing.
 
+## A home found from a running agent
+
+A home TTAM knows only because a running agent's environment names it may be another program's
+scratch folder, so TTAM starts no provider program in it: no `codex app-server`, and no Claude Code
+to ask usage or to renew a sign-in. Where that leaves a home unasked, its row shows its saved reading
+with its age, and once none is live a note says how to add the home, after which it is asked as any
+other.
+
+- A Codex home found so is not asked.
+- A Claude home found so is asked with its saved sign-in. Without one TTAM may use, it is not asked
+  and the note says so. One that has expired or that the service rejects shows `expired` until the
+  agent using the home renews it. A service that cannot be reached is asked again, never read
+  through Claude Code.
+- Antigravity, Cursor and Grok start no program in such a home anyway.
+
 ## Codex
 
-Each Codex home gets a `codex app-server` that is asked only for initialization, `account/read`
+Each Codex home, except [one found only from a running agent](#a-home-found-from-a-running-agent),
+gets a `codex app-server` that is asked only for initialization, `account/read`
 with `refreshToken:false` and `account/rateLimits/read`. TTAM reads no token and asks for no
 forced refresh; to tell which account is signed in it reads only the account ID in the home's
 `auth.json`. The query permits Codex's normal startup in that home: logs, caches, its own

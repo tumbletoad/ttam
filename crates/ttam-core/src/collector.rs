@@ -76,9 +76,9 @@ pub struct Collector {
     verdicts: Vec<Verdict>,
     /// The homes that do not exist yet (see [`crate::homes::settle`]).
     pending: PerProvider<Vec<std::path::PathBuf>>,
-    /// The folder beneath which a process alone adds no home
+    /// The folders beneath which a process alone adds no home
     /// ([`crate::homes::adopt`]).
-    temp_dir: std::path::PathBuf,
+    temp_roots: Vec<std::path::PathBuf>,
     /// When the latest complete pass finished.
     finished: Option<Instant>,
     /// A rest between two passes longer than this is a gap: the pass after
@@ -107,7 +107,7 @@ impl Collector {
         Self {
             settings,
             pending,
-            temp_dir: crate::homes::temp_dir(),
+            temp_roots: crate::homes::temp_roots(),
             platform: Platform::new(),
             sessions: crate::providers::sessions(),
             generation: 0,
@@ -230,7 +230,7 @@ impl Collector {
             &mut self.settings.homes,
             &processes,
             self.sign_ins.user_home(),
-            &self.temp_dir,
+            &self.temp_roots,
             &mut looks,
         );
         snapshot.diagnostics.extend(adopted.diagnostics);
@@ -2389,7 +2389,7 @@ mod tests {
     }
 
     /// A folder for a test's homes, and beside it one for a collector's
-    /// `temp_dir`, beneath which a process alone adds no home: the test
+    /// `temp_roots`, beneath which a process alone adds no home: the test
     /// does not depend on where the system's temporary folder and the test
     /// binary are.
     fn homes_beside_temp(tmp: &tempfile::TempDir) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -2450,7 +2450,7 @@ mod tests {
         settings.homes[Provider::Codex] = vec![named.clone(), sibling.clone()];
         settings.live_usage = Some(true);
         let mut collector = Collector::new(settings, Admission::Queued);
-        collector.temp_dir = temp_dir;
+        collector.temp_roots = vec![temp_dir];
         collector.sign_ins = crate::sign_in::SignIns::new(None, None);
         collector.live_usage = collector
             .live_usage
@@ -2473,7 +2473,14 @@ mod tests {
                 .map(|row| row.home_id.clone())
                 .collect();
             let slots = collector.live_usage.as_ref().unwrap().slot_homes();
-            assert!(snapshot.account_usage.iter().all(|row| row.status.live));
+            // A home found from a process starts no Codex for its usage.
+            let found = adopted.id(Provider::Codex);
+            assert!(
+                snapshot
+                    .account_usage
+                    .iter()
+                    .all(|row| { row.status.live == (row.home_id != found) })
+            );
             let sign_in = snapshot
                 .account_usage
                 .iter()
@@ -2536,7 +2543,7 @@ mod tests {
         let mut settings = synthetic_settings(vec![]);
         settings.homes[Provider::Codex] = vec![named.clone()];
         let mut collector = Collector::new(settings, Admission::Queued);
-        collector.temp_dir = temp_dir;
+        collector.temp_roots = vec![temp_dir];
         collector.sign_ins = crate::sign_in::SignIns::new(None, None);
         let pass = |collector: &mut Collector, processes: Vec<ProcessInfo>, missed: Missed| {
             let snapshot = collector.collect_from(
@@ -2585,7 +2592,7 @@ mod tests {
         let (root, temp_dir) = homes_beside_temp(&tmp);
         let home = made_home(&root, "adopted");
         let mut collector = Collector::new(synthetic_settings(vec![]), Admission::Queued);
-        collector.temp_dir = temp_dir;
+        collector.temp_roots = vec![temp_dir];
         let cli = FakeCli::start(Some(&home));
         cli.register(&home, S);
         prompted(&home, S);

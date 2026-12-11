@@ -373,8 +373,9 @@ TTAM finds them without configuration:
   or `sessions` folder, a Grok home an `auth.json`, `config.toml` or `sessions` folder. A backup of
   `~/.claude` is not taken for one;
 - the home of each running Claude Code, Codex and Grok process, from its environment, and of each
-  `agy` process, from its arguments. Homes under the system temporary folder are skipped; add one
-  there explicitly to monitor it.
+  `agy` process, from its arguments. Homes under a temporary folder are skipped: TTAM's own, and
+  on Linux and macOS also `/tmp`, `/var/tmp` and on macOS `/var/folders`. Add one there explicitly
+  to monitor it.
 
 Provider specifics:
 
@@ -407,7 +408,8 @@ refused. A command-line home replaces a file home whose label would show as the 
   rows leave the panes without ending and come back without starting again.
 - A home known only from a running agent is listed while an agent uses it, and removed at the first
   complete scan that finds none, also when its folder cannot be looked at, as a temporary home
-  deleted with its folder. Configure it to keep it listed.
+  deleted with its folder. Configure it to keep it listed. How its plan usage is asked is in
+  [account usage](account-usage.md#a-home-found-from-a-running-agent).
 - When an agent's environment cannot be read, its home is unknown and a coverage note says how to
   add it.
 
