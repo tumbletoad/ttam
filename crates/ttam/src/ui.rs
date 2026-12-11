@@ -28,7 +28,7 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     time::{Duration, Instant},
 };
@@ -429,7 +429,7 @@ fn event_loop(
     let mut last_read = last_frame;
     let mut last_second = 0;
     let mut last_offset = now_ms();
-    let input = read_input()?;
+    let mut input = Input::start()?;
     while !stop.load(Ordering::Acquire) {
         let now = Instant::now();
         if now.duration_since(last_read) >= FRAME_TIME {
@@ -495,10 +495,8 @@ fn event_loop(
         } else {
             FRAME_TIME
         };
-        match input.recv_timeout(timeout) {
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => anyhow::bail!("terminal input stopped"),
-            Ok(event) => match event? {
+        if let Some(event) = input.next(timeout)? {
+            match event {
                 Event::Key(key) => {
                     let keys = KeyContext {
                         live_usage: options.live_usage,
@@ -516,7 +514,7 @@ fn event_loop(
                 }
                 Event::Resize(_, _) => dirty = true,
                 _ => {}
-            },
+            }
         }
     }
     Ok(())
@@ -528,21 +526,54 @@ fn event_loop(
 /// fails, and the process takes the spinning thread with it. A blocked read
 /// keeps crossterm's reader, so this starts after the start-up queries that
 /// read the terminal and nothing reads it beside this thread afterwards.
-fn read_input() -> Result<Receiver<io::Result<Event>>> {
-    let (send, input) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("ttam-input".into())
-        .spawn(move || {
-            loop {
-                let event = event::read();
-                let failed = event.is_err();
-                if send.send(event).is_err() || failed {
-                    break;
+struct Input {
+    ask: Sender<()>,
+    events: Receiver<io::Result<Event>>,
+    asked: bool,
+}
+
+impl Input {
+    fn start() -> Result<Self> {
+        let (ask, asks) = mpsc::channel();
+        let (send, events) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("ttam-input".into())
+            .spawn(move || {
+                // One read per request: after the key that ends the view
+                // nothing reads, and what the user types next reaches the
+                // shell.
+                for () in asks {
+                    let event = event::read();
+                    let failed = event.is_err();
+                    if send.send(event).is_err() || failed {
+                        break;
+                    }
                 }
-            }
+            })
+            .context("could not start reading terminal input")?;
+        Ok(Self {
+            ask,
+            events,
+            asked: false,
         })
-        .context("could not start reading terminal input")?;
-    Ok(input)
+    }
+
+    /// The next event within `timeout`, if one came.
+    fn next(&mut self, timeout: Duration) -> Result<Option<Event>> {
+        let stopped = || anyhow::anyhow!("terminal input stopped");
+        if !self.asked {
+            self.ask.send(()).map_err(|_| stopped())?;
+            self.asked = true;
+        }
+        match self.events.recv_timeout(timeout) {
+            Ok(event) => {
+                self.asked = false;
+                Ok(Some(event?))
+            }
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Err(stopped()),
+        }
+    }
 }
 
 /// This monitor's ancestors, which `x` never offers to end: none in the
