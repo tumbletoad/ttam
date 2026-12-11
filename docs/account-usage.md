@@ -143,14 +143,14 @@ with a saved sign-in, and `--no-usage-programs` or `[usage] programs = false` st
 program, to ask usage or to renew a sign-in (Claude Code, `codex app-server`, and on Windows
 `agy models`). Only Claude is asked both ways, and `requests` or `programs` in `[claude]` turns
 either off for Claude alone. Every other provider is asked one way, so with that way off it is not
-asked, as with `usage = false`; its table refuses the two keys and says so. With programs off,
-nothing is started or renewed and requests go on with the saved sign-in, so an expired Antigravity
-sign-in shows `⊘ expired`. With requests off, TTAM uses no token for a request of its own, and for
-Claude reads none. With every query off, with `usage = false`, and for a provider with no kind of
-route left on, TTAM still reads, to tell whose a cached reading is, the account ID in a Codex
-home's `auth.json` and the account and organization IDs in Claude Code's account file, never a
-token. The flags win over `[usage] live`. Antigravity, Cursor and Grok keep no cache TTAM reads, so
-with their queries off their accounts are not listed.
+asked, as with `usage = false`; its table refuses the two keys and says so. With programs off, no
+provider program is started and no sign-in renewed, and requests go on with the saved sign-in, so an
+expired Antigravity sign-in shows `⊘ expired`. With requests off, TTAM uses no token for a request
+of its own, and for Claude reads none. With every query off, with `usage = false`, and for a
+provider with no kind of route left on, TTAM still reads, to tell whose a cached reading is, the
+account ID in a Codex home's `auth.json` and the account and organization IDs in Claude Code's
+account file, never a token. The flags win over `[usage] live`. Antigravity, Cursor and Grok keep no
+cache TTAM reads, so with their queries off their accounts are not listed.
 
 ## Whose reading it is
 
@@ -328,11 +328,12 @@ redeems one.
 - **Switching it off.** `requests = false` in `[claude]` or `[usage]` reads no Claude sign-in and
   makes no request: no token is read, and Claude Code answers for the homes it may be started in,
   without resets. A [found home](#a-home-found-from-a-running-agent) then has only its saved
-  reading and the words on adding it. The account and organization IDs in Claude Code's account
-  file are still read, to tell whose a reading is. `programs = false` starts no Claude Code: the
-  usage service alone answers, a home whose sign-in TTAM may not use is not asked and its row says
-  so, and an expired sign-in shows `⊘ expired` until the Claude Code that uses the home renews it.
-  `usage = false` asks nothing and reads only the account file.
+  reading, with the words on adding it unless Claude's programs are off too. The account and
+  organization IDs in Claude Code's account file are still read, to tell whose a reading is.
+  `programs = false` starts no Claude Code: the usage service alone answers, a home whose sign-in
+  TTAM may not use is not asked and its row says so, and an expired sign-in shows `⊘ expired` until
+  the Claude Code that uses the home renews it. `usage = false` asks nothing and reads no token: the
+  saved readings stay.
 
 ## Antigravity
 
