@@ -85,7 +85,7 @@ The core's settings are its arguments. They may stand before or after `query`.
 
 | Argument | Meaning |
 |---|---|
-| `--home ID:LABEL=PATH` | Add a home to the ones found, for `claude`, `codex`, `antigravity` or `grok`. Repeat for more, up to 32 per provider. |
+| `--home ID:LABEL=PATH` | Add a home to the ones found, for `claude`, `codex`, `antigravity` or `grok`. The label is 1 to 64 ASCII letters, digits, `.`, `_` or `-`. Repeat for more, up to 32 per provider. |
 | `--binary ID=PATH` | The executable a usage query of `claude` or `codex` runs, when not the one found on `PATH`. Once per provider. |
 | `--live-usage` | Let a `get` that says `"usage":"live"` ask the providers for plan usage. |
 | `--keychain` | On macOS, let usage queries read the sign-ins kept in the login keychain. |
@@ -97,6 +97,12 @@ home folder and from the provider variables in the environment you start it with
 `CODEX_HOME`. `HOME` (`USERPROFILE` on Windows) must reach it: without it the core exits with
 code 1 before its hello. It collects at most 32 homes per provider, found ones included, and reads
 plan usage for at most 16 of them, with a coverage note for the rest.
+
+It also finds a home that the environment of a running agent names
+([a home found from a running agent](account-usage.md#a-home-found-from-a-running-agent)), whatever
+`HOME` the core was given. A test of your side that starts the core on a machine where agents run
+therefore sees their real homes: start it without `--live-usage`, and it uses no token and sends
+nothing.
 
 An argument it does not understand gives one line on standard error, no `hello` and exit code 2.
 The other exit codes are in the [reference](json-schema.md#exit-codes-and-generation).
