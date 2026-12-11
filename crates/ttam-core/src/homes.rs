@@ -119,7 +119,7 @@ pub fn discover(provider: Provider, user_home: &Path, own: Option<&OsStr>) -> Ve
             crate::watch::progress();
             let name = entry.file_name();
             let named = name.to_str().is_some_and(|name| {
-                name != dir && name.strip_prefix('.').is_some_and(|rest| rest.contains(word))
+                name != dir && name.starts_with('.') && name[1..].contains(word)
             });
             // A link counts by what it points to.
             if named && looked(&entry.path()) {
