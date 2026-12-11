@@ -12,8 +12,9 @@ These wait for nothing.
 
 ### Live usage that costs less
 
-Every home but a Claude home is asked every minute, and a Codex query starts `codex app-server`
-(about 1.3 s, 0.3 s of CPU and 90 MB on Windows). Most answers repeat the last one.
+Every home but a Claude home is asked every minute, a Codex home unless its rollouts already
+hold a newer reading, and a Codex query starts `codex app-server` (about 1.3 s, 0.3 s of CPU and
+90 MB on Windows). Most answers repeat the last one.
 
 - **Ask by activity.** A home with a working session, now or in the last two minutes, is asked
   every 60 s; any other home every 300 s. A home that turns working is due at once once its last
@@ -22,10 +23,6 @@ Every home but a Claude home is asked every minute, and a Codex query starts `co
   neither PLAN, a group line with usage nor `U` is drawn: the settings page, help over the view,
   a terminal below the minimum size. A query already running still delivers, and `u` still asks.
   Nobody can see the answer.
-- **Codex: no app-server while its rollouts already say it.** When the last query succeeded and a
-  rollout of the same sign-in has a newer reading of every bucket that query listed, the next
-  query counts from the oldest of those readings. What is shown does not change. A working Codex
-  session writes its limits to its rollout anyway.
 
 ### Known defects
 

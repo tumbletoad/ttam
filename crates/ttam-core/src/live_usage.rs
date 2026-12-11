@@ -923,10 +923,10 @@ struct Slot {
     /// the pass that started it began, until a check can say whether that
     /// generation is still the home's.
     finished: Option<(Generation, Instant, Done)>,
-    /// Until when Claude Code's saved answer for `seen`, the one TTAM's own
-    /// attempt would read again, is fresh, on the steady clock, as the
-    /// latest poll found it: a Claude home's only.
-    saved_fresh_until: Option<Instant>,
+    /// Until when the home's passive reading of `seen` keeps its usage
+    /// fresh, on the steady clock, as the latest poll found it (see
+    /// [`passive_fresh_until`]).
+    passive_fresh_until: Option<Instant>,
     /// When the pass began whose attempt last started Antigravity to renew
     /// the home's sign-in, whoever is signed in.
     renewed: Option<Instant>,
@@ -1118,7 +1118,7 @@ impl Slot {
             state: State::default(),
             task: None,
             finished: None,
-            saved_fresh_until: None,
+            passive_fresh_until: None,
             renewed: None,
         }
     }
@@ -1216,8 +1216,8 @@ impl Slot {
     }
 
     /// When the usage is due: once the wait since its latest attempt has
-    /// ended, `None` before the first, or from its `soon`. While a reading of a Claude account's usage
-    /// is fresh it is the reading, so nothing is asked until it is stale.
+    /// ended, `None` before the first, or from its `soon`. While a fresh
+    /// reading stands in for the answer, nothing is asked until it is stale.
     fn usage_due(&self) -> Option<Instant> {
         if let Some(soon) = self.state.usage.soon {
             return Some(soon);
@@ -1227,7 +1227,7 @@ impl Slot {
             _ => CADENCE_MS,
         };
         let waited = self.state.usage.waited(cadence);
-        match self.own_fresh_until().max(self.saved_fresh_until) {
+        match self.own_fresh_until().max(self.passive_fresh_until) {
             Some(fresh) => waited.max(Some(fresh)),
             None => waited,
         }
@@ -1463,30 +1463,68 @@ impl Slot {
     }
 }
 
-/// Until when Claude Code's saved answer in `passive`, its home's passive
-/// reading, keeps a Claude `slot`'s usage fresh, at `at` when the wall clock
-/// says `now_ms`: only an answer for the sign-in the slot saw, of a home it
-/// could look at. One dated after `now_ms` is not fresh.
-fn saved_fresh_until(
+/// Until when `passive`, the home's passive reading, keeps `slot`'s usage
+/// fresh, at `at` when the wall clock says `now_ms`: only a reading of the
+/// sign-in the slot saw, of a home it could look at. Of Claude, Claude Code's
+/// saved answer, which TTAM's own attempt would read again, for [`LIVE_FOR`].
+/// Of Codex, rollout reports newer than every limit the latest answer listed
+/// (see [`newer_than_answer`]), for the wait between two queries, counted
+/// from the oldest of them.
+fn passive_fresh_until(
     slot: &Slot,
     passive: Option<&AccountReading>,
     at: Instant,
     now_ms: u64,
 ) -> Option<Instant> {
-    if slot.provider != Provider::Claude {
-        return None;
-    }
     let generation = slot.seen.filter(|_| slot.unseen().is_none())?.generation;
     let passive = passive.filter(|passive| passive.row.sign_in == Some(generation))?;
-    fresh_for(passive.saved?.fetched_at_ms, now_ms).map(|left| at + left)
+    let (observed_ms, lasts) = match slot.provider {
+        Provider::Claude => (passive.saved?.fetched_at_ms, LIVE_FOR),
+        Provider::Codex => (
+            newer_than_answer(&slot.state.usage, passive, now_ms)?,
+            Duration::from_millis(CADENCE_MS),
+        ),
+        _ => return None,
+    };
+    fresh_for(observed_ms, now_ms, lasts).map(|left| at + left)
 }
 
-/// How much longer a Claude reading observed at `observed_ms` is fresh at
-/// `now_ms` on the wall clock: `None` once it is [`LIVE_FOR`] old, and
-/// for one dated after `now_ms`.
-fn fresh_for(observed_ms: u64, now_ms: u64) -> Option<Duration> {
+/// When the oldest of the reports in `passive` was taken that are newer than
+/// the limits `usage`'s answer listed, one for each of them, at `now_ms` on
+/// the wall clock. A rollout names no account, so only an answer that nothing
+/// questions ties it to the account; and a report of a window that has
+/// ended by now is of the window before. `None` when one limit has no such
+/// report.
+fn newer_than_answer(usage: &Fact, passive: &AccountReading, now_ms: u64) -> Option<u64> {
+    let Some(Answer::Reading(answer)) = &usage.answer else {
+        return None;
+    };
+    if usage.ended.is_some() || usage.unsure {
+        return None;
+    }
+    answer
+        .windows()
+        .map(|asked| {
+            passive
+                .windows()
+                .find(|report| {
+                    report.same_limit(asked)
+                        && (asked.observed_at_ms + 1..=now_ms).contains(&report.observed_at_ms)
+                        && report.current(now_ms)
+                })
+                .map(|report| report.observed_at_ms)
+        })
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .min()
+}
+
+/// How much longer a reading observed at `observed_ms`, fresh for `lasts`, is
+/// fresh at `now_ms` on the wall clock: `None` once it is that old, and for
+/// one dated after `now_ms`.
+fn fresh_for(observed_ms: u64, now_ms: u64, lasts: Duration) -> Option<Duration> {
     let age = Duration::from_millis(now_ms.checked_sub(observed_ms)?);
-    LIVE_FOR.checked_sub(age).filter(|left| !left.is_zero())
+    lasts.checked_sub(age).filter(|left| !left.is_zero())
 }
 
 /// The source of a kept reading that was read live from `source`, of
@@ -1828,7 +1866,7 @@ impl LiveUsageService {
             }
         }
         for slot in &mut self.slots {
-            slot.saved_fresh_until = saved_fresh_until(slot, passive_row(slot), at, now_ms);
+            slot.passive_fresh_until = passive_fresh_until(slot, passive_row(slot), at, now_ms);
         }
         if starts == Starts::All {
             for slot in self.slots.iter_mut().filter(|slot| slot.task.is_none()) {
@@ -6612,6 +6650,168 @@ pub(crate) mod tests {
             .remove(0);
         assert!(!row.status.live && row.status.error.is_some(), "{row:?}");
         assert_eq!(row.source, CODEX_CACHED_SOURCE);
+    }
+
+    /// The wall clock at which the fresh rollout tests begin.
+    fn rollout_base() -> u64 {
+        1_800_000_000_000
+    }
+
+    /// A Codex home whose app-server answers `answers` times with the
+    /// account's five-hour and weekly windows and a bucket "Synthetic"'s
+    /// five-hour window, then fails, dated by `wall`, which moves with the
+    /// steady clock through `moves`.
+    fn codex_asked(
+        root: &Path,
+        (wall, moves): (fn() -> u64, &'static AtomicU64),
+        answers: usize,
+    ) -> (Live, Home) {
+        let home = home(root, "codex");
+        sign_in(&home.path, "synthetic-a");
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let lines: Lines = Arc::new(move |_, _| {
+            if asked.fetch_add(1, Ordering::SeqCst) >= answers {
+                return vec!["not an answer".into()];
+            }
+            vec![
+                r#"{"id":0,"result":{"userAgent":"codex_app_server/0.167.1"}}"#.into(),
+                r#"{"id":1,"result":{"account":{"type":"chatgpt","planType":"plus"}}}"#.into(),
+                r#"{"id":2,"result":{"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":10,"windowDurationMins":300},"secondary":{"usedPercent":20,"windowDurationMins":10080}},"codex_synthetic":{"limitId":"codex_synthetic","limitName":"Synthetic","primary":{"usedPercent":30,"windowDurationMins":300}}}}}"#.into(),
+            ]
+        });
+        let mut service = Live::new(LiveUsageService::new(
+            None,
+            PerProvider::claude_codex(Vec::new(), vec![home.clone()]),
+            &PerProvider::default(),
+        ));
+        service.sources[Provider::Codex] = Some(Ok(Source::Script {
+            child: Executable::Codex,
+            lines,
+            at: wall,
+        }));
+        service.wall = wall;
+        service.clock = wall;
+        service.moves = Some(moves);
+        service.jitter = || 0.0;
+        (service, home)
+    }
+
+    /// A report of the limit of `minutes` under `scope`, read at `at_ms` on
+    /// the wall clock.
+    fn report(scope: Option<&str>, minutes: u64, at_ms: u64) -> UsageWindow {
+        UsageWindow {
+            scope: scope.map(Into::into),
+            kind: WindowKind::of_minutes(minutes),
+            label: None,
+            used_percent: 50.0,
+            window_minutes: Some(minutes),
+            resets_at_ms: None,
+            limited: None,
+            observed_at_ms: at_ms,
+        }
+    }
+
+    /// Rollout reports of the account's five-hour and weekly windows and of
+    /// the bucket "Synthetic", read that long after the first answer.
+    fn reports(session: u64, week: u64, synthetic: u64) -> Vec<UsageWindow> {
+        let base = rollout_base();
+        vec![
+            report(None, 300, base + session),
+            report(None, 10080, base + week),
+            report(Some("synthetic"), 300, base + synthetic),
+        ]
+    }
+
+    /// The passive reading of `home` for the sign-in there now: rollouts
+    /// that report `windows`.
+    fn rollout(service: &mut Live, home: &Home, windows: Vec<UsageWindow>) -> [AccountUsage; 1] {
+        let mut row = service.passive(Provider::Codex, home);
+        row.windows = windows;
+        [row]
+    }
+
+    /// Whether a pass at `at_ms`, that starts what is due, starts a query.
+    fn asks(service: &mut Live, at_ms: u64, passive: &[AccountUsage]) -> bool {
+        service.poll(at_ms, false, passive)[0].status.refreshing
+    }
+
+    /// The home's first query, at 0 on the steady clock, answered.
+    fn answer_first(service: &mut Live) {
+        assert!(asks(service, 0, &[]));
+        settle(service, 0, &[]);
+    }
+
+    #[test]
+    fn rollouts_newer_than_every_limit_answered_put_the_query_off_from_the_oldest() {
+        let temp = TempDir::new().unwrap();
+        let (mut service, home) = codex_asked(temp.path(), moving!(rollout_base), 1);
+        answer_first(&mut service);
+        let passive = rollout(&mut service, &home, reports(20_000, 30_000, 25_000));
+        for at_ms in [CADENCE_MS, 79_999] {
+            assert!(!asks(&mut service, at_ms, &passive), "{at_ms}");
+        }
+        assert!(asks(&mut service, 80_000, &passive));
+    }
+
+    #[test]
+    fn a_limit_without_a_newer_report_leaves_the_query_due() {
+        for windows in [
+            reports(20_000, 30_000, 25_000)[..2].to_vec(),
+            reports(20_000, 30_000, 0),
+        ] {
+            let temp = TempDir::new().unwrap();
+            let (mut service, home) = codex_asked(temp.path(), moving!(rollout_base), 1);
+            answer_first(&mut service);
+            let passive = rollout(&mut service, &home, windows);
+            assert!(!asks(&mut service, CADENCE_MS - 1, &passive));
+            assert!(asks(&mut service, CADENCE_MS, &passive));
+        }
+    }
+
+    #[test]
+    fn a_reported_window_that_has_reset_leaves_the_query_due() {
+        let temp = TempDir::new().unwrap();
+        let (mut service, home) = codex_asked(temp.path(), moving!(rollout_base), 1);
+        answer_first(&mut service);
+        let mut windows = reports(20_000, 30_000, 25_000);
+        windows[1].resets_at_ms = Some(rollout_base() + 70_000);
+        let passive = rollout(&mut service, &home, windows);
+        assert!(!asks(&mut service, 69_999, &passive));
+        assert!(asks(&mut service, 70_000, &passive));
+    }
+
+    #[test]
+    fn a_refresh_asks_at_once_while_rollouts_are_newer() {
+        let temp = TempDir::new().unwrap();
+        let (mut service, home) = codex_asked(temp.path(), moving!(rollout_base), 1);
+        answer_first(&mut service);
+        let passive = rollout(&mut service, &home, reports(20_000, 30_000, 25_000));
+        assert!(!asks(&mut service, 40_000, &passive));
+        assert!(service.poll(40_001, true, &passive)[0].status.refreshing);
+    }
+
+    #[test]
+    fn rollouts_not_tied_to_the_sign_in_seen_leave_the_query_due() {
+        for sign_in in [None, Some(Generation::synthetic(u64::MAX))] {
+            let temp = TempDir::new().unwrap();
+            let (mut service, home) = codex_asked(temp.path(), moving!(rollout_base), 1);
+            answer_first(&mut service);
+            let mut passive = rollout(&mut service, &home, reports(20_000, 30_000, 25_000));
+            passive[0].sign_in = sign_in;
+            assert!(asks(&mut service, CADENCE_MS, &passive), "{sign_in:?}");
+        }
+    }
+
+    #[test]
+    fn rollouts_newer_than_a_failed_query_leave_its_backoff_as_it_is() {
+        let temp = TempDir::new().unwrap();
+        let (mut service, home) = codex_asked(temp.path(), moving!(rollout_base), 1);
+        answer_first(&mut service);
+        assert!(service.poll(10_000, true, &[])[0].status.refreshing);
+        settle(&mut service, 10_000, &[]);
+        let passive = rollout(&mut service, &home, reports(120_000, 125_000, 125_000));
+        assert!(!asks(&mut service, 129_999, &passive));
+        assert!(asks(&mut service, 130_000, &passive));
     }
 
     #[test]

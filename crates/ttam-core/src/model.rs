@@ -768,6 +768,11 @@ impl AccountReading {
         }
     }
 
+    /// The newest report of each limit, as [`Self::resolve`] lists them.
+    pub fn windows(&self) -> impl Iterator<Item = &UsageWindow> {
+        self.reports.iter().map(|(window, _)| window)
+    }
+
     /// Whether any limit is reported.
     pub fn has_windows(&self) -> bool {
         !self.reports.is_empty()
