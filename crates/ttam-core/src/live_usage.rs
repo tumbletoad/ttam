@@ -53,7 +53,15 @@ use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+/// How often an active home's usage is asked: one in which a session
+/// works, or did until [`ACTIVE_FOR`] ago.
 const CADENCE_MS: u64 = 60 * 1000;
+/// How often any other home's usage is asked: nothing in it spends the
+/// account, so its figures change only with a reset or use elsewhere.
+const IDLE_CADENCE_MS: u64 = 5 * 60 * 1000;
+/// How long a home stays active after the last poll told a session works
+/// in it.
+const ACTIVE_FOR: Duration = Duration::from_secs(2 * 60);
 /// How often a Claude account's usage resets are asked: they change when
 /// one is granted, used or ends, not with every turn.
 const RESETS_CADENCE_MS: u64 = 10 * 60 * 1000;
@@ -930,6 +938,9 @@ struct Slot {
     /// When the pass began whose attempt last started Antigravity to renew
     /// the home's sign-in, whoever is signed in.
     renewed: Option<Instant>,
+    /// Until when the home is active, on the steady clock: [`ACTIVE_FOR`]
+    /// after the latest poll that was told a session works in it.
+    active_until: Option<Instant>,
 }
 
 /// How the newest refresh of a fact ended, when it ended without an answer.
@@ -1120,6 +1131,7 @@ impl Slot {
             finished: None,
             passive_fresh_until: None,
             renewed: None,
+            active_until: None,
         }
     }
 
@@ -1216,17 +1228,23 @@ impl Slot {
     }
 
     /// When the usage is due: once the wait since its latest attempt has
-    /// ended, `None` before the first, or from its `soon`. While a fresh
-    /// reading stands in for the answer, nothing is asked until it is stale.
+    /// ended, `None` before the first, or from its `soon`. An active home
+    /// waits [`CADENCE_MS`] where that wait ends while it is still active,
+    /// any other [`IDLE_CADENCE_MS`]; a Claude home always [`LIVE_FOR`],
+    /// for its service allows less. While a fresh reading stands in for the
+    /// answer, nothing is asked until it is stale.
     fn usage_due(&self) -> Option<Instant> {
         if let Some(soon) = self.state.usage.soon {
             return Some(soon);
         }
-        let cadence = match self.provider {
-            Provider::Claude => LIVE_FOR.as_millis() as u64,
-            _ => CADENCE_MS,
+        let usage = &self.state.usage;
+        let waited = match self.provider {
+            Provider::Claude => usage.waited(LIVE_FOR.as_millis() as u64),
+            _ => usage
+                .waited(CADENCE_MS)
+                .filter(|due| self.active_until.is_some_and(|until| *due < until))
+                .or_else(|| usage.waited(IDLE_CADENCE_MS)),
         };
-        let waited = self.state.usage.waited(cadence);
         match self.own_fresh_until().max(self.passive_fresh_until) {
             Some(fresh) => waited.max(Some(fresh)),
             None => waited,
@@ -1543,6 +1561,10 @@ fn jitter() -> f64 {
     })
 }
 
+/// The homes in which a session works, by provider and home ID: what each
+/// poll is told, so that it asks them more often.
+pub type Working = std::collections::HashSet<(Provider, String)>;
+
 /// Which queries a poll may start. A home `u` asked for is started in any
 /// poll, once it is admitted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1780,7 +1802,8 @@ impl LiveUsageService {
     /// checked once per poll, and read again once when an attempt saw
     /// another one. `starts` says which queries may start, and `admission`
     /// how many of them start in this poll; an in-flight query is never
-    /// doubled.
+    /// doubled. `working` names the homes in which a session works now.
+    #[allow(clippy::too_many_arguments)]
     pub fn poll(
         &mut self,
         sign_ins: &mut SignIns,
@@ -1789,6 +1812,7 @@ impl LiveUsageService {
         starts: Starts,
         admission: Admission,
         passive: &[AccountReading],
+        working: &Working,
     ) -> Vec<AccountReading> {
         let passive_row = |slot: &Slot| {
             let id = slot.home.id(slot.provider);
@@ -1817,6 +1841,9 @@ impl LiveUsageService {
         let now_ms = (self.clock)();
         let now = Moment { at, at_ms: now_ms };
         for slot in &mut self.slots {
+            if working.contains(&(slot.provider, slot.home.id(slot.provider))) {
+                slot.active_until = Some(at + ACTIVE_FOR);
+            }
             slot.presence = looks.presence(&slot.home.path);
             match slot.presence {
                 Presence::There => {}
@@ -2371,6 +2398,7 @@ impl LiveUsageService {
     }
 
     /// [`Self::finish`], with each later poll at the instant `now` gives.
+    /// It asks each home once at most, so no poll is told which work.
     fn finish_by(
         &mut self,
         sign_ins: &mut SignIns,
@@ -2380,9 +2408,18 @@ impl LiveUsageService {
         passive: &[AccountReading],
         now: impl Fn() -> Instant,
     ) -> Vec<AccountReading> {
+        let working = Working::new();
         let began = Instant::now();
         self.one_shot = Some(began + ONE_SHOT_WAIT);
-        let mut readings = self.poll(sign_ins, looks, at, starts, Admission::AtOnce, passive);
+        let mut readings = self.poll(
+            sign_ins,
+            looks,
+            at,
+            starts,
+            Admission::AtOnce,
+            passive,
+            &working,
+        );
         while self.tasks().next().is_some() && began.elapsed() < ONE_SHOT_WAIT {
             thread::sleep(Duration::from_millis(50));
             readings = self.poll(
@@ -2392,10 +2429,19 @@ impl LiveUsageService {
                 Starts::Due,
                 Admission::AtOnce,
                 passive,
+                &working,
             );
         }
         self.one_shot = None;
         readings
+    }
+
+    /// Whether a poll was told that a session works in `home`.
+    #[cfg(test)]
+    pub(crate) fn told_working(&self, provider: Provider, home: &Home) -> bool {
+        self.slots.iter().any(|slot| {
+            slot.provider == provider && slot.home == *home && slot.active_until.is_some()
+        })
     }
 
     /// Cancel and reap only this service's private children and descendants.
@@ -4061,6 +4107,9 @@ pub(crate) mod tests {
         /// Where `wall` takes the steady time of the latest poll from, when
         /// it moves with it (see `moving!`).
         moves: Option<&'static AtomicU64>,
+        /// The homes each poll is told a session works in. `None`: every
+        /// home, so that each is asked every minute.
+        working: Option<Working>,
     }
 
     /// A wall clock of the calling test's own, `$base` plus the steady time
@@ -4085,7 +4134,19 @@ pub(crate) mod tests {
                 wall: now_ms,
                 late: 0,
                 moves: None,
+                working: None,
             }
+        }
+
+        /// What each poll is told of the homes in which a session works.
+        fn working(&self) -> Working {
+            self.working.clone().unwrap_or_else(|| {
+                self.service
+                    .slots
+                    .iter()
+                    .map(|slot| (slot.provider, slot.home.id(slot.provider)))
+                    .collect()
+            })
         }
 
         /// [`LiveUsageService::poll`] with the passive readings that show
@@ -4116,6 +4177,7 @@ pub(crate) mod tests {
             if let Some(moves) = self.moves {
                 moves.store(at_ms, Ordering::SeqCst);
             }
+            let working = self.working();
             let readings = self.service.poll(
                 &mut self.sign_ins,
                 &mut Looks::default(),
@@ -4123,6 +4185,7 @@ pub(crate) mod tests {
                 starts,
                 self.admission,
                 passive,
+                &working,
             );
             let shown = (self.wall)() + self.late;
             readings.iter().map(|r| r.resolve(shown)).collect()
@@ -4547,6 +4610,7 @@ pub(crate) mod tests {
             Starts::All,
             Admission::Queued,
             &passive,
+            &Working::new(),
         );
         service.settle();
         let failed = service.poll(
@@ -4556,6 +4620,7 @@ pub(crate) mod tests {
             Starts::Nothing,
             Admission::Queued,
             &passive,
+            &Working::new(),
         );
         for (entry, refreshing) in [(&asking[0].row, true), (&failed[0].row, false)] {
             assert_eq!(entry.status.refreshing, refreshing, "{entry:?}");
@@ -5562,6 +5627,123 @@ pub(crate) mod tests {
         service.shutdown();
     }
 
+    /// Which of `homes` a poll at `at_ms` asks, `u` pressed when `force`,
+    /// told that a session works in those `working` marks.
+    fn asked_at(
+        service: &mut Live,
+        homes: &[Home],
+        working: &[bool],
+        at_ms: u64,
+        force: bool,
+    ) -> Vec<bool> {
+        let calls = |home: &Home| {
+            fs::read_to_string(home.path.join("synthetic-calls"))
+                .map_or(0, |calls| calls.matches("account/rateLimits/read").count())
+        };
+        service.working = Some(
+            homes
+                .iter()
+                .zip(working)
+                .filter(|(_, working)| **working)
+                .map(|(home, _)| (Provider::Codex, home.id(Provider::Codex)))
+                .collect(),
+        );
+        let before: Vec<usize> = homes.iter().map(calls).collect();
+        service.poll(at_ms, force, &[]);
+        settle(service, at_ms, &[]);
+        homes
+            .iter()
+            .map(calls)
+            .zip(before)
+            .map(|(after, before)| after > before)
+            .collect()
+    }
+
+    /// A home in which no session works is asked every five minutes.
+    #[test]
+    fn an_idle_home_is_asked_every_five_minutes() {
+        let temp = TempDir::new().unwrap();
+        let homes = [home(temp.path(), "idle")];
+        sign_in(&homes[0].path, "synthetic-account");
+        let mut service = service(homes.to_vec(), "success");
+        let mut asked = |at_ms| asked_at(&mut service, &homes, &[false], at_ms, false);
+        assert_eq!(asked(1000), [true]);
+        assert_eq!(asked(1000 + CADENCE_MS), [false]);
+        assert_eq!(asked(1000 + IDLE_CADENCE_MS - 1), [false]);
+        assert_eq!(asked(1000 + IDLE_CADENCE_MS), [true]);
+        service.shutdown();
+    }
+
+    #[test]
+    fn a_working_home_is_asked_every_minute() {
+        let temp = TempDir::new().unwrap();
+        let homes = [home(temp.path(), "working")];
+        sign_in(&homes[0].path, "synthetic-account");
+        let mut service = service(homes.to_vec(), "success");
+        let mut asked = |at_ms| asked_at(&mut service, &homes, &[true], at_ms, false);
+        assert_eq!(asked(1000), [true]);
+        assert_eq!(asked(1000 + CADENCE_MS - 1), [false]);
+        assert_eq!(asked(1000 + CADENCE_MS), [true]);
+        assert_eq!(asked(1000 + 2 * CADENCE_MS), [true]);
+        service.shutdown();
+    }
+
+    /// A home that turns working is asked once its last query is a minute
+    /// old: at once when it is older, and not before.
+    #[test]
+    fn a_home_that_turns_working_is_asked_once_its_last_query_is_a_minute_old() {
+        let temp = TempDir::new().unwrap();
+        let homes = [home(temp.path(), "early"), home(temp.path(), "late")];
+        sign_in(&homes[0].path, "synthetic-early");
+        sign_in(&homes[1].path, "synthetic-late");
+        let mut service = service(homes.to_vec(), "success");
+        let mut asked = |working, at_ms| asked_at(&mut service, &homes, working, at_ms, false);
+        assert_eq!(asked(&[false, false], 1000), [true, true]);
+        assert_eq!(asked(&[true, false], 1000 + CADENCE_MS / 2), [false, false]);
+        assert_eq!(asked(&[true, false], 1000 + CADENCE_MS - 1), [false, false]);
+        assert_eq!(
+            asked(&[true, true], 1000 + 3 * CADENCE_MS / 2),
+            [true, true]
+        );
+        service.shutdown();
+    }
+
+    /// A home stays active for two minutes after the last poll that saw a
+    /// session work in it: a turn that just ended still moves the figures.
+    #[test]
+    fn a_home_stays_active_two_minutes_after_its_last_working_session() {
+        let temp = TempDir::new().unwrap();
+        let homes = [home(temp.path(), "home")];
+        sign_in(&homes[0].path, "synthetic-account");
+        let mut service = service(homes.to_vec(), "success");
+        let mut asked = |working, at_ms| asked_at(&mut service, &homes, &[working], at_ms, false);
+        assert_eq!(asked(true, 1000), [true]);
+        assert_eq!(asked(false, 1000 + CADENCE_MS), [true]);
+        assert_eq!(asked(false, 1000 + 2 * CADENCE_MS), [false]);
+        assert_eq!(asked(false, 1000 + CADENCE_MS + IDLE_CADENCE_MS), [true]);
+        service.shutdown();
+    }
+
+    /// `u` asks a home at once, whether a session works in it or not.
+    #[test]
+    fn u_asks_a_home_at_once_whether_it_works_or_not() {
+        let temp = TempDir::new().unwrap();
+        let homes = [home(temp.path(), "idle"), home(temp.path(), "working")];
+        sign_in(&homes[0].path, "synthetic-idle");
+        sign_in(&homes[1].path, "synthetic-working");
+        let mut service = service(homes.to_vec(), "success");
+        let working = [false, true];
+        assert_eq!(
+            asked_at(&mut service, &homes, &working, 1000, false),
+            [true, true]
+        );
+        assert_eq!(
+            asked_at(&mut service, &homes, &working, 2000, true),
+            [true, true]
+        );
+        service.shutdown();
+    }
+
     /// The cadence is per home: two homes signed in to one account are each
     /// asked, and each at most once a minute while its sign-in stays the
     /// same. A home that another account signs in to is asked at once, and
@@ -6018,6 +6200,7 @@ pub(crate) mod tests {
                     Starts::All,
                     Admission::Queued,
                     &[],
+                    &Working::new(),
                 )
                 .remove(0)
         };
@@ -9042,6 +9225,7 @@ pub(crate) mod tests {
             wall: clock,
             late: 0,
             moves: None,
+            working: None,
         }
     }
 
@@ -9230,6 +9414,7 @@ pub(crate) mod tests {
             at_ms: wall,
             at: at(at_ms),
         };
+        let working = service.working();
         let Live {
             service,
             sign_ins,
@@ -9247,6 +9432,7 @@ pub(crate) mod tests {
                 starts,
                 *admission,
                 &passive,
+                &working,
             )
             .remove(0)
             .resolve(wall)
@@ -9258,7 +9444,7 @@ pub(crate) mod tests {
     }
 
     /// Without a fresh saved answer TTAM's own attempts go five minutes
-    /// apart. Its reading is live until it is five minutes old, then a
+    /// apart, also while a session works in the home. Its reading is live until it is five minutes old, then a
     /// cached reading with its age.
     #[test]
     fn claude_attempts_go_five_minutes_apart_and_a_reading_is_live_while_fresh() {
@@ -10787,6 +10973,7 @@ pub(crate) mod tests {
                             Starts::Nothing,
                             Admission::Queued,
                             &[],
+                            &Working::new(),
                         )
                         .remove(0)
                         .resolve(at_ms);
@@ -10880,6 +11067,7 @@ pub(crate) mod tests {
             wall: claude_clock,
             late: 0,
             moves: None,
+            working: None,
         };
         service.set_homes(Provider::Claude, &homes[Provider::Claude]);
         service.poll(1000, true, &[]);
@@ -11174,6 +11362,7 @@ pub(crate) mod tests {
                 wall: claude_clock,
                 late: 0,
                 moves: None,
+                working: None,
             };
             for (at_ms, u) in [(1000, false), (2000, true)] {
                 service.poll(at_ms, u, &[]);
@@ -12392,6 +12581,7 @@ pub(crate) mod tests {
                 wall: claude_clock,
                 late: 0,
                 moves: None,
+                working: None,
             };
             service.set_homes(Provider::Claude, &homes[Provider::Claude]);
             service.poll(1000, true, &[]);
@@ -13149,6 +13339,8 @@ pub(crate) mod tests {
         slot.presence = Presence::There;
         slot.seen = Some(seen);
         slot.state = state;
+        // A session works in it throughout.
+        slot.active_until = Some(at(0) + Duration::from_secs(60 * 60));
         slot
     }
 

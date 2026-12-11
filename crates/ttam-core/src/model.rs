@@ -98,6 +98,12 @@ impl Activity {
             Self::Unknown => "unknown",
         }
     }
+
+    /// Whether a row in this state may be spending its account's usage: it
+    /// works, or nothing says it does not, as a Cursor row never does.
+    pub(crate) fn may_work(self) -> bool {
+        matches!(self, Self::Working | Self::Unknown)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
