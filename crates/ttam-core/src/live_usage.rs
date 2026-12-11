@@ -1491,15 +1491,15 @@ fn passive_fresh_until(
 
 /// When the oldest of the reports in `passive` was taken that are newer than
 /// the limits `usage`'s answer listed, one for each of them, at `now_ms` on
-/// the wall clock. A rollout names no account, so only an answer that nothing
-/// questions ties it to the account; and a report of a window that has
-/// ended by now is of the window before. `None` when one limit has no such
-/// report.
+/// the wall clock. A rollout names no account, so only a reading the passive
+/// reader could tie to the account (one with a live form) after an answer
+/// that nothing questions counts; and a report of a window that has ended by
+/// now is of the window before. `None` when one limit has no such report.
 fn newer_than_answer(usage: &Fact, passive: &AccountReading, now_ms: u64) -> Option<u64> {
     let Some(Answer::Reading(answer)) = &usage.answer else {
         return None;
     };
-    if usage.ended.is_some() || usage.unsure {
+    if usage.ended.is_some() || usage.unsure || passive.live.is_none() {
         return None;
     }
     answer
@@ -6722,17 +6722,25 @@ pub(crate) mod tests {
         ]
     }
 
-    /// The passive reading of `home` for the sign-in there now: rollouts
-    /// that report `windows`.
-    fn rollout(service: &mut Live, home: &Home, windows: Vec<UsageWindow>) -> [AccountUsage; 1] {
+    /// The passive reading of `home` for the sign-in there now, of an
+    /// account the passive reader could name: rollouts that report
+    /// `windows`.
+    fn rollout(service: &mut Live, home: &Home, windows: Vec<UsageWindow>) -> [AccountReading; 1] {
         let mut row = service.passive(Provider::Codex, home);
         row.windows = windows;
-        [row]
+        let mut reading = AccountReading::from(row);
+        reading.live = Some(crate::model::Live {
+            source: crate::account_usage::CODEX_ROLLOUT_SOURCE.into(),
+            note: None,
+        });
+        [reading]
     }
 
     /// Whether a pass at `at_ms`, that starts what is due, starts a query.
-    fn asks(service: &mut Live, at_ms: u64, passive: &[AccountUsage]) -> bool {
-        service.poll(at_ms, false, passive)[0].status.refreshing
+    fn asks(service: &mut Live, at_ms: u64, passive: &[AccountReading]) -> bool {
+        service.poll_readings(at_ms, Starts::Due, passive)[0]
+            .status
+            .refreshing
     }
 
     /// The home's first query, at 0 on the steady clock, answered.
@@ -6786,8 +6794,9 @@ pub(crate) mod tests {
         let (mut service, home) = codex_asked(temp.path(), moving!(rollout_base), 1);
         answer_first(&mut service);
         let passive = rollout(&mut service, &home, reports(20_000, 30_000, 25_000));
-        assert!(!asks(&mut service, 40_000, &passive));
-        assert!(service.poll(40_001, true, &passive)[0].status.refreshing);
+        assert!(!asks(&mut service, 65_000, &passive));
+        let rows = service.poll_readings(65_001, Starts::All, &passive);
+        assert!(rows[0].status.refreshing);
     }
 
     #[test]
@@ -6797,9 +6806,20 @@ pub(crate) mod tests {
             let (mut service, home) = codex_asked(temp.path(), moving!(rollout_base), 1);
             answer_first(&mut service);
             let mut passive = rollout(&mut service, &home, reports(20_000, 30_000, 25_000));
-            passive[0].sign_in = sign_in;
+            passive[0].row.sign_in = sign_in;
             assert!(asks(&mut service, CADENCE_MS, &passive), "{sign_in:?}");
         }
+    }
+
+    #[test]
+    fn rollouts_the_passive_reader_cannot_attribute_leave_the_query_due() {
+        let temp = TempDir::new().unwrap();
+        let (mut service, home) = codex_asked(temp.path(), moving!(rollout_base), 1);
+        answer_first(&mut service);
+        let mut passive = rollout(&mut service, &home, reports(20_000, 30_000, 25_000));
+        passive[0].live = None;
+        passive[0].row.status.error = Some(crate::account_usage::UNIDENTIFIED.into());
+        assert!(asks(&mut service, CADENCE_MS, &passive));
     }
 
     #[test]

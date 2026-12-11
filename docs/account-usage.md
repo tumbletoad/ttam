@@ -70,8 +70,8 @@ request follows at once; if not, the renewal wait applies ([An expired sign-in](
 | 3. `codex app-server` in a private process | Codex's own; TTAM reads only the account ID in the home's `auth.json`, on every system | its query fails: the next waits twice as long, up to five minutes |
 | 4. The [session rollouts](#cached-readings) | none | no next route |
 
-A rollout names no account, so it delays a query only after an answer for the sign-in seen, and
-only while nothing questions that answer. The row shows the newer of the two readings.
+A rollout names no account, so it delays a query only where TTAM can name the home's account,
+after an answer for the sign-in seen, and while nothing questions that answer. The row shows the newer of the two readings.
 
 **Antigravity**
 
