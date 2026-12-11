@@ -387,8 +387,9 @@ async function waitStatus(tab, states, within) {
  * attached to an active page". A navigation that only changes the fragment
  * loads nothing.
  * @param {any} tab @param {"Page.navigate" | "Page.reload"} method @param {object} [params]
+ * @param {number} [within] How long the load may take.
  */
-async function load(tab, method, params = {}) {
+async function load(tab, method, params = {}, within = LIVE_MS) {
   const { frameTree } = await tab.send("Page.getFrameTree");
   const { id, loaderId: before } = frameTree.frame;
   /** @type {(method: string, params: any) => boolean} */
@@ -408,16 +409,16 @@ async function load(tab, method, params = {}) {
     const answer = await tab.send(method, params);
     if (answer.errorText) throw new Error(`${method}: ${answer.errorText}`);
     if (method === "Page.navigate" && answer.loaderId === undefined) return;
-    const late = new Promise((resolve) => (timer = setTimeout(() => resolve(false), LIVE_MS)));
-    if (!(await Promise.race([loaded, late]))) throw new Error(`${method}: no new document loaded within ${LIVE_MS} ms`);
+    const late = new Promise((resolve) => (timer = setTimeout(() => resolve(false), within)));
+    if (!(await Promise.race([loaded, late]))) throw new Error(`${method}: no new document loaded within ${within} ms (the tab sent ${tab.requests.length} requests)`);
   } finally {
     clearTimeout(timer);
     tab.waiting.delete(wait);
   }
 }
 
-/** @param {any} tab @param {string} url */
-const navigate = (tab, url) => load(tab, "Page.navigate", { url });
+/** @param {any} tab @param {string} url @param {number} [within] */
+const navigate = (tab, url, within) => load(tab, "Page.navigate", { url }, within);
 
 /** Writes the tab's page in each colour scheme and size into `dir`, the phone's whole page too. */
 async function shoot(tab, dir) {
@@ -1185,7 +1186,10 @@ async function main() {
     /** Problems of the tabs closed before the end. @type {string[]} */
     const problemsSeen = [];
     const one = await openTab(cdp, "first tab", origin);
-    await navigate(one, link);
+    // The browser's first document has the time of the browser's own start:
+    // on a Windows runner it twice took longer than a later load may
+    // (Edge 158, 2026-12).
+    await navigate(one, link, BROWSER_MS);
     const live = await waitStatus(one, ["live"], LIVE_MS);
     check(live !== null, `the link shows [data-status="live"] within ${LIVE_MS} ms${live === null ? "" : ` (${live} ms)`}`);
     check((await evaluate(one, "location.hash")) === "", "the link's fragment left the address bar");
