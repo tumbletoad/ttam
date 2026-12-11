@@ -11,7 +11,7 @@
  │       next start.                                                                              │ 
  │     claude.homes          work = /srv/demo/claude-work                                         │ 
  │       Claude homes to add, label = path. Found without it: ~/.claude, CLAUDE_CONFIG_DIR,       │ 
- │       ~/.claude-* and the homes of running Claude Code. Applies at the next start.             │ 
+ │       ~/.*claude* and the homes of running Claude Code. Applies at the next start.             │ 
  │                                                                                                │ 
  │ CODEX                                                                                          │ 
  │     codex.usage   true                                                                         │ 
@@ -21,7 +21,7 @@
  │       Native Codex executable for live usage. Not set: found on PATH. Applies at the next      │ 
  │       start.                                                                                   │ 
  │ ›   codex.homes   shared = /srv/demo/codex-shared                                              │ 
- │       Codex homes to add, label = path. Found without it: ~/.codex, CODEX_HOME, ~/.codex-* and │ 
+ │       Codex homes to add, label = path. Found without it: ~/.codex, CODEX_HOME, ~/.*codex* and │ 
  │       the homes of running Codex. Applies at the next start.                                   │ 
  │                                                                                                │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 

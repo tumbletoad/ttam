@@ -80,8 +80,8 @@ pub struct Found {
     /// The name its label derives from: the sibling's own name for a link,
     /// otherwise the directory's.
     pub name: String,
-    /// A sibling directory, not the default home or the one this process's
-    /// environment selects.
+    /// A sibling found by its name in the user home, not the default home or
+    /// the one this process's environment selects.
     pub sibling: bool,
 }
 
@@ -95,8 +95,8 @@ fn looks_like_home(provider: Provider, path: &Path) -> bool {
 
 /// The homes found without configuration, most certain first: the default
 /// home, the home this process's own environment selects (`own`), and the
-/// sibling directories such as `~/.claude-*` that look like a home, by name,
-/// also through a link. Only existing directories, each once.
+/// sibling directories `~/.*claude*` that look like a home, by name, also
+/// through a link. Only existing directories, each once.
 pub fn discover(provider: Provider, user_home: &Path, own: Option<&OsStr>) -> Vec<Found> {
     let spec = provider.spec();
     let mut found = vec![(default_home(provider, user_home), None)];
@@ -113,14 +113,14 @@ pub fn discover(provider: Provider, user_home: &Path, own: Option<&OsStr>) -> Ve
     if let crate::providers::DefaultHome::WithSiblings(dir) = spec.default_home
         && let Ok(entries) = fs::read_dir(user_home)
     {
-        let prefix = format!("{dir}-");
+        let word = dir.trim_start_matches('.');
         for entry in entries.take(SIBLINGS_SCANNED).flatten() {
             // Each entry is an answer of the user folder.
             crate::watch::progress();
             let name = entry.file_name();
-            let named = name
-                .to_str()
-                .is_some_and(|name| name.len() > prefix.len() && name.starts_with(&prefix));
+            let named = name.to_str().is_some_and(|name| {
+                name != dir && name.starts_with('.') && name[1..].contains(word)
+            });
             // A link counts by what it points to.
             if named && looked(&entry.path()) {
                 siblings.push((entry.path(), Some(name.to_string_lossy().into_owned())));
@@ -664,12 +664,22 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let user = mkdir(&tmp.path().join("user"));
         let claude = mkdir(&user.join(".claude"));
+        // The default home's account file is beside it, named with the word.
+        touch(&user.join(".claude.json"));
         let second = mkdir(&user.join(".claude-2"));
         touch(&second.join(".claude.json"));
-        // A backup of the default home and another tool's folder.
+        let mine = mkdir(&user.join(".my_claude"));
+        touch(&mine.join(".claude.json"));
+        // A backup of the default home, other tools' folders and a file.
         mkdir(&user.join(".claude-backup").join("projects"));
         mkdir(&user.join(".claude-router").join("logs"));
+        mkdir(&user.join(".router-claude"));
         touch(&user.join(".claude-file"));
+        // Not in the user home's dot folders.
+        touch(&mkdir(&user.join("claude-work")).join(".claude.json"));
+        // Two providers' words: a home of the one whose files it holds.
+        let both = mkdir(&user.join(".claude-codex"));
+        touch(&both.join(".claude.json"));
         let elsewhere = mkdir(&tmp.path().join("elsewhere").join("work"));
         assert_eq!(
             paths(discover(
@@ -677,7 +687,13 @@ mod tests {
                 &user,
                 Some(elsewhere.as_os_str())
             )),
-            [claude.clone(), elsewhere.clone(), second.clone()]
+            [
+                claude.clone(),
+                elsewhere.clone(),
+                second.clone(),
+                both.clone(),
+                mine.clone()
+            ]
         );
         // Unset, empty or naming a missing directory: nothing more.
         for own in [
@@ -687,21 +703,61 @@ mod tests {
         ] {
             assert_eq!(
                 paths(discover(Provider::Claude, &user, own)),
-                [claude.clone(), second.clone()]
+                [claude.clone(), second.clone(), both.clone(), mine.clone()]
             );
         }
 
-        let codex_work = mkdir(&user.join(".codex-work"));
-        touch(&codex_work.join("installation_id"));
-        let codex_old = mkdir(&user.join(".codex-old").join("sessions"))
-            .parent()
-            .unwrap()
-            .to_path_buf();
         mkdir(&user.join(".codex-cache"));
+        touch(&user.join(".codexrc"));
         // No default home: only what exists.
+        assert!(discover(Provider::Codex, &user, None).is_empty());
+        let codex = mkdir(&user.join(".codex"));
+        touch(&codex.join("config.toml"));
+        let found = |name: &str, marker: &str| {
+            let dir = mkdir(&user.join(name));
+            touch(&dir.join(marker));
+            dir
+        };
+        let siblings = [
+            mkdir(&user.join(".codex-old").join("sessions"))
+                .parent()
+                .unwrap()
+                .to_path_buf(),
+            found(".codex-work", "installation_id"),
+            found(".codex.work", "config.toml"),
+            found(".codex2", "config.toml"),
+            found(".codex_default", "config.toml"),
+            found(".work-codex-2", "installation_id"),
+        ];
+        let found = discover(Provider::Codex, &user, None);
+        assert_eq!(found[0].path, codex);
+        assert!(!found[0].sibling);
+        assert!(found[1..].iter().all(|found| found.sibling));
+        assert_eq!(paths(found[1..].to_vec()), siblings);
+        let mut homes = Vec::new();
+        for found in found {
+            add(
+                Provider::Codex,
+                &mut homes,
+                found.path,
+                Some(&found.name),
+                Some(&user),
+                Origin::Sibling,
+            );
+        }
+        let labels: Vec<_> = homes.iter().map(|home| home.label.as_str()).collect();
+        // A label that reads as the default stays with the default home.
         assert_eq!(
-            paths(discover(Provider::Codex, &user, None)),
-            [codex_old, codex_work]
+            labels,
+            [
+                "codex",
+                "codex-old",
+                "codex-work",
+                "codex.work",
+                "codex2",
+                "codex_default-2",
+                "work-codex-2"
+            ]
         );
     }
 
@@ -744,16 +800,19 @@ mod tests {
         let default = mkdir(&user.join(".grok"));
         let work = mkdir(&user.join(".grok-work"));
         touch(&work.join("auth.json"));
-        let lab = mkdir(&user.join(".grok-lab").join("sessions"))
+        let lab = mkdir(&user.join(".grok_lab").join("sessions"))
             .parent()
             .unwrap()
             .to_path_buf();
-        // Not a home: a folder with none of the CLI's files.
+        let mine = mkdir(&user.join(".my-grok"));
+        touch(&mine.join("config.toml"));
+        // Not a home: a folder with none of the CLI's files, and a file.
         mkdir(&user.join(".grok-cache"));
+        touch(&user.join(".grok2"));
         let elsewhere = mkdir(&tmp.path().join("elsewhere"));
         assert_eq!(
             paths(discover(Provider::Grok, &user, Some(elsewhere.as_os_str()))),
-            [default, elsewhere, lab, work]
+            [default, elsewhere, work, lab, mine]
         );
     }
 
@@ -914,19 +973,17 @@ mod tests {
         let codex = mkdir(&user.join(".codex"));
         let real = mkdir(&tmp.path().join("elsewhere").join("work"));
         touch(&real.join("installation_id"));
-        if !link_dir(&real, &user.join(".codex-work"))
-            || !link_dir(&codex, &user.join(".codex-alias"))
+        touch(&codex.join("config.toml"));
+        if !link_dir(&real, &user.join(".work-codex"))
+            || !link_dir(&codex, &user.join(".codex.alias"))
         {
             eprintln!("skipped: directory links are not allowed here");
             return;
         }
         // A link to a directory that is no home, and a dangling link.
         let plain = mkdir(&tmp.path().join("plain"));
-        assert!(link_dir(&plain, &user.join(".codex-plain")));
-        assert!(link_dir(
-            &tmp.path().join("gone"),
-            &user.join(".codex-gone")
-        ));
+        assert!(link_dir(&plain, &user.join(".plain-codex")));
+        assert!(link_dir(&tmp.path().join("gone"), &user.join(".codex2")));
         let found = discover(Provider::Codex, &user, None);
         assert_eq!(
             found,
@@ -938,7 +995,7 @@ mod tests {
                 },
                 Found {
                     path: real.clone(),
-                    name: ".codex-work".into(),
+                    name: ".work-codex".into(),
                     sibling: true,
                 },
             ]
@@ -958,7 +1015,7 @@ mod tests {
                 },
             );
         }
-        assert_eq!(homes[1].label, "codex-work");
+        assert_eq!(homes[1].label, "work-codex");
         assert_eq!(homes[1].path, real);
     }
 

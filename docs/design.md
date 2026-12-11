@@ -93,7 +93,7 @@ home](#the-cursor-home).
   plays no part.
 - Claude Code 2.1.325 (Windows, 2026-11-16) keeps its account file `.claude.json`, with the usage
   cache, inside a home selected with `CLAUDE_CONFIG_DIR`, and beside the default home
-  (`~/.claude.json`), not in it. So `.claude.json` marks a sibling `~/.claude-*` as a home, while a
+  (`~/.claude.json`), not in it. So `.claude.json` marks a sibling `~/.*claude*` as a home, while a
   copy of the default home, such as a backup, has none and is passed over.
 
 ### Registrations and transcripts
@@ -297,7 +297,7 @@ covered, in any letter case, since Windows finds a variable under any case of it
   follows that rule where the reply or record names the plan. No Free or Go account was at hand to
   observe it.
 - Codex 0.169.0 (Windows, 2026-11-16) keeps `config.toml`, `installation_id`, `sessions/` and its
-  state databases in its home. A sibling `~/.codex-*` is a home when it holds `config.toml`,
+  state databases in its home. A sibling `~/.*codex*` is a home when it holds `config.toml`,
   `installation_id` or `sessions/`.
 - Codex 0.171.0 (Windows) can keep its sign-in in the OS keyring instead of `auth.json`
   (`cli_auth_credentials_store`), so a home without `auth.json` does not name its account: an
@@ -572,7 +572,7 @@ reads `/proc/<pid>/fd` as for the other providers.
 What follows was observed on 2026-11-22 with a free account.
 
 - The CLI keeps `auth.json`, `config.toml`, `sessions/`, `logs/` and its own `bin/` in `~/.grok`,
-  and its documentation says `GROK_HOME` moves that directory. A sibling `~/.grok-*` is a home when
+  and its documentation says `GROK_HOME` moves that directory. A sibling `~/.*grok*` is a home when
   it holds `auth.json`, `config.toml` or `sessions/`.
 - `auth.json` is one object that holds each login under its scope, the issuer and the CLI's OAuth
   client ID joined by `::`. The CLI's own login is

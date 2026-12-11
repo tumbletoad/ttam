@@ -236,7 +236,7 @@ static DEFS: std::sync::LazyLock<Vec<Def>> = std::sync::LazyLock::new(|| {
         let mut found = vec![spec.default_home.shown()];
         found.extend(spec.home_variable.map(str::to_owned));
         if let ttam_core::providers::DefaultHome::WithSiblings(dir) = spec.default_home {
-            found.push(format!("~/{dir}-*"));
+            found.push(format!("~/.*{}*", dir.trim_start_matches('.')));
         }
         found.push(format!("the homes of running {product}"));
         defs.push(def(
