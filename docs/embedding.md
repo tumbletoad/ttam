@@ -153,7 +153,9 @@ for the plan usage that is due, as [account usage](account-usage.md) says per pr
 - **Their end.** They end with the core on a normal end; when the core is killed, what survives
   differs per system ([account query processes at the
   end](json-schema.md#account-query-processes-at-the-end)).
-- `--no-usage` takes a provider out of this, and `--no-usage-programs` every provider.
+- `--no-usage` takes a provider out of all of this: it is asked nothing and no program starts for
+  it. `--no-usage-programs` starts no program at all, and `--no-usage-requests` sends no request of
+  the core's own.
 
 **`--keychain`** matters only on macOS and only with `--live-usage`. There Claude Code and the
 Cursor CLI keep their sign-ins in the login keychain, and so does Antigravity for its default

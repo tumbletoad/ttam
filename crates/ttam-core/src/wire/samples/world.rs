@@ -1539,6 +1539,7 @@ fn scripted_service(machine: &Machine, answered: fn() -> u64) -> LiveUsageServic
     LiveUsageService::scripted(
         Some(machine.dir.path().into()),
         machine.reader_homes(),
+        &PerProvider::default(),
         Arc::new(provider_lines),
         answered,
         |provider| -> Box<dyn Transport> {

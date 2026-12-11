@@ -1451,20 +1451,24 @@ impl LiveUsageService {
                 }
             }
         }
-        // No test starts the real program.
+        // Only a sign-in read from the Windows Credential Manager is renewed,
+        // and no test starts the real program.
         let antigravity = &queries[Provider::Antigravity];
-        let agy = (antigravity.asks(Provider::Antigravity) && antigravity.programs && !cfg!(test))
-            .then(|| find_on_path(None, std::ffi::OsStr::new("agy")))
-            .flatten()
-            .map(|program| Agy {
-                program,
-                #[cfg(test)]
-                args: Vec::new(),
-                #[cfg(test)]
-                inherit: Vec::new(),
-                #[cfg(test)]
-                started: Arc::default(),
-            });
+        let agy = (antigravity.asks(Provider::Antigravity)
+            && antigravity.programs
+            && cfg!(windows)
+            && !cfg!(test))
+        .then(|| find_on_path(None, std::ffi::OsStr::new("agy")))
+        .flatten()
+        .map(|program| Agy {
+            program,
+            #[cfg(test)]
+            args: Vec::new(),
+            #[cfg(test)]
+            inherit: Vec::new(),
+            #[cfg(test)]
+            started: Arc::default(),
+        });
         Self {
             slots,
             ending: Vec::new(),
@@ -2238,37 +2242,41 @@ fn scripted(child: Executable, home: &Home, lines: &[String], at: fn() -> u64) -
 
 #[cfg(test)]
 impl LiveUsageService {
-    /// A service that asks `homes`: Claude and Codex through the lines
-    /// their executables would write, as `lines` gives them for a provider
-    /// and a home, every other provider through the transport `endpoint`
-    /// gives it, all at the time `at` gives, and a refusal waits what the
-    /// service asks, without jitter.
+    /// A service that asks `homes` as `queries` say: Claude and Codex
+    /// through the lines their executables would write, as `lines` gives
+    /// them for a provider and a home, every other provider through the
+    /// transport `endpoint` gives it, all at the time `at` gives, and a
+    /// refusal waits what the service asks, without jitter.
     pub(crate) fn scripted(
         user_home: Option<PathBuf>,
         homes: PerProvider<Vec<Home>>,
+        queries: &PerProvider<LiveQuery>,
         lines: Lines,
         at: fn() -> u64,
         endpoint: impl Fn(Provider) -> Box<dyn crate::http::Transport>,
     ) -> Self {
-        let queries = PerProvider::from_fn(|_| LiveQuery::default());
-        let mut service = Self::new(user_home, homes, &queries);
+        let mut service = Self::new(user_home, homes, queries);
         service.clock = at;
         service.jitter = || 0.0;
-        service.claude = Some(Arc::new(
-            ClaudeReader::with_transport(endpoint(Provider::Claude)).on_clock(at),
-        ));
-        service.sources = PerProvider::from_fn(|provider| {
-            Some(Ok(
-                match Reader::through(provider, || endpoint(provider), at) {
-                    Ok(reader) => Source::Reader(reader),
-                    Err(child) => Source::Script {
-                        child,
-                        lines: Arc::clone(&lines),
-                        at,
+        if service.claude.is_some() {
+            service.claude = Some(Arc::new(
+                ClaudeReader::with_transport(endpoint(Provider::Claude)).on_clock(at),
+            ));
+        }
+        for (provider, source) in service.sources.iter_mut() {
+            if source.is_some() {
+                *source = Some(Ok(
+                    match Reader::through(provider, || endpoint(provider), at) {
+                        Ok(reader) => Source::Reader(reader),
+                        Err(child) => Source::Script {
+                            child,
+                            lines: Arc::clone(&lines),
+                            at,
+                        },
                     },
-                },
-            ))
-        });
+                ));
+            }
+        }
         service
     }
 
@@ -4366,6 +4374,7 @@ pub(crate) mod tests {
         let mut service = LiveUsageService::scripted(
             Some(temp.path().into()),
             homes,
+            &PerProvider::default(),
             Arc::new(|_, _| vec!["not an answer".into()]),
             now_ms,
             |_| Box::new(crate::token_usage::tests::Offline),
@@ -7586,8 +7595,23 @@ pub(crate) mod tests {
     /// `google`, whose renewals start the stand-in for `agy` in `mode` with
     /// every variable that points `agy` elsewhere set in TTAM's environment.
     fn agy_renewing(user: &Path, mode: &str, google: impl Transport + 'static) -> (Live, Home) {
+        agy_renewing_queried(user, mode, google, &PerProvider::default())
+    }
+
+    /// [`agy_renewing`], asked as `queries` say, with the home added after
+    /// the start.
+    fn agy_renewing_queried(
+        user: &Path,
+        mode: &str,
+        google: impl Transport + 'static,
+        queries: &PerProvider<LiveQuery>,
+    ) -> (Live, Home) {
         let home = home(&user.join(".gemini"), "antigravity-cli");
-        let mut service = agy_service(vec![home.clone()], google);
+        let mut service = Live::new(LiveUsageService::new(None, PerProvider::default(), queries));
+        service.sources[Provider::Antigravity] = Some(Ok(Source::Reader(Reader::Antigravity(
+            Arc::new(QuotaReader::with_transport(Box::new(google))),
+        ))));
+        service.set_homes(Provider::Antigravity, std::slice::from_ref(&home));
         service.sign_ins = SignIns::new(Some(user.into()), None);
         service.timeout = HANG;
         let mut inherit: Vec<(OsString, OsString)> = AGY_ELSEWHERE
@@ -7640,8 +7664,10 @@ pub(crate) mod tests {
     fn with_programs_off_an_expired_credential_manager_sign_in_starts_no_agy() {
         let user = TempDir::new().unwrap();
         let google = Bearers::default();
-        let (mut service, home) = agy_renewing(user.path(), "agy-renew", google.clone());
-        service.slots[0].program = false;
+        let mut queries = PerProvider::<LiveQuery>::default();
+        queries[Provider::Antigravity].programs = false;
+        let (mut service, home) =
+            agy_renewing_queried(user.path(), "agy-renew", google.clone(), &queries);
         agy_credential(&home.path, "ya29.synthetic-expired", EXPIRED);
         service.poll(1000, false, &[]);
         let row = settle(&mut service, 1000, &[]).remove(0);
@@ -9017,15 +9043,38 @@ pub(crate) mod tests {
         clock: fn() -> u64,
     ) -> Live {
         let homes = PerProvider::claude_codex(vec![home.clone()], Vec::new());
+        claude_service_queried(
+            user,
+            homes,
+            &PerProvider::default(),
+            anthropic,
+            lines,
+            clock,
+        )
+    }
+
+    /// [`claude_service_on`] for `homes`, asked as `queries` say.
+    fn claude_service_queried(
+        user: &Path,
+        homes: PerProvider<Vec<Home>>,
+        queries: &PerProvider<LiveQuery>,
+        anthropic: impl Transport + 'static,
+        lines: Lines,
+        clock: fn() -> u64,
+    ) -> Live {
         let anthropic: Box<dyn Transport> = Box::new(anthropic);
         let anthropic = std::sync::Mutex::new(Some(anthropic));
-        let mut service =
-            LiveUsageService::scripted(Some(user.into()), homes, lines, clock, |provider| {
-                match provider {
-                    Provider::Claude => anthropic.lock().unwrap().take().expect("asked once"),
-                    _ => Box::new(crate::token_usage::tests::Offline),
-                }
-            });
+        let mut service = LiveUsageService::scripted(
+            Some(user.into()),
+            homes,
+            queries,
+            lines,
+            clock,
+            |provider| match provider {
+                Provider::Claude => anthropic.lock().unwrap().take().expect("asked once"),
+                _ => Box::new(crate::token_usage::tests::Offline),
+            },
+        );
         service.jitter = || 0.0;
         service.clock = clock;
         Live {
@@ -9071,6 +9120,17 @@ pub(crate) mod tests {
 
     /// [`claude_web`], on the wall clock `clock`.
     fn claude_web_on(user: &Path, home: &Home, clock: fn() -> u64) -> (Live, Service, ClaudeCode) {
+        let homes = PerProvider::claude_codex(vec![home.clone()], Vec::new());
+        claude_web_queried(user, homes, &PerProvider::default(), clock)
+    }
+
+    /// [`claude_web_on`] for `homes`, asked as `queries` say.
+    fn claude_web_queried(
+        user: &Path,
+        homes: PerProvider<Vec<Home>>,
+        queries: &PerProvider<LiveQuery>,
+        clock: fn() -> u64,
+    ) -> (Live, Service, ClaudeCode) {
         let anthropic = Service::default();
         let code = ClaudeCode::default();
         let lines: Lines = {
@@ -9090,7 +9150,7 @@ pub(crate) mod tests {
                 claude_usage_lines(provider, home)
             })
         };
-        let service = claude_service_on(user, home, anthropic.clone(), lines, clock);
+        let service = claude_service_queried(user, homes, queries, anthropic.clone(), lines, clock);
         (service, anthropic, code)
     }
 
@@ -11163,6 +11223,7 @@ pub(crate) mod tests {
                 service: LiveUsageService::scripted(
                     Some(temp.path().into()),
                     PerProvider::claude_codex(vec![claude], vec![codex]),
+                    &PerProvider::default(),
                     lines,
                     claude_clock,
                     |_| Box::new(crate::token_usage::tests::Offline),
@@ -11288,10 +11349,18 @@ pub(crate) mod tests {
     #[test]
     fn with_programs_off_a_claude_home_is_asked_by_its_usage_service_alone() {
         use crate::claude_sign_in::{CREDENTIALS_FILE, tests::ACCOUNT};
+        // `[claude] programs = false`, with the home added after the start.
+        let made = |user: &Path, home: &Home| {
+            let mut queries = PerProvider::<LiveQuery>::default();
+            queries[Provider::Claude].programs = false;
+            let (mut service, anthropic, code) =
+                claude_web_queried(user, PerProvider::default(), &queries, claude_clock);
+            service.set_homes(Provider::Claude, std::slice::from_ref(home));
+            (service, anthropic, code)
+        };
         let temp = TempDir::new().unwrap();
         let home = claude_home(temp.path(), ACCOUNT);
-        let (mut service, anthropic, code) = claude_web(temp.path(), &home);
-        service.service.slots[0].program = false;
+        let (mut service, anthropic, code) = made(temp.path(), &home);
         anthropic.then_usage([Err(HttpError::status(401))]);
         let row = run(&mut service, 1000, false);
         assert_eq!(
@@ -11309,8 +11378,7 @@ pub(crate) mod tests {
         let temp = TempDir::new().unwrap();
         let home = claude_home(temp.path(), ACCOUNT);
         fs::remove_file(home.path.join(CREDENTIALS_FILE)).unwrap();
-        let (mut service, anthropic, code) = claude_web(temp.path(), &home);
-        service.service.slots[0].program = false;
+        let (mut service, anthropic, code) = made(temp.path(), &home);
         let row = run(&mut service, 1000, true);
         assert_eq!(
             (row.status.error.as_deref(), row.note.as_deref()),
