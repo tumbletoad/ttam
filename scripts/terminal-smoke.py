@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Developer smoke test: real PTY input, resize, quit and signal restoration."""
+"""Developer smoke test: real PTY input, resize, quit, signal restoration and a closed terminal."""
 import argparse
 import fcntl
 import json
@@ -16,18 +16,28 @@ import time
 # The monitor's session leader: it reports the monitor's PID, then its exit status and whether the
 # terminal's attributes are as before. The kernel may revoke a terminal once its session leader
 # exits and reset its attributes, as macOS does, so only a process that outlives the monitor in
-# its session can still read them.
+# its session can still read them. It outlives a hangup too, which the kernel sends the session
+# leader alone, so a closed terminal sends the monitor no signal unless the case does.
 LEADER = r"""
-import fcntl, os, subprocess, sys, termios
+import fcntl, os, signal, subprocess, sys, termios
 os.setsid()
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+signal.signal(signal.SIGHUP, lambda *_: None)
 before = termios.tcgetattr(0)
 report = os.fdopen(int(sys.argv[1]), "w")
 monitor = subprocess.Popen(sys.argv[2:])
 print(monitor.pid, file=report, flush=True)
 code = monitor.wait()
-print(code, int(termios.tcgetattr(0) == before), file=report, flush=True)
+try:
+    restored = int(termios.tcgetattr(0) == before)
+except termios.error:
+    restored = -1
+print(code, restored, file=report, flush=True)
 """
+
+# How soon the monitor ends after its terminal closed: the view notices at its next draw, which
+# the clock brings within a second.
+CLOSED_BOUND = 2.0
 
 
 def drain(fd, duration):
@@ -78,6 +88,17 @@ def case(binary, mode):
         # the summary drops "Agent Monitor" before any session count, by design.
         rendered = "◆".encode() in output and b"quit" in output
         assert rendered, f"terminal did not render the live view: {output[:500]!r}"
+        if mode in ("hangup", "closed"):
+            os.close(master)
+            master = None
+            closed_at = time.monotonic()
+            if mode == "hangup":
+                os.kill(pid, signal.SIGHUP)
+            ended = select.select([report], [], [], CLOSED_BOUND)[0]
+            assert ended, f"monitor still running {CLOSED_BOUND} s after its terminal closed"
+            code = int(report.readline().split()[0])
+            leader.wait(timeout=3)
+            return {"case": mode, "exit": code, "ended_after_s": round(time.monotonic() - closed_at, 2)}
         if mode == "keys":
             os.write(master, b"/river\r")
             assert b"river" in drain(master, 0.3), "filter key input was not rendered"
@@ -102,7 +123,8 @@ def case(binary, mode):
             os.kill(pid, signal.SIGKILL)  # Only the test's own monitor, which its leader still waits for.
             leader.wait(timeout=3)
         report.close()
-        os.close(master)
+        if master is not None:
+            os.close(master)
         os.close(slave)
 
 
@@ -110,4 +132,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary")
     args = parser.parse_args()
-    print(json.dumps([case(args.binary, "keys"), case(args.binary, "signal")], indent=2))
+    modes = ("keys", "signal", "hangup", "closed")
+    print(json.dumps([case(args.binary, mode) for mode in modes], indent=2))

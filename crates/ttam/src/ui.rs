@@ -28,6 +28,7 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError},
     },
     time::{Duration, Instant},
 };
@@ -176,7 +177,15 @@ pub fn run(shared: Arc<Mutex<Snapshot>>, stop: Arc<AtomicBool>, options: UiOptio
         let detected = detect_palette(&options.theme, true);
         let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
         terminal.clear()?;
-        event_loop(&mut terminal, &shared, &stop, &options, detected)
+        let result = event_loop(&mut terminal, &shared, &stop, &options, detected);
+        // Once the terminal is gone this fails, and ratatui's drop reports
+        // that with eprintln!, which panics when standard error is that
+        // terminal. Forgetting it leaks its buffers once; the guard shows the
+        // cursor of a terminal that is still there.
+        if terminal.show_cursor().is_err() {
+            std::mem::forget(terminal);
+        }
+        result
     }));
     drop(guard);
     match outcome {
@@ -420,6 +429,7 @@ fn event_loop(
     let mut last_read = last_frame;
     let mut last_second = 0;
     let mut last_offset = now_ms();
+    let input = read_input()?;
     while !stop.load(Ordering::Acquire) {
         let now = Instant::now();
         if now.duration_since(last_read) >= FRAME_TIME {
@@ -485,8 +495,10 @@ fn event_loop(
         } else {
             FRAME_TIME
         };
-        if event::poll(timeout)? {
-            match event::read()? {
+        match input.recv_timeout(timeout) {
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => anyhow::bail!("terminal input stopped"),
+            Ok(event) => match event? {
                 Event::Key(key) => {
                     let keys = KeyContext {
                         live_usage: options.live_usage,
@@ -504,10 +516,33 @@ fn event_loop(
                 }
                 Event::Resize(_, _) => dirty = true,
                 _ => {}
-            }
+            },
         }
     }
     Ok(())
+}
+
+/// Terminal input, read on a thread of its own. Once the terminal is gone,
+/// crossterm's read (0.29.0) sees end of file and reads again for ever, so
+/// the view never waits inside it: it ends on the stop flag or on a draw that
+/// fails, and the process takes the spinning thread with it. A blocked read
+/// keeps crossterm's reader, so this starts after the start-up queries that
+/// read the terminal and nothing reads it beside this thread afterwards.
+fn read_input() -> Result<Receiver<io::Result<Event>>> {
+    let (send, input) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("ttam-input".into())
+        .spawn(move || {
+            loop {
+                let event = event::read();
+                let failed = event.is_err();
+                if send.send(event).is_err() || failed {
+                    break;
+                }
+            }
+        })
+        .context("could not start reading terminal input")?;
+    Ok(input)
 }
 
 /// This monitor's ancestors, which `x` never offers to end: none in the
