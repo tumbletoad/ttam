@@ -114,7 +114,8 @@ for people and coding agents alike.
   every push to main, on Ubuntu and Windows: after `npm ci --ignore-scripts`,
   `cargo fmt --all -- --check`, `cargo clippy --workspace --locked --all-targets -- -D warnings`,
   `cargo test --workspace --locked --all-targets`, on Linux `python3 scripts/terminal-smoke.py`
-  (real PTY input, resize, quit and terminal restoration), and the self-tests of `tools/debug/`.
+  (real PTY input, resize, quit, terminal restoration and a closed terminal), and the self-tests
+  of `tools/debug/`.
   With Node on PATH, `cargo test` also type-checks the web page and runs its tests; without Node
   those are skipped. `cargo build --locked --release` and `node scripts/web-smoke.mjs` (the
   release build's web page in a headless Edge or Chrome with a temporary profile) run on every

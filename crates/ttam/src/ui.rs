@@ -10,7 +10,9 @@ use crossterm::{
     cursor::{Hide, Show},
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+    terminal::{
+        ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    },
 };
 use ratatui::{
     Terminal,
@@ -28,6 +30,7 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     time::{Duration, Instant},
 };
@@ -175,8 +178,15 @@ pub fn run(shared: Arc<Mutex<Snapshot>>, stop: Arc<AtomicBool>, options: UiOptio
         // Raw mode is on, so a bounded background query cannot echo.
         let detected = detect_palette(&options.theme, true);
         let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-        terminal.clear()?;
-        event_loop(&mut terminal, &shared, &stop, &options, detected)
+        let result = event_loop(&mut terminal, &shared, &stop, &options, detected);
+        // Once the terminal is gone this fails, and ratatui's drop reports
+        // that with eprintln!, which panics when standard error is that
+        // terminal. Forgetting it leaks its buffers once; the guard shows the
+        // cursor of a terminal that is still there.
+        if terminal.show_cursor().is_err() {
+            std::mem::forget(terminal);
+        }
+        result
     }));
     drop(guard);
     match outcome {
@@ -213,8 +223,15 @@ impl TerminalGuard {
         guard.raw = true;
         // Mark first: an I/O error may occur after only part of this command.
         guard.alternate = true;
-        execute!(io::stdout(), EnterAlternateScreen, Hide)
-            .context("could not enter terminal screen")?;
+        // Cleared here rather than by ratatui's clear, which asks the
+        // terminal for the cursor position and waits for the answer.
+        execute!(
+            io::stdout(),
+            EnterAlternateScreen,
+            crossterm::terminal::Clear(ClearType::All),
+            Hide
+        )
+        .context("could not enter terminal screen")?;
         guard.panics = Some(PanicGuard::install(restore_terminal));
         Ok(guard)
     }
@@ -420,6 +437,7 @@ fn event_loop(
     let mut last_read = last_frame;
     let mut last_second = 0;
     let mut last_offset = now_ms();
+    let mut input = Input::start()?;
     while !stop.load(Ordering::Acquire) {
         let now = Instant::now();
         if now.duration_since(last_read) >= FRAME_TIME {
@@ -485,8 +503,8 @@ fn event_loop(
         } else {
             FRAME_TIME
         };
-        if event::poll(timeout)? {
-            match event::read()? {
+        if let Some(event) = input.next(timeout)? {
+            match event {
                 Event::Key(key) => {
                     let keys = KeyContext {
                         live_usage: options.live_usage,
@@ -508,6 +526,63 @@ fn event_loop(
         }
     }
     Ok(())
+}
+
+/// Terminal input, read on a thread of its own. Once the terminal is gone,
+/// crossterm's read (0.29.0) sees end of file and reads again for ever, so
+/// the view never waits inside it: it ends on the stop flag or on a draw that
+/// fails, and the process takes the spinning thread with it. A blocked read
+/// keeps crossterm's reader, so nothing on the view's thread asks the
+/// terminal a question through crossterm; the background query reads
+/// standard input itself, bounded, before this starts.
+struct Input {
+    ask: Sender<()>,
+    events: Receiver<io::Result<Event>>,
+    asked: bool,
+}
+
+impl Input {
+    fn start() -> Result<Self> {
+        let (ask, asks) = mpsc::channel();
+        let (send, events) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("ttam-input".into())
+            .spawn(move || {
+                // One read per request: after the key that ends the view
+                // nothing reads, and what the user types next reaches the
+                // shell.
+                for () in asks {
+                    let event = event::read();
+                    let failed = event.is_err();
+                    if send.send(event).is_err() || failed {
+                        break;
+                    }
+                }
+            })
+            .context("could not start reading terminal input")?;
+        Ok(Self {
+            ask,
+            events,
+            asked: false,
+        })
+    }
+
+    /// The next event within `timeout`, if one came.
+    fn next(&mut self, timeout: Duration) -> Result<Option<Event>> {
+        let stopped = || anyhow::anyhow!("terminal input stopped");
+        if !self.asked {
+            self.ask.send(()).map_err(|_| stopped())?;
+            self.asked = true;
+        }
+        match self.events.recv_timeout(timeout) {
+            Ok(event) => {
+                self.asked = false;
+                Ok(Some(event?))
+            }
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Err(stopped()),
+        }
+    }
 }
 
 /// This monitor's ancestors, which `x` never offers to end: none in the

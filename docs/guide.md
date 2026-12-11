@@ -147,6 +147,8 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `?` | help |
 | `q`, Ctrl-C | quit |
 
+The live view also ends when its terminal closes, and on SIGTERM or SIGHUP.
+
 `NO_COLOR` turns colours off. `--plain` prints a plain stream in an interactive terminal, and
 redirected output is one plain snapshot.
 
