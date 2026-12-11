@@ -297,8 +297,9 @@ impl Spec {
 /// Where the default home is in the user home.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DefaultHome {
-    /// `~/<dir>`. Sibling directories `~/<dir>-*` that look like a home are
-    /// homes too.
+    /// `~/<dir>`. Its siblings, the directories `~/.*codex*` for `.codex`
+    /// (the name as the file system gives it), are homes too when they look
+    /// like one.
     WithSiblings(&'static str),
     /// A directory below the user home, by its components, with no sibling
     /// homes.

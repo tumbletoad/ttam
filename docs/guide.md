@@ -368,10 +368,11 @@ TTAM finds them without configuration:
   `cli-config.json` or `chats` folder;
 - the homes that `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GROK_HOME` select in TTAM's own
   environment;
-- folders or links in your home named `.claude-*`, `.codex-*` or `.grok-*` that hold a provider
-  home: a Claude home has its own `.claude.json`, a Codex home a `config.toml`, `installation_id`
-  or `sessions` folder, a Grok home an `auth.json`, `config.toml` or `sessions` folder. A backup of
-  `~/.claude` is not taken for one;
+- folders or links in your home whose name starts with a dot and holds `claude`, `codex` or `grok`,
+  in lower case (`~/.*codex*`: `.codex-work`, `.codex2`, `.my-codex`), that hold a provider home: a
+  Claude home has its own `.claude.json`, a Codex home a `config.toml`, `installation_id` or
+  `sessions` folder, a Grok home an `auth.json`, `config.toml` or `sessions` folder. A backup of
+  `~/.claude` is not taken for one, a copy of `~/.codex` or `~/.grok` is;
 - the home of each running Claude Code, Codex and Grok process, from its environment, and of each
   `agy` process, from its arguments. Homes under a temporary folder are skipped: TTAM's own, and
   on Linux and macOS also `/tmp`, `/var/tmp` and on macOS `/var/folders`. Add one there explicitly
