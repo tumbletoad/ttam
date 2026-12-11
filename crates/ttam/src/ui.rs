@@ -80,6 +80,9 @@ pub struct UiOptions {
     pub theme: String,
     pub live_usage: LiveUsage,
     pub refresh_usage: Arc<AtomicBool>,
+    /// Whether the last frame drew account usage. While it did not, the
+    /// collector starts no query that is due: nobody could see the answer.
+    pub usage_drawn: Arc<AtomicBool>,
     /// The configuration file, for the settings page.
     pub settings: SettingsSource,
     /// Synthetic data: the kill dialog opens, and confirming does nothing.
@@ -496,6 +499,9 @@ fn event_loop(
                 let area = frame.area();
                 draw(frame.buffer_mut(), area, &current, &mut state, &ctx, wall);
             })?;
+            options
+                .usage_drawn
+                .store(state.usage_drawn, Ordering::Release);
             dirty = false;
             last_frame = Instant::now();
         }
@@ -1482,6 +1488,9 @@ struct UiState {
     /// Panes the last frame placed, by `Pane as usize`. None before the
     /// first frame and on screens that do not place panes.
     placed: Option<[bool; 6]>,
+    /// Whether the last frame drew account usage: PLAN, a group line with
+    /// usage or USAGE. Each place that draws usage sets it.
+    usage_drawn: bool,
     help: bool,
     help_scroll: usize,
     panel: Panel,
@@ -2933,6 +2942,9 @@ fn draw(
 ) {
     // Set again below only when this frame shows the whole kill dialog.
     let kill_shown = state.kill_shown.take();
+    // Before the first collection no frame can show what it brings, so the
+    // first pass asks as if its usage were shown.
+    state.usage_drawn = snapshot.generation == 0;
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -3003,6 +3015,8 @@ fn draw(
     );
     if state.help {
         draw_help(buf, area, state, ctx);
+        // It clears the whole body.
+        state.usage_drawn = false;
     }
     if let Some((rect, lines)) = kill {
         draw_kill(buf, area, rect, &lines, ctx);
@@ -4004,6 +4018,7 @@ fn draw_dashboard(
             Slot::Plan(h) => {
                 let h = h + if rules { plan_rules } else { 0 };
                 plan.draw(buf, Rect::new(x, y, w, h), rules, t);
+                state.usage_drawn = true;
                 y += h;
             }
             Slot::Agents(h) => {
@@ -4760,8 +4775,9 @@ fn draw_table(
         at_ms,
         t,
     );
-    let draw_group = |buf: &mut Buffer, y: u16, g: &GroupRow| {
-        let left = lefts[g.home_id.as_str()].clone();
+    let mut draw_group = |buf: &mut Buffer, y: u16, g: &GroupRow| {
+        let (left, usage) = lefts[g.home_id.as_str()].clone();
+        state.usage_drawn |= usage;
         let host = (g.provider, g.hosts.first().copied());
         draw_host_line(buf, (inner.x, y, width), view, left, host, &plan, t);
     };
@@ -4877,7 +4893,7 @@ fn group_heading(group: &GroupRow, sessions: bool, subagents: bool, t: Theme) ->
 /// that, lines narrowed by a host show no usage, and the others take the
 /// fullest form that fits them, down to a label of 8 cells and no session
 /// count. Where even that does not fit, no line shows usage. A line without
-/// usage keeps its whole heading.
+/// usage keeps its whole heading. Each line comes with whether it shows usage.
 fn group_lefts<'v>(
     view: &'v View<'_>,
     heading: impl Fn(&GroupRow, &Form) -> Vec<Seg>,
@@ -4885,7 +4901,7 @@ fn group_lefts<'v>(
     width: usize,
     at_ms: u64,
     t: Theme,
-) -> HashMap<&'v str, Vec<Seg>> {
+) -> HashMap<&'v str, (Vec<Seg>, bool)> {
     let groups: Vec<&GroupRow> = view
         .rows
         .iter()
@@ -4943,14 +4959,14 @@ fn group_lefts<'v>(
                 if start + width_of(&segs) <= room {
                     left.push(seg(" ".repeat(start - width_of(&left)), Style::default()));
                     left.extend(segs);
-                    lines.push((group.home_id.as_str(), left));
+                    lines.push((group.home_id.as_str(), (left, true)));
                     continue;
                 }
                 if !(hosts_go && room < width) {
                     return None;
                 }
             }
-            lines.push((group.home_id.as_str(), heading(group, &full)));
+            lines.push((group.home_id.as_str(), (heading(group, &full), false)));
         }
         Some(lines)
     };
@@ -4963,7 +4979,7 @@ fn group_lefts<'v>(
     laid.unwrap_or_else(|| {
         groups
             .iter()
-            .map(|group| (group.home_id.as_str(), heading(group, &full)))
+            .map(|group| (group.home_id.as_str(), (heading(group, &full), false)))
             .collect()
     })
     .into_iter()
@@ -6447,6 +6463,7 @@ fn draw_panel_usage(
         t,
     );
     state.panel_scroll = scroll;
+    state.usage_drawn = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -8104,6 +8121,41 @@ mod tests {
             at_ms: NOW,
         };
         state.key(press(code), snapshot, &keys)
+    }
+
+    /// The collector asks for account usage only while the last frame drew
+    /// some: nobody sees the answer otherwise.
+    #[test]
+    fn a_frame_says_whether_it_drew_account_usage() {
+        let s = demo();
+        let drawn = |keys: &[KeyCode], w: u16, h: u16| {
+            let mut state = UiState::new();
+            for &code in keys {
+                key(&mut state, &s, code);
+            }
+            render(&s, &mut state, w, h);
+            state.usage_drawn
+        };
+        let p = KeyCode::Char('p');
+        // Without sessions there is no group line, so only PLAN shows usage.
+        let mut accounts_only = demo();
+        accounts_only.agents.clear();
+        let mut state = UiState::new();
+        render(&accounts_only, &mut state, 160, 40);
+        assert!(state.usage_drawn, "PLAN");
+        assert!(drawn(&[p], 160, 40), "a group line with usage");
+        assert!(
+            !drawn(&[p], 50, 40),
+            "PLAN hidden, no group line with usage"
+        );
+        assert!(drawn(&[KeyCode::Char('U')], 40, 12), "USAGE alone");
+        assert!(!drawn(&[KeyCode::Char('s')], 160, 40), "the settings page");
+        assert!(!drawn(&[KeyCode::Char('?')], 160, 40), "help over the view");
+        assert!(!drawn(&[], 19, 40), "below the minimum size");
+        // The first pass asks as if its usage were shown.
+        let mut state = UiState::new();
+        render(&Snapshot::empty(), &mut state, 160, 40);
+        assert!(state.usage_drawn, "before the first collection");
     }
 
     fn select(state: &mut UiState, snapshot: &Snapshot, name: &str) {

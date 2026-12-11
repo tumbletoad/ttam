@@ -29,7 +29,8 @@ pub(crate) const DEFAULT_GAP: Duration = Duration::from_secs(60);
 enum UsagePass {
     /// It starts none.
     Cached,
-    /// It starts them and shows the answers that have arrived.
+    /// It starts them, while anyone can see the answers, and shows the
+    /// answers that have arrived.
     Live,
     /// It starts them and waits for their answers, as a one-shot mode does.
     Awaited,
@@ -69,6 +70,10 @@ pub struct Collector {
     /// live state was merged in.
     passive_usage: Vec<AccountReading>,
     refresh_usage: Arc<AtomicBool>,
+    /// Whether anyone can see the account usage of a live pass: false while
+    /// the terminal view draws none. A live pass then starts only what `u`
+    /// asked for.
+    usage_shown: Arc<AtomicBool>,
     /// Set to end: the pass in progress reads no further Codex ownership or
     /// metadata, starts no usage query and ends the running ones, and its
     /// snapshot is incomplete.
@@ -120,6 +125,7 @@ impl Collector {
             admission,
             passive_usage: Vec::new(),
             refresh_usage: Arc::new(AtomicBool::new(false)),
+            usage_shown: Arc::new(AtomicBool::new(true)),
             stop: Arc::new(AtomicBool::new(false)),
             verdicts: Vec::new(),
             finished: None,
@@ -381,6 +387,7 @@ impl Collector {
         let starts = match usage {
             UsagePass::Cached => Starts::Nothing,
             UsagePass::Live | UsagePass::Awaited if force => Starts::All,
+            UsagePass::Live if !self.usage_shown.load(Ordering::Acquire) => Starts::Nothing,
             UsagePass::Live | UsagePass::Awaited => Starts::Due,
         };
         self.passive_usage = passive;
@@ -703,11 +710,16 @@ impl History {
             .any(|seen| seen.hosted && held.holds(&seen.home_id, seen.owner))
     }
 }
+
+/// The terminal view's collection: a pass each interval until `stop`. `u`
+/// sets `refresh_usage`, and `usage_shown` says whether the view's last frame
+/// drew account usage.
 pub fn start_worker(
     settings: Settings,
     shared: Arc<Mutex<Snapshot>>,
     stop: Arc<AtomicBool>,
     refresh_usage: Arc<AtomicBool>,
+    usage_shown: Arc<AtomicBool>,
     watch: Arc<crate::watch::Watch>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
@@ -715,6 +727,7 @@ pub fn start_worker(
         let cadence = settings.interval;
         let mut collector = Collector::new(settings, Admission::Queued);
         collector.refresh_usage = refresh_usage;
+        collector.usage_shown = usage_shown;
         collector.stop = Arc::clone(&stop);
         while !stop.load(Ordering::Relaxed) {
             let start = Instant::now();
@@ -2115,6 +2128,32 @@ mod tests {
             attempted(UsageMode::Live),
             "a live pass attempts the due query"
         );
+    }
+
+    #[test]
+    fn a_live_pass_starts_no_usage_query_while_no_usage_is_shown_unless_u_asks() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Whether a live pass attempts the query that is due, which fails for
+        // the missing executable.
+        let attempted = |shown: bool, u: bool| {
+            let home = made_home(tmp.path(), "claude");
+            let mut settings = synthetic_settings(vec![home]);
+            settings.live_usage = Some(true);
+            settings.queries[Provider::Claude].binary = Some(tmp.path().join("missing-claude"));
+            let mut collector = Collector::new(settings, Admission::Queued);
+            collector.sign_ins = crate::sign_in::SignIns::new(None, None);
+            collector.usage_shown.store(shown, Ordering::Release);
+            collector.refresh_usage.store(u, Ordering::Release);
+            let snapshot =
+                collector.collect_from(ProcessSnapshot::default(), Instant::now(), UsageMode::Live);
+            snapshot
+                .account_usage
+                .iter()
+                .any(|row| row.status.refreshing || row.status.error.is_some())
+        };
+        assert!(attempted(true, false), "a shown pass asks what is due");
+        assert!(!attempted(false, false), "a pass nobody sees asked");
+        assert!(attempted(false, true), "u asks while no usage is shown");
     }
 
     #[test]

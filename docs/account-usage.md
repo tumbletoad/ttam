@@ -102,6 +102,10 @@ failed request the account keeps TTAM's own last reading of this run
   A Claude home is asked every five minutes instead, since Claude's service allows less than one
   request a minute per account, whoever asks. A fresh reading the agent app saved puts the next
   query off ([the order of routes](#the-order-of-routes)).
+- **The live view asks nothing while it shows no usage**: no PLAN, no group line with usage and
+  no `U`, as on the settings page, under help or in a window below the minimum size. A query
+  already running still delivers, `u` asks as before, and a home that became due meanwhile is
+  due as soon as usage shows again.
 - **`ttam usage`** asks by default. Other one-shot modes (`--once`, `--json`, `doctor`, `explain`,
   redirected output) ask only with `--live-usage` or `[usage] live = true`, and then wait up to
   about 25 seconds.

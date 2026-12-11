@@ -19,10 +19,6 @@ hold a newer reading, and a Codex query starts `codex app-server` (about 1.3 s, 
 - **Ask by activity.** A home with a working session, now or in the last two minutes, is asked
   every 60 s; any other home every 300 s. A home that turns working is due at once once its last
   query is a minute old. An idle account's figures change only when a window resets.
-- **No queries while no usage is on screen.** In the live view, a pass starts no query while
-  neither PLAN, a group line with usage nor `U` is drawn: the settings page, help over the view,
-  a terminal below the minimum size. A query already running still delivers, and `u` still asks.
-  Nobody can see the answer.
 
 ### Known defects
 
