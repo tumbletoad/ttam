@@ -30,7 +30,7 @@ use crate::account_usage::Stamp;
 use crate::account_usage::{CodexLimits, HOMES_MAX, Lenient, claude_usage, metadata_label};
 use crate::antigravity_usage::QuotaReader;
 use crate::claude_sign_in::Fingerprint;
-use crate::claude_usage::{ClaudeReader, Found, Halves, Outcome, Proof, Reached, Refused};
+use crate::claude_usage::{ClaudeReader, Found, Halves, Outcome, Refused};
 use crate::cursor_usage::UsageReader;
 use crate::grok_usage::BillingReader;
 use crate::homes::{Looks, Presence};
@@ -52,6 +52,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+mod route;
+
+use route::{
+    ChildMode, Kind, Mode, Not, On, Route, Turn, UNREACHABLE_TO_CHILD, passive_fresh_until,
+};
 
 /// How often an active home's usage is asked: one in which a session
 /// works, or did until [`ACTIVE_FOR`] ago.
@@ -78,16 +84,6 @@ const REFUSED_WAIT: Duration = Duration::from_secs(5 * 60);
 /// and the TTAMs a service turned away do not all ask again at once.
 const JITTER_MAX: f64 = 0.2;
 const TIMEOUT: Duration = Duration::from_secs(20);
-/// Web attempts in a row whose requests could not reach Claude's usage
-/// service before the home is read through Claude Code instead.
-const UNREACHABLE_TO_CHILD: u32 = 3;
-/// How often a Claude home read through Claude Code, because the service
-/// could not be reached, asks the service again instead.
-const WEB_RETRY: Duration = Duration::from_secs(30 * 60);
-/// The wait after a start of Claude Code that did not renew the sign-in,
-/// doubled with each in a row, up to [`RENEWAL_WAIT_MAX`].
-const RENEWAL_WAIT: Duration = Duration::from_secs(30 * 60);
-const RENEWAL_WAIT_MAX: Duration = Duration::from_secs(4 * 60 * 60);
 /// What a start of Claude Code that renews the sign-in gets: Claude Code 2.1.330
 /// asks its usage, which renews the token, within 5 s.
 const RENEWAL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -193,19 +189,14 @@ enum Reader {
 
 impl Reader {
     /// The reader of `provider`, when TTAM asks its usage endpoint itself,
-    /// else the executable that answers: the one place that chooses.
+    /// else the executable that answers. Which route a home's query takes
+    /// is [`route::next`]'s.
     fn of(provider: Provider) -> Result<Self, Executable> {
         Ok(match provider {
             Provider::Claude => return Err(Executable::Claude),
             Provider::Codex => return Err(Executable::Codex),
-            // Its executable answers `/usage` without a model turn, but sends
-            // a slash command it does not know to the model as a prompt.
             Provider::Antigravity => Self::Antigravity(Arc::new(QuotaReader::new())),
-            // The CLI prints no usage, and a prompt would be a model turn.
             Provider::Cursor => Self::Cursor(Arc::new(UsageReader::new())),
-            // `grok usage` prints the plan's usage only through a background
-            // service the CLI does not run by default (docs/design.md), and a
-            // prompt would be a model turn.
             Provider::Grok => Self::Grok(Arc::new(BillingReader::new())),
         })
     }
@@ -508,212 +499,6 @@ struct ClaudeAttempt {
     turn: Turn,
 }
 
-/// What an attempt of a Claude home does to its [`Mode`].
-#[derive(Debug)]
-enum Turn {
-    /// Claude's usage service was asked: the proof the home keeps, and how
-    /// the requests ended.
-    Web {
-        proof: Option<Proof>,
-        reached: Vec<Reached>,
-    },
-    /// Claude Code answered.
-    Child,
-    /// The credentials file appeared, went or changed while Claude Code
-    /// ran, so whose sign-in it answered with is not known: nothing is
-    /// taken, and the home is asked again, at once the first time.
-    Changed,
-    /// The home may not use its saved sign-in: Claude Code is asked, at
-    /// once.
-    ToChild,
-    /// The sign-in has expired or was rejected: Claude Code is started to
-    /// renew the token `token`, at once.
-    Renew {
-        reached: Vec<Reached>,
-        token: Fingerprint,
-    },
-    /// The sign-in no longer holds the token to renew, or no longer did
-    /// when the renewal came to start: the service is asked at once, which
-    /// reads what it holds instead.
-    Replaced,
-    /// It did not. `credentials`: the stamp of the credentials file then.
-    NotRenewed { credentials: Option<Stamp> },
-}
-
-/// How a Claude home whose sign-in TTAM may read is asked: by Claude's usage
-/// service (web mode), or by Claude Code (child mode), never both in one
-/// attempt. Kept for the sign-in seen, so that another one starts over in
-/// web mode.
-#[derive(Debug, Default)]
-struct Mode {
-    /// Whose usage the home's token reads.
-    proof: Option<Proof>,
-    /// `None` in web mode.
-    child: Option<ChildMode>,
-    /// Web attempts in a row whose requests could not reach the service.
-    unreachable: u32,
-    /// The token that has to be renewed before the service is asked again.
-    renew: Option<Fingerprint>,
-    /// Renewals in a row that did not renew.
-    not_renewed: u32,
-    /// After one that did not, nothing starts or is asked for the home until
-    /// this has passed or the credentials file changed.
-    held: Option<RenewalHeld>,
-    /// Claude Code's last answer was not taken because the credentials file
-    /// changed while it ran.
-    changed: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ChildMode {
-    /// The home may not use its saved sign-in. Each attempt reads it first.
-    SignIn,
-    /// The service could not be reached: asked again instead of Claude Code
-    /// from `web_at`.
-    Unreachable { web_at: Instant },
-}
-
-#[derive(Debug)]
-struct RenewalHeld {
-    until: Instant,
-    credentials: Option<Stamp>,
-    /// When the credentials file was last looked at.
-    looked: Option<Instant>,
-}
-
-impl Mode {
-    /// Take `turn`, which an attempt finished at `at`: `threshold` web
-    /// attempts in a row that cannot reach the service read the home by
-    /// Claude Code. Without `program`, Claude Code is never started in the
-    /// home: it stays in web mode and renews nothing. Returns whether the
-    /// home is due again at once.
-    fn take(
-        &mut self,
-        turn: Turn,
-        at: Instant,
-        threshold: u32,
-        jitter: f64,
-        program: bool,
-    ) -> bool {
-        match turn {
-            Turn::Web { proof, reached } => {
-                self.proof = proof;
-                self.reached(&reached, at, threshold, program)
-            }
-            Turn::Child => {
-                self.changed = false;
-                false
-            }
-            // At once only the first time: where every run of Claude Code
-            // writes the file, the home is asked at the pace of a failure,
-            // not process after process.
-            Turn::Changed => !std::mem::replace(&mut self.changed, true),
-            Turn::ToChild => {
-                self.child = Some(ChildMode::SignIn);
-                // Proven for web mode, which the home has left.
-                self.proof = None;
-                program
-            }
-            Turn::Renew { reached, token } => {
-                self.reached(&reached, at, threshold, program);
-                if program {
-                    self.renew = Some(token);
-                }
-                program
-            }
-            Turn::Replaced => {
-                self.renew = None;
-                self.not_renewed = 0;
-                self.held = None;
-                // The next attempt is a web attempt, whatever the mode was:
-                // it proves the token before anything is taken of it.
-                self.child = None;
-                true
-            }
-            Turn::NotRenewed { credentials } => {
-                self.not_renewed = self.not_renewed.saturating_add(1);
-                let wait = RENEWAL_WAIT
-                    .saturating_mul(1 << (self.not_renewed - 1).min(8))
-                    .mul_f64(1.0 + jitter.clamp(0.0, JITTER_MAX))
-                    .min(RENEWAL_WAIT_MAX);
-                self.held = Some(RenewalHeld {
-                    until: at + wait,
-                    credentials,
-                    looked: Some(at),
-                });
-                false
-            }
-        }
-    }
-
-    /// Take how the requests of a web attempt at `at` ended, in order. Any
-    /// answer returns the home to web mode and ends the misses in a row,
-    /// so a miss after it is a first one; `threshold` misses in a row read
-    /// the home through Claude Code, and then one in place of a query every
-    /// [`WEB_RETRY`], where `program`. Returns whether the home is now read
-    /// through Claude Code, which it is at once.
-    fn reached(&mut self, reached: &[Reached], at: Instant, threshold: u32, program: bool) -> bool {
-        // The sign-in could be used, whatever came of the request.
-        if self.child == Some(ChildMode::SignIn) {
-            self.child = None;
-        }
-        if reached.is_empty()
-            && let Some(ChildMode::Unreachable { web_at }) = &mut self.child
-        {
-            *web_at = at + WEB_RETRY;
-        }
-        let mut switched = false;
-        for reached in reached {
-            match reached {
-                Reached::Answered => {
-                    self.unreachable = 0;
-                    self.child = None;
-                }
-                Reached::Unreachable => {
-                    self.unreachable = self.unreachable.saturating_add(1);
-                    if program && (self.child.is_some() || self.unreachable >= threshold) {
-                        switched |= self.child.is_none();
-                        self.child = Some(ChildMode::Unreachable {
-                            web_at: at + WEB_RETRY,
-                        });
-                    }
-                }
-            }
-        }
-        switched
-    }
-
-    /// Whether a renewal that did not renew holds the home at `at`.
-    fn holds(&self, at: Instant) -> bool {
-        self.held.as_ref().is_some_and(|held| at < held.until)
-    }
-}
-
-/// How an admitted Claude home whose sign-in TTAM may read is asked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Route {
-    Web,
-    /// Claude Code, after a read of the sign-in when `read`: one the home
-    /// may use is asked with instead.
-    Child {
-        read: bool,
-    },
-    /// Claude Code, only to renew the token `token`. Its answer is not
-    /// used.
-    Renew {
-        token: Fingerprint,
-    },
-}
-
-impl Route {
-    fn work(self) -> Work {
-        match self {
-            Self::Web => Work::Request,
-            Self::Child { .. } | Self::Renew { .. } => Work::Process,
-        }
-    }
-}
-
 /// The sign-in a check saw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Seen {
@@ -910,8 +695,8 @@ fn transition(seen: Seen, unread: bool, fact: &mut Fact, at: Instant, attempt: A
 struct Slot {
     provider: Provider,
     home: Home,
-    /// A Claude home whose saved sign-in TTAM may read: asked by [`Route`],
-    /// and its usage resets are a fact of their own beside its usage.
+    /// A Claude home whose saved sign-in TTAM may read: asked by request
+    /// first, and its usage resets are a fact of their own beside its usage.
     routed: bool,
     /// The sign-in of the home that `state` and the passive row shown are
     /// for: the one the latest successful check saw.
@@ -1142,13 +927,15 @@ impl Slot {
         self.home.origin != Origin::Process
     }
 
-    /// Whether only the provider's program reads the home's usage: Codex's,
-    /// and Claude's where TTAM reads no Claude sign-in.
-    fn program_only(&self) -> bool {
-        match self.provider {
-            Provider::Codex => true,
-            Provider::Claude => !self.routed,
-            Provider::Antigravity | Provider::Cursor | Provider::Grok => false,
+    /// Which kinds of route are on for the home: TTAM's own request for a
+    /// provider without a program that answers, and for Claude where TTAM
+    /// reads its sign-in; the program where the provider has one and it may
+    /// start in the home.
+    fn on(&self) -> On {
+        let program = self.provider.spec().executable.is_some();
+        On {
+            request: self.routed || !program,
+            program: program && self.programs(),
         }
     }
 
@@ -1348,7 +1135,7 @@ impl Slot {
     /// against it: the slot saw the home and its sign-in, and no fault since
     /// its latest answer questions the reading. A sign-in found unusable
     /// shows at once beside TTAM's own reading, which it was asked with.
-    fn show(&self, passive: Option<&AccountReading>, now_ms: u64) -> AccountReading {
+    fn show(&self, passive: Option<&AccountReading>, at: Instant, now_ms: u64) -> AccountReading {
         let usage = &self.state.usage;
         let generation = self.seen.map(|seen| seen.generation);
         let mut error = self.error(usage);
@@ -1425,8 +1212,11 @@ impl Slot {
             }
         }
         // Only the provider's program could ask it, which is not started.
-        if !self.programs()
-            && (self.program_only() || self.state.mode.child == Some(ChildMode::SignIn))
+        // The look is the one the mode keeps, so nothing is read here.
+        let mode = &self.state.mode;
+        let usable = || mode.child != Some(ChildMode::SignIn);
+        if route::next(self.provider, self.on(), mode, usable, false, at).route
+            == Err(Not::Off(Kind::Program))
         {
             row.note = Some(found_only(self.provider));
         }
@@ -1481,70 +1271,6 @@ impl Slot {
     }
 }
 
-/// Until when `passive`, the home's passive reading, keeps `slot`'s usage
-/// fresh, at `at` when the wall clock says `now_ms`: only a reading of the
-/// sign-in the slot saw, of a home it could look at. Of Claude, Claude Code's
-/// saved answer, which TTAM's own attempt would read again, for [`LIVE_FOR`].
-/// Of Codex, rollout reports newer than every limit the latest answer listed
-/// (see [`newer_than_answer`]), for the wait between two queries, counted
-/// from the oldest of them.
-fn passive_fresh_until(
-    slot: &Slot,
-    passive: Option<&AccountReading>,
-    at: Instant,
-    now_ms: u64,
-) -> Option<Instant> {
-    let generation = slot.seen.filter(|_| slot.unseen().is_none())?.generation;
-    let passive = passive.filter(|passive| passive.row.sign_in == Some(generation))?;
-    let (observed_ms, lasts) = match slot.provider {
-        Provider::Claude => (passive.saved?.fetched_at_ms, LIVE_FOR),
-        Provider::Codex => (
-            newer_than_answer(&slot.state.usage, passive, now_ms)?,
-            Duration::from_millis(CADENCE_MS),
-        ),
-        _ => return None,
-    };
-    fresh_for(observed_ms, now_ms, lasts).map(|left| at + left)
-}
-
-/// When the oldest of the reports in `passive` was taken that are newer than
-/// the limits `usage`'s answer listed, one for each of them, at `now_ms` on
-/// the wall clock. A rollout names no account, so only a reading the passive
-/// reader could tie to the account (one with a live form) after an answer
-/// that nothing questions counts; and a report of a window that has ended by
-/// now is of the window before. `None` when one limit has no such report.
-fn newer_than_answer(usage: &Fact, passive: &AccountReading, now_ms: u64) -> Option<u64> {
-    let Some(Answer::Reading(answer)) = &usage.answer else {
-        return None;
-    };
-    if usage.ended.is_some() || usage.unsure || passive.live.is_none() {
-        return None;
-    }
-    answer
-        .windows()
-        .map(|asked| {
-            passive
-                .windows()
-                .find(|report| {
-                    report.same_limit(asked)
-                        && (asked.observed_at_ms + 1..=now_ms).contains(&report.observed_at_ms)
-                        && report.current(now_ms)
-                })
-                .map(|report| report.observed_at_ms)
-        })
-        .collect::<Option<Vec<_>>>()?
-        .into_iter()
-        .min()
-}
-
-/// How much longer a reading observed at `observed_ms`, fresh for `lasts`, is
-/// fresh at `now_ms` on the wall clock: `None` once it is that old, and for
-/// one dated after `now_ms`.
-fn fresh_for(observed_ms: u64, now_ms: u64, lasts: Duration) -> Option<Duration> {
-    let age = Duration::from_millis(now_ms.checked_sub(observed_ms)?);
-    lasts.checked_sub(age).filter(|left| !left.is_zero())
-}
-
 /// The source of a kept reading that was read live from `source`, of
 /// `provider`: it says which route read it.
 fn cached(source: &str, provider: Provider) -> String {
@@ -1587,9 +1313,9 @@ struct Waits {
 /// What an admitted slot's query asks.
 #[derive(Clone, Copy, Debug)]
 enum Ask {
-    /// The usage, by `route` for a routed home, and its resets with it
-    /// where Claude's usage service answers.
-    Usage(Option<Route>),
+    /// The usage, by `route`, and a routed home's resets with it where
+    /// Claude's usage service answers.
+    Usage(Route),
     /// A routed home's resets alone.
     Resets,
 }
@@ -1913,13 +1639,15 @@ impl LiveUsageService {
         let mut readings: Vec<AccountReading> = passive
             .iter()
             .map(|passive| {
-                of_row(&passive.row)
-                    .map_or_else(|| passive.clone(), |slot| slot.show(Some(passive), now_ms))
+                of_row(&passive.row).map_or_else(
+                    || passive.clone(),
+                    |slot| slot.show(Some(passive), at, now_ms),
+                )
             })
             .collect();
         for slot in &self.slots {
             if passive_row(slot).is_none() {
-                readings.push(slot.show(None, now_ms));
+                readings.push(slot.show(None, at, now_ms));
             }
         }
         for reading in &mut readings {
@@ -1995,9 +1723,13 @@ impl LiveUsageService {
             };
             let slot = &self.slots[index];
             let work = match ask {
-                Ask::Usage(Some(route)) => route.work(),
-                Ask::Usage(None) => match &self.sources[slot.provider] {
-                    Some(Ok(Source::Child(_))) => Work::Process,
+                // Where Claude Code was not found, a Claude home whose sign-in
+                // TTAM reads still waits its turn as a process: its attempt
+                // reads the sign-in first, and may ask the service with it.
+                // Any other program that was not found starts nothing.
+                Ask::Usage(route) if slot.routed => route.work(),
+                Ask::Usage(route) => match &self.sources[slot.provider] {
+                    Some(Ok(Source::Child(_))) => route.work(),
                     _ => Work::Request,
                 },
                 Ask::Resets => Work::Request,
@@ -2052,7 +1784,6 @@ impl LiveUsageService {
             && !self.stopped
             && !self.stop.load(Ordering::Relaxed)
             && slot.task.is_none()
-            && !(slot.program_only() && !slot.programs())
             && slot.unknown.is_none()
             && slot.presence == Presence::There
             && !slot.state.holds(at)
@@ -2066,16 +1797,15 @@ impl LiveUsageService {
     /// asks its resets on their own when its usage does not wait, so they
     /// wait for any query of its usage to end.
     fn ask(&mut self, index: usize, waits: Waits, sign_ins: &SignIns, at: Instant) -> Option<Ask> {
-        if !self.slots[index].routed {
-            return Some(Ask::Usage(None));
-        }
-        if (waits.usage || self.slots[index].state.mode.child.is_none())
+        let slot = &self.slots[index];
+        if (!slot.routed || waits.usage || slot.state.mode.child.is_none())
             && let Some(route) = self.route(index, sign_ins, at)
         {
-            return Some(Ask::Usage(Some(route)));
+            return Some(Ask::Usage(route));
         }
         let slot = &self.slots[index];
-        (waits.resets && slot.state.mode.child.is_some() && slot.programs()).then_some(Ask::Resets)
+        (slot.routed && waits.resets && slot.state.mode.child.is_some() && slot.programs())
+            .then_some(Ask::Resets)
     }
 
     /// Every query still running, also those of homes no longer listed.
@@ -2150,7 +1880,7 @@ impl LiveUsageService {
                     return;
                 };
                 let timeout = match route {
-                    Some(Route::Renew { .. }) => child_time.min(RENEWAL_TIMEOUT),
+                    Route::Renew { .. } => child_time.min(RENEWAL_TIMEOUT),
                     _ => child_time,
                 };
                 // The provider's own program, with whether it renews nothing.
@@ -2221,7 +1951,7 @@ impl LiveUsageService {
                             seen,
                             sign_ins,
                             timeout,
-                            matches!(route, Some(Route::Renew { .. })),
+                            matches!(route, Route::Renew { .. }),
                         ),
                         offline(launcher),
                     )),
@@ -2238,8 +1968,8 @@ impl LiveUsageService {
                         Ok((query, false))
                     }
                 };
-                match route.zip(self.claude.as_ref()) {
-                    Some((route, reader)) => {
+                match self.claude.as_ref().filter(|_| slot.routed) {
+                    Some(reader) => {
                         let program = slot.programs();
                         let reader = Arc::clone(reader);
                         let place = sign_ins.claude_place(&home);
@@ -2258,11 +1988,11 @@ impl LiveUsageService {
                                 Err(error) => Attempt::Failed(error),
                             };
                             match route {
-                                Route::Web => web_attempt(
+                                Route::Request => web_attempt(
                                     reader.web(&place, seen.account, proof, row, cancel),
                                     program,
                                 ),
-                                Route::Child { read } => {
+                                Route::Program { read } => {
                                     let check = match reader.launch(
                                         &place,
                                         seen.account,
@@ -2333,52 +2063,38 @@ impl LiveUsageService {
         }
     }
 
-    /// How the admissible Claude home of the slot at `index` is asked at
-    /// `at`: `None` when it is not asked now. A home taken for web mode where
-    /// Claude Code may sign in with something else, or no sign-in is saved,
-    /// is read through Claude Code from then on, until a read finds one it
-    /// may use.
+    /// How the admissible home of the slot at `index` is asked at `at`, as
+    /// [`route::next`] chooses: `None` when it is not asked now. A Claude
+    /// home whose look finds no sign-in it may use is read through Claude
+    /// Code from then on, until a read finds one it may use; where Claude
+    /// Code may not start, its row says how to have it started.
     fn route(&mut self, index: usize, sign_ins: &SignIns, at: Instant) -> Option<Route> {
-        let slot = &mut self.slots[index];
-        let program = slot.programs();
-        let state = &mut slot.state;
-        let route = if let Some(token) = state.mode.renew {
-            Route::Renew { token }
-        } else {
-            // A home without a program reads its sign-in at each attempt.
-            match state.mode.child.filter(|_| program) {
-                Some(ChildMode::Unreachable { web_at }) if at < web_at => {
-                    Route::Child { read: false }
-                }
-                Some(ChildMode::Unreachable { .. }) => Route::Web,
-                Some(ChildMode::SignIn) => Route::Child { read: true },
-                None => match credentials(sign_ins, &slot.home) {
-                    Some(Some(_)) => Route::Web,
-                    // The keychain has no stamp to tell that one is saved.
-                    Some(None) if sign_ins.claude_place(&slot.home).reads_keychain() => Route::Web,
-                    // Only Claude Code could answer: the row says how to
-                    // have it started.
-                    _ if !program => {
-                        state.mode.take(Turn::ToChild, at, 0, 0.0, false);
-                        return None;
-                    }
-                    _ => {
-                        // A home asked before leaves web mode as an attempt
-                        // that finds it may not use its sign-in does, also
-                        // while Claude Code waits for its turn.
-                        if state.usage.last_attempt.is_some() {
-                            state.usage.failed(Fault::Failed(TO_CHILD.into()));
-                        }
-                        state.mode.take(Turn::ToChild, at, 0, 0.0, true);
-                        state.usage.soon = Some(at);
-                        Route::Child { read: true }
-                    }
-                },
-            }
-        };
         // A process in a one-shot pass needs the time to answer.
         let short = self.one_shot.is_some() && self.child_time() < CHILD_MIN;
-        (route.work() == Work::Request || !short).then_some(route)
+        let slot = &mut self.slots[index];
+        let on = slot.on();
+        let home = &slot.home;
+        let usable = || match credentials(sign_ins, home) {
+            Some(Some(_)) => true,
+            // The keychain has no stamp to tell that one is saved.
+            Some(None) => sign_ins.claude_place(home).reads_keychain(),
+            None => false,
+        };
+        let next = route::next(slot.provider, on, &slot.state.mode, usable, short, at);
+        if next.to_program {
+            let state = &mut slot.state;
+            if on.program {
+                // A home asked before leaves web mode as an attempt that
+                // finds it may not use its sign-in does, also while Claude
+                // Code waits for its turn.
+                if state.usage.last_attempt.is_some() {
+                    state.usage.failed(Fault::Failed(TO_CHILD.into()));
+                }
+                state.usage.soon = Some(at);
+            }
+            state.mode.take(Turn::ToChild, at, 0, 0.0, on.program);
+        }
+        next.route.ok()
     }
 
     /// [`Self::poll`] at `at` with `starts`, admitting every query at once so
@@ -2635,7 +2351,7 @@ const CLAUDE_ARGS: &[&str] = &[
 ];
 const CODEX_ARGS: &[&str] = &["app-server", "--listen", "stdio://"];
 
-/// How `provider`'s homes are asked: the one place that chooses.
+/// What answers `provider`'s homes: its reader, or the program found for it.
 fn source(
     provider: Provider,
     explicit: Option<&Path>,
@@ -3963,6 +3679,7 @@ mod groups {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::route::{RENEWAL_WAIT_MAX, RenewalHeld};
     use super::*;
     use crate::account_usage::SAVED_SOURCE;
     use crate::claude_usage::tests::Service;
@@ -13152,7 +12869,7 @@ pub(crate) mod tests {
                             Some(at(0) + Duration::from_millis(wait)),
                             "{case}"
                         );
-                        let row = slot.show(None, 1000).resolve(1000);
+                        let row = slot.show(None, Instant::now(), 1000).resolve(1000);
                         let error = error.map(str::to_owned);
                         let read_at = match shows {
                             Shows::Attempt => Some(ATTEMPT_AT),
@@ -13217,7 +12934,9 @@ pub(crate) mod tests {
 
     /// The row a slot for an Antigravity home shows with `state`.
     fn shown(seen: Seen, state: State) -> AccountUsage {
-        table_slot(seen, state).show(None, 1000).resolve(1000)
+        table_slot(seen, state)
+            .show(None, Instant::now(), 1000)
+            .resolve(1000)
     }
 
     /// A passive reading of the account the home names, observed after a
@@ -13246,7 +12965,7 @@ pub(crate) mod tests {
         state.usage.failed(Fault::Changed);
         let row = |state| {
             table_slot(seen, state)
-                .show(Some(&passive), SHOWN)
+                .show(Some(&passive), Instant::now(), SHOWN)
                 .resolve(SHOWN)
         };
         let doubted = row(std::mem::take(&mut state));
@@ -13300,7 +13019,7 @@ pub(crate) mod tests {
         later.row.sign_in = Some(generation);
         later.live = Some(crate::model::Live::as_shown(&later.row));
         let row = table_slot(seen, next.state)
-            .show(Some(&later), shown)
+            .show(Some(&later), Instant::now(), shown)
             .resolve(shown);
         assert_eq!(row.observed_at_ms, Some(shown - 1000));
         assert!(!row.status.live, "{row:?}");
