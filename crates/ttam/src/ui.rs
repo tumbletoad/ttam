@@ -10,7 +10,9 @@ use crossterm::{
     cursor::{Hide, Show},
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+    terminal::{
+        ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    },
 };
 use ratatui::{
     Terminal,
@@ -176,7 +178,6 @@ pub fn run(shared: Arc<Mutex<Snapshot>>, stop: Arc<AtomicBool>, options: UiOptio
         // Raw mode is on, so a bounded background query cannot echo.
         let detected = detect_palette(&options.theme, true);
         let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-        terminal.clear()?;
         let result = event_loop(&mut terminal, &shared, &stop, &options, detected);
         // Once the terminal is gone this fails, and ratatui's drop reports
         // that with eprintln!, which panics when standard error is that
@@ -222,8 +223,15 @@ impl TerminalGuard {
         guard.raw = true;
         // Mark first: an I/O error may occur after only part of this command.
         guard.alternate = true;
-        execute!(io::stdout(), EnterAlternateScreen, Hide)
-            .context("could not enter terminal screen")?;
+        // Cleared here rather than by ratatui's clear, which asks the
+        // terminal for the cursor position and waits for the answer.
+        execute!(
+            io::stdout(),
+            EnterAlternateScreen,
+            crossterm::terminal::Clear(ClearType::All),
+            Hide
+        )
+        .context("could not enter terminal screen")?;
         guard.panics = Some(PanicGuard::install(restore_terminal));
         Ok(guard)
     }
@@ -524,8 +532,9 @@ fn event_loop(
 /// crossterm's read (0.29.0) sees end of file and reads again for ever, so
 /// the view never waits inside it: it ends on the stop flag or on a draw that
 /// fails, and the process takes the spinning thread with it. A blocked read
-/// keeps crossterm's reader, so this starts after the start-up queries that
-/// read the terminal and nothing reads it beside this thread afterwards.
+/// keeps crossterm's reader, so nothing on the view's thread asks the
+/// terminal a question through crossterm; the background query reads
+/// standard input itself, bounded, before this starts.
 struct Input {
     ask: Sender<()>,
     events: Receiver<io::Result<Event>>,

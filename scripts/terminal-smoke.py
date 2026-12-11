@@ -56,9 +56,9 @@ def drain(fd, duration):
                 break
             if not chunk:
                 break
-            if b"\x1b[6n" in chunk:
-                os.write(fd, b"\x1b[1;1R")  # Minimal terminal cursor-position reply.
             data.extend(chunk)
+            # A question the view would wait for: it must start and run without answers.
+            assert b"\x1b[6n" not in data, "the view asked the terminal for the cursor position"
             if len(data) > 1024 * 1024:
                 raise AssertionError("unexpectedly large demo terminal output")
     return bytes(data)
@@ -81,7 +81,7 @@ def case(binary, mode):
     env = dict(os.environ, TERM="xterm-256color")
     reading, writing = os.pipe()
     leader = subprocess.Popen(
-        [sys.executable, "-c", LEADER, str(writing), "1" if mode == "keys" else "0", binary, "--demo"],
+        [sys.executable, "-c", LEADER, str(writing), "3" if mode == "keys" else "0", binary, "--demo"],
         stdin=slave, stdout=slave, stderr=slave, env=env, pass_fds=(writing,),
     )
     os.close(writing)
@@ -98,7 +98,10 @@ def case(binary, mode):
             master = None
             closed_at = time.monotonic()
             if mode == "hangup":
-                os.kill(pid, signal.SIGHUP)
+                try:
+                    os.kill(pid, signal.SIGHUP)
+                except ProcessLookupError:
+                    pass  # The failed draw ended it first, and the leader reaped it.
             ended = select.select([report], [], [], CLOSED_BOUND)[0]
             assert ended, f"monitor still running {CLOSED_BOUND} s after its terminal closed"
             ended_after = round(time.monotonic() - closed_at, 2)
@@ -136,7 +139,11 @@ def case(binary, mode):
         return {"case": mode, "exit": 0, "attributes_restored": True, "alternate_screen_restored": True}
     finally:
         if leader.poll() is None:
-            os.kill(pid, signal.SIGKILL)  # Only the test's own monitor, which its leader still waits for.
+            try:
+                os.kill(pid, signal.SIGKILL)  # Only the test's own monitor, which its leader still waits for.
+            except ProcessLookupError:
+                pass  # The leader reaped it already.
+            leader.kill()  # It may wait for input the case never typed.
             leader.wait(timeout=3)
         report.close()
         if master is not None:
