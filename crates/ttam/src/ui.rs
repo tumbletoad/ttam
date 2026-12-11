@@ -8137,7 +8137,12 @@ mod tests {
             state.usage_drawn
         };
         let p = KeyCode::Char('p');
-        assert!(drawn(&[], 160, 40), "PLAN");
+        // Without sessions there is no group line, so only PLAN shows usage.
+        let mut accounts_only = demo();
+        accounts_only.agents.clear();
+        let mut state = UiState::new();
+        render(&accounts_only, &mut state, 160, 40);
+        assert!(state.usage_drawn, "PLAN");
         assert!(drawn(&[p], 160, 40), "a group line with usage");
         assert!(
             !drawn(&[p], 50, 40),
