@@ -25,9 +25,12 @@ says why once that is no longer live, never a guessed figure.
 TTAM reads an account's plan usage by four kinds of route, and asks by them in this order. What a
 row shows is the newest reading, whichever route gave it.
 
-1. **A fresh reading the agent app saved itself.** It costs nothing. Claude only: while Claude
-   Code's [saved answer](#claude) or TTAM's own reading is under five minutes old, the scheduled
-   query waits; a check of the resets that is due, as the first one is, and `u` still ask.
+1. **A fresh reading the agent app saved itself.** It costs nothing. Claude: while Claude Code's
+   [saved answer](#claude) or TTAM's own reading is under five minutes old, the scheduled query
+   waits; a check of the resets that is due, as the first one is, and `u` still ask. Codex: while
+   the session rollouts hold a reading of every limit TTAM's last answer listed, each newer than
+   that answer, the scheduled query waits until the oldest of them is a minute old; `u` still
+   asks.
 2. **TTAM's own web request** with the home's saved sign-in, from TTAM's own process: one or two
    HTTPS requests. A small program can run beside it: Apple's `security` tool to read a macOS
    keychain item, and on Windows `agy models` to renew an expired Antigravity sign-in.
@@ -63,11 +66,12 @@ request follows at once; if not, the renewal wait applies ([An expired sign-in](
 
 | Route | Sign-in | Goes on when |
 |---|---|---|
+| 1. The [session rollouts](#cached-readings), when newer than TTAM's last answer | none | the last query did not answer with a reading, a limit it listed has no newer report, the oldest of those reports is a minute old, a window they report has reset, or `u` asks |
 | 3. `codex app-server` in a private process | Codex's own; TTAM reads only the account ID in the home's `auth.json`, on every system | its query fails: the next waits twice as long, up to five minutes |
 | 4. The [session rollouts](#cached-readings) | none | no next route |
 
-`codex app-server` is Codex's only live query, and a rollout never delays it. The row shows the
-newer of the two readings.
+A rollout names no account, so it delays a query only where TTAM can name the home's account,
+after an answer for the sign-in seen, and while nothing questions that answer. The row shows the newer of the two readings.
 
 **Antigravity**
 
@@ -96,7 +100,8 @@ failed request the account keeps TTAM's own last reading of this run
 - **The live view and the browser view** ask each home every minute while its sign-in stays the
   same, at once when its sign-in changes (another account, or none), and in the terminal on `u`.
   A Claude home is asked every five minutes instead, since Claude's service allows less than one
-  request a minute per account, whoever asks.
+  request a minute per account, whoever asks. A fresh reading the agent app saved puts the next
+  query off ([the order of routes](#the-order-of-routes)).
 - **The live view asks nothing while it shows no usage**: no PLAN, no group line with usage and
   no `U`, as on the settings page, under help or in a window below the minimum size. A query
   already running still delivers, `u` asks as before, and a home that became due meanwhile is
