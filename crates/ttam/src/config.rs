@@ -291,6 +291,8 @@ struct LayoutConfig {
 struct UsageConfig {
     live: Option<bool>,
     keychain: Option<bool>,
+    requests: Option<bool>,
+    programs: Option<bool>,
 }
 /// A provider's table, `[<id>]`.
 #[derive(Debug, Default, Deserialize)]
@@ -300,7 +302,8 @@ struct ProviderConfig {
     homes: BTreeMap<String, PathBuf>,
     binary: Option<PathBuf>,
     usage: Option<bool>,
-    reset_credits: Option<bool>,
+    requests: Option<bool>,
+    programs: Option<bool>,
 }
 
 impl From<ProviderConfig> for ProviderTable {
@@ -309,7 +312,8 @@ impl From<ProviderConfig> for ProviderTable {
             homes: table.homes,
             binary: table.binary,
             usage: table.usage,
-            reset_credits: table.reset_credits,
+            requests: table.requests,
+            programs: table.programs,
         }
     }
 }
@@ -388,6 +392,8 @@ fn parse_file(text: &str) -> Result<Parsed> {
             interval_seconds: file.interval_seconds,
             live_usage: file.usage.live,
             keychain: file.usage.keychain,
+            requests: file.usage.requests,
+            programs: file.usage.programs,
             providers: file.providers.map(|_, table| table.into()),
         },
     })
@@ -538,7 +544,10 @@ pub struct FileSettings {
     pub layout: LayoutSettings,
     pub live_usage: Option<bool>,
     pub keychain: Option<bool>,
-    /// Each binary as written, not expanded.
+    pub requests: Option<bool>,
+    pub programs: Option<bool>,
+    /// Each binary as written, not expanded, and each provider's own
+    /// `requests` and `programs` without those of `[usage]`.
     pub queries: PerProvider<LiveQuery>,
     pub homes: PerProvider<Vec<(String, PathBuf)>>,
 }
@@ -571,6 +580,8 @@ impl FileSettings {
             layout,
             live_usage: written.live_usage,
             keychain: written.keychain,
+            requests: written.requests,
+            programs: written.programs,
             homes,
         })
     }
@@ -879,43 +890,64 @@ mod tests {
         Config::load_from(source, &env, &Given::default(), None)
     }
 
-    /// Only a Claude account has usage resets: the key turns them off in
-    /// `[claude]`, the file and the settings page alike, and is refused in
-    /// every other table.
+    /// `requests` and `programs` in `[usage]` turn a kind of route off for
+    /// every provider, and in `[claude]` for Claude alone, the file and the
+    /// settings page alike. Every other provider is asked one way, and its
+    /// table refuses them with what turns that way off.
     #[test]
-    fn reset_credits_apply_to_claude_alone() {
+    fn requests_and_programs_turn_routes_off_in_usage_and_in_claude_alone() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("config.toml");
+        let kinds = |config: &Config, provider: Provider| {
+            let query = &config.settings.queries[provider];
+            (query.requests, query.programs)
+        };
         fs::write(
             &path,
-            "[claude]
-reset_credits = false
-",
+            "[usage]\nprograms = false\n\n[claude]\nrequests = false\n",
         )
         .unwrap();
         let config = load(&path).unwrap();
-        assert!(!config.settings.queries[Provider::Claude].reset_credits);
-        assert!(config.settings.queries[Provider::Claude].enabled);
-        let settings = FileSettings::parse(
-            "[claude]
-reset_credits = false
-",
-        )
-        .unwrap();
-        assert!(!settings.queries[Provider::Claude].reset_credits);
-        for provider in Provider::ALL.into_iter().filter(|p| *p != Provider::Claude) {
-            let text = format!(
-                "[{}]
-reset_credits = false
-",
-                provider.id()
-            );
+        assert_eq!(kinds(&config, Provider::Claude), (false, false));
+        assert_eq!(kinds(&config, Provider::Grok), (true, false));
+        assert_eq!(
+            (config.settings.requests, config.settings.programs),
+            (true, false)
+        );
+        let settings = FileSettings::parse("[claude]\nprograms = false\n").unwrap();
+        let claude = &settings.queries[Provider::Claude];
+        assert_eq!((claude.requests, claude.programs), (true, false));
+        for (provider, key, remedy) in [
+            (
+                Provider::Codex,
+                "programs",
+                "asked only by codex app-server, which usage = false in [codex] turns off",
+            ),
+            (
+                Provider::Codex,
+                "requests",
+                "asked only by codex app-server, which usage = false in [codex] turns off",
+            ),
+            (
+                Provider::Cursor,
+                "requests",
+                "asked only by TTAM's own request, which usage = false in [cursor] turns off",
+            ),
+            (
+                Provider::Grok,
+                "programs",
+                "asked only by TTAM's own request, which usage = false in [grok] turns off",
+            ),
+            (
+                Provider::Antigravity,
+                "programs",
+                "programs = false in [usage] keeps agy models from renewing an expired sign-in",
+            ),
+        ] {
+            let text = format!("[{}]\n{key} = false\n", provider.id());
             fs::write(&path, &text).unwrap();
             let message = load(&path).unwrap_err().to_string();
-            assert!(
-                message.contains("only Claude accounts have usage resets"),
-                "{message}"
-            );
+            assert!(message.contains(remedy), "{message}");
             assert!(FileSettings::parse(&text).is_err());
         }
     }
@@ -1022,7 +1054,8 @@ reset_credits = false
             LiveQuery {
                 enabled: false,
                 binary: None,
-                reset_credits: true,
+                requests: true,
+                programs: true,
             }
         );
         assert_eq!(
@@ -1030,7 +1063,8 @@ reset_credits = false
             LiveQuery {
                 enabled: true,
                 binary: Some(binary),
-                reset_credits: true,
+                requests: true,
+                programs: true,
             }
         );
         assert_eq!(config.settings.homes[Provider::Codex][0].label, "shared");
@@ -1488,7 +1522,8 @@ homes = { work = '~/.codex-synthetic' }
             LiveQuery {
                 enabled: false,
                 binary: Some(binary),
-                reset_credits: true,
+                requests: true,
+                programs: true,
             }
         );
         assert!(config.settings.queries[Provider::Codex].enabled);

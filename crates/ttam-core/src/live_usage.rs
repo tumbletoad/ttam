@@ -55,9 +55,7 @@ use std::time::{Duration, Instant};
 
 mod route;
 
-use route::{
-    ChildMode, Kind, Mode, Not, On, Route, Turn, UNREACHABLE_TO_CHILD, passive_fresh_until,
-};
+use route::{ChildMode, Mode, Not, On, Route, Turn, UNREACHABLE_TO_CHILD, passive_fresh_until};
 
 /// How often an active home's usage is asked: one in which a session
 /// works, or did until [`ACTIVE_FOR`] ago.
@@ -116,6 +114,9 @@ const _: () = assert!(
 /// Why a Claude home found only from a running process shows its sign-in
 /// expired: Claude Code is not started there to renew it.
 const FOUND_EXPIRED: &str = "Sign-in expired: the Claude Code that uses this home renews it. TTAM starts none in a home it found only from a running process.";
+/// Why a Claude home shows its sign-in expired while provider programs are
+/// turned off.
+const OFF_EXPIRED: &str = "Sign-in expired: the Claude Code that uses this home renews it. TTAM starts none: provider programs are turned off.";
 /// Why a Claude home's reading by its usage service is no longer live once
 /// TTAM finds that it may not use the home's saved sign-in.
 const TO_CHILD: &str = "TTAM may no longer use this home's saved Claude sign-in, so Claude Code is asked for its usage instead.";
@@ -698,6 +699,8 @@ struct Slot {
     /// A Claude home whose saved sign-in TTAM may read: asked by request
     /// first, and its usage resets are a fact of their own beside its usage.
     routed: bool,
+    /// `programs` is on for the provider.
+    program: bool,
     /// The sign-in of the home that `state` and the passive row shown are
     /// for: the one the latest successful check saw.
     seen: Option<Seen>,
@@ -902,11 +905,12 @@ impl State {
 }
 
 impl Slot {
-    fn new(provider: Provider, home: Home, routed: bool) -> Self {
+    fn new(provider: Provider, home: Home, routed: bool, program: bool) -> Self {
         Self {
             provider,
             home,
             routed,
+            program,
             seen: None,
             unknown: None,
             presence: Presence::Unknown,
@@ -920,11 +924,20 @@ impl Slot {
         }
     }
 
-    /// Whether TTAM may start the provider's program in the home: never in
-    /// one a running process alone named, which may be another program's
-    /// scratch folder that the program would write to.
+    /// Whether TTAM may start the provider's program in the home.
     fn programs(&self) -> bool {
-        self.home.origin != Origin::Process
+        self.no_program().is_none()
+    }
+
+    /// Why TTAM may not start the provider's program in the home, if so.
+    fn no_program(&self) -> Option<NoProgram> {
+        if !self.program {
+            Some(NoProgram::Off)
+        } else if self.home.origin == Origin::Process {
+            Some(NoProgram::Found)
+        } else {
+            None
+        }
     }
 
     /// Which kinds of route are on for the home: TTAM's own request for a
@@ -1215,10 +1228,10 @@ impl Slot {
         // The look is the one the mode keeps, so nothing is read here.
         let mode = &self.state.mode;
         let usable = || mode.child != Some(ChildMode::SignIn);
-        if route::next(self.provider, self.on(), mode, usable, false, at).route
-            == Err(Not::Off(Kind::Program))
+        if route::next(self.provider, self.on(), mode, usable, false, at).route == Err(Not::Off)
+            && let Some(why) = self.no_program()
         {
-            row.note = Some(found_only(self.provider));
+            row.note = Some(not_started(self.provider, why));
         }
         // The label the home is listed under now, also on a reading asked
         // under another.
@@ -1377,6 +1390,8 @@ pub struct LiveUsageService {
     /// How each provider's homes are asked, or why they cannot be. `None`:
     /// the provider is switched off, and none of its homes gets a slot.
     sources: PerProvider<Option<Result<Source, String>>>,
+    /// Whether each provider's program may be started: `programs`.
+    programs: PerProvider<bool>,
     /// What asks Claude's usage service with a Claude home's saved sign-in:
     /// its usage and resets in web mode, its resets alone in child mode.
     /// `None`: no Claude sign-in is read, every Claude home is read through
@@ -1415,12 +1430,11 @@ impl LiveUsageService {
         let sources = PerProvider::from_fn(|provider| {
             let query = &queries[provider];
             query
-                .enabled
+                .asks(provider)
                 .then(|| source(provider, query.binary.as_deref(), user_home.as_deref()))
         });
         let claude = &queries[Provider::Claude];
-        let reader =
-            (claude.enabled && claude.reset_credits).then(|| Arc::new(ClaudeReader::new()));
+        let reader = (claude.enabled && claude.requests).then(|| Arc::new(ClaudeReader::new()));
         let mut slots = Vec::new();
         let mut capped = PerProvider::<Vec<Home>>::default();
         for (provider, homes) in homes {
@@ -1432,12 +1446,14 @@ impl LiveUsageService {
             for home in homes.into_iter().take(HOMES_MAX) {
                 if paths.insert(home.path.clone()) {
                     let routed = provider == Provider::Claude && reader.is_some();
-                    slots.push(Slot::new(provider, home, routed));
+                    let program = queries[provider].programs;
+                    slots.push(Slot::new(provider, home, routed, program));
                 }
             }
         }
         // No test starts the real program.
-        let agy = (queries[Provider::Antigravity].enabled && !cfg!(test))
+        let antigravity = &queries[Provider::Antigravity];
+        let agy = (antigravity.asks(Provider::Antigravity) && antigravity.programs && !cfg!(test))
             .then(|| find_on_path(None, std::ffi::OsStr::new("agy")))
             .flatten()
             .map(|program| Agy {
@@ -1453,6 +1469,7 @@ impl LiveUsageService {
             slots,
             ending: Vec::new(),
             sources,
+            programs: PerProvider::from_fn(|provider| queries[provider].programs),
             claude: reader,
             agy,
             capped,
@@ -1502,6 +1519,7 @@ impl LiveUsageService {
             self.ending.push(task);
         }
         let routed = provider == Provider::Claude && self.claude.is_some();
+        let program = self.programs[provider];
         for (id, home) in wanted {
             let listed = self
                 .slots
@@ -1509,7 +1527,9 @@ impl LiveUsageService {
                 .find(|slot| slot.provider == provider && slot.home.id(provider) == id);
             match listed {
                 Some(slot) => slot.home = home.clone(),
-                None => self.slots.push(Slot::new(provider, home.clone(), routed)),
+                None => self
+                    .slots
+                    .push(Slot::new(provider, home.clone(), routed, program)),
             }
         }
     }
@@ -1893,14 +1913,16 @@ impl LiveUsageService {
                         let read = reader.ask(sign_ins, &home, seen.account);
                         let provider = slot.provider;
                         let renewal = match (reader, &self.agy) {
-                            (Reader::Antigravity(reader), Some(agy)) => Some(Renewal {
-                                agy: agy.clone(),
-                                reader: Arc::clone(reader),
-                                place: sign_ins.antigravity_place(&home),
-                                due: slot
-                                    .renewed
-                                    .is_none_or(|last| at >= last + AGY_RENEWAL_EVERY),
-                            }),
+                            (Reader::Antigravity(reader), Some(agy)) if slot.programs() => {
+                                Some(Renewal {
+                                    agy: agy.clone(),
+                                    reader: Arc::clone(reader),
+                                    place: sign_ins.antigravity_place(&home),
+                                    due: slot
+                                        .renewed
+                                        .is_none_or(|last| at >= last + AGY_RENEWAL_EVERY),
+                                })
+                            }
                             _ => None,
                         };
                         let job = Box::new(move || {
@@ -1970,7 +1992,7 @@ impl LiveUsageService {
                 };
                 match self.claude.as_ref().filter(|_| slot.routed) {
                     Some(reader) => {
-                        let program = slot.programs();
+                        let program = slot.no_program();
                         let reader = Arc::clone(reader);
                         let place = sign_ins.claude_place(&home);
                         let proof = slot.state.mode.proof;
@@ -2996,6 +3018,28 @@ fn launcher_query(
     })
 }
 
+/// Why TTAM may not start a provider's program in a home.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NoProgram {
+    /// `programs` is off for the provider.
+    Off,
+    /// The home was found only from a running process, and may be another
+    /// program's scratch folder that the program would write to.
+    Found,
+}
+
+/// What the row says of a home that only the provider's program could ask,
+/// which `why` keeps from starting.
+fn not_started(provider: Provider, why: NoProgram) -> String {
+    match why {
+        NoProgram::Off => format!(
+            "{} is not started: provider programs are turned off.",
+            provider.spec().product
+        ),
+        NoProgram::Found => found_only(provider),
+    }
+}
+
 /// Why a home found only from a running process, which may be another
 /// program's scratch folder, is not asked through `provider`'s program, and
 /// how the user has it asked.
@@ -3035,8 +3079,8 @@ fn claude_child(attempt: Attempt) -> Done {
 }
 
 /// The attempt of a Claude home that asked Claude's usage service, or found
-/// that it may not, where Claude Code may be started when `program`.
-fn web_attempt(web: crate::claude_usage::Web, program: bool) -> Done {
+/// that it may not, where Claude Code may be started unless `no_program`.
+fn web_attempt(web: crate::claude_usage::Web, no_program: Option<NoProgram>) -> Done {
     use crate::claude_usage::{OTHER_ACCOUNT, OTHER_ORGANIZATION, RESETS, WORDS};
     let crate::claude_usage::Web {
         outcome,
@@ -3047,17 +3091,23 @@ fn web_attempt(web: crate::claude_usage::Web, program: bool) -> Done {
     let ((usage, resets), turn) = match outcome {
         // The reading before is kept until Claude Code answers.
         Outcome::Child => (
-            (program.then(|| Attempt::Failed(TO_CHILD.into())), None),
+            (
+                no_program
+                    .is_none()
+                    .then(|| Attempt::Failed(TO_CHILD.into())),
+                None,
+            ),
             Turn::ToChild,
         ),
         Outcome::Renew(account, token) => {
-            let expired = |words| match program {
-                true => Attempt::Read {
+            let expired = |words| match no_program {
+                None => Attempt::Read {
                     account: Account::Named(account),
                     why: NotAsked::Expired,
                     words,
                 },
-                false => Attempt::Unusable(Unusable::Expired, FOUND_EXPIRED),
+                Some(NoProgram::Found) => Attempt::Unusable(Unusable::Expired, FOUND_EXPIRED),
+                Some(NoProgram::Off) => Attempt::Unusable(Unusable::Expired, OFF_EXPIRED),
             };
             (
                 (Some(expired(&WORDS)), Some(expired(&RESETS))),
@@ -7582,6 +7632,29 @@ pub(crate) mod tests {
         assert!(!scopes(&row).is_empty());
     }
 
+    /// With provider programs off, an expired sign-in of the default home
+    /// is not renewed: no `agy` starts, nothing is asked with the expired
+    /// token, and the row says the sign-in expired.
+    #[cfg(windows)]
+    #[test]
+    fn with_programs_off_an_expired_credential_manager_sign_in_starts_no_agy() {
+        let user = TempDir::new().unwrap();
+        let google = Bearers::default();
+        let (mut service, home) = agy_renewing(user.path(), "agy-renew", google.clone());
+        service.slots[0].program = false;
+        agy_credential(&home.path, "ya29.synthetic-expired", EXPIRED);
+        service.poll(1000, false, &[]);
+        let row = settle(&mut service, 1000, &[]).remove(0);
+        assert_eq!(
+            service.agy.as_ref().unwrap().started.load(Ordering::SeqCst),
+            0
+        );
+        assert_eq!(agy_runs(&home), "");
+        assert!(google.0.lock().unwrap().is_empty());
+        assert_eq!(row.status.unusable, Some(Unusable::Expired), "{row:?}");
+        assert_eq!(row.status.unavailable.as_deref(), Some(AGY_WORDS.expired));
+    }
+
     /// The read that finds the default home's sign-in expired decides: a
     /// token file it read is not renewed, also when the file is gone right
     /// after and the Credential Manager holds an expired sign-in.
@@ -7971,29 +8044,49 @@ pub(crate) mod tests {
                 Vec::new()
             }
         });
-        // `[antigravity] usage = false`: the service gives its homes no slot.
-        let mut queries = PerProvider::<LiveQuery>::default();
-        queries[Provider::Antigravity].enabled = false;
-        let mut service = Live::new(LiveUsageService::new(None, homes.clone(), &queries));
-        service.set_homes(Provider::Antigravity, &homes[Provider::Antigravity]);
-        assert!(service.poll(1000, true, &[]).is_empty());
-        assert!(service.finish(&[]).is_empty());
-        drop(service);
+        // `[antigravity] usage = false`, or TTAM's own requests, its one
+        // route, off: the service gives its homes no slot.
+        let usage = LiveQuery {
+            enabled: false,
+            ..LiveQuery::default()
+        };
+        let requests = LiveQuery {
+            requests: false,
+            ..LiveQuery::default()
+        };
+        for off in [&usage, &requests] {
+            let mut queries = PerProvider::<LiveQuery>::default();
+            queries[Provider::Antigravity] = off.clone();
+            let mut service = Live::new(LiveUsageService::new(None, homes.clone(), &queries));
+            service.set_homes(Provider::Antigravity, &homes[Provider::Antigravity]);
+            assert!(service.poll(1000, true, &[]).is_empty());
+            assert!(service.finish(&[]).is_empty());
+        }
         // The master switch off, and the provider's own off, in `ttam usage`.
-        let settings = |enabled: bool| crate::settings::Settings {
+        let settings = |antigravity: &LiveQuery| crate::settings::Settings {
             homes: homes.clone(),
             interval: Duration::from_secs(1),
             diagnostics: vec![],
             live_usage: None,
             keychain: false,
-            queries: PerProvider::from_fn(|p| LiveQuery {
-                enabled: enabled || p != Provider::Antigravity,
-                ..LiveQuery::default()
+            requests: true,
+            programs: true,
+            queries: PerProvider::from_fn(|p| match p {
+                Provider::Antigravity => antigravity.clone(),
+                _ => LiveQuery::default(),
             }),
         };
-        for (live, enabled) in [(false, true), (true, false)] {
-            let report =
-                crate::usage::read(&settings(enabled), live, vec![], &mut Default::default());
+        for (live, antigravity) in [
+            (false, &LiveQuery::default()),
+            (true, &usage),
+            (true, &requests),
+        ] {
+            let report = crate::usage::read(
+                &settings(antigravity),
+                live,
+                vec![],
+                &mut Default::default(),
+            );
             assert!(
                 report.account_usage.is_empty(),
                 "{:?}",
@@ -9296,7 +9389,7 @@ pub(crate) mod tests {
         let (mut service, _, code) = claude_web_on(temp.path(), &home, wall);
         service.moves = Some(at);
         service.admission = Admission::AtOnce;
-        // `[claude] reset_credits = false`: Claude Code answers.
+        // `[claude] requests = false`: Claude Code answers.
         service.service.claude = None;
         service.service.slots[0].routed = false;
         service.poll(1000, false, &[]);
@@ -9332,7 +9425,7 @@ pub(crate) mod tests {
         let mut service = claude_service_on(temp.path(), &home, Service::default(), lines, wall);
         service.moves = Some(at);
         service.admission = Admission::AtOnce;
-        // `[claude] reset_credits = false`: Claude Code answers.
+        // `[claude] requests = false`: Claude Code answers.
         service.service.claude = None;
         service.service.slots[0].routed = false;
         service.poll(1000, false, &[]);
@@ -9384,7 +9477,7 @@ pub(crate) mod tests {
             let (mut service, anthropic, code) = claude_web_on(temp.path(), &home, wall);
             let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
             if off {
-                // `[claude] reset_credits = false`: Claude Code answers, and
+                // `[claude] requests = false`: Claude Code answers, and
                 // no sign-in is read.
                 service.service.claude = None;
                 service.service.slots[0].routed = false;
@@ -9720,7 +9813,7 @@ pub(crate) mod tests {
         let default = default_claude_home(temp.path(), base);
         write_statusline(temp.path(), base + 60_000, 20);
         let (mut service, _, code) = claude_web_on(temp.path(), &default, wall);
-        // `[claude] reset_credits = false`: Claude Code answers.
+        // `[claude] requests = false`: Claude Code answers.
         service.service.claude = None;
         service.service.slots[0].routed = false;
         let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
@@ -10770,7 +10863,7 @@ pub(crate) mod tests {
         // With the resets switched off.
         let homes = PerProvider::claude_codex(vec![home.clone()], Vec::new());
         let mut queries = PerProvider::<LiveQuery>::default();
-        queries[Provider::Claude].reset_credits = false;
+        queries[Provider::Claude].requests = false;
         let mut service = LiveUsageService::new(None, homes.clone(), &queries);
         service.sources[Provider::Claude] = Some(Ok(Source::Script {
             child: Executable::Claude,
@@ -11160,6 +11253,74 @@ pub(crate) mod tests {
         }
         let row = run(&mut service, 4000, true);
         assert!(row.status.live && row.source == SOURCE, "{row:?}");
+        assert_eq!(code.started(), 0);
+    }
+
+    /// A found Claude home with TTAM's own requests off has no route left:
+    /// Claude Code may not start there, so it is asked nothing, and its row
+    /// says how to have it asked.
+    #[test]
+    fn a_found_claude_home_with_requests_off_is_asked_nothing() {
+        use crate::claude_sign_in::tests::ACCOUNT;
+        let temp = TempDir::new().unwrap();
+        let home = Home {
+            origin: Origin::Process,
+            ..claude_home(temp.path(), ACCOUNT)
+        };
+        let (mut service, anthropic, code) = claude_web(temp.path(), &home);
+        // `[claude] requests = false`: no Claude sign-in is read.
+        service.service.claude = None;
+        service.service.slots[0].routed = false;
+        let row = run(&mut service, 1000, true);
+        assert_eq!(
+            (row.status.error.as_deref(), row.note.clone()),
+            (None, Some(found_only(Provider::Claude))),
+            "{row:?}"
+        );
+        assert!(anthropic.asked().is_empty());
+        assert_eq!(code.started(), 0);
+    }
+
+    /// With provider programs off, a Claude home is asked by its usage
+    /// service alone: an expired sign-in shows as expired with no Claude
+    /// Code started to renew it, and a home without a sign-in TTAM may use
+    /// is not asked and says why.
+    #[test]
+    fn with_programs_off_a_claude_home_is_asked_by_its_usage_service_alone() {
+        use crate::claude_sign_in::{CREDENTIALS_FILE, tests::ACCOUNT};
+        let temp = TempDir::new().unwrap();
+        let home = claude_home(temp.path(), ACCOUNT);
+        let (mut service, anthropic, code) = claude_web(temp.path(), &home);
+        service.service.slots[0].program = false;
+        anthropic.then_usage([Err(HttpError::status(401))]);
+        let row = run(&mut service, 1000, false);
+        assert_eq!(
+            (row.status.unusable, row.status.unavailable.as_deref()),
+            (
+                Some(Unusable::Expired),
+                Some(
+                    "Sign-in expired: the Claude Code that uses this home renews it. TTAM starts none: provider programs are turned off."
+                )
+            ),
+            "{row:?}"
+        );
+        assert_eq!(code.started(), 0);
+
+        let temp = TempDir::new().unwrap();
+        let home = claude_home(temp.path(), ACCOUNT);
+        fs::remove_file(home.path.join(CREDENTIALS_FILE)).unwrap();
+        let (mut service, anthropic, code) = claude_web(temp.path(), &home);
+        service.service.slots[0].program = false;
+        let row = run(&mut service, 1000, true);
+        assert_eq!(
+            (row.status.error.as_deref(), row.note.as_deref()),
+            (
+                None,
+                Some("Claude Code is not started: provider programs are turned off.")
+            ),
+            "{row:?}"
+        );
+        assert!(anthropic.asked().is_empty());
         assert_eq!(code.started(), 0);
     }
 
@@ -12271,7 +12432,7 @@ pub(crate) mod tests {
         assert_eq!(anthropic.count("resets"), 1);
     }
 
-    /// `[claude] reset_credits = false`, or Claude's usage off: no Claude
+    /// `[claude] requests = false`, or Claude's usage off: no Claude
     /// sign-in is read and nothing is asked, while the usage still is.
     #[test]
     fn switched_off_claude_resets_read_no_sign_in_and_ask_nothing() {
@@ -12280,7 +12441,7 @@ pub(crate) mod tests {
         let homes = PerProvider::claude_codex(vec![home.clone()], Vec::new());
         for usage in [true, false] {
             let mut queries = PerProvider::<LiveQuery>::default();
-            queries[Provider::Claude].reset_credits = false;
+            queries[Provider::Claude].requests = false;
             queries[Provider::Claude].enabled = usage;
             let mut service = LiveUsageService::new(None, homes.clone(), &queries);
             if usage {
@@ -13054,7 +13215,7 @@ pub(crate) mod tests {
             path: PathBuf::from("synthetic-table-home"),
             origin: crate::model::Origin::Named,
         };
-        let mut slot = Slot::new(Provider::Antigravity, home, false);
+        let mut slot = Slot::new(Provider::Antigravity, home, false, true);
         slot.presence = Presence::There;
         slot.seen = Some(seen);
         slot.state = state;

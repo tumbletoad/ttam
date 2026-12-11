@@ -342,7 +342,7 @@ export type Waiting = {
 export type LiveUsage = {
   /** The master switch. */
   readonly on: boolean;
-  /** Each provider's own switch, by provider id. */
+  /** Whether each provider is asked at all, by provider id: its usage is on, and so is a kind of route that asks it. */
   readonly enabled: {
     readonly [key: string]: boolean;
   };

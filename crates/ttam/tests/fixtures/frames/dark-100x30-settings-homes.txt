@@ -3,13 +3,14 @@
  │ File  /home/demo/.ttam/config.toml                                                             │ 
  │       Edit it by hand or here. A change is saved at once and keeps comments.                   │ 
  │                                                                                                │ 
- │     claude.reset_credits  true                                                                 │ 
- │       Ask Claude's usage service for each account's usage resets with the home's saved         │ 
- │       sign-in. false keeps the usage and reads no Claude sign-in. Applies at the next start.   │ 
- │     claude.binary         not set                                                              │ 
+ │     claude.programs  true                                                                      │ 
+ │       Start Claude Code where the saved sign-in cannot be used or the service cannot be        │ 
+ │       reached, and to renew an expired sign-in. false: the usage service alone answers.        │ 
+ │       Applies at the next start.                                                               │ 
+ │     claude.binary    not set                                                                   │ 
  │       Native Claude Code executable for live usage. Not set: found on PATH. Applies at the     │ 
  │       next start.                                                                              │ 
- │     claude.homes          work = /srv/demo/claude-work                                         │ 
+ │     claude.homes     work = /srv/demo/claude-work                                              │ 
  │       Claude homes to add, label = path. Found without it: ~/.claude, CLAUDE_CONFIG_DIR,       │ 
  │       ~/.*claude* and the homes of running Claude Code. Applies at the next start.             │ 
  │                                                                                                │ 
@@ -23,8 +24,7 @@
  │ ›   codex.homes   shared = /srv/demo/codex-shared                                              │ 
  │       Codex homes to add, label = path. Found without it: ~/.codex, CODEX_HOME, ~/.*codex* and │ 
  │       the homes of running Codex. Applies at the next start.                                   │ 
- │                                                                                                │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ edit it by hand in the file  ↑↓ select                                                         │ 
- ╰──────────────────────────────────────────────────────────────────────────────── 50–70 of 90 ↕ ─╯ 
+ ╰─────────────────────────────────────────────────────────────────────────────── 62–82 of 103 ↕ ─╯ 
    q  quit    s Esc  close    ?  help                               ◐ 2 coverage gaps · scan 38 ms  

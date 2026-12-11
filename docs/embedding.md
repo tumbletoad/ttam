@@ -90,6 +90,8 @@ The core's settings are its arguments. They may stand before or after `query`.
 | `--live-usage` | Let a `get` that says `"usage":"live"` ask the providers for plan usage. |
 | `--keychain` | On macOS, let usage queries read the sign-ins kept in the login keychain. |
 | `--no-usage ID` | Never ask this provider for plan usage. Repeat for more. |
+| `--no-usage-requests` | Make no usage request of the core's own with a saved sign-in: Claude is then asked by Claude Code alone, and Antigravity, Cursor and Grok not at all. |
+| `--no-usage-programs` | Start no provider program, to ask usage or to renew a sign-in: Claude is then asked by request alone, and Codex not at all. |
 | `--help`, `--version` | Print and exit with code 0. |
 
 The core finds homes as `ttam` does ([provider homes](guide.md#provider-homes)): in the user's
@@ -151,7 +153,7 @@ for the plan usage that is due, as [account usage](account-usage.md) says per pr
 - **Their end.** They end with the core on a normal end; when the core is killed, what survives
   differs per system ([account query processes at the
   end](json-schema.md#account-query-processes-at-the-end)).
-- `--no-usage` takes a provider out of this.
+- `--no-usage` takes a provider out of this, and `--no-usage-programs` every provider.
 
 **`--keychain`** matters only on macOS and only with `--live-usage`. There Claude Code and the
 Cursor CLI keep their sign-ins in the login keychain, and so does Antigravity for its default

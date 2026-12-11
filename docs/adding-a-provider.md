@@ -103,8 +103,10 @@ For a request with the home's saved sign-in, as for Grok:
   provider's `Words` for each failure.
 - **The arms to fill:** in `live_usage.rs`, `Reader` with `Reader::of`, `Reader::ask` (which
   reads the sign-in and asks), `Reader::words`, the test transport in `Reader::through`, and
-  `source_name`; `saved` and `read_bound` in `sign_in.rs` (the check at each pass that notices
-  another account); and `Words::of` in `token_usage.rs`.
+  `source_name`; its order of routes in `route::next` (`live_usage/route.rs`) and the kinds of
+  route that ask it in `LiveQuery::asks` (`settings.rs`); `saved` and `read_bound` in
+  `sign_in.rs` (the check at each pass that notices another account); and `Words::of` in
+  `token_usage.rs`.
 
 For a provider whose own program answers, as for Claude Code and Codex, `Spec.executable` names
 it and `live_usage.rs` gets an `Executable` and its exchange. The program runs in a private

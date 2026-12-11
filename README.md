@@ -130,7 +130,8 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
   that never sends a prompt. TTAM's own requests go to no other host, and it sends no model turn
   and no telemetry. A CLI it starts does its own startup work: its logs, caches and sign-in and,
   for Codex, configured app-scoped MCP servers. Other one-shot modes ask only when told to. Turn it
-  off with `--no-live-usage` or per provider.
+  off with `--no-live-usage`, per provider, or per kind with `--no-usage-requests` and
+  `--no-usage-programs`.
 - **One listener.** Only `ttam web` listens, on `127.0.0.1`, for a link with a token made for the
   run.
 

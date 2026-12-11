@@ -20,5 +20,5 @@
  │ usage.live changed. It applies at the next start, and the demo saves       │ 
  │ nothing.                                                                   │ 
  │ Enter next: not set  r reset to default  ↑↓ select                         │ 
- ╰─────────────────────────────────────────────────────────── 33–45 of 101 ↕ ─╯ 
+ ╰─────────────────────────────────────────────────────────── 33–45 of 114 ↕ ─╯ 
    q  quit    s Esc  close    ?  help           ◐ 2 coverage gaps · scan 38 ms  

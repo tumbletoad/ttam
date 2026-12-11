@@ -8,7 +8,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use ttam_core::model::Provider;
 use ttam_core::providers::{joined, joined_where};
-use ttam_core::settings::{BinaryArg, Env, Given, HomeArg, Settings, Written};
+use ttam_core::settings::{BinaryArg, Env, Given, HomeArg, LiveQuery, Settings, Written};
 
 /// What a command line asks for.
 enum Asked {
@@ -24,6 +24,8 @@ struct Query {
     live_usage: bool,
     keychain: bool,
     no_usage: Vec<Provider>,
+    no_requests: bool,
+    no_programs: bool,
 }
 
 impl Query {
@@ -33,6 +35,8 @@ impl Query {
         let mut written = Written {
             live_usage: Some(self.live_usage),
             keychain: Some(self.keychain),
+            requests: Some(!self.no_requests),
+            programs: Some(!self.no_programs),
             ..Written::default()
         };
         for provider in self.no_usage {
@@ -78,6 +82,8 @@ fn parse(args: impl IntoIterator<Item = impl Into<OsString>>) -> Result<Asked, S
             "version" if bare()? => return Ok(Asked::Version),
             "live-usage" => query.live_usage = bare()?,
             "keychain" => query.keychain = bare()?,
+            "no-usage-requests" => query.no_requests = bare()?,
+            "no-usage-programs" => query.no_programs = bare()?,
             "home" => homes.push(HomeArg::parse(value()?).map_err(refused)?),
             "binary" => binaries.push(BinaryArg::parse(value()?).map_err(refused)?),
             "no-usage" => {
@@ -103,6 +109,29 @@ fn parse(args: impl IntoIterator<Item = impl Into<OsString>>) -> Result<Asked, S
 fn help() -> String {
     let homes = joined_where(|p| p.spec().takes_homes(), |spec| spec.id, "or");
     let binaries = joined_where(|p| p.spec().executable.is_some(), |spec| spec.id, "or");
+    // What one kind of route alone asks, which turning it off leaves unasked.
+    let requests = joined_where(
+        |p| {
+            let request = LiveQuery {
+                programs: false,
+                ..LiveQuery::default()
+            };
+            p != Provider::Claude && request.asks(p)
+        },
+        |spec| spec.label,
+        "and",
+    );
+    let programs = joined_where(
+        |p| {
+            let program = LiveQuery {
+                requests: false,
+                ..LiveQuery::default()
+            };
+            p != Provider::Claude && program.asks(p)
+        },
+        |spec| spec.label,
+        "and",
+    );
     format!(
         "ttam-core {version}: the core of TTAM, for an app that embeds it
 
@@ -127,6 +156,12 @@ Options:
                         in the login keychain. Off without it.
   --no-usage ID         Never ask this provider for account usage. Repeat
                         for more.
+  --no-usage-requests   Make no request of TTAM's own with a saved sign-in:
+                        Claude is then asked by Claude Code alone, and
+                        {requests} not at all.
+  --no-usage-programs   Start no provider program, to ask usage or to renew
+                        a sign-in: Claude is then asked by request alone,
+                        and {programs} not at all.
   -h, --help            Print this help.
   -V, --version         Print the version.
 ",
