@@ -55,7 +55,9 @@ use std::time::{Duration, Instant};
 
 mod route;
 
-use route::{ChildMode, Mode, Route, Turn, UNREACHABLE_TO_CHILD, passive_fresh_until};
+use route::{
+    ChildMode, Kind, Mode, Not, On, Route, Turn, UNREACHABLE_TO_CHILD, passive_fresh_until,
+};
 
 /// How often an active home's usage is asked: one in which a session
 /// works, or did until [`ACTIVE_FOR`] ago.
@@ -187,19 +189,14 @@ enum Reader {
 
 impl Reader {
     /// The reader of `provider`, when TTAM asks its usage endpoint itself,
-    /// else the executable that answers: the one place that chooses.
+    /// else the executable that answers. Which route a home's query takes
+    /// is [`route::next`]'s.
     fn of(provider: Provider) -> Result<Self, Executable> {
         Ok(match provider {
             Provider::Claude => return Err(Executable::Claude),
             Provider::Codex => return Err(Executable::Codex),
-            // Its executable answers `/usage` without a model turn, but sends
-            // a slash command it does not know to the model as a prompt.
             Provider::Antigravity => Self::Antigravity(Arc::new(QuotaReader::new())),
-            // The CLI prints no usage, and a prompt would be a model turn.
             Provider::Cursor => Self::Cursor(Arc::new(UsageReader::new())),
-            // `grok usage` prints the plan's usage only through a background
-            // service the CLI does not run by default (docs/design.md), and a
-            // prompt would be a model turn.
             Provider::Grok => Self::Grok(Arc::new(BillingReader::new())),
         })
     }
@@ -698,8 +695,8 @@ fn transition(seen: Seen, unread: bool, fact: &mut Fact, at: Instant, attempt: A
 struct Slot {
     provider: Provider,
     home: Home,
-    /// A Claude home whose saved sign-in TTAM may read: asked by [`Route`],
-    /// and its usage resets are a fact of their own beside its usage.
+    /// A Claude home whose saved sign-in TTAM may read: asked by request
+    /// first, and its usage resets are a fact of their own beside its usage.
     routed: bool,
     /// The sign-in of the home that `state` and the passive row shown are
     /// for: the one the latest successful check saw.
@@ -930,13 +927,15 @@ impl Slot {
         self.home.origin != Origin::Process
     }
 
-    /// Whether only the provider's program reads the home's usage: Codex's,
-    /// and Claude's where TTAM reads no Claude sign-in.
-    fn program_only(&self) -> bool {
-        match self.provider {
-            Provider::Codex => true,
-            Provider::Claude => !self.routed,
-            Provider::Antigravity | Provider::Cursor | Provider::Grok => false,
+    /// Which kinds of route are on for the home: TTAM's own request for a
+    /// provider without a program that answers, and for Claude where TTAM
+    /// reads its sign-in; the program where the provider has one and it may
+    /// start in the home.
+    fn on(&self) -> On {
+        let program = self.provider.spec().executable.is_some();
+        On {
+            request: self.routed || !program,
+            program: program && self.programs(),
         }
     }
 
@@ -1136,7 +1135,7 @@ impl Slot {
     /// against it: the slot saw the home and its sign-in, and no fault since
     /// its latest answer questions the reading. A sign-in found unusable
     /// shows at once beside TTAM's own reading, which it was asked with.
-    fn show(&self, passive: Option<&AccountReading>, now_ms: u64) -> AccountReading {
+    fn show(&self, passive: Option<&AccountReading>, at: Instant, now_ms: u64) -> AccountReading {
         let usage = &self.state.usage;
         let generation = self.seen.map(|seen| seen.generation);
         let mut error = self.error(usage);
@@ -1213,8 +1212,11 @@ impl Slot {
             }
         }
         // Only the provider's program could ask it, which is not started.
-        if !self.programs()
-            && (self.program_only() || self.state.mode.child == Some(ChildMode::SignIn))
+        // The look is the one the mode keeps, so nothing is read here.
+        let mode = &self.state.mode;
+        let usable = || mode.child != Some(ChildMode::SignIn);
+        if route::next(self.provider, self.on(), mode, usable, false, at).route
+            == Err(Not::Off(Kind::Program))
         {
             row.note = Some(found_only(self.provider));
         }
@@ -1311,9 +1313,9 @@ struct Waits {
 /// What an admitted slot's query asks.
 #[derive(Clone, Copy, Debug)]
 enum Ask {
-    /// The usage, by `route` for a routed home, and its resets with it
-    /// where Claude's usage service answers.
-    Usage(Option<Route>),
+    /// The usage, by `route`, and a routed home's resets with it where
+    /// Claude's usage service answers.
+    Usage(Route),
     /// A routed home's resets alone.
     Resets,
 }
@@ -1637,13 +1639,15 @@ impl LiveUsageService {
         let mut readings: Vec<AccountReading> = passive
             .iter()
             .map(|passive| {
-                of_row(&passive.row)
-                    .map_or_else(|| passive.clone(), |slot| slot.show(Some(passive), now_ms))
+                of_row(&passive.row).map_or_else(
+                    || passive.clone(),
+                    |slot| slot.show(Some(passive), at, now_ms),
+                )
             })
             .collect();
         for slot in &self.slots {
             if passive_row(slot).is_none() {
-                readings.push(slot.show(None, now_ms));
+                readings.push(slot.show(None, at, now_ms));
             }
         }
         for reading in &mut readings {
@@ -1719,9 +1723,13 @@ impl LiveUsageService {
             };
             let slot = &self.slots[index];
             let work = match ask {
-                Ask::Usage(Some(route)) => route.work(),
-                Ask::Usage(None) => match &self.sources[slot.provider] {
-                    Some(Ok(Source::Child(_))) => Work::Process,
+                // Where Claude Code was not found, a Claude home whose sign-in
+                // TTAM reads still waits its turn as a process: its attempt
+                // reads the sign-in first, and may ask the service with it.
+                // Any other program that was not found starts nothing.
+                Ask::Usage(route) if slot.routed => route.work(),
+                Ask::Usage(route) => match &self.sources[slot.provider] {
+                    Some(Ok(Source::Child(_))) => route.work(),
                     _ => Work::Request,
                 },
                 Ask::Resets => Work::Request,
@@ -1776,7 +1784,6 @@ impl LiveUsageService {
             && !self.stopped
             && !self.stop.load(Ordering::Relaxed)
             && slot.task.is_none()
-            && !(slot.program_only() && !slot.programs())
             && slot.unknown.is_none()
             && slot.presence == Presence::There
             && !slot.state.holds(at)
@@ -1790,16 +1797,15 @@ impl LiveUsageService {
     /// asks its resets on their own when its usage does not wait, so they
     /// wait for any query of its usage to end.
     fn ask(&mut self, index: usize, waits: Waits, sign_ins: &SignIns, at: Instant) -> Option<Ask> {
-        if !self.slots[index].routed {
-            return Some(Ask::Usage(None));
-        }
-        if (waits.usage || self.slots[index].state.mode.child.is_none())
+        let slot = &self.slots[index];
+        if (!slot.routed || waits.usage || slot.state.mode.child.is_none())
             && let Some(route) = self.route(index, sign_ins, at)
         {
-            return Some(Ask::Usage(Some(route)));
+            return Some(Ask::Usage(route));
         }
         let slot = &self.slots[index];
-        (waits.resets && slot.state.mode.child.is_some() && slot.programs()).then_some(Ask::Resets)
+        (slot.routed && waits.resets && slot.state.mode.child.is_some() && slot.programs())
+            .then_some(Ask::Resets)
     }
 
     /// Every query still running, also those of homes no longer listed.
@@ -1874,7 +1880,7 @@ impl LiveUsageService {
                     return;
                 };
                 let timeout = match route {
-                    Some(Route::Renew { .. }) => child_time.min(RENEWAL_TIMEOUT),
+                    Route::Renew { .. } => child_time.min(RENEWAL_TIMEOUT),
                     _ => child_time,
                 };
                 // The provider's own program, with whether it renews nothing.
@@ -1945,7 +1951,7 @@ impl LiveUsageService {
                             seen,
                             sign_ins,
                             timeout,
-                            matches!(route, Some(Route::Renew { .. })),
+                            matches!(route, Route::Renew { .. }),
                         ),
                         offline(launcher),
                     )),
@@ -1962,8 +1968,8 @@ impl LiveUsageService {
                         Ok((query, false))
                     }
                 };
-                match route.zip(self.claude.as_ref()) {
-                    Some((route, reader)) => {
+                match self.claude.as_ref().filter(|_| slot.routed) {
+                    Some(reader) => {
                         let program = slot.programs();
                         let reader = Arc::clone(reader);
                         let place = sign_ins.claude_place(&home);
@@ -1982,11 +1988,11 @@ impl LiveUsageService {
                                 Err(error) => Attempt::Failed(error),
                             };
                             match route {
-                                Route::Web => web_attempt(
+                                Route::Request => web_attempt(
                                     reader.web(&place, seen.account, proof, row, cancel),
                                     program,
                                 ),
-                                Route::Child { read } => {
+                                Route::Program { read } => {
                                     let check = match reader.launch(
                                         &place,
                                         seen.account,
@@ -2057,52 +2063,38 @@ impl LiveUsageService {
         }
     }
 
-    /// How the admissible Claude home of the slot at `index` is asked at
-    /// `at`: `None` when it is not asked now. A home taken for web mode where
-    /// Claude Code may sign in with something else, or no sign-in is saved,
-    /// is read through Claude Code from then on, until a read finds one it
-    /// may use.
+    /// How the admissible home of the slot at `index` is asked at `at`, as
+    /// [`route::next`] chooses: `None` when it is not asked now. A Claude
+    /// home whose look finds no sign-in it may use is read through Claude
+    /// Code from then on, until a read finds one it may use; where Claude
+    /// Code may not start, its row says how to have it started.
     fn route(&mut self, index: usize, sign_ins: &SignIns, at: Instant) -> Option<Route> {
-        let slot = &mut self.slots[index];
-        let program = slot.programs();
-        let state = &mut slot.state;
-        let route = if let Some(token) = state.mode.renew {
-            Route::Renew { token }
-        } else {
-            // A home without a program reads its sign-in at each attempt.
-            match state.mode.child.filter(|_| program) {
-                Some(ChildMode::Unreachable { web_at }) if at < web_at => {
-                    Route::Child { read: false }
-                }
-                Some(ChildMode::Unreachable { .. }) => Route::Web,
-                Some(ChildMode::SignIn) => Route::Child { read: true },
-                None => match credentials(sign_ins, &slot.home) {
-                    Some(Some(_)) => Route::Web,
-                    // The keychain has no stamp to tell that one is saved.
-                    Some(None) if sign_ins.claude_place(&slot.home).reads_keychain() => Route::Web,
-                    // Only Claude Code could answer: the row says how to
-                    // have it started.
-                    _ if !program => {
-                        state.mode.take(Turn::ToChild, at, 0, 0.0, false);
-                        return None;
-                    }
-                    _ => {
-                        // A home asked before leaves web mode as an attempt
-                        // that finds it may not use its sign-in does, also
-                        // while Claude Code waits for its turn.
-                        if state.usage.last_attempt.is_some() {
-                            state.usage.failed(Fault::Failed(TO_CHILD.into()));
-                        }
-                        state.mode.take(Turn::ToChild, at, 0, 0.0, true);
-                        state.usage.soon = Some(at);
-                        Route::Child { read: true }
-                    }
-                },
-            }
-        };
         // A process in a one-shot pass needs the time to answer.
         let short = self.one_shot.is_some() && self.child_time() < CHILD_MIN;
-        (route.work() == Work::Request || !short).then_some(route)
+        let slot = &mut self.slots[index];
+        let on = slot.on();
+        let home = &slot.home;
+        let usable = || match credentials(sign_ins, home) {
+            Some(Some(_)) => true,
+            // The keychain has no stamp to tell that one is saved.
+            Some(None) => sign_ins.claude_place(home).reads_keychain(),
+            None => false,
+        };
+        let next = route::next(slot.provider, on, &slot.state.mode, usable, short, at);
+        if next.to_program {
+            let state = &mut slot.state;
+            if on.program {
+                // A home asked before leaves web mode as an attempt that
+                // finds it may not use its sign-in does, also while Claude
+                // Code waits for its turn.
+                if state.usage.last_attempt.is_some() {
+                    state.usage.failed(Fault::Failed(TO_CHILD.into()));
+                }
+                state.usage.soon = Some(at);
+            }
+            state.mode.take(Turn::ToChild, at, 0, 0.0, on.program);
+        }
+        next.route.ok()
     }
 
     /// [`Self::poll`] at `at` with `starts`, admitting every query at once so
@@ -2359,7 +2351,7 @@ const CLAUDE_ARGS: &[&str] = &[
 ];
 const CODEX_ARGS: &[&str] = &["app-server", "--listen", "stdio://"];
 
-/// How `provider`'s homes are asked: the one place that chooses.
+/// What answers `provider`'s homes: its reader, or the program found for it.
 fn source(
     provider: Provider,
     explicit: Option<&Path>,
@@ -12877,7 +12869,7 @@ pub(crate) mod tests {
                             Some(at(0) + Duration::from_millis(wait)),
                             "{case}"
                         );
-                        let row = slot.show(None, 1000).resolve(1000);
+                        let row = slot.show(None, Instant::now(), 1000).resolve(1000);
                         let error = error.map(str::to_owned);
                         let read_at = match shows {
                             Shows::Attempt => Some(ATTEMPT_AT),
@@ -12942,7 +12934,9 @@ pub(crate) mod tests {
 
     /// The row a slot for an Antigravity home shows with `state`.
     fn shown(seen: Seen, state: State) -> AccountUsage {
-        table_slot(seen, state).show(None, 1000).resolve(1000)
+        table_slot(seen, state)
+            .show(None, Instant::now(), 1000)
+            .resolve(1000)
     }
 
     /// A passive reading of the account the home names, observed after a
@@ -12971,7 +12965,7 @@ pub(crate) mod tests {
         state.usage.failed(Fault::Changed);
         let row = |state| {
             table_slot(seen, state)
-                .show(Some(&passive), SHOWN)
+                .show(Some(&passive), Instant::now(), SHOWN)
                 .resolve(SHOWN)
         };
         let doubted = row(std::mem::take(&mut state));
@@ -13025,7 +13019,7 @@ pub(crate) mod tests {
         later.row.sign_in = Some(generation);
         later.live = Some(crate::model::Live::as_shown(&later.row));
         let row = table_slot(seen, next.state)
-            .show(Some(&later), shown)
+            .show(Some(&later), Instant::now(), shown)
             .resolve(shown);
         assert_eq!(row.observed_at_ms, Some(shown - 1000));
         assert!(!row.status.live, "{row:?}");
