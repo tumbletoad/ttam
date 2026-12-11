@@ -478,6 +478,7 @@ fn run() -> Result<()> {
     config.settings.live_usage = Some(!cli.demo && config.settings.live_usage_for(true));
     let watch = Watch::new();
     let refresh_usage = Arc::new(AtomicBool::new(false));
+    let usage_drawn = Arc::new(AtomicBool::new(true));
     let options = UiOptions {
         interval: config.settings.interval,
         plain: cli.plain,
@@ -485,6 +486,7 @@ fn run() -> Result<()> {
         theme: config.theme.clone(),
         live_usage: ui::LiveUsage::of(&config),
         refresh_usage: refresh_usage.clone(),
+        usage_drawn: usage_drawn.clone(),
         settings: ui::SettingsSource::of(&config),
         demo: cli.demo,
         watch: Arc::clone(&watch),
@@ -521,6 +523,7 @@ fn run() -> Result<()> {
             shared.clone(),
             stop.clone(),
             refresh_usage,
+            usage_drawn,
             watch,
         )
     };

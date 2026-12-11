@@ -18,10 +18,6 @@ Every home but a Claude home is asked every minute, and a Codex query starts `co
 - **Ask by activity.** A home with a working session, now or in the last two minutes, is asked
   every 60 s; any other home every 300 s. A home that turns working is due at once once its last
   query is a minute old. An idle account's figures change only when a window resets.
-- **No queries while no usage is on screen.** In the live view, a pass starts no query while
-  neither PLAN, a group line with usage nor `U` is drawn: the settings page, help over the view,
-  a terminal below the minimum size. A query already running still delivers, and `u` still asks.
-  Nobody can see the answer.
 - **Codex: no app-server while its rollouts already say it.** When the last query succeeded and a
   rollout of the same sign-in has a newer reading of every bucket that query listed, the next
   query counts from the oldest of those readings. What is shown does not change. A working Codex

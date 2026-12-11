@@ -97,6 +97,10 @@ failed request the account keeps TTAM's own last reading of this run
   same, at once when its sign-in changes (another account, or none), and in the terminal on `u`.
   A Claude home is asked every five minutes instead, since Claude's service allows less than one
   request a minute per account, whoever asks.
+- **The live view asks nothing while it shows no usage**: no PLAN, no group line with usage and
+  no `U`, as on the settings page, under help or in a window below the minimum size. A query
+  already running still delivers, `u` still asks, and a home that became due meanwhile is asked
+  in the first pass after usage shows again.
 - **`ttam usage`** asks by default. Other one-shot modes (`--once`, `--json`, `doctor`, `explain`,
   redirected output) ask only with `--live-usage` or `[usage] live = true`, and then wait up to
   about 25 seconds.
