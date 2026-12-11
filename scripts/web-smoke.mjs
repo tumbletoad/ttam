@@ -188,18 +188,21 @@ async function startBrowser(profile) {
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => (said = (said + chunk).slice(-4000)));
   const portFile = join(profile, "DevToolsActivePort");
-  for (let waited = 0; !existsSync(portFile); waited += 50) {
+  // The browser is still writing the file while this reads it: until it
+  // holds both lines, a missing file or one Windows keeps locked is "not yet".
+  let lines = [];
+  for (let waited = 0; lines.length < 2; waited += 50) {
     if (waited > BROWSER_MS || child.exitCode !== null) {
       const how = child.exitCode === null ? `still running after ${BROWSER_MS / 1000} s` : `exit code ${child.exitCode}`;
       child.kill();
       throw new Error(`the browser opened no DevTools port (${browserPath}, ${how}):
 ${said.trim()}`);
     }
-    await sleep(50);
-  }
-  let lines = [];
-  while (lines.length < 2) {
-    lines = readFileSync(portFile, "utf8").split("\n").filter(Boolean);
+    try {
+      lines = readFileSync(portFile, "utf8").split("\n").filter(Boolean);
+    } catch (error) {
+      if (!["ENOENT", "EBUSY"].includes(/** @type {any} */ (error).code)) throw error;
+    }
     if (lines.length < 2) await sleep(50);
   }
   const socket = new WebSocket(`ws://127.0.0.1:${lines[0]}${lines[1]}`);
