@@ -335,10 +335,8 @@ redeems one.
   - An address alone counts too, also where a gateway passes the saved login through.
   - A folder with a `settings.json` and no `.claude.json` is not found as a home by itself; add it
     to [`homes`](guide.md#provider-homes).
-  - A query already running when the settings change may have read the sign-in or sent its request
-    before TTAM sees the edit; its answer is dropped.
-  - A variable's name written with a JSON escape passes through memory of the parser that is not
-    zeroed.
+  - A query already running when the settings change may still read the sign-in or send its
+    request; its answer is dropped.
 - **Switching it off.** `requests = false` in `[claude]` or `[usage]` reads no Claude sign-in and
   makes no request: no token is read, and Claude Code answers for the homes it may be started in,
   without resets. A [found home](#a-home-found-from-a-running-agent) then has only its saved
