@@ -432,7 +432,9 @@ pub(super) fn unusable_text(account: &AccountUsage, why: Unusable) -> String {
     match why {
         Unusable::Expired => clean(&ttam_core::token_usage::expired_clause(reason)),
         Unusable::Unnamed => "sign-in names no account, so it is not asked".into(),
-        Unusable::NotReadHere => clean(reason.unwrap_or(NOT_READ_HERE).trim()),
+        Unusable::NotReadHere | Unusable::Overridden => {
+            clean(reason.unwrap_or(NOT_READ_HERE).trim())
+        }
     }
 }
 
@@ -495,6 +497,9 @@ impl State {
             Self::Unusable(Unusable::Unnamed) => ("⊘", Role::Dim, "no account", "no account"),
             Self::Unusable(Unusable::NotReadHere) => {
                 ("⊘", Role::Dim, "sign-in not read", "not read")
+            }
+            Self::Unusable(Unusable::Overridden) => {
+                ("⊘", Role::Dim, "account not shown", "not shown")
             }
             Self::Cached => ("○", Role::Dim, "cached", ""),
             Self::NoPlan => ("⊘", Role::Dim, "no plan usage", "no plan"),
@@ -1745,6 +1750,11 @@ mod tests {
                 ),
                 State::Unusable(Unusable::NotReadHere),
                 ["⊘ sign-in not read · cached 40m", "⊘ not read 40m"],
+            ),
+            (
+                with(&|r| r.status.unusable = Some(Unusable::Overridden), None),
+                State::Unusable(Unusable::Overridden),
+                ["⊘ account not shown", "⊘ not shown"],
             ),
             (
                 with(&|_| {}, Some(14 * MIN)),

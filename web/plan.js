@@ -322,6 +322,7 @@ const STATES = {
   expired: { mark: "⊘", role: "dim", full: "expired", short: "expired" },
   no_account: { mark: "⊘", role: "dim", full: "no account", short: "no account" },
   sign_in_not_read: { mark: "⊘", role: "dim", full: "sign-in not read", short: "not read" },
+  not_shown: { mark: "⊘", role: "dim", full: "account not shown", short: "not shown" },
   not_used: { mark: "⊘", role: "dim", full: "not used", short: "not used" },
   cached: { mark: "○", role: "dim", full: "cached", short: "" },
   no_plan: { mark: "⊘", role: "dim", full: "no plan usage", short: "no plan" },
@@ -331,7 +332,7 @@ const STATES = {
 /** @typedef {keyof typeof STATES} State */
 
 /** The state of each `unusable_sign_in` this page knows. @type {ReadonlyMap<string, State>} */
-const UNUSABLE = new Map([["expired", "expired"], ["names_no_account", "no_account"], ["not_read_here", "sign_in_not_read"]]);
+const UNUSABLE = new Map([["expired", "expired"], ["names_no_account", "no_account"], ["not_read_here", "sign_in_not_read"], ["overridden_by_settings", "not_shown"]]);
 
 /** The first state that holds, in this order. @param {AccountUsage} entry @param {readonly Home[]} homes @returns {State} */
 function stateOf(entry, homes) {
@@ -431,7 +432,7 @@ function unusableText(entry) {
   // The reason is in the note beside a reading, else in place of one.
   const reason = entry.status.unavailable ?? entry.note;
   if (why === "names_no_account") return "sign-in names no account, so it is not asked";
-  if (why === "not_read_here") return clean(trim(reason ?? "The sign-in may be kept where TTAM does not read it."));
+  if (why === "not_read_here" || why === "overridden_by_settings") return clean(trim(reason ?? "The sign-in may be kept where TTAM does not read it."));
   if (why !== "expired") return null;
   // An expired sign-in's reason says what renews it in its first sentence
   // (crates/ttam-core/src/token_usage.rs, expired_clause).
@@ -449,7 +450,7 @@ function reasonOf(entry, state, atMs) {
   const text = (/** @type {string | null} */ t) => (t === null || clean(trim(t)) === "" ? null : clean(trim(t)));
   const error = text(entry.status.error);
   if (state === "unseen") return error ?? text(entry.note);
-  if (state === "expired" || state === "no_account" || state === "sign_in_not_read" || state === "not_used") return unusableText(entry);
+  if (state === "expired" || state === "no_account" || state === "sign_in_not_read" || state === "not_shown" || state === "not_used") return unusableText(entry);
   if (entry.observed_at_ms !== null) return null;
   if (state === "refused") {
     const at = entry.status.retry_at_ms;

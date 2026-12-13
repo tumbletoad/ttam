@@ -1483,6 +1483,8 @@ pub(crate) mod tests {
                 ("CLAUDE_CODE_USE_POWERSHELL_TOOL", "1"),
                 ("CLAUDE_CODE_USE_NATIVE_FILE_SEARCH", "1"),
                 ("claude_code_use_cowork_plugins", "1"),
+                ("CLAUDE_CODE_API_KEY_HELPER_TTL_MS", "1"),
+                ("CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT", "1"),
                 ("ANTHROPIC_MODEL", "synthetic"),
             ],
             &[("ANTHROPIC_API_KEY", "")],

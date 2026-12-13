@@ -697,7 +697,8 @@ impl Machine {
         )
     }
 
-    /// The machine of the usage report: also a Codex home on the Free plan,
+    /// The machine of the usage report: also a Claude home whose own settings
+    /// hand Claude Code a gateway, a Codex home on the Free plan,
     /// an Antigravity profile whose sign-in has expired, one whose sign-in
     /// names no account, and a Grok home of the Grok account whose request
     /// the service turns away. TTAM finds none of these, so they are
@@ -715,6 +716,11 @@ impl Machine {
                 sample: self.style.home(provider, label, rel, true),
             }
         };
+        let hub = place(Provider::Claude, "hub", ".claude-hub");
+        crate::claude_settings::tests::save(
+            &hub.reader.path,
+            &crate::claude_settings::tests::gateway(),
+        );
         let free = place(Provider::Codex, "free", ".codex-free");
         codex_sign_in(&free.reader.path, CODEX_FREE_ACCOUNT);
         let expired = place(
@@ -731,7 +737,7 @@ impl Machine {
         antigravity_sign_in(&shared.reader.path, false, NOW - 10 * MIN);
         let busy = place(Provider::Grok, "busy", ".grok-busy");
         grok_sign_in(&busy.reader.path, BUSY_EXPIRES);
-        self.more = vec![free, expired, shared, busy];
+        self.more = vec![hub, free, expired, shared, busy];
         self
     }
 

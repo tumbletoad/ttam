@@ -6,7 +6,7 @@
 use crate::homes::{Looks, Presence};
 use crate::model::{
     AccountReading, AccountStatus, AccountUsage, Credits, Diagnostic, Home, Moment, PerProvider,
-    Provider, Record, UsageWindow, WINDOWS_MAX, WindowKind, same_scope,
+    Provider, Record, Unusable, UsageWindow, WINDOWS_MAX, WindowKind, same_scope,
 };
 use crate::sign_in::{Account, ClaudeConfigDir, Generation, SignIn, SignIns, Unknown};
 use crate::token_usage::Object;
@@ -226,7 +226,14 @@ impl AccountUsageCollector {
                         generation,
                         since_ms,
                     } => (account, generation, since_ms),
-                    SignIn::Unknown(why @ Unknown::Unreadable) => {
+                    // Nothing read for the account saved is kept either: a
+                    // later check that fails would show it again.
+                    SignIn::Overridden(name) => {
+                        self.cache.remove(&key);
+                        rows.push(overridden(home, name));
+                        continue;
+                    }
+                    SignIn::Unknown(why @ (Unknown::Unreadable | Unknown::Settings)) => {
                         diagnostics.warn("sign-in", why.why());
                         let mut row = self
                             .cache
@@ -468,6 +475,16 @@ pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
 pub fn capped(provider: Provider, home: &Home) -> AccountReading {
     let mut reading = unread(provider, home);
     reading.row.note = Some(CAPPED.into());
+    reading
+}
+
+/// The entry of a Claude home whose own settings set `name`, which shows no
+/// account.
+pub(crate) fn overridden(home: &Home, name: &str) -> AccountReading {
+    let mut reading = unread(Provider::Claude, home);
+    reading.row.note = None;
+    reading.row.status.unusable = Some(Unusable::Overridden);
+    reading.row.status.unavailable = Some(crate::claude_settings::why(name));
     reading
 }
 
@@ -1954,6 +1971,128 @@ pub(crate) mod tests {
             rows[0].own(WindowKind::Session).map(|w| w.used_percent),
             Some(12.0)
         );
+    }
+
+    /// A home whose own settings hand Claude Code another sign-in shows
+    /// nothing of the account saved there: no plan, no saved answer, no
+    /// status line reading and no shared account, at once, and also when a
+    /// later look fails. Without the settings it is an ordinary home again,
+    /// whose account is seen afresh.
+    #[test]
+    fn a_claude_home_its_own_settings_override_shows_no_account() {
+        use crate::claude_settings::tests::{HIDDEN, gateway, save};
+        let temp = TempDir::new().unwrap();
+        claude_fixture(temp.path(), "synthetic-current", 12.0);
+        let default = home(temp.path(), ".claude");
+        let other = home(temp.path(), ".claude-other");
+        fs::create_dir_all(&other.path).unwrap();
+        fs::copy(
+            temp.path().join(".claude.json"),
+            other.path.join(".claude.json"),
+        )
+        .unwrap();
+        let export = temp.path().join(".cache/ttam/claude-statusline");
+        fs::create_dir_all(&export).unwrap();
+        let exported = |at: u64| {
+            fs::write(
+                export.join("synthetic.json"),
+                serde_json::json!({
+                    "session_id": "11111111-2222-4333-8444-555555555555",
+                    "rate_limits": {"five_hour": {"used_percentage": 71.0, "resets_at": at / 1000 + 3600}},
+                    "written_at": at,
+                })
+                .to_string(),
+            )
+            .unwrap();
+        };
+        exported(now_ms());
+        let homes = PerProvider::claude_codex(vec![default.clone(), other.clone()], Vec::new());
+        let mut collector = AccountUsageCollector::with_cache_home(None);
+        let mut sign_ins = sign_ins(temp.path());
+        let mut rows = || {
+            let (mut rows, diagnostics) = collector.rows(&mut sign_ins, &homes);
+            sign_ins.same_accounts(&homes, &mut Looks::default(), &mut rows);
+            (rows, diagnostics)
+        };
+        let (before, _) = rows();
+        assert_eq!(
+            before[0].own(WindowKind::Session).map(|w| w.used_percent),
+            Some(71.0),
+            "{:?}",
+            before[0]
+        );
+        assert!(before[0].plan.is_some());
+        assert_eq!(before[1].same_account, Some(before[0].home_id.clone()));
+
+        let nothing_shown = |row: &AccountUsage| {
+            assert!(
+                row.plan.is_none() && row.windows.is_empty() && row.observed_at_ms.is_none(),
+                "{row:?}"
+            );
+            assert!(!row.status.live && row.sign_in.is_none(), "{row:?}");
+        };
+        save(&default.path, &gateway());
+        let (after, diagnostics) = rows();
+        nothing_shown(&after[0]);
+        assert_eq!(after[0].status.unusable, Some(Unusable::Overridden));
+        assert_eq!(after[0].status.error, None);
+        assert!(
+            after[0]
+                .status
+                .unavailable
+                .as_deref()
+                .unwrap()
+                .contains("ANTHROPIC_AUTH_TOKEN")
+        );
+        assert_eq!(
+            (&after[0].same_account, &after[1].same_account),
+            (&None, &None)
+        );
+        assert!(after[1].plan.is_some(), "{:?}", after[1]);
+        assert!(!format!("{after:?}{diagnostics:?}").contains(HIDDEN));
+        assert!(!serde_json::to_string(&after).unwrap().contains(HIDDEN));
+
+        save(&default.path, "{");
+        let (damaged, _) = rows();
+        nothing_shown(&damaged[0]);
+        assert_eq!(
+            damaged[0].status.error.as_deref(),
+            Some(Unknown::Settings.why())
+        );
+
+        save(&default.path, "{}");
+        let (again, _) = rows();
+        assert!(again[0].plan.is_some() && again[0].windows.is_empty());
+        assert_eq!(again[0].status.unusable, None);
+        assert!(again[0].sign_in.is_some() && again[0].sign_in != before[0].sign_in);
+        assert_eq!(again[1].same_account, Some(again[0].home_id.clone()));
+        exported(now_ms() + 1);
+        assert!(rows().0[0].own(WindowKind::Session).is_some());
+    }
+
+    /// A settings file that cannot be read leaves the account unknown: what
+    /// was shown stays, no longer live, and is this account's again after.
+    #[test]
+    fn a_claude_home_whose_settings_cannot_be_read_keeps_its_reading_but_not_live() {
+        let temp = TempDir::new().unwrap();
+        claude_fixture(temp.path(), "synthetic-current", 12.0);
+        let default = home(temp.path(), ".claude");
+        let homes = PerProvider::claude_codex(vec![default.clone()], Vec::new());
+        let mut collector = AccountUsageCollector::with_cache_home(None);
+        let mut sign_ins = sign_ins(temp.path());
+        let first = collector.rows(&mut sign_ins, &homes).0.remove(0);
+        crate::claude_settings::tests::save(&default.path, "{");
+        let unknown = collector.rows(&mut sign_ins, &homes).0.remove(0);
+        assert_eq!(unknown.windows, first.windows);
+        assert!(!unknown.status.live);
+        assert_eq!(
+            unknown.status.error.as_deref(),
+            Some(Unknown::Settings.why())
+        );
+        crate::claude_settings::tests::save(&default.path, "{}");
+        let after = collector.rows(&mut sign_ins, &homes).0.remove(0);
+        assert_eq!((after.windows, after.status.error), (first.windows, None));
+        assert_eq!(after.sign_in, first.sign_in);
     }
 
     #[test]

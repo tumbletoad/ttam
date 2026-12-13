@@ -2,6 +2,7 @@ pub mod account_usage;
 pub mod antigravity_sign_in;
 pub mod antigravity_usage;
 pub mod claude_models;
+mod claude_settings;
 pub mod claude_sign_in;
 pub mod claude_status;
 pub mod claude_usage;

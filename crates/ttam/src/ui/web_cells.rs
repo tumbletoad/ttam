@@ -1077,6 +1077,10 @@ fn resolved() -> Snapshot {
     elsewhere.status.unusable = Some(ttam_core::model::Unusable::NotReadHere);
     elsewhere.status.unavailable =
         Some("The sign-in is kept in a synthetic vault, which TTAM does not read.".into());
+    let mut overridden = codex("overridden", None, 0.0);
+    overridden.windows.clear();
+    overridden.status.unusable = Some(ttam_core::model::Unusable::Overridden);
+    overridden.status.unavailable = Some("Its settings.json sets a synthetic name.".into());
     let mut reached = codex("reached", Some(MIN), 100.0);
     reached.windows[1].limited = Some("weekly_limit".into());
     reached.windows[0].limited = Some("five_hour".into());
@@ -1141,6 +1145,7 @@ fn resolved() -> Snapshot {
         asking,
         unused,
         elsewhere,
+        overridden,
         reached,
         reached_older,
         named,

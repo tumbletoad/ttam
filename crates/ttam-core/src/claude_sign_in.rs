@@ -54,8 +54,10 @@ const REMOTE_FILES: [&str; 2] = [".oauth_token", ".api_key"];
 /// reads no saved login), another place for its sign-in, another sign-in
 /// address, or a host that manages its sign-in. A name of a family counts
 /// also when Claude Code does not read it yet, so that a variable it adds
-/// later is covered. TTAM reads no sign-in for the resets where one is set,
-/// and the usage query's Claude Code receives none.
+/// later is covered. TTAM reads no sign-in for the resets where one is set in
+/// its own environment, and the usage query's Claude Code receives none. A
+/// home whose settings file sets one shows no account
+/// ([`crate::claude_settings`]), by the first of them it sets.
 const FAMILIES: [&str; 47] = [
     // A token, a key or an account handed over.
     "ANTHROPIC_API_KEY",
@@ -113,8 +115,11 @@ const FAMILIES: [&str; 47] = [
     "CLAUDE_CODE_SDK_HAS_",
     "CLAUDE_CODE_REMOTE",
 ];
-/// Switches of `CLAUDE_CODE_USE_` that choose a tool, not a provider.
-const NOT_A_PROVIDER: [&str; 4] = [
+/// Variables named as one of the [`FAMILIES`] that pick no sign-in: they
+/// choose a tool or a prompt, or how long a key helper's answer holds.
+const NOT_A_SIGN_IN: [&str; 6] = [
+    "CLAUDE_CODE_API_KEY_HELPER_TTL_MS",
+    "CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT",
     "CLAUDE_CODE_USE_CCR_V2",
     "CLAUDE_CODE_USE_COWORK_PLUGINS",
     "CLAUDE_CODE_USE_NATIVE_FILE_SEARCH",
@@ -160,21 +165,34 @@ fn sets_a_family<N: AsRef<std::ffi::OsStr>, V: AsRef<std::ffi::OsStr>>(
     variables: impl IntoIterator<Item = (N, V)>,
 ) -> bool {
     variables.into_iter().any(|(name, value)| {
-        !value.as_ref().is_empty() && name.as_ref().to_str().is_some_and(of_a_family)
+        !value.as_ref().is_empty() && name.as_ref().to_str().and_then(family).is_some()
     })
 }
 
+/// The first of the [`FAMILIES`] that a variable of `names` is of, as it is
+/// spelled there.
+pub(crate) fn other_sign_in<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<&'static str> {
+    let first = names.into_iter().filter_map(family).min()?;
+    Some(FAMILIES[first])
+}
+
+/// Which of the [`FAMILIES`] the variable `name` is of, if any.
+///
 /// Without regard to ASCII case: Windows finds a variable under any case of
 /// its name and lists it as it was set. Elsewhere this can only leave a
 /// sign-in unread, or keep from the query a variable it would not read.
-fn of_a_family(name: &str) -> bool {
+fn family(name: &str) -> Option<usize> {
+    if NOT_A_SIGN_IN
+        .iter()
+        .any(|other| name.eq_ignore_ascii_case(other))
+    {
+        return None;
+    }
     let name = name.as_bytes();
-    FAMILIES.iter().any(|family| {
+    FAMILIES.iter().position(|family| {
         name.get(..family.len())
             .is_some_and(|start| start.eq_ignore_ascii_case(family.as_bytes()))
-    }) && !NOT_A_PROVIDER
-        .iter()
-        .any(|tool| name.eq_ignore_ascii_case(tool.as_bytes()))
+    })
 }
 
 /// Keep every variable of the [`FAMILIES`] from the Claude Code that
@@ -190,7 +208,7 @@ pub(crate) fn without_other_sign_ins(command: &mut std::process::Command) {
                 .filter(|(_, value)| value.is_some())
                 .map(|(name, _)| name.to_os_string()),
         )
-        .filter(|name| name.to_str().is_some_and(of_a_family))
+        .filter(|name| name.to_str().and_then(family).is_some())
         .collect();
     for name in names {
         command.env_remove(name);

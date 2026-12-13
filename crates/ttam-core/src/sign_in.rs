@@ -7,6 +7,7 @@
 
 use crate::account_usage::{CLAUDE_MAX, Stamp, native_stamp, open_regular, same_path};
 use crate::antigravity_sign_in::{self as antigravity, KeyMark, Keyring};
+use crate::claude_settings::{self, Told};
 use crate::claude_sign_in as claude;
 use crate::cursor_sign_in as cursor;
 use crate::grok_sign_in as grok;
@@ -90,6 +91,11 @@ pub enum SignIn {
         /// seen, which nothing earlier can be told apart from.
         since_ms: u64,
     },
+    /// The Claude home's own settings set this, a known setting or the start
+    /// of its name, under which its sessions may sign in with something
+    /// else, whatever is saved: no account is the home's, and nothing is
+    /// read or asked for one.
+    Overridden(&'static str),
     /// Nothing new may be attributed to an account until a check reads the
     /// sign-in again.
     Unknown(Unknown),
@@ -105,6 +111,9 @@ pub enum Unknown {
     /// ([`claude::account_file`]). Claude Code may use another sign-in all
     /// the while, so the account found after it starts a generation.
     AccountFile,
+    /// The Claude home's own settings, which may hand its sessions another
+    /// sign-in, could not be read.
+    Settings,
 }
 
 impl Unknown {
@@ -116,6 +125,9 @@ impl Unknown {
             }
             Self::AccountFile => {
                 "TTAM cannot tell which account file Claude Code uses in this home, which holds or held a legacy .config.json, so which account is signed in is unknown."
+            }
+            Self::Settings => {
+                "The home's settings.json could not be read, and it may have Claude Code sign in with something else, so which account is used here is unknown."
             }
         }
     }
@@ -222,12 +234,15 @@ struct Watch {
     /// a generation at the time it is read, and until then the sign-in
     /// stays untold.
     lost: bool,
-    /// The home's folder was gone and its watch dropped since a check last
-    /// read it: another sign-in may have been made there meanwhile, and a
-    /// record that names no account, such as a Codex rollout, may be from
-    /// before, so the next account read starts a generation at the time it
-    /// is read.
-    returned: bool,
+    /// The home's folder was gone, or its settings had its sessions sign in
+    /// with something else, and its watch was dropped since a check last
+    /// read it: another sign-in may have been made or used there meanwhile,
+    /// and a record that names no account, such as a Codex rollout, may be
+    /// from before, so the next account read starts a generation at the time
+    /// it is read.
+    interrupted: bool,
+    /// The Claude home's own settings.
+    settings: claude_settings::Settings,
 }
 
 #[derive(Clone, Copy)]
@@ -322,6 +337,22 @@ impl SignIns {
     }
 
     fn read(&mut self, provider: Provider, home: &Home) -> SignIn {
+        if provider == Provider::Claude {
+            let key = (provider, home_key(&home.path));
+            let watch = self.homes.entry(key).or_default();
+            match watch.settings.look(&home.path) {
+                Told::Nothing => {}
+                Told::Sets(name) => {
+                    *watch = Watch {
+                        interrupted: true,
+                        settings: std::mem::take(&mut watch.settings),
+                        ..Watch::default()
+                    };
+                    return SignIn::Overridden(name);
+                }
+                Told::Unreadable => return SignIn::Unknown(Unknown::Settings),
+            }
+        }
         let saved = self.saved(provider, home);
         let at_ms = now_ms();
         let Self {
@@ -411,7 +442,7 @@ impl SignIns {
                     // names no account and was written before may be the
                     // previous account's.
                     since_ms: match previous {
-                        None if !watch.lost && !watch.returned => 0,
+                        None if !watch.lost && !watch.interrupted => 0,
                         _ => at_ms,
                     },
                 }
@@ -422,7 +453,8 @@ impl SignIns {
             known: Some(known),
             file,
             lost: false,
-            returned: false,
+            interrupted: false,
+            settings: std::mem::take(&mut watch.settings),
         };
         SignIn::Known {
             account,
@@ -485,7 +517,7 @@ impl SignIns {
         self.homes.insert(
             (provider, home_key(home)),
             Watch {
-                returned: true,
+                interrupted: true,
                 ..Watch::default()
             },
         );
@@ -769,7 +801,7 @@ pub(crate) mod tests {
                 generation,
                 ..
             } => Some((account, generation)),
-            SignIn::Unknown(_) => None,
+            SignIn::Unknown(_) | SignIn::Overridden(_) => None,
         };
         let (account, unsigned) = check().unwrap();
         assert_eq!(account, Account::Absent);
@@ -911,7 +943,7 @@ pub(crate) mod tests {
                 since_ms,
                 ..
             } => (generation, since_ms),
-            SignIn::Unknown(why) => panic!("{why:?}"),
+            other => panic!("{other:?}"),
         };
         let (first, since_ms) = check(&mut sign_ins);
         assert_eq!(since_ms, 0);
@@ -945,7 +977,7 @@ pub(crate) mod tests {
                 generation,
                 ..
             } => Some((account, generation)),
-            SignIn::Unknown(_) => None,
+            SignIn::Unknown(_) | SignIn::Overridden(_) => None,
         };
         let (account, unsigned) = check().unwrap();
         // On Linux the CLI may keep it in a keyring, which is not read.
@@ -991,7 +1023,7 @@ pub(crate) mod tests {
                 generation,
                 ..
             } => Some((account, generation)),
-            SignIn::Unknown(_) => None,
+            SignIn::Unknown(_) | SignIn::Overridden(_) => None,
         };
         let (account, unsigned) = check().unwrap();
         assert_eq!(account, Account::Absent);
@@ -1051,7 +1083,7 @@ pub(crate) mod tests {
                     generation,
                     since_ms,
                 } => (account, generation, since_ms),
-                SignIn::Unknown(_) => panic!("unknown"),
+                SignIn::Unknown(_) | SignIn::Overridden(_) => panic!("unknown"),
             }
         };
         let other_organization = "00000000-0000-4000-8000-00000000c0a1";
@@ -1093,6 +1125,7 @@ pub(crate) mod tests {
                     since_ms,
                 } => Ok((account, generation, since_ms)),
                 SignIn::Unknown(why) => Err(why),
+                SignIn::Overridden(name) => panic!("{name}"),
             }
         };
         let of = |account| claude::identity(Some(account), Some(ORGANIZATION));
@@ -1164,6 +1197,7 @@ pub(crate) mod tests {
             match sign_ins.check(Provider::Claude, &home) {
                 SignIn::Known { since_ms, .. } => Ok(since_ms),
                 SignIn::Unknown(why) => Err(why),
+                SignIn::Overridden(name) => panic!("{name}"),
             }
         };
         let pause = || std::thread::sleep(std::time::Duration::from_millis(50));
@@ -1222,7 +1256,7 @@ pub(crate) mod tests {
         let mut sign_ins = SignIns::new(None, None);
         let mut account = || match sign_ins.check(Provider::Grok, &home) {
             SignIn::Known { account, .. } => Some(account),
-            SignIn::Unknown(_) => None,
+            SignIn::Unknown(_) | SignIn::Overridden(_) => None,
         };
         assert!(matches!(account(), Some(Account::Named(_))));
         let config = dir.path().join("config.toml");
@@ -1290,7 +1324,7 @@ pub(crate) mod tests {
         let file = auth_file(user.path());
         let account = |sign_ins: &mut SignIns| match sign_ins.check(Provider::Cursor, &home) {
             SignIn::Known { account, .. } => Some(account),
-            SignIn::Unknown(_) => None,
+            SignIn::Unknown(_) | SignIn::Overridden(_) => None,
         };
         let mut nowhere = SignIns::new(None, None);
         assert_eq!(account(&mut nowhere), Some(Account::NotRead));
@@ -1407,7 +1441,7 @@ pub(crate) mod tests {
             let mut sign_ins = SignIns::new(None, None);
             let mut account = || match sign_ins.check(Provider::Codex, &home) {
                 SignIn::Known { account, .. } => account,
-                SignIn::Unknown(_) => panic!("unknown"),
+                SignIn::Unknown(_) | SignIn::Overridden(_) => panic!("unknown"),
             };
             assert_eq!(account(), Account::of(Some("synthetic-a")));
             let stamp = crate::account_usage::regular_stamp(&file);
@@ -1427,7 +1461,7 @@ pub(crate) mod tests {
         let mut sign_ins = SignIns::new(None, None);
         let account = |sign_ins: &mut SignIns| match sign_ins.check(Provider::Codex, &home) {
             SignIn::Known { account, .. } => Some(account),
-            SignIn::Unknown(_) => None,
+            SignIn::Unknown(_) | SignIn::Overridden(_) => None,
         };
         assert_eq!(account(&mut sign_ins), Some(Account::Absent));
 

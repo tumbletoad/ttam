@@ -252,10 +252,35 @@ its program text):
 - a legacy `.config.json` in the home, which may be the account file it reads.
 
 TTAM does not work out which sign-in it would use. Where a variable of one of those families is set
-in TTAM's own environment, which Claude Code would inherit, or one of those files is there or cannot
-be looked for, it reads no sign-in and asks nothing. A family goes by the start of its variables'
-names (`crates/ttam-core/src/claude_sign_in.rs`), so that a variable Claude Code adds to it later is
+in TTAM's own environment, or one of those files is there or cannot be looked for, it reads no
+sign-in and sends no request of its own. Claude Code is still asked, started without those
+variables. A family goes by the start of its variables' names
+(`crates/ttam-core/src/claude_sign_in.rs`), so that a variable Claude Code adds to it later is
 covered, in any letter case, since Windows finds a variable under any case of its name.
+
+The home's own `settings.json` can hand over the same things, to every session in the home and to a
+Claude Code that TTAM would start there. Its public documentation (read 2026-12-13) says:
+
+- the file's `env` is applied at startup, over the shell's value, and again when the file changes; an
+  empty string counts as unset when it picks a provider
+  ([environment variables](https://code.claude.com/docs/en/env-vars));
+- a cloud provider, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, an `apiKeyHelper` and
+  `CLAUDE_CODE_OAUTH_TOKEN` come before the saved login, in that order; an interactive session asks
+  once whether to use an `ANTHROPIC_API_KEY`
+  ([authentication](https://code.claude.com/docs/en/authentication));
+- `ANTHROPIC_BASE_URL` alone leaves the login in use and its limits in force
+  ([gateways](https://code.claude.com/docs/en/llm-gateway)).
+
+Observed with Claude Code 2.1.346 (Windows, 2026-12-13): in an empty home whose `settings.json` sets
+only `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`, `claude --print` sent every
+`POST /v1/messages` to that address with `Authorization: Bearer` and that token, and no
+`x-api-key`. Not observed: a home that also holds a saved sign-in, an `apiKeyHelper`, and either on
+macOS or Linux.
+
+So TTAM shows no account for a home whose `settings.json` sets a variable of one of those families
+or an `apiKeyHelper`: the saved account's plan and figures may be about an account nothing there
+uses. It says "may", since an address can pass the saved login through, which the file does not
+tell.
 
 ## Codex
 

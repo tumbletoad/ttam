@@ -27,7 +27,9 @@
 //! home's expired sign-in in the Credential Manager, at most once an hour.
 
 use crate::account_usage::Stamp;
-use crate::account_usage::{CodexLimits, HOMES_MAX, Lenient, claude_usage, metadata_label};
+use crate::account_usage::{
+    CodexLimits, HOMES_MAX, Lenient, claude_usage, metadata_label, overridden,
+};
 use crate::antigravity_usage::QuotaReader;
 use crate::claude_sign_in::Fingerprint;
 use crate::claude_usage::{ClaudeReader, Found, Halves, Outcome, Refused};
@@ -667,12 +669,8 @@ fn transition(seen: Seen, unread: bool, fact: &mut Fact, at: Instant, attempt: A
                 Answer::unavailable(words.unavailable(why), None, now_ms()),
                 at,
             ),
-            NotAsked::Expired => {
-                fact.unusable(Unusable::Expired, words.unusable(Unusable::Expired))
-            }
-            NotAsked::Unnamed => {
-                fact.unusable(Unusable::Unnamed, words.unusable(Unusable::Unnamed))
-            }
+            NotAsked::Expired => fact.unusable(Unusable::Expired, words.expired),
+            NotAsked::Unnamed => fact.unusable(Unusable::Unnamed, words.unnamed),
             NotAsked::Damaged => fact.failed(Fault::SignIn(words.sign_in_unreadable.into())),
             NotAsked::Other => {
                 fact.failed(Fault::Changed);
@@ -706,6 +704,10 @@ struct Slot {
     seen: Option<Seen>,
     /// Why the latest check could not say which account is signed in.
     unknown: Option<Unknown>,
+    /// What of the Claude home's own settings overrides its saved sign-in, as
+    /// the latest check found. Kept here too: the settings can change during
+    /// a pass that polls again with the passive rows it began with.
+    overridden: Option<&'static str>,
     /// What the latest poll's pass saw of the home's directory.
     presence: Presence,
     /// A check could not read the sign-in while the query in `task` or
@@ -913,6 +915,7 @@ impl Slot {
             program,
             seen: None,
             unknown: None,
+            overridden: None,
             presence: Presence::Unknown,
             unread: false,
             state: State::default(),
@@ -1085,7 +1088,14 @@ impl Slot {
     /// running query is cancelled, and what it found is not taken for the
     /// new one.
     fn checked(&mut self, sign_in: SignIn, at: Instant) {
+        self.overridden = None;
         let seen = match sign_in {
+            SignIn::Overridden(name) => {
+                self.unknown = None;
+                self.overridden = Some(name);
+                self.forget();
+                return;
+            }
             SignIn::Known {
                 account,
                 generation,
@@ -1149,6 +1159,9 @@ impl Slot {
     /// its latest answer questions the reading. A sign-in found unusable
     /// shows at once beside TTAM's own reading, which it was asked with.
     fn show(&self, passive: Option<&AccountReading>, at: Instant, now_ms: u64) -> AccountReading {
+        if let Some(name) = self.overridden.filter(|_| self.unseen().is_none()) {
+            return overridden(&self.home, name);
+        }
         let usage = &self.state.usage;
         let generation = self.seen.map(|seen| seen.generation);
         let mut error = self.error(usage);
@@ -1602,6 +1615,7 @@ impl LiveUsageService {
                 Presence::Gone => {
                     slot.forget();
                     slot.unknown = None;
+                    slot.overridden = None;
                     slot.finished = None;
                     continue;
                 }
@@ -6208,7 +6222,7 @@ pub(crate) mod tests {
             service.sign_ins.forget(Provider::Claude, &custom);
             match service.sign_ins.check(Provider::Claude, &custom) {
                 SignIn::Known { since_ms, .. } => since_ms,
-                SignIn::Unknown(why) => panic!("{why:?}"),
+                other => panic!("{other:?}"),
             }
         };
         assert_eq!(since(), 0);
@@ -9785,7 +9799,7 @@ pub(crate) mod tests {
         assert_eq!(row.source, STATUSLINE_CACHED, "{row:?}");
         assert!(!row.status.live, "{row:?}");
         assert_eq!(row.status.unusable, Some(Unusable::Expired));
-        let expired = crate::claude_usage::WORDS.unusable(Unusable::Expired);
+        let expired = crate::claude_usage::WORDS.expired;
         assert_eq!(row.note.as_deref(), Some(expired));
     }
 
@@ -10031,7 +10045,7 @@ pub(crate) mod tests {
             service.sign_ins.forget(Provider::Claude, &home);
             let since = match service.sign_ins.check(Provider::Claude, &home) {
                 SignIn::Known { since_ms, .. } => since_ms,
-                SignIn::Unknown(why) => panic!("{why:?}"),
+                other => panic!("{other:?}"),
             };
             assert!(since > 0);
             let fetched = since.checked_add_signed(offset).unwrap();
@@ -12498,6 +12512,114 @@ pub(crate) mod tests {
         assert_eq!(anthropic.count("resets"), 0);
         run(&mut service, 4000, false);
         assert_eq!(anthropic.count("resets"), 1);
+    }
+
+    /// Asserts that `row` shows no account by the home's own settings, and
+    /// nothing else, as the passive reader's row does.
+    fn assert_overridden(row: &AccountUsage) {
+        assert_eq!(row.status.unusable, Some(Unusable::Overridden), "{row:?}");
+        assert!(
+            row.status
+                .unavailable
+                .as_deref()
+                .is_some_and(|why| why.contains("ANTHROPIC_AUTH_TOKEN")),
+            "{row:?}"
+        );
+        assert!(
+            !row.status.live
+                && !row.status.refreshing
+                && row.status.error.is_none()
+                && row.note.is_none()
+                && row.plan.is_none()
+                && row.windows.is_empty()
+                && row.reset_credits.is_none(),
+            "{row:?}"
+        );
+        let json = serde_json::to_string(row).unwrap();
+        assert!(!json.contains(crate::claude_settings::tests::HIDDEN));
+    }
+
+    /// Whatever is saved in a Claude home whose own settings hand Claude
+    /// Code another sign-in, and however it may be asked, nothing saved is
+    /// read, the service is not asked and Claude Code is not started, also
+    /// to renew and on `u`. Without the settings the home is asked as ever.
+    #[test]
+    fn a_claude_home_its_own_settings_override_reads_asks_and_starts_nothing() {
+        use crate::claude_settings::tests::{gateway, save};
+        use crate::claude_sign_in::tests::{ACCOUNT, credentials};
+        let programs_off = || {
+            let mut queries = PerProvider::<LiveQuery>::default();
+            queries[Provider::Claude].programs = false;
+            queries
+        };
+        let on = PerProvider::<LiveQuery>::default;
+        for (case, saved, origin, queries) in [
+            ("valid", Some(4_000_000_000_000), Origin::Named, on()),
+            ("expired", Some(1), Origin::Named, on()),
+            ("none", None, Origin::Named, on()),
+            ("found", None, Origin::Process, on()),
+            ("off", None, Origin::Named, programs_off()),
+        ] {
+            let temp = TempDir::new().unwrap();
+            let mut home = claude_home(temp.path(), ACCOUNT);
+            home.origin = origin;
+            let file = home.path.join(crate::claude_sign_in::CREDENTIALS_FILE);
+            match saved {
+                Some(expires) => fs::write(&file, credentials(Some(ACCOUNT), expires)).unwrap(),
+                None => fs::remove_file(&file).unwrap(),
+            }
+            save(&home.path, &gateway());
+            let homes = PerProvider::claude_codex(vec![home.clone()], Vec::new());
+            let (mut service, anthropic, code) =
+                claude_web_queried(temp.path(), homes, &queries, claude_clock);
+            for (at_ms, force) in [(1000, false), (2000, true), (3_600_000, false)] {
+                assert_overridden(&run(&mut service, at_ms, force));
+            }
+            assert_overridden(&service.finish(&[]).remove(0));
+            assert_eq!(crate::secret::tests::reads_under(&file), 0, "{case}");
+            assert!(anthropic.asked().is_empty(), "{case}");
+            assert_eq!(code.started(), 0, "{case}");
+
+            save(&home.path, "{}");
+            let row = run(&mut service, 3_601_000, false);
+            assert_ne!(row.status.unusable, Some(Unusable::Overridden), "{case}");
+            let asked = anthropic.asked().len() + code.started();
+            assert_eq!(asked > 0, !matches!(case, "found" | "off"), "{case}");
+        }
+    }
+
+    /// Settings written while a query is out, in a pass that goes on with
+    /// the passive rows it began with, show at once: the answer is never
+    /// taken and nothing else starts. Once they are gone the same account is
+    /// a new sign-in, asked afresh.
+    #[test]
+    fn settings_that_override_a_claude_sign_in_end_its_query_and_its_reading() {
+        use crate::claude_settings::tests::{gateway, save};
+        let temp = TempDir::new().unwrap();
+        let home = claude_home(temp.path(), crate::claude_sign_in::tests::ACCOUNT);
+        let (mut service, anthropic, code) = claude_web(temp.path(), &home);
+        let mut passive = service.passive(Provider::Claude, &home);
+        passive.plan = Some("Synthetic plan".into());
+        passive.windows = used_at(12.0, claude_clock());
+        passive.observed_at_ms = Some(claude_clock());
+        let passive = [passive];
+        let first = service.poll(1000, false, &passive).remove(0);
+        assert!(first.status.refreshing && first.plan.is_some(), "{first:?}");
+        save(&home.path, &gateway());
+        assert_overridden(&service.poll(1001, false, &passive)[0]);
+        service.settle();
+        let asked = anthropic.asked().len();
+        for at_ms in [1002, 3_600_000] {
+            assert_overridden(&service.poll(at_ms, true, &passive)[0]);
+            service.settle();
+        }
+        assert_eq!((anthropic.asked().len(), code.started()), (asked, 0));
+
+        fs::remove_file(home.path.join("settings.json")).unwrap();
+        let row = service.poll(3_600_001, false, &[]).remove(0);
+        assert!(row.windows.is_empty() && row.status.refreshing, "{row:?}");
+        assert!(row.sign_in.is_some() && row.sign_in != first.sign_in);
+        assert!(run(&mut service, 3_600_002, false).status.live);
     }
 
     /// `[claude] requests = false`, or Claude's usage off: no Claude

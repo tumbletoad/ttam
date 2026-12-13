@@ -3,6 +3,13 @@
   "captured_at_ms": 1794385800000,
   "homes": [
     {
+      "id": "claude-57b2eeda08b5d9dc",
+      "provider": "claude",
+      "label": "hub",
+      "path": "/home/synthetic/.claude-hub",
+      "present": true
+    },
+    {
       "id": "claude-b714bc28e4408efa",
       "provider": "claude",
       "label": "claude",
@@ -74,6 +81,29 @@
     }
   ],
   "account_usage": [
+    {
+      "provider": "claude",
+      "home_id": "claude-57b2eeda08b5d9dc",
+      "profile": "hub",
+      "same_account": null,
+      "plan": null,
+      "windows": [],
+      "observed_at_ms": null,
+      "source": "cached Claude usage",
+      "note": null,
+      "status": {
+        "live": false,
+        "refreshing": false,
+        "limited": null,
+        "credits": null,
+        "error": null,
+        "retry_at_ms": null,
+        "unavailable": "Its settings.json sets ANTHROPIC_AUTH_TOKEN. Claude Code here may sign in with something other than the home's saved account, so none is shown.",
+        "extra_usage": null,
+        "unusable_sign_in": "overridden_by_settings"
+      },
+      "reset_credits": null
+    },
     {
       "provider": "claude",
       "home_id": "claude-b714bc28e4408efa",
