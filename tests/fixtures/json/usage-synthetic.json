@@ -98,7 +98,7 @@
         "credits": null,
         "error": null,
         "retry_at_ms": null,
-        "unavailable": "Its settings.json sets ANTHROPIC_AUTH_TOKEN. Claude Code here may sign in with something other than the home's saved account, so none is shown.",
+        "unavailable": "Its settings.json sets ANTHROPIC_AUTH_TOKEN: Claude Code here may not use the home's saved sign-in.",
         "extra_usage": null,
         "unusable_sign_in": "overridden_by_settings"
       },

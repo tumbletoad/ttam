@@ -169,19 +169,15 @@ fn sets_a_family<N: AsRef<std::ffi::OsStr>, V: AsRef<std::ffi::OsStr>>(
     })
 }
 
-/// The first of the [`FAMILIES`] that a variable of `names` is of, as it is
-/// spelled there.
-pub(crate) fn other_sign_in<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<&'static str> {
-    let first = names.into_iter().filter_map(family).min()?;
-    Some(FAMILIES[first])
-}
+/// One of the [`FAMILIES`]: its place there, then the start of its names.
+pub(crate) type Family = (usize, &'static str);
 
 /// Which of the [`FAMILIES`] the variable `name` is of, if any.
 ///
 /// Without regard to ASCII case: Windows finds a variable under any case of
 /// its name and lists it as it was set. Elsewhere this can only leave a
 /// sign-in unread, or keep from the query a variable it would not read.
-fn family(name: &str) -> Option<usize> {
+pub(crate) fn family(name: &str) -> Option<Family> {
     if NOT_A_SIGN_IN
         .iter()
         .any(|other| name.eq_ignore_ascii_case(other))
@@ -189,7 +185,7 @@ fn family(name: &str) -> Option<usize> {
         return None;
     }
     let name = name.as_bytes();
-    FAMILIES.iter().position(|family| {
+    FAMILIES.into_iter().enumerate().find(|(_, family)| {
         name.get(..family.len())
             .is_some_and(|start| start.eq_ignore_ascii_case(family.as_bytes()))
     })

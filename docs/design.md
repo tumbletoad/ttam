@@ -258,8 +258,9 @@ variables. A family goes by the start of its variables' names
 (`crates/ttam-core/src/claude_sign_in.rs`), so that a variable Claude Code adds to it later is
 covered, in any letter case, since Windows finds a variable under any case of its name.
 
-The home's own `settings.json` can hand over the same things, to every session in the home and to a
-Claude Code that TTAM would start there. Its public documentation (read 2026-12-13) says:
+The home's own `settings.json` can hand over the same things to the sessions in the home. TTAM
+starts its own Claude Code with settings sources off. The public documentation (read 2026-12-13)
+says:
 
 - the file's `env` is applied at startup, over the shell's value, and again when the file changes; an
   empty string counts as unset when it picks a provider

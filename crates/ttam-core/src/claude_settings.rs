@@ -8,13 +8,12 @@
 //! name as the file spells it.
 
 use crate::account_usage::{Stamp, native_stamp};
-use crate::claude_sign_in::other_sign_in;
+use crate::claude_sign_in::{Family, family};
 use crate::secret::{Raw, file};
 use crate::token_usage::Object;
-use serde::Deserialize;
+use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
-use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::fmt;
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -77,12 +76,54 @@ impl Settings {
 }
 
 // A value stays the JSON text it is, in the zeroed buffer.
-#[derive(Deserialize)]
+#[derive(serde::Deserialize)]
 struct File<'a> {
-    #[serde(borrow, default)]
-    env: Object<BTreeMap<Cow<'a, str>, &'a RawValue>>,
+    #[serde(default)]
+    env: Object<Env>,
     #[serde(borrow, default, rename = "apiKeyHelper")]
     helper: Option<&'a RawValue>,
+}
+
+/// The first family of which the file's `env` sets a variable. Each name is
+/// reduced to its family as it is read: one can be a token pasted with it.
+struct Env(Option<Family>);
+
+impl<'de> Deserialize<'de> for Env {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct EnvVisitor;
+        impl<'de> Visitor<'de> for EnvVisitor {
+            type Value = Env;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("variables")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut env: A) -> Result<Env, A::Error> {
+                let mut first = None;
+                while let Some((Name(family), value)) = env.next_entry::<_, &RawValue>()? {
+                    first = first.into_iter().chain(family.filter(|_| set(value))).min();
+                }
+                Ok(Env(first))
+            }
+        }
+        deserializer.deserialize_map(EnvVisitor)
+    }
+}
+
+struct Name(Option<Family>);
+
+impl<'de> Deserialize<'de> for Name {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct NameVisitor;
+        impl Visitor<'_> for NameVisitor {
+            type Value = Name;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a variable's name")
+            }
+            fn visit_str<E>(self, name: &str) -> Result<Name, E> {
+                Ok(Name(family(name)))
+            }
+        }
+        deserializer.deserialize_str(NameVisitor)
+    }
 }
 
 /// Claude Code takes an empty variable as unset.
@@ -101,12 +142,8 @@ fn told(bytes: &[u8]) -> Told {
     else {
         return Told::Unreadable;
     };
-    let env = env.unwrap_or_default();
-    let names = env
-        .iter()
-        .filter(|(_, value)| set(value))
-        .map(|(name, _)| &**name);
-    other_sign_in(names)
+    env.and_then(|Env(first)| first)
+        .map(|family| family.1)
         .or_else(|| helper.is_some_and(set).then_some(HELPER))
         .map_or(Told::Nothing, Told::Sets)
 }
@@ -116,7 +153,7 @@ pub(crate) fn why(name: &str) -> String {
     // A family named only by the start of its variables.
     let rest = if name.ends_with('_') { "*" } else { "" };
     format!(
-        "Its settings.json sets {name}{rest}. Claude Code here may sign in with something other than the home's saved account, so none is shown."
+        "Its settings.json sets {name}{rest}: Claude Code here may not use the home's saved sign-in."
     )
 }
 
@@ -172,16 +209,17 @@ pub(crate) mod tests {
             told(gateway().as_bytes()),
             Told::Sets("ANTHROPIC_AUTH_TOKEN")
         );
-        assert!(why("CLAUDE_CODE_USE_").starts_with("Its settings.json sets CLAUDE_CODE_USE_*. "));
+        assert!(why("CLAUDE_CODE_USE_").starts_with("Its settings.json sets CLAUDE_CODE_USE_*: "));
     }
 
-    /// Neither a value, also one saved with a JSON escape, nor what the file
-    /// adds to a known name leaves the reader.
+    /// Neither a value nor what the file adds to a known name leaves the
+    /// reader, also where a JSON escape spells it.
     #[test]
     fn nothing_the_file_supplies_is_told() {
         for text in [
             gateway(),
-            format!(r#"{{"env":{{"ANTHROPIC_API_KEY":"A{HIDDEN}"}}}}"#),
+            format!(r#"{{"env":{{"ANTHROPIC_API_KEY":"\u0041{HIDDEN}"}}}}"#),
+            format!(r#"{{"env":{{"\u0041NTHROPIC_API_KEY={HIDDEN}":"1"}}}}"#),
             format!(r#"{{"env":{{"ANTHROPIC_API_KEY_{HIDDEN}":"1"}}}}"#),
             format!(r#"{{"env":{{"ANTHROPIC_API_KEY={HIDDEN}":"1"}}}}"#),
             format!(r#"{{"env":{{"CLAUDE_CODE_USE_{HIDDEN}":"1"}}}}"#),

@@ -3374,6 +3374,10 @@ fn query(
     if !ready() {
         return Err(Unstarted::NotReady);
     }
+    // The sign-in may have changed while `ready` looked.
+    if crate::http::cancelled(cancel) {
+        return Err(Unstarted::Failed(CANCELLED.into()));
+    }
     let process =
         ProcessTree::spawn(&mut command).map_err(|_| Unstarted::Failed(NOT_STARTED.into()))?;
     Ok(converse(
@@ -4208,6 +4212,31 @@ pub(crate) mod tests {
         }));
         assert!(panicked.is_err());
         assert_tree_ended(&home.path);
+    }
+
+    /// A query cancelled by the time it may start, as while its sign-in is
+    /// read, starts nothing.
+    #[test]
+    fn a_query_cancelled_while_it_makes_ready_starts_nothing() {
+        let temp = TempDir::new().unwrap();
+        let claude = home(temp.path(), "claude");
+        let cancel = not_cancelled();
+        let result = query(
+            &claude,
+            &ClaudeConfigDir::Set(claude.path.clone()),
+            &mock_launcher("claude-success"),
+            HANG,
+            &cancel,
+            &mut || {
+                cancel[0].store(true, Ordering::Relaxed);
+                true
+            },
+        );
+        assert!(
+            matches!(&result, Err(Unstarted::Failed(why)) if why == CANCELLED),
+            "{result:?}"
+        );
+        assert!(!claude.path.join("synthetic-marker").exists());
     }
 
     /// Every TTAM instance tells a usage query from an agent session by the

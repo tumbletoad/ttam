@@ -682,6 +682,9 @@ impl ClaudeReader {
         if let Some(hook) = &self.before_read {
             hook(cancel);
         }
+        if crate::http::cancelled(cancel) {
+            return None;
+        }
         saved::read_whole(place, rule, cancel, self.clock)
     }
 
@@ -1674,6 +1677,19 @@ pub(crate) mod tests {
                 assert_eq!(asked.lock().unwrap().len(), switched_at - 1);
             }
         }
+    }
+
+    /// A query cancelled before it reads the sign-in reads none.
+    #[test]
+    fn a_cancelled_query_reads_no_sign_in() {
+        let (transport, asked) = scripted(vec![]);
+        let home = home(&valid());
+        let reader = ClaudeReader::with_hook(transport, |cancel| {
+            cancel[0].store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        reader.resets(&home.place, Account::Named(id(ACCOUNT)), &running());
+        assert_eq!(crate::secret::tests::reads_under(home.dir.path()), 0);
+        assert!(asked.lock().unwrap().is_empty());
     }
 
     /// The sign-in is read again once the answer came: one of another
