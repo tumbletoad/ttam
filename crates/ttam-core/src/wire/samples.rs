@@ -128,7 +128,8 @@ pub(super) fn synthetic_explain() -> ExplainReport {
 /// `ttam usage --json` on the Linux-style machine with more accounts: live
 /// Claude and Codex readings, a Codex account at its weekly limit, the
 /// missing home without a reading, an Antigravity account of three scoped
-/// families, a Codex account with only a monthly window, an Antigravity
+/// families, a Claude home whose own settings hand Claude Code a gateway, a
+/// Codex account with only a monthly window, an Antigravity
 /// home whose sign-in expired before any reading, one whose sign-in names
 /// no account, a Cursor account with its share of the billing cycle and
 /// that share's two parts, and a Grok account with the one weekly window of

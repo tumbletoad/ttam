@@ -1330,6 +1330,28 @@ pub fn plan_states_at(now: u64) -> Snapshot {
         path: agy.into(),
         present: Some(true),
     });
+    let hub = "/home/demo/.claude-hub";
+    let overridden = AccountUsage {
+        provider: Provider::Claude,
+        home_id: crate::wire::home_id_in_style(Provider::Claude, hub, false),
+        source: "cached Claude usage".into(),
+        ..codex(
+            "claude-hub",
+            None,
+            AccountStatus {
+                unavailable: Some(crate::claude_settings::why("ANTHROPIC_AUTH_TOKEN")),
+                unusable: Some(Unusable::Overridden),
+                ..AccountStatus::default()
+            },
+        )
+    };
+    s.homes.push(HomeInfo {
+        id: overridden.home_id.clone(),
+        provider: Provider::Claude,
+        label: overridden.profile.clone(),
+        path: hub.into(),
+        present: Some(true),
+    });
     s.account_usage.extend([
         capped,
         codex(
@@ -1376,6 +1398,7 @@ pub fn plan_states_at(now: u64) -> Snapshot {
         unread,
         unseen,
         elsewhere,
+        overridden,
     ]);
     s
 }

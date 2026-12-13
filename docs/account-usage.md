@@ -323,8 +323,20 @@ redeems one.
   [design notes](design.md#other-ways-claude-code-signs-in) list the families); when the home
   holds a legacy `.config.json`; on Windows when Claude Code keeps its sign-in in Credential
   Manager; on Linux when its remote sign-in files are there; and on macOS without the
-  [keychain](#the-macos-keychain). Claude Code's settings
-  and managed policy, such as an `apiKeyHelper`, are not read.
+  [keychain](#the-macos-keychain).
+- **A home whose settings replace its sign-in.** The home's own `settings.json` can hand every
+  session in it a gateway address, a token, an API key, another provider (in its `env`) or an
+  `apiKeyHelper`. TTAM looks whether it does, with the same list of variables, and keeps only which
+  one it found, never a value. Such a home shows `⊘ account not shown` with the setting's name: no
+  plan, no figures and no shared account, and TTAM reads no sign-in there, asks nothing and starts
+  no Claude Code, also on `u`. Without the setting the home is asked afresh. A `settings.json` that
+  cannot be read or parsed leaves the account unknown, and the row says so. Known limits:
+  - Managed policy, a project's settings, `--settings` and a session's own environment are not read.
+  - An address alone counts too, also where a gateway passes the saved login through.
+  - A folder with a `settings.json` and no `.claude.json` is not found as a home by itself; add it
+    to [`homes`](guide.md#provider-homes).
+  - A query already running when the settings change may still read the sign-in or send its
+    request; its answer is dropped.
 - **Switching it off.** `requests = false` in `[claude]` or `[usage]` reads no Claude sign-in and
   makes no request: no token is read, and Claude Code answers for the homes it may be started in,
   without resets. A [found home](#a-home-found-from-a-running-agent) then has only its saved

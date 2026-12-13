@@ -827,7 +827,8 @@ export const documents = {
                 "enum": [
                   "expired",
                   "names_no_account",
-                  "not_read_here"
+                  "not_read_here",
+                  "overridden_by_settings"
                 ]
               },
               {

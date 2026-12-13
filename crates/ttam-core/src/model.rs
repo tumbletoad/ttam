@@ -986,17 +986,18 @@ pub struct AccountStatus {
     pub retry_at_ms: Option<u64>,
     /// Why no plan usage is read for the account, as the latest live answer
     /// said, for example an API key sign-in or a saved sign-in that names no
-    /// account. Not an error.
+    /// account, or as the home's own settings say. Not an error.
     pub unavailable: Option<String>,
     pub extra_usage: Option<String>,
-    /// The latest live query found the home's saved sign-in unusable and
-    /// asked nothing. `note` says so in words with an earlier reading, and
+    /// Why the home's saved sign-in is not used: the latest live query found
+    /// it so and asked nothing, or the home's own settings say so, which
+    /// needs no query. `note` says so in words with an earlier reading, and
     /// `unavailable` without one.
     #[serde(rename = "unusable_sign_in")]
     pub unusable: Option<Unusable>,
 }
 
-/// Why a home's saved sign-in is not used for a live query.
+/// Why a home's saved sign-in is not used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Unusable {
     /// Its token has expired. Any launch of the provider's own tool renews it.
@@ -1010,6 +1011,10 @@ pub enum Unusable {
     /// Whether one is saved is unknown. Nothing failed.
     #[serde(rename = "not_read_here")]
     NotReadHere,
+    /// The home's own settings may have its sessions sign in with something
+    /// else, whatever is saved: nothing is shown or asked for it.
+    #[serde(rename = "overridden_by_settings")]
+    Overridden,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]

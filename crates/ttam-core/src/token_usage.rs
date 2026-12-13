@@ -9,7 +9,7 @@
 //! the first builds no request.
 
 use crate::http::{Bearer, Cancel, HttpError};
-use crate::model::{Unusable, UsageWindow};
+use crate::model::UsageWindow;
 use crate::sign_in::{Account, AccountId};
 use std::fmt;
 use std::time::Duration;
@@ -383,14 +383,6 @@ impl Words {
             Unavailable::NoSignIn => self.no_sign_in,
             Unavailable::SignedOut => self.signed_out,
             Unavailable::WithoutQuota => self.without_quota,
-        }
-    }
-
-    pub fn unusable(&self, why: Unusable) -> &'static str {
-        match why {
-            Unusable::Expired => self.expired,
-            Unusable::Unnamed => self.unnamed,
-            Unusable::NotReadHere => self.elsewhere,
         }
     }
 

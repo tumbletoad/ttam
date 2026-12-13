@@ -120,6 +120,8 @@ The other exit codes are in the [reference](json-schema.md#exit-codes-and-genera
   own mark on its usage queries: nothing else leaves the reader;
 - what the providers cached of plan usage: Claude Code's account file, Codex's session files, and
   the Claude status line export if one is there;
+- each Claude home's `settings.json`, for whether it hands Claude Code another sign-in: which of the
+  variables TTAM knows are set in its `env`, and whether it has an `apiKeyHelper`. No value is kept;
 - to tell whose a cached reading is, the account and organization IDs in Claude Code's account
   file and the account ID in Codex's `auth.json`. That file also holds tokens; they are not used.
 

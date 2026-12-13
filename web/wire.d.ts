@@ -237,7 +237,7 @@ export type Resets = {
 };
 
 export type AccountStatus = {
-  /** The time the reading shows, observed_at_ms, is under five minutes before the output's captured_at_ms and not after it, whoever read it, and nothing says it may not be the home's account's: TTAM could look at the home and read its sign-in, and no outcome since the reading that error says at once. A record the provider wrote itself, as source says, is live only when TTAM could also tell the sign-in's account; an answer TTAM asked for the home is that home's usage, whoever the account is. A sign-in damaged, locked or removed since says nothing of whose the reading is: it stays live for up to five minutes. A sign-in TTAM found unusable since, as unusable_sign_in says, ends the liveness of TTAM's own reading at once, while a record the provider wrote stays live by this rule. The same for every provider, with live queries or without. */
+  /** The time the reading shows, observed_at_ms, is under five minutes before the output's captured_at_ms and not after it, whoever read it, and nothing says it may not be the home's account's: TTAM could look at the home and read its sign-in, and no outcome since the reading that error says at once. A record the provider wrote itself, as source says, is live only when TTAM could also tell the sign-in's account; an answer TTAM asked for the home is that home's usage, whoever the account is. A sign-in damaged, locked or removed since says nothing of whose the reading is: it stays live for up to five minutes. A sign-in TTAM found unusable since, as unusable_sign_in says, ends the liveness of TTAM's own reading at once, while a record the provider wrote stays live by this rule. With overridden_by_settings there is no reading, so live is false. The same for every provider, with live queries or without. */
   readonly live: boolean;
   readonly refreshing: boolean;
   readonly limited: NullableString;
@@ -246,11 +246,11 @@ export type AccountStatus = {
   readonly error: NullableString;
   /** While the provider's service has turned a request of TTAM's for the home away and that refusal still holds it, the earliest moment TTAM may ask the home again. A Claude home's usage and its usage resets ask one endpoint, so a refusal of either holds both and the later moment counts. Fixed when the refusal is taken, so successive outputs carry the same value. null otherwise: once the moment has come, or the next request has started. Set also while the reading is live. What the service did is in error once the reading is not live, and in reset_credits.error for a refusal of the resets. */
   readonly retry_at_ms: NullableSafeUInt;
-  /** Why no plan usage is read for the account, as the latest live answer said, for example an API key sign-in or a saved sign-in that names no account. Not an error. */
+  /** Why no plan usage is read for the account, as the latest live answer said, for example an API key sign-in or a saved sign-in that names no account, or, without a query, what in the home's own settings may replace its sign-in (unusable_sign_in overridden_by_settings). Not an error. */
   readonly unavailable: NullableString;
   readonly extra_usage: NullableString;
-  /** Why the latest live query found the home's saved sign-in unusable and asked nothing: expired (its token has expired), names_no_account (it names no account), not_read_here (it may be kept where TTAM does not read it, such as the macOS keychain, or a setting or second login picks one TTAM does not read; whether one is saved is unknown, and nothing failed). null otherwise, and while the reading is live. Open set. */
-  readonly unusable_sign_in: "expired" | "names_no_account" | "not_read_here" | string | null;
+  /** Why the latest live query found the home's saved sign-in unusable and asked nothing: expired (its token has expired), names_no_account (it names no account), not_read_here (it may be kept where TTAM does not read it, such as the macOS keychain, or a setting or second login picks one TTAM does not read; whether one is saved is unknown, and nothing failed), or overridden_by_settings, which TTAM finds in the home's own settings without a query, live queries or not: they may have Claude Code sign in with something other than the saved account, so the entry shows none of it: no plan, no reading and no same_account. null otherwise, and while the reading is live. Open set. */
+  readonly unusable_sign_in: "expired" | "names_no_account" | "not_read_here" | "overridden_by_settings" | string | null;
 };
 
 export type Credits = {

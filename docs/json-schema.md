@@ -504,9 +504,9 @@ Without a length the kind comes from what the provider calls the window.
 | `credits` | Credits or null | Credit balance. |
 | `error` | string or null | Why the latest live query failed, or why the home, its sign-in or its account could not be read, which needs no query (see below). |
 | `retry_at_ms` | integer or null | The earliest moment TTAM may ask the home again after a refusal (see below). |
-| `unavailable` | string or null | Why no plan usage is read for the account, as the latest live answer said (see below). Not an error. |
+| `unavailable` | string or null | Why no plan usage is read for the account, as the latest live answer or the home's own settings said (see below). Not an error. |
 | `extra_usage` | string or null | Extra usage state. |
-| `unusable_sign_in` | string or null | Why the latest live query found the home's saved sign-in unusable and asked nothing (see below). An open set. |
+| `unusable_sign_in` | string or null | Why the home's saved sign-in is not used and nothing was asked, as the latest live query or the home's own settings said (see below). An open set. |
 
 **`live`**: the time the reading shows, `observed_at_ms`, is under five minutes before the
 output's `captured_at_ms` and not after it, whoever read it, and nothing says it may not be the
@@ -520,7 +520,8 @@ reading that `error` says at once.
 - A sign-in damaged, locked or removed since says nothing of whose the reading is: it stays live
   for up to five minutes, then the row says why.
 - A sign-in TTAM found unusable since, as `unusable_sign_in` says, ends the liveness of TTAM's own
-  reading at once, while a record the provider wrote stays live by this rule.
+  reading at once, while a record the provider wrote stays live by this rule. With
+  `overridden_by_settings` the entry has no reading at all, so `live` is false.
 - The same for every provider, with live queries or without.
 
 **`limited`**: the provider's reason for the whole account where it names no window the same record
@@ -551,7 +552,7 @@ and that refusal still holds it, the earliest moment TTAM may ask the home again
 
 **`unavailable`**: for example an API key sign-in, a signed-out home, an Antigravity, Cursor CLI or
 Grok CLI sign-in that has expired before any reading, or such a sign-in that names no account,
-which is never asked.
+which is never asked. With `overridden_by_settings` it names the setting, never its value.
 
 **`unusable_sign_in`**:
 
@@ -560,6 +561,10 @@ which is never asked.
 - `not_read_here`: it may be kept where TTAM does not read it, such as the macOS keychain, or a
   setting or second login picks one TTAM does not read. Whether one is saved is unknown. Nothing
   failed: a sign-in or configuration file TTAM cannot read is an `error`.
+- `overridden_by_settings`: the home's own `settings.json` sets something that may have Claude Code
+  sign in with another account than the saved one, or with none. TTAM finds this in the file, so it
+  is said without a query, with live queries or not. The entry then shows nothing of the saved
+  account: `plan`, `observed_at_ms` and `same_account` are null and `windows` is empty.
 
 With an earlier reading that is no longer live `note` says so in words, and without one
 `unavailable` does. null when the sign-in was not found unusable, and while the reading shown is

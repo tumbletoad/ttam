@@ -106,6 +106,7 @@ edge the reading's state:
 | `! unseen · cached 25m` | the home could not be looked at |
 | `⊘ expired · cached 3h00` | the sign-in has expired |
 | `⊘ sign-in not read` | the sign-in may be kept where TTAM does not read it, such as the macOS keychain; the note names the store when TTAM knows it |
+| `⊘ account not shown` | the Claude home's own `settings.json` may have Claude Code sign in with something other than the saved account, such as a gateway's token; the reason names the setting |
 | `⊘ no plan usage` | the account has no plan usage to read, such as an API key sign-in |
 | `◌ asking` | the first query is running; `◌` before a state means a query runs |
 | `— not read` | no reading and no query |
@@ -335,6 +336,10 @@ the default home; of a Cursor CLI process `CURSOR_CONFIG_DIR` and `XDG_CONFIG_HO
 also asks for the profile folder of the user a process runs as, which Codex uses for its default
 home. An Antigravity process names its home in its arguments instead. An environment can hold
 secrets: nothing else from it is kept, shown, logged or written out.
+
+**Claude Code's settings.** Of a Claude home's `settings.json` TTAM learns only whether it hands
+Claude Code [another sign-in](account-usage.md#claude), by the names of the variables in `env` and
+`apiKeyHelper`. The file can hold secrets: no value from it is kept, shown, logged or written out.
 
 **T3 Code's state.** While a session that T3 Code hosts runs, TTAM reads which threads are open
 and which of their delegates run from T3 Code's `statev2.sqlite`, with one small indexed query per

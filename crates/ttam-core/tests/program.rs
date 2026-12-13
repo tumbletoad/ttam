@@ -346,6 +346,60 @@ fn the_core_reads_no_settings_file_and_writes_nothing() {
     assert_eq!(contents(root), before);
 }
 
+/// With nothing turned on, a Claude home whose own settings hand Claude Code
+/// another sign-in says so and shows no account, the setting's value appears
+/// nowhere, and the home stays as it was.
+#[test]
+fn a_claude_home_its_own_settings_override_is_said_with_nothing_turned_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("work");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join(".claude.json"),
+        r#"{"oauthAccount":{"accountUuid":"11111111-2222-4333-8444-555555555555","organizationUuid":"22222222-3333-4444-8555-666666666666","organizationRateLimitTier":"default_claude_max_20x"}}"#,
+    )
+    .unwrap();
+    let given = args(&[
+        "query",
+        "--home",
+        &format!("claude:work={}", home.display()),
+    ]);
+    let account = || {
+        let (lines, code) =
+            conversation(&mut core(tmp.path(), &given), &[r#"{"id":1,"type":"get"}"#]);
+        assert_eq!(code, Some(0));
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.to_string().contains("PRIVATE")),
+            "{lines:?}"
+        );
+        lines[1]["snapshot"]["account_usage"][0].clone()
+    };
+    let before = account();
+    assert!(before["plan"].is_string(), "{before}");
+    assert!(before["status"]["unusable_sign_in"].is_null(), "{before}");
+    std::fs::write(
+        home.join("settings.json"),
+        r#"{"env":{"ANTHROPIC_BASE_URL":"https://PRIVATE.invalid","ANTHROPIC_AUTH_TOKEN":"PRIVATE"}}"#,
+    )
+    .unwrap();
+    let files = contents(&home);
+    let after = account();
+    let status = &after["status"];
+    assert_eq!(status["unusable_sign_in"], "overridden_by_settings");
+    assert!(
+        status["unavailable"]
+            .as_str()
+            .unwrap()
+            .contains("ANTHROPIC_AUTH_TOKEN"),
+        "{after}"
+    );
+    assert!(after["plan"].is_null() && after["observed_at_ms"].is_null());
+    assert_eq!(after["windows"], serde_json::json!([]));
+    assert_eq!(contents(&home), files);
+}
+
 /// An end that is not the consumer's own is said on standard error under
 /// the program's own name.
 #[test]
