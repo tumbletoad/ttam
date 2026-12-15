@@ -5597,9 +5597,9 @@ fn sorted_events(snapshot: &Snapshot) -> Vec<&ttam_core::model::Event> {
 
 /// Each event's line: its age, as wide as the widest of them, its mark and
 /// what happened. `spacing` widens the gaps around the mark. The lines name
-/// their models as MODEL does when a line fits `width` with its model and
-/// none that fits without is cut by it. All lines or none: a line without a
-/// model then always means an event without one.
+/// their models as MODEL does when every line still fits in `width`: no
+/// name is cut for a model, and a line without a model always means an
+/// event without one.
 fn event_segs(
     events: &[&ttam_core::model::Event],
     at_ms: u64,
@@ -5614,13 +5614,11 @@ fn event_segs(
             .map(|event| event_line(event, at_ms, t, spacing, cells, with_model))
             .collect::<Vec<_>>()
     };
-    let (named, plain) = (lines(true), lines(false));
-    let fits = |segs: &Vec<Seg>| width_of(segs) <= width;
-    let cuts_a_line = named.iter().zip(&plain).any(|(n, p)| fits(p) && !fits(n));
-    if named.iter().any(fits) && !cuts_a_line {
+    let named = lines(true);
+    if named.iter().all(|segs| width_of(segs) <= width) {
         named
     } else {
-        plain
+        lines(false)
     }
 }
 
@@ -11349,41 +11347,32 @@ mod tests {
         assert!(t.contains(" 1d12h  ▲ "), "{t}");
     }
 
-    /// EVENTS names each event's model as MODEL does, in MODEL's colour.
-    /// Where that would cut a line that fits without it, or where no line
-    /// fits with it, no line names one. A name too long for the pane anyway
-    /// takes no model from the others.
+    /// EVENTS names each event's model as MODEL does, in MODEL's colour,
+    /// when every line fits with it. Otherwise no line names one: a model
+    /// never costs a name its cells.
     #[test]
-    fn events_name_their_models_unless_that_cuts_a_name() {
-        let mut s = demo();
-        let open = |s: &Snapshot, w, h| {
+    fn events_name_their_models_when_every_line_fits() {
+        let s = demo();
+        let open = |w, h| {
             let mut state = UiState::new();
-            key(&mut state, s, KeyCode::Char('E'));
-            render(s, &mut state, w, h)
+            key(&mut state, &s, KeyCode::Char('E'));
+            render(&s, &mut state, w, h)
         };
-        let wide = open(&s, 100, 24);
+        let wide = open(100, 24);
         let t = text(&wide);
         assert!(t.contains("Claude · opus-5.5·high · dev-72 started"), "{t}");
         let (x, y) = find(&wide, "opus-5.5·high · dev-72").unwrap();
         let role = Theme::new(Palette::Dark).role_of(wide[(x as u16, y as u16)].fg);
         assert_eq!(role, Some(Role::Accent), "{t}");
-        let t = text(&open(&s, 60, 20));
+        let t = text(&open(60, 20));
         assert!(
             t.contains("Claude · dev-72 started") && !t.contains("opus-5.5"),
             "{t}"
         );
         // Every line is cut here, with or without a model: the names stay.
-        let t = text(&open(&s, 35, 20));
+        let t = text(&open(35, 20));
         assert!(
             t.contains("Claude · dev-72") && !t.contains("opus-5.5"),
-            "{t}"
-        );
-        let long = s.events.iter().position(|e| e.label == "dev-72").unwrap();
-        s.events[long].label = "a synthetic name ".repeat(8);
-        let t = text(&open(&s, 100, 24));
-        assert!(
-            t.contains("Claude · opus-5.5·high · a synthetic name")
-                && t.contains("Claude · sonnet-5.5·med · sdk-docs-6f waiting"),
             "{t}"
         );
     }
