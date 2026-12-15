@@ -65,25 +65,27 @@ for people and coding agents alike.
   current look.
 
 ## How we work
-- Finish a small scope to production quality. Fix causes within scope and propose
-  improvements outside it in the pull request.
+- Finish each feature to production quality, including design and architecture. Fix the
+  cause. A documented workaround is still a defect. Propose improvements outside your
+  scope in the pull request.
 - Weigh new concepts, settings and warnings against the cost to everyone using TTAM.
 - Prevent recurring mistakes through design, types, clippy or tests. If the second
   review finds the same class of defect, redesign. After two failed fixes, reconsider
   the feature or the complexity behind it.
-- Run each check where it can catch the defect. Keep tests fast, focused on one
-  behaviour and independent of timing, machine load and tool versions.
+- Run each check once where it is most likely to catch the defect. Keep tests fast,
+  focused on one behaviour and independent of timing, machine load and tool versions.
 - Until 1.0.0 nothing is kept for backwards compatibility: no legacy code, fallbacks or old
   paths. Remove what is replaced. From 1.0.0 on, compatibility holds within a major version.
 
 ## Writing things down
-- Keep behaviour in code and tests. Document each provider observation with its
-  version and date. Give promises, limits and design intent one current home each.
+- Let code and tests describe behaviour. Reserve prose for promises, limits, design intent
+  and provider observations with their date and version. Keep one current account of each
+  fact. Omit history.
 - Keep comments for non-obvious constraints, invariants and provider quirks. Remove
   history and restatements of code in files you touch.
-- Test behaviour that users or JSON consumers rely on. Explain in the pull request
-  when you change or remove a test tied to an implementation detail or obsolete rule.
-  Never weaken a test to hide a defect.
+- Test behaviour that users or JSON consumers rely on. Tests should survive refactoring.
+  Change or remove tests tied to implementation details or obsolete rules and explain why
+  in the pull request. Never weaken a test to hide a defect.
 
 ## Engineering
 - Input and rendering stay responsive independently of collection. Bound reads, caches, discovery
@@ -116,7 +118,7 @@ for people and coding agents alike.
   the toolchain, and on every push to main also the release build, the browser check and the
   terminal check. It is not a required check.
 - Every pull request needs green CI and at least one independent review before merging.
-  If the head changes, get an independent check of the new diff and previous findings.
+  If the head changes, get an independent review of the new diff and previous findings.
   The required CI job is `all checks`. No local run of the full suite is needed.
 - Every pull request is squash-merged: its title becomes the commit's subject and its body the
   commit's message.
