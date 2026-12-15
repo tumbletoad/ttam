@@ -5597,9 +5597,9 @@ fn sorted_events(snapshot: &Snapshot) -> Vec<&ttam_core::model::Event> {
 
 /// Each event's line: its age, as wide as the widest of them, its mark and
 /// what happened. `spacing` widens the gaps around the mark. The lines name
-/// their models as MODEL does unless that cuts a line that fits `width`
-/// without its model. All lines or none: a line without a model then always
-/// means an event without one.
+/// their models as MODEL does when a line fits `width` with its model and
+/// none that fits without is cut by it. All lines or none: a line without a
+/// model then always means an event without one.
 fn event_segs(
     events: &[&ttam_core::model::Event],
     at_ms: u64,
@@ -5615,11 +5615,13 @@ fn event_segs(
             .collect::<Vec<_>>()
     };
     let (named, plain) = (lines(true), lines(false));
-    let costs_a_name = named
-        .iter()
-        .zip(&plain)
-        .any(|(named, plain)| width_of(plain) <= width && width_of(named) > width);
-    if costs_a_name { plain } else { named }
+    let fits = |segs: &Vec<Seg>| width_of(segs) <= width;
+    let cuts_a_line = named.iter().zip(&plain).any(|(n, p)| fits(p) && !fits(n));
+    if named.iter().any(fits) && !cuts_a_line {
+        named
+    } else {
+        plain
+    }
 }
 
 fn event_line(
@@ -11348,8 +11350,9 @@ mod tests {
     }
 
     /// EVENTS names each event's model as MODEL does, in MODEL's colour.
-    /// Where that would cut a name that fits without it, no line names one.
-    /// A name too long for the pane anyway takes no model from the others.
+    /// Where that would cut a line that fits without it, or where no line
+    /// fits with it, no line names one. A name too long for the pane anyway
+    /// takes no model from the others.
     #[test]
     fn events_name_their_models_unless_that_cuts_a_name() {
         let mut s = demo();
@@ -11367,6 +11370,12 @@ mod tests {
         let t = text(&open(&s, 60, 20));
         assert!(
             t.contains("Claude · dev-72 started") && !t.contains("opus-5.5"),
+            "{t}"
+        );
+        // Every line is cut here, with or without a model: the names stay.
+        let t = text(&open(&s, 35, 20));
+        assert!(
+            t.contains("Claude · dev-72") && !t.contains("opus-5.5"),
             "{t}"
         );
         let long = s.events.iter().position(|e| e.label == "dev-72").unwrap();
