@@ -117,9 +117,11 @@ for people and coding agents alike.
   touches `crates/ttam-core/src/platform/`, a sign-in reader, the web server, the dependencies or
   the toolchain, and on every push to main also the release build, the browser check and the
   terminal check. It is not a required check.
-- Every pull request needs green CI and at least one independent review before merging.
-  If the head changes, get an independent review of the new diff and previous findings.
-  The required CI job is `all checks`. No local run of the full suite is needed.
+- Run CI by default. You may skip optional CI for trivial or non-code changes.
+  The required job `all checks` must pass. No local run of the full suite is needed.
+- Get at least one independent review before merging. Only obvious fixes or corrections
+  may skip review. Apply the same rule to later changes, focusing on the new diff and
+  previous findings.
 - Every pull request is squash-merged: its title becomes the commit's subject and its body the
   commit's message.
 - Each push to main uploads the release binaries its runs built, as the artifacts `ttam-Linux-X64`,
