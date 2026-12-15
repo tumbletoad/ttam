@@ -249,7 +249,7 @@ fn rows() -> Vec<Row> {
             model: "claude-opus-5-5",
             effort: Some("high"),
             last: Some((12 * HOUR, Some("Bash"))),
-            up: Some(DAY + 3 * HOUR),
+            up: Some(DAY + 12 * HOUR),
             context: Some((646_000, Some((1_000_000, opus_table)), claude_ctx)),
             out: None,
         },
@@ -827,16 +827,28 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             "No longer observed: Nightly import",
         ),
     ] {
+        let row = rows
+            .iter()
+            .find(|row| row.name == label && row.provider == provider);
+        // An ended row is no longer in the snapshot, and its event keeps the
+        // model the row had. The Antigravity session never reported one.
+        let (model, effort) = match (row, label) {
+            (Some(row), _) => (Some(row.model), row.effort),
+            (None, "Lint the workspace") => (Some("claude-sonnet-5-5"), Some("medium")),
+            (None, "Nightly import") => (Some("gpt-6.1-sol"), Some("high")),
+            (None, _) => (None, None),
+        };
         s.events.push(Event {
             at_ms: ago(age),
             message: message.into(),
             kind,
             provider: Some(provider),
             label: label.into(),
-            row_id: rows
-                .iter()
-                .find(|row| row.name == label && kind != EventKind::Ended)
+            row_id: row
+                .filter(|_| kind != EventKind::Ended)
                 .map(|row| row.id.to_owned()),
+            model: model.map(Into::into),
+            effort: effort.map(Into::into),
         });
     }
     s.account_usage = vec![

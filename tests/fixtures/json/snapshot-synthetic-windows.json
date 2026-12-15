@@ -787,7 +787,9 @@
       "kind": "started",
       "provider": "claude",
       "label": "Check the build",
-      "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011:wf_synthetic-0001/c3d4e5f60718293a"
+      "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011:wf_synthetic-0001/c3d4e5f60718293a",
+      "model": "claude-opus-5-5",
+      "effort": null
     },
     {
       "at_ms": 1794385740000,
@@ -795,7 +797,9 @@
       "kind": "ended",
       "provider": "claude",
       "label": "Lint the workspace",
-      "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011:d4e5f60718293a4b"
+      "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011:d4e5f60718293a4b",
+      "model": "claude-opus-5-5",
+      "effort": null
     }
   ],
   "account_usage": [

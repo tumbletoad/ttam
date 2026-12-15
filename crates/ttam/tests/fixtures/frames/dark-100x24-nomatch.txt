@@ -18,7 +18,7 @@
  │ No sessions match "zz". Esc clears the filter.                                                 │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ EVENTS · 8 more · E ───────────────────────────────────────────────────────────────────────────╮ 
- │   1s  ▲  Claude · scan fixtures started                                                        │ 
- │   3m  ▲  Antigravity · Review the cache eviction started                                       │ 
+ │   1s  ▲  Claude · haiku-5.5·low · scan fixtures started                                        │ 
+ │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
   q quit  / filter  Esc clear  p e h c panes  E events  u usage  s settings  ? help       ◐ 2 gaps  

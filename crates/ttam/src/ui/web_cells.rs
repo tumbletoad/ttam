@@ -309,10 +309,11 @@ fn details_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
 /// fits the line to its card.
 fn cards_value(s: &Snapshot, ctx: &ViewContext, at_ms: u64) -> Value {
     let t = ctx.theme;
-    let events: Vec<Value> = sorted_events(s)
-        .into_iter()
-        .take(EVENTS_MAX)
-        .map(|event| segs_value(&event_segs(event, at_ms, t, 0), t))
+    let events = sorted_events(s);
+    let events = &events[..events.len().min(EVENTS_MAX)];
+    let events: Vec<Value> = event_segs(events, at_ms, t, 0, UNLIMITED)
+        .iter()
+        .map(|segs| segs_value(segs, t))
         .collect();
     let helpers: Vec<Value> = s
         .helpers
@@ -538,8 +539,9 @@ fn edges() -> Snapshot {
             }),
         ),
     ];
-    // LAST and UP at each step of an age and of its colour.
-    let ages: [(u64, u64); 9] = [
+    // LAST and UP at each step of an age and of its colour, and LAST as wide
+    // as its widest age.
+    let ages: [(u64, u64); 10] = [
         (9_999, 59_999),
         (10_000, 60_000),
         (299_999, 3_599_999),
@@ -549,6 +551,7 @@ fn edges() -> Snapshot {
         (59_999, 86_399_999),
         (60_000, 86_400_000 + 3_599_999),
         (3_600_000, 864_000_000 - 1),
+        (864_000_000 - 1, 864_000_000),
     ];
     for (n, (last, up)) in ages.into_iter().enumerate() {
         rows.push((
@@ -964,8 +967,9 @@ fn usage_states() -> Snapshot {
         other,
         lone,
     ]);
-    // The state changes EVENTS words in its own way, and the events it
-    // cannot name a row or a provider for.
+    // The state changes EVENTS words in its own way, the events it cannot
+    // name a row or a provider for, a model without an effort, and an age
+    // over a day that widens every line's age.
     let event = |ms: u64, kind, provider, label: &str, message: &str| ttam_core::model::Event {
         at_ms: NOW - ms,
         message: message.into(),
@@ -973,6 +977,13 @@ fn usage_states() -> Snapshot {
         provider,
         label: label.into(),
         row_id: None,
+        model: None,
+        effort: None,
+    };
+    let modelled = |ms, model: &str, effort: &str, label| ttam_core::model::Event {
+        model: Some(model.into()),
+        effort: Some(effort.into()),
+        ..event(ms, EventKind::Started, Some(Provider::Codex), label, label)
     };
     s.events = vec![
         event(
@@ -1010,6 +1021,8 @@ fn usage_states() -> Snapshot {
             "Composer",
             "Composer ended",
         ),
+        modelled(30 * HOUR, "gpt-6.1-sol", " ", "Blank effort"),
+        modelled(36 * HOUR, "gpt-6.1-sol", "xhigh", "Release"),
     ];
     s
 }

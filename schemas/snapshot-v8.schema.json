@@ -357,7 +357,7 @@
     },
     "Event": {
       "type": "object",
-      "required": ["at_ms", "message", "kind", "provider", "label", "row_id"],
+      "required": ["at_ms", "message", "kind", "provider", "label", "row_id", "model", "effort"],
       "properties": {
         "at_ms": { "$ref": "#/$defs/SafeUInt" },
         "message": { "type": "string" },
@@ -368,7 +368,9 @@
           "type": ["string", "null"],
           "minLength": 1,
           "description": "The row the event concerns. It may no longer be in the snapshot."
-        }
+        },
+        "model": { "$ref": "#/$defs/NullableString", "description": "The row's model at the time of the event, or the first model the row reported after it." },
+        "effort": { "$ref": "#/$defs/NullableString", "description": "The row's reasoning effort, taken with its model." }
       }
     },
     "UsageWindow": {

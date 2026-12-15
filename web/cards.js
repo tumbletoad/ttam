@@ -1,7 +1,7 @@
 // EVENTS, HELPERS and COVERAGE as the terminal writes each of their lines
 // (crates/ttam/src/ui.rs, event_segs, helper_segs and coverage_items), before it fits a
 // line to its card.
-import { age, bytes, clean, fixed, plural, seg, trim } from "./cells.js";
+import { age, ageCells, bytes, clean, fixed, plural, seg, shortEffort, shortModel, trim } from "./cells.js";
 import { homeName, providerOf, providerRole } from "./agents.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -15,8 +15,9 @@ export const cardTitle = (name, extra) => [seg(name, "subtle", "bold"), ...(extr
 const EVENTS_MAX = 30;
 
 /**
- * Each event, newest first: its age, its mark and what happened. An event of
- * a kind this page does not know says its message, with a mark of its own.
+ * Each event, newest first: its age, as wide as the widest of them, its mark
+ * and what happened, with the model of its row. An event of a kind this page
+ * does not know says its message, with a mark of its own.
  * @param {Snapshot} snapshot
  * @param {readonly ProviderInfo[]} providers
  * @param {number} atMs
@@ -24,6 +25,7 @@ const EVENTS_MAX = 30;
  */
 export function eventLines(snapshot, providers, atMs) {
   const events = [...snapshot.events].sort((a, b) => b.at_ms - a.at_ms).slice(0, EVENTS_MAX);
+  const cells = ageCells(events.map((event) => atMs - event.at_ms));
   return events.map((event) => {
     const known = event.kind === "started" || event.kind === "ended" || event.kind === "state";
     const labelled = known && trim(event.label) !== "";
@@ -40,8 +42,13 @@ export function eventLines(snapshot, providers, atMs) {
       verb = clean(word);
     }
     /** @type {Seg[]} */
-    const segs = [seg(age(Math.max(atMs - event.at_ms, 0)).padStart(4), "dim"), seg(` ${mark} `, role)];
+    const segs = [seg(age(Math.max(atMs - event.at_ms, 0)).padStart(cells), "dim"), seg(` ${mark} `, role)];
     if (event.provider !== null) segs.push(seg(providerOf(providers, event.provider).label, providerRole(event.provider)), seg(" · ", "dim"));
+    if (event.model !== null) {
+      segs.push(seg(shortModel(event.model), "accent"));
+      if (event.effort !== null && trim(event.effort) !== "") segs.push(seg("·", "dim"), seg(shortEffort(event.effort), "accent"));
+      segs.push(seg(" · ", "dim"));
+    }
     segs.push(seg(label, "text"));
     if (labelled && verb !== null) segs.push(seg(` ${verb}`, "subtle"));
     return segs;

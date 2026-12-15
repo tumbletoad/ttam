@@ -4,7 +4,7 @@
 // nothing is cut. app.css sizes the columns, cuts their text and leaves
 // columns out on a narrow page; CONTEXT and LAST also carry the short form a
 // narrow table shows.
-import { age, blank, bytes, clean, f32, fixed, outTokens, percent, plural, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, tokens, toolLabel, trim } from "./cells.js";
+import { age, ageCells, blank, bytes, clean, f32, fixed, outTokens, percent, plural, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, tokens, toolLabel, trim } from "./cells.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").Snapshot} Snapshot */
@@ -311,13 +311,16 @@ export function countsOf(table) {
 }
 
 /**
- * What the table holds: which columns some value fills, and the form of
+ * What the table holds: which columns some value fills, the form of
  * CONTEXT, without the meter where no row has a capacity and without the
- * output where no row has one.
+ * output where no row has one, and the cells of LAST's age.
  * @param {Table} table
+ * @param {number} atMs
  */
-function planOf(table) {
+function planOf(table, atMs) {
   const { snapshot } = table;
+  /** @type {number[]} */
+  const lastAges = [];
   /** @type {Record<Column, boolean>} */
   const present = { state: true, surface: false, agent: true, project: false, model: false, context: false, last: false, up: false, cpu: false, mem: false, pid: false };
   let [out, meter] = [false, false];
@@ -334,6 +337,7 @@ function planOf(table) {
     const { index, depth } = line.row;
     const agent = /** @type {Agent} */ (snapshot.agents[index]);
     present.last ||= agent.last_activity_ms !== null || agent.last_tool !== null;
+    if (agent.last_activity_ms !== null) lastAges.push(atMs - agent.last_activity_ms);
     present.context ||= agent.usage.context_tokens !== null || agent.shared_with !== null;
     out ||= (agent.usage.output_since_start ?? 0) > 0;
     meter ||= agent.usage.context_tokens !== null && (agent.usage.context_capacity ?? 0) > 0;
@@ -351,6 +355,7 @@ function planOf(table) {
   return {
     columns: COLUMN_ORDER.filter((column) => present[column]),
     context: /** @type {"full" | "no_out" | "no_meter"} */ (!meter ? "no_meter" : out ? "full" : "no_out"),
+    lastAge: ageCells(lastAges),
   };
 }
 
@@ -475,8 +480,8 @@ function cellOf(table, plan, row, column, at) {
       /** @type {Seg[]} */
       const segs =
         agent.last_activity_ms === null
-          ? [seg("   —", "shade")]
-          : [seg(age(at.atMs - agent.last_activity_ms).padStart(4), lastAgeRole(Math.max(at.atMs - agent.last_activity_ms, 0)))];
+          ? [seg("—".padStart(plan.lastAge), "shade")]
+          : [seg(age(at.atMs - agent.last_activity_ms).padStart(plan.lastAge), lastAgeRole(Math.max(at.atMs - agent.last_activity_ms, 0)))];
       if (agent.last_tool === null) return left(segs);
       return { ...left([...segs, blank("  "), seg(toolLabel(agent.last_tool), shown === "working" ? "purple" : "subtle")]), short: segs };
     }
@@ -558,7 +563,7 @@ function hostParts(table, provider, host) {
  */
 export function agentsPane(snapshot, setup, atMs, still = false, usages = new Map()) {
   const table = tableOf(snapshot, setup.providers, atMs, setup.quiet_after_ms);
-  const plan = planOf(table);
+  const plan = planOf(table, atMs);
   const at = { atMs, home: setup.home, still };
   /** @type {RowView[]} */
   const rows = table.lines.map((line) => {

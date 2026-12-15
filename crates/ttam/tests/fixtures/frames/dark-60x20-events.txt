@@ -1,0 +1,20 @@
+  ◆    agents 12    working 7    waiting 2      ● 08:30:00  
+ ╭ EVENTS · 10 newest first · E closes ───────────────────╮ 
+ │   1s  ▲  Claude · scan fixtures started                │ 
+ │   3m  ▲  Antigravity · Review the cache eviction star… │ 
+ │   4m  ▲  Claude · Audit renderer parity started        │ 
+ │   7m  ▲  Codex · Release checklist started             │ 
+ │   9m  ▼  Antigravity · Draft the tile format notes en… │ 
+ │  12m  ◆  Claude · sdk-docs-6f waiting                  │ 
+ │  15m  ▼  Claude · Lint the workspace ended             │ 
+ │  30m  ▲  Claude · dev-72 started                       │ 
+ │  50m  ◆  Codex · Garden planner waiting                │ 
+ │ 2h18  ▼  Codex · Nightly import ended                  │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ ╰────────────────────────────────────────────────────────╯ 
+   q  quit   ↑↓  scroll   Esc  back   ?  help     ◐ 2 gaps  

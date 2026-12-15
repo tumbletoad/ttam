@@ -281,7 +281,7 @@
       "agent_type": null,
       "last_activity_ms": 1794342600000,
       "last_tool": "Bash",
-      "started_at_ms": 1794288600000,
+      "started_at_ms": 1794256200000,
       "usage": {
         "input_tokens": null,
         "output_tokens": null,
@@ -1187,7 +1187,9 @@
       "kind": "started",
       "provider": "claude",
       "label": "scan fixtures",
-      "row_id": "claude-ttam-ui-scout"
+      "row_id": "claude-ttam-ui-scout",
+      "model": "claude-haiku-5-5",
+      "effort": "low"
     },
     {
       "at_ms": 1794385620000,
@@ -1195,7 +1197,9 @@
       "kind": "started",
       "provider": "antigravity",
       "label": "Review the cache eviction",
-      "row_id": "agy-atlas-reviewer"
+      "row_id": "agy-atlas-reviewer",
+      "model": "gemini-4-flash",
+      "effort": null
     },
     {
       "at_ms": 1794385560000,
@@ -1203,7 +1207,9 @@
       "kind": "started",
       "provider": "claude",
       "label": "Audit renderer parity",
-      "row_id": "claude-ttam-ui-explore"
+      "row_id": "claude-ttam-ui-explore",
+      "model": "claude-opus-5-5",
+      "effort": "high"
     },
     {
       "at_ms": 1794385380000,
@@ -1211,7 +1217,9 @@
       "kind": "started",
       "provider": "codex",
       "label": "Release checklist",
-      "row_id": "codex-work-release"
+      "row_id": "codex-work-release",
+      "model": "gpt-6.1-sol",
+      "effort": "medium"
     },
     {
       "at_ms": 1794385260000,
@@ -1219,7 +1227,9 @@
       "kind": "ended",
       "provider": "antigravity",
       "label": "Draft the tile format notes",
-      "row_id": null
+      "row_id": null,
+      "model": null,
+      "effort": null
     },
     {
       "at_ms": 1794385080000,
@@ -1227,7 +1237,9 @@
       "kind": "state",
       "provider": "claude",
       "label": "sdk-docs-6f",
-      "row_id": "claude-sdk-docs"
+      "row_id": "claude-sdk-docs",
+      "model": "claude-sonnet-5-5",
+      "effort": "medium"
     },
     {
       "at_ms": 1794384900000,
@@ -1235,7 +1247,9 @@
       "kind": "ended",
       "provider": "claude",
       "label": "Lint the workspace",
-      "row_id": null
+      "row_id": null,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium"
     },
     {
       "at_ms": 1794384000000,
@@ -1243,7 +1257,9 @@
       "kind": "started",
       "provider": "claude",
       "label": "dev-72",
-      "row_id": "claude-dev-72"
+      "row_id": "claude-dev-72",
+      "model": "claude-opus-5-5",
+      "effort": "high"
     },
     {
       "at_ms": 1794382800000,
@@ -1251,7 +1267,9 @@
       "kind": "state",
       "provider": "codex",
       "label": "Garden planner",
-      "row_id": "codex-personal-garden"
+      "row_id": "codex-personal-garden",
+      "model": "gpt-6.1",
+      "effort": "medium"
     },
     {
       "at_ms": 1794377520000,
@@ -1259,7 +1277,9 @@
       "kind": "ended",
       "provider": "codex",
       "label": "Nightly import",
-      "row_id": null
+      "row_id": null,
+      "model": "gpt-6.1-sol",
+      "effort": "high"
     }
   ],
   "account_usage": [

@@ -584,7 +584,9 @@ export const documents = {
           "kind",
           "provider",
           "label",
-          "row_id"
+          "row_id",
+          "model",
+          "effort"
         ],
         "properties": {
           "at_ms": {
@@ -615,6 +617,12 @@ export const documents = {
               "null"
             ],
             "minLength": 1
+          },
+          "model": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableString"
+          },
+          "effort": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableString"
           }
         }
       },

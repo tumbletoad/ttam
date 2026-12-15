@@ -39,10 +39,10 @@
  │ ⠧ working                  └─ Reviewer · Review t…                          gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command                 │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ EVENTS · 5 more · E ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │   1s  ▲  Claude · scan fixtures started                                                                                                                    │ 
- │   3m  ▲  Antigravity · Review the cache eviction started                                                                                                   │ 
- │   4m  ▲  Claude · Audit renderer parity started                                                                                                            │ 
- │   7m  ▲  Codex · Release checklist started                                                                                                                 │ 
+ │   1s  ▲  Claude · haiku-5.5·low · scan fixtures started                                                                                                    │ 
+ │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                                                                  │ 
+ │   4m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                                                                            │ 
+ │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                                                                               │ 
  │   9m  ▼  Antigravity · Draft the tile format notes ended                                                                                                   │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit   ↑↓  select   /  filter   Esc  clear   Enter  open   x  kill   p e h c  panes   E  events   u  usage   s  settings   ?  help              ◐ 2 gaps  

@@ -478,6 +478,8 @@ struct Seen {
     name: String,
     activity: Activity,
     provider: Provider,
+    model: Option<String>,
+    effort: Option<String>,
     home_id: String,
     owner: ProcessKey,
     /// The thread of a session row. A subagent or workflow row shares its
@@ -485,6 +487,27 @@ struct Seen {
     thread: Option<Thread>,
     /// Whether T3 Code hosts the row.
     hosted: bool,
+}
+
+impl Seen {
+    fn event(&self, id: &str, kind: EventKind, at_ms: u64) -> Event {
+        let name = &self.name;
+        let message = match kind {
+            EventKind::Started => format!("Observed {name}"),
+            EventKind::Ended => format!("No longer observed: {name}"),
+            EventKind::State => format!("{name}: {}", self.activity.label()),
+        };
+        Event {
+            at_ms,
+            message,
+            kind,
+            provider: Some(self.provider),
+            label: name.clone(),
+            row_id: Some(id.to_owned()),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+        }
+    }
 }
 
 /// A row of a T3 Code thread that left a pass while the thread waits for its
@@ -589,6 +612,8 @@ impl History {
                     name: a.name.clone(),
                     activity: a.activity,
                     provider: a.provider,
+                    model: a.model.clone(),
+                    effort: a.effort.clone(),
                     home_id: a.home_id.clone(),
                     owner: a.owner,
                     thread: (a.kind == RowKind::Session)
@@ -647,37 +672,34 @@ impl History {
                 parked.confirmed_ms = at_ms;
             }
             if !confirmed && (!runs || at_ms.saturating_sub(parked.confirmed_ms) >= handoff) {
-                ended.push((id.clone(), parked.seen.name.clone(), parked.seen.provider));
+                ended.push((id.clone(), parked.seen.clone()));
                 return false;
             }
             true
         });
+        // A row often has no model yet in the pass that first shows it.
+        for event in self.events.iter_mut().filter(|e| e.model.is_none()) {
+            if let Some(seen) = event.row_id.as_ref().and_then(|id| current.get(id))
+                && seen.model.is_some()
+            {
+                event.model.clone_from(&seen.model);
+                event.effort.clone_from(&seen.effort);
+            }
+        }
         if let Some(previous) = previous.as_ref().filter(|_| !gap) {
             for (id, seen) in &current {
-                let event = |kind, message| Event {
-                    at_ms,
-                    message,
-                    kind,
-                    provider: Some(seen.provider),
-                    label: seen.name.clone(),
-                    row_id: Some(id.clone()),
-                };
-                match previous.get(id) {
-                    None if seen.thread.as_ref().is_some_and(|t| resumed.contains(t)) => {}
-                    None => self
-                        .events
-                        .push_front(event(EventKind::Started, format!("Observed {}", seen.name))),
+                let kind = match previous.get(id) {
+                    None if seen.thread.as_ref().is_some_and(|t| resumed.contains(t)) => continue,
+                    None => EventKind::Started,
                     Some(old)
                         if old.activity != seen.activity
                             && matches!(seen.activity, Activity::Waiting | Activity::Suspended) =>
                     {
-                        self.events.push_front(event(
-                            EventKind::State,
-                            format!("{}: {}", seen.name, seen.activity.label()),
-                        ))
+                        EventKind::State
                     }
-                    _ => {}
-                }
+                    _ => continue,
+                };
+                self.events.push_front(seen.event(id, kind, at_ms));
             }
             let gone = previous
                 .iter()
@@ -686,16 +708,10 @@ impl History {
                         && !held.holds(&seen.home_id, seen.owner)
                         && !self.parked.contains_key(*id)
                 })
-                .map(|(id, seen)| (id.clone(), seen.name.clone(), seen.provider));
-            for (id, name, provider) in gone.chain(ended) {
-                self.events.push_front(Event {
-                    at_ms,
-                    message: format!("No longer observed: {name}"),
-                    kind: EventKind::Ended,
-                    provider: Some(provider),
-                    label: name,
-                    row_id: Some(id),
-                });
+                .map(|(id, seen)| (id.clone(), seen.clone()));
+            for (id, seen) in gone.chain(ended) {
+                self.events
+                    .push_front(seen.event(&id, EventKind::Ended, at_ms));
             }
         }
         for (id, seen) in previous.into_iter().flatten() {
@@ -1076,6 +1092,45 @@ mod tests {
         // A `/clear` put another session on the process.
         assert_eq!(pass("b", none()), (0, 1));
         assert_eq!(pass("a", none()), (0, 1));
+    }
+
+    /// An event names its row's model at the time. A row with no model yet,
+    /// as a session before its first reply, gives its event the first model
+    /// it reports; an event that names a model keeps it.
+    #[test]
+    fn an_event_names_the_first_model_its_row_reports() {
+        let mut history = History::default();
+        let mut pass = |at_ms: u64, row: Option<Option<&str>>| {
+            let agents: Vec<Agent> = row
+                .into_iter()
+                .map(|model| Agent {
+                    prompt: Prompt::Seen,
+                    model: model.map(Into::into),
+                    effort: model.map(|_| "high".into()),
+                    ..not_seen("a", "a", 10, None)
+                })
+                .collect();
+            history.observe(&agents, at_ms, false, &Held::default(), &Paused::default());
+            history
+                .events()
+                .into_iter()
+                .map(|e| (e.kind, e.model, e.effort))
+                .collect::<Vec<_>>()
+        };
+        let named = |kind, model: &str| (kind, Some(model.to_owned()), Some("high".to_owned()));
+        assert_eq!(pass(1, None), []);
+        assert_eq!(pass(2, Some(None)), [(EventKind::Started, None, None)]);
+        let started = named(EventKind::Started, "claude-opus-5-5");
+        assert_eq!(
+            pass(3, Some(Some("claude-opus-5-5"))),
+            std::slice::from_ref(&started)
+        );
+        assert_eq!(
+            pass(4, Some(Some("claude-sonnet-5-5"))),
+            std::slice::from_ref(&started)
+        );
+        let ended = named(EventKind::Ended, "claude-sonnet-5-5");
+        assert_eq!(pass(5, None), [ended, started]);
     }
 
     #[test]
