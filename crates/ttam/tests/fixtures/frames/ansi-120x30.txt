@@ -25,6 +25,6 @@
  │ ⠧ working     └─ Reviewer · Review the cache ev…   gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command  │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ EVENTS · 9 more · E ───────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │   1s  ▲  Claude · scan fixtures started                                                                            │ 
+ │   1s  ▲  Claude · haiku-5.5·low · scan fixtures started                                                            │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
   q quit  ↑↓ select  / filter  p e h c panes  E events  u usage  s settings  ? help     ◐ 2 coverage gaps · scan 38 ms  

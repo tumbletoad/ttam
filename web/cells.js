@@ -230,7 +230,7 @@ export function fixed(x, digits) {
   return x < 0 ? `-${whole}` : whole;
 }
 
-/** Compact age: `3s 18m 3h57 12h 1d3h 12d`. @param {number} ms */
+/** Compact age: `3s 18m 3h57 12h 1d3h 1d12h 12d`. Four cells at most, and five from `1d10h` to `9d23h`. @param {number} ms */
 export function age(ms) {
   const s = Math.floor(Math.max(0, ms) / 1000);
   const two = (/** @type {number} */ n) => String(n).padStart(2, "0");
@@ -240,6 +240,13 @@ export function age(ms) {
   if (s < 86_400) return `${Math.floor(s / 3600)}h`;
   if (s < 864_000 && s % 86_400 >= 3600) return `${Math.floor(s / 86_400)}d${Math.floor((s % 86_400) / 3600)}h`;
   return `${Math.min(Math.floor(s / 86_400), 999)}d`;
+}
+
+/** The cells of a column of ages: its widest age, and at least 4. @param {Iterable<number>} ages */
+export function ageCells(ages) {
+  let cells = 4;
+  for (const ms of ages) cells = Math.max(cells, age(ms).length);
+  return cells;
 }
 
 /** Token counts: `900 3.1k 64k 1.25M`. @param {number} value */

@@ -393,6 +393,8 @@ at least 200 ms earlier; it can exceed 100 on several cores. It is null while no
 | `provider` | Provider or null | Provider. |
 | `label` | string | Row name at the time. |
 | `row_id` | string or null | The row it concerns. That row may no longer be in the snapshot. |
+| `model` | string or null | The row's model at the time. A row that had none yet gives the event the first model it reports later. |
+| `effort` | string or null | The row's reasoning effort, taken with its model. |
 
 ### AccountUsage
 

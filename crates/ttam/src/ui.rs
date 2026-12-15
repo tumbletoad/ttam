@@ -2131,6 +2131,7 @@ struct View<'a> {
     /// What each agent's SURFACE cell shows, by agent index.
     surface: Vec<Option<String>>,
     agent_rows: usize,
+    at_ms: u64,
 }
 
 impl<'a> View<'a> {
@@ -2306,6 +2307,7 @@ impl<'a> View<'a> {
             resources,
             surface,
             agent_rows,
+            at_ms,
         }
     }
 
@@ -2665,7 +2667,8 @@ fn put_line(buf: &mut Buffer, x: u16, y: u16, width: usize, line: &Line<'_>) {
     }
 }
 
-/// Compact age: `3s 18m 3h57 12h 1d3h 12d`. Never more than 4 cells.
+/// Compact age: `3s 18m 3h57 12h 1d3h 1d12h 12d`. Four cells at most, and
+/// five from `1d10h` to `9d23h`.
 pub(crate) fn age(ms: u64) -> String {
     let s = ms / 1000;
     if s < 60 {
@@ -2681,6 +2684,12 @@ pub(crate) fn age(ms: u64) -> String {
     } else {
         format!("{}d", (s / 86_400).min(999))
     }
+}
+
+/// The cells of a column of ages: its widest age, and at least 4, so that
+/// the column only widens for an age over a day.
+fn age_cells(ages: impl IntoIterator<Item = u64>) -> usize {
+    ages.into_iter().map(|ms| tw(&age(ms))).fold(4, usize::max)
 }
 
 /// Token counts: `900 3.1k 64k 1.25M`.
@@ -4316,6 +4325,8 @@ struct ColumnPlan {
     state_word: bool,
     ctx: CtxMode,
     tool: bool,
+    /// The cells of LAST's age.
+    last_age: usize,
     /// Cells between two columns: [`GAP`] plus the layout's spacing.
     gap: usize,
 }
@@ -4387,6 +4398,8 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         })
         .collect();
     let mut has_last = false;
+    let mut last_ages = Vec::new();
+    let mut up_ages = Vec::new();
     let mut tool_content = 0;
     let mut has_ctx = false;
     let mut has_out = false;
@@ -4395,13 +4408,18 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     let mut has_cpu = false;
     let mut project_content = 0;
     let mut has_mem = false;
-    let mut has_up = false;
     let mut pid_content = 0;
     let mut agent_content = 0;
     let mut surface_content = 0;
     for row in &agents {
         let agent = &s.agents[row.index];
         has_last |= agent.last_activity_ms.is_some() || agent.last_tool.is_some();
+        last_ages.extend(
+            agent
+                .last_activity_ms
+                .map(|at| view.at_ms.saturating_sub(at)),
+        );
+        up_ages.extend(agent.started_at_ms.map(|at| view.at_ms.saturating_sub(at)));
         if let Some(tool) = &agent.last_tool {
             tool_content = tool_content.max(tw(&tool_label(tool)));
         }
@@ -4412,7 +4430,6 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         if let Some(model) = &agent.model {
             model_content = model_content.max(tw(&model_text(agent, model)));
         }
-        has_up |= agent.started_at_ms.is_some();
         match view.owned(row.index) {
             Owned::Own(resource) => {
                 has_cpu |= resource.is_some();
@@ -4462,7 +4479,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     // and LAST narrow first, so they keep their own flags.
     let natural = |col: Col| match col {
         Col::Pid => (pid_content > 0).then(|| pid_content.max(3)),
-        Col::Up => has_up.then_some(4),
+        Col::Up => (!up_ages.is_empty()).then(|| age_cells(up_ages.iter().copied())),
         Col::Mem => has_mem.then_some(5),
         // As wide as its longest value, and at least its short header.
         Col::Surface => (surface_content > 0).then(|| surface_content.max(4)),
@@ -4477,7 +4494,8 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         .collect();
     let mut keep_context = has_ctx;
     let mut keep_last = has_last;
-    let last_width = |tool: bool, tool_w: usize| if tool { 4 + 2 + tool_w } else { 4 };
+    let last_age = age_cells(last_ages);
+    let last_width = |tool: bool, tool_w: usize| last_age + if tool { 2 + tool_w } else { 0 };
     let total = |optional: &[(Col, usize)],
                  agent_w: usize,
                  state_word: bool,
@@ -4593,6 +4611,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         state_word,
         ctx: ctx_mode,
         tool,
+        last_age,
         gap,
     }
 }
@@ -5388,12 +5407,16 @@ fn cell(
             None => (vec![], Align::Left),
         },
         Col::Last => {
+            let cells = plan.last_age;
             let mut segs = match agent.last_activity_ms {
                 Some(at) => {
                     let ago = at_ms.saturating_sub(at);
-                    vec![seg(format!("{:>4}", age(ago)), t.s(last_age_role(ago)))]
+                    vec![seg(
+                        format!("{:>cells$}", age(ago)),
+                        t.s(last_age_role(ago)),
+                    )]
                 }
-                None => vec![seg("   —", t.s(Role::Shade))],
+                None => vec![seg(format!("{:>cells$}", "—"), t.s(Role::Shade))],
             };
             if plan.tool
                 && let Some(tool) = &agent.last_tool
@@ -5405,7 +5428,7 @@ fn cell(
                     Role::Subtle
                 };
                 segs.push(seg(
-                    truncate(&tool_label(tool), width.saturating_sub(6)),
+                    truncate(&tool_label(tool), width.saturating_sub(cells + 2)),
                     t.s(role),
                 ));
             }
@@ -5572,9 +5595,40 @@ fn sorted_events(snapshot: &Snapshot) -> Vec<&ttam_core::model::Event> {
     events
 }
 
-/// One event: its age, its mark and what happened. `spacing` widens the gaps
-/// around the mark.
-fn event_segs(event: &ttam_core::model::Event, at_ms: u64, t: Theme, spacing: usize) -> Vec<Seg> {
+/// Each event's line: its age, as wide as the widest of them, its mark and
+/// what happened. `spacing` widens the gaps around the mark. The lines name
+/// their models as MODEL does when every line still fits in `width`: a line
+/// without a model then always means an event without one.
+fn event_segs(
+    events: &[&ttam_core::model::Event],
+    at_ms: u64,
+    t: Theme,
+    spacing: usize,
+    width: usize,
+) -> Vec<Vec<Seg>> {
+    let cells = age_cells(events.iter().map(|e| at_ms.saturating_sub(e.at_ms)));
+    let lines = |with_model| {
+        events
+            .iter()
+            .map(|event| event_line(event, at_ms, t, spacing, cells, with_model))
+            .collect::<Vec<_>>()
+    };
+    let named = lines(true);
+    if named.iter().all(|segs| width_of(segs) <= width) {
+        named
+    } else {
+        lines(false)
+    }
+}
+
+fn event_line(
+    event: &ttam_core::model::Event,
+    at_ms: u64,
+    t: Theme,
+    spacing: usize,
+    cells: usize,
+    with_model: bool,
+) -> Vec<Seg> {
     let label = if event.label.trim().is_empty() {
         clean(&event.message)
     } else {
@@ -5601,13 +5655,21 @@ fn event_segs(event: &ttam_core::model::Event, at_ms: u64, t: Theme, spacing: us
     let pad = " ".repeat(1 + spacing);
     let mut segs = vec![
         seg(
-            format!("{:>4}", age(at_ms.saturating_sub(event.at_ms))),
+            format!("{:>cells$}", age(at_ms.saturating_sub(event.at_ms))),
             t.s(Role::Dim),
         ),
         seg(format!("{pad}{mark}{pad}"), t.s(role)),
     ];
     if let Some(provider) = event.provider {
         segs.push(seg(provider.label(), t.s(t.provider_detail(provider))));
+        segs.push(seg(" · ", t.s(Role::Dim)));
+    }
+    if let Some(model) = event.model.as_deref().filter(|_| with_model) {
+        segs.push(seg(short_model(model), t.s(Role::Accent)));
+        if let Some(effort) = event.effort.as_deref().filter(|e| !e.trim().is_empty()) {
+            segs.push(seg("·", t.s(Role::Dim)));
+            segs.push(seg(short_effort(effort), t.s(Role::Accent)));
+        }
         segs.push(seg(" · ", t.s(Role::Dim)));
     }
     let unlabelled = event.label.trim().is_empty();
@@ -5645,17 +5707,18 @@ fn draw_events_card(
             Align::Left,
         );
     }
-    for (index, event) in events
-        .iter()
-        .take(shown.min(inner.height as usize))
+    let width = inner.width as usize;
+    let lines = shown.min(inner.height as usize).min(events.len());
+    for (index, segs) in event_segs(&events[..lines], at_ms, t, spacing, width)
+        .into_iter()
         .enumerate()
     {
         put(
             buf,
             inner.x,
             inner.y + index as u16,
-            inner.width as usize,
-            event_segs(event, at_ms, t, spacing),
+            width,
+            segs,
             Align::Left,
         );
     }
@@ -6479,10 +6542,10 @@ fn event_lines(
             Align::Left,
         ))];
     }
-    events
-        .iter()
-        .take(EVENTS_MAX)
-        .map(|e| Line::from(fit(event_segs(e, at_ms, t, spacing), width, Align::Left)))
+    let events = &events[..events.len().min(EVENTS_MAX)];
+    event_segs(events, at_ms, t, spacing, width)
+        .into_iter()
+        .map(|segs| Line::from(fit(segs, width, Align::Left)))
         .collect()
 }
 
@@ -7113,13 +7176,11 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     let events = sorted_events(snapshot);
     if !events.is_empty() {
         let _ = writeln!(out, "\nEvents (newest first):");
-        for event in events.iter().take(EVENTS_MAX) {
+        let events = &events[..events.len().min(EVENTS_MAX)];
+        let lines = event_segs(events, at_ms, Theme::new(Palette::Mono), 0, usize::MAX);
+        for (event, segs) in events.iter().zip(lines) {
             // Drop the right-aligned age cell; print it as a readable age.
-            let text: String = event_segs(event, at_ms, Theme::new(Palette::Mono), 0)
-                .into_iter()
-                .skip(1)
-                .map(|s| s.text)
-                .collect();
+            let text: String = segs.into_iter().skip(1).map(|s| s.text).collect();
             let _ = writeln!(
                 out,
                 "  {:>4} ago {}",
@@ -7679,6 +7740,10 @@ pub mod export {
         );
         out.push(
             Scenario::new("dark-100x24-events", demo.clone(), 100, 24)
+                .with(vec![Step::Key(Char('E'))]),
+        );
+        out.push(
+            Scenario::new("dark-60x20-events", demo.clone(), 60, 20)
                 .with(vec![Step::Key(Char('E'))]),
         );
         out.push(
@@ -11235,6 +11300,76 @@ mod tests {
         );
     }
 
+    /// An age over a day shows whole in UP, LAST ACTIVITY and EVENTS, and the
+    /// ages of a column stand right-aligned on one edge.
+    #[test]
+    fn an_age_over_a_day_shows_whole() {
+        const HOUR: u64 = 3_600_000;
+        let mut s = demo();
+        let row = |s: &Snapshot, name: &str| s.agents.iter().position(|a| a.name == name).unwrap();
+        let notes = row(&s, "notes");
+        s.agents[notes].last_activity_ms = Some(NOW - 35 * HOUR);
+        s.events[0].at_ms = NOW - 36 * HOUR;
+        s.events.sort_by_key(|e| std::cmp::Reverse(e.at_ms));
+        let t = text(&render(&s, &mut UiState::new(), 200, 50));
+        let line = |name: &str| {
+            t.lines()
+                .find(|l| l.contains(&format!(" {name} ")))
+                .unwrap()
+                .to_owned()
+        };
+        let column = |l: &str, part: &str| l.find(part).map(|byte| l[..byte].chars().count());
+        // dev-72 is up 1d12h; notes was last active 1d11h ago.
+        assert!(line("dev-72").contains(" 1d12h "), "{t}");
+        assert!(line("notes").contains(" 1d11h  Write "), "{t}");
+        assert_eq!(
+            column(&line("ttam-ui"), "  Edit "),
+            column(&line("notes"), "  Write "),
+            "{t}"
+        );
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('E'));
+        let t = text(&render(&s, &mut state, 100, 30));
+        let marks: Vec<usize> = t
+            .lines()
+            .filter(|l| l.starts_with(" │"))
+            .filter_map(|l| {
+                ["  ▲  ", "  ▼  ", "  ◆  "]
+                    .iter()
+                    .find_map(|m| column(l, m))
+            })
+            .collect();
+        assert!(
+            marks.len() > 1 && marks.iter().all(|&m| m == marks[0]),
+            "{t}"
+        );
+        assert!(t.contains(" 1d12h  ▲ "), "{t}");
+    }
+
+    /// EVENTS names each event's model as MODEL does, in MODEL's colour,
+    /// when every line fits with it; otherwise no line names one and no name
+    /// is cut for it.
+    #[test]
+    fn events_name_their_models_when_every_line_fits() {
+        let s = demo();
+        let open = |w, h| {
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char('E'));
+            render(&s, &mut state, w, h)
+        };
+        let wide = open(100, 24);
+        let t = text(&wide);
+        assert!(t.contains("Claude · opus-5.5·high · dev-72 started"), "{t}");
+        let (x, y) = find(&wide, "opus-5.5·high · dev-72").unwrap();
+        let role = Theme::new(Palette::Dark).role_of(wide[(x as u16, y as u16)].fg);
+        assert_eq!(role, Some(Role::Accent), "{t}");
+        let t = text(&open(60, 20));
+        assert!(
+            t.contains("Claude · dev-72 started") && !t.contains("opus-5.5"),
+            "{t}"
+        );
+    }
+
     #[test]
     fn events_are_newest_first_labelled_and_expand_to_thirty() {
         let mut s = demo();
@@ -11247,7 +11382,7 @@ mod tests {
         // The title counts the events the card has no line for.
         let shown = event_lines(&t);
         assert!(
-            t.contains("Claude · scan fixtures started")
+            t.contains("Claude · haiku-5.5·low · scan fixtures started")
                 && t.contains(&format!("EVENTS · {} more", s.events.len() - shown)),
             "{t}"
         );
@@ -11264,6 +11399,8 @@ mod tests {
                 provider: Some(Provider::Codex),
                 label: format!("task-{n:02}"),
                 row_id: None,
+                model: None,
+                effort: None,
             })
             .collect();
         let mut state = UiState::new();

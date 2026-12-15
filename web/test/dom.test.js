@@ -578,7 +578,7 @@ test("EVENTS lists newest first, and each COVERAGE mark says its severity", () =
   const { at, show } = page();
   show(START_MS);
   assert.equal(at.eventsTitle.textContent, "EVENTS");
-  assert.equal(at.events.children[0]?.textContent, "  1s ▲ Claude · scan fixtures started");
+  assert.equal(at.events.children[0]?.textContent, "  1s ▲ Claude · haiku-5.5·low · scan fixtures started");
   assert.equal(at.helpersTitle.textContent, "HELPERS · not counted as agents");
   assert.equal(at.coverageTitle.textContent, "COVERAGE · 2 gaps");
   assert.deepEqual(

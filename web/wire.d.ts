@@ -179,6 +179,10 @@ export type Event = {
   readonly label: string;
   /** The row the event concerns. It may no longer be in the snapshot. */
   readonly row_id: string | null;
+  /** The row's model at the time of the event, or the first model the row reported after it. */
+  readonly model: NullableString;
+  /** The row's reasoning effort, taken with its model. */
+  readonly effort: NullableString;
 };
 
 /** One limit on an account's plan usage: on the whole account, or on the part its scope names. */

@@ -322,6 +322,10 @@ pub struct Event {
     pub label: String,
     /// The row this event is about. It may no longer be in the snapshot.
     pub row_id: Option<String>,
+    /// The row's model and effort at the time, or the first the row reports
+    /// after it when it had none yet.
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
