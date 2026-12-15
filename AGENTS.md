@@ -65,35 +65,25 @@ for people and coding agents alike.
   current look.
 
 ## How we work
-- Build the best solution you can defend. When a document, a rule, a comment, a test or existing
-  code stands in the way of a better product, say so. Change it when it is yours to change.
-  Propose it in your pull request when it is outside your task, also for code written earlier.
-- Build it finished: the design and architecture of the finished product, not a first version to
-  polish later. Finished is not more: build fewer things and finish each.
-- Test lean. A check runs where and when it is most likely to find a defect, and nowhere twice. A
-  test is fast and proves one behaviour, and assumes no time, quiet machine or tool version.
-- Fix the cause. A workaround with a comment that explains it is still a defect.
-- When a mistake keeps coming back, make it impossible, or make a type, a clippy lint or a test
-  catch it. A written rule is the last resort.
-- When a second review finds more of the same kind of defect, change the design. After a second
-  failed fix, ask whether the feature or the cleverness is needed at all.
-- Fewer concepts, fewer settings, fewer warnings. Before you add one that a user meets, ask who
-  it helps and what it costs everyone else.
+- Finish a small scope to production quality. Fix causes within scope and propose
+  improvements outside it in the pull request.
+- Weigh new concepts, settings and warnings against the cost to everyone using TTAM.
+- Prevent recurring mistakes through design, types, clippy or tests. If the second
+  review finds the same class of defect, redesign. After two failed fixes, reconsider
+  the feature or the complexity behind it.
+- Run each check where it can catch the defect. Keep tests fast, focused on one
+  behaviour and independent of timing, machine load and tool versions.
 - Until 1.0.0 nothing is kept for backwards compatibility: no legacy code, fallbacks or old
   paths. Remove what is replaced. From 1.0.0 on, compatibility holds within a major version.
 
 ## Writing things down
-- Behaviour lives in code and tests. Do not describe in a document what the code already says.
-- Write prose for what code cannot say: an observed fact about a provider (with its version and
-  date), a promise to the user, a limit, or how something should look and feel. One place per
-  fact, current state only, no history.
-- A comment says why, when the code cannot: an invariant, a provider quirk, a constraint that is
-  not obvious. No history and no restating the code. Remove comments that fail this in the files
-  you touch.
-- A test checks behaviour a user or a consumer of the JSON depends on, and survives a refactor
-  that keeps that behaviour. A test that pins a detail of the implementation or a rule that no
-  longer makes sense holds the product back: change or remove it and say so in the pull request.
-  Never weaken a test to hide a real defect.
+- Keep behaviour in code and tests. Document each provider observation with its
+  version and date. Give promises, limits and design intent one current home each.
+- Keep comments for non-obvious constraints, invariants and provider quirks. Remove
+  history and restatements of code in files you touch.
+- Test behaviour that users or JSON consumers rely on. Explain in the pull request
+  when you change or remove a test tied to an implementation detail or obsolete rule.
+  Never weaken a test to hide a defect.
 
 ## Engineering
 - Input and rendering stay responsive independently of collection. Bound reads, caches, discovery
@@ -125,8 +115,9 @@ for people and coding agents alike.
   touches `crates/ttam-core/src/platform/`, a sign-in reader, the web server, the dependencies or
   the toolchain, and on every push to main also the release build, the browser check and the
   terminal check. It is not a required check.
-- The job `all checks` passes only when every check passed, and it is the one check main
-  requires. A pull request merges when CI is green; no local run of the suite is needed.
+- Every pull request needs green CI and at least one independent review before merging.
+  If the head changes, get an independent check of the new diff and previous findings.
+  The required CI job is `all checks`. No local run of the full suite is needed.
 - Every pull request is squash-merged: its title becomes the commit's subject and its body the
   commit's message.
 - Each push to main uploads the release binaries its runs built, as the artifacts `ttam-Linux-X64`,
@@ -140,7 +131,6 @@ for people and coding agents alike.
   (`cargo run --example render_frames`, `scripts/ui-review.ps1`), looked at, and compared by an
   independent reviewer. After an intended change, refresh the golden frames
   (`TTAM_BLESS=1 cargo test golden`) and review the diff.
-- Substantial changes get an independent review before merging.
 - Work on branches and merge through pull requests. Name the files in every commit: never
   `git add -A`.
 
