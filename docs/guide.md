@@ -146,7 +146,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
 | `Enter` | full details of the selected session |
-| `/` | filter by name, project, model, state, provider or PID |
+| `/` | filter sessions by one or more words |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first |
@@ -157,6 +157,12 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `x` / `X` | end the selected session's process / force it |
 | `?` | help |
 | `q`, Ctrl-C | quit |
+
+Try `/codex working` or `/T3 Code edit`. Each word matches part of the same agent's name,
+project, model, effort, state, provider, profile, surface, tool, agent type, liveness (reported
+or verified), session ID or PID, in any order and without regard to case. Enter keeps the filter
+and Esc clears it. Parents that do not match stay visible with dim names. Selection skips
+them and the count lists them separately when there is room.
 
 The live view also ends when its terminal closes, and on SIGTERM or SIGHUP.
 
@@ -647,16 +653,17 @@ serves the synthetic demo, whose page ends nothing.
 ### The page
 
 The page shows every pane, one under the other: PLAN, AGENTS, DETAILS while a session is chosen,
-EVENTS, HELPERS and COVERAGE. `[panes]`, `[layout]` and the live view's keys do not change it. Each
-line says what the live view says; the browser sizes the panes, and a narrow table leaves columns
-out in the live view's order. A cut name, path or label shows in full when you point at it. When a
-limit would run out goes under its label where the live view shortens it or leaves it out. The page
-is dark or light as the browser asks.
+EVENTS, HELPERS and COVERAGE, and HELP, which opens to the page's keys and the live view's states
+and terms. `[panes]`, `[layout]` and the live view's keys do not change it. Each line says what the
+live view says; the browser sizes the panes, and a narrow table leaves columns out in the live
+view's order. A cut name, path or label shows in full when you point at it. When a limit would run
+out goes under its label where the live view shortens it or leaves it out. The page is dark or light
+as the browser asks.
 
 A click or tap on a PLAN block, or Enter or Space on its head, opens it to what the live view's
-`U` panel says of that account, and closes it again. A group line of the session table carries its
-account's main limit and state where the line has room for it whole; on a phone it has none, and
-PLAN above shows it.
+`U` panel says of that account and of live usage, and closes it again. A group line of the session
+table carries its account's main limit and state where the line has room for it whole; on a phone it
+has none, and PLAN above shows it.
 
 Choose a session with the pointer, or with the arrow keys, PgUp, PgDn, Home and End and then Enter
 or Space, to see its DETAILS; Escape hides them. A pass runs only while a visible page asks for

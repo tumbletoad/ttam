@@ -19,16 +19,6 @@ These wait for nothing.
   input thread, so a save to a folder that hangs freezes input until it returns. The save moves to
   a thread with a "saving" state.
 
-### The browser view
-
-The page shows what the terminal shows, apart from what stays in the terminal: the settings
-editor, themes, view modes and pane hiding. Still missing from the page:
-
-- the `E` panel with all events;
-- the help's legend of states and terms;
-- the line PLAN shows when no account has a reading;
-- the `U` panel's line that says whether live usage is on or off.
-
 ### Actions on rows
 
 Rows will list the actions they allow in an additive `actions` field. Actions stay separate
@@ -38,8 +28,6 @@ commands, never part of `query` or `stream`.
 
 - A longer live run with several simultaneous Claude and Codex sessions, resumes, workflows and
   account homes, on Windows and Linux.
-- The help text for "working" says the agent is generating or running a tool; match it to what
-  the state proves (see the [guide](../guide.md#states)).
 - The browser view in Firefox, Safari, on a touch screen and with a screen reader, and a real
   session ended from the page. It was checked only in headless Edge, and only the demo ended a
   session through the page.

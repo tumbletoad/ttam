@@ -183,6 +183,13 @@ main {
   cursor: auto;
 }
 
+/* What PLAN says without an account. */
+.b-none {
+  margin: 0;
+  padding: 0.25lh 1.5ch;
+  border: 0;
+}
+
 .b-line,
 .b-field {
   grid-column: 1 / -1;
@@ -496,12 +503,65 @@ main {
   margin: 0;
 }
 
-.d-field {
+/* HELP: a column per section where three fit; where two do, KEYS beside
+   STATES and TERMS below them in two; else one under the other. A label is as
+   wide as the longest key or state. */
+#help-pane {
+  container: help / inline-size;
+  /* Its title stands on the border, above the pane. */
+  scroll-margin-block-start: 1lh;
+}
+
+#help {
+  display: grid;
+  gap: 0.5lh 3ch;
+  padding-block-start: 0.5lh;
+}
+
+@container help (width >= 147ch) {
+  #help {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container help (97ch <= width < 147ch) {
+  #help {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #help > :nth-child(3) {
+    grid-column: 1 / -1;
+  }
+
+  #help > :nth-child(3) .d-fields {
+    columns: 2;
+    column-gap: 3ch;
+  }
+}
+
+summary {
+  width: fit-content;
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+
+summary:focus-visible {
+  outline: 2px dashed var(--fg-accent);
+  outline-offset: 2px;
+}
+
+.d-field,
+.k-field {
   display: grid;
   grid-template-columns: 10ch minmax(0, 1fr);
 }
 
-.d-field dd {
+.k-field {
+  grid-template-columns: 13ch minmax(0, 1fr);
+  break-inside: avoid;
+}
+
+:is(.d-field, .k-field) dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
