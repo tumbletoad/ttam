@@ -496,7 +496,7 @@ fn bare() -> Snapshot {
 type Set = Box<dyn Fn(&mut Agent, &mut ResourceUsage)>;
 
 /// Rows copied from the demo's `template`, each in a process of its own with
-/// the CPU and memory `set` gives it.
+/// the CPU, the memory and the time in its state that `set` gives it.
 fn rows_like(template: &str, rows: Vec<(String, Set)>) -> Snapshot {
     let mut s = snapshot_at(NOW);
     let base = agent(&mut s, template).clone();
@@ -522,6 +522,7 @@ fn rows_like(template: &str, rows: Vec<(String, Set)>) -> Snapshot {
         a.agent_type = None;
         a.started_at_ms = Some(NOW - 3_600_000);
         a.last_activity_ms = Some(NOW - 30_000);
+        a.activity_since_ms = None;
         set(&mut a, &mut r);
         s.agents.push(a);
         s.resources.push(r);
@@ -536,9 +537,11 @@ fn edges() -> Snapshot {
     let ago = |ms: u64| NOW - ms;
     let mut rows: Vec<(String, Set)> = vec![
         (
+            // Carries a state of a later build, which can date it.
             "edge-thinking".into(),
             Box::new(move |a, _| {
                 a.activity = Activity::Unknown;
+                a.activity_since_ms = Some(ago(60_000));
                 a.liveness = Liveness::Reported;
                 a.last_activity_ms = Some(ago(QUIET_AFTER_MS));
             }),
@@ -555,6 +558,7 @@ fn edges() -> Snapshot {
             "edge-working-quiet".into(),
             Box::new(move |a, _| {
                 a.activity = Activity::Working;
+                a.activity_since_ms = Some(ago(QUIET_AFTER_MS));
                 a.liveness = Liveness::Reported;
                 a.last_activity_ms = Some(ago(QUIET_AFTER_MS));
             }),

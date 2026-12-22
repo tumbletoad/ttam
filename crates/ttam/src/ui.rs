@@ -7207,14 +7207,7 @@ fn once_more(out: &mut String, total: usize, what: &str) {
 /// were chosen.
 pub fn format_once(snapshot: &Snapshot) -> String {
     use std::fmt::Write as _;
-    let at_ms = snapshot.captured_at_ms.max(
-        snapshot
-            .agents
-            .iter()
-            .filter_map(|a| a.last_activity_ms)
-            .max()
-            .unwrap_or(0),
-    );
+    let at_ms = snapshot.captured_at_ms;
     let view = View::build(snapshot, "", at_ms);
     let home = ttam_core::settings::user_home()
         .ok()
@@ -7509,12 +7502,7 @@ fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -
     let agent = &view.s.agents[row.index];
     let mut parts = vec![
         agent_name_text(agent, row.depth),
-        // The report's other ages count to its latest activity, which can lie
-        // in the future.
-        state_text(
-            view.shown[row.index],
-            lasted(view.s, agent, view.s.captured_at_ms),
-        ),
+        state_text(view.shown[row.index], lasted(view.s, agent, at_ms)),
         match agent.liveness {
             Liveness::Confirmed => "verified".into(),
             Liveness::Reported => "reported".into(),
@@ -13225,8 +13213,8 @@ mod tests {
     }
 
     /// STATE dates a turn, a wait and a command; the words and their times
-    /// line up. DETAILS and `--once` date every state but quiet, which is
-    /// TTAM's own.
+    /// line up. DETAILS and `--once` date the others too, but not quiet, which
+    /// is TTAM's own.
     #[test]
     fn a_state_shows_how_long_it_has_lasted() {
         let mut s = demo();
@@ -13246,11 +13234,7 @@ mod tests {
         let once = format_once(&s);
         assert!(once.contains("idle for 12m"), "{once}");
         assert!(!once.contains("quiet for"), "{once}");
-        // Another row's activity to come does not lengthen them, and a clock
-        // set back after the pass does not shorten them.
-        s.agents[0].last_activity_ms = Some(s.captured_at_ms + 3_600_000);
-        let once = format_once(&s);
-        assert!(once.contains("waiting for 12m"), "{once}");
+        // A clock set back after the pass does not shorten them.
         let mut state = UiState::new();
         select(&mut state, &s, "sdk-docs-6f");
         let dark = ctx(Palette::Dark, false);
@@ -13264,6 +13248,23 @@ mod tests {
         }
         let frame = text(&render(&s, &mut UiState::new(), 200, 60));
         assert!(frame.contains("◆ waiting       SDK"), "{frame}");
+    }
+
+    /// A row whose record lies in the future, as after the clock was set back,
+    /// changes no other row of the report.
+    #[test]
+    fn once_reads_every_row_at_the_time_of_its_pass() {
+        let mut s = demo();
+        let before = format_once(&s);
+        s.agents[0].last_activity_ms = Some(s.captured_at_ms + 3_600_000);
+        let after = format_once(&s);
+        let changed: Vec<_> = before
+            .lines()
+            .zip(after.lines())
+            .filter(|(before, after)| before != after)
+            .collect();
+        assert_eq!(changed.len(), 1, "{changed:?}");
+        assert!(changed[0].1.contains("last 0s ago"), "{changed:?}");
     }
 
     #[test]
