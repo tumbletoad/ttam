@@ -26,7 +26,9 @@ that wait for their delegates. COVERAGE lists what TTAM could not read or check;
 hidden, the footer still marks coverage gaps.
 
 The terminal's title, which its tab shows, counts who waits for you and who works, as the top bar
-does: `2 waiting · 7 working · TTAM`. The title from before comes back when TTAM ends.
+does: `2 waiting · 7 working · TTAM`. The title from before comes back when TTAM ends. In a terminal
+that may not bring it back, TTAM leaves the title alone. So the counts show on Windows, and on Linux
+and macOS in xterm, kitty, foot, iTerm2, tmux and the terminals built on VTE, such as GNOME Terminal.
 
 ### States
 
