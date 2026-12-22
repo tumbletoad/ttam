@@ -1584,6 +1584,77 @@ enum Panel {
     Coverage,
 }
 
+fn page_step(height: usize) -> usize {
+    height.saturating_sub(1).max(1)
+}
+
+#[derive(Debug)]
+enum Scroll {
+    Home,
+    End,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+}
+
+#[derive(Debug, Default)]
+struct PanelScroll {
+    shown: Option<Window>,
+    pending: Vec<Scroll>,
+}
+
+impl PanelScroll {
+    fn key(&mut self, code: KeyCode) -> bool {
+        let step = match code {
+            KeyCode::Up | KeyCode::Char('k') => Scroll::Up,
+            KeyCode::Down | KeyCode::Char('j') => Scroll::Down,
+            KeyCode::PageUp => Scroll::PageUp,
+            KeyCode::PageDown => Scroll::PageDown,
+            KeyCode::Home => Scroll::Home,
+            KeyCode::End => Scroll::End,
+            _ => return false,
+        };
+        if matches!(step, Scroll::Home | Scroll::End) {
+            self.pending.clear();
+        }
+        // Drop further repeats until a draw, even while the screen is too
+        // small for the panel. Home and End always replace the queue.
+        if self.pending.len() < 64 {
+            self.pending.push(step);
+        }
+        true
+    }
+
+    // Keep one line in common across a resize. Page Down starts with
+    // the last line the reader saw. Page Up ends with the first.
+    fn window(&mut self, total: usize, height: usize) -> Window {
+        let last = total.saturating_sub(height);
+        let mut start = self.shown.map_or(0, |w| w.start);
+        let mut previous = self.shown.map_or(height, |w| w.end - w.start);
+        for step in self.pending.drain(..) {
+            start = match step {
+                Scroll::Home => 0,
+                Scroll::End => last,
+                Scroll::Up => start.saturating_sub(1),
+                Scroll::Down => start + 1,
+                Scroll::PageUp => start.saturating_sub(page_step(height)),
+                Scroll::PageDown => start + page_step(previous),
+            }
+            .min(last);
+            previous = height;
+        }
+        let start = start.min(last);
+        let window = Window {
+            sticky: None,
+            start,
+            end: (start + height).min(total),
+        };
+        self.shown = Some(window);
+        window
+    }
+}
+
 #[derive(Debug, Default)]
 struct UiState {
     /// The selected session. Nothing is selected at start. The dashboard
@@ -1608,9 +1679,9 @@ struct UiState {
     /// usage or USAGE. Each place that draws usage sets it.
     usage_drawn: bool,
     help: bool,
-    help_scroll: usize,
+    help_scroll: PanelScroll,
     panel: Panel,
-    panel_scroll: usize,
+    panel_scroll: PanelScroll,
     /// First visible table row (group rows count).
     offset: usize,
     /// Visible table data lines in the last frame.
@@ -1796,7 +1867,7 @@ impl UiState {
     }
 
     fn page(&self) -> isize {
-        self.viewport.saturating_sub(1).max(1) as isize
+        page_step(self.viewport) as isize
     }
 
     fn reconcile_selection(&mut self, snapshot: &Snapshot, at_ms: u64) {
@@ -1885,17 +1956,14 @@ impl UiState {
         self.select(pick.map(|(_, id)| id.into()));
     }
 
-    fn scroll(value: &mut usize, code: KeyCode) -> bool {
-        match code {
-            KeyCode::Up | KeyCode::Char('k') => *value = value.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => *value = value.saturating_add(1),
-            KeyCode::PageUp => *value = value.saturating_sub(10),
-            KeyCode::PageDown => *value = value.saturating_add(10),
-            KeyCode::Home => *value = 0,
-            KeyCode::End => *value = usize::MAX / 2,
-            _ => return false,
-        }
-        true
+    fn open_help(&mut self) {
+        self.help = true;
+        self.help_scroll = PanelScroll::default();
+    }
+
+    fn open_panel(&mut self, panel: Panel) {
+        self.panel = panel;
+        self.panel_scroll = PanelScroll::default();
     }
 
     fn request_refresh(&mut self, keys: &KeyContext<'_>) {
@@ -1954,7 +2022,7 @@ impl UiState {
             if key.code == KeyCode::Char('q') {
                 return InputResult::Quit;
             }
-            if !Self::scroll(&mut self.help_scroll, key.code) {
+            if !self.help_scroll.key(key.code) {
                 self.help = false;
             }
             return InputResult::Changed;
@@ -1998,16 +2066,13 @@ impl UiState {
         if self.panel != Panel::None {
             match key.code {
                 KeyCode::Char('q') => return InputResult::Quit,
-                KeyCode::Char('?') => {
-                    self.help = true;
-                    self.help_scroll = 0;
-                }
+                KeyCode::Char('?') => self.open_help(),
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
                 KeyCode::Char('E') if self.panel == Panel::Events => self.panel = Panel::None,
                 KeyCode::Char('U') if self.panel == Panel::Usage => self.panel = Panel::None,
                 KeyCode::Char('C') if self.panel == Panel::Coverage => self.panel = Panel::None,
                 KeyCode::Char('u') => self.request_refresh(keys),
-                code if Self::scroll(&mut self.panel_scroll, code) => {}
+                code if self.panel_scroll.key(code) => {}
                 _ => return InputResult::Ignored,
             }
             return InputResult::Changed;
@@ -2031,34 +2096,19 @@ impl UiState {
                     return InputResult::Ignored;
                 }
             }
-            KeyCode::Enter if self.selected_id.is_some() => {
-                self.panel = Panel::Details;
-                self.panel_scroll = 0;
-            }
+            KeyCode::Enter if self.selected_id.is_some() => self.open_panel(Panel::Details),
             KeyCode::Char('p') => self.toggle(Pane::Plan, at_ms),
             KeyCode::Char('e') => self.toggle(Pane::Events, at_ms),
             KeyCode::Char('h') => self.toggle(Pane::Helpers, at_ms),
             KeyCode::Char('c') => self.toggle(Pane::Coverage, at_ms),
-            KeyCode::Char('E') => {
-                self.panel = Panel::Events;
-                self.panel_scroll = 0;
-            }
+            KeyCode::Char('E') => self.open_panel(Panel::Events),
             KeyCode::Char('u') => self.request_refresh(keys),
-            KeyCode::Char('U') => {
-                self.panel = Panel::Usage;
-                self.panel_scroll = 0;
-            }
-            KeyCode::Char('C') => {
-                self.panel = Panel::Coverage;
-                self.panel_scroll = 0;
-            }
+            KeyCode::Char('U') => self.open_panel(Panel::Usage),
+            KeyCode::Char('C') => self.open_panel(Panel::Coverage),
             KeyCode::Char('s') => self.open_settings(),
             KeyCode::Char('x') => self.open_kill(snapshot, Stop::Graceful, at_ms),
             KeyCode::Char('X') => self.open_kill(snapshot, Stop::Forced, at_ms),
-            KeyCode::Char('?') => {
-                self.help = true;
-                self.help_scroll = 0;
-            }
+            KeyCode::Char('?') => self.open_help(),
             _ => return InputResult::Ignored,
         }
         InputResult::Changed
@@ -3178,29 +3228,35 @@ fn draw(
         (compact, state.layout.spacing.into()),
     );
     let body = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
-    let fit_check = state.fit_check.take();
-    if fit_check.is_some() {
-        state.pane_hint = None;
-    }
-    state.placed = None;
-    if state.settings.open {
-        settings::draw_settings(buf, body, state, ctx);
-    } else if state.panel != Panel::None {
-        draw_panel(buf, body, &view, state, ctx, at_ms, compact);
-    } else if compact {
-        // No panes here, and a selection here is the whole point:
-        // only a pane turned on says it needs room.
-        if let Some(pane) = fit_check.filter(|&pane| pane != Pane::Details) {
-            state.pane_hint = Some((
-                pane,
-                pane_space_hint(pane, "needs a larger window"),
-                at_ms + 5_000,
-            ));
-        }
-        state.placed = Some(Pane::ALL.map(|pane| pane == Pane::Agents));
-        draw_table(buf, body, &view, state, ctx, at_ms, false, false)
+    if state.help {
+        // A hidden panel must keep the last page the reader actually saw.
+        draw_help(buf, body, state, ctx);
+        state.usage_drawn = false;
     } else {
-        draw_dashboard(buf, body, &view, state, ctx, at_ms, fit_check);
+        let fit_check = state.fit_check.take();
+        if fit_check.is_some() {
+            state.pane_hint = None;
+        }
+        state.placed = None;
+        if state.settings.open {
+            settings::draw_settings(buf, body, state, ctx);
+        } else if state.panel != Panel::None {
+            draw_panel(buf, body, &view, state, ctx, at_ms, compact);
+        } else if compact {
+            // No panes here, and a selection here is the whole point:
+            // only a pane turned on says it needs room.
+            if let Some(pane) = fit_check.filter(|&pane| pane != Pane::Details) {
+                state.pane_hint = Some((
+                    pane,
+                    pane_space_hint(pane, "needs a larger window"),
+                    at_ms + 5_000,
+                ));
+            }
+            state.placed = Some(Pane::ALL.map(|pane| pane == Pane::Agents));
+            draw_table(buf, body, &view, state, ctx, at_ms, false, false)
+        } else {
+            draw_dashboard(buf, body, &view, state, ctx, at_ms, fit_check);
+        }
     }
     state.pane_hint.take_if(|(pane, _, until)| {
         *until <= at_ms || state.placed.is_none_or(|placed| placed[*pane as usize])
@@ -3221,11 +3277,6 @@ fn draw(
         ctx,
         compact,
     );
-    if state.help {
-        draw_help(buf, area, state, ctx);
-        // It clears the whole body.
-        state.usage_drawn = false;
-    }
     if let Some((rect, lines)) = kill {
         draw_kill(buf, area, rect, &lines, ctx);
     }
@@ -4759,7 +4810,7 @@ fn agent_name_text(agent: &Agent, depth: usize) -> String {
     }
 }
 
-/// One table data line: `(sticky group, start, end)` of the visible rows.
+/// Visible rows. Only the session table can pin a group above them.
 #[derive(Clone, Copy, Debug)]
 struct Window {
     sticky: Option<usize>,
@@ -6521,19 +6572,29 @@ fn panel_rects(body: Rect) -> (Option<Rect>, Rect) {
     }
 }
 
+/// A session name identifies the content. Other panels can drop their
+/// hints to make room for a page range.
+enum ScrollTitle {
+    Details(Option<String>),
+    WithHints(Vec<Seg>),
+}
+
 fn draw_scroll_panel(
     buf: &mut Buffer,
     body: Rect,
-    title: Vec<Seg>,
+    title: ScrollTitle,
     lines: &[Line<'_>],
-    scroll: &mut usize,
+    scroll: &mut PanelScroll,
     t: Theme,
 ) {
     let (outer, content) = panel_rects(body);
     let height = content.height as usize;
-    let max = lines.len().saturating_sub(height);
-    *scroll = (*scroll).min(max);
-    for (row, line) in lines.iter().skip(*scroll).take(height).enumerate() {
+    let win = scroll.window(lines.len(), height);
+    let (mut title, hints) = match title {
+        ScrollTitle::Details(name) => (card_title(t, "DETAILS", name), false),
+        ScrollTitle::WithHints(title) => (title, true),
+    };
+    for (row, line) in lines[win.start..win.end].iter().enumerate() {
         put_line(
             buf,
             content.x,
@@ -6544,19 +6605,28 @@ fn draw_scroll_panel(
     }
     if let Some(outer) = outer {
         let mut block = card_block(t, title, Role::Track);
-        if lines.len() > height {
-            let win = Window {
-                sticky: None,
-                start: *scroll,
-                end: (*scroll + height).min(lines.len()),
-            };
-            if let Some(note) = scroll_note(&win, lines.len()) {
-                block = block.title_bottom(bottom_note(t, note));
-            }
+        if let Some(note) = scroll_note(&win, lines.len()) {
+            block = block.title_bottom(bottom_note(t, note));
         }
         block.render(outer, buf);
     } else {
-        put(buf, body.x, body.y, body.width as usize, title, Align::Left);
+        let mut width = body.width as usize;
+        if win.end - win.start < lines.len() {
+            let mut range = format!("{}–{}/{}", win.start + 1, win.end, lines.len());
+            while hints && title.len() > 1 && width_of(&title) + tw(&range) >= width {
+                title.pop();
+            }
+            if width_of(&title) + tw(&range) >= width {
+                range = format!("{}/{}", win.end, lines.len());
+            }
+            let cells = tw(&range);
+            if cells < width {
+                width -= cells;
+                buf.set_string(body.x + width as u16, body.y, range, t.s(Role::Dim));
+                width -= 1;
+            }
+        }
+        put(buf, body.x, body.y, width, title, Align::Left);
     }
 }
 
@@ -6678,36 +6748,39 @@ fn draw_panel(
                 .and_then(|id| view.s.agents.iter().find(|a| &a.id == id))
                 .map(|agent| truncate(&clean(&agent.name), 40));
             (
-                card_title(t, "DETAILS", name),
+                ScrollTitle::Details(name),
                 details_full_lines(view, state, ctx, at_ms, width),
             )
         }
         Panel::Events => {
             let count = view.s.events.len().min(EVENTS_MAX);
             (
-                card_title(
+                ScrollTitle::WithHints(card_title(
                     t,
                     "EVENTS",
                     Some(format!("{count} newest first · E closes")),
-                ),
+                )),
                 event_lines(view, at_ms, width, t, state.layout.spacing.into()),
             )
         }
         Panel::Usage => {
             state.usage_drawn = true;
             (
-                card_title(
+                ScrollTitle::WithHints(card_title(
                     t,
                     "USAGE",
                     Some("sources and reset times · U closes".into()),
-                ),
+                )),
                 usage_detail_lines(view, ctx, at_ms, width),
             )
         }
         Panel::Coverage => {
             let mut title = coverage_title(view.s, t);
             title.push(seg(" · C closes", t.s(Role::Dim)));
-            (title, coverage_detail_lines(view.s, ctx, width))
+            (
+                ScrollTitle::WithHints(title),
+                coverage_detail_lines(view.s, ctx, width),
+            )
         }
     };
     let rect = if state.panel == Panel::Details {
@@ -6961,17 +7034,8 @@ fn help_lines(ctx: &ViewContext, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-fn draw_help(buf: &mut Buffer, area: Rect, state: &mut UiState, ctx: &ViewContext) {
+fn draw_help(buf: &mut Buffer, body: Rect, state: &mut UiState, ctx: &ViewContext) {
     let t = ctx.theme;
-    let body = Rect::new(
-        area.x,
-        area.y + 1,
-        area.width,
-        area.height.saturating_sub(2),
-    );
-    if body.height < 3 {
-        return;
-    }
     let width = body.width.min(100);
     let content_w = panel_rects(Rect { width, ..body }).1.width as usize;
     let lines = help_lines(ctx, content_w);
@@ -6982,12 +7046,10 @@ fn draw_help(buf: &mut Buffer, area: Rect, state: &mut UiState, ctx: &ViewContex
         width,
         height,
     );
-    // Clear the whole body so no partial card shows around the overlay.
-    Clear.render(body, buf);
     draw_scroll_panel(
         buf,
         rect,
-        card_title(t, "HELP", Some(PRODUCT_NAME.into())),
+        ScrollTitle::WithHints(card_title(t, "HELP", Some(PRODUCT_NAME.into()))),
         &lines,
         &mut state.help_scroll,
         t,
@@ -8008,6 +8070,49 @@ pub mod export {
                     .with(vec![Step::Key(Char('C'))]),
             );
         }
+        for (w, h, name) in [
+            (20, 5, "Debug Bluetooth pairing"),
+            (34, 6, "API documentation"),
+            (40, 6, "Debug Bluetooth pairing"),
+            (80, 6, "Debug Bluetooth pairing"),
+        ] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-details-page"), demo.clone(), w, h)
+                    .with(vec![
+                        Step::Select(name),
+                        Step::Key(Enter),
+                        Step::Frame(w, h),
+                        Step::Key(PageDown),
+                        Step::Key(PageDown),
+                        Step::Key(PageDown),
+                        Step::Key(PageDown),
+                    ])
+                    .review(),
+            );
+        }
+        for (w, h) in [(20, 5), (80, 6), (80, 10), (100, 24)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-usage-page"), demo.clone(), w, h)
+                    .with(vec![
+                        Step::Key(Char('U')),
+                        Step::Frame(w, h),
+                        Step::Key(PageDown),
+                    ])
+                    .review(),
+            );
+        }
+        out.push(
+            Scenario::new("dark-80x20-usage-after-help", demo.clone(), 80, 20)
+                .with(vec![
+                    Step::Key(Char('U')),
+                    Step::Frame(80, 14),
+                    Step::Key(Char('?')),
+                    Step::Frame(80, 20),
+                    Step::Key(Esc),
+                    Step::Key(PageDown),
+                ])
+                .review(),
+        );
         out.push(
             Scenario::new("dark-100x24-filter", demo.clone(), 100, 24).with(vec![
                 Step::Key(Char('/')),
@@ -10721,7 +10826,7 @@ mod tests {
             assert!(all.contains(part), "details lack {part:?}\n{all}");
         }
         // Full screen at 60x20 scrolls, and Esc closes. `d` does nothing.
-        state.panel_scroll = 0;
+        key(&mut state, &s, KeyCode::Home);
         let first = text(&render(&s, &mut state, 60, 20));
         assert!(first.contains("of ") && first.contains("↓"), "{first}");
         key(&mut state, &s, KeyCode::Down);
@@ -12230,6 +12335,177 @@ mod tests {
             &keys,
         );
         assert_eq!(state.panel, Panel::Events);
+    }
+
+    #[test]
+    fn paging_keeps_one_line_of_context_in_short_panels() {
+        let s = demo();
+        for open in [
+            KeyCode::Char('?'),
+            KeyCode::Char('E'),
+            KeyCode::Char('U'),
+            KeyCode::Char('C'),
+            KeyCode::Enter,
+        ] {
+            let mut state = UiState::new();
+            select(&mut state, &s, "API documentation");
+            key(&mut state, &s, open);
+            let top = text(&render(&s, &mut state, 80, 8));
+            assert!(top.contains("1–4 of "), "{open:?}\n{top}");
+            key(&mut state, &s, KeyCode::PageDown);
+            let next = text(&render(&s, &mut state, 80, 8));
+            assert!(next.contains("4–7 of "), "{open:?}\n{next}");
+            key(&mut state, &s, KeyCode::PageUp);
+            assert_eq!(text(&render(&s, &mut state, 80, 8)), top, "{open:?}");
+        }
+    }
+
+    #[test]
+    fn paging_before_the_first_frame_uses_the_opening_height() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        key(&mut state, &s, KeyCode::PageDown);
+        let usage = text(&render(&s, &mut state, 80, 10));
+        assert!(usage.contains("6–11 of "), "{usage}");
+    }
+
+    #[test]
+    fn paging_help_leaves_a_panel_at_the_same_position() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        key(&mut state, &s, KeyCode::PageDown);
+        let usage = text(&render(&s, &mut state, 80, 10));
+        assert!(usage.contains("6–11 of "), "{usage}");
+        key(&mut state, &s, KeyCode::Char('?'));
+        render(&s, &mut state, 80, 10);
+        key(&mut state, &s, KeyCode::PageDown);
+        render(&s, &mut state, 80, 10);
+        key(&mut state, &s, KeyCode::Esc);
+        assert_eq!(text(&render(&s, &mut state, 80, 10)), usage);
+        key(&mut state, &s, KeyCode::PageDown);
+        let next = text(&render(&s, &mut state, 80, 10));
+        assert!(next.contains("11–16 of "), "{next}");
+    }
+
+    #[test]
+    fn paging_through_a_resize_keeps_the_edge_line_visible() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('?'));
+        render(&s, &mut state, 80, 10);
+        key(&mut state, &s, KeyCode::PageDown);
+        let help = text(&render(&s, &mut state, 80, 20));
+        assert!(help.contains("6–21 of "), "{help}");
+        key(&mut state, &s, KeyCode::PageDown);
+        let help = text(&render(&s, &mut state, 80, 20));
+        assert!(help.contains("21–36 of "), "{help}");
+        key(&mut state, &s, KeyCode::PageUp);
+        let help = text(&render(&s, &mut state, 80, 10));
+        assert!(help.contains("16–21 of "), "{help}");
+    }
+
+    #[test]
+    fn paging_after_help_uses_the_last_range_the_reader_saw() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let usage = text(&render(&s, &mut state, 80, 14));
+        assert!(usage.contains("1–10 of "), "{usage}");
+        key(&mut state, &s, KeyCode::Char('?'));
+        let help = text(&render(&s, &mut state, 80, 20));
+        assert!(help.contains("HELP"), "{help}");
+        key(&mut state, &s, KeyCode::Esc);
+        key(&mut state, &s, KeyCode::PageDown);
+        let next = text(&render(&s, &mut state, 80, 20));
+        assert!(next.contains("10–25 of "), "{next}");
+    }
+
+    #[test]
+    fn paging_without_a_border_shows_the_range_next_to_the_title() {
+        let s = demo();
+        for (code, title) in [
+            ('U', "USAGE"),
+            ('C', "COVERAGE"),
+            ('E', "EVENTS"),
+            ('?', "HELP"),
+        ] {
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char(code));
+            let top = text(&render(&s, &mut state, 20, 5));
+            assert!(top.contains(title) && top.contains("1–2/"), "{top}");
+            key(&mut state, &s, KeyCode::PageDown);
+            let next = text(&render(&s, &mut state, 20, 5));
+            assert!(next.contains(title) && next.contains("2–3/"), "{next}");
+        }
+    }
+
+    #[test]
+    fn paging_keeps_the_session_name_when_the_range_gains_a_digit() {
+        let s = demo();
+        for (w, name) in [(40, "Debug Bluetooth pairing"), (34, "API documentation")] {
+            let mut state = UiState::new();
+            select(&mut state, &s, name);
+            key(&mut state, &s, KeyCode::Enter);
+            let title = |state: &mut UiState| lines(&render(&s, state, w, 6))[1].clone();
+            let first = title(&mut state);
+            assert!(first.contains(name) && first.contains("1–3/"), "{first}");
+            for _ in 0..4 {
+                key(&mut state, &s, KeyCode::PageDown);
+                let caption = title(&mut state);
+                assert!(caption.contains(name), "{caption}");
+            }
+            let later = title(&mut state);
+            assert!(later.contains("11/"), "{later}");
+            key(&mut state, &s, KeyCode::End);
+            let last = title(&mut state);
+            assert!(last.contains(name) && last.contains('/'), "{last}");
+            key(&mut state, &s, KeyCode::Home);
+            assert_eq!(title(&mut state), first);
+        }
+    }
+
+    #[test]
+    fn paging_narrow_details_keeps_a_name_and_a_position() {
+        let mut s = demo();
+        for (name, prefix) in [
+            ("Debug Bluetooth pairing", "Deb"),
+            ("東京で会議を開く", "東"),
+        ] {
+            s.agents[0].name = name.into();
+            let mut state = UiState::new();
+            select(&mut state, &s, name);
+            key(&mut state, &s, KeyCode::Enter);
+            for (code, position) in [
+                (KeyCode::Home, "2/"),
+                (KeyCode::PageDown, "3/"),
+                (KeyCode::End, "/"),
+            ] {
+                key(&mut state, &s, code);
+                let heading = &lines(&render(&s, &mut state, 20, 5))[1];
+                assert!(
+                    heading.contains("DETAILS")
+                        && heading.contains(prefix)
+                        && heading.contains('…')
+                        && heading.contains(position),
+                    "{heading}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn paging_back_from_end_keeps_fast_keys_in_order() {
+        let mut s = demo();
+        s.events.truncate(9);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('E'));
+        render(&s, &mut state, 80, 8);
+        key(&mut state, &s, KeyCode::End);
+        key(&mut state, &s, KeyCode::PageUp);
+        let t = text(&render(&s, &mut state, 80, 8));
+        assert!(t.contains("3–6 of 9"), "{t}");
     }
 
     #[test]
