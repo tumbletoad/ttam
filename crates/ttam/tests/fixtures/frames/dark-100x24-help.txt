@@ -16,7 +16,7 @@
  │ p            show or hide PLAN, the account usage                                              │ 
  │ e            show or hide EVENTS                                                               │ 
  │ h            show or hide HELPERS, the helper processes                                        │ 
- │ c            show or hide COVERAGE, the coverage notes                                         │ 
+ │ c / C        show or hide COVERAGE / read all notes, gaps first                                │ 
  │              Toggles last for this session. [panes] and [layout] in the configuration file set │ 
  │              the defaults, the order, which panes stay longest when space is short and the     │ 
  │              spacing. s edits them                                                             │ 
