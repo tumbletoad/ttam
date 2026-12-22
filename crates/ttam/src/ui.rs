@@ -556,7 +556,9 @@ fn event_loop(
     let mut input = Input::start()?;
     while !stop.load(Ordering::Acquire) {
         let now = Instant::now();
-        if now.duration_since(last_read) >= FRAME_TIME {
+        // A confirmation can arrive between frames. Use the latest published
+        // pass for it even if the next screen refresh is not due.
+        if state.kill_request.is_some() || now.duration_since(last_read) >= FRAME_TIME {
             let fresh = snapshot(shared)?;
             if (fresh.generation, fresh.captured_at_ms)
                 != (current.generation, current.captured_at_ms)
@@ -581,6 +583,7 @@ fn event_loop(
             dirty = true;
         }
         if state.start_kill_request(
+            &current,
             crate::confirm::spawn,
             ttam_core::kill::execute,
             &kill_done,
@@ -1800,6 +1803,7 @@ impl UiState {
     /// Whether the view changed.
     fn start_kill_request(
         &mut self,
+        snapshot: &Snapshot,
         spawn: crate::confirm::Spawn,
         act: fn(&ttam_core::kill::Target, Stop) -> ttam_core::platform::TerminateReport,
         done: &std::sync::mpsc::Sender<(String, bool)>,
@@ -1810,7 +1814,7 @@ impl UiState {
         };
         if self.kill_running {
             self.message = Some((crate::confirm::BUSY.into(), at_ms + 5_000, Role::Yellow));
-        } else {
+        } else if self.check_kill(&dialog, snapshot, at_ms) {
             match start_kill(spawn, act, dialog, done.clone()) {
                 Ok(()) => self.kill_running = true,
                 Err(text) => self.message = Some((text, at_ms + 10_000, Role::Red)),
@@ -1887,28 +1891,38 @@ impl UiState {
 
     fn reconcile(&mut self, snapshot: &Snapshot, at_ms: u64) {
         self.reconcile_selection(snapshot, at_ms);
-        if let Some(dialog) = self.kill.take() {
-            // The dialog stays open only while the same row still resolves
-            // to the same process.
-            let lineage = self.lineage.get().map_or(&[][..], Vec::as_slice);
-            let why = match ttam_core::kill::check_row(snapshot, &dialog.target.row_id, lineage) {
-                Ok(target) if target.process == dialog.target.process => {
-                    self.kill = Some(KillDialog { target, ..dialog });
-                    return;
-                }
-                Ok(_) => "its process changed".to_owned(),
-                Err(ttam_core::kill::Refusal::NoMatch(_)) => {
-                    crate::confirm::unobserved(snapshot, &dialog.target)
-                }
-                Err(refusal) => refusal.brief(),
-            };
-            self.kill_shown = None;
-            self.message = Some((
-                crate::confirm::cancelled(Some(&why)),
-                at_ms + 8_000,
-                Role::Yellow,
-            ));
+        if let Some(dialog) = self.kill.take()
+            && self.check_kill(&dialog, snapshot, at_ms)
+        {
+            self.kill = Some(dialog);
         }
+    }
+
+    /// Keep the offer fixed from the first frame through dispatch. A change
+    /// can arrive after y, when the dialog is no longer open.
+    fn check_kill(&mut self, dialog: &KillDialog, snapshot: &Snapshot, at_ms: u64) -> bool {
+        let offered = &dialog.target;
+        let now = self
+            .lineage
+            .get()
+            .ok_or(crate::confirm::NO_LINEAGE)
+            .and_then(|lineage| ttam_core::kill::check_row(snapshot, &offered.row_id, lineage));
+        let why = match now {
+            Ok(target) if crate::confirm::same_offer(offered, &target) => return true,
+            Ok(target) if target.process != offered.process => "its process changed".into(),
+            Ok(_) => "the session details changed".into(),
+            Err(ttam_core::kill::Refusal::NoMatch(_)) => {
+                crate::confirm::unobserved(snapshot, offered)
+            }
+            Err(refusal) => refusal.brief(),
+        };
+        self.kill_shown = None;
+        self.message = Some((
+            crate::confirm::cancelled(Some(&why)),
+            at_ms + 8_000,
+            Role::Yellow,
+        ));
+        false
     }
 
     fn step(&mut self, snapshot: &Snapshot, delta: isize, at_ms: u64) {
@@ -14741,7 +14755,7 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('x'));
         confirm_kill(&mut state, &s);
         let (done, results) = std::sync::mpsc::channel();
-        assert!(state.start_kill_request(joined, act, &done, NOW));
+        assert!(state.start_kill_request(&s, joined, act, &done, NOW));
         assert!(state.kill_running);
         state.kill_finished(results.try_recv().expect("the kill reported"), NOW);
         assert!(!state.kill_running);
@@ -14768,7 +14782,7 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('x'));
         confirm_kill(&mut state, &s);
         let (done, results) = std::sync::mpsc::channel();
-        assert!(state.start_kill_request(crate::confirm::tests::cannot_start, act, &done, NOW));
+        assert!(state.start_kill_request(&s, crate::confirm::tests::cannot_start, act, &done, NOW));
         assert_eq!(ACTED.load(Ordering::SeqCst), 0);
         assert!(results.try_recv().is_err());
         let frame = lines(&render(&s, &mut state, 80, 24));
@@ -14780,10 +14794,56 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('x'));
         assert!(state.kill.is_some(), "{:?}", state.message);
         confirm_kill(&mut state, &s);
-        assert!(state.start_kill_request(inline, act, &done, NOW));
+        assert!(state.start_kill_request(&s, inline, act, &done, NOW));
         assert_eq!(ACTED.load(Ordering::SeqCst), 1);
         state.kill_finished(results.try_recv().expect("the kill reported"), NOW);
         assert_eq!(state.message.unwrap().0, "ended pid 9001 (Garden planner)");
+    }
+
+    #[test]
+    fn an_incomplete_scan_cancels_even_a_queued_kill_before_its_worker_starts() {
+        let s = demo();
+        let mut state = kill_state(&s, "Garden planner");
+        key(&mut state, &s, KeyCode::Char('x'));
+        confirm_kill(&mut state, &s);
+        let owner = state.kill_request.as_ref().unwrap().target.process;
+        let mut partial = s.clone();
+        partial.unchecked_owners.insert(owner);
+        state.reconcile(&partial, NOW);
+        let (done, _) = std::sync::mpsc::channel();
+        state.start_kill_request(
+            &partial,
+            |_, _| panic!("started a worker after the scan lost track of the owner"),
+            |_, _| unreachable!(),
+            &done,
+            NOW,
+        );
+        assert!(!state.kill_running && state.kill_request.is_none());
+        assert_eq!(
+            state.message.as_ref().unwrap().0,
+            "kill cancelled: incomplete ownership scan"
+        );
+        key(&mut state, &partial, KeyCode::Char('x'));
+        assert!(state.kill.is_none());
+        key(&mut state, &s, KeyCode::Char('x'));
+        assert!(state.kill.is_some());
+    }
+
+    #[test]
+    fn a_dialog_cannot_silently_change_which_other_sessions_would_end() {
+        let mut s = ttam_core::kill::test_support::snapshot();
+        let mut state = kill_state(&s, "name codex");
+        key(&mut state, &s, KeyCode::Char('x'));
+        render(&s, &mut state, 80, 24);
+        let offered = &state.kill.as_ref().unwrap().target;
+        let row = s.agents.iter_mut().find(|a| a.id == "codex-child").unwrap();
+        row.id.push_str("-replacement");
+        let now = ttam_core::kill::check_row(&s, &offered.row_id, &[]).unwrap();
+        assert_eq!(now.ends_with.total(), offered.ends_with.total());
+        assert_ne!(now.ends_with, offered.ends_with);
+        state.reconcile(&s, NOW);
+        assert!(state.kill.is_none() && state.kill_shown.is_none());
+        assert!(state.message.unwrap().0.starts_with("kill cancelled"));
     }
 
     #[test]
