@@ -1765,16 +1765,23 @@ impl UiState {
         self.viewport.saturating_sub(1).max(1) as isize
     }
 
-    fn reconcile(&mut self, snapshot: &Snapshot, at_ms: u64) {
-        if let Some(id) = &self.selected_id {
-            let view = View::build(snapshot, &self.filter, at_ms);
-            if !view.selectable().any(|(_, candidate)| candidate == id) {
-                self.selected_id = None;
-                if self.panel == Panel::Details {
-                    self.panel = Panel::None;
-                }
-            }
+    fn reconcile_selection(&mut self, snapshot: &Snapshot, at_ms: u64) {
+        let Some(id) = &self.selected_id else { return };
+        let selected = snapshot.agents.iter().find(|a| &a.id == id);
+        let query = self.filter.trim().to_lowercase();
+        if selected
+            .is_some_and(|a| query.is_empty() || matches_filter(a, Shown::of(a, at_ms), &query))
+        {
+            return;
         }
+        self.selected_id = None;
+        if self.panel == Panel::Details {
+            self.panel = Panel::None;
+        }
+    }
+
+    fn reconcile(&mut self, snapshot: &Snapshot, at_ms: u64) {
+        self.reconcile_selection(snapshot, at_ms);
         if let Some(dialog) = self.kill.take() {
             // The dialog stays open only while the same row still resolves
             // to the same process.
@@ -1938,7 +1945,7 @@ impl UiState {
                 }
                 _ => return InputResult::Ignored,
             }
-            self.reconcile(snapshot, at_ms);
+            self.reconcile_selection(snapshot, at_ms);
             return InputResult::Changed;
         }
         if self.panel != Panel::None {
@@ -2148,8 +2155,7 @@ struct View<'a> {
 
 impl<'a> View<'a> {
     fn build(s: &'a Snapshot, filter: &str, at_ms: u64) -> Self {
-        let query = filter.to_lowercase();
-        let terms: Vec<_> = query.split_whitespace().collect();
+        let query = filter.trim().to_lowercase();
         let shown: Vec<Shown> = s.agents.iter().map(|a| Shown::of(a, at_ms)).collect();
         let by_id: HashMap<&str, usize> = s
             .agents
@@ -2238,13 +2244,13 @@ impl<'a> View<'a> {
                     children.entry(parent).or_default().push(index);
                 }
             }
-            let included = if terms.is_empty() {
+            let included = if query.is_empty() {
                 members_set
             } else {
                 let mut hits: HashSet<usize> = members
                     .iter()
                     .copied()
-                    .filter(|&i| matches_filter(&s.agents[i], shown[i], &terms))
+                    .filter(|&i| matches_filter(&s.agents[i], shown[i], &query))
                     .collect();
                 // Only ancestors added here are context. A previous visit
                 // ends the walk even on malformed parent cycles.
@@ -2473,7 +2479,7 @@ fn append_tree(
 
 /// Every term must belong to this agent. Keep both the recorded strings and
 /// the labels a user can copy from SURFACE, MODEL and LAST ACTIVITY.
-fn matches_filter(agent: &Agent, shown: Shown, terms: &[&str]) -> bool {
+fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
     let labels = [
         agent.name.as_str(),
         agent.provider.label(),
@@ -2506,7 +2512,7 @@ fn matches_filter(agent: &Agent, shown: Shown, terms: &[&str]) -> bool {
     ]
     .join(" ")
     .to_lowercase();
-    terms.iter().all(|term| labels.contains(term))
+    query.split_whitespace().all(|term| labels.contains(term))
 }
 
 /// Tree connectors: `├─ └─ │`.
@@ -3101,6 +3107,10 @@ fn draw(
         .is_some_and(|(_, until, _)| *until <= at_ms)
     {
         state.message = None;
+    }
+    // A reported session can turn quiet between collections.
+    if !state.filter.is_empty() {
+        state.reconcile_selection(snapshot, at_ms);
     }
     let view = View::build(snapshot, &state.filter, at_ms);
     // Below five lines no table row fits under the bars and the header.
@@ -6719,7 +6729,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("↑↓ j k", "select a session; DETAILS shows it and the list scrolls with it".into()),
         Pair("PgUp PgDn", "move one page".into()),
         Pair("Home End", "first or last session".into()),
-        Pair("/", "filter by all words on one agent, e.g. codex working".into()),
+        Pair("/", "filter by name, project, model, state, provider or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
@@ -10302,6 +10312,53 @@ mod tests {
         // Edit belongs to the parent, not the explorer below it.
         assert!(hits("edit endpoints").is_empty());
         assert_eq!(hits("  "), hits(""));
+    }
+
+    #[test]
+    fn a_matching_parent_and_child_are_both_selectable() {
+        let s = demo();
+        let mut state = UiState::new();
+        state.filter = "codex working".into();
+        for (code, name) in [
+            (KeyCode::Home, "API documentation"),
+            (KeyCode::End, "Map endpoints"),
+        ] {
+            key(&mut state, &s, code);
+            let buf = render(&s, &mut state, 160, 36);
+            let t = text(&buf);
+            assert!(t.contains("2 of 17 · Esc clears"), "{t}");
+            assert!(selected_line(&buf).unwrap().contains(name), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_quiet_row_leaves_a_working_filter_between_collections() {
+        let mut s = demo();
+        let child = s
+            .agents
+            .iter_mut()
+            .find(|a| a.name == "Map endpoints")
+            .unwrap();
+        child.liveness = Liveness::Reported;
+        child.last_activity_ms = Some(NOW);
+        let mut state = UiState::new();
+        state.filter = "working endpoints".into();
+        key(&mut state, &s, KeyCode::Home);
+        key(&mut state, &s, KeyCode::Enter);
+        assert!(text(&render(&s, &mut state, 100, 24)).contains("Map endpoints"));
+        let buf = render_with(
+            &s,
+            &mut state,
+            &ctx(Palette::Dark, false),
+            100,
+            24,
+            NOW + QUIET_AFTER_MS,
+        );
+        let t = text(&buf);
+        assert!(
+            state.selected_id.is_none() && t.contains("No sessions match"),
+            "{t}"
+        );
     }
 
     #[test]

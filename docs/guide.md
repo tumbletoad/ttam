@@ -158,10 +158,11 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `?` | help |
 | `q`, Ctrl-C | quit |
 
-Try `/codex working` or `/T3 Code waiting`. Each word matches part of the same agent's name,
+Try `/codex working` or `/T3 Code edit`. Each word matches part of the same agent's name,
 project, model, state, provider, profile, surface, tool, session ID or PID, in any order and
 without regard to case. Enter keeps the filter and Esc clears it. Parents that do not match
-stay visible with dim names. The count lists them separately and selection skips them.
+stay visible with dim names. Selection skips them and the count lists them separately
+when there is room.
 
 The live view also ends when its terminal closes, and on SIGTERM or SIGHUP.
 

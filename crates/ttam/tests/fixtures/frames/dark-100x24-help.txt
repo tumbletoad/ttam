@@ -10,7 +10,7 @@
  │ ↑↓ j k       select a session; DETAILS shows it and the list scrolls with it                   │ 
  │ PgUp PgDn    move one page                                                                     │ 
  │ Home End     first or last session                                                             │ 
- │ /            filter by name, project, model, state, provider or PID                            │ 
+ │ /            filter by name, project, model, state, provider or PID. Try /codex working        │ 
  │ Esc          clear the filter, close a panel, or clear the selection, which hides DETAILS      │ 
  │ Enter        full details for the selected session                                             │ 
  │ p            show or hide PLAN, the account usage                                              │ 
