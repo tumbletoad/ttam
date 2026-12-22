@@ -2736,6 +2736,35 @@ pub(crate) mod tests {
     };
 
     #[test]
+    fn a_possible_codex_option_value_cannot_certify_a_cli_process() {
+        let check = |args: &[&str]| {
+            let words = args.iter().map(std::ffi::OsString::from).collect();
+            codex_kill_check(CODEX_KEY, Ok((CODEX_KEY.started, words))).1
+        };
+        for word in ["exec", "e", "resume", "fork"] {
+            for server in ["app-server", "mcp-server", "some-future-host"] {
+                let result = check(&["codex", "--new-option", word, server]);
+                assert!(
+                    matches!(result, Err(crate::kill::Refusal::Unverified(..))),
+                    "{word} before {server}: {result:?}"
+                );
+            }
+        }
+        assert!(check(&["codex", "-z", "exec", "--profile", "work", "app-server"]).is_err());
+        assert!(check(&["codex", "--opt", "e", "--another", "fork", "daemon"]).is_err());
+        // A prompt can itself be the name of a server.
+        for args in [
+            &["codex", "exec", "app-server"][..],
+            &["codex", "--profile", "exec", "resume", "app-server"],
+            &["codex", "--new-option=value", "exec", "app-server"],
+            &["codex", "--new-flag", "exec", "fix the tests"],
+            &["codex", "--new-flag", "exec", "--", "app-server"],
+        ] {
+            assert!(check(args).is_ok(), "{args:?}");
+        }
+    }
+
+    #[test]
     fn arguments_read_from_another_process_on_the_pid_are_not_known_and_kill_refuses() {
         let key = CODEX_KEY;
         // The arguments a CLI shows, read from a process that held the PID
@@ -2911,6 +2940,14 @@ pub(crate) mod tests {
             let _ = child.kill();
             let _ = child.wait();
         }
+        // The test runner takes exec as the value of --skip. TTAM cannot
+        // know whether it names a command or belongs to the option.
+        let mut ambiguous = start(&["--skip", "exec", "app-server"]);
+        let refusal = refusal_by_arguments_now(key(&ambiguous), Provider::Codex);
+        let alive = ambiguous.try_wait().unwrap().is_none();
+        let _ = ambiguous.kill();
+        let _ = ambiguous.wait();
+        assert!(alive && refusal.is_some(), "{refusal:?}");
     }
 
     // Re-executed only by `Sleeper::spinning`. Not a real test.
