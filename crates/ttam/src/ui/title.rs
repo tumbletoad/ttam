@@ -1,98 +1,26 @@
-//! The terminal's title while the live view runs. A tab or a task bar shows
-//! it while the view itself is out of sight. TTAM's own goes with the view, and
-//! the one from before comes back where the terminal has kept it.
+//! The terminal's title while the live view runs. A tab or the task bar shows
+//! it while the view itself is out of sight. Only on Windows: a console tells
+//! its title, so the one from before surely comes back. A Unix terminal tells
+//! no program its title, and not every one keeps it.
 
-use std::io::{self, Write};
 use std::sync::{Mutex, PoisonError};
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, GetLastError, SetLastError};
+use windows_sys::Win32::System::Console::{GetConsoleTitleW, SetConsoleTitleW};
 
-/// The title from before, from [`take`] to [`give_back`].
-static BEFORE: Mutex<Option<Before>> = Mutex::new(None);
+/// The longest title a console keeps, in UTF-16 units.
+const LONGEST: usize = 64 * 1024;
 
-/// A Unix terminal keeps it on a stack of its own, if it has one, and tells no
-/// program either.
-#[cfg(not(windows))]
-struct Before;
+/// NUL-terminated UTF-16.
+#[derive(Debug, PartialEq)]
+struct Title(Vec<u16>);
 
-/// A Windows console tells it, and has no stack.
-#[cfg(windows)]
-struct Before(console::Title);
-
-#[cfg(not(windows))]
-impl Before {
-    fn kept(out: &mut impl Write) -> io::Result<Option<Self>> {
-        out.write_all(b"\x1b[22;0t")?;
-        out.flush()?;
-        Ok(Some(Self))
-    }
-
-    fn restore(self, out: &mut impl Write) -> io::Result<()> {
-        // A terminal without the stack ignores the second sequence, and some
-        // with one keep nothing where there was no title. The first takes
-        // TTAM's away in these too.
-        out.write_all(b"\x1b]0;\x07\x1b[23;0t")?;
-        out.flush()
-    }
-}
-
-#[cfg(windows)]
-impl Before {
-    fn kept(_: &mut impl Write) -> io::Result<Option<Self>> {
-        Ok(console::title().map(Self))
-    }
-
-    fn restore(self, _: &mut impl Write) -> io::Result<()> {
-        console::set_title(&self.0)
-    }
-}
-
-/// Keep the title for [`give_back`]. False when it cannot be read: then it
-/// stays as it is.
-pub(super) fn take(out: &mut impl Write) -> io::Result<bool> {
-    let before = Before::kept(out)?;
-    let kept = before.is_some();
-    *BEFORE.lock().unwrap_or_else(PoisonError::into_inner) = before;
-    Ok(kept)
-}
-
-/// Put `title` in place of the one kept.
-#[cfg(not(windows))]
-pub(super) fn show(out: &mut impl Write, title: &str) -> io::Result<()> {
-    write!(out, "\x1b]0;{title}\x07")?;
-    out.flush()
-}
-
-#[cfg(windows)]
-pub(super) fn show(_: &mut impl Write, title: &str) -> io::Result<()> {
-    console::set_title(&console::Title::new(title))
-}
-
-/// Take TTAM's title away and give the kept one back, once.
-pub(super) fn give_back(out: &mut impl Write) -> io::Result<()> {
-    let before = BEFORE.lock().unwrap_or_else(PoisonError::into_inner).take();
-    before.map_or(Ok(()), |before| before.restore(out))
-}
-
-#[cfg(windows)]
-mod console {
-    use std::io;
-    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, GetLastError, SetLastError};
-    use windows_sys::Win32::System::Console::{GetConsoleTitleW, SetConsoleTitleW};
-
-    /// The longest title a console keeps, in UTF-16 units.
-    const LONGEST: usize = 64 * 1024;
-
-    /// NUL-terminated UTF-16.
-    #[derive(Debug, PartialEq)]
-    pub(super) struct Title(Vec<u16>);
-
-    impl Title {
-        pub(super) fn new(title: &str) -> Self {
-            Self(title.encode_utf16().chain([0]).collect())
-        }
+impl Title {
+    fn new(title: &str) -> Self {
+        Self(title.encode_utf16().chain([0]).collect())
     }
 
     /// The console's title in full, or none when it cannot be read.
-    pub(super) fn title() -> Option<Title> {
+    fn read() -> Option<Self> {
         let mut title = vec![0u16; 1024];
         loop {
             // SAFETY: the buffer is valid for the length given with it.
@@ -108,7 +36,7 @@ mod console {
             // A title that fills the buffer may have been cut to it.
             if length + 1 < title.len() {
                 title.truncate(length + 1);
-                return Some(Title(title));
+                return Some(Self(title));
             }
             if title.len() > LONGEST {
                 return None;
@@ -117,12 +45,36 @@ mod console {
         }
     }
 
-    pub(super) fn set_title(title: &Title) -> io::Result<()> {
+    /// Whether the console took it.
+    fn write(&self) -> bool {
         // SAFETY: a title ends with a NUL.
-        match unsafe { SetConsoleTitleW(title.0.as_ptr()) } {
-            0 => Err(io::Error::last_os_error()),
-            _ => Ok(()),
-        }
+        unsafe { SetConsoleTitleW(self.0.as_ptr()) != 0 }
+    }
+}
+
+/// The title from before and TTAM's own, from the first [`show`] to
+/// [`give_back`].
+static SHOWN: Mutex<Option<(Title, String)>> = Mutex::new(None);
+
+/// Show `title`. A title from before that cannot be read stays.
+pub(super) fn show(title: String) {
+    let mut shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if shown.is_none() {
+        *shown = Title::read().map(|before| (before, String::new()));
+    }
+    if let Some((_, own)) = shown.as_mut()
+        && *own != title
+        && Title::new(&title).write()
+    {
+        *own = title;
+    }
+}
+
+/// Give back the title from before, once.
+pub(super) fn give_back() {
+    let shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some((before, _)) = shown {
+        before.write();
     }
 }
 
@@ -130,25 +82,7 @@ mod console {
 mod tests {
     use super::*;
 
-    /// The one title of before comes back however often the terminal is given
-    /// back: after a panic that is twice, and the stack may hold another
-    /// program's title.
-    #[cfg(not(windows))]
-    #[test]
-    fn the_title_goes_and_the_one_from_before_comes_back_once() {
-        let mut out = Vec::new();
-        assert!(take(&mut out).unwrap());
-        show(&mut out, "2 waiting · TTAM").unwrap();
-        give_back(&mut out).unwrap();
-        give_back(&mut out).unwrap();
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "\x1b[22;0t\x1b]0;2 waiting · TTAM\x07\x1b]0;\x07\x1b[23;0t"
-        );
-    }
-
     /// In a child, whose console is its own and has no window.
-    #[cfg(windows)]
     #[test]
     fn a_console_gets_its_title_back_whole() {
         use std::os::windows::process::CommandExt;
@@ -165,21 +99,24 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
     #[test]
     #[ignore = "a child of a_console_gets_its_title_back_whole, which gives it a console of its own"]
     fn console_child() {
-        let mut out = io::sink();
+        let own = |title: &str| assert_eq!(Title::read(), Some(Title::new(title)));
         for before in ["", "before", &"é".repeat(1023), &"long ".repeat(2_000)] {
-            let before = console::Title::new(before);
-            console::set_title(&before).unwrap();
-            assert_eq!(console::title().as_ref(), Some(&before));
-            assert!(take(&mut out).unwrap());
-            show(&mut out, "2 waiting · TTAM").unwrap();
-            let shown = console::title();
-            assert_eq!(shown, Some(console::Title::new("2 waiting · TTAM")));
-            give_back(&mut out).unwrap();
-            assert_eq!(console::title(), Some(before));
+            assert!(Title::new(before).write());
+            own(before);
+            for count in ["2 waiting · TTAM", "TTAM"] {
+                show(count.into());
+                own(count);
+            }
+            give_back();
+            own(before);
+            // After a panic the terminal is given back twice, and by then the
+            // title may be another program's.
+            assert!(Title::new("another's").write());
+            give_back();
+            own("another's");
         }
     }
 }

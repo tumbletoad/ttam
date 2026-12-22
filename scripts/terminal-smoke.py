@@ -134,13 +134,9 @@ def case(binary, mode):
         assert code == "0", f"exit status {code}"
         assert restored == "1", "terminal attributes were not restored"
         assert b"\x1b[?1049l" in output, "alternate screen was not restored"
-        assert 0 <= output.find(b"\x1b[22;0t") < output.find(b"\x1b]0;"), "the title was not kept before the first of the view"
-        assert "\x1b]0;2 waiting · 7 working · TTAM\x07".encode() in output, "the title counts nobody"
-        cleared = output.rfind(b"\x1b]0;")
-        assert output.startswith(b"\x1b]0;\x07\x1b[23;0t", cleared) and output.count(b"\x1b[23;0t") == 1, "the title was not cleared and restored once, last"
         if mode == "keys":
             assert left == b"after quit\n".hex(), f"input typed after quitting was taken, left: {left}"
-        return {"case": mode, "exit": 0, "attributes_restored": True, "alternate_screen_restored": True, "title_restored": True}
+        return {"case": mode, "exit": 0, "attributes_restored": True, "alternate_screen_restored": True}
     finally:
         if leader.poll() is None:
             try:

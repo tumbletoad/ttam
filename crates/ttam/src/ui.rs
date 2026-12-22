@@ -46,6 +46,7 @@ use unicode_segmentation::UnicodeSegmentation;
 mod blocks;
 mod plan;
 mod settings;
+#[cfg(windows)]
 mod title;
 #[cfg(test)]
 mod web_cells;
@@ -293,10 +294,8 @@ pub fn run(shared: Arc<Mutex<Snapshot>>, stop: Arc<AtomicBool>, options: UiOptio
     let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
         // Raw mode is on, so a bounded background query cannot echo.
         let detected = detect_palette(&options.theme, true);
-        let titled =
-            title::take(&mut io::stdout()).context("could not keep the terminal's title")?;
         let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-        let result = event_loop(&mut terminal, &shared, &stop, &options, detected, titled);
+        let result = event_loop(&mut terminal, &shared, &stop, &options, detected);
         // Once the terminal is gone this fails, and ratatui's drop reports
         // that with eprintln!, which panics when standard error is that
         // terminal. Forgetting it leaks its buffers once; the guard shows the
@@ -357,7 +356,8 @@ impl TerminalGuard {
 
 fn restore_terminal() {
     let _ = disable_raw_mode();
-    let _ = title::give_back(&mut io::stdout());
+    #[cfg(windows)]
+    title::give_back();
     let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
 }
 
@@ -366,7 +366,8 @@ impl Drop for TerminalGuard {
         if self.raw {
             let _ = disable_raw_mode();
         }
-        let _ = title::give_back(&mut io::stdout());
+        #[cfg(windows)]
+        title::give_back();
         if self.alternate {
             let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
         }
@@ -527,7 +528,6 @@ fn event_loop(
     stop: &AtomicBool,
     options: &UiOptions,
     detected: Detected,
-    titled: bool,
 ) -> Result<()> {
     let mut ctx = ViewContext {
         theme: Theme::new(detected.palette),
@@ -553,7 +553,6 @@ fn event_loop(
     let mut current = snapshot(shared)?;
     state.reconcile(&current, now_ms());
     let mut dirty = true;
-    let mut title = titled.then(String::new);
     let mut last_frame = Instant::now()
         .checked_sub(FRAME_TIME)
         .unwrap_or_else(Instant::now);
@@ -597,17 +596,11 @@ fn event_loop(
         }
         let wall = now_ms();
         if wall / 1000 != last_second {
-            // Clock, ages, countdowns, the stale counter and what the title
-            // counts move each second.
+            // Clock, ages, countdowns and the stale counter move each second.
             last_second = wall / 1000;
             dirty = true;
-            if let Some(title) = &mut title {
-                let text = title_text(&current, wall, options.interval);
-                if text != *title {
-                    title::show(&mut io::stdout(), &text)?;
-                    *title = text;
-                }
-            }
+            #[cfg(windows)]
+            title::show(title_text(&current, wall, options.interval));
         }
         if wall.saturating_sub(last_offset) >= 60_000 {
             ctx.utc_offset_s = local_offset_seconds(wall);
@@ -769,6 +762,7 @@ fn is_stale(snapshot: &Snapshot, at_ms: u64, interval: Duration) -> bool {
 
 /// The terminal's title: how many sessions wait for you and work, as the top
 /// bar counts them, before the name, which a narrow tab cuts.
+#[cfg(any(windows, test))]
 fn title_text(snapshot: &Snapshot, at_ms: u64, interval: Duration) -> String {
     if is_stale(snapshot, at_ms, interval) {
         return "stale · TTAM".into();
