@@ -11015,29 +11015,94 @@ mod tests {
         assert!(!once.contains("account and Fable"), "{once}");
     }
 
+    // The provider can give the same reason for the account and for
+    // one of its windows. Only the latter ends at the reset.
+    fn policy_reading(also_account: bool) -> ttam_core::model::AccountReading {
+        let read = NOW - 30 * 60_000;
+        let mut account = demo().account_usage.remove(0);
+        account.windows.clear();
+        account.observed_at_ms = Some(read);
+        let mut window = ttam_core::demo::window(None, 100.0, 300, Some(NOW), read);
+        window.limited = Some("organization_policy".into());
+        if also_account {
+            account.status.limited.clone_from(&window.limited);
+        }
+        let mut reading = ttam_core::model::AccountReading::new(account);
+        reading.observe(read, [window]);
+        reading
+    }
+
     #[test]
-    fn plain_reports_drop_a_repeated_limit_when_its_window_expires() {
+    fn plain_reports_drop_only_the_window_limit_when_its_window_expires() {
+        let mut s = Snapshot::empty();
+        s.captured_at_ms = NOW;
+        for also_account in [false, true] {
+            let reading = policy_reading(also_account);
+            for at in [NOW - 1, NOW, NOW + 1] {
+                s.usage_at_ms = Some(at);
+                s.account_usage = vec![reading.resolve(at)];
+                let limited = also_account || at < NOW;
+                assert_eq!(s.account_usage[0].status.limited.is_some(), limited);
+                let once = format_once(&s);
+                let usage = format_usage_with(&s.account_usage, at, &|_| 0);
+                for report in [once, usage] {
+                    assert_eq!(
+                        report.matches("organization policy").count(),
+                        usize::from(limited),
+                        "account {also_account}, time {at}\n{report}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn plain_reports_name_a_second_active_limit_even_after_the_first_resets() {
+        let mut reading = policy_reading(false);
+        let read = NOW - 30 * 60_000;
+        let mut week = ttam_core::demo::window(None, 100.0, 10_080, Some(NOW + 60_000), read);
+        week.limited = Some("weekly_limit".into());
+        reading.observe(read, [week]);
+        let mut s = Snapshot::empty();
+        s.captured_at_ms = NOW;
+        for at in [NOW - 1, NOW] {
+            s.usage_at_ms = Some(at);
+            s.account_usage = vec![reading.resolve(at)];
+            let once = format_once(&s);
+            let usage = format_usage_with(&s.account_usage, at, &|_| 0);
+            assert!(once.contains("limited: weekly limit"), "{once}");
+            assert!(usage.contains("limit reached: weekly limit"), "{usage}");
+            assert_eq!(
+                once.contains("limited: organization policy"),
+                at < NOW,
+                "{once}"
+            );
+            assert_eq!(
+                usage.contains("limit reached: organization policy"),
+                at < NOW,
+                "{usage}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_view_held_across_reset_keeps_only_the_independent_account_policy() {
         let mut s = demo();
-        s.account_usage.truncate(1);
-        let reports = |s: &Snapshot, reason: &str| {
-            let once = format_once(s);
-            let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
-            [
-                once.matches(&format!("limited: {reason}")).count(),
-                usage.matches(&format!("limit reached: {reason}")).count(),
-            ]
-        };
-        let account = &mut s.account_usage[0];
-        account.windows[0].limited = Some("synthetic_lock".into());
-        account.status.limited = account.windows[0].limited.clone();
-        account.windows[1].limited = Some("weekly_limit".into());
-        assert_eq!(reports(&s, "synthetic lock"), [1, 1]);
-        s.account_usage[0].windows[0].resets_at_ms = Some(NOW);
-        assert_eq!(reports(&s, "synthetic lock"), [0, 0]);
-        assert_eq!(reports(&s, "weekly limit"), [1, 1]);
-        // A separate account-wide reason survives a window reset.
-        s.account_usage[0].windows[0].limited = None;
-        assert_eq!(reports(&s, "synthetic lock"), [1, 1]);
+        s.usage_at_ms = Some(NOW - 1);
+        for also_account in [false, true] {
+            s.account_usage = vec![policy_reading(also_account).resolve(NOW - 1)];
+            assert_eq!(
+                s.account_usage[0].status.limited.as_deref(),
+                Some("organization_policy")
+            );
+            let plan = plan_pane(&s, 120).join("\n");
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char('U'));
+            let details = text(&render(&s, &mut state, 120, 40));
+            for view in [plan, details] {
+                assert_eq!(view.contains("organization policy"), also_account, "{view}");
+            }
+        }
     }
 
     #[test]
