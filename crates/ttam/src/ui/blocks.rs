@@ -4,8 +4,8 @@
 
 use super::plan::{
     Account, ResetsCell, State, WindowState, account_name, credits_cell, extra_cell, limit_label,
-    limit_text, own_limit, own_periods, period_name, reached_reason, read_age, scopes, tier_label,
-    unusable_text, window_for, window_lag, window_state, windows_of,
+    limit_text, own_limit, own_periods, passed, period_name, reached_reason, read_age, runs_out,
+    scopes, tier_label, unusable_text, window_for, window_lag, window_state, windows_of,
 };
 use super::*;
 
@@ -20,6 +20,8 @@ const SLOT_MIN: usize = 8;
 /// The label slot of a block at its narrowest, which gives a head room for
 /// a name, a plan and a state in compact words.
 const SLOT: usize = 20;
+/// The most cells a forecast takes: `out in 2d18h`.
+const OUT: usize = 12;
 /// The cells a state's age is fitted as, so a ticking age moves nothing.
 const AGE: usize = 5;
 /// The narrowest a name is cut to.
@@ -32,6 +34,9 @@ pub(super) struct Limit {
     /// `✗ `, `○ ` or blank, in two cells.
     pub(super) mark: Seg,
     pub(super) label: String,
+    /// The time until the limit runs out at its rate so far, where that is
+    /// well before its reset.
+    pub(super) out: Option<String>,
     /// The meter, the share and the reset, with a cell before each.
     pub(super) figure: Vec<Seg>,
 }
@@ -55,7 +60,11 @@ impl Limit {
                     t.s(Role::Text)
                 };
                 (
-                    meter(pct / 100.0, METER, t),
+                    tick(
+                        meter(pct / 100.0, METER, t),
+                        window.and_then(passed).filter(|_| !reached),
+                        t,
+                    ),
                     seg(format!("{:>4}", format!("{pct:.0}%")), style),
                     seg(
                         format!("{:<5}", reset_in.map(age).unwrap_or_default()),
@@ -94,6 +103,9 @@ impl Limit {
         Self {
             mark,
             label,
+            out: window
+                .and_then(|w| runs_out(entry, w, at_ms))
+                .map(|at| age(at - at_ms)),
             figure,
         }
     }
@@ -269,8 +281,18 @@ impl Block {
         let mut lines = vec![self.head(width, t)];
         for limit in &self.limits {
             let label = truncate(&limit.label, slot);
-            let pad = " ".repeat(slot.saturating_sub(tw(&label)));
-            let mut line = vec![limit.mark.clone(), seg(label + &pad, t.s(Role::Subtle))];
+            // Beside the meter, in the room the label leaves.
+            let forms = limit.out.iter();
+            let out = forms
+                .flat_map(|out| [format!("out in {out}"), format!("~{out}")])
+                .find(|out| tw(&label) + 1 + tw(out) <= slot)
+                .unwrap_or_default();
+            let pad = " ".repeat(slot.saturating_sub(tw(&label) + tw(&out)));
+            let mut line = vec![
+                limit.mark.clone(),
+                seg(label + &pad, t.s(Role::Subtle)),
+                seg(out, t.s(Role::Yellow)),
+            ];
             line.extend(limit.figure.iter().cloned());
             lines.push(line);
         }
@@ -297,6 +319,28 @@ impl Block {
         }
         lines
     }
+}
+
+/// The meter with `│` in the cell its window had reached when it was read: a
+/// share filled beyond it is used faster than the time passes.
+fn tick(meter: Vec<Seg>, passed: Option<f64>, t: Theme) -> Vec<Seg> {
+    let Some(passed) = passed else { return meter };
+    let at = ((passed * METER as f64) as usize).min(METER - 1);
+    let mut segs = Vec::new();
+    let mut x = 0;
+    for part in meter {
+        let cells: Vec<char> = part.text.chars().collect();
+        let end = x + cells.len();
+        if (x..end).contains(&at) {
+            let run = |cells: &[char]| seg(cells.iter().collect::<String>(), part.style);
+            let (before, after) = (&cells[..at - x], &cells[at - x + 1..]);
+            segs.extend([run(before), seg("│", t.s(Role::Text)), run(after)]);
+        } else {
+            segs.push(part);
+        }
+        x = end;
+    }
+    segs
 }
 
 /// The label slot of a block `width` cells wide.
@@ -362,6 +406,13 @@ fn natural(blocks: &[Block]) -> usize {
     longest.max(SLOT) + LINE
 }
 
+/// The width at which the longest label of `blocks` has room for a forecast
+/// in words beside it.
+fn widest(blocks: &[Block]) -> usize {
+    let longest = blocks.iter().map(Block::label_w).max().unwrap_or(0);
+    (longest + 1 + OUT).max(SLOT) + LINE
+}
+
 /// The blocks of a pane and where they stand.
 pub(super) struct PlanPane {
     pub(super) blocks: Vec<Block>,
@@ -372,16 +423,15 @@ pub(super) struct PlanPane {
 
 impl PlanPane {
     /// Each block takes its share of the `inner` cells, up to the width its
-    /// longest label needs; what is left stays open at the right.
+    /// longest line needs; what is left stays open at the right.
     pub(super) fn of(accounts: &[Account<'_>], inner: usize, at_ms: u64, t: Theme) -> Self {
         let blocks: Vec<Block> = accounts.iter().map(|a| Block::of(a, at_ms, t)).collect();
-        let natural = natural(&blocks);
-        let columns = columns(blocks.len(), inner, natural);
+        let columns = columns(blocks.len(), inner, natural(&blocks));
         let share = inner.saturating_sub(GAP * (columns - 1)) / columns;
         Self {
-            blocks,
             columns,
-            width: share.min(natural),
+            width: share.min(widest(&blocks)),
+            blocks,
         }
     }
 
@@ -538,7 +588,7 @@ mod tests {
                 let mut buf = Buffer::empty(area);
                 pane.draw(&mut buf, area, true, t());
                 let (columns, width) = (pane.columns, pane.width);
-                let widest = natural(&pane.blocks);
+                let widest = widest(&pane.blocks);
                 let used = columns * width + GAP * (columns - 1);
                 // At their widest, or sharing the width with less than a
                 // cell per column left over.
@@ -550,7 +600,8 @@ mod tests {
                 for (band, height) in pane.blocks.chunks(columns).zip(pane.bands()) {
                     for row in y..y + height {
                         let rules = (3..area.width - 1)
-                            .filter(|&x| buf[(x, row as u16)].symbol() == "│")
+                            .map(|x| &buf[(x, row as u16)])
+                            .filter(|c| c.symbol() == "│" && Some(c.fg) == t().color(Role::Track))
                             .count();
                         assert_eq!(rules, band.len() - 1, "{terminal}: row {row}");
                     }
@@ -683,8 +734,11 @@ mod tests {
                 let meter = 2 + slot(width) + 1;
                 for line in &all[1..=block.limits.len()] {
                     let cells: Vec<char> = line.chars().collect();
-                    assert!(matches!(cells[meter], '━' | '╌'), "{line}");
-                    assert!(matches!(cells[meter + METER - 1], '━' | '╌'), "{line}");
+                    assert!(matches!(cells[meter], '━' | '╌' | '│'), "{line}");
+                    assert!(
+                        matches!(cells[meter + METER - 1], '━' | '╌' | '│'),
+                        "{line}"
+                    );
                     assert_eq!(cells[meter + METER], ' ', "{line}");
                 }
             }
@@ -765,6 +819,139 @@ mod tests {
         entry.status.limited = Some("spend_cap".into());
         let all = lines(&super::tests::block(&entry), 52);
         assert_eq!(all[3], "✗ spend cap");
+    }
+
+    /// A week read now, with `used` percent of it used and `passed` of its
+    /// hundred parts behind it.
+    fn week(used: f64, passed: u64) -> AccountUsage {
+        let mut entry = snapshot_at(NOW).account_usage[0].clone();
+        let part = 7 * 24 * 60 * MIN / 100;
+        let reset = Some(NOW + (100 - passed) * part);
+        entry.windows = vec![ttam_core::demo::window(None, used, 10_080, reset, NOW)];
+        entry.reset_credits = None;
+        entry.status = AccountStatus::default();
+        entry
+    }
+
+    #[test]
+    fn a_limit_shows_how_much_of_its_time_has_passed() {
+        let meter = |entry: &AccountUsage| -> String {
+            let line = &lines(&block(entry), 44)[2];
+            line.chars().skip(2 + 20 + 1).take(METER).collect()
+        };
+        assert_eq!(meter(&week(20.0, 0)), "│━━━━━━━━━");
+        assert_eq!(meter(&week(20.0, 59)), "━━━━━│━━━━");
+        assert_eq!(meter(&week(20.0, 99)), "━━━━━━━━━│");
+        // A reached limit and one of unknown length or reset show no time.
+        let plain = "━".repeat(METER);
+        let mut entry = week(100.0, 59);
+        entry.windows[0].limited = Some("weekly_limit".into());
+        assert_eq!(meter(&entry), plain);
+        let mut entry = week(20.0, 59);
+        entry.windows[0].window_minutes = None;
+        assert_eq!(meter(&entry), plain);
+        let mut entry = week(20.0, 59);
+        entry.windows[0].resets_at_ms = None;
+        assert_eq!(meter(&entry), plain);
+    }
+
+    #[test]
+    fn a_limit_that_runs_out_well_before_its_reset_says_when() {
+        let out = |entry: &AccountUsage| block(entry).limits.pop().unwrap().out;
+        // 80% in half the week: the rest lasts an eighth of it, 21 hours.
+        let fast = week(80.0, 50);
+        assert_eq!(out(&fast).as_deref(), Some("21h"));
+        let line = |entry: &AccountUsage, width: usize| {
+            let block = block(entry);
+            let line = &lines(&block, width)[block.limits.len()];
+            line.split(['━', '│']).next().unwrap().to_owned()
+        };
+        assert_eq!(line(&fast, 44), "  week      out in 21h ");
+        // Beside a longer label or in a narrower block, in short.
+        assert_eq!(line(&fast, 34), "  week  ~21h ");
+        let mut scoped = fast.clone();
+        scoped.windows[0].scope = Some("Fable".into());
+        assert_eq!(line(&scoped, 44), "  week · Fable    ~21h ");
+        assert_eq!(line(&scoped, 47), "  week · Fable out in 21h ");
+        // And nothing where it does not fit.
+        assert_eq!(line(&scoped, 36), "  week · Fable ");
+        // On pace, or running out in the week's last tenth.
+        assert_eq!(out(&week(0.0, 50)), None);
+        assert_eq!(out(&week(50.0, 50)), None);
+        assert_eq!(out(&week(54.0, 50)), None);
+        assert!(out(&week(56.0, 50)).is_some());
+        // Half used in 45% of the week runs out when 90% of it has passed,
+        // and 32% of five hours in 86m24s at 270 minutes, to the
+        // millisecond: that is no forecast, and any sooner is one.
+        assert_eq!(out(&week(50.0, 45)), None);
+        let mut entry = week(32.0, 0);
+        entry.windows[0].window_minutes = Some(300);
+        for (used_for, some) in [(5_184_000, false), (5_183_999, true)] {
+            entry.windows[0].resets_at_ms =
+                Some(entry.windows[0].observed_at_ms + 300 * MIN - used_for);
+            assert_eq!(out(&entry).is_some(), some, "{used_for}");
+        }
+        // Too early in the week to go by.
+        assert_eq!(out(&week(50.0, 9)), None);
+        assert!(out(&week(50.0, 11)).is_some());
+        // Used up, or more than that.
+        assert_eq!(out(&week(100.0, 50)), None);
+        assert_eq!(out(&week(120.0, 50)), None);
+        // Reached, by the window or the account.
+        let mut entry = fast.clone();
+        entry.windows[0].limited = Some("weekly_limit".into());
+        assert_eq!(out(&entry), None);
+        let mut entry = fast.clone();
+        entry.status.limited = Some("spend_cap".into());
+        assert_eq!(out(&entry), None);
+        // A reached five-hour limit pauses the week's use until it resets,
+        // also in an entry that still names it after that.
+        let window = ttam_core::demo::window;
+        for reset in [NOW + 150 * MIN, NOW - MIN] {
+            let mut five = window(None, 100.0, 300, Some(reset), NOW - 60 * MIN);
+            five.limited = Some("five_hour_limit".into());
+            let mut entry = fast.clone();
+            entry.status.limited.clone_from(&five.limited);
+            entry.windows.insert(0, five);
+            assert_eq!(out(&entry).as_deref(), Some("21h"));
+        }
+        // But the week does not run out within that pause.
+        let mut entry = week(99.0, 50);
+        assert_eq!(out(&entry).as_deref(), Some("50m"));
+        let mut five = window(None, 100.0, 300, Some(NOW + 150 * MIN), NOW);
+        entry.windows.insert(0, five.clone());
+        assert_eq!(out(&entry), None);
+        five.resets_at_ms = Some(NOW + 40 * MIN);
+        entry.windows[0] = five;
+        assert_eq!(out(&entry).as_deref(), Some("50m"));
+        // A reached week stops the five hours' and a model's.
+        let mut entry = scoped.clone();
+        entry
+            .windows
+            .push(window(None, 80.0, 300, Some(NOW + 150 * MIN), NOW));
+        entry.windows.push(week(40.0, 50).windows.remove(0));
+        let outs = |entry: &AccountUsage| -> Vec<bool> {
+            let limits = block(entry).limits;
+            limits.iter().map(|limit| limit.out.is_some()).collect()
+        };
+        assert_eq!(outs(&entry), [true, false, true]);
+        entry.windows[2] = week(100.0, 50).windows.remove(0);
+        entry.windows[2].limited = Some("weekly_limit".into());
+        assert_eq!(outs(&entry), [false, false, false]);
+        // Also where the provider only says that all of it is used, and a
+        // model family's own week those of that family alone.
+        entry.windows[2].limited = None;
+        assert_eq!(outs(&entry), [false, false, false]);
+        for (scope, some) in [("Fable", false), ("Sonnet", true)] {
+            entry.windows[1].scope = Some("Fable".into());
+            entry.windows[2].scope = Some(scope.into());
+            assert_eq!(outs(&entry)[1], some, "{scope}");
+        }
+        // An old reading whose forecast has passed.
+        let mut entry = fast;
+        entry.windows[0].observed_at_ms -= 22 * 60 * MIN;
+        entry.windows[0].resets_at_ms = entry.windows[0].resets_at_ms.map(|at| at - 22 * 60 * MIN);
+        assert_eq!(out(&entry), None);
     }
 
     #[test]

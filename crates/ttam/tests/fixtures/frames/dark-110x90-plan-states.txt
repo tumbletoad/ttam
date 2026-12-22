@@ -1,41 +1,40 @@
   ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5    │    cpu 38.6%        ● 08:30:00  
                                                                                                               
- ╭ PLAN ────────────────────────────────────────┬───────────────────────────────────────────────────────────╮ 
- │ ▍Claude Code  Max 20x                   ● 0m │ ▍codex-work + codex-personal  Plus      ● 1m              │ 
- │   5h                   ━━━━━━━━━━   6% 2h26  │   5h                   ╌╌╌╌╌╌╌╌╌╌    —                    │ 
- │   week                 ━━━━━━━━━━  36% 2d18h │ ✗ week                 ━━━━━━━━━━ 100% 5d15h              │ 
- │ ○ week · Fable         ━━━━━━━━━━  58% 2d18h │   credits 1,200                                           │ 
- │   resets 2 · 4d6h   extra 12%                │                                                           │ 
- ├──────────────────────────────────────────────┼───────────────────────────────────────────────────────────┤ 
- │ ▍Antigravity                            ● 0m │ ▍codex-team  Team       ! failed · cached 9m              │ 
- │   5h · Gemini          ━━━━━━━━━━  15% 3h10  │   5h                   ━━━━━━━━━━  22% 3h00               │ 
- │   5h · Claude          ━━━━━━━━━━   0%       │   week                 ━━━━━━━━━━  64% 2d                 │ 
- │   week · Gemini        ━━━━━━━━━━  30% 6d    │ ✗ spend cap                                               │ 
- │   week · Claude        ━━━━━━━━━━   0%       │                                                           │ 
- │   week · Argon         ━━━━━━━━━━   0%       │                                                           │ 
- ├──────────────────────────────────────────────┼───────────────────────────────────────────────────────────┤ 
- │ ▍codex-held                        ! refused │ ▍codex-old           ⊘ expired · cached 3h00              │ 
- │   May ask again in 9m · The usage service    │   5h                   ━━━━━━━━━━  22% 3h00               │ 
- │   turned the request away.                   │   week                 ━━━━━━━━━━  64% 2d                 │ 
- │                                              │   sign-in expired                                         │ 
- ├──────────────────────────────────────────────┼───────────────────────────────────────────────────────────┤ 
- │ ▍codex-shared                   ⊘ no account │ ▍codex-key                   ⊘ no plan usage              │ 
- │   sign-in names no account, so it is not     │   An API key sign-in has no plan usage.                   │ 
- │   asked                                      │                                                           │ 
- ├──────────────────────────────────────────────┼───────────────────────────────────────────────────────────┤ 
- │ ▍codex-asking                       ◌ asking │ ▍codex-new                        — not read              │ 
- │                                              │   No cached usage reading available.                      │ 
- ├──────────────────────────────────────────────┼───────────────────────────────────────────────────────────┤ 
- │ ▍codex-share          ! unseen · cached 2h00 │ ▍Antigravity              ⊘ sign-in not read              │ 
- │   5h                   ━━━━━━━━━━  22% 3h00  │   No token file here: Antigravity keeps its               │ 
- │   week                 ━━━━━━━━━━  64% 2d    │   sign-in in the system keyring, which TTAM               │ 
- │   Home directory could not be looked at: its │   does not read.                                          │ 
- │   account is not read this time.             │                                                           │ 
- ├──────────────────────────────────────────────┴───────────────────────────────────────────────────────────┤ 
- │ ▍claude-hub              ⊘ account not shown                                                             │ 
- │   Its settings.json sets                                                                                 │ 
- │   ANTHROPIC_AUTH_TOKEN: Claude Code here may                                                             │ 
- │   not use the home's saved sign-in.                                                                      │ 
+ ╭ PLAN ──────────────────────────────────────────────┬─────────────────────────────────────────────────────╮ 
+ │ ▍Claude Code  Max 20x                         ● 0m │ ▍codex-work + codex-personal  Plus            ● 1m  │ 
+ │   5h                         ━━━━━│━━━━   6% 2h26  │   5h                         ╌╌╌╌╌╌╌╌╌╌    —        │ 
+ │   week                       ━━━━━━│━━━  36% 2d18h │ ✗ week                       ━━━━━━━━━━ 100% 5d15h  │ 
+ │ ○ week · Fable               ━━━━━│━━━━  58% 2d18h │   credits 1,200                                     │ 
+ │   resets 2 · 4d6h   extra 12%                      │                                                     │ 
+ ├────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┤ 
+ │ ▍Antigravity                                  ● 0m │ ▍codex-team  Team             ! failed · cached 9m  │ 
+ │   5h · Gemini                ━━━│━━━━━━  15% 3h10  │   5h                         ━━━│━━━━━━  22% 3h00   │ 
+ │   5h · Claude                ━━━━━━━━━━   0%       │   week                       ━━━━━━━│━━  64% 2d     │ 
+ │   week · Gemini  out in 2d7h ━│━━━━━━━━  30% 6d    │ ✗ spend cap                                         │ 
+ │   week · Claude              ━━━━━━━━━━   0%       │                                                     │ 
+ │   week · Argon               ━━━━━━━━━━   0%       │                                                     │ 
+ ├────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┤ 
+ │ ▍codex-held                              ! refused │ ▍codex-old                 ⊘ expired · cached 3h00  │ 
+ │   May ask again in 9m · The usage service turned   │   5h                         ━━━━━━━━━━  22% 3h00   │ 
+ │   the request away.                                │   week                       ━━━━━━│━━━  64% 2d     │ 
+ │                                                    │   sign-in expired                                   │ 
+ ├────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┤ 
+ │ ▍codex-shared                         ⊘ no account │ ▍codex-key                         ⊘ no plan usage  │ 
+ │   sign-in names no account, so it is not asked     │   An API key sign-in has no plan usage.             │ 
+ ├────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┤ 
+ │ ▍codex-asking                             ◌ asking │ ▍codex-new                              — not read  │ 
+ │                                                    │   No cached usage reading available.                │ 
+ ├────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┤ 
+ │ ▍codex-share                ! unseen · cached 2h00 │ ▍Antigravity                    ⊘ sign-in not read  │ 
+ │   5h                         │━━━━━━━━━  22% 3h00  │   No token file here: Antigravity keeps its         │ 
+ │   week                       ━━━━━━━│━━  64% 2d    │   sign-in in the system keyring, which TTAM does    │ 
+ │   Home directory could not be looked at: its       │   not read.                                         │ 
+ │   account is not read this time.                   │                                                     │ 
+ ├────────────────────────────────────────────────────┴─────────────────────────────────────────────────────┤ 
+ │ ▍claude-hub                    ⊘ account not shown                                                       │ 
+ │   Its settings.json sets ANTHROPIC_AUTH_TOKEN:                                                           │ 
+ │   Claude Code here may not use the home's saved                                                          │ 
+ │   sign-in.                                                                                               │ 
  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ STATE         AGENT                      MODEL               CONTEXT                  LAST ACTIVITY      │ 
@@ -76,6 +75,7 @@
  │  30m  ▲  Claude · opus-5.5·high · dev-72 started                                                         │ 
  │  50m  ◆  Codex · gpt-6.1·med · Garden planner waiting                                                    │ 
  │ 2h18  ▼  Codex · gpt-6.1-sol·high · Nightly import ended                                                 │ 
+ │                                                                                                          │ 
  │                                                                                                          │ 
  │                                                                                                          │ 
  │                                                                                                          │ 

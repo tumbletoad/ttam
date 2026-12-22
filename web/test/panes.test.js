@@ -26,7 +26,7 @@ for (const at of CELLS.cases) {
         plan: block.plan,
         asking: block.asking,
         state: plain(block.state),
-        lines: block.lines.map((line) => ({ mark: plain([line.mark]), label: line.label, figure: plain(line.figure) })),
+        lines: block.lines.map((line) => ({ mark: plain([line.mark]), label: line.label, out: line.out, figure: plain(line.figure) })),
         own: block.own,
         extras: block.extras.map(plain),
         reason: block.reason,
