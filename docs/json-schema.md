@@ -453,9 +453,8 @@ own models or by other models, a product of a Grok plan, or an extra Codex bucke
 - Where several records of the account report it, the window listed is the newest record's, and of
   two records of one time the one read last; it is listed with its own `observed_at_ms`, so it can
   show a lower share than an older record did.
-- A newer record at a share no lower, read before the older record's `resets_at_ms` has passed,
-  reports the same window and keeps the older record's `resets_at_ms` and `limited` where it gives
-  none.
+- A newer record at a share no lower, read before the older record's window has ended, reports
+  the same window. It keeps the older record's `resets_at_ms` and `limited` where it gives none.
 
 **End.** A window has ended once its reset has passed, or without a reset time once its length has
 passed since it was read.

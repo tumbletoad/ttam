@@ -747,14 +747,13 @@ impl AccountReading {
                 .find(|(known, _)| known.same_limit(&window))
             {
                 Some(known) if known.0.observed_at_ms <= at_ms => {
-                    // Not every record can say that a limit is reached or
-                    // when its window resets (a status line file cannot), so
-                    // a newer report of the same window keeps what the
-                    // earlier one said of those: within a window the share
-                    // only grows, and the window ends at its reset.
+                    // A status line can give a newer share without saying
+                    // whether the limit is reached or when it resets.
+                    // A falling share starts a new window even before the
+                    // previous one was due to end.
                     let earlier = &known.0;
-                    let same_window = window.used_percent >= earlier.used_percent
-                        && earlier.resets_at_ms.is_none_or(|reset| reset > at_ms);
+                    let same_window =
+                        window.used_percent >= earlier.used_percent && earlier.current(at_ms);
                     let window = if same_window {
                         UsageWindow {
                             limited: window.limited.or_else(|| earlier.limited.clone()),
