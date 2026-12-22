@@ -973,9 +973,8 @@ impl CreditBalance {
 /// Whether the Claude account file at `path` holds a usage reading of the
 /// account it names that was fetched before `since_ms`: Claude Code 2.1.330
 /// answers a usage query from it when its own fetch fails, whichever
-/// organization it was for, and a successful fetch rewrites it. Neither
-/// this nor [`read_claude`] shows such a reading after a switch. `None`
-/// when the file cannot be read.
+/// organization or plan it was for. A successful fetch rewrites it.
+/// Returns `None` when the file cannot be read.
 pub(crate) fn claude_cache_before(path: &Path, since_ms: u64) -> Option<bool> {
     let Some(stamp) = regular_stamp(path) else {
         let absent = crate::sign_in::without_regular_file(path)? == Account::Absent;
@@ -1296,8 +1295,8 @@ fn merge_statusline(
     }
 }
 
-/// The account's plan: its display name where Claude Code accepts it, else
-/// its organization type and tier.
+/// A rate limit can describe a seat within a different plan. Prefer the
+/// display name, then the organization type, before inferring a plan from it.
 fn claude_plan(account: &ClaudeAccount, reading: &mut AccountReading, at_ms: u64) {
     if let Some(name) = account
         .plan_display_name
@@ -1312,15 +1311,18 @@ fn claude_plan(account: &ClaudeAccount, reading: &mut AccountReading, at_ms: u64
         .organization_rate_limit_tier
         .as_deref()
         .unwrap_or("");
-    let Some((marker, plan)) = [
+    let plans = [
         ("claude_max", "Claude Max"),
         ("claude_pro", "Claude Pro"),
         ("claude_team", "Claude Team"),
         ("claude_enterprise", "Claude Enterprise"),
         ("claude_free", "Claude Free"),
-    ]
-    .into_iter()
-    .find(|(marker, _)| kind == *marker || tier.contains(marker)) else {
+    ];
+    let Some((marker, plan)) = plans
+        .into_iter()
+        .find(|(marker, _)| kind == *marker)
+        .or_else(|| plans.into_iter().find(|(marker, _)| tier.contains(marker)))
+    else {
         return;
     };
     // Claude Code can retain both the old personal tier and its usage
@@ -1338,7 +1340,7 @@ fn claude_plan(account: &ClaudeAccount, reading: &mut AccountReading, at_ms: u64
             Some("Claude Code reports no billing. The current plan is unknown.".into());
         return;
     }
-    reading.row.plan = Some(if tier.ends_with("_20x") {
+    reading.row.plan = Some(if marker == "claude_max" && tier.ends_with("_20x") {
         format!("{plan} 20x")
     } else {
         plan.into()

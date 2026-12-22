@@ -3029,7 +3029,8 @@ impl Unstarted {
     }
 }
 
-/// A renewal ignores the answer, so it needs no cache check.
+/// Ask the provider program for usage, rejecting answers it may have
+/// cached before `since_ms`. A renewal ignores the answer entirely.
 fn launcher_query(
     launcher: &Launcher,
     provider: Provider,
