@@ -2048,6 +2048,7 @@ pub(crate) mod tests {
         }
         for args in [
             &["codex", "app-server"][..],
+            &["codex", "--yolo", "app-server"],
             &["codex", "--enable", "shell_snapshot", "app-server"],
         ] {
             assert_eq!(
@@ -2761,12 +2762,50 @@ pub(crate) mod tests {
         started: 133_000_000_000_000_000,
     };
 
+    fn check_codex_args(args: &[&str]) -> Result<crate::kill::Target, crate::kill::Refusal> {
+        let words = args.iter().map(std::ffi::OsString::from).collect();
+        codex_kill_check(CODEX_KEY, Ok((CODEX_KEY.started, words))).1
+    }
+
+    #[test]
+    fn a_codex_flag_cannot_consume_the_command_that_follows_it() {
+        for flag in [
+            "--yolo",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--no-alt-screen",
+            "--search",
+            "--oss",
+            "--worktree",
+            "--not-so-yolo",
+        ] {
+            let args = ["codex", flag, "exec", "--color", "never", "fix the tests"];
+            assert!(check_codex_args(&args).is_ok(), "{args:?}");
+        }
+        for args in [
+            &["codex", "--yolo", "exec", "fix"][..],
+            &["codex", "--yolo", "exec", "-o", "out", "fix the tests"],
+            &["codex", "--yolo", "resume", "--last", "continue"],
+            &["codex", "--yolo", "fork", "--last", "continue"],
+            &["codex", "-mexample", "exec", "app-server"],
+        ] {
+            assert!(check_codex_args(args).is_ok(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn image_arguments_can_include_the_name_of_a_codex_command() {
+        for args in [
+            &["codex", "--image", "one.png", "exec", "--yolo", "app-server"][..],
+            &["codex", "-i", "a.png", "b.png", "e", "-m", "example", "app-server"],
+            &["codex", "--new-option", "a.png", "resume", "--search", "app-server"],
+        ] {
+            assert!(check_codex_args(args).is_err(), "{args:?}");
+        }
+    }
+
     #[test]
     fn a_possible_codex_option_value_cannot_certify_a_cli_process() {
-        let check = |args: &[&str]| {
-            let words = args.iter().map(std::ffi::OsString::from).collect();
-            codex_kill_check(CODEX_KEY, Ok((CODEX_KEY.started, words))).1
-        };
+        let check = check_codex_args;
         for word in ["exec", "e", "resume", "fork"] {
             for server in ["app-server", "mcp-server", "some-future-host"] {
                 let result = check(&["codex", "--new-option", word, server]);
@@ -2778,6 +2817,7 @@ pub(crate) mod tests {
         }
         assert!(check(&["codex", "-z", "exec", "--profile", "work", "app-server"]).is_err());
         assert!(check(&["codex", "--opt", "e", "--another", "fork", "daemon"]).is_err());
+        assert!(check(&["codex", "--opt", "exec", "--yolo", "app-server"]).is_err());
         // A prompt can itself be the name of a server.
         for args in [
             &["codex", "exec", "app-server"][..],
