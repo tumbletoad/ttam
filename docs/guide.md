@@ -54,7 +54,7 @@ MEM and PID. Rows are grouped by provider and home; a group's heading line shows
 main limit, such as `week  36% 2d18h`, and the reading's state.
 
 - **STATE** adds how long a session has been working, waiting for you or in a shell command, in the
-  largest unit: `waiting 12m`. DETAILS and `--once` say it in full and for the other states too.
+  largest unit: `waiting 12m`. DETAILS and `--once` say it in full, and for `idle` and `suspended` too.
   Claude and Grok record that they wait for you, so work that goes on after your answer counts from
   the answer. Codex and Antigravity do not: their turn counts from its start, and a long `working`
   can also be an approval you have not given. The time comes from the provider's record where there
