@@ -2349,9 +2349,8 @@ impl<'a> View<'a> {
             self.shown[index],
             Shown::Working | Shown::Waiting | Shown::Shell
         )
-        .then(|| self.s.agents[index].activity_since_ms)
+        .then(|| lasted(self.s, &self.s.agents[index], self.at_ms))
         .flatten()
-        .map(|since| self.at_ms.saturating_sub(since))
     }
 
     fn owned(&self, index: usize) -> Owned<'a> {
@@ -6124,7 +6123,7 @@ fn detail_sections(view: &View<'_>, index: usize, ctx: &ViewContext, at_ms: u64)
                 agent.activity.label()
             )
         } else {
-            state_text(shown, agent, at_ms)
+            state_text(shown, lasted(view.s, agent, at_ms))
         },
         shown.role(),
     )];
@@ -7322,12 +7321,17 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     out
 }
 
-/// A state and how long it has been so, where that is known.
-fn state_text(shown: Shown, agent: &Agent, at_ms: u64) -> String {
-    match agent.activity_since_ms {
-        Some(since) if shown != Shown::Quiet => {
-            format!("{} for {}", shown.label(), age(at_ms.saturating_sub(since)))
-        }
+/// How long the row has been in its state, where that is known. It had lasted
+/// until the pass, also when the clock went back since.
+fn lasted(s: &Snapshot, agent: &Agent, at_ms: u64) -> Option<u64> {
+    let since = agent.activity_since_ms?;
+    Some(at_ms.max(s.captured_at_ms).saturating_sub(since))
+}
+
+/// A state and how long it has been so.
+fn state_text(shown: Shown, lasted: Option<u64>) -> String {
+    match lasted {
+        Some(ms) if shown != Shown::Quiet => format!("{} for {}", shown.label(), age(ms)),
         _ => shown.label().to_owned(),
     }
 }
@@ -7336,7 +7340,12 @@ fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -
     let agent = &view.s.agents[row.index];
     let mut parts = vec![
         agent_name_text(agent, row.depth),
-        state_text(view.shown[row.index], agent, at_ms),
+        // The report's other ages count to its latest activity, which can lie
+        // in the future.
+        state_text(
+            view.shown[row.index],
+            lasted(view.s, agent, view.s.captured_at_ms),
+        ),
         match agent.liveness {
             Liveness::Confirmed => "verified".into(),
             Liveness::Reported => "reported".into(),
@@ -12836,6 +12845,19 @@ mod tests {
         let once = format_once(&s);
         assert!(once.contains("idle for 12m"), "{once}");
         assert!(!once.contains("quiet for"), "{once}");
+        // Another row's activity to come does not lengthen them, and a clock
+        // set back after the pass does not shorten them.
+        s.agents[0].last_activity_ms = Some(s.captured_at_ms + 3_600_000);
+        let once = format_once(&s);
+        assert!(once.contains("waiting for 12m"), "{once}");
+        let mut state = UiState::new();
+        select(&mut state, &s, "sdk-docs-6f");
+        let dark = ctx(Palette::Dark, false);
+        let earlier = s.captured_at_ms - 13 * 60_000;
+        let frame = text(&render_with(&s, &mut state, &dark, 200, 60, earlier));
+        for cell in ["◆ waiting 12m ", "waiting for 12m"] {
+            assert!(frame.contains(cell), "{cell:?}\n{frame}");
+        }
         for a in &mut s.agents {
             a.activity_since_ms = None;
         }
