@@ -100,7 +100,7 @@ impl CodexCollector {
         };
         let live: HashMap<_, _> = processes.iter().map(|p| (p.key, p)).collect();
         let mut selected = Vec::new();
-        let mut ids = HashSet::new();
+        let mut selected_owners = HashMap::new();
         // Ownership discovery is separately bounded. Still cap our own input and output.
         for owner in owners.iter().take(MAX_HOME_ENTRIES) {
             if !valid_session_id(&owner.session_id) {
@@ -124,7 +124,7 @@ impl CodexCollector {
                 ));
                 continue;
             }
-            if !ids.insert(owner.session_id.clone()) {
+            if selected_owners.contains_key(owner.session_id.as_str()) {
                 diagnostics.info(
                     "duplicate-owner",
                     "Multiple ownership observations for a Codex session were deduplicated.",
@@ -148,20 +148,36 @@ impl CodexCollector {
                 ));
                 break;
             }
+            selected_owners.insert(owner.session_id.as_str(), owner.owner);
             selected.push(owner);
         }
-        if owners.len() > MAX_HOME_ENTRIES {
+        // A second observation of the same (thread, process) is harmless.
+        // A thread omitted at either cap, or shown through another process,
+        // would be missing from the count used to decide whether to end it.
+        let unchecked_owners = if owners.len() > MAX_HOME_ENTRIES {
             diagnostics.warn(
                 "owner-cap",
                 "Codex ownership input exceeded the bounded discovery limit.",
             );
-        }
+            processes
+                .iter()
+                .filter(|p| crate::platform::provider_for_process(p) == Some(Provider::Codex))
+                .map(|p| p.key)
+                .collect()
+        } else {
+            owners
+                .iter()
+                .filter(|o| selected_owners.get(o.session_id.as_str()) != Some(&o.owner))
+                .map(|o| o.owner)
+                .collect()
+        };
         if selected.is_empty() {
             self.output.remove(&home.path);
             self.rollouts.remove(&home.path);
             return ProviderResult {
                 diagnostics: diagnostics.items,
                 verdicts,
+                unchecked_owners,
                 ..ProviderResult::default()
             };
         }
@@ -448,6 +464,7 @@ impl CodexCollector {
             verdicts,
             unobserved_parents,
             unchecked_parents,
+            unchecked_owners,
             // Every bounded read stops at the deadline, inside an owner's
             // reads too, and the clock only moves on: a pass that met it
             // anywhere ends past it.
@@ -479,6 +496,7 @@ impl crate::providers::Sessions for CodexCollector {
                     return None;
                 }
                 let mut result = self.collect(home, processes, &ownership.owners);
+                result.unchecked_owners.extend(ownership.unchecked_owners);
                 result.diagnostics.splice(0..0, ownership.diagnostics);
                 Some(result)
             }) else {

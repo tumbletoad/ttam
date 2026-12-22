@@ -763,9 +763,10 @@ pub(super) struct Verified {
     /// Candidates that hold the file open, each with its creation time read
     /// again after the query.
     pub owners: Vec<ProcessKey>,
-    /// Candidates the kernel named whose identity could not be read, and
-    /// processes it named that the scan missed, which may be candidates.
-    pub unverified: usize,
+    /// Candidates the kernel named whose identity could not be read again.
+    pub unchecked: Vec<ProcessKey>,
+    /// Processes the kernel named that the scan missed, which may be candidates.
+    pub missed: usize,
 }
 
 /// The processes among `candidates` that hold each of `files` open, in the
@@ -806,14 +807,19 @@ pub(super) fn file_owners(
     missed: &Missed,
     stop: &AtomicBool,
 ) -> FileOwners {
+    summarize(file_holders(files, candidates, missed, stop))
+}
+
+fn summarize(answers: Vec<io::Result<Verified>>) -> FileOwners {
     let mut found = FileOwners::default();
-    for answer in file_holders(files, candidates, missed, stop) {
+    for answer in answers {
         found.answers.push(match answer {
             Ok(verified) => {
-                found.unverified += verified.unverified;
+                let unverified = verified.missed + verified.unchecked.len();
+                found.unverified += unverified;
                 Holders {
                     owners: verified.owners,
-                    complete: verified.unverified == 0,
+                    complete: unverified == 0,
                 }
             }
             Err(error) => {
@@ -836,7 +842,7 @@ fn verified_holders(
     for pid in pids {
         let Some(started) = candidates.get(pid) else {
             if missed.may_hide(*pid) {
-                holders.unverified += 1;
+                holders.missed += 1;
             }
             continue;
         };
@@ -845,7 +851,10 @@ fn verified_holders(
                 pid: *pid,
                 started: *started,
             }),
-            Err(_) => holders.unverified += 1,
+            Err(_) => holders.unchecked.push(ProcessKey {
+                pid: *pid,
+                started: *started,
+            }),
             _ => {}
         }
     }
@@ -871,6 +880,7 @@ pub(super) fn codex_owners(
     let directory = match std::path::absolute(home.path.join("thread-writer-locks")) {
         Ok(path) => path,
         Err(error) => {
+            result.unchecked_owners.extend(candidates);
             result.diagnostics.push(query_error(
                 "Writer resource directory could not be resolved",
                 &error,
@@ -885,6 +895,7 @@ pub(super) fn codex_owners(
             return result;
         }
         Err(error) => {
+            result.unchecked_owners.extend(candidates);
             result.diagnostics.push(query_error(
                 "Writer resource directory could not be read",
                 &error,
@@ -921,7 +932,22 @@ pub(super) fn codex_owners(
     let (sessions, paths): (Vec<String>, Vec<PathBuf>) = resources.into_iter().unzip();
     let (chosen, all) = rotation.choose(&sessions, MAX_WRITER_RESOURCES);
     let asked: Vec<PathBuf> = chosen.iter().map(|&n| paths[n].clone()).collect();
-    let found = file_owners(&asked, &candidates, missed, stop);
+    let answers = file_holders(&asked, &candidates, missed, stop);
+    // An unasked or unreadable file could belong to any candidate. A PID
+    // named by the kernel but not reverified affects only that candidate.
+    if limited
+        || !all
+        || directory_errors > 0
+        || answers.len() < asked.len()
+        || answers.iter().any(Result::is_err)
+    {
+        result.unchecked_owners.extend(candidates);
+    } else {
+        for answer in answers.iter().flatten() {
+            result.unchecked_owners.extend(&answer.unchecked);
+        }
+    }
+    let found = summarize(answers);
     rotation.found(
         chosen
             .iter()
@@ -1165,7 +1191,11 @@ mod tests {
                     pid: 42,
                     started: 99
                 }],
-                unverified: 1,
+                unchecked: vec![ProcessKey {
+                    pid: 46,
+                    started: 5
+                }],
+                missed: 0,
             }
         );
         let reused = verified_holders(&[42], &candidates, &none, |_| Ok(Some(100)));
@@ -1183,7 +1213,8 @@ mod tests {
             holders,
             Verified {
                 owners: vec![],
-                unverified: 1,
+                unchecked: vec![],
+                missed: 1,
             }
         );
     }

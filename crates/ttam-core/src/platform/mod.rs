@@ -570,11 +570,11 @@ pub fn codex_owners(
     {
         let _ = (home, processes, missed, rotation, stop);
         OwnershipResult {
-            owners: vec![],
             diagnostics: vec![Diagnostic::warning(
                 "codex ownership",
                 "Native session ownership is unsupported on this operating system.",
             )],
+            ..OwnershipResult::default()
         }
     }
 }

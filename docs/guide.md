@@ -620,9 +620,9 @@ does nothing.
   the parent;
 - a process that hosts other work: a Codex app server or another Codex server mode such as
   `mcp-server`, an `agy acp` server or worker, an `agy` process with another subcommand, or one
-  process in which TTAM found several sessions. A session that an incomplete ownership scan missed
-  is not counted and ends with the process: before you confirm, look in COVERAGE for a warning
-  that ownership coverage is incomplete ([a known defect](planning/roadmap.md#known-defects));
+  process in which TTAM found several sessions;
+- a Codex process whose ownership scan was incomplete in any home. A skipped writer lock,
+  unreadable open file or session omitted at a limit could hide another thread on that process;
 - a Codex command that could run a server. After an option TTAM does not recognize or a list of
   images, `exec` could be a value and a later word the command. In `codex --option exec app-server`,
   for example, TTAM refuses even if `--option` is a flag and `app-server` is the prompt;

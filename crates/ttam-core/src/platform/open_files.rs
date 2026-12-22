@@ -48,6 +48,8 @@ pub(super) fn file_identity(path: &Path) -> io::Result<(u64, u64)> {
 /// that holds it, once per pair.
 pub(super) struct Targets<T> {
     pub found: Vec<(T, ProcessKey)>,
+    /// Candidates whose entire descriptor list was checked under one identity.
+    pub checked: HashSet<ProcessKey>,
     pub inaccessible: usize,
     pub limited: bool,
 }
@@ -70,6 +72,7 @@ where
 {
     let mut targets = Targets {
         found: Vec::new(),
+        checked: HashSet::new(),
         inaccessible: 0,
         limited: candidates.len() > MAX_CANDIDATES,
     };
@@ -96,12 +99,14 @@ where
             }
         };
         let mut found = Vec::new();
+        let mut complete = true;
         for (index, file) in files.take(MAX_FDS_PER_PROCESS + 1).enumerate() {
             if index == MAX_FDS_PER_PROCESS
                 || total_fds >= MAX_TOTAL_FDS
                 || seen.len() + found.len() >= MAX_OWNERS
             {
                 targets.limited = true;
+                complete = false;
                 break;
             }
             total_fds += 1;
@@ -110,11 +115,17 @@ where
                 Ok(item) => found.extend(item),
                 // Closed meanwhile.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(_) => targets.inaccessible += 1,
+                Err(_) => {
+                    targets.inaccessible += 1;
+                    complete = false;
+                }
             }
         }
         match identity(key.pid) {
             Ok(Some(token)) if token == key.started => {
+                if complete {
+                    targets.checked.insert(*key);
+                }
                 for item in found {
                     if seen.insert((item.clone(), *key)) {
                         targets.found.push((item, *key));
@@ -217,10 +228,16 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
     open_files: impl FnMut(u32) -> io::Result<I>,
 ) -> OwnershipResult {
     let mut result = OwnershipResult::default();
+    let candidates: Vec<ProcessKey> = processes
+        .iter()
+        .filter(|process| provider_for_process(process) == Some(Provider::Codex))
+        .map(|process| process.key)
+        .collect();
     let home_path = match std::fs::canonicalize(&home.path) {
         Ok(path) => path,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return result,
         Err(_) => {
+            result.unchecked_owners.extend(candidates);
             result.diagnostics.push(Diagnostic::warning(
                 "codex ownership",
                 "Configured Codex home could not be resolved for ownership matching.",
@@ -228,11 +245,6 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
             return result;
         }
     };
-    let candidates: Vec<ProcessKey> = processes
-        .iter()
-        .filter(|process| provider_for_process(process) == Some(Provider::Codex))
-        .map(|process| process.key)
-        .collect();
     let targets = open_targets(&candidates, identity, open_files, |file: &F| {
         let target = file.path()?;
         let Some(resource) = session_resource(&home_path, &target) else {
@@ -242,6 +254,11 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
         // namespace it can name another file than here.
         Ok((file.identity()? == file_identity(&target)?).then_some(resource))
     });
+    result.unchecked_owners.extend(
+        candidates
+            .into_iter()
+            .filter(|key| !targets.checked.contains(key)),
+    );
     // A process holds its writer lock and its rollout alike: one owner, with
     // the rollout path in whichever order the descriptors came.
     let mut held: HashMap<(String, ProcessKey), Option<PathBuf>> = HashMap::new();
@@ -343,6 +360,30 @@ mod tests {
             },
         );
         assert_eq!(found, FileOwners::default());
+    }
+
+    #[test]
+    fn a_partial_walk_keeps_known_files_and_marks_only_the_affected_processes() {
+        let keys = [1, 2, 3, 4].map(|pid| ProcessKey { pid, started: 42 });
+        let targets = open_targets(
+            &keys,
+            |_| Ok(Some(42)),
+            |pid| {
+                let mut files = vec![Ok(pid)];
+                match pid {
+                    2 => files.push(Err(io::ErrorKind::PermissionDenied.into())),
+                    3 => files.extend((0..MAX_FDS_PER_PROCESS).map(|_| Ok(pid))),
+                    4 => return Err(io::ErrorKind::PermissionDenied.into()),
+                    _ => {}
+                }
+                Ok(files.into_iter())
+            },
+            |file| Ok(Some(*file)),
+        );
+        assert_eq!(targets.found, [(1, keys[0]), (2, keys[1]), (3, keys[2])]);
+        assert_eq!(targets.checked, [keys[0]].into());
+        assert!(targets.limited);
+        assert_eq!(targets.inaccessible, 2);
     }
 
     #[test]
