@@ -7757,6 +7757,18 @@ pub mod export {
             Scenario::new("dark-100x24-usage", demo.clone(), 100, 24)
                 .with(vec![Step::Key(Char('U'))]),
         );
+        let mut separate = demo.clone();
+        let account = &mut separate.account_usage[0];
+        account.status.limited = Some("weekly_limit".into());
+        account.status.live = false;
+        account.observed_at_ms = Some(now - 30 * 60_000);
+        account.windows[1].observed_at_ms = now - 30 * 60_000;
+        account.windows[1].resets_at_ms = Some(now - 10 * 60_000);
+        out.push(
+            Scenario::new("dark-100x32-usage-independent", separate, 100, 32)
+                .with(vec![Step::Key(Char('U'))])
+                .review(),
+        );
         // A live account with a reached scope read earlier and another
         // whose window has expired without a known reset time.
         let mut mixed = demo.clone();
@@ -10628,6 +10640,60 @@ mod tests {
         s.account_usage[0].windows[2].resets_at_ms = Some(NOW - 1);
         assert!(!format_once(&s).contains("limited: Fable"));
         assert!(!usage(&s).contains("limited:"), "{}", usage(&s));
+    }
+
+    #[test]
+    fn reports_keep_a_newer_account_limit_after_an_older_window_resets() {
+        const MIN: u64 = 60_000;
+        // The account record names a period but contains no windows.
+        // Only a separate, older status line supplied that window.
+        for (minutes, reason, label) in [
+            (10_080, "weekly_limit", "weekly limit"),
+            (300, "five_hour", "5h limit"),
+        ] {
+            let mut s = demo();
+            let mut account = s.account_usage.remove(0);
+            account.windows.clear();
+            account.observed_at_ms = Some(NOW - MIN);
+            account.status.limited = Some(reason.into());
+            let mut reading = ttam_core::model::AccountReading::new(account);
+            let old = NOW - 30 * MIN;
+            let window = ttam_core::demo::window(None, 40.0, minutes, Some(NOW - 10 * MIN), old);
+            reading.observe(old, [window]);
+            s.account_usage = vec![reading.resolve(NOW)];
+            assert_eq!(s.account_usage[0].status.limited.as_deref(), Some(reason));
+            let once = format_once(&s);
+            let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
+            assert!(once.contains(&format!("limited: {label}")), "{once}");
+            assert!(
+                usage.contains(&format!("limit reached: {label}")),
+                "{usage}"
+            );
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char('U'));
+            let details = text(&render(&s, &mut state, 120, 40));
+            assert!(details.contains(&format!("✗ {label}")), "{details}");
+            assert!(!details.contains(" · limited:"), "{details}");
+        }
+    }
+
+    #[test]
+    fn once_names_both_scopes_of_one_reason_without_repeating_the_words() {
+        let mut s = demo();
+        s.account_usage.truncate(1);
+        let row = &mut s.account_usage[0];
+        row.status.limited = Some("short_lock".into());
+        row.windows[2].limited.clone_from(&row.status.limited);
+        let once = format_once(&s);
+        assert_eq!(once.matches("short lock").count(), 1, "{once}");
+        assert!(
+            once.contains("limited: short lock (account and Fable)"),
+            "{once}"
+        );
+        s.account_usage[0].windows[2].resets_at_ms = Some(NOW);
+        let once = format_once(&s);
+        assert!(once.contains("limited: short lock"), "{once}");
+        assert!(!once.contains("account and Fable"), "{once}");
     }
 
     #[test]

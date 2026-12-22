@@ -1938,9 +1938,25 @@ mod tests {
         );
     }
 
-    /// A window's own reason, and an account's reason that names a shown
-    /// window, mark it while it runs; a reason that names none is the
-    /// account's own.
+    #[test]
+    fn a_matching_period_cannot_transfer_an_account_limit_to_a_window() {
+        let mut row = entry("work", Some(MIN));
+        row.status.limited = Some("weekly_limit".into());
+        row.windows[1].observed_at_ms = NOW - 30 * MIN;
+        let group = group_text(&[row.clone()], &[], 0);
+        assert!(
+            group.contains("✗ weekly limit") && !group.starts_with("✗"),
+            "{group}"
+        );
+        row.windows[1].limited = Some("independent_window_reason".into());
+        assert_eq!(
+            reached_limits(&row, NOW),
+            ["independent window reason", "weekly limit"]
+        );
+        row.windows[1].resets_at_ms = Some(NOW);
+        assert_eq!(reached_limits(&row, NOW), ["weekly limit"]);
+    }
+
     #[test]
     fn reached_limits_are_marked_while_their_window_runs() {
         let read = |row: &AccountUsage| reached_limits(row, NOW);
