@@ -240,7 +240,7 @@ pub struct Agent {
     pub activity: Activity,
     pub activity_source: String,
     /// When the row's present state began: the provider's own record of it,
-    /// else the pass that saw the row change to it, else unknown.
+    /// else the pass that saw it begin, else unknown.
     #[serde(with = "crate::wire::safe_opt")]
     pub activity_since_ms: Option<u64>,
     pub evidence: String,

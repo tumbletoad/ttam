@@ -54,7 +54,7 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
 
 - **STATE** adds how long a turn, a wait for you or a shell command has lasted, in its largest
   unit: `waiting 12m`. DETAILS and `--once` say it in full and for the other states too. It comes
-  from the provider's record where there is one, else from the moment TTAM saw the state change, so
+  from the provider's record where there is one, else from the moment TTAM saw the state begin, so
   a subagent that was already at work when TTAM opened shows none.
 - **SURFACE** says where a session runs, such as `T3 Code`, `VS Code`, `SDK`, `exec`, `CLI` or
   `app-server`, or `—` while unknown (see [Surface](#surface)). A subagent shows one only when it
