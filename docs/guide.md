@@ -148,7 +148,8 @@ pane.
 A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
 session that ends takes its row along. A state shorter than the pace of the collections can be
-missed. Time in a state TTAM does not know is `?` in the strip and in no total.
+missed, and a row keeps its last 100 changes. Time in a state TTAM does not know is `?` in the strip
+and in no total.
 
 ### Layout
 
