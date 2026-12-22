@@ -1759,6 +1759,54 @@ mod tests {
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
+    fn an_unreadable_registration_in_another_home_does_not_end_a_live_session() {
+        const S: &str = "11111111-1111-4111-8111-111111111111";
+        let tmp = tempfile::tempdir().unwrap();
+        let a = made_home(tmp.path(), "a");
+        let b = made_home(tmp.path(), "b");
+        let mut collector = Collector::new(
+            synthetic_settings(vec![a.clone(), b.clone()]),
+            Admission::Queued,
+        );
+        let cli = FakeCli::start(None);
+        cli.register(&a, S);
+        transcript(&a, S, NO_TURN);
+        let first = pass(&mut collector, &[&cli]);
+        assert_eq!(first.agents.len(), 1);
+        let id = &first.agents[0].id;
+
+        // The environment does not name a home. While B might also
+        // register this process, it cannot be placed even in intact A.
+        let sessions = b.path.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let broken = sessions.join("123456.json");
+        std::fs::write(&broken, "{").unwrap();
+        for _ in 0..2 {
+            let held = pass(&mut collector, &[&cli]);
+            assert!(held.agents.is_empty());
+            assert_eq!(events_of(&held, id), []);
+        }
+
+        // Its turn has finished. Only the prompt seen before B failed
+        // makes it a row again.
+        cli.register_with(&a, S, serde_json::json!({}));
+        std::fs::remove_file(&broken).unwrap();
+        let back = pass(&mut collector, &[&cli]);
+        assert_eq!(back.agents.len(), 1, "{:?}", back.promptless);
+        assert_eq!(&back.agents[0].id, id);
+        assert_eq!(events_of(&back, id), []);
+
+        // The unreadable file cannot hide the exit of the process.
+        std::fs::write(&broken, "{").unwrap();
+        assert_eq!(events_of(&pass(&mut collector, &[&cli]), id), []);
+        assert_eq!(
+            events_of(&pass(&mut collector, &[]), id),
+            [EventKind::Ended]
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
     fn an_incomplete_registration_pass_places_no_process_by_absence() {
         const S1: &str = "11111111-1111-4111-8111-111111111111";
         const S2: &str = "22222222-2222-4222-8222-222222222222";
