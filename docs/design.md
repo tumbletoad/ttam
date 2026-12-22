@@ -921,7 +921,12 @@ follow.
 - Only no subcommand, `exec`, `e`, `resume` or `fork` counts as the Codex CLI. An argument that
   reads as no subcommand word does not end the search for one, because it may be the value of an
   option TTAM does not know: codex-cli 0.171.0 takes `codex --enable shell_snapshot app-server` for
-  its app server (its help text, Windows, 2026-11-23).
+  its app server (its help text, Windows, 2026-11-23). In the
+  [shared options](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/utils/cli/src/shared_options.rs)
+  and [interactive options](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/cli.rs)
+  of that version (read 2026-12-22), `--yolo` is a flag but `--image` takes one or more paths.
+  In `--image one.png exec --yolo app-server`, `exec` can be the second path. An unfamiliar
+  option can also take several values, unless it carries its value as `--option=value`.
 - Windows reports a parent PID even after the parent exited, so a stale entry can widen the refusal
   of TTAM's ancestors but never narrow it.
 - **Windows.** An open handle keeps the process object and its PID, so PID reuse cannot redirect a
