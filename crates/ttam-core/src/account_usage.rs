@@ -2310,6 +2310,38 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_claude_profile_without_billing_does_not_confirm_a_paid_personal_tier() {
+        let temp = TempDir::new().unwrap();
+        let path = temp.path().join("synthetic.json");
+        let home = home(temp.path(), ".claude");
+        let read = |kind: &str, billing: &str, fetched: u64| {
+            fs::write(&path, format!(r#"{{"oauthAccount":{{"accountUuid":"same","organizationType":"{kind}","billingType":{billing},"profileFetchedAt":2000}},"cachedUsageUtilization":{{"accountUuid":"same","fetchedAtMs":{fetched},"utilization":{{"seven_day":{{"utilization":38}}}}}}}}"#)).unwrap();
+            claude_row(
+                &path,
+                &home,
+                &mut BYTE_BUDGET.clone(),
+                &mut Diagnostics::default(),
+            )
+            .0
+        };
+        for kind in ["claude_max", "claude_pro"] {
+            let old = read(kind, r#""none""#, 1000);
+            assert_eq!(old.plan, None);
+            assert!(old.windows.is_empty() && old.observed_at_ms.is_none());
+            assert!(old.note.unwrap().contains("billing"));
+            assert_eq!(read(kind, r#""none""#, 2000).windows.len(), 1);
+            for billing in [r#""stripe_subscription""#, "null", "42"] {
+                let active = read(kind, billing, 1000);
+                assert!(active.plan.is_some() && active.windows.len() == 1);
+            }
+        }
+        for kind in ["claude_team", "claude_enterprise", "claude_free"] {
+            let other = read(kind, r#""none""#, 1000);
+            assert!(other.plan.is_some() && other.windows.len() == 1);
+        }
+    }
+
+    #[test]
     fn a_claude_plan_is_named_by_a_display_name_claude_code_accepts_else_by_type_and_tier() {
         let temp = TempDir::new().unwrap();
         let path = temp.path().join("synthetic.json");

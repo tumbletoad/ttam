@@ -9622,6 +9622,54 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn a_claude_profile_without_billing_supersedes_older_paid_usage_even_after_a_refusal() {
+        use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION};
+        static WALL: AtomicU64 = AtomicU64::new(0);
+        fn wall() -> u64 {
+            WALL.load(Ordering::SeqCst)
+        }
+        let temp = TempDir::new().unwrap();
+        let home = claude_home(temp.path(), ACCOUNT);
+        let (mut service, anthropic, _) = claude_web_on(temp.path(), &home, wall);
+        let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+        anthropic.then_usage([
+            Ok(crate::claude_usage::tests::usage_body()),
+            refused(429, Some(3600)),
+        ]);
+        WALL.store(claude_clock(), Ordering::SeqCst);
+        let first = watch(&mut service, &mut collector, &home, 0, false);
+        assert!(first.status.live && first.reset_credits.unwrap().reading.is_some());
+
+        let profile = claude_clock() + FRESH_MS;
+        let file = format!(
+            r#"{{"oauthAccount":{{"accountUuid":"{ACCOUNT}","organizationUuid":"{ORGANIZATION}","organizationType":"claude_max","organizationRateLimitTier":"default_claude_max_20x","billingType":"none","profileFetchedAt":{profile}}}}}"#
+        );
+        let path = home.path.join(".claude.json");
+        save_answer_in(&path, &file, ACCOUNT, claude_clock() - 1, 0);
+        WALL.store(profile, Ordering::SeqCst);
+        let row = watch(&mut service, &mut collector, &home, FRESH_MS, false);
+        assert!(row.status.retry_at_ms.is_some());
+        assert_eq!(row.plan, None);
+        assert_eq!(row.observed_at_ms, None);
+        assert!(row.windows.is_empty() && row.status.extra_usage.is_none());
+        assert!(row.reset_credits.and_then(|r| r.reading).is_none());
+
+        // A later reading is still useful, even during the retry wait.
+        WALL.store(profile + 30_000, Ordering::SeqCst);
+        save_answer_in(&path, &file, ACCOUNT, wall(), 10);
+        let later = watch(
+            &mut service,
+            &mut collector,
+            &home,
+            FRESH_MS + 30_000,
+            false,
+        );
+        assert_eq!(session(&later), Some(SAVED_SHARE));
+        assert!(later.status.live && later.plan.is_none());
+        assert_eq!(usage_asks(&anthropic), 2);
+    }
+
     /// A refusal of TTAM's own attempt says nothing of the fresh readings
     /// that keep coming: the usage does not say it while it is live. The
     /// resets keep their reading with its time and say the refusal from the
