@@ -617,6 +617,9 @@ does nothing.
   process in which TTAM found several sessions. A session that an incomplete ownership scan missed
   is not counted and ends with the process: before you confirm, look in COVERAGE for a warning
   that ownership coverage is incomplete ([a known defect](planning/roadmap.md#known-defects));
+- a Codex command that could run a server. After an option TTAM does not recognize or a list of
+  images, `exec` could be a value and a later word the command. In `codex --option exec app-server`,
+  for example, TTAM refuses even if `--option` is a flag and `app-server` is the prompt;
 - a Cursor CLI chat or a Grok session, since one such process can hold several and TTAM cannot
   prove at the moment it acts that it holds only the one shown;
 - a row whose liveness is only reported, whose process identity, type or arguments are unknown,

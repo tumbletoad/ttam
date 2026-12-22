@@ -15,9 +15,6 @@ These wait for nothing.
 - **Ending a process whose ownership scan was incomplete.** Two passes that both miss a second
   thread's lock still let a process be ended that hosts another thread. An incomplete scan of the
   selected process should refuse.
-- **A Codex server read as the CLI.** An unknown option whose value is exactly `exec`, `e`,
-  `resume` or `fork`, before a server subcommand, reads as the CLI. This matters for which rows
-  may be ended.
 - **Saving a setting freezes input while the save hangs.** Saving from the live view runs on the
   input thread, so a save to a folder that hangs freezes input until it returns. The save moves to
   a thread with a "saving" state.
