@@ -2250,7 +2250,9 @@ fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
         agent.activity_source = "persisted session registration status".into();
         (agent.surface, agent.surface_source) = claude_surface(reg).unzip();
         agent.last_activity_ms = reg.status_updated_at.as_ref().and_then(Scalar::timestamp);
-        agent.activity_since_ms = agent.last_activity_ms;
+        agent.activity_since_ms = agent
+            .last_activity_ms
+            .filter(|_| agent.activity != Activity::Unknown);
         if let Some(started) = reg.started_at.as_ref().and_then(Scalar::timestamp) {
             agent.started_at_ms = Some(started.max(root.process.started_at_ms));
         }

@@ -361,15 +361,7 @@ impl Collector {
         self.sign_ins
             .same_accounts(&homes, &mut looks, &mut snapshot.account_usage);
         snapshot.captured_at_ms = captured;
-        self.history.observe(
-            &snapshot.agents,
-            snapshot.captured_at_ms,
-            gap,
-            &held,
-            &paused,
-        );
-        self.history.date(&mut snapshot.agents);
-        snapshot.events = self.history.events();
+        self.history.record(&mut snapshot, gap, &held, &paused);
         snapshot.collection_ms = began.elapsed().as_millis() as u64;
         self.settling = settles(self.generation, gap, incomplete);
         self.finished = Some(Instant::now());
@@ -543,9 +535,11 @@ fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, gap: bool) -> Vec<Stret
     timeline
 }
 
-/// Whether the time from `then` to `at_ms` is no gap.
+/// Whether the time from `then` to `at_ms` is no gap. After the clock went
+/// back nothing is recent.
 fn lately(then: u64, at_ms: u64) -> bool {
-    at_ms.saturating_sub(then) <= DEFAULT_GAP.as_millis() as u64
+    let ago = at_ms.checked_sub(then);
+    ago.is_some_and(|ms| ms <= DEFAULT_GAP.as_millis() as u64)
 }
 
 impl Seen {
@@ -644,6 +638,20 @@ impl History {
             }
         }
         snapshot.promptless = promptless;
+    }
+
+    /// Take a complete pass into the history, and give it what the history
+    /// knows: its events, and when the state of each row began.
+    pub(crate) fn record(
+        &mut self,
+        snapshot: &mut Snapshot,
+        gap: bool,
+        held: &Held,
+        paused: &Paused,
+    ) {
+        self.observe(&snapshot.agents, snapshot.captured_at_ms, gap, held, paused);
+        self.date(&mut snapshot.agents);
+        snapshot.events = self.events();
     }
 
     /// Compare the verified rows of a complete pass, observed at `at_ms`,
@@ -3653,6 +3661,9 @@ mod tests {
         assert_eq!(pass(1_200, false, Working, None), Some(1_200));
         assert_eq!(pass(90_000, true, Working, None), None, "after a gap");
         assert_eq!(pass(90_100, false, Working, None), None);
+        assert_eq!(pass(90_200, false, Idle, None), Some(90_200));
+        assert_eq!(pass(80_000, false, Idle, None), None, "the clock went back");
+        assert_eq!(pass(80_100, false, Working, None), Some(80_100));
     }
 
     /// The first row of the demo after passes that read it as each of
@@ -3695,6 +3706,12 @@ mod tests {
         // What was known before is one state with what the record says now.
         passes.push((900, false, Working, Some(650)));
         assert_eq!(timeline_of(&passes)[2..], [(Working, 450)]);
+        // The clock went back: nothing in it lies ahead.
+        passes.push((300, false, Idle, None));
+        assert_eq!(
+            timeline_of(&passes),
+            [(Working, 100), (Waiting, 290), (Idle, 300)]
+        );
     }
 
     #[test]
@@ -3764,6 +3781,7 @@ mod tests {
         };
         assert_eq!(since(Some(NOW - 2_000)), Some(NOW));
         assert_eq!(since(Some(NOW - 3_600_000)), None);
+        assert_eq!(since(Some(NOW + 500_000)), None, "by another clock");
         assert_eq!(since(None), None);
 
         let held_for = |ms: u64| {

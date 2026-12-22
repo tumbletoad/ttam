@@ -6776,7 +6776,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         State(Shown::Suspended, "process stopped"),
         State(Shown::Quiet, "a reported subagent silent for 15 min; display only"),
         State(Shown::Unknown, "no trustworthy activity signal"),
-        Pair("12m", "beside a state: how long the turn, the wait or the command has lasted".into()),
+        Pair("12m", "beside a state: how long the session has been in it".into()),
         Heading("TERMS"),
         Pair("verified", "an exact live process owns the row".into()),
         Pair("reported", "softer italic state: the provider reports this subagent; its parent process is verified".into()),
