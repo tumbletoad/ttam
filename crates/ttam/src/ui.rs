@@ -10522,6 +10522,63 @@ mod tests {
     }
 
     #[test]
+    fn plain_reports_drop_a_repeated_limit_when_its_window_expires() {
+        let mut s = demo();
+        s.account_usage.truncate(1);
+        let reports = |s: &Snapshot| {
+            let once = format_once(s);
+            let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
+            [
+                once.contains("limited: synthetic lock"),
+                usage.contains("limit reached: synthetic lock"),
+            ]
+        };
+        let account = &mut s.account_usage[0];
+        account.windows[0].limited = Some("synthetic_lock".into());
+        account.status.limited = account.windows[0].limited.clone();
+        assert_eq!(reports(&s), [true, true]);
+        s.account_usage[0].windows[0].resets_at_ms = Some(NOW);
+        assert_eq!(reports(&s), [false, false]);
+        // A separate account-wide reason survives a window reset.
+        s.account_usage[0].windows[0].limited = None;
+        assert_eq!(reports(&s), [true, true]);
+    }
+
+    #[test]
+    fn usage_details_explain_an_expired_window_without_a_reset_time() {
+        let mut s = demo();
+        s.account_usage.truncate(1);
+        let window = &mut s.account_usage[0].windows[0];
+        window.resets_at_ms = None;
+        window.window_minutes = Some(300);
+        window.observed_at_ms = NOW - 300 * 60_000;
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let t = text(&render(&s, &mut state, 160, 40));
+        assert!(
+            t.contains("reset since the reading · reset time unknown") && !t.contains(" 6.0% used"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn usage_details_keep_the_age_of_an_older_reached_limit() {
+        let mut s = demo();
+        let window = &mut s.account_usage[0].windows[2];
+        window.observed_at_ms = NOW - 3 * 3_600_000;
+        window.limited = Some("synthetic_lock".into());
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let t = text(&render(&s, &mut state, 200, 50));
+        assert!(
+            t.lines()
+                .any(|line| line.contains("limited: synthetic lock")
+                    && line.contains("read 3h00 ago")),
+            "{t}"
+        );
+    }
+
+    #[test]
     fn scoped_windows_older_than_the_reading_show_their_own_age() {
         let mut s = demo();
         // Read 3h before the status line windows.
