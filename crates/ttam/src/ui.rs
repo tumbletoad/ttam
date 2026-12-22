@@ -6542,10 +6542,17 @@ fn panel_rects(body: Rect) -> (Option<Rect>, Rect) {
     }
 }
 
+/// A session name identifies the content. Other panels can drop their
+/// hints to make room for a page range.
+enum ScrollTitle {
+    Details(Option<String>),
+    WithHints(Vec<Seg>),
+}
+
 fn draw_scroll_panel(
     buf: &mut Buffer,
     body: Rect,
-    title: Vec<Seg>,
+    title: ScrollTitle,
     lines: &[Line<'_>],
     scroll: &mut PanelScroll,
     t: Theme,
@@ -6553,6 +6560,10 @@ fn draw_scroll_panel(
     let (outer, content) = panel_rects(body);
     let height = content.height as usize;
     let win = scroll.window(lines.len(), height);
+    let (mut title, hints) = match title {
+        ScrollTitle::Details(name) => (card_title(t, "DETAILS", name), false),
+        ScrollTitle::WithHints(title) => (title, true),
+    };
     for (row, line) in lines[win.start..win.end].iter().enumerate() {
         put_line(
             buf,
@@ -6569,19 +6580,20 @@ fn draw_scroll_panel(
         }
         block.render(outer, buf);
     } else {
-        let width = body.width as usize;
-        let mut title = title;
+        let mut width = body.width as usize;
         if win.end - win.start < lines.len() {
             let mut range = format!("{}–{}/{}", win.start + 1, win.end, lines.len());
-            while title.len() > 1 && width_of(&title) + tw(&range) >= width {
+            while hints && title.len() > 1 && width_of(&title) + tw(&range) >= width {
                 title.pop();
             }
-            let room = width.saturating_sub(width_of(&title));
-            if tw(&range) >= room {
+            if width_of(&title) + tw(&range) >= width {
                 range = format!("{}/{}", win.end, lines.len());
             }
-            if tw(&range) < room {
-                title.push(seg(format!("{range:>room$}"), t.s(Role::Dim)));
+            let cells = tw(&range);
+            if cells < width {
+                width -= cells;
+                buf.set_string(body.x + width as u16, body.y, range, t.s(Role::Dim));
+                width -= 1;
             }
         }
         put(buf, body.x, body.y, width, title, Align::Left);
@@ -6706,36 +6718,39 @@ fn draw_panel(
                 .and_then(|id| view.s.agents.iter().find(|a| &a.id == id))
                 .map(|agent| truncate(&clean(&agent.name), 40));
             (
-                card_title(t, "DETAILS", name),
+                ScrollTitle::Details(name),
                 details_full_lines(view, state, ctx, at_ms, width),
             )
         }
         Panel::Events => {
             let count = view.s.events.len().min(EVENTS_MAX);
             (
-                card_title(
+                ScrollTitle::WithHints(card_title(
                     t,
                     "EVENTS",
                     Some(format!("{count} newest first · E closes")),
-                ),
+                )),
                 event_lines(view, at_ms, width, t, state.layout.spacing.into()),
             )
         }
         Panel::Usage => {
             state.usage_drawn = true;
             (
-                card_title(
+                ScrollTitle::WithHints(card_title(
                     t,
                     "USAGE",
                     Some("sources and reset times · U closes".into()),
-                ),
+                )),
                 usage_detail_lines(view, ctx, at_ms, width),
             )
         }
         Panel::Coverage => {
             let mut title = coverage_title(view.s, t);
             title.push(seg(" · C closes", t.s(Role::Dim)));
-            (title, coverage_detail_lines(view.s, ctx, width))
+            (
+                ScrollTitle::WithHints(title),
+                coverage_detail_lines(view.s, ctx, width),
+            )
         }
     };
     let rect = if state.panel == Panel::Details {
@@ -6927,7 +6942,7 @@ fn draw_help(buf: &mut Buffer, body: Rect, state: &mut UiState, ctx: &ViewContex
     draw_scroll_panel(
         buf,
         rect,
-        card_title(t, "HELP", Some(PRODUCT_NAME.into())),
+        ScrollTitle::WithHints(card_title(t, "HELP", Some(PRODUCT_NAME.into()))),
         &lines,
         &mut state.help_scroll,
         t,
