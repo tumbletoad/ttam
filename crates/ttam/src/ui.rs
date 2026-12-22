@@ -10296,6 +10296,82 @@ mod tests {
     }
 
     #[test]
+    fn paging_a_filtered_tree_shows_every_matching_child_in_both_directions() {
+        let mut s = overflow_at(NOW, 24);
+        for (i, pair) in s.agents.chunks_exact_mut(2).enumerate() {
+            pair[1].parent_id = Some(pair[0].id.clone());
+            pair[1].name = format!("hit-{i:02}");
+        }
+        for (width, height) in [(40, 12), (60, 18), (100, 24)] {
+            for (start, page, last) in [
+                (KeyCode::Home, KeyCode::PageDown, 23),
+                (KeyCode::End, KeyCode::PageUp, 1),
+            ] {
+                let mut state = UiState::new();
+                state.filter = "hit-".into();
+                state.searching = start == KeyCode::End;
+                let mut unseen: Vec<_> = (0..12).map(|i| format!("hit-{i:02}")).collect();
+                key(&mut state, &s, start);
+                for _ in 0..12 {
+                    let frame = render(&s, &mut state, width, height);
+                    let visible = text(&frame);
+                    assert!(
+                        selected_line(&frame).is_some_and(|l| l.contains("hit-")),
+                        "{visible}"
+                    );
+                    unseen.retain(|label| !visible.contains(label.as_str()));
+                    if state.selected_id.as_ref() == Some(&s.agents[last].id) {
+                        break;
+                    }
+                    key(&mut state, &s, page);
+                }
+                assert!(
+                    unseen.is_empty(),
+                    "{page:?} at {width}x{height} skipped {unseen:?}"
+                );
+                assert_eq!(state.selected_id.as_ref(), Some(&s.agents[last].id));
+            }
+        }
+    }
+
+    #[test]
+    fn a_kept_filter_uses_the_short_prefix_to_fit_its_parent_count_and_hint() {
+        let s = demo();
+        let mut state = UiState::new();
+        state.filter = "Map endpoints".into();
+        let narrow = text(&render(&s, &mut state, 40, 12));
+        assert!(
+            narrow.contains("\"Map endpoints\" · 1/17 + 1 parent"),
+            "{narrow}"
+        );
+        let wider = text(&render(&s, &mut state, 60, 18));
+        assert!(wider.contains("1 of 17 + 1 parent · Esc clears"), "{wider}");
+    }
+
+    #[test]
+    fn clearing_the_selection_also_clears_the_details_hint() {
+        let s = demo();
+        let mut state = UiState::new();
+        for cancelled_by_filter in [false, true] {
+            key(&mut state, &s, KeyCode::Down);
+            assert!(text(&render(&s, &mut state, 100, 24)).contains("DETAILS does not fit"));
+            if cancelled_by_filter {
+                for c in "/Map endpoints".chars() {
+                    key(&mut state, &s, KeyCode::Char(c));
+                }
+                key(&mut state, &s, KeyCode::Enter);
+            } else {
+                key(&mut state, &s, KeyCode::Esc);
+            }
+            let t = text(&render(&s, &mut state, 100, 24));
+            assert!(
+                state.selected_id.is_none() && !t.contains("DETAILS does not fit"),
+                "{t}"
+            );
+        }
+    }
+
+    #[test]
     fn filter_words_match_one_agent_across_visible_and_recorded_labels() {
         let s = demo();
         let hits = |filter: &str| {
