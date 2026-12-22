@@ -513,8 +513,9 @@ impl crate::providers::Sessions for CodexCollector {
 /// [`crate::providers::home_not_read`]) or without ownership evidence, or
 /// an infrastructure helper.
 pub(crate) fn unowned(process: &ProcessInfo, home: Option<String>) -> Verdict {
-    let label = crate::platform::process_label(process);
-    let owner = matches!(label.as_str(), "Codex CLI" | "Codex app server");
+    let mode = crate::platform::codex_mode(process);
+    let label = mode.label();
+    let owner = !matches!(mode, crate::platform::CodexMode::Helper(_));
     let (status, reason) = match (owner, home) {
         (true, Some(home)) => (VerdictStatus::Unknown, format!("{label} {home}")),
         (true, None) => (

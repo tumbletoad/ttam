@@ -12,9 +12,6 @@ These wait for nothing.
 
 ### Known defects
 
-- **A Codex server read as the CLI.** An unknown option whose value is exactly `exec`, `e`,
-  `resume` or `fork`, before a server subcommand, reads as the CLI. This matters for which rows
-  may be ended.
 - **Events from a row that was unreadable for one pass.** A registration that cannot be read for
   one pass gives `ended` and then a second `started`. A row whose evidence is missing should be
   held, not ended.

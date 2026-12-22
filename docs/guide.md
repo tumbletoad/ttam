@@ -617,6 +617,9 @@ does nothing.
   process in which TTAM found several sessions;
 - a Codex or `agy` process that may run a session TTAM did not find, as TTAM could not read
   everything the process holds: COVERAGE says what it could not read;
+- a Codex command that could run a server. After an option TTAM does not recognize or a list of
+  images, `exec` could be a value and a later word the command. In `codex --option exec app-server`,
+  for example, TTAM refuses even if `--option` is a flag and `app-server` is the prompt;
 - a Cursor CLI chat or a Grok session, since one such process can hold several and TTAM cannot
   prove at the moment it acts that it holds only the one shown;
 - a row whose liveness is only reported, whose process identity, type or arguments are unknown,
