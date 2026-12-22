@@ -1420,28 +1420,12 @@ impl CodexMode {
     }
 }
 
-/// A word such as `exec` just after an unfamiliar option could be its value.
-/// Keep looking in that case. If the rest could run a server, neither the
-/// CLI nor that server is established: the server word could be a prompt.
-pub(crate) fn codex_mode(process: &ProcessInfo) -> CodexMode {
-    if runtime(&process.executable) {
-        return CodexMode::Helper("Codex node launcher");
-    }
-    let executable = file_name(&process.executable);
-    let name = executable.strip_suffix(".exe").unwrap_or(&executable);
-    if name != "codex" {
-        return CodexMode::command(name.strip_prefix("codex-").unwrap_or(name));
-    }
-    if !arguments_known(&process.args) {
-        return CodexMode::Unknown;
-    }
-    let mut args = process.args.iter().skip(1);
-    let mut possible_value = false;
-    let mut possible_cli = false;
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-c"
-            | "--config"
+/// Root options only. An option specific to a subcommand cannot safely
+/// consume a word while we are still looking for that subcommand.
+fn codex_takes_value(option: &str) -> bool {
+    matches!(
+        option,
+        "-c" | "--config"
             | "-C"
             | "--cd"
             | "--add-dir"
@@ -1459,15 +1443,56 @@ pub(crate) fn codex_mode(process: &ProcessInfo) -> CodexMode {
             | "--remote-auth-token-env"
             | "-i"
             | "--image"
-            | "--local-provider" => {
+            | "--local-provider"
+    )
+}
+
+/// An argument such as `exec` can be a command or an option value. Keep
+/// looking in that case. If the rest could run a server, neither the CLI
+/// nor that server is established: the server word could be a prompt.
+pub(crate) fn codex_mode(process: &ProcessInfo) -> CodexMode {
+    if runtime(&process.executable) {
+        return CodexMode::Helper("Codex node launcher");
+    }
+    let executable = file_name(&process.executable);
+    let name = executable.strip_suffix(".exe").unwrap_or(&executable);
+    if name != "codex" {
+        return CodexMode::command(name.strip_prefix("codex-").unwrap_or(name));
+    }
+    if !arguments_known(&process.args) {
+        return CodexMode::Unknown;
+    }
+    let mut args = process.args.iter().skip(1);
+    // An unfamiliar option or an image list may consume more words up to the next option.
+    let mut possible_value = false;
+    // An earlier word could already have started a CLI command.
+    let mut possible_cli = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--" => break,
+            "--yolo"
+            | "--dangerously-bypass-approvals-and-sandbox"
+            | "--approve-for-me"
+            | "--not-so-yolo"
+            | "--dangerously-bypass-hook-trust"
+            | "--oss"
+            | "--worktree"
+            | "--strict-config"
+            | "--search"
+            | "--no-alt-screen"
+            | "--no-daemon" => {
+                possible_value = false;
+            }
+            option if codex_takes_value(option) => {
                 if args.next().is_none() {
                     return CodexMode::Unknown;
                 }
+                possible_value = matches!(option, "-i" | "--image");
             }
-            "--" => break,
             _ if arg.starts_with('-') => {
-                possible_value = !arg.contains('=');
-                continue;
+                // Both --option=value and -mVALUE carry the value in this argument.
+                let attached = arg.get(..2).is_some_and(codex_takes_value);
+                possible_value = !attached && !arg.contains('=');
             }
             "exec" | "e" | "resume" | "fork" => {
                 if !possible_value {
@@ -1486,10 +1511,8 @@ pub(crate) fn codex_mode(process: &ProcessInfo) -> CodexMode {
                     CodexMode::command(arg)
                 };
             }
-            // A path or prompt can also be the value of an unknown option.
             _ => {}
         }
-        possible_value = false;
     }
     CodexMode::Cli
 }
@@ -2035,10 +2058,7 @@ pub(crate) mod tests {
             &["codex", "mcp-server"][..],
             &["codex", "proto"],
             &["codex", "-c", "x=1", "some-future-host"],
-            // The value of an option, known or not, is no first argument.
             &["codex", "--enable", "shell_snapshot", "mcp-server"],
-            &["codex", "--some-future-option", "Some_Value", "mcp-server"],
-            &["codex", "-i", "one.png", "two.png", "mcp-server"],
         ] {
             assert_eq!(
                 owner_process(&process("codex", args)),
@@ -2783,6 +2803,15 @@ pub(crate) mod tests {
         }
         for args in [
             &["codex", "--yolo", "exec", "fix"][..],
+            &[
+                "codex",
+                "--yolo",
+                "exec",
+                "--color",
+                "auto",
+                "--json",
+                "fix the tests",
+            ],
             &["codex", "--yolo", "exec", "-o", "out", "fix the tests"],
             &["codex", "--yolo", "resume", "--last", "continue"],
             &["codex", "--yolo", "fork", "--last", "continue"],
@@ -2794,39 +2823,60 @@ pub(crate) mod tests {
 
     #[test]
     fn image_arguments_can_include_the_name_of_a_codex_command() {
-        for args in [
-            &["codex", "--image", "one.png", "exec", "--yolo", "app-server"][..],
-            &["codex", "-i", "a.png", "b.png", "e", "-m", "example", "app-server"],
-            &["codex", "--new-option", "a.png", "resume", "--search", "app-server"],
-        ] {
-            assert!(check_codex_args(args).is_err(), "{args:?}");
+        for option in ["--image", "-i", "--new-option"] {
+            let args = ["codex", option, "one.png", "exec", "--yolo", "app-server"];
+            assert!(check_codex_args(&args).is_err(), "{args:?}");
+            let args = [
+                "codex",
+                option,
+                "a.png",
+                "b.png",
+                "e",
+                "-m",
+                "m",
+                "app-server",
+            ];
+            assert!(check_codex_args(&args).is_err(), "{args:?}");
+            // An intervening flag ends the list. This time app-server is the prompt.
+            let args = [
+                "codex",
+                option,
+                "a.png",
+                "b.png",
+                "--search",
+                "exec",
+                "app-server",
+            ];
+            assert!(check_codex_args(&args).is_ok(), "{args:?}");
         }
     }
 
     #[test]
     fn a_possible_codex_option_value_cannot_certify_a_cli_process() {
-        let check = check_codex_args;
         for word in ["exec", "e", "resume", "fork"] {
             for server in ["app-server", "mcp-server", "some-future-host"] {
-                let result = check(&["codex", "--new-option", word, server]);
+                let result = check_codex_args(&["codex", "--new-option", word, server]);
                 assert!(
                     matches!(result, Err(crate::kill::Refusal::Unverified(..))),
                     "{word} before {server}: {result:?}"
                 );
             }
         }
-        assert!(check(&["codex", "-z", "exec", "--profile", "work", "app-server"]).is_err());
-        assert!(check(&["codex", "--opt", "e", "--another", "fork", "daemon"]).is_err());
-        assert!(check(&["codex", "--opt", "exec", "--yolo", "app-server"]).is_err());
+        assert!(
+            check_codex_args(&["codex", "-z", "exec", "--profile", "work", "app-server"]).is_err()
+        );
+        assert!(check_codex_args(&["codex", "--opt", "e", "--another", "fork", "daemon"]).is_err());
+        assert!(check_codex_args(&["codex", "--opt", "exec", "--yolo", "app-server"]).is_err());
         // A prompt can itself be the name of a server.
         for args in [
             &["codex", "exec", "app-server"][..],
             &["codex", "--profile", "exec", "resume", "app-server"],
             &["codex", "--new-option=value", "exec", "app-server"],
+            &["codex", "--image=one.png", "exec", "app-server"],
             &["codex", "--new-flag", "exec", "fix the tests"],
             &["codex", "--new-flag", "exec", "--", "app-server"],
         ] {
-            assert!(check(args).is_ok(), "{args:?}");
+            assert!(check_codex_args(args).is_ok(), "{args:?}");
         }
     }
 
@@ -2838,8 +2888,13 @@ pub(crate) mod tests {
         for args in [
             &["codex", "--new-option", "exec", "daemon"][..],
             &["codex", "--new-option", "daemon", "app-server"],
+            // These server words might still be inside a list of values.
+            &["codex", "--some-future-option", "Some_Value", "mcp-server"],
+            &["codex", "-i", "one.png", "two.png", "mcp-server"],
         ] {
             let candidate = process("codex", args);
+            assert_eq!(owner_process(&candidate).role, ProcessRole::Unknown);
+            assert!(check_codex_args(args).is_err(), "{args:?}");
             assert_eq!(process_label(&candidate), "Codex process");
             let verdict = unowned(&candidate, None);
             assert_eq!(verdict.status, VerdictStatus::Unknown);
