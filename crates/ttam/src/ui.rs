@@ -1831,6 +1831,38 @@ impl UiState {
         self.select(pick.map(|(_, id)| id.clone()));
     }
 
+    /// Select the next session down the table that waits for you, and after
+    /// the last one the first.
+    fn next_waiting(&mut self, snapshot: &Snapshot, at_ms: u64) {
+        let view = View::build(snapshot, &self.filter, at_ms);
+        let mut selected = None;
+        let mut waiting = Vec::new();
+        for (at, row) in view.rows.iter().enumerate() {
+            let Row::Agent(row) = row else { continue };
+            let id = &snapshot.agents[row.index].id;
+            if self.selected_id.as_ref() == Some(id) {
+                selected = Some(at);
+            }
+            if view.shown[row.index] == Shown::Waiting {
+                waiting.push((at, id));
+            }
+        }
+        let next = waiting
+            .iter()
+            .find(|(at, _)| Some(*at) > selected)
+            .or(waiting.first());
+        if let Some((_, id)) = next {
+            self.select(Some((*id).clone()));
+        } else {
+            let text = if self.filter.is_empty() {
+                "no session waits for you"
+            } else {
+                "no session that matches the filter waits for you"
+            };
+            self.message = Some((text.into(), at_ms + 5_000, Role::Subtle));
+        }
+    }
+
     fn scroll(value: &mut usize, code: KeyCode) -> bool {
         match code {
             KeyCode::Up | KeyCode::Char('k') => *value = value.saturating_sub(1),
@@ -1960,6 +1992,7 @@ impl UiState {
             KeyCode::PageDown => self.step(snapshot, self.page(), at_ms),
             KeyCode::Home => self.jump(snapshot, false, at_ms),
             KeyCode::End => self.jump(snapshot, true, at_ms),
+            KeyCode::Char('w') => self.next_waiting(snapshot, at_ms),
             KeyCode::Char('/') => self.searching = true,
             // The filter goes first, then the selection, and DETAILS with it.
             KeyCode::Esc => {
@@ -3498,6 +3531,8 @@ fn draw_footer(
     let t = ctx.theme;
     let s = view.s;
     let width = rect.width as usize;
+    /// The rank of a key that shows only where no other loses its cap.
+    const WITH_ROOM: u8 = 0;
     // (key, label, keep rank: lower drops first, u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
     let mut right: Vec<Seg> = Vec::new();
@@ -3551,6 +3586,9 @@ fn draw_footer(
         keys.push(("q".into(), "quit".into(), u8::MAX));
         if any_rows {
             keys.push(("↑↓".into(), "select".into(), 9));
+        }
+        if view.shown.contains(&Shown::Waiting) {
+            keys.push(("w".into(), "waiting".into(), WITH_ROOM));
         }
         keys.push(("/".into(), "filter".into(), 8));
         if !state.filter.is_empty() || state.selected_id.is_some() {
@@ -3676,6 +3714,12 @@ fn draw_footer(
         &[false]
     };
     let spacing = [(3, 0, 0), (2, 0, 0), (2, 1, 0), (2, 1, 1), (2, 1, 2)];
+    if !spacing
+        .iter()
+        .any(|&(gap, choice, level)| fits(&keys, gap, caps[0], choice, level))
+    {
+        keys.retain(|(_, _, rank)| *rank != WITH_ROOM);
+    }
     let found = caps.iter().find_map(|&capped| {
         spacing
             .into_iter()
@@ -6632,6 +6676,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("↑↓ j k", "select a session; DETAILS shows it and the list scrolls with it".into()),
         Pair("PgUp PgDn", "move one page".into()),
         Pair("Home End", "first or last session".into()),
+        Pair("w", "next session that waits for you, and after the last one the first".into()),
         Pair("/", "filter by name, project, model, state, provider or PID".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
@@ -10067,6 +10112,41 @@ mod tests {
                 assert!(t.contains("CODEX · codex-p"), "{w}x{h}: group header\n{t}");
             }
         }
+    }
+
+    /// `w` goes down the sessions that wait and round again, within the
+    /// filter, and says so when none waits.
+    #[test]
+    fn w_goes_to_the_next_session_that_waits() {
+        let mut s = demo();
+        let mut state = UiState::new();
+        let go = |state: &mut UiState, s: &Snapshot| {
+            key(state, s, KeyCode::Char('w'));
+            let frame = render(s, state, 100, 12);
+            selected_line(&frame).unwrap_or_else(|| text(&frame))
+        };
+        for name in ["sdk-docs-6f", "Garden planner", "sdk-docs-6f"] {
+            let line = go(&mut state, &s);
+            assert!(line.contains(name), "{line}");
+        }
+        // From a row between the two.
+        select(&mut state, &s, "Release checklist");
+        assert!(go(&mut state, &s).contains("Garden planner"));
+        state.filter = "sdk".into();
+        assert!(go(&mut state, &s).contains("sdk-docs-6f"));
+        assert!(go(&mut state, &s).contains("sdk-docs-6f"));
+        state.filter = "river".into();
+        state.select(None);
+        let none = go(&mut state, &s);
+        assert!(none.contains("no session that matches"), "{none}");
+        assert_eq!(state.selected_id, None);
+        state.filter.clear();
+        for agent in &mut s.agents {
+            agent.activity = Activity::Idle;
+        }
+        let none = go(&mut state, &s);
+        assert!(none.contains("no session waits for you"), "{none}");
+        assert!(!none.contains("w  waiting"), "{none}");
     }
 
     #[test]

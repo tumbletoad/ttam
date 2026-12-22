@@ -144,6 +144,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | Key | Action |
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
+| `w` | select the next session that waits for you |
 | `Enter` | full details of the selected session |
 | `/` | filter by name, project, model, state, provider or PID |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
