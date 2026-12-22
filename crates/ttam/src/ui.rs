@@ -1554,6 +1554,64 @@ enum Panel {
     Coverage,
 }
 
+fn page_step(height: usize) -> usize {
+    height.saturating_sub(1).max(1)
+}
+
+#[derive(Debug)]
+enum Scroll {
+    Home,
+    End,
+    Line(isize),
+    Page(isize),
+}
+
+#[derive(Debug, Default)]
+struct PanelScroll {
+    first: usize,
+    pending: Vec<Scroll>,
+}
+
+impl PanelScroll {
+    fn key(&mut self, code: KeyCode) -> bool {
+        let step = match code {
+            KeyCode::Up | KeyCode::Char('k') => Scroll::Line(-1),
+            KeyCode::Down | KeyCode::Char('j') => Scroll::Line(1),
+            KeyCode::PageUp => Scroll::Page(-1),
+            KeyCode::PageDown => Scroll::Page(1),
+            KeyCode::Home => Scroll::Home,
+            KeyCode::End => Scroll::End,
+            _ => return false,
+        };
+        if matches!(step, Scroll::Home | Scroll::End) {
+            self.pending.clear();
+        }
+        // Bound key repeats even while the terminal is too small to draw.
+        if self.pending.len() < 64 {
+            self.pending.push(step);
+        }
+        true
+    }
+
+    // Keys can arrive before the first frame or during a resize. Apply
+    // them in order to the lines that will actually be shown.
+    fn position(&mut self, total: usize, height: usize) -> usize {
+        let last = total.saturating_sub(height);
+        let page = page_step(height) as isize;
+        self.first = self.first.min(last);
+        for step in self.pending.drain(..) {
+            self.first = match step {
+                Scroll::Home => 0,
+                Scroll::End => last,
+                Scroll::Line(n) => self.first.saturating_add_signed(n),
+                Scroll::Page(n) => self.first.saturating_add_signed(n * page),
+            }
+            .min(last);
+        }
+        self.first
+    }
+}
+
 #[derive(Debug, Default)]
 struct UiState {
     /// The selected session. Nothing is selected at start. The dashboard
@@ -1578,9 +1636,9 @@ struct UiState {
     /// usage or USAGE. Each place that draws usage sets it.
     usage_drawn: bool,
     help: bool,
-    help_scroll: usize,
+    help_scroll: PanelScroll,
     panel: Panel,
-    panel_scroll: usize,
+    panel_scroll: PanelScroll,
     /// First visible table row (group rows count).
     offset: usize,
     /// Visible table data lines in the last frame.
@@ -1762,7 +1820,7 @@ impl UiState {
     }
 
     fn page(&self) -> isize {
-        self.viewport.saturating_sub(1).max(1) as isize
+        page_step(self.viewport) as isize
     }
 
     fn reconcile(&mut self, snapshot: &Snapshot, at_ms: u64) {
@@ -1833,17 +1891,14 @@ impl UiState {
         self.select(pick.map(|(_, id)| id.clone()));
     }
 
-    fn scroll(value: &mut usize, code: KeyCode) -> bool {
-        match code {
-            KeyCode::Up | KeyCode::Char('k') => *value = value.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => *value = value.saturating_add(1),
-            KeyCode::PageUp => *value = value.saturating_sub(10),
-            KeyCode::PageDown => *value = value.saturating_add(10),
-            KeyCode::Home => *value = 0,
-            KeyCode::End => *value = usize::MAX / 2,
-            _ => return false,
-        }
-        true
+    fn open_help(&mut self) {
+        self.help = true;
+        self.help_scroll = PanelScroll::default();
+    }
+
+    fn open_panel(&mut self, panel: Panel) {
+        self.panel = panel;
+        self.panel_scroll = PanelScroll::default();
     }
 
     fn request_refresh(&mut self, keys: &KeyContext<'_>) {
@@ -1902,7 +1957,7 @@ impl UiState {
             if key.code == KeyCode::Char('q') {
                 return InputResult::Quit;
             }
-            if !Self::scroll(&mut self.help_scroll, key.code) {
+            if !self.help_scroll.key(key.code) {
                 self.help = false;
             }
             return InputResult::Changed;
@@ -1941,16 +1996,13 @@ impl UiState {
         if self.panel != Panel::None {
             match key.code {
                 KeyCode::Char('q') => return InputResult::Quit,
-                KeyCode::Char('?') => {
-                    self.help = true;
-                    self.help_scroll = 0;
-                }
+                KeyCode::Char('?') => self.open_help(),
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
                 KeyCode::Char('E') if self.panel == Panel::Events => self.panel = Panel::None,
                 KeyCode::Char('U') if self.panel == Panel::Usage => self.panel = Panel::None,
                 KeyCode::Char('C') if self.panel == Panel::Coverage => self.panel = Panel::None,
                 KeyCode::Char('u') => self.request_refresh(keys),
-                code if Self::scroll(&mut self.panel_scroll, code) => {}
+                code if self.panel_scroll.key(code) => {}
                 _ => return InputResult::Ignored,
             }
             return InputResult::Changed;
@@ -1974,34 +2026,19 @@ impl UiState {
                     return InputResult::Ignored;
                 }
             }
-            KeyCode::Enter if self.selected_id.is_some() => {
-                self.panel = Panel::Details;
-                self.panel_scroll = 0;
-            }
+            KeyCode::Enter if self.selected_id.is_some() => self.open_panel(Panel::Details),
             KeyCode::Char('p') => self.toggle(Pane::Plan, at_ms),
             KeyCode::Char('e') => self.toggle(Pane::Events, at_ms),
             KeyCode::Char('h') => self.toggle(Pane::Helpers, at_ms),
             KeyCode::Char('c') => self.toggle(Pane::Coverage, at_ms),
-            KeyCode::Char('E') => {
-                self.panel = Panel::Events;
-                self.panel_scroll = 0;
-            }
+            KeyCode::Char('E') => self.open_panel(Panel::Events),
             KeyCode::Char('u') => self.request_refresh(keys),
-            KeyCode::Char('U') => {
-                self.panel = Panel::Usage;
-                self.panel_scroll = 0;
-            }
-            KeyCode::Char('C') => {
-                self.panel = Panel::Coverage;
-                self.panel_scroll = 0;
-            }
+            KeyCode::Char('U') => self.open_panel(Panel::Usage),
+            KeyCode::Char('C') => self.open_panel(Panel::Coverage),
             KeyCode::Char('s') => self.open_settings(),
             KeyCode::Char('x') => self.open_kill(snapshot, Stop::Graceful, at_ms),
             KeyCode::Char('X') => self.open_kill(snapshot, Stop::Forced, at_ms),
-            KeyCode::Char('?') => {
-                self.help = true;
-                self.help_scroll = 0;
-            }
+            KeyCode::Char('?') => self.open_help(),
             _ => return InputResult::Ignored,
         }
         InputResult::Changed
@@ -6398,14 +6435,13 @@ fn draw_scroll_panel(
     body: Rect,
     title: Vec<Seg>,
     lines: &[Line<'_>],
-    scroll: &mut usize,
+    scroll: &mut PanelScroll,
     t: Theme,
 ) {
     let (outer, content) = panel_rects(body);
     let height = content.height as usize;
-    let max = lines.len().saturating_sub(height);
-    *scroll = (*scroll).min(max);
-    for (row, line) in lines.iter().skip(*scroll).take(height).enumerate() {
+    let start = scroll.position(lines.len(), height);
+    for (row, line) in lines.iter().skip(start).take(height).enumerate() {
         put_line(
             buf,
             content.x,
@@ -6419,8 +6455,8 @@ fn draw_scroll_panel(
         if lines.len() > height {
             let win = Window {
                 sticky: None,
-                start: *scroll,
-                end: (*scroll + height).min(lines.len()),
+                start,
+                end: (start + height).min(lines.len()),
             };
             if let Some(note) = scroll_note(&win, lines.len()) {
                 block = block.title_bottom(bottom_note(t, note));
@@ -10282,7 +10318,7 @@ mod tests {
             assert!(all.contains(part), "details lack {part:?}\n{all}");
         }
         // Full screen at 60x20 scrolls, and Esc closes. `d` does nothing.
-        state.panel_scroll = 0;
+        key(&mut state, &s, KeyCode::Home);
         let first = text(&render(&s, &mut state, 60, 20));
         assert!(first.contains("of ") && first.contains("↓"), "{first}");
         key(&mut state, &s, KeyCode::Down);
