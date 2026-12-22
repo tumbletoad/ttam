@@ -634,15 +634,16 @@ serves the synthetic demo, whose page ends nothing.
 ### The page
 
 The page shows every pane, one under the other: PLAN, AGENTS, DETAILS while a session is chosen,
-EVENTS, HELPERS and COVERAGE. `[panes]`, `[layout]` and the live view's keys do not change it. Each
-line says what the live view says; the browser sizes the panes, and a narrow table leaves columns
-out in the live view's order. A cut name, path or label shows in full when you point at it. The
-page is dark or light as the browser asks.
+EVENTS, HELPERS and COVERAGE, and HELP, which opens to the page's keys and the live view's states
+and terms. `[panes]`, `[layout]` and the live view's keys do not change it. Each line says what the
+live view says; the browser sizes the panes, and a narrow table leaves columns out in the live
+view's order. A cut name, path or label shows in full when you point at it. The page is dark or
+light as the browser asks.
 
 A click or tap on a PLAN block, or Enter or Space on its head, opens it to what the live view's
-`U` panel says of that account, and closes it again. A group line of the session table carries its
-account's main limit and state where the line has room for it whole; on a phone it has none, and
-PLAN above shows it.
+`U` panel says of that account and of live usage, and closes it again. A group line of the session
+table carries its account's main limit and state where the line has room for it whole; on a phone it
+has none, and PLAN above shows it.
 
 Choose a session with the pointer, or with the arrow keys, PgUp, PgDn, Home and End and then Enter
 or Space, to see its DETAILS; Escape hides them. A pass runs only while a visible page asks for

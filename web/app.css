@@ -183,6 +183,13 @@ main {
   cursor: auto;
 }
 
+/* What PLAN says without an account. */
+.b-none {
+  margin: 0;
+  padding: 0.25lh 1.5ch;
+  border: 0;
+}
+
 .b-line,
 .b-field {
   grid-column: 1 / -1;
@@ -486,12 +493,37 @@ main {
   margin: 0;
 }
 
-.d-field {
+/* HELP: a column per section where they fit, a label as wide as the longest
+   key or state. */
+#help {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 47ch), 1fr));
+  gap: 0.5lh 3ch;
+  padding-block-start: 0.5lh;
+}
+
+summary {
+  width: fit-content;
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+
+summary:focus-visible {
+  outline: 2px dashed var(--fg-accent);
+  outline-offset: 2px;
+}
+
+.d-field,
+.k-field {
   display: grid;
   grid-template-columns: 10ch minmax(0, 1fr);
 }
 
-.d-field dd {
+.k-field {
+  grid-template-columns: 13ch minmax(0, 1fr);
+}
+
+:is(.d-field, .k-field) dd {
   margin: 0;
   overflow-wrap: anywhere;
 }

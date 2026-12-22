@@ -18,22 +18,9 @@ These wait for nothing.
 - **A Codex server read as the CLI.** An unknown option whose value is exactly `exec`, `e`,
   `resume` or `fork`, before a server subcommand, reads as the CLI. This matters for which rows
   may be ended.
-- **Events from a row that was unreadable for one pass.** A registration that cannot be read for
-  one pass gives `ended` and then a second `started`. A row whose evidence is missing should be
-  held, not ended.
 - **Saving a setting freezes input while the save hangs.** Saving from the live view runs on the
   input thread, so a save to a folder that hangs freezes input until it returns. The save moves to
   a thread with a "saving" state.
-
-### The browser view
-
-The page shows what the terminal shows, apart from what stays in the terminal: the settings
-editor, themes, view modes and pane hiding. Still missing from the page:
-
-- the `E` panel with all events;
-- the help's legend of states and terms;
-- the line PLAN shows when no account has a reading;
-- the `U` panel's line that says whether live usage is on or off.
 
 ### Actions on rows
 

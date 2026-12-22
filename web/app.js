@@ -43,6 +43,9 @@ const draw = createDom(document, {
   coveragePane: element("coverage-pane"),
   coverageTitle: element("coverage-heading"),
   coverage: element("coverage"),
+  helpPane: element("help-pane"),
+  helpTitle: element("help-heading"),
+  help: element("help"),
 });
 
 /** @param {HTMLElement} node @param {string} text */
@@ -65,6 +68,8 @@ const endWait = element("end-wait");
 endOpen.textContent = end.LABELS.end;
 endForce.textContent = end.LABELS.force;
 endCancel.textContent = end.LABELS.cancel;
+
+const help = /** @type {HTMLDetailsElement} */ (element("help-details"));
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -116,6 +121,23 @@ function choose(next) {
   if (moved && next.focus !== null) draw.row(next.focus)?.focus();
 }
 
+// `?` opens HELP with the focus on it, as in the terminal, and closes it with
+// the focus back where it was.
+/** @type {Element | null} */
+let beforeHelp = null;
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "?" || event.altKey || event.ctrlKey || event.metaKey || dialog.open) return;
+  if (help.open) {
+    help.open = false;
+    if (beforeHelp instanceof HTMLElement) beforeHelp.focus();
+    beforeHelp = null;
+    return;
+  }
+  beforeHelp = document.activeElement;
+  help.open = true;
+  help.querySelector("summary")?.focus();
+  help.scrollIntoView({ block: "nearest" });
+});
 agents.addEventListener("keydown", (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   const from = rowOf(event.target);

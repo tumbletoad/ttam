@@ -23,6 +23,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, Widget},
 };
+use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
     io::{self, IsTerminal, Write},
@@ -213,6 +214,29 @@ impl LiveUsage {
             (false, true) => format!("{master}, and {}", removed("or")),
             (true, _) => format!("remove {}", removed("and")),
         }
+    }
+
+    /// Whether live usage is on, whose account it asks for in the view's
+    /// words `asks`, and what turns off the rest.
+    fn said(self, asks: &str) -> String {
+        if !self.any() {
+            return format!("off: {}", self.off_hint());
+        }
+        let queried: Vec<&str> = Provider::ALL
+            .into_iter()
+            .filter(|&p| self.queried(p))
+            .map(Provider::label)
+            .collect();
+        format!(
+            "on: {asks}private {} account queries (no model calls){}",
+            ttam_core::providers::sentence(&queried, "and"),
+            self.off_note()
+        )
+    }
+
+    /// [`Self::said`] of a view that asks on its own.
+    pub(crate) fn page_text(self) -> String {
+        self.said("")
     }
 
     /// The providers not asked while another is, and what keeps each from
@@ -6624,9 +6648,90 @@ enum HelpEntry {
     State(Shown, &'static str),
 }
 
+/// The help's states, each with what it says of a row.
+const STATES: [(Shown, &str); 7] = [
+    (Shown::Working, "the agent is generating or running a tool"),
+    (Shown::Waiting, "waiting for you (approval or input)"),
+    (Shown::Shell, "running a shell command you started"),
+    (Shown::Idle, "loaded and idle"),
+    (Shown::Suspended, "process stopped"),
+    (
+        Shown::Quiet,
+        "a reported subagent silent for 15 min; display only",
+    ),
+    (Shown::Unknown, "no trustworthy activity signal"),
+];
+
+/// The help's terms.
+const TERMS: [(&str, &str); 8] = [
+    ("verified", "an exact live process owns the row"),
+    (
+        "reported",
+        "softer italic state: the provider reports this subagent; its parent process is verified",
+    ),
+    (
+        "surface",
+        "where a session runs: T3 Code, VS Code, SDK, exec, CLI, or app-server for a Codex app-server whose client is not named. A child shows one only when it differs from its parent's. Details name the evidence",
+    ),
+    (
+        "↳ pid",
+        "one process hosts several threads; its CPU, memory and PID show once, in their columns on the group's host line",
+    ),
+    (
+        "↳ shared",
+        "another process writes this conversation; stats show there",
+    ),
+    (
+        "context",
+        "meter, latest-call tokens and %; green below 60%, yellow from 60%, red from 90%. % only with a known window; ? means the window is unknown. Details name the window's source",
+    ),
+    ("+out", "green: output tokens since TTAM started"),
+    (
+        "● live",
+        "usage read just now · ○ cached reading · – reset: the window restarted",
+    ),
+];
+
+/// The help's states and terms, which the page shows too.
+#[derive(Serialize)]
+pub(crate) struct Legend {
+    states: Vec<LegendState>,
+    terms: Vec<LegendTerm>,
+}
+
+#[derive(Serialize)]
+struct LegendState {
+    mark: &'static str,
+    word: &'static str,
+    role: String,
+    text: &'static str,
+}
+
+#[derive(Serialize)]
+struct LegendTerm {
+    term: &'static str,
+    text: &'static str,
+}
+
+impl Legend {
+    pub(crate) fn new() -> Self {
+        Self {
+            states: STATES
+                .map(|(shown, text)| LegendState {
+                    mark: shown.glyph(),
+                    word: shown.label(),
+                    role: shown.role().page_name(),
+                    text,
+                })
+                .into(),
+            terms: TERMS.map(|(term, text)| LegendTerm { term, text }).into(),
+        }
+    }
+}
+
 fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
     use HelpEntry::*;
-    vec![
+    let mut entries = vec![
         Paragraph("TTAM shows the coding agent sessions on this machine at a glance: Claude Code, Codex, Antigravity, the Cursor CLI and the Grok CLI, with what each is doing, its context and its CPU and memory, and how much of each account's plan is left. It reads what the agents record, changes none of their files and sends no telemetry. Its one action is ending a session's process with x, after you confirm. It never sends an agent a prompt or changes its settings."),
         Heading("KEYS"),
         Pair("↑↓ j k", "select a session; DETAILS shows it and the list scrolls with it".into()),
@@ -6659,22 +6764,11 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("?", "this help".into()),
         Pair("q Ctrl-C", "quit".into()),
         Heading("STATES"),
-        State(Shown::Working, "the agent is generating or running a tool"),
-        State(Shown::Waiting, "waiting for you (approval or input)"),
-        State(Shown::Shell, "running a shell command you started"),
-        State(Shown::Idle, "loaded and idle"),
-        State(Shown::Suspended, "process stopped"),
-        State(Shown::Quiet, "a reported subagent silent for 15 min; display only"),
-        State(Shown::Unknown, "no trustworthy activity signal"),
-        Heading("TERMS"),
-        Pair("verified", "an exact live process owns the row".into()),
-        Pair("reported", "softer italic state: the provider reports this subagent; its parent process is verified".into()),
-        Pair("surface", "where a session runs: T3 Code, VS Code, SDK, exec, CLI, or app-server for a Codex app-server whose client is not named. A child shows one only when it differs from its parent's. Details name the evidence".into()),
-        Pair("↳ pid", "one process hosts several threads; its CPU, memory and PID show once, in their columns on the group's host line".into()),
-        Pair("↳ shared", "another process writes this conversation; stats show there".into()),
-        Pair("context", "meter, latest-call tokens and %; green below 60%, yellow from 60%, red from 90%. % only with a known window; ? means the window is unknown. Details name the window's source".into()),
-        Pair("+out", "green: output tokens since TTAM started".into()),
-        Pair("● live", "usage read just now · ○ cached reading · – reset: the window restarted".into()),
+    ];
+    entries.extend(STATES.map(|(shown, text)| State(shown, text)));
+    entries.push(Heading("TERMS"));
+    entries.extend(TERMS.map(|(term, text)| Pair(term, text.into())));
+    entries.extend([
         Heading("ABOUT"),
         Pair(
             "theme",
@@ -6682,7 +6776,8 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         ),
         Pair("version", ctx.versions.app.clone()),
         Pair("core", ctx.versions.core.clone()),
-    ]
+    ]);
+    entries
 }
 
 fn help_lines(ctx: &ViewContext, width: usize) -> Vec<Line<'static>> {

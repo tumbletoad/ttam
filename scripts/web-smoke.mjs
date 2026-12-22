@@ -451,10 +451,10 @@ async function capture(tab, file, whole = false) {
 
 /** Presses `key` as a keyboard does. @param {any} tab @param {string} key */
 async function press(tab, key) {
-  const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, " ": 32 };
+  const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, " ": 32, "?": 191 };
   const code = /** @type {Record<string, number>} */ (codes)[key];
-  const name = key === " " ? "Space" : key;
-  const text = key === "Enter" ? { text: "\r" } : key === " " ? { text: " " } : {};
+  const name = key === " " ? "Space" : key === "?" ? "Slash" : key;
+  const text = key === "Enter" ? { text: "\r" } : key === " " || key === "?" ? { text: key } : {};
   await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: name, windowsVirtualKeyCode: code, ...text });
   await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: name, windowsVirtualKeyCode: code });
   await sleep(100);
@@ -564,6 +564,13 @@ async function choose(tab, dir) {
   await press(tab, "Enter");
   await press(tab, "Escape");
   check((await evaluate(tab, DETAILS)) === null && (await evaluate(tab, FOCUSED)) === fourth, "Escape closes DETAILS and the focus stays on row 4");
+  await press(tab, "?");
+  const helpShows = `document.querySelector("#help").checkVisibility()`;
+  const help = await evaluate(tab, `${helpShows} && document.querySelector("#help").getBoundingClientRect().top < innerHeight && document.activeElement.matches("#help-pane summary")`);
+  check(help, "? opens HELP, brings it into view and gives it the focus");
+  if (dir !== undefined) await capture(tab, join(dir, "web-dark-1440x900-help.png"));
+  await press(tab, "?");
+  check(!(await evaluate(tab, helpShows)) && (await evaluate(tab, FOCUSED)) === fourth, "? again closes HELP and the focus is back on row 4");
   await resize(tab, 390, 844);
   const second = rows[1][0];
   await click(tab, `[data-row-id="${second}"]`);
