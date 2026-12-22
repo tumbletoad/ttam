@@ -1588,7 +1588,8 @@ impl PanelScroll {
         if matches!(step, Scroll::Home | Scroll::End) {
             self.pending.clear();
         }
-        // Bound key repeats even while the terminal is too small to draw.
+        // Drop further repeats until a draw, even while the screen is too
+        // small for the panel. Home and End always replace the queue.
         if self.pending.len() < 64 {
             self.pending.push(step);
         }
@@ -3118,29 +3119,35 @@ fn draw(
         (compact, state.layout.spacing.into()),
     );
     let body = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
-    let fit_check = state.fit_check.take();
-    if fit_check.is_some() {
-        state.pane_hint = None;
-    }
-    state.placed = None;
-    if state.settings.open {
-        settings::draw_settings(buf, body, state, ctx);
-    } else if state.panel != Panel::None {
-        draw_panel(buf, body, &view, state, ctx, at_ms, compact);
-    } else if compact {
-        // No panes here, and a selection here is the whole point:
-        // only a pane turned on says it needs room.
-        if let Some(pane) = fit_check.filter(|&pane| pane != Pane::Details) {
-            state.pane_hint = Some((
-                pane,
-                pane_space_hint(pane, "needs a larger window"),
-                at_ms + 5_000,
-            ));
-        }
-        state.placed = Some(Pane::ALL.map(|pane| pane == Pane::Agents));
-        draw_table(buf, body, &view, state, ctx, at_ms, false, false)
+    if state.help {
+        // A hidden panel must keep the last page the reader actually saw.
+        draw_help(buf, body, state, ctx);
+        state.usage_drawn = false;
     } else {
-        draw_dashboard(buf, body, &view, state, ctx, at_ms, fit_check);
+        let fit_check = state.fit_check.take();
+        if fit_check.is_some() {
+            state.pane_hint = None;
+        }
+        state.placed = None;
+        if state.settings.open {
+            settings::draw_settings(buf, body, state, ctx);
+        } else if state.panel != Panel::None {
+            draw_panel(buf, body, &view, state, ctx, at_ms, compact);
+        } else if compact {
+            // No panes here, and a selection here is the whole point:
+            // only a pane turned on says it needs room.
+            if let Some(pane) = fit_check.filter(|&pane| pane != Pane::Details) {
+                state.pane_hint = Some((
+                    pane,
+                    pane_space_hint(pane, "needs a larger window"),
+                    at_ms + 5_000,
+                ));
+            }
+            state.placed = Some(Pane::ALL.map(|pane| pane == Pane::Agents));
+            draw_table(buf, body, &view, state, ctx, at_ms, false, false)
+        } else {
+            draw_dashboard(buf, body, &view, state, ctx, at_ms, fit_check);
+        }
     }
     state.pane_hint.take_if(|(pane, _, until)| {
         *until <= at_ms || state.placed.is_none_or(|placed| placed[*pane as usize])
@@ -3161,11 +3168,6 @@ fn draw(
         ctx,
         compact,
     );
-    if state.help {
-        draw_help(buf, area, state, ctx);
-        // It clears the whole body.
-        state.usage_drawn = false;
-    }
     if let Some((rect, lines)) = kill {
         draw_kill(buf, area, rect, &lines, ctx);
     }
@@ -6469,7 +6471,22 @@ fn draw_scroll_panel(
         }
         block.render(outer, buf);
     } else {
-        put(buf, body.x, body.y, body.width as usize, title, Align::Left);
+        let width = body.width as usize;
+        let mut title = title;
+        if win.end - win.start < lines.len() {
+            let mut range = format!("{}–{}/{}", win.start + 1, win.end, lines.len());
+            while title.len() > 1 && width_of(&title) + tw(&range) >= width {
+                title.pop();
+            }
+            let room = width.saturating_sub(width_of(&title));
+            if tw(&range) >= room {
+                range = format!("{}/{}", win.end, lines.len());
+            }
+            if tw(&range) < room {
+                title.push(seg(format!("{range:>room$}"), t.s(Role::Dim)));
+            }
+        }
+        put(buf, body.x, body.y, width, title, Align::Left);
     }
 }
 
@@ -6797,17 +6814,8 @@ fn help_lines(ctx: &ViewContext, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-fn draw_help(buf: &mut Buffer, area: Rect, state: &mut UiState, ctx: &ViewContext) {
+fn draw_help(buf: &mut Buffer, body: Rect, state: &mut UiState, ctx: &ViewContext) {
     let t = ctx.theme;
-    let body = Rect::new(
-        area.x,
-        area.y + 1,
-        area.width,
-        area.height.saturating_sub(2),
-    );
-    if body.height < 3 {
-        return;
-    }
     let width = body.width.min(100);
     let content_w = panel_rects(Rect { width, ..body }).1.width as usize;
     let lines = help_lines(ctx, content_w);
@@ -6818,8 +6826,6 @@ fn draw_help(buf: &mut Buffer, area: Rect, state: &mut UiState, ctx: &ViewContex
         width,
         height,
     );
-    // Clear the whole body so no partial card shows around the overlay.
-    Clear.render(body, buf);
     draw_scroll_panel(
         buf,
         rect,
