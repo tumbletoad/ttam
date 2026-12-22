@@ -80,6 +80,8 @@ pub struct UiOptions {
     pub plain: bool,
     pub layout: LayoutSettings,
     pub theme: String,
+    /// Ring the terminal's bell when a session starts to wait.
+    pub bell: bool,
     pub live_usage: LiveUsage,
     pub refresh_usage: Arc<AtomicBool>,
     /// Whether the last frame drew account usage. While it did not, the
@@ -538,6 +540,7 @@ fn event_loop(
     let mut state = UiState::with_layout(options.layout.clone());
     state.settings = SettingsPage::new(options.settings.clone());
     state.demo = options.demo;
+    state.bell = options.bell;
     state.lineage = monitor_lineage(options.demo, crate::confirm::spawn);
     // Confirmed kills run on their own thread and report here.
     let (kill_done, kill_results) = std::sync::mpsc::channel::<(String, bool)>();
@@ -561,6 +564,10 @@ fn event_loop(
             if (fresh.generation, fresh.captured_at_ms)
                 != (current.generation, current.captured_at_ms)
             {
+                if state.bell && starts_to_wait(&current, &fresh) {
+                    io::stdout().write_all(b"\x07")?;
+                    io::stdout().flush()?;
+                }
                 current = fresh;
                 state.reconcile(&current, now_ms());
                 dirty = true;
@@ -750,6 +757,18 @@ fn start_kill(
 
 fn is_stale(snapshot: &Snapshot, at_ms: u64, interval: Duration) -> bool {
     snapshot.generation > 0 && at_ms.saturating_sub(snapshot.captured_at_ms) > stale_after(interval)
+}
+
+/// Whether EVENTS gained a session that waits for you between two snapshots.
+fn starts_to_wait(before: &Snapshot, now: &Snapshot) -> bool {
+    let waits = |id: &String| {
+        let mut agents = now.agents.iter();
+        agents.any(|a| a.id == *id && a.activity == Activity::Waiting)
+    };
+    now.events
+        .iter()
+        .filter(|e| e.at_ms > before.captured_at_ms && e.at_ms <= now.captured_at_ms)
+        .any(|e| e.row_id.as_ref().is_some_and(waits))
 }
 
 /// What the pass waits for at `at_ms`, as the view says it.
@@ -1630,6 +1649,8 @@ struct UiState {
     kill_running: bool,
     /// Synthetic data: confirming a kill does nothing.
     demo: bool,
+    /// Ring the terminal's bell when a session starts to wait.
+    bell: bool,
     /// This monitor's PID and ancestors. They are never kill targets.
     /// Unset until read, or when the process tree could not be read.
     lineage: Arc<OnceLock<Vec<u32>>>,
@@ -8118,13 +8139,13 @@ pub mod export {
         out.push(
             Scenario::new("dark-80x24-settings", demo.clone(), 80, 24)
                 .settings(file.clone())
-                .with(open(4, &[])),
+                .with(open(5, &[])),
         );
         out.push(
             Scenario::new("dark-80x24-settings-number", demo.clone(), 80, 24)
                 .settings(file)
                 .with(open(
-                    8,
+                    9,
                     &[
                         Step::Key(Enter),
                         Step::Key(Backspace),
@@ -8137,17 +8158,17 @@ pub mod export {
         // The demo saves nothing, so these may change settings.
         out.push(
             Scenario::new("dark-60x20-settings", demo.clone(), 60, 20)
-                .with(open(5, &[Step::Key(Enter)])),
+                .with(open(6, &[Step::Key(Enter)])),
         );
         out.push(
             Scenario::new("dark-80x24-settings-order", demo.clone(), 80, 24).with(open(
-                6,
+                7,
                 &[Step::Key(Enter), Step::Key(Down), Step::Key(Char('K'))],
             )),
         );
         out.push(
             Scenario::new("dark-80x24-settings-usage", demo.clone(), 80, 24)
-                .with(open(12, &[Step::Key(Enter), Step::Key(Enter)])),
+                .with(open(13, &[Step::Key(Enter), Step::Key(Enter)])),
         );
         // Homes added by hand, beside the ones found.
         out.push(
@@ -8162,7 +8183,7 @@ pub mod export {
                     save_path: Some("/home/demo/.ttam/config.toml".into()),
                     exists: true,
                 })
-                .with(open(23, &[])),
+                .with(open(24, &[])),
         );
         // The kill confirmation over the dashboard: a session with three
         // subagents, a lone CLI session, and a forced stop.
@@ -10387,6 +10408,43 @@ mod tests {
                 assert!(t.contains("CODEX · codex-p"), "{w}x{h}: group header\n{t}");
             }
         }
+    }
+
+    /// The bell follows EVENTS: once for a session that starts to wait or
+    /// appears waiting, and not for one that goes on, stops or ends.
+    #[test]
+    fn the_bell_rings_when_a_session_starts_to_wait() {
+        let id = |s: &Snapshot| s.agents[0].id.clone();
+        let mut before = demo();
+        before.agents.truncate(1);
+        before.agents[0].activity = Activity::Working;
+        before.events.clear();
+        let mut now = before.clone();
+        now.captured_at_ms += 1_000;
+        assert!(!starts_to_wait(&before, &now), "nothing happened");
+        now.agents[0].activity = Activity::Waiting;
+        now.events = vec![LifecycleEvent {
+            at_ms: now.captured_at_ms,
+            message: "Synthetic: waiting".into(),
+            kind: EventKind::State,
+            provider: None,
+            label: "Synthetic".into(),
+            row_id: Some(id(&now)),
+            model: None,
+            effort: None,
+        }];
+        assert!(starts_to_wait(&before, &now));
+        // It still waits in the next pass, and EVENTS still lists it.
+        let mut next = now.clone();
+        next.captured_at_ms += 1_000;
+        assert!(!starts_to_wait(&now, &next), "the same wait");
+        now.agents[0].activity = Activity::Suspended;
+        assert!(!starts_to_wait(&before, &now), "a stopped process");
+        now.agents.clear();
+        assert!(!starts_to_wait(&before, &now), "a session that ended");
+        // The demo's events keep their age, so none is new.
+        let later = ttam_core::demo::next_at(&demo(), NOW + 1_000);
+        assert!(!starts_to_wait(&demo(), &later), "the demo");
     }
 
     #[test]

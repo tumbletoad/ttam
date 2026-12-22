@@ -113,6 +113,13 @@ static DEFS: std::sync::LazyLock<Vec<Def>> = std::sync::LazyLock::new(|| {
             "Seconds between collections, 0.25 to 60. Not set: 1 s, or 3 s on Windows. --interval overrides it.",
         ),
         def(
+            "GENERAL",
+            "bell",
+            Kind::Bool,
+            true,
+            "Ring the terminal's bell when a session starts to wait for you. The terminal decides what that is: a sound, a flash or a mark on its tab.",
+        ),
+        def(
             "PANES",
             "panes.plan",
             Kind::Bool,
@@ -334,6 +341,7 @@ fn value_of(key: &str, s: &FileSettings) -> SettingValue {
             Some(seconds) => Float(seconds),
             None => Text(String::new()),
         },
+        "bell" => Bool(s.bell),
         "layout.order" => names(&layout.order),
         "layout.priority" => names(&layout.priority),
         "layout.two_columns_width" => Integer(layout.two_columns_width.into()),
@@ -783,6 +791,9 @@ impl UiState {
         });
         if key == "theme" {
             page.theme = Some(values.theme.clone().unwrap_or_else(|| "auto".into()));
+        }
+        if key == "bell" {
+            self.bell = values.bell;
         }
         if key.starts_with("panes.") || key.starts_with("layout.") {
             self.layout = values.layout.clone();
@@ -1445,6 +1456,10 @@ mod tests {
         assert!(status(&state).contains("The demo saves nothing"));
         press(&mut state, Char(' '));
         assert!(!state.layout.panes.helpers && !state.shown.helpers);
+
+        select(&mut state, "bell");
+        press(&mut state, Enter);
+        assert!(state.bell, "it applies at once");
 
         select(&mut state, "layout.stack_helpers_coverage");
         press(&mut state, Enter);

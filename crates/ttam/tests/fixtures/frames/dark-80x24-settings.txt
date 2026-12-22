@@ -4,10 +4,10 @@
  │       Edit it by hand or here. A change is saved at once and keeps         │ 
  │       comments.                                                            │ 
  │                                                                            │ 
- │     interval_seconds  not set                                              │ 
- │       Seconds between collections, 0.25 to 60. Not set: 1 s, or 3 s on     │ 
- │       Windows. --interval overrides it. Applies at the next start. Now 1   │ 
- │       s.                                                                   │ 
+ │     bell              false                                                │ 
+ │       Ring the terminal's bell when a session starts to wait for you. The  │ 
+ │       terminal decides what that is: a sound, a flash or a mark on its     │ 
+ │       tab.                                                                 │ 
  │                                                                            │ 
  │ PANES · shown at start                                                     │ 
  │     panes.plan      true                                                   │ 
@@ -20,5 +20,5 @@
  │     panes.coverage  false                                                  │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
  │ Enter toggle  r reset to default  ↑↓ select                                │ 
- ╰──────────────────────────────────────────────────────────── 6–19 of 115 ↕ ─╯ 
+ ╰─────────────────────────────────────────────────────────── 10–23 of 119 ↕ ─╯ 
    q  quit    s Esc  close    ?  help           ◐ 2 coverage gaps · scan 38 ms  
