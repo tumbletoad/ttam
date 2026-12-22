@@ -1209,6 +1209,8 @@ impl AntigravityCollector {
                 rollout_path: None,
             });
         }
+        // A process may hold a file that this pass did not ask about.
+        result.partly_read = if all { found.partly_read } else { candidates };
         // A holder found shows its row, but an answer that may miss another
         // tells nothing of the others.
         let unverified = found
@@ -1659,7 +1661,7 @@ impl super::Sessions for AntigravityCollector {
                     return None;
                 }
                 let mut result = self.collect(home, processes, missed, &ownership.owners);
-                result.diagnostics.splice(0..0, ownership.diagnostics);
+                ownership.qualify(&mut result);
                 Some(result)
             }) else {
                 break;

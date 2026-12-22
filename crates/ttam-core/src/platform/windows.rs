@@ -763,6 +763,8 @@ pub(super) struct Verified {
     /// Candidates that hold the file open, each with its creation time read
     /// again after the query.
     pub owners: Vec<ProcessKey>,
+    /// Candidates the kernel named whose identity could not be read.
+    pub unread: Vec<ProcessKey>,
     /// Candidates the kernel named whose identity could not be read, and
     /// processes it named that the scan missed, which may be candidates.
     pub unverified: usize,
@@ -811,6 +813,7 @@ pub(super) fn file_owners(
         found.answers.push(match answer {
             Ok(verified) => {
                 found.unverified += verified.unverified;
+                found.partly_read.extend(verified.unread);
                 Holders {
                     owners: verified.owners,
                     complete: verified.unverified == 0,
@@ -822,6 +825,10 @@ pub(super) fn file_owners(
                 Holders::default()
             }
         });
+    }
+    // Any of them may hold a file whose question failed or was not asked.
+    if found.failed > 0 || found.answers.len() < files.len() {
+        found.partly_read = candidates.to_vec();
     }
     found
 }
@@ -840,12 +847,16 @@ fn verified_holders(
             }
             continue;
         };
+        let key = ProcessKey {
+            pid: *pid,
+            started: *started,
+        };
         match identity(*pid) {
-            Ok(Some(token)) if token == *started => holders.owners.push(ProcessKey {
-                pid: *pid,
-                started: *started,
-            }),
-            Err(_) => holders.unverified += 1,
+            Ok(Some(token)) if token == *started => holders.owners.push(key),
+            Err(_) => {
+                holders.unverified += 1;
+                holders.unread.push(key);
+            }
             _ => {}
         }
     }
@@ -859,15 +870,31 @@ pub(super) fn codex_owners(
     rotation: &mut Rotation,
     stop: &AtomicBool,
 ) -> OwnershipResult {
-    let mut result = OwnershipResult::default();
+    codex_owners_with(home, processes, rotation, |files, candidates| {
+        file_owners(files, candidates, missed, stop)
+    })
+}
+
+/// [`codex_owners`], with `ask` telling which candidates hold the files.
+fn codex_owners_with(
+    home: &Home,
+    processes: &[ProcessInfo],
+    rotation: &mut Rotation,
+    ask: impl FnOnce(&[PathBuf], &[ProcessKey]) -> FileOwners,
+) -> OwnershipResult {
     let candidates: Vec<_> = processes
         .iter()
         .filter(|process| provider_for_process(process) == Some(Provider::Codex))
         .map(|process| process.key)
         .collect();
     if candidates.is_empty() {
-        return result;
+        return OwnershipResult::default();
     }
+    // Each may hold a lock until all of the locks are answered for.
+    let mut result = OwnershipResult {
+        partly_read: candidates.clone(),
+        ..OwnershipResult::default()
+    };
     let directory = match std::path::absolute(home.path.join("thread-writer-locks")) {
         Ok(path) => path,
         Err(error) => {
@@ -881,6 +908,7 @@ pub(super) fn codex_owners(
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            result.partly_read.clear();
             result.diagnostics.push(Diagnostic::info("codex ownership", "No per-thread writer resource directory is present; Windows legacy rollout ownership is not available."));
             return result;
         }
@@ -921,7 +949,7 @@ pub(super) fn codex_owners(
     let (sessions, paths): (Vec<String>, Vec<PathBuf>) = resources.into_iter().unzip();
     let (chosen, all) = rotation.choose(&sessions, MAX_WRITER_RESOURCES);
     let asked: Vec<PathBuf> = chosen.iter().map(|&n| paths[n].clone()).collect();
-    let found = file_owners(&asked, &candidates, missed, stop);
+    let found = ask(&asked, &candidates);
     rotation.found(
         chosen
             .iter()
@@ -937,6 +965,9 @@ pub(super) fn codex_owners(
                 rollout_path: None,
             });
         }
+    }
+    if all && !limited && directory_errors == 0 {
+        result.partly_read = found.partly_read;
     }
     if let Some(failure) = &found.failure {
         result.diagnostics.push(Diagnostic::warning(
@@ -1165,6 +1196,10 @@ mod tests {
                     pid: 42,
                     started: 99
                 }],
+                unread: vec![ProcessKey {
+                    pid: 46,
+                    started: 5
+                }],
                 unverified: 1,
             }
         );
@@ -1183,9 +1218,105 @@ mod tests {
             holders,
             Verified {
                 owners: vec![],
+                unread: vec![],
                 unverified: 1,
             }
         );
+    }
+
+    /// A process may own a session besides those found unless every writer
+    /// lock of the home was answered for.
+    #[test]
+    fn a_codex_process_is_read_whole_only_when_every_lock_was_answered_for() {
+        let temporary = tempfile::tempdir().unwrap();
+        let home = Home {
+            label: "synthetic".into(),
+            path: temporary.path().into(),
+            origin: crate::model::Origin::Named,
+        };
+        let codex = |pid| ProcessInfo {
+            key: ProcessKey { pid, started: 99 },
+            parent_pid: None,
+            launcher: None,
+            executable: PathBuf::from("codex.exe"),
+            args: vec!["codex".into()],
+            cwd: None,
+            started_at_ms: 0,
+            start_uncertainty_ms: 0,
+            cpu_percent: None,
+            rss_bytes: 0,
+            suspended: false,
+            provider_home: None,
+        };
+        let processes = [codex(42), codex(43)];
+        let [one, two] = [processes[0].key, processes[1].key];
+        // The first lock is held by the first process, the others by none,
+        // but for what `differ` changes in the answers.
+        let scan = |differ: &dyn Fn(&mut FileOwners)| {
+            let result =
+                codex_owners_with(&home, &processes, &mut Rotation::default(), |files, _| {
+                    let mut found = FileOwners {
+                        answers: vec![Holders::none(); files.len()],
+                        ..FileOwners::default()
+                    };
+                    if let Some(first) = found.answers.first_mut() {
+                        first.owners.push(one);
+                    }
+                    differ(&mut found);
+                    found
+                });
+            let owners: Vec<_> = result.owners.iter().map(|owner| owner.owner).collect();
+            (owners, result.partly_read)
+        };
+        assert_eq!(scan(&|_| {}), (vec![], vec![]), "a home without locks");
+        let locks = home.path.join("thread-writer-locks");
+        fs::create_dir(&locks).unwrap();
+        let add = |numbers: std::ops::Range<usize>| {
+            for n in numbers {
+                fs::write(
+                    locks.join(format!("019a72ab-1234-7abc-9def-{n:012}.lock")),
+                    [],
+                )
+                .unwrap();
+            }
+        };
+        add(0..2);
+        assert_eq!(scan(&|_| {}), (vec![one], vec![]));
+        assert_eq!(
+            scan(&|found| found.partly_read.push(two)),
+            (vec![one], vec![two])
+        );
+        add(2..MAX_WRITER_RESOURCES);
+        assert_eq!(scan(&|_| {}), (vec![one], vec![]));
+        add(MAX_WRITER_RESOURCES..MAX_WRITER_RESOURCES + 1);
+        assert_eq!(
+            scan(&|_| {}),
+            (vec![one], vec![one, two]),
+            "a lock no question asked about"
+        );
+        fs::remove_dir_all(&locks).unwrap();
+        fs::write(&locks, []).unwrap();
+        assert_eq!(scan(&|_| {}).1, [one, two], "a folder that cannot be read");
+    }
+
+    /// A question that failed leaves every candidate a possible holder of
+    /// its file.
+    #[test]
+    fn a_failed_question_leaves_every_candidate_partly_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let free = folder.path().join("free.lock");
+        fs::write(&free, []).unwrap();
+        // No path can hold a NUL, so no question about it can be asked.
+        let broken = folder.path().join("a b.lock");
+        let candidates = [42, 43].map(|pid| ProcessKey { pid, started: 99 });
+        let ask = |files: &[PathBuf]| {
+            let go = AtomicBool::new(false);
+            file_owners(files, &candidates, &Missed::default(), &go)
+        };
+        assert!(ask(std::slice::from_ref(&free)).partly_read.is_empty());
+        let found = ask(&[free, broken]);
+        assert_eq!(found.failed, 1);
+        assert_eq!(found.partly_read, candidates);
     }
 
     /// A child this test spawns itself: the test binary re-run to hold one

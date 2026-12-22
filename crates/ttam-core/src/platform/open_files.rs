@@ -48,6 +48,8 @@ pub(super) fn file_identity(path: &Path) -> io::Result<(u64, u64)> {
 /// that holds it, once per pair.
 pub(super) struct Targets<T> {
     pub found: Vec<(T, ProcessKey)>,
+    /// The candidates whose open files were not all read.
+    pub partly_read: Vec<ProcessKey>,
     pub inaccessible: usize,
     pub limited: bool,
 }
@@ -70,11 +72,14 @@ where
 {
     let mut targets = Targets {
         found: Vec::new(),
+        partly_read: Vec::new(),
         inaccessible: 0,
         limited: candidates.len() > MAX_CANDIDATES,
     };
     let mut total_fds = 0;
     let mut seen = HashSet::new();
+    // Whether each candidate was read whole. One that is gone holds nothing.
+    let mut read = vec![false; candidates.len()];
     let walked = &candidates[..candidates.len().min(MAX_CANDIDATES)];
     for (index, key) in walked.iter().enumerate() {
         // One mark spans every process: each read that answered moves it.
@@ -85,23 +90,31 @@ where
                 targets.inaccessible += 1;
                 continue;
             }
-            _ => continue,
+            _ => {
+                read[index] = true;
+                continue;
+            }
         }
         let files = match open_files(key.pid) {
             Ok(files) => files,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                read[index] = true;
+                continue;
+            }
             Err(_) => {
                 targets.inaccessible += 1;
                 continue;
             }
         };
         let mut found = Vec::new();
-        for (index, file) in files.take(MAX_FDS_PER_PROCESS + 1).enumerate() {
-            if index == MAX_FDS_PER_PROCESS
+        let mut whole = true;
+        for (n, file) in files.take(MAX_FDS_PER_PROCESS + 1).enumerate() {
+            if n == MAX_FDS_PER_PROCESS
                 || total_fds >= MAX_TOTAL_FDS
                 || seen.len() + found.len() >= MAX_OWNERS
             {
                 targets.limited = true;
+                whole = false;
                 break;
             }
             total_fds += 1;
@@ -110,11 +123,15 @@ where
                 Ok(item) => found.extend(item),
                 // Closed meanwhile.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(_) => targets.inaccessible += 1,
+                Err(_) => {
+                    targets.inaccessible += 1;
+                    whole = false;
+                }
             }
         }
         match identity(key.pid) {
             Ok(Some(token)) if token == key.started => {
+                read[index] = whole;
                 for item in found {
                     if seen.insert((item.clone(), *key)) {
                         targets.found.push((item, *key));
@@ -122,7 +139,7 @@ where
                 }
             }
             Err(_) => targets.inaccessible += 1,
-            _ => {}
+            _ => read[index] = true,
         }
         if total_fds >= MAX_TOTAL_FDS || seen.len() >= MAX_OWNERS {
             // The candidates after this one were not read.
@@ -130,6 +147,10 @@ where
             break;
         }
     }
+    targets.partly_read = (candidates.iter().zip(read))
+        .filter(|(_, read)| !read)
+        .map(|(key, _)| *key)
+        .collect();
     targets
 }
 
@@ -188,8 +209,14 @@ pub(super) fn file_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
     // scan missed, leaves each answer possibly short rather than any one of
     // them failed.
     let complete = targets.inaccessible == 0 && !targets.limited && !missed.any();
-    let failed = targets.inaccessible + unread.iter().filter(|unread| **unread).count();
+    let unread_files = unread.iter().filter(|unread| **unread).count();
+    let failed = targets.inaccessible + unread_files;
     FileOwners {
+        partly_read: if unread_files > 0 {
+            candidates.to_vec()
+        } else {
+            targets.partly_read
+        },
         answers: owners
             .into_iter()
             .zip(unread)
@@ -217,10 +244,16 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
     open_files: impl FnMut(u32) -> io::Result<I>,
 ) -> OwnershipResult {
     let mut result = OwnershipResult::default();
+    let candidates: Vec<ProcessKey> = processes
+        .iter()
+        .filter(|process| provider_for_process(process) == Some(Provider::Codex))
+        .map(|process| process.key)
+        .collect();
     let home_path = match std::fs::canonicalize(&home.path) {
         Ok(path) => path,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return result,
         Err(_) => {
+            result.partly_read = candidates;
             result.diagnostics.push(Diagnostic::warning(
                 "codex ownership",
                 "Configured Codex home could not be resolved for ownership matching.",
@@ -228,11 +261,6 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
             return result;
         }
     };
-    let candidates: Vec<ProcessKey> = processes
-        .iter()
-        .filter(|process| provider_for_process(process) == Some(Provider::Codex))
-        .map(|process| process.key)
-        .collect();
     let targets = open_targets(&candidates, identity, open_files, |file: &F| {
         let target = file.path()?;
         let Some(resource) = session_resource(&home_path, &target) else {
@@ -265,6 +293,7 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
             rollout_path,
         });
     }
+    result.partly_read = targets.partly_read;
     if targets.inaccessible > 0 {
         result.diagnostics.push(Diagnostic::warning(
             "codex ownership",
@@ -322,6 +351,54 @@ mod tests {
             unreachable!("no open file is read")
         }
         const IDENTITY_MAY_HANG: bool = false;
+    }
+
+    struct Fake(&'static str);
+
+    impl OpenFile for Fake {
+        fn path(&self) -> io::Result<PathBuf> {
+            Ok(self.0.into())
+        }
+        fn identity(&self) -> io::Result<(u64, u64)> {
+            unreachable!("the path tells")
+        }
+        const IDENTITY_MAY_HANG: bool = false;
+    }
+
+    /// A process that was not read whole may hold more than was found, also
+    /// beside a file it was found to hold. One that is gone holds nothing,
+    /// and a file closed meanwhile is held no more.
+    #[test]
+    fn a_process_is_read_whole_or_named_as_partly_read() {
+        const LOCK: &str = "/home/thread.lock";
+        let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let gone = || io::Error::from(io::ErrorKind::NotFound);
+        let key = |pid| ProcessKey { pid, started: 99 };
+        let candidates: Vec<_> = (1..=7).map(key).collect();
+        let mut looks = HashMap::new();
+        let targets = open_targets(
+            &candidates,
+            |pid| {
+                let look = looks.entry(pid).or_insert(0);
+                *look += 1;
+                match (pid, *look) {
+                    (5, 2) => Err(denied()),
+                    (6, 2) => Ok(None),
+                    _ => Ok(Some(99)),
+                }
+            },
+            |pid| match pid {
+                3 => Err(denied()),
+                4 => Err(gone()),
+                2 => Ok(vec![Ok(Fake(LOCK)), Err(denied())].into_iter()),
+                7 => Ok(vec![Err(gone()), Ok(Fake("/other"))].into_iter()),
+                _ => Ok(vec![Ok(Fake(LOCK))].into_iter()),
+            },
+            |file| Ok((file.path()? == Path::new(LOCK)).then_some(())),
+        );
+        let owners: Vec<_> = targets.found.iter().map(|(_, key)| key.pid).collect();
+        assert_eq!(owners, [1, 2]);
+        assert_eq!(targets.partly_read, [2, 3, 5].map(key));
     }
 
     /// Before a process opened its first session there is nothing to ask

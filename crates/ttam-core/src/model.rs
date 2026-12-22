@@ -368,6 +368,11 @@ pub struct Snapshot {
     /// it. Internal: never part of the JSON output.
     #[serde(skip)]
     pub unchecked_parents: std::collections::HashSet<String>,
+    /// Processes that may run a session of their provider which is no row
+    /// here: the sessions they hold were not all read, or one was left out.
+    /// Kill refuses them. Internal: never part of the JSON output.
+    #[serde(skip)]
+    pub partly_shown: std::collections::HashSet<ProcessKey>,
     /// The sessions with no prompt seen, as the rows they would be. They are
     /// in no row, count or event, and their processes are helpers, but kill
     /// counts them: ending such a process ends them too. Internal: never
@@ -412,6 +417,7 @@ impl Snapshot {
             owners: Default::default(),
             unobserved_parents: Default::default(),
             unchecked_parents: Default::default(),
+            partly_shown: Default::default(),
             promptless: vec![],
         }
     }
@@ -1108,6 +1114,8 @@ pub struct ProviderResult {
     /// Row IDs whose parent status could not be read this cycle. The
     /// collector adds them to `Snapshot::unchecked_parents`.
     pub unchecked_parents: Vec<String>,
+    /// See `Snapshot::partly_shown`, to which the collector adds them.
+    pub partly_shown: Vec<ProcessKey>,
     /// A bounded read ran out of its budget, or a pass could not read all
     /// it needed, so another cycle may show more.
     pub incomplete: bool,
@@ -1211,7 +1219,29 @@ pub struct SessionOwner {
 #[derive(Debug, Default)]
 pub struct OwnershipResult {
     pub owners: Vec<SessionOwner>,
+    /// Processes that may own a session besides those in `owners`, as what
+    /// they hold was not read in full.
+    pub partly_read: Vec<ProcessKey>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+impl OwnershipResult {
+    /// Add to `result`, whose rows were made of these owners, the notes on
+    /// them and the processes that may run a session which is no row.
+    pub fn qualify(self, result: &mut ProviderResult) {
+        let rows: std::collections::HashSet<_> = result
+            .agents
+            .iter()
+            .map(|row| (row.conversation.session_id.as_str(), row.owner))
+            .collect();
+        let left_out = self
+            .owners
+            .iter()
+            .filter(|owner| !rows.contains(&(owner.session_id.as_str(), owner.owner)))
+            .map(|owner| owner.owner);
+        result.partly_shown = self.partly_read.into_iter().chain(left_out).collect();
+        result.diagnostics.splice(0..0, self.diagnostics);
+    }
 }
 
 #[derive(Debug, Default)]

@@ -10,6 +10,9 @@ pub struct FileOwners {
     /// The answer for each file asked, in the order asked. Shorter than the
     /// files when the question was stopped.
     pub answers: Vec<Holders>,
+    /// Candidates that may hold a file asked about beside those its answer
+    /// lists them for.
+    pub partly_read: Vec<ProcessKey>,
     /// Questions or reads that failed, so a file may have an owner that is
     /// not listed.
     pub failed: usize,

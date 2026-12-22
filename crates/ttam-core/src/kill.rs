@@ -86,6 +86,13 @@ pub const GROK: Refusal = Refusal::Unverified(
     "a Grok process may hold other sessions",
 );
 
+/// The process may run a session that TTAM did not find this cycle, which
+/// would end with it unseen.
+pub const PARTLY_SHOWN: Refusal = Refusal::Unverified(
+    "TTAM could not read everything this row's process holds, so it may run another session that would end with it; COVERAGE and `ttam doctor` say what was not read",
+    "it may run a session not shown",
+);
+
 /// One agent row whose process can be ended. Its text is the row's own, so
 /// that two targets compare by every character: a view writes it with
 /// [`shown`].
@@ -497,6 +504,9 @@ pub fn check_row(snapshot: &Snapshot, row_id: &str, lineage: &[u32]) -> Result<T
                 "process type unknown",
             ));
         }
+    }
+    if snapshot.partly_shown.contains(&key) {
+        return Err(PARTLY_SHOWN);
     }
     let mut ends_with = Ends::default();
     for other in snapshot
@@ -919,6 +929,19 @@ pub(crate) mod tests {
     }
 
     /// The `ide` row, an Antigravity session whose process runs `args`.
+    /// The sessions a process runs beside its row may be more than those
+    /// shown while what it holds was not read in full.
+    #[test]
+    fn a_process_that_may_run_a_session_not_shown_is_refused() {
+        let mut s = snapshot();
+        let target = check_row(&s, "solo", LINEAGE).unwrap();
+        s.partly_shown.insert(key(1));
+        assert_eq!(check_row(&s, "solo", LINEAGE).as_ref(), Ok(&target));
+        s.partly_shown.insert(target.process);
+        assert_eq!(check_row(&s, "solo", LINEAGE), Err(PARTLY_SHOWN));
+        assert!(still_stands(&target, &s, LINEAGE).is_err());
+    }
+
     fn antigravity_row(args: &[&str]) -> Snapshot {
         let mut s = snapshot();
         let row = s.agents.iter_mut().find(|a| a.id == "ide").unwrap();

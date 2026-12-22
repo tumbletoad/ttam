@@ -614,9 +614,9 @@ does nothing.
   the parent;
 - a process that hosts other work: a Codex app server or another Codex server mode such as
   `mcp-server`, an `agy acp` server or worker, an `agy` process with another subcommand, or one
-  process in which TTAM found several sessions. A session that an incomplete ownership scan missed
-  is not counted and ends with the process: before you confirm, look in COVERAGE for a warning
-  that ownership coverage is incomplete ([a known defect](planning/roadmap.md#known-defects));
+  process in which TTAM found several sessions;
+- a Codex or `agy` process that may run a session TTAM did not find, as TTAM could not read
+  everything the process holds: COVERAGE says what it could not read;
 - a Cursor CLI chat or a Grok session, since one such process can hold several and TTAM cannot
   prove at the moment it acts that it holds only the one shown;
 - a row whose liveness is only reported, whose process identity, type or arguments are unknown,

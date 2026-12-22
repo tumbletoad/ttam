@@ -448,6 +448,7 @@ impl CodexCollector {
             verdicts,
             unobserved_parents,
             unchecked_parents,
+            partly_shown: Vec::new(),
             // Every bounded read stops at the deadline, inside an owner's
             // reads too, and the clock only moves on: a pass that met it
             // anywhere ends past it.
@@ -479,7 +480,7 @@ impl crate::providers::Sessions for CodexCollector {
                     return None;
                 }
                 let mut result = self.collect(home, processes, &ownership.owners);
-                result.diagnostics.splice(0..0, ownership.diagnostics);
+                ownership.qualify(&mut result);
                 Some(result)
             }) else {
                 break;
@@ -3141,6 +3142,30 @@ mod tests {
                 .iter()
                 .any(|d| d.message.contains("creation identity"))
         );
+    }
+
+    /// A session found in a process that got no row there, or that the scan
+    /// may have missed, runs in it all the same.
+    #[test]
+    fn a_process_with_a_session_that_is_no_row_is_partly_shown() {
+        let fixture = Fixture::new();
+        fixture.thread("session");
+        let mut again = fixture.owner("session");
+        again.owner.pid += 1;
+        let mut other = fixture.process.clone();
+        other.key = again.owner;
+        let unread = ProcessKey { pid: 9, started: 9 };
+        let ownership = crate::model::OwnershipResult {
+            owners: vec![fixture.owner("session"), again],
+            partly_read: vec![unread],
+            diagnostics: Vec::new(),
+        };
+        let processes = [fixture.process.clone(), other];
+        let mut result =
+            CodexCollector::new().collect(&fixture.home, &processes, &ownership.owners);
+        ownership.qualify(&mut result);
+        assert_eq!(result.agents.len(), 1);
+        assert_eq!(result.partly_shown, [unread, processes[1].key]);
     }
 
     #[test]

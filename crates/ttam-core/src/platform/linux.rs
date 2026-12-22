@@ -513,7 +513,7 @@ mod tests {
                 calls += 1;
                 Ok(if calls == 1 { Some(99) } else { after })
             });
-            assert!(result.owners.is_empty());
+            assert!(result.owners.is_empty() && result.partly_read.is_empty());
         }
         assert!(
             codex_owners_with(&home, &processes, &proc_root, |_| Ok(Some(100)))
@@ -529,6 +529,7 @@ mod tests {
             Err(io::Error::from(io::ErrorKind::PermissionDenied))
         });
         assert!(result.owners.is_empty());
+        assert_eq!(result.partly_read, [processes[0].key]);
         assert_eq!(result.diagnostics.len(), 1);
         assert!(
             result.diagnostics[0]
@@ -741,6 +742,7 @@ mod tests {
         );
         assert!(found.limited);
         assert_eq!(found.answers[0].held(), None);
+        assert_eq!(found.partly_read, [candidates[2]]);
     }
 
     #[test]
