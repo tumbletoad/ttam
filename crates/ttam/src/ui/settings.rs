@@ -1852,6 +1852,51 @@ mod tests {
         assert_eq!(state.settings.text, text);
     }
 
+    fn file_page(path: &std::path::Path) -> UiState {
+        let mut state = state_with(SettingsSource {
+            save_path: Some(path.to_owned()),
+            ..SettingsSource::default()
+        });
+        press(&mut state, Char('s'));
+        state
+    }
+
+    #[test]
+    fn a_save_request_leaves_disk_and_the_live_view_unchanged_until_serviced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let mut state = file_page(&path);
+        select(&mut state, "panes.helpers");
+        press(&mut state, Enter);
+        assert!(!path.exists(), "the input handler wrote the file");
+        assert!(!state.shown.shown(Pane::Helpers));
+        for (w, h) in [(20, 5), (40, 12), (120, 40)] {
+            let frame = render(&mut state, w, h);
+            assert!(frame.contains("Saving"), "{frame}");
+        }
+        press(&mut state, Esc);
+        let dashboard = render(&mut state, 120, 40);
+        assert!(
+            dashboard.contains("Saving") && !dashboard.contains("SETTINGS"),
+            "{dashboard}"
+        );
+        press(&mut state, Down);
+        assert!(state.selected_id.is_some());
+        press(&mut state, Char('s'));
+        assert!(render(&mut state, 120, 40).contains("Saving"));
+    }
+
+    #[test]
+    fn a_save_request_does_not_leave_the_user_waiting_to_quit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = file_page(&tmp.path().join("config.toml"));
+        press(&mut state, Enter);
+        assert_eq!(press(&mut state, Char('q')), InputResult::Changed);
+        let pending = render(&mut state, 80, 24);
+        assert!(pending.contains("quit now"), "{pending}");
+        assert_eq!(press(&mut state, Char('q')), InputResult::Quit);
+    }
+
     #[test]
     fn changes_are_saved_at_once_and_a_failed_save_changes_nothing() {
         let tmp = tempfile::tempdir().unwrap();
