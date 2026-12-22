@@ -711,6 +711,10 @@ struct ClaudeAccount {
     organization_rate_limit_tier: Option<String>,
     #[serde(default, deserialize_with = "crate::token_usage::lenient")]
     plan_display_name: Option<String>,
+    #[serde(default, deserialize_with = "crate::token_usage::lenient")]
+    billing_type: Option<String>,
+    #[serde(default, deserialize_with = "crate::token_usage::lenient")]
+    profile_fetched_at: Option<u64>,
     account_uuid: Option<String>,
     /// Read as the sign-in check reads it, so that both name one sign-in.
     #[serde(default, deserialize_with = "crate::token_usage::lenient")]
@@ -1028,7 +1032,7 @@ fn read_claude(
         return (reading, None);
     };
     if let Some(account) = &root.oauth_account {
-        reading.row.plan = claude_plan(account);
+        claude_plan(account, &mut reading, at_ms);
     }
     let current_id = root
         .oauth_account
@@ -1061,7 +1065,7 @@ fn read_claude(
         );
         return (reading, named);
     };
-    if observed < since_ms {
+    if observed < since_ms || Some(observed) < reading.unbilled_profile_ms {
         return (reading, named);
     }
     let Some(answer) = cache.utilization else {
@@ -1074,7 +1078,8 @@ fn read_claude(
             "Claude account cache holds a usage answer that could not be read; usage remains unknown.",
         );
     }
-    if let Ok(Some(usage)) = usage {
+    if let Ok(Some(mut usage)) = usage {
+        usage.unbilled_profile_ms = reading.unbilled_profile_ms;
         reading = usage;
         reading.saved = Some(crate::model::Saved {
             fetched_at_ms: observed,
@@ -1261,6 +1266,7 @@ fn merge_statusline(
     at_ms: u64,
     since_ms: u64,
 ) {
+    let since_ms = since_ms.max(reading.unbilled_profile_ms.unwrap_or_default());
     let mut usable: Vec<_> = readings
         .iter()
         .filter(|r| {
@@ -1292,20 +1298,21 @@ fn merge_statusline(
 
 /// The account's plan: its display name where Claude Code accepts it, else
 /// its organization type and tier.
-fn claude_plan(account: &ClaudeAccount) -> Option<String> {
+fn claude_plan(account: &ClaudeAccount, reading: &mut AccountReading, at_ms: u64) {
     if let Some(name) = account
         .plan_display_name
         .as_deref()
         .filter(|name| plan_display_name(name))
     {
-        return metadata_label(&format!("Claude {name}"));
+        reading.row.plan = metadata_label(&format!("Claude {name}"));
+        return;
     }
     let kind = account.organization_type.as_deref().unwrap_or("");
     let tier = account
         .organization_rate_limit_tier
         .as_deref()
         .unwrap_or("");
-    let plan = [
+    let Some((marker, plan)) = [
         ("claude_max", "Claude Max"),
         ("claude_pro", "Claude Pro"),
         ("claude_team", "Claude Team"),
@@ -1313,13 +1320,29 @@ fn claude_plan(account: &ClaudeAccount) -> Option<String> {
         ("claude_free", "Claude Free"),
     ]
     .into_iter()
-    .find(|(marker, _)| kind == *marker || tier.contains(marker))
-    .map(|(_, label)| label)?;
-    Some(if tier.ends_with("_20x") {
+    .find(|(marker, _)| kind == *marker || tier.contains(marker)) else {
+        return;
+    };
+    // Claude Code can retain both the old personal tier and its usage
+    // after billing ends. "none" alone does not establish a free plan.
+    if matches!(marker, "claude_max" | "claude_pro")
+        && account.billing_type.as_deref() == Some("none")
+    {
+        reading.unbilled_profile_ms = Some(
+            account
+                .profile_fetched_at
+                .filter(|&t| t <= at_ms)
+                .unwrap_or_default(),
+        );
+        reading.row.note =
+            Some("Claude Code reports no billing. The current plan is unknown.".into());
+        return;
+    }
+    reading.row.plan = Some(if tier.ends_with("_20x") {
         format!("{plan} 20x")
     } else {
         plan.into()
-    })
+    });
 }
 
 /// Whether `name` has the shape Claude Code 2.1.330 requires of a plan

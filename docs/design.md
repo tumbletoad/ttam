@@ -157,6 +157,11 @@ absent, the subagent's transcript gets a record per message and tool result.
 Unless a line says otherwise, what follows was observed or read on Windows on 2026-11-23 with Claude
 Code 2.1.330.
 
+On Windows with Claude Code 2.1.354 (2026-12-22), after a personal subscription ended,
+`oauthAccount` had a newer `profileFetchedAt` than the saved usage, `billingType` was `none`
+and `planDisplayName` was absent. The organization type, rate limit tier and saved sign-in
+still named the old paid plan.
+
 #### The saved sign-in
 
 - Claude Code keeps its sign-in in `.credentials.json` in its configuration directory, which is the

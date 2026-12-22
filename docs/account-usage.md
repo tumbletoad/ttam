@@ -294,6 +294,10 @@ redeems one.
   account can use, with when the first expires. An answer that does not state each reset in full
   gives no count. The plan is named from the account file, such as `Claude Max 20x`. A sign-in
   without the `user:inference` and `user:profile` scopes shows `⊘ no plan usage`.
+- **A conflicting plan.** If Claude Code's account file reports no billing and gives no valid
+  plan name, TTAM leaves a Pro or Max tier unconfirmed. It shows no plan name and ignores usage
+  and reset counts older than the profile, when the profile has a valid timestamp. A later
+  reading can still show. A refused request alone says nothing about a subscription ending.
 - **Claude Code's saved answer.** Claude Code saves each usage answer it fetches in the account
   file, without the resets. The row shows the newer of that answer and TTAM's own. While a reading
   under five minutes old is shown the scheduled query waits. `u` still asks, and so does a check
