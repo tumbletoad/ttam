@@ -25,6 +25,9 @@ sessions, such as servers, TTAM's own usage queries and the [T3 Code threads](#t
 that wait for their delegates. COVERAGE lists what TTAM could not read or check; while it is
 hidden, the footer still marks coverage gaps.
 
+The terminal's title, which its tab shows, counts who waits for you and who works, as the top bar
+does: `2 waiting · 7 working · TTAM`. The title from before comes back when TTAM ends.
+
 ### States
 
 | Mark | State | Meaning |

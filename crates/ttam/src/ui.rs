@@ -44,6 +44,7 @@ use unicode_segmentation::UnicodeSegmentation;
 mod blocks;
 mod plan;
 mod settings;
+mod title;
 #[cfg(test)]
 mod web_cells;
 pub use plan::format_usage;
@@ -317,12 +318,14 @@ impl TerminalGuard {
         )
         .context("could not enter terminal screen")?;
         guard.panics = Some(PanicGuard::install(restore_terminal));
+        title::take(&mut io::stdout()).context("could not keep the terminal's title")?;
         Ok(guard)
     }
 }
 
 fn restore_terminal() {
     let _ = disable_raw_mode();
+    let _ = title::give_back(&mut io::stdout());
     let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
 }
 
@@ -331,6 +334,7 @@ impl Drop for TerminalGuard {
         if self.raw {
             let _ = disable_raw_mode();
         }
+        let _ = title::give_back(&mut io::stdout());
         if self.alternate {
             let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
         }
@@ -516,6 +520,7 @@ fn event_loop(
     let mut current = snapshot(shared)?;
     state.reconcile(&current, now_ms());
     let mut dirty = true;
+    let mut titled = String::new();
     let mut last_frame = Instant::now()
         .checked_sub(FRAME_TIME)
         .unwrap_or_else(Instant::now);
@@ -559,9 +564,15 @@ fn event_loop(
         }
         let wall = now_ms();
         if wall / 1000 != last_second {
-            // Clock, ages, countdowns and the stale counter move each second.
+            // Clock, ages, countdowns, the stale counter and what the title
+            // counts move each second.
             last_second = wall / 1000;
             dirty = true;
+            let text = title_text(&current, wall, options.interval);
+            if text != titled {
+                title::show(&mut io::stdout(), &text)?;
+                titled = text;
+            }
         }
         if wall.saturating_sub(last_offset) >= 60_000 {
             ctx.utc_offset_s = local_offset_seconds(wall);
@@ -719,6 +730,22 @@ fn start_kill(
 
 fn is_stale(snapshot: &Snapshot, at_ms: u64, interval: Duration) -> bool {
     snapshot.generation > 0 && at_ms.saturating_sub(snapshot.captured_at_ms) > stale_after(interval)
+}
+
+/// The terminal's title: how many sessions wait for you and work, as the top
+/// bar counts them, before the name, which a narrow tab cuts.
+fn title_text(snapshot: &Snapshot, at_ms: u64, interval: Duration) -> String {
+    if is_stale(snapshot, at_ms, interval) {
+        return "stale · TTAM".into();
+    }
+    let counts = View::build(snapshot, "", at_ms).counts();
+    let mut text = String::new();
+    for (count, state) in [(counts.waiting, "waiting"), (counts.working, "working")] {
+        if count > 0 {
+            text += &format!("{count} {state} · ");
+        }
+    }
+    text + "TTAM"
 }
 
 /// What the pass waits for at `at_ms`, as the view says it.
@@ -12599,6 +12626,26 @@ mod tests {
         let t = text(&render(&s, &mut state, 100, 24));
         assert_eq!(state.offset, offset);
         assert!(t.contains("◆ waiting     session-29"), "{t}");
+    }
+
+    /// The title says who needs you, counted as in the top bar, and claims
+    /// nothing from a snapshot that is stale or has no session at work.
+    #[test]
+    fn the_title_counts_who_waits_and_who_works() {
+        const SECOND: Duration = Duration::from_secs(1);
+        let mut s = demo();
+        let now = s.captured_at_ms;
+        assert_eq!(title_text(&s, now, SECOND), "2 waiting · 7 working · TTAM");
+        assert_eq!(title_text(&s, now + 60_000, SECOND), "stale · TTAM");
+        for agent in &mut s.agents {
+            if agent.activity == Activity::Waiting {
+                agent.activity = Activity::Idle;
+            }
+        }
+        assert_eq!(title_text(&s, now, SECOND), "7 working · TTAM");
+        s.agents.clear();
+        assert_eq!(title_text(&s, now, SECOND), "TTAM");
+        assert_eq!(title_text(&Snapshot::empty(), now, SECOND), "TTAM");
     }
 
     // ---- helpers and formats ----
