@@ -976,7 +976,13 @@ pub(super) fn codex_owners(
         result.diagnostics.push(Diagnostic::warning("codex ownership", format!("Writer resource discovery reached its limit of {MAX_DIRECTORY_ENTRIES} directory entries; coverage is incomplete.")));
     }
     if !all {
-        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("{} writer resources are more than the {limit} one pass asks about; the others are asked in later passes, so coverage is incomplete.", sessions.len())));
+        result.diagnostics.push(Diagnostic::warning(
+            "codex ownership",
+            format!(
+                "{} writer locks exceed the limit of {limit} per pass. Checks rotate. TTAM cannot end any Codex process until one pass can check them all.",
+                sessions.len()
+            ),
+        ));
     }
     result
 }
