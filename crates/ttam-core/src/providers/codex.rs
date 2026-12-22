@@ -2360,22 +2360,94 @@ mod tests {
         assert!(refused_as_unchecked(&kill_check(result)));
     }
 
-    /// The kill check of a result's only row, after the collector's handling
-    /// of a Codex result. The row's process is labelled as the Codex CLI.
-    fn kill_check(result: ProviderResult) -> Result<crate::kill::Target, crate::kill::Refusal> {
-        assert_eq!(result.agents.len(), 1);
-        let row = result.agents[0].id.clone();
+    /// Apply the collector's handling of a Codex result, treating the test
+    /// processes as CLI instances.
+    fn cli_snapshot(result: ProviderResult) -> crate::model::Snapshot {
         let mut snapshot = crate::model::Snapshot::empty();
-        snapshot.agents = result.agents;
+        crate::collector::absorb(&mut snapshot, &mut Vec::new(), "synthetic".into(), result);
+        for agent in &snapshot.agents {
+            snapshot.owners.insert(
+                agent.owner,
+                crate::model::OwnerProcess::cli(Provider::Codex),
+            );
+        }
         snapshot
-            .unobserved_parents
-            .extend(result.unobserved_parents);
-        snapshot.unchecked_parents.extend(result.unchecked_parents);
-        let owner = snapshot.agents[0].owner;
-        snapshot
-            .owners
-            .insert(owner, crate::model::OwnerProcess::cli(Provider::Codex));
-        crate::kill::check_row(&snapshot, &row, &[])
+    }
+
+    fn kill_check(result: ProviderResult) -> Result<crate::kill::Target, crate::kill::Refusal> {
+        let snapshot = cli_snapshot(result);
+        assert_eq!(snapshot.agents.len(), 1);
+        crate::kill::check_row(&snapshot, &snapshot.agents[0].id, &[])
+    }
+
+    #[test]
+    fn an_omitted_session_keeps_only_its_process_from_being_ended() {
+        let fixture = Fixture::new();
+        fixture.thread(ROOT);
+        fixture.thread("other");
+        let mut other = process();
+        other.key.pid += 1;
+        let mut filler = process();
+        filler.key.pid += 2;
+        let mut owners = vec![fixture.owner(ROOT), fixture.owner("other")];
+        owners[1].owner = other.key;
+        owners.extend((2..MAX_SESSIONS).map(|n| SessionOwner {
+            owner: filler.key,
+            ..fixture.owner(&format!("filler-{n}"))
+        }));
+        owners.push(fixture.owner(CHILD));
+        let offered = kill_check(fixture.collect(&[ROOT])).unwrap();
+        let result = CodexCollector::new().collect(
+            &fixture.home,
+            &[fixture.process.clone(), other, filler],
+            &owners,
+        );
+        let snapshot = cli_snapshot(result);
+        assert_eq!(snapshot.agents.len(), MAX_SESSIONS);
+        assert!(crate::kill::check_row(&snapshot, &snapshot.agents[1].id, &[]).is_ok());
+        assert!(matches!(
+            crate::kill::check_row(&snapshot, &offered.row_id, &[]),
+            Err(crate::kill::Refusal::Unverified(why, _)) if why.contains("ownership")
+        ));
+        assert!(crate::kill::still_stands(&offered, &snapshot, &[]).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_partial_writer_scan_cannot_certify_a_process_as_exclusive() {
+        let mut fixture = Fixture::new();
+        fixture.thread(ROOT);
+        let locks = fixture.home.path.join("thread-writer-locks");
+        fs::create_dir(&locks).unwrap();
+        let file = |id: &str| {
+            let path = locks.join(format!("{id}.lock"));
+            fs::write(&path, "").unwrap();
+            path
+        };
+        let holder = crate::platform::tests::Holder::start(&[&file(ROOT), &file(CHILD)]);
+        fixture.process.key = holder.key();
+        fixture.process.executable = "codex.exe".into();
+        // The child's second lock sorts just beyond the first pass.
+        for n in 0..255 {
+            file(&format!("019a0000-0000-7000-8000-00000000b{n:03x}"));
+        }
+        let homes = crate::homes::PassHomes {
+            read: vec![fixture.home.clone()],
+            ..Default::default()
+        };
+        let mut results = crate::providers::Sessions::collect(
+            &mut CodexCollector::new(),
+            &homes,
+            std::slice::from_mut(&mut fixture.process),
+            &Default::default(),
+            &AtomicBool::new(false),
+        );
+        let result = results.pop().unwrap().1;
+        assert_eq!(result.agents.len(), 1);
+        assert_eq!(result.agents[0].conversation.session_id, ROOT);
+        assert!(matches!(kill_check(result),
+            Err(crate::kill::Refusal::Unverified(why, _)) if why.contains("ownership")
+        ));
     }
 
     fn refused_as_unchecked(check: &Result<crate::kill::Target, crate::kill::Refusal>) -> bool {
