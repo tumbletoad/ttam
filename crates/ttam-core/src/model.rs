@@ -808,9 +808,10 @@ impl AccountReading {
     pub fn resolve(&self, at_ms: u64) -> AccountUsage {
         let mut row = self.row.clone();
         let own = || self.reports.iter().filter(|(w, _)| w.scope.is_none());
-        if row.status.limited.is_none() {
+        if row.status.limited.is_none() || row.status.limit_from_window {
             row.status.limited =
                 own().find_map(|(w, _)| w.limited.clone().filter(|_| w.current(at_ms)));
+            row.status.limit_from_window = row.status.limited.is_some();
         }
         let oldest = own().min_by_key(|(w, _)| w.observed_at_ms);
         let record = oldest.and_then(|(_, record)| *record);
@@ -986,6 +987,9 @@ pub struct AccountStatus {
     pub live: bool,
     pub refreshing: bool,
     pub limited: Option<String>,
+    /// Whether `limited` repeats a window's reason. The provider can give
+    /// the same words for an independent restriction on the account.
+    pub limit_from_window: bool,
     pub credits: Option<Credits>,
     pub error: Option<String>,
     /// While a refusal of the provider's service holds the home, the
@@ -1418,12 +1422,14 @@ mod tests {
         let records = [(AT - 60_000, vec![reached])];
         let running = shown(&records, AT);
         assert_eq!(running.status.limited.as_deref(), Some("synthetic_lock"));
+        assert!(running.status.limit_from_window);
         assert_eq!(
             running.windows[0].limited.as_deref(),
             Some("synthetic_lock")
         );
         let ended = shown(&records, AT + HOUR);
         assert_eq!(ended.status.limited, None);
+        assert!(!ended.status.limit_from_window);
         assert_eq!(ended.windows[0].used_percent, 100.0);
         // A newer report without a reason keeps the mark while its share is
         // no lower, and a lower share is a new window: the mark goes.

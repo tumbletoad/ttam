@@ -652,11 +652,13 @@ fn spent(window: &UsageWindow, at_ms: u64) -> bool {
     (window.limited.is_some() || window.used_percent >= 100.0) && window.current(at_ms)
 }
 
-/// The account may repeat an account-wide window's reason in the
-/// snapshot. That copy ends with its window, even while the view stays open.
+/// A window's copy is already counted with the window and expires with it.
 pub(super) fn own_limit(entry: &AccountUsage) -> Option<&str> {
-    let reason = entry.status.limited.as_deref()?;
-    (!windows_of(entry, None).any(|w| w.limited.as_deref() == Some(reason))).then_some(reason)
+    entry
+        .status
+        .limited
+        .as_deref()
+        .filter(|_| !entry.status.limit_from_window)
 }
 
 /// Each reason once, in [`limit_text`]'s words. A bucket can repeat
@@ -675,12 +677,6 @@ fn reached<'a>(
         }
     }
     texts
-}
-
-/// Every reached limit of the entry, in [`limit_text`]'s words: its
-/// windows' and its own.
-pub(super) fn reached_limits(entry: &AccountUsage, at_ms: u64) -> Vec<String> {
-    reached(entry.windows.iter(), at_ms, own_limit(entry))
 }
 
 /// Plain reports give scoped limits separately, with the scope's name.
@@ -857,10 +853,13 @@ impl GroupUsage {
             .filter(|window| !main.is_some_and(|main| std::ptr::eq(main, *window)))
             .filter(|window| reached_reason(window, at_ms).is_some())
             .map(|window| scope_of(window).unwrap_or_else(|| period_text(entry, window)));
-        for name in others.chain(own_limit(entry).map(limit_text)) {
+        for name in others {
             if !limits.contains(&name) {
                 limits.push(name);
             }
+        }
+        if own_limit(entry).is_some() {
+            limits.push("account".to_owned());
         }
         let mut note = Vec::new();
         if let Some(first) = limits.first() {
@@ -1122,9 +1121,17 @@ pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<
         .filter(|_| state != State::Live)
         .map(|at| at_ms.saturating_sub(at));
     status.extend(state.segs(read_ms, true, t));
-    status.extend(limit_segs(&reached_limits(account, at_ms), t));
+    let windows = reached(account.windows.iter(), at_ms, None);
+    status.extend(limit_segs(&windows, t));
     lines.push(Detail::Cut("status", status));
     let field = |label: &str, text: String, role: Role| Detail::Field(label.into(), text, role);
+    if let Some(reason) = own_limit(account) {
+        lines.push(field(
+            "account",
+            format!("✗ {}", limit_text(reason)),
+            Role::Red,
+        ));
+    }
     let error = account.status.error.as_deref().map(|e| clean(e.trim()));
     let again = account.status.retry_at_ms.map(|at| {
         format!(
@@ -1943,21 +1950,21 @@ mod tests {
         row.windows[1].observed_at_ms = NOW - 30 * MIN;
         let group = group_text(&[row.clone()], &[], 0);
         assert!(
-            group.contains("✗ weekly limit") && !group.starts_with("✗"),
+            group.contains("✗ account") && !group.starts_with("✗"),
             "{group}"
         );
         row.windows[1].limited = Some("independent_window_reason".into());
         assert_eq!(
-            reached_limits(&row, NOW),
+            account_limits(&row, NOW),
             ["independent window reason", "weekly limit"]
         );
         row.windows[1].resets_at_ms = Some(NOW);
-        assert_eq!(reached_limits(&row, NOW), ["weekly limit"]);
+        assert_eq!(account_limits(&row, NOW), ["weekly limit"]);
     }
 
     #[test]
     fn reached_limits_are_marked_while_their_window_runs() {
-        let read = |row: &AccountUsage| reached_limits(row, NOW);
+        let read = |row: &AccountUsage| account_limits(row, NOW);
         let mut row = entry("work", Some(MIN));
         row.windows[1].limited = Some("weekly_limit".into());
         assert_eq!(read(&row), ["weekly limit"]);
@@ -1969,16 +1976,19 @@ mod tests {
         assert_eq!(own_limit(&row), Some("five_hour"));
         assert_eq!(read(&row), ["5h limit"]);
         row.windows[0].limited = Some("five_hour".into());
+        row.status.limit_from_window = true;
         assert!(own_limit(&row).is_none());
         assert_eq!(read(&row), ["5h limit"]);
         row.windows[0].limited = None;
         row.status.limited = Some("spend_cap".into());
+        row.status.limit_from_window = false;
         assert_eq!(own_limit(&row), Some("spend_cap"));
         assert_eq!(read(&row), ["spend cap"]);
         // A window's reason that names no period, which the entry repeats
         // while the window runs, is said once, and not after its reset.
         row.windows[0].limited = Some("synthetic_lock".into());
         row.status.limited = Some("synthetic_lock".into());
+        row.status.limit_from_window = true;
         assert_eq!(read(&row), ["synthetic lock"]);
         row.windows[0].resets_at_ms = Some(NOW - 1);
         assert!(read(&row).is_empty());

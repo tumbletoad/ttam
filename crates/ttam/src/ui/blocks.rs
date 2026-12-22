@@ -186,7 +186,7 @@ impl Block {
             state: [true, false].map(|full| state.segs(read_ms, full, t)),
             age_w: read_ms.map(|ms| tw(&read_age(ms))),
             limits,
-            own: own_limit(entry).map(limit_text),
+            own: own_limit(entry).map(|reason| format!("account · {}", limit_text(reason))),
             extras,
             reason: reason(entry, state, at_ms),
         }
@@ -817,8 +817,9 @@ mod tests {
         assert!(share.style.add_modifier.contains(Modifier::BOLD));
         // The account's own reached limit has a line after the limits.
         entry.status.limited = Some("spend_cap".into());
+        entry.status.limit_from_window = false;
         let all = lines(&super::tests::block(&entry), 52);
-        assert_eq!(all[3], "✗ spend cap");
+        assert_eq!(all[3], "✗ account · spend cap");
     }
 
     /// A week read now, with `used` percent of it used and `passed` of its
@@ -912,6 +913,7 @@ mod tests {
             five.limited = Some("five_hour_limit".into());
             let mut entry = fast.clone();
             entry.status.limited.clone_from(&five.limited);
+            entry.status.limit_from_window = true;
             entry.windows.insert(0, five);
             assert_eq!(out(&entry).as_deref(), Some("21h"));
         }

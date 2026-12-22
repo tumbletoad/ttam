@@ -502,6 +502,7 @@ Without a length the kind comes from what the provider calls the window.
 | `live` | boolean | See below. |
 | `refreshing` | boolean | A live query is running. |
 | `limited` | string or null | Which limit is reached (see below). |
+| `limit_from_window` | boolean | True when `limited` repeats an account-wide window's reason. False for an independent account restriction or no limit. |
 | `credits` | Credits or null | Credit balance. |
 | `error` | string or null | Why the latest live query failed, or why the home, its sign-in or its account could not be read, which needs no query (see below). |
 | `retry_at_ms` | integer or null | The earliest moment TTAM may ask the home again after a refusal (see below). |
@@ -526,9 +527,10 @@ reading that `error` says at once.
 - The same for every provider, with live queries or without.
 
 **`limited`** gives the provider's reason for the whole account where it names no window the same
-record reports, else the `limited` of an account-wide window listed that still runs. A window of
-the same period can come from a different record. Only the window's own `limited` ties a reason
-to its reset.
+record reports. Otherwise it repeats the reason of an account-wide window that still runs, if
+any. When `limit_from_window` is true, use the windows' reasons and reset times as time passes.
+An independent restriction can have the same wording and outlast the window. The account's
+`observed_at_ms` can come from an older window.
 
 **`error`**: a reading shown beside it is from an earlier query or a cache. Said only while the
 reading is not live.

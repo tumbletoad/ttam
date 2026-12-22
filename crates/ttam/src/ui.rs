@@ -7855,14 +7855,22 @@ pub mod export {
             Scenario::new("dark-100x24-usage", demo.clone(), 100, 24)
                 .with(vec![Step::Key(Char('U'))]),
         );
+        // The account record names the week after a weekly window from
+        // another record reset. Its displayed age is that older window's.
         let mut separate = demo.clone();
-        let account = &mut separate.account_usage[0];
+        let mut account = separate.account_usage.remove(0);
+        let old = now - 30 * 60_000;
+        let new = now - 60_000;
+        let mut week = account.windows.remove(1);
+        week.resets_at_ms = Some(now - 10 * 60_000);
+        let rest = std::mem::take(&mut account.windows);
         account.status.limited = Some("weekly_limit".into());
-        account.status.live = false;
+        account.observed_at_ms = Some(new);
         account.source = "cached Claude statusline cache".into();
-        account.observed_at_ms = Some(now - 30 * 60_000);
-        account.windows[1].observed_at_ms = now - 30 * 60_000;
-        account.windows[1].resets_at_ms = Some(now - 10 * 60_000);
+        let mut reading = ttam_core::model::AccountReading::new(account);
+        reading.observe(new, rest);
+        reading.observe(old, [week]);
+        separate.account_usage.insert(0, reading.resolve(now));
         out.push(
             Scenario::new("dark-100x32-usage-independent", separate, 100, 32)
                 .with(vec![Step::Key(Char('U'))])
@@ -10991,7 +10999,12 @@ mod tests {
             let mut state = UiState::new();
             key(&mut state, &s, KeyCode::Char('U'));
             let details = text(&render(&s, &mut state, 120, 40));
-            assert!(details.contains(&format!("✗ {label}")), "{details}");
+            assert!(
+                details
+                    .lines()
+                    .any(|line| line.contains("account") && line.contains(&format!("✗ {label}"))),
+                "{details}"
+            );
             assert!(!details.contains(" · limited:"), "{details}");
         }
     }
@@ -11101,6 +11114,14 @@ mod tests {
             let details = text(&render(&s, &mut state, 120, 40));
             for view in [plan, details] {
                 assert_eq!(view.contains("organization policy"), also_account, "{view}");
+                if also_account {
+                    assert!(
+                        view.lines()
+                            .any(|line| line.contains("organization policy")
+                                && line.contains("account")),
+                        "{view}"
+                    );
+                }
             }
         }
     }
@@ -11133,6 +11154,7 @@ mod tests {
         account.windows[0].resets_at_ms = Some(reset);
         account.windows[0].limited = Some("synthetic_lock".into());
         account.status.limited = account.windows[0].limited.clone();
+        account.status.limit_from_window = true;
         let codex = s
             .agents
             .iter_mut()

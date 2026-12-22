@@ -1122,6 +1122,7 @@ fn resolved() -> Snapshot {
     paused.windows[0].used_percent = 100.0;
     paused.windows[0].limited = Some("five_hour".into());
     paused.status.limited = Some("five_hour".into());
+    paused.status.limit_from_window = true;
     let mut within = codex("within", Some(MIN), 99.9);
     within.windows[0] = paused.windows[0].clone();
     within.status = paused.status.clone();
@@ -1153,6 +1154,11 @@ fn resolved() -> Snapshot {
     repeated.windows[0].limited = Some("synthetic_lock".into());
     repeated.windows[0].resets_at_ms = Some(NOW - MIN);
     repeated.status.limited = Some("synthetic_lock".into());
+    repeated.status.limit_from_window = true;
+    // Same words, but the account's own policy survives the reset.
+    let mut policy = codex("policy", Some(MIN), 40.0);
+    policy.windows.clone_from(&repeated.windows);
+    policy.status.limited.clone_from(&repeated.status.limited);
     let mut scoped = account(
         Provider::Claude,
         "claude",
@@ -1207,6 +1213,7 @@ fn resolved() -> Snapshot {
         edge,
         own,
         repeated,
+        policy,
     ]);
     s.homes = s
         .account_usage

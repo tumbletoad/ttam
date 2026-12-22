@@ -245,6 +245,8 @@ export type AccountStatus = {
   readonly live: boolean;
   readonly refreshing: boolean;
   readonly limited: NullableString;
+  /** True when limited repeats a window's reason. False for an independent restriction on the account or no limit. */
+  readonly limit_from_window: boolean;
   readonly credits: Credits | null;
   /** Why the latest live query failed, or why the home, its sign-in or its account could not be read, which needs no query. A reading shown beside it is from an earlier query or a cache. Said only while the reading is not live. An outcome that says the reading may not be the home's account's is said at once and ends its liveness until the provider answers for the sign-in seen or the sign-in changes: the query read another sign-in than the one checked, the provider answered signed out for a sign-in that names an account, the credential or the answer proved to be another account's or organization's, or Antigravity, Cursor or Grok did not accept the sign-in. Anything else, such as a failure, a refusal, a timeout, a service that cannot be reached or a sign-in the query could not read, says nothing of a reading under five minutes old. */
   readonly error: NullableString;

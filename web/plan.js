@@ -438,12 +438,8 @@ function runsOut(entry, window, atMs) {
 /** Whether nothing is left of a running window. @param {UsageWindow} window @param {number} atMs */
 const spent = (window, atMs) => (window.limited !== null || window.used_percent >= 100) && current(window, atMs);
 
-/** The account can repeat an account-wide window's reason. That copy ends with its window. @param {AccountUsage} entry */
-function ownLimit(entry) {
-  const reason = entry.status.limited;
-  if (reason === null) return null;
-  return windowsOf(entry, null).some((w) => w.limited === reason) ? null : reason;
-}
+/** A window's copy expires with the window. @param {AccountUsage} entry */
+const ownLimit = (entry) => entry.status.limit_from_window ? null : entry.status.limited;
 
 const METER = 10;
 
@@ -569,7 +565,7 @@ function blockOf(account, providers, atMs) {
     /** The state in words, for a screen reader. */
     spoken: `${STATES[state].full}${read === null ? "" : `, read ${readAge(Math.max(atMs - read, 0))} ago`}`,
     lines: limits.map((l) => l.limit),
-    own: own === null ? null : limitText(own),
+    own: own === null ? null : `account · ${limitText(own)}`,
     extras,
     reason: reasonOf(entry, state, atMs),
     /** What the terminal's `U` panel says of the account, which the block shows when it is open. */
@@ -624,8 +620,8 @@ function groupUsageOf(account, homeId, providers, atMs) {
   /** @type {string[]} */
   const limits = [];
   const others = entry.windows.filter((w) => w !== main && reachedReason(w, atMs) !== null).map((w) => scopeOf(w) ?? periodText(entry, w));
-  const ownReason = ownLimit(entry);
-  for (const name of [...others, ...(ownReason === null ? [] : [limitText(ownReason)])]) if (!limits.includes(name)) limits.push(name);
+  for (const name of others) if (!limits.includes(name)) limits.push(name);
+  if (ownLimit(entry) !== null) limits.push("account");
   const homes = account.homes.filter((home) => home.entry.home_id !== homeId).map((home) => homeName(providerOf(providers, home.entry.provider), home.entry.profile));
   const [first] = homes;
   return {
@@ -686,8 +682,7 @@ function resetsText(account, atMs) {
 }
 
 /**
- * The reached limits after a state: ` · ✗ weekly limit` for each of the
- * windows' and the account's own, each once.
+ * The windows' reached limits after a state, each once.
  * @param {AccountUsage} entry @param {number} atMs @returns {Seg[]}
  */
 function reachedSegs(entry, atMs) {
@@ -697,8 +692,7 @@ function reachedSegs(entry, atMs) {
     const reason = reachedReason(w, atMs);
     return reason === null ? [] : [reason];
   });
-  const own = ownLimit(entry);
-  for (const reason of [...reasons, ...(own === null ? [] : [own])]) {
+  for (const reason of reasons) {
     const text = limitText(reason);
     if (!texts.includes(text)) texts.push(text);
   }
@@ -724,6 +718,8 @@ function detailsOf(account, providers, atMs) {
   const readMs = read === null || state === "live" ? null : Math.max(atMs - read, 0);
   lines.push(["status", [...(asking ? [seg("◌ ", "dim")] : []), ...stateSegs(state, readMs, true), ...reachedSegs(entry, atMs)]]);
   const field = (/** @type {string} */ label, /** @type {string} */ text, /** @type {string} */ role) => lines.push([label, [seg(text, role)]]);
+  const own = ownLimit(entry);
+  if (own !== null) field("account", `✗ ${limitText(own)}`, "red");
   const error = entry.status.error === null ? null : clean(trim(entry.status.error));
   const retry = entry.status.retry_at_ms;
   const again = retry === null ? null : `TTAM may ask again from ${absoluteUtc(retry)}, in ${age(retry - atMs)}.`;

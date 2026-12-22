@@ -933,6 +933,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             status: AccountStatus {
                 live: true,
                 limited: Some("weekly".into()),
+                limit_from_window: true,
                 credits: Some(Credits {
                     has_credits: true,
                     unlimited: false,
