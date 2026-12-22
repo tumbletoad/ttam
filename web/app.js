@@ -71,6 +71,7 @@ endCancel.textContent = end.LABELS.cancel;
 
 const help = /** @type {HTMLDetailsElement} */ (element("help-details"));
 const helpHead = element("help-head");
+const helpPane = element("help-pane");
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -122,6 +123,19 @@ function choose(next) {
   if (moved && next.focus !== null) draw.row(next.focus)?.focus();
 }
 
+/** Gives `target` the focus again, or the page's start where it is gone or was nothing. @param {Element | null} target */
+function focusAgain(target) {
+  if (target instanceof HTMLElement && target !== document.body) {
+    target.focus({ preventScroll: true });
+    if (document.activeElement === target) return;
+  }
+  // Tab goes on from what last had the focus, also after a blur, so the page
+  // itself takes it once.
+  document.body.tabIndex = -1;
+  document.body.focus({ preventScroll: true });
+  document.body.removeAttribute("tabindex");
+}
+
 // `?` opens HELP with the focus on it, as in the terminal, and `?` or Escape
 // closes it with the page as it was: what had the focus, and how far down.
 /** @type {{ focus: Element | null, y: number } | null} */
@@ -132,21 +146,21 @@ help.addEventListener("toggle", () => {
 });
 document.addEventListener("keydown", (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey || dialog.open) return;
-  const reading = help.open && help.contains(document.activeElement);
+  // A click on its text gives the pane the focus.
+  const reading = help.open && helpPane.contains(document.activeElement);
   if (event.key !== "?" && !(event.key === "Escape" && reading)) return;
   if (!help.open) {
     beforeHelp = { focus: document.activeElement, y: scrollY };
     help.open = true;
     helpHead.focus({ preventScroll: true });
-    element("help-pane").scrollIntoView();
+    helpPane.scrollIntoView();
     return;
   }
   // Whoever went on from HELP to another place stays there.
   const before = reading ? beforeHelp : null;
   help.open = false;
   if (before === null) return;
-  helpHead.blur();
-  if (before.focus instanceof HTMLElement) before.focus.focus({ preventScroll: true });
+  focusAgain(before.focus);
   scrollTo(scrollX, before.y);
 });
 agents.addEventListener("keydown", (event) => {

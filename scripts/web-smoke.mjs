@@ -551,6 +551,12 @@ async function helpByKey(tab, ids, dir) {
   await open();
   await press(tab, "Escape");
   check((await at()) === row, `so does Escape (${await at()})`);
+  for (const text of ["#help dd", "#help-heading"]) {
+    await open();
+    await click(tab, text);
+    await press(tab, "Escape");
+    check((await at()) === row, `so does Escape after a click on ${text} (${await at()})`);
+  }
   await open();
   await click(tab, "#help-head");
   await evaluate(tab, `document.querySelector('[data-row-id="${ids[6]}"]').focus()`);
@@ -566,6 +572,9 @@ async function helpByKey(tab, ids, dir) {
   await open();
   await press(tab, "?");
   check((await at()) === '[0,false,"nothing"]', `from the top of the page ? leads back to it (${await at()})`);
+  await press(tab, "Tab");
+  check(await evaluate(tab, `document.activeElement === document.querySelector("[data-block] button")`), `and Tab then goes to the first account (${await at()})`);
+  await evaluate(tab, `document.activeElement.blur(), window.scrollTo(0, 0)`);
   for (const width of [1024, 390]) {
     await resize(tab, width, 844);
     check(await open(), `${width}px: ? brings HELP's title into view`);
