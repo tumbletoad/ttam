@@ -293,6 +293,9 @@ tell.
 - Codex 0.167 uses indexed SQLite history. A per-thread writer lock resource can remain owned after
   a turn completes. Load state comes from exact process ownership; latest turn state comes from
   `thread_turns`.
+- Codex removes a thread's lock file when it closes the thread, and the ones left behind when a
+  process first takes a lock (`codex-rs/rollout/src/writer_lock.rs`, read in its source on
+  2026-12-22). So a home seldom has more of them than the 256 one pass asks about on Windows.
 - Spawn edge `open`, file existence, mtime and history rows alone do not prove liveness.
 - Current native schemas have no inspected passive approval-state column, so an in-progress turn is
   not proof that no approval is pending.

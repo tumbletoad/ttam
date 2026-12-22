@@ -1209,8 +1209,16 @@ impl AntigravityCollector {
                 rollout_path: None,
             });
         }
+        let every_file = all
+            && [&databases, &locks]
+                .iter()
+                .all(|listed| listed.whole && !listed.unreadable);
         // A process may hold a file that this pass did not ask about.
-        result.partly_read = if all { found.partly_read } else { candidates };
+        result.partly_read = if every_file {
+            found.partly_read
+        } else {
+            candidates
+        };
         // A holder found shows its row, but an answer that may miss another
         // tells nothing of the others.
         let unverified = found
@@ -1302,12 +1310,7 @@ impl AntigravityCollector {
                 ),
             ));
         }
-        let verified = all
-            && answered
-            && [&databases, &locks]
-                .iter()
-                .all(|listed| listed.whole && !listed.unreadable);
-        if verified {
+        if every_file && answered {
             self.unverified.remove(&home.path);
         } else {
             self.unverified.insert(home.path.clone());
@@ -3156,6 +3159,40 @@ mod tests {
             .reason;
             assert!(reason.contains("could not be verified"), "{reason}");
         }
+    }
+
+    /// An agy process may run a conversation besides those found unless
+    /// both folders were read whole and every file in them was asked about.
+    #[test]
+    fn an_agy_process_is_read_whole_only_when_every_file_was_asked_about() {
+        let f = Fixture::new();
+        let conversations = f.home.path.join("conversations");
+        let database = conversations.join(format!("{ROOT}.db"));
+        fs::write(&database, b"").unwrap();
+        fs::write(conversations.join(format!("{ROOT}.db-wal")), b"").unwrap();
+        let cli = process(5700, &["agy"], None);
+        let holds = [(database.as_path(), cli.key)];
+        let scan = || {
+            let asked = Default::default();
+            let result = AntigravityCollector::new().owners_with(
+                &f.home,
+                std::slice::from_ref(&cli),
+                kernel(&holds, &asked),
+            );
+            assert_eq!(result.owners.len(), 1);
+            result.partly_read
+        };
+        assert_eq!(scan(), []);
+        let presence = f.home.path.join("presence");
+        fs::write(&presence, b"").unwrap();
+        assert_eq!(scan(), [cli.key], "a folder that cannot be read");
+        fs::remove_file(&presence).unwrap();
+        fs::create_dir(&presence).unwrap();
+        assert_eq!(scan(), []);
+        for n in 0..=MAX_ENTRIES {
+            fs::write(presence.join(format!("{n}")), b"").unwrap();
+        }
+        assert_eq!(scan(), [cli.key], "more entries than a pass reads");
     }
 
     #[test]
