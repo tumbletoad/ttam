@@ -52,9 +52,9 @@ pub use plan::format_usage;
 use plan::{Account, credit_balance, format_usage_with};
 use plan::{
     Form, GroupUsage, State, WindowState, absolute_utc, account_name, accounts, credits_text,
-    error_text, limit_text, own_periods, period_name, period_text, resets_text, same_account_text,
-    scopes, source_name, tier_label, unusable_text, usage_detail_lines, window_for, window_lag,
-    window_name, window_state, windows_of,
+    error_text, limit_text, own_periods, period_name, period_text, resets_text, runs_out,
+    same_account_text, scopes, source_name, tier_label, unusable_text, usage_detail_lines,
+    window_for, window_lag, window_name, window_state, windows_of,
 };
 use settings::SettingsPage;
 pub use settings::SettingsSource;
@@ -6663,7 +6663,7 @@ const STATES: [(Shown, &str); 7] = [
 ];
 
 /// The help's terms.
-const TERMS: [(&str, &str); 8] = [
+const TERMS: [(&str, &str); 9] = [
     ("verified", "an exact live process owns the row"),
     (
         "reported",
@@ -6689,6 +6689,10 @@ const TERMS: [(&str, &str); 8] = [
     (
         "● live",
         "usage read just now · ○ cached reading · – reset: the window restarted",
+    ),
+    (
+        "│ in PLAN",
+        "how much of the limit's time had passed when it was read; a meter filled beyond it is used faster than time passes. In yellow (out in 1d1h, ~1d1h): when the limit runs out at its average rate so far, if well before its reset",
     ),
 ];
 
@@ -7195,7 +7199,11 @@ pub fn format_once(snapshot: &Snapshot) -> String {
                 WindowState::Invalid => format!("{label} ?"),
                 WindowState::Reset => format!("{label} reset since reading"),
                 WindowState::Used(pct, Some(left)) => {
-                    format!("{label} {pct:.0}% (resets in {})", age(left))
+                    let out = window
+                        .and_then(|w| runs_out(account, w, usage_at))
+                        .map(|at| format!(", at this rate runs out in {}", age(at - usage_at)))
+                        .unwrap_or_default();
+                    format!("{label} {pct:.0}% (resets in {}{out})", age(left))
                 }
                 WindowState::Used(pct, None) => format!("{label} {pct:.0}%"),
             };
@@ -10361,7 +10369,7 @@ mod tests {
             "– reset",
             "│ ✗ week ",
             "— not read",
-            "! failed 3h00",
+            "! failed · cached 3h00",
         ] {
             assert!(t.contains(part), "PLAN lacks {part}\n{t}");
         }
@@ -10598,7 +10606,8 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('U'));
         let t = text(&render(&s, &mut state, 100, 40));
         assert!(
-            t.contains("│ Fable   ") && t.contains("  week    58.0% used · resets in 2d18h"),
+            t.contains("│ Fable   ")
+                && t.contains("  week    58.0% used, 61% of the time passed · resets in 2d18h"),
             "{t}"
         );
         // A scoped window that blocks is marked on its line, and plain
@@ -10632,7 +10641,7 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('U'));
         let t = text(&render(&s, &mut state, 160, 40));
         assert!(
-            t.contains("58.0% used · resets in 2d18h (2026-11-14 02:30 UTC) · read 3h00 ago"),
+            t.contains("58.0% used, 59% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC) · read 3h00 ago"),
             "{t}"
         );
         // Five minutes before the reading it is older; under that it is the

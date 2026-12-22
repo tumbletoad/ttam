@@ -117,6 +117,14 @@ weekly limits, a missing one as `—`. `– reset` marks a window that restarted
 `✗` a reached limit, and `○` a limit read five minutes or more before the rest of the account. A
 limit on part of an account, such as one model family, always shows its scope.
 
+`│` in a meter stands where the limit's time had come to when it was read: a meter filled beyond it
+is used faster than the time passes. Where a limit would run out well before its reset at the
+average rate since its window began, the time until then stands in yellow before the meter
+(`week  out in 1d4h`, or `~1d4h` where there is less room). It shows once a tenth of the window has
+passed, and only for a limit that would run out more than a tenth of the window before its reset,
+while no spent limit stops its use until after that time. A limit whose length or reset the provider
+does not say has neither. A reset of the usage within a window makes the average too low.
+
 The last line has a Claude account's usage resets (`resets 2 · 4d6h`), extra usage and credits. A
 dim line says what the state leaves open. `U` lists every account, window, reset, read time and
 source.
@@ -637,7 +645,8 @@ The page shows every pane, one under the other: PLAN, AGENTS, DETAILS while a se
 EVENTS, HELPERS and COVERAGE, and HELP, which opens to the page's keys and the live view's states
 and terms. `[panes]`, `[layout]` and the live view's keys do not change it. Each line says what the
 live view says; the browser sizes the panes, and a narrow table leaves columns out in the live
-view's order. A cut name, path or label shows in full when you point at it. The page is dark or
+view's order. A cut name, path or label shows in full when you point at it. The time until a limit
+runs out goes under its label where the live view shortens it or leaves it out. The page is dark or
 light as the browser asks.
 
 A click or tap on a PLAN block, or Enter or Space on its head, opens it to what the live view's
