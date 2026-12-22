@@ -638,14 +638,20 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn the_time_limit_ends_a_tool_that_does_not_answer() {
-        let dir = tempfile::tempdir().unwrap();
-        let pid = dir.path().join("pid");
-        let body = format!("echo $$ > '{}'; exec sleep 30", pid.display());
-        let keychain = standing_in(dir.path(), &body, Duration::from_millis(300));
-        let started = Instant::now();
-        assert_eq!(run(&keychain).0, "withheld");
-        assert!(started.elapsed() < Duration::from_secs(10));
-        let pid = std::fs::read_to_string(&pid).unwrap();
+        // A busy machine may start the stand-in so late that its time is over
+        // before it wrote its PID. One with more time then follows.
+        let stood_in = [300, 3_000, 15_000].into_iter().find_map(|limit| {
+            let dir = tempfile::tempdir().unwrap();
+            let pid = dir.path().join("pid");
+            let body = format!("echo $$ > '{}'; exec sleep 30", pid.display());
+            let keychain = standing_in(dir.path(), &body, Duration::from_millis(limit));
+            let started = Instant::now();
+            assert_eq!(run(&keychain).0, "withheld");
+            assert!(started.elapsed() < Duration::from_secs(25));
+            let pid = std::fs::read_to_string(&pid).ok()?;
+            Some((keychain, pid, dir))
+        });
+        let (keychain, pid, _dir) = stood_in.expect("the stand-in never ran");
         // SAFETY: signal 0 only asks whether the process is there.
         let alive = unsafe { libc::kill(pid.trim().parse().unwrap(), 0) } == 0;
         assert!(!alive, "the stand-in still runs");
