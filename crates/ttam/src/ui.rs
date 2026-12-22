@@ -14487,6 +14487,57 @@ mod tests {
     }
 
     #[test]
+    fn an_incomplete_scan_cancels_even_a_queued_kill_before_its_worker_starts() {
+        let s = demo();
+        let mut state = kill_state(&s, "Garden planner");
+        key(&mut state, &s, KeyCode::Char('x'));
+        confirm_kill(&mut state, &s);
+        let owner = state.kill_request.as_ref().unwrap().target.process;
+        let mut partial = s.clone();
+        partial.unchecked_owners.insert(owner);
+        state.reconcile(&partial, NOW);
+        let (done, _) = std::sync::mpsc::channel();
+        state.start_kill_request(
+            |_, _| panic!("started a worker after the scan lost track of the owner"),
+            |_, _| unreachable!(),
+            &done,
+            NOW,
+        );
+        assert!(!state.kill_running && state.kill_request.is_none());
+        assert_eq!(
+            state.message.as_ref().unwrap().0,
+            "kill cancelled: incomplete ownership scan"
+        );
+        key(&mut state, &partial, KeyCode::Char('x'));
+        assert!(state.kill.is_none());
+        key(&mut state, &s, KeyCode::Char('x'));
+        assert!(state.kill.is_some());
+    }
+
+    #[test]
+    fn a_dialog_cannot_silently_change_which_other_sessions_would_end() {
+        let mut s = demo();
+        let mut state = kill_state(&s, "ttam-ui");
+        key(&mut state, &s, KeyCode::Char('x'));
+        render(&s, &mut state, 80, 24);
+        let offered = &state.kill.as_ref().unwrap().target;
+        let replaced = offered
+            .ends_with
+            .subagents
+            .iter()
+            .find(|id| !s.agents.iter().any(|a| a.parent_id.as_ref() == Some(id)))
+            .unwrap();
+        let row = s.agents.iter_mut().find(|a| a.id == *replaced).unwrap();
+        row.id.push_str("-replacement");
+        let now = ttam_core::kill::check_row(&s, &offered.row_id, &[]).unwrap();
+        assert_eq!(now.ends_with.total(), offered.ends_with.total());
+        assert_ne!(now.ends_with, offered.ends_with);
+        state.reconcile(&s, NOW);
+        assert!(state.kill.is_none() && state.kill_shown.is_none());
+        assert!(state.message.unwrap().0.starts_with("kill cancelled"));
+    }
+
+    #[test]
     fn the_dialog_closes_when_its_row_ends_or_changes_process() {
         let s = demo();
         let open = || {
