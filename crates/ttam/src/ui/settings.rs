@@ -2046,13 +2046,77 @@ mod tests {
         assert_eq!(press(&mut state, Char('q')), InputResult::Quit);
     }
 
+    fn run_worker(_name: &str, work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+        std::thread::spawn(work).join().unwrap();
+        Ok(())
+    }
+
     fn finish_save(state: &mut UiState) -> InputResult {
-        fn run(_name: &str, work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
-            std::thread::spawn(work).join().unwrap();
-            Ok(())
-        }
-        state.settings.start_save(run);
+        state.settings.start_save(run_worker);
         state.poll_save(ttam_core::demo::FROZEN_NOW_MS)
+    }
+
+    #[test]
+    fn the_next_edit_uses_a_save_that_completed_while_waiting_for_input() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let mut state = file_page(&path);
+        select(&mut state, "panes.helpers");
+        press(&mut state, Enter);
+        state.settings.start_save(run_worker);
+        assert_eq!(press(&mut state, Enter), InputResult::Changed);
+        assert_eq!(finish_save(&mut state), InputResult::Changed);
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            "[panes]\nhelpers = false\n"
+        );
+        assert!(!state.shown.shown(Pane::Helpers));
+    }
+
+    #[test]
+    fn a_failed_save_never_redirects_a_key_to_the_restored_editor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("blocked");
+        fs::write(&file, "").unwrap();
+        let mut state = file_page(&file.join("config.toml"));
+        select(&mut state, "interval_seconds");
+        press(&mut state, Enter);
+        typed(&mut state, "2.5");
+        press(&mut state, Enter);
+        press(&mut state, Down);
+        state.settings.start_save(run_worker);
+        assert_eq!(press(&mut state, Enter), InputResult::Changed);
+        assert!(!state.settings.saving());
+        assert_eq!(state.settings.edit, Edit::Number("2.5".into()));
+        assert!(status(&state).contains("Not saved"));
+    }
+
+    #[test]
+    fn a_short_page_keeps_the_field_and_the_save_outcome_visible() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = file_page(&tmp.path().join("config.toml"));
+        select(&mut state, "interval_seconds");
+        press(&mut state, Enter);
+        typed(&mut state, "2.5");
+        press(&mut state, Enter);
+        let pending = render(&mut state, 20, 5);
+        assert!(
+            pending.contains("interval_seconds") && pending.contains("Saving"),
+            "{pending}"
+        );
+        state
+            .settings
+            .start_save(|_, _| Err(io::Error::other("no threads")));
+        assert_eq!(state.poll_save(0), InputResult::Changed);
+        let failed = render(&mut state, 20, 5);
+        assert!(
+            failed.contains("Not saved") && failed.contains("2.5▏"),
+            "{failed}"
+        );
+        press(&mut state, Enter);
+        assert_eq!(finish_save(&mut state), InputResult::Changed);
+        let saved = render(&mut state, 20, 5);
+        assert!(saved.contains("Saved") && saved.contains("2.5"), "{saved}");
     }
 
     #[test]
