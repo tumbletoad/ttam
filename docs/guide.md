@@ -593,8 +593,9 @@ termination.
 `x` on a selected row opens a dialog with the same facts, and `X` one for SIGKILL. Only `y`
 confirms, and only after the dialog has been on screen for 300 ms: a `y` that arrives sooner, such
 as from a paste, cancels. Every other key cancels, and no key reaches the dashboard meanwhile. A
-window too small for every fact draws no dialog; the footer says so and any key cancels. The dialog
-closes when the row goes or its process changes. The result shows in the footer.
+window too small for every fact draws no dialog. The footer says so and any key cancels. TTAM
+checks the latest available snapshot again after `y`. If the row disappears, becomes unsafe to
+end or changes what the dialog showed, TTAM cancels. The result shows in the footer.
 
 ### In the browser view
 
@@ -620,9 +621,11 @@ does nothing.
   the parent;
 - a process that hosts other work: a Codex app server or another Codex server mode such as
   `mcp-server`, an `agy acp` server or worker, an `agy` process with another subcommand, or one
-  process in which TTAM found several sessions. A session that an incomplete ownership scan missed
-  is not counted and ends with the process: before you confirm, look in COVERAGE for a warning
-  that ownership coverage is incomplete ([a known defect](planning/roadmap.md#known-defects));
+  process in which TTAM found several sessions;
+- a Codex process whose ownership scan was incomplete in any home. A skipped writer lock,
+  unreadable open file or session omitted at a limit could hide another thread on that process.
+  On Windows, while any home has more than 256 Codex writer locks, TTAM cannot check them all
+  in one pass and refuses to end any Codex process;
 - a Codex command that could run a server. After an option TTAM does not recognize or a list of
   images, `exec` could be a value and a later word the command. In `codex --option exec app-server`,
   for example, TTAM refuses even if `--option` is a flag and `app-server` is the prompt;

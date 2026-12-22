@@ -981,6 +981,7 @@ pub(crate) fn absorb(
         .unobserved_parents
         .extend(result.unobserved_parents);
     snapshot.unchecked_parents.extend(result.unchecked_parents);
+    snapshot.unchecked_owners.extend(result.unchecked_owners);
     for verdict in &mut result.verdicts {
         verdict.home_id.get_or_insert_with(|| home_id.clone());
     }
