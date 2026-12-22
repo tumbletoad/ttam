@@ -1159,6 +1159,10 @@ fn resolved() -> Snapshot {
     let mut policy = codex("policy", Some(MIN), 40.0);
     policy.windows.clone_from(&repeated.windows);
     policy.status.limited.clone_from(&repeated.status.limited);
+    // The independent restriction heads the note even with a reached scope.
+    let mut scoped_week = window(Some("Fable"), 100.0, 10_080, ahead(HOUR), NOW - MIN);
+    scoped_week.limited = Some("weekly_limit".into());
+    policy.windows.push(scoped_week);
     let mut scoped = account(
         Provider::Claude,
         "claude",

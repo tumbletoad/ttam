@@ -621,7 +621,7 @@ function groupUsageOf(account, homeId, providers, atMs) {
   const limits = [];
   const others = entry.windows.filter((w) => w !== main && reachedReason(w, atMs) !== null).map((w) => scopeOf(w) ?? periodText(entry, w));
   for (const name of others) if (!limits.includes(name)) limits.push(name);
-  if (ownLimit(entry) !== null) limits.push("account");
+  if (ownLimit(entry) !== null) limits.unshift("account");
   const homes = account.homes.filter((home) => home.entry.home_id !== homeId).map((home) => homeName(providerOf(providers, home.entry.provider), home.entry.profile));
   const [first] = homes;
   return {

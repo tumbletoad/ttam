@@ -5185,9 +5185,10 @@ fn group_heading(group: &GroupRow, sessions: bool, subagents: bool, t: Theme) ->
 /// `width`. Every line shows its usage in the fullest form, down to the reset
 /// time, that fits them all with whole labels and session counts. Failing
 /// that, lines narrowed by a host show no usage, and the others take the
-/// fullest form that fits them, down to a label of 8 cells and no session
-/// count. Where even that does not fit, no line shows usage. A line without
-/// usage keeps its whole heading. Each line comes with whether it shows usage.
+/// fullest form that fits them, down to a label of 7 cells, no session
+/// count and single spaces. Where even that fails, no line shows usage.
+/// A line without usage keeps its whole heading. Each line comes with
+/// whether it shows usage.
 fn group_lefts<'v>(
     view: &'v View<'_>,
     heading: impl Fn(&GroupRow, &Form) -> Vec<Seg>,
@@ -5222,6 +5223,7 @@ fn group_lefts<'v>(
         full_state: true,
         reset: true,
         slot: widest.unwrap_or(0).min(20),
+        tight: false,
     };
     let mut forms = vec![full];
     let steps: [fn(&mut Form); 4] = [
@@ -5238,13 +5240,22 @@ fn group_lefts<'v>(
     let whole = forms.len();
     let last = forms[whole - 1];
     forms.extend((8..last.slot).rev().map(|slot| Form { slot, ..last }));
-    forms.push(Form {
+    let names = Form {
         sessions: false,
         ..forms[forms.len() - 1]
+    };
+    forms.push(names);
+    // Keep a reached account visible before giving up usage on every line.
+    // Seven cells still take a marked month in full.
+    forms.push(Form {
+        tight: true,
+        slot: names.slot.min(7),
+        ..names
     });
     let lay = |form: &Form, hosts_go: bool| {
         let headings: Vec<Vec<Seg>> = groups.iter().map(|group| heading(group, form)).collect();
-        let start = headings.iter().map(|h| width_of(h)).max().unwrap_or(0) + 3;
+        let gap = if form.tight { 1 } else { 3 };
+        let start = headings.iter().map(|h| width_of(h)).max().unwrap_or(0) + gap;
         let mut lines = Vec::new();
         for ((group, mut left), usage) in groups.iter().zip(headings).zip(&usages) {
             if let Some(usage) = usage {
@@ -8045,6 +8056,12 @@ pub mod export {
                 .with(vec![Step::Key(Char('U'))])
                 .review(),
         );
+        let mut limits = demo.clone();
+        let account = &mut limits.account_usage[0];
+        account.status.limited = Some("organization_policy".into());
+        account.windows[2].used_percent = 100.0;
+        account.windows[2].limited = Some("weekly_limit".into());
+        out.push(Scenario::new("dark-60x28-usage-limits", limits, 60, 28).review());
         // A live account with a reached scope read earlier and another
         // whose window has expired without a known reset time.
         let mut mixed = demo.clone();
@@ -11231,13 +11248,22 @@ mod tests {
         let once = format_once(&s);
         assert_eq!(once.matches("short lock").count(), 1, "{once}");
         assert!(
-            once.contains("limited: short lock (account and Fable)"),
+            once.contains("limited: short lock (account-wide and Fable)"),
+            "{once}"
+        );
+        // A shared five-hour limit also applies account-wide.
+        let row = &mut s.account_usage[0];
+        row.windows[0].limited.clone_from(&row.status.limited);
+        row.status.limit_from_window = true;
+        let once = format_once(&s);
+        assert!(
+            once.contains("limited: short lock (account-wide and Fable)"),
             "{once}"
         );
         s.account_usage[0].windows[2].resets_at_ms = Some(NOW);
         let once = format_once(&s);
         assert!(once.contains("limited: short lock"), "{once}");
-        assert!(!once.contains("account and Fable"), "{once}");
+        assert!(!once.contains("account-wide and Fable"), "{once}");
     }
 
     // The provider can give the same reason for the account and for

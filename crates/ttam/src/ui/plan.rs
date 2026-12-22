@@ -707,7 +707,7 @@ pub(super) fn once_limits(entry: &AccountUsage, at_ms: u64) -> Vec<String> {
             if names.is_empty() {
                 reason
             } else {
-                format!("{reason} (account and {})", names.join(", "))
+                format!("{reason} (account-wide and {})", names.join(", "))
             }
         })
         .chain(scoped)
@@ -782,7 +782,7 @@ fn scope_word(entry: &AccountUsage, scope: &str) -> String {
 
 /// Which parts of the usage a group line keeps: a short line gives them up
 /// in this order, then the label narrows to `slot` cells, and last the
-/// heading gives up its session count.
+/// heading gives up its session count and the gaps narrow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Form {
     pub(super) sessions: bool,
@@ -791,6 +791,7 @@ pub(super) struct Form {
     pub(super) full_state: bool,
     pub(super) reset: bool,
     pub(super) slot: usize,
+    pub(super) tight: bool,
 }
 
 /// What a group line says of its home's account: the main limit, the
@@ -859,7 +860,7 @@ impl GroupUsage {
             }
         }
         if own_limit(entry).is_some() {
-            limits.push("account".to_owned());
+            limits.insert(0, "account".to_owned());
         }
         let mut note = Vec::new();
         if let Some(first) = limits.first() {
@@ -895,6 +896,7 @@ impl GroupUsage {
     /// line has a main limit, leaves out the blank share and reset too.
     pub(super) fn segs(&self, form: Form, t: Theme) -> Vec<Seg> {
         let mut segs = Vec::new();
+        let gap = if form.tight { " " } else { "  " };
         let (mark, label) = match &self.label {
             Some((reached, label)) => {
                 let mark = if *reached { "✗ " } else { "" };
@@ -919,15 +921,15 @@ impl GroupUsage {
                 segs.push(seg(" ", Style::default()));
                 segs.push(self.reset.clone());
             }
-            segs.push(seg("  ", Style::default()));
+            segs.push(seg(gap, Style::default()));
         }
         segs.extend(self.state[usize::from(!form.full_state)].iter().cloned());
         if !self.note.is_empty() {
-            segs.push(seg("  ", Style::default()));
+            segs.push(seg(gap, Style::default()));
             segs.extend(self.note.iter().cloned());
         }
         if let Some(cue) = self.cue(form.long_cue) {
-            segs.push(seg("  ", Style::default()));
+            segs.push(seg(gap, Style::default()));
             segs.push(seg(cue, t.s(Role::Dim)));
         }
         segs
@@ -2118,6 +2120,7 @@ mod tests {
             full_state: true,
             reset: true,
             slot: 6,
+            tight: false,
         };
         words(GroupUsage::of(account, id, NOW, t).segs(form, t))
     }
@@ -2177,6 +2180,7 @@ mod tests {
             full_state: true,
             reset: true,
             slot: 0,
+            tight: false,
         };
         assert_eq!(words(usage.segs(form, t)), "— not read");
     }
@@ -2274,6 +2278,7 @@ mod tests {
             full_state: false,
             reset: false,
             slot: 4,
+            tight: false,
         };
         let usage = GroupUsage::of(&all[0], "codex:codex-c", NOW, t);
         assert_eq!(words(usage.segs(short, t)), "week  55%  ○ 1m  +2");

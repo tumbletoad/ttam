@@ -132,8 +132,9 @@ source.
 
 When an older limit is also reached, PLAN shows `✗` and `U` gives both the reason and the reading's
 age. A window past its reset loses its old share and any limit tied to it. A separate account
-restriction stays, even when it uses the same words. The group line marks it `✗ account`.
-PLAN and `U` give the reason.
+restriction stays, even when it uses the same words. Where usage fits on the group line,
+`✗ account` takes priority after the main limit. In `✗ account +1`, one other limit or model
+family has reached its cap. PLAN and `U` give the reason.
 Without a reset time, TTAM knows the window is over once its full length has passed since the
 reading. With neither a reset time nor a length, TTAM keeps the limit until the reading changes.
 
