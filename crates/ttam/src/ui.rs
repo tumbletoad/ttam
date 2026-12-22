@@ -13103,6 +13103,121 @@ mod tests {
 
     // ---- semantic invariants ----
 
+    fn resources_text(s: &Snapshot, state: &mut UiState, w: u16, h: u16) -> String {
+        let t = text(&render(s, state, w, h));
+        t.split_once("RESOURCES")
+            .unwrap_or_else(|| panic!("{t}"))
+            .1
+            .to_owned()
+    }
+
+    #[test]
+    fn resources_rank_each_process_once_and_keep_the_dashboard_selection() {
+        let mut s = demo();
+        s.helpers[0].cpu_percent = Some(125.0);
+        let mut state = UiState::new();
+        select(&mut state, &s, "Garden planner");
+        state.filter = "garden".into();
+        let original = text(&render(&s, &mut state, 120, 44));
+        key(&mut state, &s, KeyCode::Char('R'));
+        let panel = resources_text(&s, &mut state, 120, 44);
+        assert!(
+            panel.contains("10 hosts") && panel.contains("5 helpers"),
+            "{panel}"
+        );
+        assert_eq!(panel.matches("7700").count(), 1, "{panel}");
+        assert!(
+            panel
+                .lines()
+                .any(|l| l.contains("7700") && l.contains("3 threads") && l.contains("340M")),
+            "{panel}"
+        );
+        let at = |t: &str, pid: &str| {
+            t.find(pid)
+                .unwrap_or_else(|| panic!("missing {pid} in {t}"))
+        };
+        assert!(at(&panel, "7802") < at(&panel, "41230"), "{panel}");
+        assert!(
+            panel
+                .lines()
+                .any(|l| l.contains("7802") && l.contains("helper") && l.contains("125%")),
+            "{panel}"
+        );
+        assert!(
+            panel
+                .lines()
+                .any(|l| l.contains("41230") && l.contains("23.4%") && l.contains("40.0%")),
+            "{panel}"
+        );
+        key(&mut state, &s, KeyCode::Tab);
+        let mem = resources_text(&s, &mut state, 120, 44);
+        assert!(at(&mem, "41230") < at(&mem, "7802"), "{mem}");
+        assert_eq!(
+            key(&mut state, &s, KeyCode::Char('x')),
+            InputResult::Ignored
+        );
+        key(&mut state, &s, KeyCode::Char('R'));
+        assert_eq!(text(&render(&s, &mut state, 120, 44)), original);
+    }
+
+    #[test]
+    fn resources_keep_missing_cpu_distinct_from_zero_after_refresh() {
+        let mut s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        let before = resources_text(&s, &mut state, 100, 46);
+        assert!(before.find("41230").unwrap() < before.find("3812").unwrap());
+        s.resources[0].cpu_percent = None;
+        s.resources[0].cpu_history.clear();
+        state.reconcile(&s, NOW);
+        let after = resources_text(&s, &mut state, 100, 46);
+        assert!(
+            after.find("41230").unwrap() > after.find("3812").unwrap(),
+            "{after}"
+        );
+        assert!(
+            after
+                .lines()
+                .any(|l| l.contains("41230") && l.contains('—') && !l.contains("0.0%")),
+            "{after}"
+        );
+        assert!(
+            after
+                .lines()
+                .any(|l| l.contains("3812") && l.contains("0.0%")),
+            "{after}"
+        );
+        s.agents.clear();
+        s.resources.clear();
+        s.helpers.clear();
+        state.reconcile(&s, NOW);
+        let empty = resources_text(&s, &mut state, 60, 16);
+        assert!(empty.contains("No processes"), "{empty}");
+    }
+
+    #[test]
+    fn resources_keep_headings_visible_and_sort_from_the_top() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        let panel = resources_text(&s, &mut state, 60, 9);
+        assert!(
+            panel.contains("CPU") && panel.contains("MEM") && panel.contains("41230"),
+            "{panel}"
+        );
+        key(&mut state, &s, KeyCode::End);
+        let bottom = resources_text(&s, &mut state, 60, 9);
+        assert!(
+            bottom.contains("CPU") && bottom.contains("MEM") && !bottom.contains("41230"),
+            "{bottom}"
+        );
+        key(&mut state, &s, KeyCode::Tab);
+        let top = resources_text(&s, &mut state, 60, 9);
+        assert!(top.contains("41230") && top.contains("412M"), "{top}");
+        key(&mut state, &s, KeyCode::Esc);
+        assert_eq!(state.panel, Panel::None);
+    }
+
     #[test]
     fn shared_host_numbers_appear_once_and_totals_sum_owners() {
         let s = demo();
