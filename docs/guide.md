@@ -54,11 +54,12 @@ MEM and PID. Rows are grouped by provider and home; a group's heading line shows
 main limit, such as `week  36% 2d18h`, and the reading's state.
 
 - **STATE** adds how long a session has been working, waiting for you or in a shell command, in the
-  largest unit: `waiting 12m`. A turn that goes on after your answer counts from the answer. DETAILS
-  and `--once` say it in full and for the other states too. It comes from the provider's record
-  where there is one, else from the moment TTAM saw the state begin. Claude's subagents and
-  Antigravity's sessions have no such record, so one that was already at work when TTAM opened
-  shows none.
+  largest unit: `waiting 12m`. DETAILS and `--once` say it in full and for the other states too.
+  Claude and Grok record that they wait for you, so work that goes on after your answer counts from
+  the answer. Codex and Antigravity do not: their turn counts from its start, and a long `working`
+  can also be an approval you have not given. The time comes from the provider's record where there
+  is one, else from the moment TTAM saw the state begin. Claude's subagents and Antigravity's
+  sessions have no such record, so one that was already at work when TTAM opened shows none.
 - **SURFACE** says where a session runs, such as `T3 Code`, `VS Code`, `SDK`, `exec`, `CLI` or
   `app-server`, or `—` while unknown (see [Surface](#surface)). A subagent shows one only when it
   differs from its parent's. The column is left out when no row has a surface.
@@ -75,8 +76,8 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
 
 On a narrow terminal columns go in this order: PID, UP, MEM, SURFACE, PROJECT, CPU and MODEL. Then
 STATE drops its time, CONTEXT its output delta and meter and LAST ACTIVITY its tool, AGENT narrows,
-and finally CONTEXT, the state word and LAST ACTIVITY go. What a column no longer shows stays in DETAILS. A
-long project path is cut in its middle and keeps its ends: `~/Projects/…/docs/reference`.
+and finally CONTEXT, the state word and LAST ACTIVITY go. What a column no longer shows stays in
+DETAILS. A long project path is cut in its middle and keeps its ends: `~/Projects/…/docs/reference`.
 
 ### Context
 
@@ -166,7 +167,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
 | `Enter` | full details of the selected session |
-| `/` | filter by name, project, model, state, provider or PID |
+| `/` | filter sessions by one or more words |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first |
@@ -178,6 +179,12 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `x` / `X` | end the selected session's process / force it |
 | `?` | help |
 | `q`, Ctrl-C | quit |
+
+Try `/codex working` or `/T3 Code edit`. Each word matches part of the same agent's name,
+project, model, effort, state, provider, profile, surface, tool, agent type, liveness (reported
+or verified), session ID or PID, in any order and without regard to case. Enter keeps the filter
+and Esc clears it. Parents that do not match stay visible with dim names. Selection skips
+them and the count lists them separately when there is room.
 
 The live view also ends when its terminal closes, and on SIGTERM or SIGHUP.
 
@@ -638,6 +645,9 @@ does nothing.
   process in which TTAM found several sessions. A session that an incomplete ownership scan missed
   is not counted and ends with the process: before you confirm, look in COVERAGE for a warning
   that ownership coverage is incomplete ([a known defect](planning/roadmap.md#known-defects));
+- a Codex command that could run a server. After an option TTAM does not recognize or a list of
+  images, `exec` could be a value and a later word the command. In `codex --option exec app-server`,
+  for example, TTAM refuses even if `--option` is a flag and `app-server` is the prompt;
 - a Cursor CLI chat or a Grok session, since one such process can hold several and TTAM cannot
   prove at the moment it acts that it holds only the one shown;
 - a row whose liveness is only reported, whose process identity, type or arguments are unknown,

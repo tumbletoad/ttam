@@ -594,7 +594,7 @@ pub enum ProcessRole {
     Cli(Provider),
     /// It hosts work for something else.
     Host,
-    /// Its arguments could not be read, so it may be either.
+    /// Its arguments are unavailable or ambiguous, so it may be either.
     Unknown,
 }
 

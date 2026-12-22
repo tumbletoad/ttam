@@ -542,9 +542,9 @@
       "snapshot": "empty",
       "stale_after_ms": 3000,
       "timeline": {
-        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]}
+        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[]},
+        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[]},
+        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[]}
       },
       "utc_offset_s": 0,
       "waiting": null
@@ -581,9 +581,9 @@
       "snapshot": "collecting",
       "stale_after_ms": 3000,
       "timeline": {
-        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]}
+        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[]},
+        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[]},
+        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[]}
       },
       "utc_offset_s": 0,
       "waiting": null
@@ -739,9 +739,9 @@
       "snapshot": "collecting",
       "stale_after_ms": 3000,
       "timeline": {
-        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]}
+        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[]},
+        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[]},
+        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[]}
       },
       "utc_offset_s": 0,
       "waiting": {
@@ -1533,9 +1533,9 @@
       "snapshot": "providers",
       "stale_after_ms": 3000,
       "timeline": {
-        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]}
+        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[]},
+        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[]},
+        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[]}
       },
       "utc_offset_s": 0,
       "waiting": null
@@ -1592,9 +1592,9 @@
       "snapshot": "usage states",
       "stale_after_ms": 3000,
       "timeline": {
-        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]}
+        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[]},
+        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[]},
+        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[]}
       },
       "utc_offset_s": 0,
       "waiting": null
@@ -1684,9 +1684,9 @@
       "snapshot": "resolved",
       "stale_after_ms": 3000,
       "timeline": {
-        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]}
+        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[]},
+        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[]},
+        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[]}
       },
       "utc_offset_s": 0,
       "waiting": null
@@ -1735,9 +1735,9 @@
       "snapshot": "every provider",
       "stale_after_ms": 3000,
       "timeline": {
-        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]},
-        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[["0 sessions","subtle"],["0","shade"],["0","shade"]]}
+        "full": {"axis":"60m            45m            30m            15m         now","legend":[],"rows":[],"total":[]},
+        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[],"rows":[],"total":[]},
+        "short": {"axis":"60m       30m    now","legend":[],"rows":[],"total":[]}
       },
       "utc_offset_s": 0,
       "waiting": null

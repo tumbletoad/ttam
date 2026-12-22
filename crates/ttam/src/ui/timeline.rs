@@ -130,8 +130,9 @@ pub(super) struct Timeline {
     /// By agent index.
     pub(super) rows: HashMap<usize, Hour>,
     /// How many sessions there are, and how long they worked and waited
-    /// together, without their subagents.
-    pub(super) total: [Seg; 3],
+    /// together, without their subagents. Empty where a filter matches no
+    /// session.
+    pub(super) total: Vec<Seg>,
     /// What the marks in the strips mean.
     pub(super) legend: Vec<Vec<Seg>>,
 }
@@ -149,7 +150,7 @@ impl Timeline {
             let work = time_in(&hour, Shown::Working);
             let wait = time_in(&hour, Shown::Waiting);
             let unknown = time_in(&hour, Shown::Unknown) > 0;
-            if row.depth == 0 {
+            if row.depth == 0 && !view.parents_only.contains(&row.index) {
                 sessions += 1;
                 worked += work;
                 waited += wait;
@@ -182,11 +183,15 @@ impl Timeline {
         }
         Self {
             rows,
-            total: [
-                seg(plural(sessions, "session", "sessions"), t.s(Role::Subtle)),
-                time_seg(worked, unsure, Role::Green, t),
-                time_seg(waited, unsure, Role::Yellow, t),
-            ],
+            total: if sessions > 0 {
+                vec![
+                    seg(plural(sessions, "session", "sessions"), t.s(Role::Subtle)),
+                    time_seg(worked, unsure, Role::Green, t),
+                    time_seg(waited, unsure, Role::Yellow, t),
+                ]
+            } else {
+                vec![]
+            },
             legend,
         }
     }
@@ -194,7 +199,9 @@ impl Timeline {
     /// What the table's sessions did together, in at most `width` cells.
     pub(super) fn summary(&self, width: usize, t: Theme) -> Vec<Seg> {
         let dim = |text: &str| seg(text, t.s(Role::Dim));
-        let [sessions, worked, waited] = self.total.clone();
+        let Ok([sessions, worked, waited]) = <[Seg; 3]>::try_from(self.total.clone()) else {
+            return vec![];
+        };
         let short = vec![dim("worked "), worked, dim(" · waited "), waited];
         let mut long = vec![dim("last hour · "), sessions, dim(" ")];
         long.extend(short.iter().cloned());
@@ -410,6 +417,12 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("› ") || line.starts_with("│›"))
         );
+        // The parent of a subagent that matches is no match.
+        state.filter = "Map endpoints".into();
+        let lines = drawn(&s, &mut state, 160, 12);
+        assert!(lines[0].contains("1 of 17 + 1 parent"), "{}", lines[0]);
+        assert!(!lines[0].contains("last hour"), "{}", lines[0]);
+        assert!(lines.iter().any(|line| line.contains("▆")), "{lines:?}");
         let mut state = UiState::new();
         let short = drawn(&s, &mut state, 100, 10);
         assert!(
