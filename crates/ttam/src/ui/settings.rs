@@ -2217,15 +2217,15 @@ mod tests {
     #[test]
     fn a_background_failure_reports_on_the_dashboard_and_keeps_paths_on_the_page() {
         let tmp = tempfile::tempdir().unwrap();
-        let file = tmp.path().join("private-dir");
-        fs::write(&file, "").unwrap();
-        let mut state = file_page(&file.join("config.toml"));
+        let mut state = file_page(&tmp.path().join("config.toml"));
         select(&mut state, "interval_seconds");
         press(&mut state, Enter);
         typed(&mut state, "2.5");
         press(&mut state, Enter);
         press(&mut state, Esc);
-        state.settings.start_save(run_worker);
+        state
+            .settings
+            .start_save(|_, _| Err(io::Error::other("failure in /private-dir/config.toml")));
         // A failure remains on return to the dashboard, even if a
         // longer-lived view or another message was covering it.
         assert_eq!(state.poll_save(0), InputResult::Changed);
