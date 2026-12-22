@@ -261,13 +261,9 @@ pub fn run(shared: Arc<Mutex<Snapshot>>, stop: Arc<AtomicBool>, options: UiOptio
     // Catch inside the guard's lifetime so its previous panic hook can be restored
     // outside an unwind, including when this library's caller catches our panic.
     let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
-        // Raw mode is on, so the answers cannot echo.
-        #[cfg(unix)]
-        let told = ask_terminal(ANSWERED_WITHIN);
-        #[cfg(not(unix))]
-        let told = Told::default();
-        let detected = detect_palette(&options.theme, told.dark);
-        let titled = title::take(&mut io::stdout(), told.name.as_deref())
+        // Raw mode is on, so a bounded background query cannot echo.
+        let detected = detect_palette(&options.theme, true);
+        let titled = title::take(&mut io::stdout(), |name| std::env::var(name).ok())
             .context("could not keep the terminal's title")?;
         let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
         let result = event_loop(&mut terminal, &shared, &stop, &options, detected, titled);
@@ -1267,8 +1263,7 @@ struct Detected {
     reason: &'static str,
 }
 
-/// `dark` is what the terminal told of its background.
-fn detect_palette(requested: &str, dark: Option<bool>) -> Detected {
+fn detect_palette(requested: &str, probe: bool) -> Detected {
     if std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()) {
         return Detected {
             palette: Palette::Mono,
@@ -1288,24 +1283,24 @@ fn detect_palette(requested: &str, dark: Option<bool>) -> Detected {
             palette: Palette::Ansi,
             reason: "configured",
         },
-        _ => auto_palette(dark),
+        _ => auto_palette(probe),
     }
 }
 
 /// Apply a theme the settings page chose. `auto` reuses the detection made at
-/// start, or detects again without asking the terminal, so the view never
-/// waits for an answer.
+/// start, or detects again without querying the terminal, so the view never
+/// waits for a reply.
 fn apply_theme(ctx: &mut ViewContext, theme: &str, auto: &mut Option<Detected>) {
     let detected = if theme == "auto" {
-        *auto.get_or_insert_with(|| detect_palette("auto", None))
+        *auto.get_or_insert_with(|| detect_palette("auto", false))
     } else {
-        detect_palette(theme, None)
+        detect_palette(theme, false)
     };
     ctx.theme = Theme::new(detected.palette);
     ctx.theme_reason = detected.reason;
 }
 
-fn auto_palette(told: Option<bool>) -> Detected {
+fn auto_palette(probe: bool) -> Detected {
     let truecolor = supports_truecolor();
     let pick = |dark: bool, reason: &'static str| Detected {
         palette: match (truecolor, dark) {
@@ -1315,9 +1310,12 @@ fn auto_palette(told: Option<bool>) -> Detected {
         },
         reason,
     };
-    if let Some(dark) = told {
+    #[cfg(unix)]
+    if probe && let Some(dark) = query_background(Duration::from_millis(100)) {
         return pick(dark, "terminal background (OSC 11)");
     }
+    #[cfg(not(unix))]
+    let _ = probe;
     if let Some(dark) = colorfgbg_is_dark(std::env::var("COLORFGBG").ok().as_deref()) {
         return pick(dark, "COLORFGBG");
     }
@@ -1387,42 +1385,18 @@ fn has_da1_reply(bytes: &[u8]) -> bool {
     })
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
-/// The name and version in an XTVERSION reply such as `ESC P >| tmux 3.4 ESC \`.
-fn parse_xtversion(bytes: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(bytes);
-    let (_, rest) = text.split_once("\x1bP>|")?;
-    let (name, _) = rest.split_once('\x1b')?;
-    Some(name.to_owned())
-}
-
-/// What the terminal tells of itself.
-#[derive(Debug, Default, PartialEq)]
-struct Told {
-    /// Whether its background is dark.
-    dark: Option<bool>,
-    /// The name and version it gives for itself.
-    name: Option<String>,
-}
-
-/// How long the start waits for the answers. Longer than a slow connection
-/// takes there and back: a later answer would be read as key presses.
+/// Ask the terminal for its background, bounded by `timeout`. A DA1 query sent
+/// right after lets terminals without OSC 11 support answer immediately, so no
+/// late reply leaks into key input.
 #[cfg(unix)]
-const ANSWERED_WITHIN: Duration = Duration::from_millis(500);
-
-/// Ask the terminal for its background and its name, bounded by `timeout`.
-/// Every terminal answers the DA1 query sent last, so one that knows neither
-/// of the others is not waited for.
-#[cfg(unix)]
-fn ask_terminal(timeout: Duration) -> Told {
+fn query_background(timeout: Duration) -> Option<bool> {
     let mut out = io::stdout();
-    let asked = out.write_all(b"\x1b]11;?\x1b\\\x1b[>q\x1b[c");
-    if asked.and_then(|()| out.flush()).is_err() {
-        return Told::default();
-    }
+    out.write_all(b"\x1b]11;?\x1b\\\x1b[c").ok()?;
+    out.flush().ok()?;
     let deadline = Instant::now() + timeout;
     let mut bytes = Vec::with_capacity(128);
-    while !has_da1_reply(&bytes) && bytes.len() <= 4096 {
+    let mut result = None;
+    loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             break;
@@ -1444,11 +1418,14 @@ fn ask_terminal(timeout: Duration) -> Told {
             break;
         }
         bytes.extend_from_slice(&chunk[..read as usize]);
+        if result.is_none() {
+            result = parse_osc11(&bytes);
+        }
+        if has_da1_reply(&bytes) || bytes.len() > 4096 {
+            break;
+        }
     }
-    Told {
-        dark: parse_osc11(&bytes),
-        name: parse_xtversion(&bytes),
-    }
+    result
 }
 
 /// The local UTC offset for the summary clock, in seconds.
@@ -12783,7 +12760,7 @@ mod tests {
     // ---- helpers and formats ----
 
     #[test]
-    fn what_the_terminal_tells_of_itself_parses() {
+    fn terminal_background_replies_parse() {
         assert_eq!(parse_osc11(b"\x1b]11;rgb:1919/1919/1c1c\x1b\\"), Some(true));
         assert_eq!(parse_osc11(b"\x1b]11;rgb:fafa/fafa/fafa\x07"), Some(false));
         assert_eq!(parse_osc11(b"\x1b]11;rgb:ff/ff/ff\x07"), Some(false));
@@ -12791,16 +12768,12 @@ mod tests {
         assert_eq!(parse_osc11(b"\x1b[?62;22c"), None);
         assert!(has_da1_reply(b"\x1b]11;rgb:0/0/0\x07\x1b[?62;22c"));
         assert!(!has_da1_reply(b"\x1b[?62;22"));
-        let named = b"\x1b]11;rgb:0/0/0\x07\x1bP>|tmux 3.4\x1b\\\x1b[?1;2;4c";
-        assert_eq!(parse_xtversion(named).as_deref(), Some("tmux 3.4"));
-        assert_eq!(parse_xtversion(b"\x1bP>|tmux 3"), None, "cut off");
-        assert_eq!(parse_xtversion(b"\x1b[?1;2;4c"), None);
         assert_eq!(colorfgbg_is_dark(Some("15;0")), Some(true));
         assert_eq!(colorfgbg_is_dark(Some("0;default;15")), Some(false));
         assert_eq!(colorfgbg_is_dark(Some("default")), None);
         assert_eq!(colorfgbg_is_dark(None), None);
         assert_eq!(
-            detect_palette("light", None).palette,
+            detect_palette("light", false).palette,
             if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
                 Palette::Mono
             } else {

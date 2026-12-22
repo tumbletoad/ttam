@@ -19,8 +19,8 @@ struct Before(console::Title);
 
 #[cfg(not(windows))]
 impl Before {
-    fn kept(out: &mut impl Write, terminal: Option<&str>) -> io::Result<Option<Self>> {
-        if !terminal.is_some_and(has_stack) {
+    fn kept(out: &mut impl Write, var: impl Var) -> io::Result<Option<Self>> {
+        if !has_stack(var) {
             return Ok(None);
         }
         out.write_all(b"\x1b[22;0t")?;
@@ -36,7 +36,7 @@ impl Before {
 
 #[cfg(windows)]
 impl Before {
-    fn kept(_: &mut impl Write, _: Option<&str>) -> io::Result<Option<Self>> {
+    fn kept(_: &mut impl Write, _: impl Var) -> io::Result<Option<Self>> {
         Ok(console::title().map(Self))
     }
 
@@ -45,21 +45,44 @@ impl Before {
     }
 }
 
-/// Whether the terminal that gives `name` for itself brings a title back from
-/// its stack. No answer says so, and one without a stack stays silent:
-/// WezTerm, Konsole, Ghostty and Windows Terminal set a title and ignore the
-/// stack (their source code, 2026-12-22).
+/// Looks up an environment variable.
+pub(super) trait Var: Fn(&str) -> Option<String> {}
+impl<F: Fn(&str) -> Option<String>> Var for F {}
+
+/// Whether the terminal brings a title back from its stack, by the variables
+/// it sets for the programs in it. Asking the terminal would put its answer
+/// among the key presses, and no answer tells of the stack. WezTerm, Konsole,
+/// Ghostty and Windows Terminal set a title and ignore the stack. The names
+/// and what each does are from their source code, 2026-12-22.
+///
+/// A variable may be left from the terminal this one was started in. Each
+/// terminal sets `TERM`, so that goes first, and what xterm and VTE set counts
+/// only where nothing names another terminal.
 #[cfg_attr(windows, allow(dead_code))]
-fn has_stack(name: &str) -> bool {
-    ["XTerm(", "VTE(", "kitty(", "foot(", "iTerm2 ", "tmux "]
-        .iter()
-        .any(|known| name.starts_with(known))
+fn has_stack(var: impl Var) -> bool {
+    let term = var("TERM").unwrap_or_default();
+    let named = ["tmux", "xterm-kitty", "foot", "alacritty"];
+    if named.iter().any(|known| term.starts_with(known)) {
+        return true;
+    }
+    if var("KONSOLE_VERSION").is_some() {
+        return false;
+    }
+    match var("TERM_PROGRAM").as_deref() {
+        Some(program) => ["tmux", "iTerm.app"].contains(&program),
+        None => {
+            term.starts_with("xterm")
+                && ["XTERM_VERSION", "VTE_VERSION"]
+                    .iter()
+                    .any(|name| var(name).is_some())
+        }
+    }
 }
 
-/// Keep the title for [`give_back`]. False when this terminal, by the name it
-/// gives for itself, may not bring it back: then its title stays as it is.
-pub(super) fn take(out: &mut impl Write, terminal: Option<&str>) -> io::Result<bool> {
-    let before = Before::kept(out, terminal)?;
+/// Keep the title for [`give_back`]. False when this terminal may not bring it
+/// back: then its title stays as it is.
+pub(super) fn take(out: &mut impl Write, var: impl Var) -> io::Result<bool> {
+    let before = Before::kept(out, var)?;
     let kept = before.is_some();
     *BEFORE.lock().unwrap_or_else(PoisonError::into_inner) = before;
     Ok(kept)
@@ -141,13 +164,44 @@ mod console {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_a_terminal_with_a_title_stack_is_named_for_one() {
-        for name in ["XTerm(390)", "VTE(7600)", "kitty(0.42.1)", "tmux 3.4"] {
-            assert!(has_stack(name), "{name}");
+    fn vars(set: &[(&str, &str)]) -> impl Var {
+        let set: Vec<_> = set
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        move |asked: &str| {
+            let found = set.iter().find(|(name, _)| name == asked);
+            found.map(|(_, value)| value.clone())
         }
-        for name in ["WezTerm 20240203", "Konsole 25.04.0", "ghostty 1.2.0", ""] {
-            assert!(!has_stack(name), "{name}");
+    }
+
+    /// The second variable of some is left from the terminal around it.
+    #[test]
+    fn a_title_is_set_only_in_a_terminal_that_brings_the_old_one_back() {
+        const XTERM: (&str, &str) = ("TERM", "xterm-256color");
+        const VTE: (&str, &str) = ("VTE_VERSION", "7600");
+        for set in [
+            &[("TERM", "tmux-256color")][..],
+            &[("TERM", "screen-256color"), ("TERM_PROGRAM", "tmux")],
+            &[("TERM", "xterm-kitty"), VTE],
+            &[("TERM", "foot")],
+            &[("TERM", "alacritty"), ("TERM_PROGRAM", "WezTerm")],
+            &[XTERM, ("TERM_PROGRAM", "iTerm.app")],
+            &[("TERM", "xterm"), ("XTERM_VERSION", "XTerm(390)")],
+            &[XTERM, VTE],
+        ] {
+            assert!(has_stack(vars(set)), "{set:?}");
+        }
+        for set in [
+            &[][..],
+            &[XTERM],
+            &[XTERM, VTE, ("KONSOLE_VERSION", "250400")],
+            &[XTERM, VTE, ("TERM_PROGRAM", "WezTerm")],
+            &[("TERM", "xterm-ghostty"), ("TERM_PROGRAM", "ghostty")],
+            &[("TERM", "screen"), VTE],
+            &[XTERM, ("TERM_PROGRAM", "Apple_Terminal")],
+        ] {
+            assert!(!has_stack(vars(set)), "{set:?}");
         }
     }
 
@@ -158,7 +212,7 @@ mod tests {
     #[test]
     fn the_title_from_before_comes_back_once_where_it_was_kept() {
         let mut out = Vec::new();
-        assert!(take(&mut out, Some("tmux 3.4")).unwrap());
+        assert!(take(&mut out, vars(&[("TERM", "tmux-256color")])).unwrap());
         show(&mut out, "2 waiting · TTAM").unwrap();
         give_back(&mut out).unwrap();
         give_back(&mut out).unwrap();
@@ -167,8 +221,7 @@ mod tests {
             "\x1b[22;0t\x1b]0;2 waiting · TTAM\x07\x1b[23;0t"
         );
         let mut out = Vec::new();
-        assert!(!take(&mut out, Some("WezTerm 20240203")).unwrap());
-        assert!(!take(&mut out, None).unwrap());
+        assert!(!take(&mut out, vars(&[])).unwrap());
         give_back(&mut out).unwrap();
         assert!(out.is_empty(), "{out:?}");
     }
@@ -200,7 +253,7 @@ mod tests {
             let before = console::Title::new(before);
             console::set_title(&before).unwrap();
             assert_eq!(console::title().as_ref(), Some(&before));
-            assert!(take(&mut out, None).unwrap());
+            assert!(take(&mut out, vars(&[])).unwrap());
             show(&mut out, "2 waiting · TTAM").unwrap();
             let shown = console::title();
             assert_eq!(shown, Some(console::Title::new("2 waiting · TTAM")));

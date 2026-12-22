@@ -26,10 +26,14 @@ that wait for their delegates. COVERAGE lists what TTAM could not read or check.
 gaps even when the pane is hidden. Press `C` to read every note in full, with gaps first. The list
 updates with each collection. Use the arrow keys to scroll and `C` or Esc to return.
 
-The terminal's title, which its tab shows, counts who waits for you and who works, as the top bar
-does: `2 waiting · 7 working · TTAM`. The title from before comes back when TTAM ends. In a terminal
-that may not bring it back, TTAM leaves the title alone. So the counts show on Windows, and on Linux
-and macOS in xterm, kitty, foot, iTerm2, tmux and the terminals built on VTE, such as GNOME Terminal.
+The terminal's title counts who waits for you and who works, as the top bar does:
+`2 waiting · 7 working · TTAM`. TTAM sets it only in a terminal that can bring the title from before
+back when TTAM ends: on Windows, and on Linux and macOS in xterm, kitty, foot, Alacritty, iTerm2,
+tmux and the terminals built on VTE, such as GNOME Terminal. Over SSH that is where `TERM` names the
+terminal, as in kitty, foot, Alacritty and tmux.
+
+- In tmux it is the title of the pane. The tab around tmux shows it with tmux's `set-titles` on.
+- The last count stays after a forced kill, and in a terminal set not to keep titles.
 
 ### States
 

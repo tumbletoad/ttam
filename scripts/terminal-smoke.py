@@ -44,9 +44,8 @@ print(code, restored, left.hex() or "-", file=report, flush=True)
 # the clock brings within a second.
 CLOSED_BOUND = 2.0
 
-# What tmux 3.4 answers to the start's questions: its name, by which the view knows that it brings a title back, and its
-# attributes. The terminal of the other cases answers nothing.
-ANSWERS = b"\x1bP>|tmux 3.4\x1b\\\x1b[?1;2;4c"
+# What a terminal may be known by to bring its title back, beside TERM. This script's own is another terminal.
+NAMED_BY = ("TERM_PROGRAM", "KONSOLE_VERSION", "XTERM_VERSION", "VTE_VERSION")
 
 
 def drain(fd, duration):
@@ -82,7 +81,8 @@ def exit_draining(proc, fd, timeout):
 def case(binary, mode):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
-    env = dict(os.environ, TERM="xterm-256color")
+    env = {name: value for name, value in os.environ.items() if name not in NAMED_BY}
+    env["TERM"] = "tmux-256color" if mode == "keys" else "xterm-256color"
     reading, writing = os.pipe()
     leader = subprocess.Popen(
         [sys.executable, "-c", LEADER, str(writing), "3" if mode == "keys" else "0", binary, "--demo"],
@@ -92,13 +92,7 @@ def case(binary, mode):
     report = os.fdopen(reading)
     pid = int(report.readline())
     try:
-        output = b""
-        if mode == "keys":
-            end = time.monotonic() + 3
-            while b"\x1b[>q\x1b[c" not in output and time.monotonic() < end:
-                output += drain(master, 0.01)
-            os.write(master, ANSWERS)
-        output += drain(master, 1.2)
+        output = drain(master, 1.2)
         # The summary diamond and the footer, not the brand word: at 100 columns
         # the summary drops "Agent Monitor" before any session count, by design.
         rendered = "◆".encode() in output and b"quit" in output
