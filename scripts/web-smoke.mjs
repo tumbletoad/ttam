@@ -775,10 +775,11 @@ async function changed(tab, dir) {
   check((await evaluate(tab, FOCUSED)) === moved && (await evaluate(tab, order)) === before, "and so does the refresh that moves it back");
   await evaluate(tab, `document.activeElement?.blur()`);
 
-  // Each strip whole beside its totals, 60 cells long or, on a phone, 20.
-  const strips = `[...document.querySelectorAll("#timeline .t-row .t-strip")].map((c) => { const form = [...c.querySelectorAll(".full, .short")].find((f) => f.checkVisibility()); return c.scrollWidth > c.clientWidth + 1 ? "cut" : form.textContent.length; })`;
+  // Each strip whole beside its totals, as long as the pane has room for.
+  const strips = `[...document.querySelectorAll("#timeline .t-row .t-strip")].map((c) => { const form = [...c.querySelectorAll(".long, .full, .short")].find((f) => f.checkVisibility()); return c.scrollWidth > c.clientWidth + 1 ? "cut" : form.textContent.length; })`;
   for (const [width, height, cells] of [
-    [1440, 900, 60],
+    [1440, 900, 100],
+    [1024, 768, 60],
     [390, 844, 20],
   ]) {
     await resize(tab, width, height);

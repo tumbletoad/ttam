@@ -140,10 +140,11 @@ Missing data is unavailable, never zero. A window past its reset no longer shows
 
 ### Timeline
 
-`t` shows what each row of the table did in the last hour: a strip of equal parts, each with the
-state that took most of it, and beside it how long the row worked and how long it waited for you.
-The last line adds up the sessions, without their subagents. The browser page shows the same as a
-pane.
+`t` adds the last hour to the session table: for each row a strip of equal parts, each with the state
+that took most of it, and beside it how long the row worked and how long it waited for you. The table
+leaves out columns to make room, as in a narrower window, and a second `t` brings them back. The
+line above the table adds up the sessions, without their subagents. The browser page shows the same
+as a pane.
 
 A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
@@ -171,7 +172,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `E` | all events, newest first |
 | `C` | all coverage notes, gaps first |
 | `U` | usage details |
-| `t` | the timeline: what each session did in the last hour (see [Timeline](#timeline)) |
+| `t` | show or hide the [timeline](#timeline): what each session did in the last hour |
 | `u` | refresh live account usage now |
 | `s` | the [settings page](#settings-page) |
 | `x` / `X` | end the selected session's process / force it |

@@ -1,40 +1,40 @@
   ◆    agents 12    working 7    waiting 2    shell 1    idle 4    suspended 1    quiet 1    subagents 5    │    cpu 38.6%    mem 2.5G              ● 08:30:00  
- ╭ TIMELINE · the last hour · t closes ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │ AGENT                                        60m            45m            30m            15m         now  WORKED  WAITED                                  │ 
- │ ▍CLAUDE CODE                                                                                                                                               │ 
- │ dev-72                                       ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁       0       0                                  │ 
- │ notes                                        ║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║       0       0                                  │ 
- │ ttam-ui                                                          ▆▆▆▆▆▁▆▆▆◆◆◆◆◆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆     34m      5m                                  │ 
- │ ├─ general-purpose · Check resize behaviour                                     ▆▆▆▆▆▆▆………………………………………………      7m       0                                  │ 
- │ └─ Explore · Audit renderer parity                                                             ▆▆▆▆▆▆▆▆▆▆     10m       0                                  │ 
- │    └─ scout · scan fixtures                                                                          ▆▆▆▆      4m       0                                  │ 
- │ sdk-docs-6f                                                      ▆▁▆▆▆▆▆▆▆▆▁▁▁▁▁▁▁▆▆▆▁▁▁▆▆▆▆▆◆◆◆◆◆◆◆◆◆◆◆◆     17m     12m                                  │ 
- │ dev-72                                                                     ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁       0       0                                  │ 
- │                                                                                                                                                            │ 
- │ ▍CODEX · codex-work                                                                                                                                        │ 
- │ Old migration plan                                               ????????????????????????????????????????       ?       ?                                  │ 
- │ Debug Bluetooth pairing                      ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁       0       0                                  │ 
- │ API documentation                                                ▆▆▆▆▁▁▁▁▁▁▆▆▆▆▆▆▆▆◆▆▆▆▆▆▁▁▁▁▁▁▁▆▆▆▆▆▆▆▆▆     26m      1m                                  │ 
- │ └─ explorer · Map endpoints                                                                         ▆▆▆▆▆      5m       0                                  │ 
- │ Release checklist                                                                                 ▆▆▆▆❯❯❯      4m       0                                  │ 
- │                                                                                                                                                            │ 
- │ ▍CODEX · codex-personal                                                                                                                                    │ 
- │ Garden planner                                         ◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆       0     50m                                  │ 
- │                                                                                                                                                            │ 
- │ ▍ANTIGRAVITY                                                                                                                                               │ 
- │ Fix the flaky upload test                                        ▁▁▆▆▆▆▆▆▆▁▁▁▁▁▆▆▆▁▁▆▆▆◆◆▆▆▆▆▆▆▆▆▆▆▁▁▁▁▁▁     23m      2m                                  │ 
- │ Port the tile cache to Rust                                      ▆◆◆▆▆▆▆▁▁▁▁▆▆▆▆▆▆▆▆▆▆▆▆▆◆▆▆▆▆▆▆▆▁▁▁▁▆▆▆▆     29m      3m                                  │ 
- │ └─ Reviewer · Review the cache eviction                                                               ▆▆▆      3m       0                                  │ 
- │                                                                                                                                                            │ 
- │ 12 sessions                                                                                                  2h13    1h13                                  │ 
- │ ▆ working   ◆ waiting   ❯ shell   ▁ idle   ║ suspended   … quiet   ? unknown   blank: not seen                                                             │ 
- │                                                                                                                                                            │ 
- │                                                                                                                                                            │ 
- │                                                                                                                                                            │ 
- │                                                                                                                                                            │ 
- │                                                                                                                                                            │ 
- │                                                                                                                                                            │ 
- │                                                                                                                                                            │ 
- │                                                                                                                                                            │ 
+ ╭ PLAN ─────────────────────────────────────────────┬───────────────────────────────────────────────────┬────────────────────────────────────────────────────╮ 
+ │ ▍Claude Code  Max 20x                        ● 0m │ ▍codex-work  Business               ○ cached 3h00 │ ▍codex-personal  Plus                        ● 1m  │ 
+ │   5h                        ━━━━━│━━━━   6% 2h26  │   5h                        ━━━━━━━━━━    – reset │   5h                        ╌╌╌╌╌╌╌╌╌╌    —        │ 
+ │   week                      ━━━━━━│━━━  36% 2d18h │   week          out in 1d1h ━━━━│━━━━━  71% 4d    │ ✗ week                      ━━━━━━━━━━ 100% 5d15h  │ 
+ │   week · Fable              ━━━━━━│━━━  58% 2d18h │                                                   │   credits 1,200                                    │ 
+ │   resets 2 · 4d6h   extra 12%                     │                                                   │                                                    │ 
+ │ ▍Antigravity                                 ● 0m                                                                                                          │ 
+ │   5h · Gemini               ━━━│━━━━━━  15% 3h10                                                                                                           │ 
+ │   5h · Claude               ━━━━━━━━━━   0%                                                                                                                │ 
+ │   week · Gemini out in 2d7h ━│━━━━━━━━  30% 6d                                                                                                             │ 
+ │   week · Claude             ━━━━━━━━━━   0%                                                                                                                │ 
+ │   week · Argon              ━━━━━━━━━━   0%                                                                                                                │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit    ↑↓  scroll    PgUp PgDn  page    Esc  back    ?  help                                                             ◐ 2 coverage gaps · scan 38 ms  
+ ╭ last hour · 12 sessions worked 2h13 · waited 1h13 ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ STATE         AGENT                        CONTEXT      LAST ACTIVITY       60m            45m            30m            15m         now   WORKED   WAITED │ 
+ │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                                             │ 
+ │ ○ idle        dev-72                        646k  65%    12h  Bash          ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
+ │ ‖ suspended   notes                          12k   6%   2h00  Write         ║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║        0        0 │ 
+ │ ⠦ working     ttam-ui                       182k  18%     3s  Edit                              ▆▆▆▆▆▁▆▆▆◆◆◆◆◆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆      34m       5m │ 
+ │ … quiet       ├─ general-purpose · Chec…     41k   4%    18m  Bash                                             ▆▆▆▆▆▆▆………………………………………………       7m        0 │ 
+ │ ⠼ working     └─ Explore · Audit render…     64k   6%     1s  Read                                                            ▆▆▆▆▆▆▆▆▆▆      10m        0 │ 
+ │ ⠏ working        └─ scout · scan fixtur…     18k   9%     1s  Grep                                                                  ▆▆▆▆       4m        0 │ 
+ │ ◆ waiting     sdk-docs-6f                   185k  18%    12m  playwright…                       ▆▁▆▆▆▆▆▆▆▆▁▁▁▁▁▁▁▆▆▆▁▁▁▆▆▆▆▆◆◆◆◆◆◆◆◆◆◆◆◆      17m      12m │ 
+ │ ○ idle        dev-72                       ↳ 3812          —                                              ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
+ │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00                                              host 7700 · 3 threads │ 
+ │ ? unknown     Old migration plan               —          1d                                    ????????????????????????????????????????        ?        ? │ 
+ │ ○ idle        Debug Bluetooth pairing        50k  12%   3h57  shell         ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
+ │ ⠹ working     API documentation             121k  30%     2s  edit                              ▆▆▆▆▁▁▁▁▁▁▆▆▆▆▆▆▆▆◆▆▆▆▆▆▁▁▁▁▁▁▁▆▆▆▆▆▆▆▆▆      26m       1m │ 
+ │ ⠦ working     └─ explorer · Map endpoin…     33k   8%     4s  shell                                                                ▆▆▆▆▆       5m        0 │ 
+ │ ❯ shell       Release checklist             372k  93%     1s  shell                                                              ▆▆▆▆❯❯❯       4m        0 │ 
+ │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                                             │ 
+ │ ◆ waiting     Garden planner                 80k    ?    50m  apply_patch             ◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆        0      50m │ 
+ │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                                                             │ 
+ │ ○ idle        Fix the flaky upload test      58k    ?     6m  run_command                       ▁▁▆▆▆▆▆▆▆▁▁▁▁▁▆▆▆▁▁▆▆▆◆◆▆▆▆▆▆▆▆▆▆▆▁▁▁▁▁▁      23m       2m │ 
+ │ ⠸ working     Port the tile cache to Ru…     96k    ?    12s  run_command                       ▆◆◆▆▆▆▆▁▁▁▁▆▆▆▆▆▆▆▆▆▆▆▆▆◆▆▆▆▆▆▆▆▁▁▁▁▆▆▆▆      29m       3m │ 
+ │ ⠧ working     └─ Reviewer · Review the…      32k    ?     2s  run_command                                                            ▆▆▆       3m        0 │ 
+ ╰ ▆ working   ◆ waiting   ❯ shell   ▁ idle   ║ suspended   … quiet   ? unknown   blank: not seen ────────────────────────────────────────────────────────────╯ 
+   q  quit    ↑↓  select    /  filter    p e h c  panes    E  events    t  timeline    u  usage    s  settings    ?  help       ◐ 2 coverage gaps · scan 38 ms  

@@ -1,20 +1,20 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
- ╭ TIMELINE · the last hour · t closes ───────────────────╮ 
- │ AGENT             60m       30m    now  WORKED  WAITED │ 
- │ ▍CLAUDE CODE                                           │ 
- │ dev-72            ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁       0       0 │ 
- │ notes             ║║║║║║║║║║║║║║║║║║║║       0       0 │ 
- │ ttam-ui                 ▆▆▆▆◆▆▆▆▆▆▆▆▆▆     34m      5m │ 
- │ ├─ general-purp…             ▆▆▆………………      7m       0 │ 
- │ └─ Explore · Au…                  ▆▆▆▆     10m       0 │ 
- │    └─ scout · s…                    ▆▆      4m       0 │ 
- │ sdk-docs-6f             ▆▆▆▆▁▁▆▁▆▆◆◆◆◆     17m     12m │ 
- │ dev-72                      ▁▁▁▁▁▁▁▁▁▁       0       0 │ 
- │                                                        │ 
- │ ▍CODEX · codex-work                                    │ 
- │ Old migration p…        ??????????????       ?       ? │ 
- │ Debug Bluetooth…  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁       0       0 │ 
- │ API documentati…        ▆▆▁▁▆▆▆▆▆▁▁▆▆▆     26m      1m │ 
- │ └─ explorer · M…                    ▆▆      5m       0 │ 
- ╰───────────────────────────────────────── 1–16 of 29 ↓ ─╯ 
-   q  quit   ↑↓  scroll   Esc  back   ?  help     ◐ 2 gaps  
+ ╭ last hour · 12 sessions worked 2h13 · waited 1h13 ─────╮ 
+ │     AGENT               60m      now   WORKED   WAITED │ 
+ │ ────────────────────────────────────────────────────── │ 
+ │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 
+ │ ○   dev-72              ▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
+ │ ‖   notes               ║║║║║║║║║║║║        0        0 │ 
+ │ ⠦   ttam-ui                 ▆▆◆▆▆▆▆▆      34m       5m │ 
+ │ …   ├─ general-purpo…          ▆…………       7m        0 │ 
+ │ ⠼   └─ Explore · Aud…             ▆▆      10m        0 │ 
+ │ ⠏      └─ scout · sc…              ▆       4m        0 │ 
+ │ ◆   sdk-docs-6f             ▆▆▁▆▁▆◆◆      17m      12m │ 
+ │ ○   dev-72                    ▁▁▁▁▁▁        0        0 │ 
+ │ ▍CODEX · codex-work   4 sessions · 1 subagent          │ 
+ │ ?   Old migration pl…       ????????        ?        ? │ 
+ │ ○   Debug Bluetooth…    ▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
+ │ ⠹   API documentation       ▆▁▆▆▆▁▆▆      26m       1m │ 
+ │ ⠦   └─ explorer · Ma…              ▆       5m        0 │ 
+ ╰───────────────────────────────────────── 1–14 of 21 ↓ ─╯ 
+  q quit  ↑↓ select  / filter  E events  ? help   ◐ 2 gaps  

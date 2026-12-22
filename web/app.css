@@ -549,7 +549,7 @@ main {
 }
 
 #timeline {
-  width: min(100%, 122ch);
+  width: min(100%, 162ch);
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -564,9 +564,13 @@ main {
 }
 
 #timeline .t-strip {
-  width: 62ch;
+  width: 102ch;
   padding-inline-start: 2ch;
   text-overflow: clip;
+}
+
+.t-strip .full {
+  display: none;
 }
 
 #timeline .t-time {
@@ -587,6 +591,24 @@ main {
   flex-wrap: wrap;
   gap: 0 3ch;
   white-space: pre;
+}
+
+@container timeline (width < 160ch) {
+  #timeline {
+    width: min(100%, 122ch);
+  }
+
+  .t-strip .long {
+    display: none;
+  }
+
+  .t-strip .full {
+    display: inline;
+  }
+
+  #timeline .t-strip {
+    width: 62ch;
+  }
 }
 
 @container timeline (width < 104ch) {

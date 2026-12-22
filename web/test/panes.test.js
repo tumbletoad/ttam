@@ -58,18 +58,16 @@ for (const at of CELLS.cases) {
 
   test(`TIMELINE says what the terminal's says: ${at.name}`, () => {
     const said = timelinePane(paneOf(at).pane.table);
-    for (const form of /** @type {const} */ (["full", "short"])) {
+    for (const form of /** @type {const} */ (["long", "full", "short"])) {
       const cells = STRIPS[form];
-      const lines = (said?.lines ?? []).map((line) =>
-        line.strip === null || line.worked === undefined || line.waited === undefined
-          ? [plain(line.name)]
-          : [plain(line.name), plain(line.strip[form]), ...plain([line.worked, line.waited])],
+      const rows = (said?.lines ?? []).flatMap(({ strip, worked, waited }) =>
+        strip === null || worked === undefined || waited === undefined ? [] : [[plain(strip[form]), ...plain([worked, waited])]],
       );
       const expected = at.timeline[form];
       assert.equal(axis(cells), expected.axis);
-      assert.deepEqual(lines, expected.lines);
+      assert.deepEqual(rows, expected.rows);
       if (said !== null) assert.deepEqual(plain(said.total), expected.total);
-      if (said !== null && form === "full") assert.deepEqual(said.legend.map(plain), expected.legend);
+      if (said !== null && form === "long") assert.deepEqual(said.legend.map(plain), expected.legend);
     }
   });
 

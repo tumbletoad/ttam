@@ -1,12 +1,17 @@
-//! TIMELINE (`t`): what each row of the table did in the last hour, as a strip
-//! of cells, with the time it worked and the time it waited for you.
+//! The timeline (`t`): what each row of the table did in the last hour, as a
+//! strip of cells, with the time it worked and the time it waited for you.
 
 use super::*;
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
-/// How many cells a strip can have: half a minute to five minutes each.
-const STRIPS: [usize; 5] = [120, 60, 40, 20, 12];
-const GAP: usize = 2;
+/// The longest strip, half a minute to a cell. It shows where the table
+/// leaves no column out for it.
+const LONGEST: usize = 120;
+/// The other strips, each with the cells it leaves the table's own columns:
+/// for STATE, AGENT, CONTEXT and LAST ACTIVITY beside the first two, for STATE
+/// and AGENT beside the next, and for the name beside the last.
+const STRIPS: [(usize, usize); 4] = [(60, 53), (40, 50), (20, 30), (SHORTEST, 19)];
+const SHORTEST: usize = 12;
 /// WORKED and WAITED.
 const TOTAL_W: usize = 6;
 const LEGEND_GAP: usize = 3;
@@ -63,44 +68,25 @@ fn hour(agent: &Agent, shown: Shown, end: u64) -> Vec<(Shown, u64, u64)> {
 fn strip(hour: &[(Shown, u64, u64)], end: u64, cells: usize) -> Vec<Option<Shown>> {
     let start = end.saturating_sub(HOUR_MS);
     let part = HOUR_MS / cells as u64;
-    (0..cells as u64)
-        .map(|cell| {
-            let (from, to) = (start + cell * part, start + (cell + 1) * part);
-            let spent = |state: Shown| -> u64 {
-                hour.iter()
-                    .filter(|(shown, ..)| *shown == state)
-                    .map(|(_, a, b)| (*b).min(to).saturating_sub((*a).max(from)))
-                    .sum()
-            };
-            STATES
-                .into_iter()
-                .map(|state| (spent(state), state))
-                .filter(|(ms, _)| *ms > 0)
-                .max_by_key(|(ms, _)| *ms)
-                .map(|(_, state)| state)
-        })
-        .collect()
+    let mut spent = vec![[0; STATES.len()]; cells];
+    for &(shown, from, to) in hour {
+        let state = STATES.iter().position(|&state| state == shown);
+        let (first, last) = ((from - start) / part, (to - 1 - start) / part);
+        for cell in first..=last.min(cells as u64 - 1) {
+            let (begins, ends) = (start + cell * part, start + (cell + 1) * part);
+            spent[cell as usize][state.expect("every state")] += to.min(ends) - from.max(begins);
+        }
+    }
+    let most = |spent: [u64; STATES.len()]| {
+        let states = STATES.into_iter().zip(spent).filter(|(_, ms)| *ms > 0);
+        states.max_by_key(|(_, ms)| *ms).map(|(state, _)| state)
+    };
+    spent.into_iter().map(most).collect()
 }
 
 fn time_in(hour: &[(Shown, u64, u64)], state: Shown) -> u64 {
     let of = hour.iter().filter(|(shown, ..)| *shown == state);
     of.map(|(_, from, to)| to - from).sum()
-}
-
-/// The cells of a name and of a strip in `width` cells, and whether the
-/// totals have room. The names stay whole beside a strip of 40 cells or more,
-/// a long one is cut before the strip gets shorter than that, and the totals
-/// go last.
-fn widths(names: usize, width: usize) -> (usize, usize, bool) {
-    let totals = 2 * (GAP + TOTAL_W);
-    let room = |name: usize, totals: usize| width.saturating_sub(name + GAP + totals);
-    let longest = |room: usize| STRIPS.into_iter().find(|&cells| cells <= room);
-    let whole = longest(room(names.clamp(16, 32), totals)).filter(|&cells| cells >= 40);
-    let (cells, totals) = match whole.or_else(|| longest(room(16, totals))) {
-        Some(cells) => (cells, totals),
-        None => (longest(room(4, 0)).unwrap_or(12), 0),
-    };
-    (room(cells, totals).min(names.max(16)), cells, totals > 0)
 }
 
 /// The minutes ago that a strip of `cells` begins at, a quarter apart where
@@ -130,20 +116,19 @@ fn time_seg(ms: u64, unknown: bool, role: Role, t: Theme) -> Seg {
     }
 }
 
-/// A line of the timeline before it is fitted to a width.
-pub(super) enum Entry {
-    Group(Vec<Seg>),
-    Agent {
-        name: Vec<Seg>,
-        strip: Vec<Seg>,
-        worked: Seg,
-        waited: Seg,
-    },
+/// A row's hour as the table shows it.
+#[derive(Clone, Debug)]
+pub(super) struct Hour {
+    pub(super) strip: Vec<Seg>,
+    pub(super) worked: Seg,
+    pub(super) waited: Seg,
 }
 
-/// The timeline of the view's rows with strips of `cells` cells.
+/// The last hour of the view's rows, in strips of `cells` cells.
+#[derive(Clone, Debug)]
 pub(super) struct Timeline {
-    pub(super) entries: Vec<Entry>,
+    /// By agent index.
+    pub(super) rows: HashMap<usize, Hour>,
     /// How many sessions there are, and how long they worked and waited
     /// together, without their subagents.
     pub(super) total: [Seg; 3],
@@ -157,19 +142,10 @@ impl Timeline {
         let end = view.s.captured_at_ms;
         let (mut sessions, mut worked, mut waited, mut unsure) = (0, 0, 0, false);
         let mut seen = Vec::new();
-        let mut entries = Vec::new();
+        let mut rows = HashMap::new();
         for row in &view.rows {
-            let row = match row {
-                Row::Agent(row) => row,
-                Row::Group(group) => {
-                    let title = group_title_segs(group.provider, &group.profile, t);
-                    entries.push(Entry::Group(title));
-                    continue;
-                }
-                Row::Host(..) | Row::Gap => continue,
-            };
-            let agent = &view.s.agents[row.index];
-            let hour = hour(agent, view.shown[row.index], end);
+            let Row::Agent(row) = row else { continue };
+            let hour = hour(&view.s.agents[row.index], view.shown[row.index], end);
             let work = time_in(&hour, Shown::Working);
             let wait = time_in(&hour, Shown::Waiting);
             let unknown = time_in(&hour, Shown::Unknown) > 0;
@@ -184,13 +160,12 @@ impl Timeline {
                 Some(shown) => seg(mark(shown).repeat(part.len()), t.s(shown.role())),
                 None => seg(" ".repeat(part.len()), Style::default()),
             });
-            let stopped = view.shown[row.index] == Shown::Suspended;
-            entries.push(Entry::Agent {
-                name: agent_name_segs(row, agent, stopped, t),
+            let hour = Hour {
                 strip: marks.collect(),
                 worked: time_seg(work, unknown, Role::Green, t),
                 waited: time_seg(wait, unknown, Role::Yellow, t),
-            });
+            };
+            rows.insert(row.index, hour);
             seen.extend(strip);
         }
         let dim = |text: String| seg(text, t.s(Role::Dim));
@@ -205,84 +180,76 @@ impl Timeline {
         if seen.contains(&None) {
             legend.push(vec![dim("blank: not seen".into())]);
         }
-        let sessions = plural(sessions, "session", "sessions");
         Self {
-            entries,
+            rows,
             total: [
-                seg(sessions, t.s(Role::Subtle)),
+                seg(plural(sessions, "session", "sessions"), t.s(Role::Subtle)),
                 time_seg(worked, unsure, Role::Green, t),
                 time_seg(waited, unsure, Role::Yellow, t),
             ],
             legend,
         }
     }
+
+    /// What the table's sessions did together, in at most `width` cells.
+    pub(super) fn summary(&self, width: usize, t: Theme) -> Vec<Seg> {
+        let dim = |text: &str| seg(text, t.s(Role::Dim));
+        let [sessions, worked, waited] = self.total.clone();
+        let short = vec![dim("worked "), worked, dim(" · waited "), waited];
+        let mut long = vec![dim("last hour · "), sessions, dim(" ")];
+        long.extend(short.iter().cloned());
+        let mut forms = [long, short].into_iter();
+        forms
+            .find(|form| width_of(form) <= width)
+            .unwrap_or_default()
+    }
+
+    /// The legend in one line of at most `width` cells, or nothing.
+    pub(super) fn legend_line(&self, width: usize) -> Vec<Seg> {
+        let gap = seg(" ".repeat(LEGEND_GAP), Style::default());
+        let line = self.legend.join(&gap);
+        if width_of(&line) > width {
+            vec![]
+        } else {
+            line
+        }
+    }
 }
 
-/// The timeline fitted to `width` cells, the column heads first.
-pub(super) fn lines(view: &View<'_>, filter: &str, width: usize, t: Theme) -> Vec<Line<'static>> {
-    let names = view.rows.iter().map(|row| match row {
-        Row::Agent(row) => {
-            let name = agent_name_text(&view.s.agents[row.index], row.depth);
-            tw(&tree_prefix(row)) + tw(&name)
-        }
-        _ => 0,
-    });
-    let (name_w, cells, totals) = widths(names.max().unwrap_or(0), width);
-    let line = |name: Vec<Seg>, strip: Vec<Seg>, worked: Seg, waited: Seg| {
-        let mut spans = fit(name, name_w, Align::Left);
-        spans.extend(fit(vec![], GAP, Align::Left));
-        spans.extend(fit(strip, cells, Align::Left));
-        for total in [worked, waited].into_iter().filter(|_| totals) {
-            spans.extend(fit(vec![], GAP, Align::Left));
-            spans.extend(fit(vec![total], TOTAL_W, Align::Right));
-        }
-        Line::from(spans)
+/// The table's columns with the last hour after them, in `width` cells. The
+/// strip takes its cells first, and the table's own columns share the rest as
+/// in a narrower table, so what matters most stays beside it.
+pub(super) fn plan_with_hour(
+    view: &View<'_>,
+    ctx: &ViewContext,
+    width: usize,
+    spacing: usize,
+) -> ColumnPlan {
+    let gap = GAP + spacing;
+    let totals = 2 * (gap + TOTAL_W);
+    let beside = |taken: usize| {
+        let left = width.checked_sub(taken)?;
+        Some(plan_columns(view, ctx, left, spacing))
     };
-    let dim = |text: &str| seg(text, t.s(Role::Dim));
-    let mut lines = vec![line(
-        vec![dim("AGENT")],
-        vec![dim(&axis(cells))],
-        dim("WORKED"),
-        dim("WAITED"),
-    )];
-    if view.agent_rows == 0 {
-        let none = dim(&no_rows(view.s, filter, width));
-        lines.push(Line::from(fit(vec![none], width, Align::Left)));
-        return lines;
+    let whole = plan_columns(view, ctx, width, spacing);
+    let longest = beside(gap + LONGEST + totals)
+        .filter(|plan| plan.cols.len() == whole.cols.len())
+        .map(|_| LONGEST);
+    let cells = longest.or_else(|| {
+        let fits = |&(cells, left): &(usize, usize)| left + gap + cells + totals <= width;
+        STRIPS.into_iter().find(fits).map(|(cells, _)| cells)
+    });
+    let (cells, totals) = cells.map_or((SHORTEST, 0), |cells| (cells, totals));
+    let Some(mut plan) = beside(gap + cells + totals) else {
+        return whole;
+    };
+    plan.cols.push((Col::Hour, cells));
+    if totals > 0 {
+        let totals = [Col::Worked, Col::Waited].map(|col| (col, TOTAL_W));
+        plan.cols.extend(totals);
     }
-    let timeline = Timeline::of(view, cells, t);
-    for (at, entry) in timeline.entries.into_iter().enumerate() {
-        match entry {
-            Entry::Group(title) => {
-                if at > 0 {
-                    lines.push(Line::default());
-                }
-                lines.push(Line::from(fit(title, width, Align::Left)));
-            }
-            Entry::Agent {
-                name,
-                strip,
-                worked,
-                waited,
-            } => lines.push(line(name, strip, worked, waited)),
-        }
-    }
-    lines.push(Line::default());
-    let [sessions, worked, waited] = timeline.total;
-    lines.push(line(vec![sessions], vec![], worked, waited));
-    let mut at = width;
-    for mut entry in timeline.legend {
-        if at + LEGEND_GAP + width_of(&entry) > width {
-            lines.push(Line::default());
-            at = 0;
-        } else {
-            entry.insert(0, seg(" ".repeat(LEGEND_GAP), Style::default()));
-        }
-        at += width_of(&entry);
-        let spans = entry.into_iter().map(|s| Span::styled(s.text, s.style));
-        lines.last_mut().expect("the heads").extend(spans);
-    }
-    lines
+    plan.hour = Some(Timeline::of(view, cells, ctx.theme));
+    plan
 }
 
 #[cfg(test)]
@@ -309,12 +276,32 @@ mod tests {
         s
     }
 
-    fn drawn(s: &Snapshot, filter: &str, width: usize) -> Vec<String> {
-        let view = View::build(s, filter, NOW + 5_000);
-        lines(&view, filter, width, Theme::new(Palette::Dark))
-            .iter()
-            .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
-            .collect()
+    /// The session table alone, with the timeline.
+    fn drawn(s: &Snapshot, state: &mut UiState, w: u16, h: u16) -> Vec<String> {
+        state.timeline = true;
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        let ctx = export::context(Palette::Dark, LiveUsage::default());
+        let view = View::build(s, &state.filter, NOW + 5_000);
+        draw_table(
+            &mut buf,
+            area,
+            &view,
+            state,
+            &ctx,
+            NOW + 5_000,
+            false,
+            w > 40,
+        );
+        export::text(&buf).lines().map(str::to_owned).collect()
+    }
+
+    fn row(s: &Snapshot) -> String {
+        let lines = drawn(s, &mut UiState::new(), 140, 10);
+        let row = lines.iter().find(|line| line.contains("ttam-ui"));
+        row.expect("the session")
+            .trim_end_matches(['│', ' '])
+            .to_owned()
     }
 
     #[test]
@@ -327,50 +314,38 @@ mod tests {
             (Unknown, 15),
             (Working, 9),
         ]);
-        let lines = drawn(&s, "", 100);
-        assert_eq!(
-            lines[0].trim_end(),
-            "AGENT             60m            45m            30m            15m         now  WORKED  WAITED"
-        );
         let strip = format!(
-            "{}{}{}{}{}",
+            "{}{}{}{}{}      24m      15m",
             "▁".repeat(15),
             "▆".repeat(15),
             "◆".repeat(15),
             "?".repeat(6),
             "▆".repeat(9)
         );
-        assert_eq!(
-            lines[2],
-            format!("ttam-ui           {strip}     24m     15m")
-        );
-        let total = lines[lines.len() - 2]
-            .split_whitespace()
-            .collect::<Vec<_>>();
-        assert_eq!(total, ["1", "session", "24m", "15m"]);
-        assert_eq!(
-            lines.last().unwrap(),
-            "▆ working   ◆ waiting   ▁ idle   ? unknown"
-        );
+        assert!(row(&s).ends_with(&strip), "{}", row(&s));
+        let lines = drawn(&s, &mut UiState::new(), 140, 10);
+        assert!(lines[0].starts_with("╭ last hour · 1 session worked 24m · waited 15m ─"));
+        let heads =
+            "60m            45m            30m            15m         now   WORKED   WAITED │";
+        assert!(lines[1].ends_with(heads), "{}", lines[1]);
+        assert!(lines[9].starts_with("╰ ▆ working   ◆ waiting   ▁ idle   ? unknown ─"));
     }
 
     #[test]
     fn what_came_before_ttam_saw_a_row_stays_blank() {
-        let lines = drawn(&did(&[(Activity::Working, 20)]), "", 100);
-        let strip = format!("{}{}", " ".repeat(40), "▆".repeat(20));
-        assert_eq!(
-            lines[2],
-            format!("ttam-ui           {strip}     20m       0")
-        );
-        assert!(lines.last().unwrap().ends_with("blank: not seen"));
+        let s = did(&[(Activity::Working, 20)]);
+        let strip = format!("  {}{}      20m        0", " ".repeat(40), "▆".repeat(20));
+        assert!(row(&s).ends_with(&strip), "{}", row(&s));
+        let lines = drawn(&s, &mut UiState::new(), 140, 10);
+        assert!(lines[9].contains("▆ working   blank: not seen ─"));
     }
 
     #[test]
     fn an_hour_in_a_state_not_known_has_no_total() {
-        let lines = drawn(&did(&[(Activity::Unknown, 60)]), "", 100);
-        for line in [&lines[2], &lines[lines.len() - 2]] {
-            assert!(line.ends_with("       ?       ?"), "{line}");
-        }
+        let s = did(&[(Activity::Unknown, 60)]);
+        assert!(row(&s).ends_with("?????        ?        ?"), "{}", row(&s));
+        let lines = drawn(&s, &mut UiState::new(), 140, 10);
+        assert!(lines[0].contains("1 session worked ? · waited ? ─"));
     }
 
     /// The table calls a subagent quiet that says nothing for 15 minutes, so
@@ -380,38 +355,68 @@ mod tests {
         let mut s = did(&[(Activity::Working, 50)]);
         s.agents[0].liveness = Liveness::Reported;
         s.agents[0].last_activity_ms = Some(NOW - 30 * MIN);
-        let lines = drawn(&s, "", 100);
-        let strip = format!("{}{}{}", " ".repeat(10), "▆".repeat(20), "…".repeat(30));
-        assert_eq!(
-            lines[2],
-            format!("ttam-ui           {strip}     20m       0")
-        );
+        let strip = format!("{}{}      20m        0", "▆".repeat(20), "…".repeat(30));
+        assert!(row(&s).ends_with(&strip), "{}", row(&s));
     }
 
-    /// Every line fits, a strip has a part of the hour for each of its cells,
-    /// and a name is cut only beside a strip that is short already.
+    /// Beside the strip the table keeps the columns it keeps longest, and
+    /// where all of them fit it leaves none out for a strip of any length.
     #[test]
-    fn a_timeline_fits_every_width() {
+    fn the_table_keeps_its_first_columns_beside_the_hour_at_every_width() {
         let s = snapshot_at(NOW);
-        for width in 20..200 {
-            let lines = drawn(&s, "", width);
-            for line in &lines {
-                assert!(tw(line) <= width, "{width}: {line}");
-            }
-            let cell = |part: &str| tw(lines[0].split(part).next().unwrap());
-            let cells = cell("now") + 3 - cell("60m");
-            assert!(STRIPS.contains(&cells), "{width}: {}", lines[0]);
-            assert_eq!(lines[0].contains("WORKED"), width >= 46, "{width}");
-            let whole = lines.iter().any(|l| l.contains("Debug Bluetooth pairing "));
-            assert!(whole || cells <= 40, "{width}: {lines:?}");
+        let view = View::build(&s, "", NOW);
+        let ctx = export::context(Palette::Dark, LiveUsage::default());
+        for width in 24..340 {
+            let plan = plan_with_hour(&view, &ctx, width, 0);
+            assert!(plan.end() <= width, "{width}: {plan:?}");
+            let cells = plan.width(Col::Hour);
+            assert!(
+                plan.width(Col::State) > 0 && plan.width(Col::Agent) >= 6,
+                "{width}"
+            );
+            assert_eq!(plan.width(Col::Worked) > 0, width >= 49, "{width}");
+            let whole = plan_columns(&view, &ctx, width, 0);
+            let own = plan.cols.len() - 3 * usize::from(width >= 49) - usize::from(width < 49);
+            assert!(cells < LONGEST || own == whole.cols.len(), "{width}");
+        }
+        let wide = plan_with_hour(&view, &ctx, 336, 0);
+        assert_eq!((wide.width(Col::Hour), wide.cols.len()), (LONGEST, 14));
+    }
+
+    #[test]
+    fn a_timeline_without_rows_adds_up_nothing() {
+        for s in [Snapshot::empty(), did(&[(Activity::Idle, 5)])] {
+            let mut state = UiState::new();
+            state.filter = "zz".into();
+            let lines = drawn(&s, &mut state, 140, 10);
+            assert!(!lines[0].contains("last hour"), "{}", lines[0]);
+            assert!(lines[9].starts_with("╰──"), "{}", lines[9]);
         }
     }
 
+    /// The timeline is the same table: a filter, the selection and the scroll
+    /// note stay, and the summary counts the rows shown.
     #[test]
-    fn a_timeline_without_rows_says_so() {
+    fn the_timeline_keeps_the_filter_and_the_selection() {
         let s = snapshot_at(NOW);
-        assert!(drawn(&s, "zz", 80)[1].contains("No sessions match \"zz\""));
-        let none = Snapshot::empty();
-        assert!(drawn(&none, "", 80)[1].contains("collecting"));
+        let mut state = UiState::new();
+        state.filter = "ttam-ui".into();
+        state.selected_id = Some(s.agents[0].id.clone());
+        let lines = drawn(&s, &mut state, 160, 12);
+        assert!(lines[0].contains("filter \"ttam-ui\" · "), "{}", lines[0]);
+        assert!(lines[0].contains(" · Esc clears · last hour · 1 session worked "));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("› ") || line.starts_with("│›"))
+        );
+        let mut state = UiState::new();
+        let short = drawn(&s, &mut state, 100, 10);
+        assert!(
+            short[9].contains(" of ") && short[9].ends_with("↓ ─╯"),
+            "{}",
+            short[9]
+        );
+        assert!(!short[9].contains("working"), "no room for the legend");
     }
 }

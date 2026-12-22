@@ -547,14 +547,15 @@ export function createDom(doc, at) {
   function writeTimeline(text) {
     setHidden(at.timelinePane, text === null);
     timelineTitle = titled(at.timelineTitle, timelineTitle, text?.title ?? []);
-    /** The two forms of a strip or its axis, and in their place what a screen reader says. @param {string} tag @param {readonly Seg[]} full @param {readonly Seg[]} short @param {string} spoken */
-    const strip = (tag, full, short, spoken) => {
+    /** Each form of a strip or its axis, and in their place what a screen reader says. @param {string} tag @param {{ long: readonly Seg[], full: readonly Seg[], short: readonly Seg[] }} segs @param {string} spoken */
+    const strip = (tag, segs, spoken) => {
       const drawn = element("span", "strip");
       drawn.setAttribute("aria-hidden", "true");
+      drawn.replaceChildren(holding("span", "long", segs.long), holding("span", "full", segs.full), holding("span", "short", segs.short));
       const word = element("span", "visually-hidden");
       word.textContent = spoken;
       const node = element(tag, "cell t-strip");
-      node.replaceChildren(forms(drawn, full, short), word);
+      node.replaceChildren(drawn, word);
       return node;
     };
     /** @param {string} tag @param {readonly HTMLElement[]} cells */
@@ -581,7 +582,9 @@ export function createDom(doc, at) {
             node.replaceChildren(span([label, "dim"]));
             return node;
           });
-          const ticks = strip("th", [[axis(STRIPS.full), "dim"]], [[axis(STRIPS.short), "dim"]], "THE LAST HOUR");
+          /** @param {number} cells @returns {Seg[]} */
+          const axisOf = (cells) => [[axis(cells), "dim"]];
+          const ticks = strip("th", { long: axisOf(STRIPS.long), full: axisOf(STRIPS.full), short: axisOf(STRIPS.short) }, "THE LAST HOUR");
           ticks.setAttribute("scope", "col");
           return row("t-head", [/** @type {HTMLElement} */ (heads[0]), ticks, ...heads.slice(1)]);
         },
@@ -599,8 +602,7 @@ export function createDom(doc, at) {
               name.setAttribute("colspan", "4");
               return row("t-group", [name]);
             }
-            const { full, short, spoken } = line.strip;
-            return row("t-row", [name, strip("td", full, short, spoken), holding("td", "cell t-time a-right", [line.worked]), holding("td", "cell t-time a-right", [line.waited])]);
+            return row("t-row", [name, strip("td", line.strip, line.strip.spoken), holding("td", "cell t-time a-right", [line.worked]), holding("td", "cell t-time a-right", [line.waited])]);
           },
         });
       }

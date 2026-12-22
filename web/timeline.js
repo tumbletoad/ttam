@@ -1,7 +1,7 @@
 // TIMELINE as the terminal writes it (crates/ttam/src/ui/timeline.rs): what
 // each row of AGENTS did in the last hour, as a strip of cells, with the
-// time it worked and the time it waited. app.css shows the long strip or the
-// short one by the pane's width.
+// time it worked and the time it waited. app.css shows the strip that fits the
+// pane.
 import { SHOWN, groupTitle, nameSegs, providerOf, stateOf } from "./agents.js";
 import { age, blank, plural, seg } from "./cells.js";
 import { cardTitle } from "./cards.js";
@@ -13,8 +13,8 @@ import { cardTitle } from "./cards.js";
 /** @typedef {{ shown: Shown, from: number, to: number }} Stretch */
 
 const HOUR_MS = 60 * 60 * 1000;
-/** The cells of the strip on a wide pane and on a narrow one. */
-export const STRIPS = { full: 60, short: 20 };
+/** The cells of each strip, the longest first. */
+export const STRIPS = { long: 100, full: 60, short: 20 };
 
 /** Each state in the order the legend names them. @type {readonly Shown[]} */
 const STATES = ["working", "waiting", "shell", "idle", "suspended", "quiet", "unknown"];
@@ -96,7 +96,7 @@ export function axis(cells) {
  * @typedef {object} Line
  * @property {string} key
  * @property {Seg[]} name
- * @property {{ full: Seg[], short: Seg[], spoken: string } | null} strip Null on a group's line.
+ * @property {{ long: Seg[], full: Seg[], short: Seg[], spoken: string } | null} strip Null on a group's line.
  * @property {Seg} [worked]
  * @property {Seg} [waited]
  */
@@ -126,13 +126,13 @@ export function timelinePane(table) {
       waited += wait;
       unsure ||= unknown;
     }
-    const full = stripOf(hour, end, STRIPS.full);
-    for (const shown of full) seen.add(shown);
+    const [long, full, short] = [STRIPS.long, STRIPS.full, STRIPS.short].map((cells) => stripOf(hour, end, cells));
+    for (const shown of long ?? []) seen.add(shown);
     const spoken = STATES.map((shown) => ({ shown, ms: timeIn(hour, shown) })).filter(({ ms }) => ms > 0);
     lines.push({
       key: `agent ${agent.row_id}`,
       name: nameSegs(table, line.row),
-      strip: { full: marks(full), short: marks(stripOf(hour, end, STRIPS.short)), spoken: spoken.map(({ shown, ms }) => `${SHOWN[shown].label} ${age(ms)}`).join(", ") },
+      strip: { long: marks(long ?? []), full: marks(full ?? []), short: marks(short ?? []), spoken: spoken.map(({ shown, ms }) => `${SHOWN[shown].label} ${age(ms)}`).join(", ") },
       worked: timeSeg(work, unknown, "green"),
       waited: timeSeg(wait, unknown, "yellow"),
     });

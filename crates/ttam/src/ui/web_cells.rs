@@ -27,6 +27,7 @@ fn col_id(col: Col) -> &'static str {
         Col::Cpu => "cpu",
         Col::Mem => "mem",
         Col::Pid => "pid",
+        Col::Hour | Col::Worked | Col::Waited => unreachable!("the page has them in TIMELINE"),
     }
 }
 
@@ -207,6 +208,7 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
             .collect::<Vec<_>>(),
         "details": details_value(&view, &ctx, case.at_ms),
         "timeline": {
+            "long": timeline_value(&view, 100, t),
             "full": timeline_value(&view, 60, t),
             "short": timeline_value(&view, 20, t),
         },
@@ -310,30 +312,23 @@ fn details_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
         .collect()
 }
 
-/// TIMELINE with strips of `cells` cells, each line before it is fitted.
+/// The timeline of each agent of the table, in strips of `cells` cells.
 fn timeline_value(view: &View<'_>, cells: usize, t: Theme) -> Value {
     let timeline = timeline::Timeline::of(view, cells, t);
-    let lines: Vec<Value> = timeline
-        .entries
-        .iter()
-        .map(|entry| match entry {
-            timeline::Entry::Group(title) => json!([segs_value(title, t)]),
-            timeline::Entry::Agent {
-                name,
-                strip,
-                worked,
-                waited,
-            } => json!([
-                segs_value(name, t),
-                segs_value(strip, t),
-                seg_value(worked, t),
-                seg_value(waited, t),
-            ]),
-        })
-        .collect();
+    let hours = view.rows.iter().filter_map(|row| match row {
+        Row::Agent(row) => timeline.rows.get(&row.index),
+        _ => None,
+    });
+    let hours = hours.map(|hour| {
+        json!([
+            segs_value(&hour.strip, t),
+            seg_value(&hour.worked, t),
+            seg_value(&hour.waited, t)
+        ])
+    });
     json!({
         "axis": timeline::axis(cells),
-        "lines": lines,
+        "rows": hours.collect::<Vec<_>>(),
         "total": segs_value(&timeline.total, t),
         "legend": timeline.legend.iter().map(|item| segs_value(item, t)).collect::<Vec<_>>(),
     })
