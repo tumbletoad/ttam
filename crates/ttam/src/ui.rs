@@ -761,13 +761,14 @@ fn is_stale(snapshot: &Snapshot, at_ms: u64, interval: Duration) -> bool {
 }
 
 /// The terminal's title: how many sessions wait for you and work, as the top
-/// bar counts them, before the name, which a narrow tab cuts.
+/// bar counts them, before the name, which a narrow tab cuts. Counts from a
+/// stale snapshot say so first.
 #[cfg(any(windows, test))]
 fn title_text(snapshot: &Snapshot, at_ms: u64, interval: Duration) -> String {
-    if is_stale(snapshot, at_ms, interval) {
-        return "stale · TTAM".into();
-    }
     let mut text = String::new();
+    if is_stale(snapshot, at_ms, interval) {
+        text += "stale · ";
+    }
     for state in [Shown::Waiting, Shown::Working] {
         let of_state = |agent: &&Agent| Shown::of(agent, at_ms) == state;
         let count = snapshot.agents.iter().filter(of_state).count();
@@ -13156,15 +13157,18 @@ mod tests {
         assert!(t.contains("◆ waiting     session-29"), "{t}");
     }
 
-    /// The title says who needs you, counted as in the top bar, and claims
-    /// nothing from a snapshot that is stale or has no session at work.
+    /// The title says who needs you, counted as in the top bar, which keeps
+    /// the counts of a stale snapshot and says that they are stale.
     #[test]
     fn the_title_counts_who_waits_and_who_works() {
         const SECOND: Duration = Duration::from_secs(1);
         let mut s = demo();
         let now = s.captured_at_ms;
         assert_eq!(title_text(&s, now, SECOND), "2 waiting · 7 working · TTAM");
-        assert_eq!(title_text(&s, now + 60_000, SECOND), "stale · TTAM");
+        assert_eq!(
+            title_text(&s, now + 60_000, SECOND),
+            "stale · 2 waiting · 7 working · TTAM"
+        );
         for agent in &mut s.agents {
             if agent.activity == Activity::Waiting {
                 agent.activity = Activity::Idle;
