@@ -1562,23 +1562,25 @@ fn page_step(height: usize) -> usize {
 enum Scroll {
     Home,
     End,
-    Line(isize),
-    Page(isize),
+    Up,
+    Down,
+    PageUp,
+    PageDown,
 }
 
 #[derive(Debug, Default)]
 struct PanelScroll {
-    first: usize,
+    shown: Option<Window>,
     pending: Vec<Scroll>,
 }
 
 impl PanelScroll {
     fn key(&mut self, code: KeyCode) -> bool {
         let step = match code {
-            KeyCode::Up | KeyCode::Char('k') => Scroll::Line(-1),
-            KeyCode::Down | KeyCode::Char('j') => Scroll::Line(1),
-            KeyCode::PageUp => Scroll::Page(-1),
-            KeyCode::PageDown => Scroll::Page(1),
+            KeyCode::Up | KeyCode::Char('k') => Scroll::Up,
+            KeyCode::Down | KeyCode::Char('j') => Scroll::Down,
+            KeyCode::PageUp => Scroll::PageUp,
+            KeyCode::PageDown => Scroll::PageDown,
             KeyCode::Home => Scroll::Home,
             KeyCode::End => Scroll::End,
             _ => return false,
@@ -1593,22 +1595,32 @@ impl PanelScroll {
         true
     }
 
-    // Keys can arrive before the first frame or during a resize. Apply
-    // them in order to the lines that will actually be shown.
-    fn position(&mut self, total: usize, height: usize) -> usize {
+    // Keep one line in common across a resize. Page Down starts with
+    // the last line the reader saw. Page Up ends with the first.
+    fn window(&mut self, total: usize, height: usize) -> Window {
         let last = total.saturating_sub(height);
-        let page = page_step(height) as isize;
-        self.first = self.first.min(last);
+        let mut start = self.shown.map_or(0, |w| w.start);
+        let mut previous = self.shown.map_or(height, |w| w.end - w.start);
         for step in self.pending.drain(..) {
-            self.first = match step {
+            start = match step {
                 Scroll::Home => 0,
                 Scroll::End => last,
-                Scroll::Line(n) => self.first.saturating_add_signed(n),
-                Scroll::Page(n) => self.first.saturating_add_signed(n * page),
+                Scroll::Up => start.saturating_sub(1),
+                Scroll::Down => start + 1,
+                Scroll::PageUp => start.saturating_sub(page_step(height)),
+                Scroll::PageDown => start + page_step(previous),
             }
             .min(last);
+            previous = height;
         }
-        self.first
+        let start = start.min(last);
+        let window = Window {
+            sticky: None,
+            start,
+            end: (start + height).min(total),
+        };
+        self.shown = Some(window);
+        window
     }
 }
 
@@ -4685,7 +4697,7 @@ fn agent_name_text(agent: &Agent, depth: usize) -> String {
     }
 }
 
-/// One table data line: `(sticky group, start, end)` of the visible rows.
+/// Visible rows. Only the session table can pin a group above them.
 #[derive(Clone, Copy, Debug)]
 struct Window {
     sticky: Option<usize>,
@@ -6440,8 +6452,8 @@ fn draw_scroll_panel(
 ) {
     let (outer, content) = panel_rects(body);
     let height = content.height as usize;
-    let start = scroll.position(lines.len(), height);
-    for (row, line) in lines.iter().skip(start).take(height).enumerate() {
+    let win = scroll.window(lines.len(), height);
+    for (row, line) in lines[win.start..win.end].iter().enumerate() {
         put_line(
             buf,
             content.x,
@@ -6452,15 +6464,8 @@ fn draw_scroll_panel(
     }
     if let Some(outer) = outer {
         let mut block = card_block(t, title, Role::Track);
-        if lines.len() > height {
-            let win = Window {
-                sticky: None,
-                start,
-                end: (start + height).min(lines.len()),
-            };
-            if let Some(note) = scroll_note(&win, lines.len()) {
-                block = block.title_bottom(bottom_note(t, note));
-            }
+        if let Some(note) = scroll_note(&win, lines.len()) {
+            block = block.title_bottom(bottom_note(t, note));
         }
         block.render(outer, buf);
     } else {
@@ -11617,7 +11622,7 @@ mod tests {
     }
 
     #[test]
-    fn paging_uses_the_current_panel_after_a_resize_or_an_overlay() {
+    fn paging_preserves_the_reading_position_across_resizes_and_help() {
         let s = demo();
         let mut state = UiState::new();
         key(&mut state, &s, KeyCode::Char('U'));
@@ -11628,7 +11633,13 @@ mod tests {
         render(&s, &mut state, 80, 10);
         key(&mut state, &s, KeyCode::PageDown);
         let help = text(&render(&s, &mut state, 80, 20));
-        assert!(help.contains("16–31 of "), "{help}");
+        assert!(help.contains("6–21 of "), "{help}");
+        key(&mut state, &s, KeyCode::PageDown);
+        let help = text(&render(&s, &mut state, 80, 20));
+        assert!(help.contains("21–36 of "), "{help}");
+        key(&mut state, &s, KeyCode::PageUp);
+        let help = text(&render(&s, &mut state, 80, 10));
+        assert!(help.contains("16–21 of "), "{help}");
         key(&mut state, &s, KeyCode::Esc);
         assert_eq!(text(&render(&s, &mut state, 80, 10)), usage);
         key(&mut state, &s, KeyCode::PageDown);
