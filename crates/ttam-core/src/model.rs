@@ -1494,6 +1494,25 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_share_cannot_inherit_a_lock_after_the_full_window_length() {
+        let five = |used| UsageWindow {
+            window_minutes: Some(300),
+            ..window(None, WindowKind::Session, used)
+        };
+        let mut locked = five(40.0);
+        locked.limited = Some("synthetic_lock".into());
+        let end = AT + 5 * HOUR;
+        for at in [end - 1, end, end + HOUR] {
+            let reports = [(AT, vec![locked.clone()]), (at, vec![five(60.0)])];
+            let row = shown(&reports, at);
+            assert_eq!(row.windows[0].used_percent, 60.0);
+            assert_eq!(row.windows[0].limited.is_some(), at < end, "{at}");
+            assert_eq!(row.status.limited.is_some(), at < end, "{at}");
+            assert_eq!(row.status.limit_from_window, at < end, "{at}");
+        }
+    }
+
+    #[test]
     fn a_record_that_repeats_a_limit_reports_one_window_with_the_higher_share() {
         let first = window(Some("Synthetic"), WindowKind::Weekly, 31.0);
         let repeat = UsageWindow {
