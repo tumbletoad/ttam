@@ -432,8 +432,10 @@ refused. A command-line home replaces a file home whose label would show as the 
   complete scan that finds none, also when its folder cannot be looked at, as a temporary home
   deleted with its folder. Configure it to keep it listed. How its plan usage is asked is in
   [account usage](account-usage.md#a-home-found-from-a-running-agent).
-- When an agent's environment cannot be read, its home is unknown and a coverage note says how to
-  add it.
+- When an agent's environment cannot be read, a coverage note says how to add its home.
+  For Claude Code, a registration in just one home can still tell TTAM where the session belongs.
+  If a partial read of another home leaves that uncertain, the row leaves the panes without
+  ending. It can return without a second `started` event or a new prompt.
 
 Limits: at most 32 homes per provider are collected, and 16 per provider for account usage, with
 a coverage note when there are more. A home is resolved once, when it first exists: a link
