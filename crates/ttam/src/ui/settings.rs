@@ -1,6 +1,6 @@
 //! The settings page (`s`): every setting of the configuration file with its
 //! key, value, description and default. A change applies to the running view
-//! where it can and is saved at once through [`config::save_setting`], which
+//! where it can once saved through [`config::save_setting`], which
 //! keeps the file's comments and layout.
 
 use super::*;
@@ -288,12 +288,6 @@ fn provider_setting(key: &str) -> Option<(Provider, &str)> {
     Some((Provider::from_id(id)?, name))
 }
 
-fn def_of(key: &str) -> &'static Def {
-    DEFS.iter()
-        .find(|def| def.key == key)
-        .expect("a known setting")
-}
-
 /// A setting's value, with the default for a key that is not set.
 fn value_of(key: &str, s: &FileSettings) -> SettingValue {
     use SettingValue::*;
@@ -425,6 +419,36 @@ enum Edit {
     Path(String),
 }
 
+/// One accepted edit. Only the live event loop starts the write. Drawing
+/// and handling keys can continue even when the file system stops answering.
+#[derive(Debug)]
+struct Saving {
+    selected: usize,
+    draft: Edit,
+    reset: bool,
+    quit: bool,
+    request: Option<Write>,
+    reply: Receiver<Result<config::Saved>>,
+}
+
+#[derive(Debug)]
+struct Write {
+    path: PathBuf,
+    value: Option<SettingValue>,
+    send: Sender<Result<config::Saved>>,
+}
+
+impl Saving {
+    fn notice(&self) -> String {
+        let key = &DEFS[self.selected].key;
+        if self.quit {
+            format!("Saving {key} before exit. Press q again to quit now.")
+        } else {
+            format!("Saving {key}…")
+        }
+    }
+}
+
 /// The settings page and this session's settings.
 #[derive(Debug, Default)]
 pub(super) struct SettingsPage {
@@ -439,6 +463,9 @@ pub(super) struct SettingsPage {
     /// The settings this process started with.
     start: FileSettings,
     exists: bool,
+    saving: Option<Saving>,
+    /// A result that arrived with the page closed.
+    report_until: u64,
     /// The outcome of the last change.
     status: Option<(String, Role)>,
     /// Why the loaded file fails the page's checks, which can happen when a
@@ -484,6 +511,68 @@ impl SettingsPage {
         matches!(self.edit, Edit::Path(_))
     }
 
+    pub(super) fn saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    pub(super) fn start_save(&mut self, spawn: crate::confirm::Spawn) {
+        let Some(save) = &mut self.saving else { return };
+        let Some(write) = save.request.take() else {
+            return;
+        };
+        let key = &DEFS[save.selected].key;
+        let failed = write.send.clone();
+        let job = move || {
+            let _ = write
+                .send
+                .send(config::save_setting(&write.path, key, write.value.as_ref()));
+        };
+        if let Err(error) = spawn("ttam-save", Box::new(job)) {
+            let _ = failed.send(Err(error).context("Cannot start the settings save"));
+        }
+    }
+
+    fn saving_notice(&self) -> Option<(String, Role)> {
+        self.saving
+            .as_ref()
+            .map(|save| (save.notice(), Role::Yellow))
+    }
+
+    pub(super) fn dashboard_notice(&self, at_ms: u64) -> Option<(String, Role)> {
+        if self.open {
+            return None;
+        }
+        self.saving_notice().or_else(|| {
+            if at_ms >= self.report_until {
+                return None;
+            }
+            // A file error can contain a full path. Keep it on the page.
+            match self.status.as_ref()? {
+                (_, Role::Red) => Some(("Not saved. Press s for details.".into(), Role::Red)),
+                status => Some(status.clone()),
+            }
+        })
+    }
+
+    pub(super) fn quitting(&self) -> bool {
+        self.saving.as_ref().is_some_and(|save| save.quit)
+    }
+
+    /// A fast q after accepting an edit should leave the change on disk.
+    /// Another q need never wait for the disk, and other keys resume use.
+    pub(super) fn quit_during_save(&mut self, code: KeyCode) -> Option<InputResult> {
+        let save = self.saving.as_mut()?;
+        if code != KeyCode::Char('q') {
+            save.quit = false;
+            return None;
+        }
+        Some(if std::mem::replace(&mut save.quit, true) {
+            InputResult::Quit
+        } else {
+            InputResult::Changed
+        })
+    }
+
     fn select(&mut self, delta: isize) {
         self.selected = self
             .selected
@@ -496,8 +585,6 @@ impl SettingsPage {
 impl UiState {
     pub(super) fn open_settings(&mut self) {
         self.settings.open = true;
-        self.settings.edit = Edit::None;
-        self.settings.status = None;
     }
 
     pub(super) fn settings_key(&mut self, key: KeyEvent) -> InputResult {
@@ -527,9 +614,8 @@ impl UiState {
                         };
                         match parsed {
                             Some(value) => {
-                                if self.commit(&def.key, Some(value)) {
-                                    return InputResult::Changed;
-                                }
+                                self.commit(Some(value), Edit::Number(buffer));
+                                return InputResult::Changed;
                             }
                             None => {
                                 let what = if whole { "a whole number" } else { "a number" };
@@ -567,9 +653,11 @@ impl UiState {
                     (KeyCode::Esc, _) => return InputResult::Changed,
                     (KeyCode::Char('q'), _) => return InputResult::Quit,
                     (KeyCode::Enter, _) => {
-                        if self.commit(&def.key, Some(SettingValue::List(items.clone()))) {
-                            return InputResult::Changed;
-                        }
+                        self.commit(
+                            Some(SettingValue::List(items.clone())),
+                            Edit::List { items, cursor },
+                        );
+                        return InputResult::Changed;
                     }
                     (KeyCode::Up, true) | (KeyCode::Char('K'), _) => {
                         if cursor > 0 {
@@ -601,9 +689,8 @@ impl UiState {
                     KeyCode::Enter => {
                         let path = text.trim();
                         let value = (!path.is_empty()).then(|| SettingValue::Text(path.to_owned()));
-                        if self.commit(&def.key, value) {
-                            return InputResult::Changed;
-                        }
+                        self.commit(value, Edit::Path(text));
+                        return InputResult::Changed;
                     }
                     KeyCode::Backspace => {
                         text.pop();
@@ -634,6 +721,9 @@ impl UiState {
                 | KeyCode::Delete
                 | KeyCode::Char(' ' | '-' | '+' | '=' | 'r')
         );
+        if edits && page.saving() {
+            return InputResult::Ignored;
+        }
         if edits && page.broken.is_some() {
             page.status = Some((
                 "Nothing is changed here until the file is fixed by hand and ttam restarts.".into(),
@@ -661,7 +751,7 @@ impl UiState {
                 if def.kind == Kind::ReadOnly {
                     self.read_only(def);
                 } else {
-                    self.commit(&def.key, None);
+                    self.commit(None, Edit::None);
                 }
             }
             _ => return InputResult::Ignored,
@@ -683,12 +773,12 @@ impl UiState {
         let value = value_of(&def.key, &self.settings.values);
         match (def.kind, value) {
             (Kind::Bool, SettingValue::Bool(on)) => {
-                self.commit(&def.key, Some(SettingValue::Bool(!on)));
+                self.commit(Some(SettingValue::Bool(!on)), Edit::None);
             }
             (Kind::Choice(choices), SettingValue::Text(current)) => {
                 let index = choices.iter().position(|c| *c == current).unwrap_or(0);
                 let next = choices[(index + 1) % choices.len()];
-                self.commit(&def.key, choice_value(&def.key, next));
+                self.commit(choice_value(&def.key, next), Edit::None);
             }
             (Kind::Number { .. }, value) => {
                 self.settings.edit = Edit::Number(number(&value).to_string());
@@ -730,40 +820,93 @@ impl UiState {
         } else {
             SettingValue::Float(next)
         };
-        self.commit(&def.key, Some(value));
+        self.commit(Some(value), Edit::None);
     }
 
-    /// Make one change to the file as it is now, checked with the loader's
-    /// rules, save it, and apply what the file then says of `key` to this
-    /// session. Returns false, with the error on the page, when the value is
-    /// invalid or the file cannot be saved: then nothing changes.
-    fn commit(&mut self, key: &'static str, value: Option<SettingValue>) -> bool {
+    fn commit(&mut self, value: Option<SettingValue>, draft: Edit) {
         let page = &mut self.settings;
-        let saved = match &page.source.save_path {
-            None => config::edit_config_text(&page.text, key, value.as_ref()),
-            Some(path) => config::save_setting(path, key, value.as_ref()).map(|saved| {
-                page.exists = saved.exists;
-                saved.text
-            }),
+        let reset = value.is_none();
+        let selected = page.selected;
+        if let Some(path) = &page.source.save_path {
+            page.status = None;
+            let (send, reply) = mpsc::channel();
+            page.saving = Some(Saving {
+                selected,
+                draft,
+                reset,
+                quit: false,
+                request: Some(Write {
+                    path: path.clone(),
+                    value,
+                    send,
+                }),
+                reply,
+            });
+        } else {
+            let saved = config::edit_config_text(&page.text, &DEFS[selected].key, value.as_ref())
+                .map(|text| config::Saved {
+                    text,
+                    exists: page.exists,
+                });
+            self.apply_save(selected, reset, draft, saved);
+        }
+    }
+
+    pub(super) fn poll_save(&mut self, at_ms: u64) -> InputResult {
+        let Some(save) = &self.settings.saving else {
+            return InputResult::Ignored;
         };
-        let (values, text) = match saved.and_then(|text| Ok((FileSettings::parse(&text)?, text))) {
-            Ok(checked) => checked,
-            Err(error) => {
-                let reason = if page.source.save_path.is_some() {
-                    format!("✗ Not saved: {}", reason_first(&error))
-                } else {
-                    one_line(&format!("{error:#}"))
-                };
-                page.status = Some((reason, Role::Red));
-                return false;
-            }
+        let result = match save.reply.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return InputResult::Ignored,
+            Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!(
+                "The settings save stopped without a result"
+            )),
         };
-        let what = match value {
-            Some(_) => format!("{key} changed"),
-            None => format!("{key} reset to its default"),
+        let save = self.settings.saving.take().expect("a save reported");
+        let ok = self.apply_save(save.selected, save.reset, save.draft, result);
+        if save.quit && ok {
+            return InputResult::Quit;
+        }
+        if !self.settings.open {
+            self.settings.report_until = at_ms + 5_000;
+        }
+        InputResult::Changed
+    }
+
+    /// Browsing during a save may have moved the cursor to another key.
+    /// Apply the accepted setting, or restore its editor on failure.
+    fn apply_save(
+        &mut self,
+        selected: usize,
+        reset: bool,
+        draft: Edit,
+        saved: Result<config::Saved>,
+    ) -> bool {
+        let page = &mut self.settings;
+        let def = &DEFS[selected];
+        let key = def.key.as_str();
+        let (values, saved) =
+            match saved.and_then(|saved| Ok((FileSettings::parse(&saved.text)?, saved))) {
+                Ok(checked) => checked,
+                Err(error) => {
+                    let reason = if page.source.save_path.is_some() {
+                        format!("✗ Not saved: {}", reason_first(&error))
+                    } else {
+                        one_line(&format!("{error:#}"))
+                    };
+                    page.status = Some((reason, Role::Red));
+                    page.selected = selected;
+                    page.edit = draft;
+                    return false;
+                }
+            };
+        let what = if reset {
+            format!("{key} reset to its default")
+        } else {
+            format!("{key} changed")
         };
-        let live = def_of(key).live;
-        page.status = Some(match (&page.source.save_path, live) {
+        page.status = Some(match (&page.source.save_path, def.live) {
             (None, true) => (
                 format!("{what} for this session. The demo saves nothing."),
                 Role::Yellow,
@@ -789,7 +932,8 @@ impl UiState {
             self.shown.set(pane, values.layout.panes.shown(pane));
         }
         let page = &mut self.settings;
-        page.text = text;
+        page.exists = saved.exists;
+        page.text = saved.text;
         page.values = values;
         true
     }
@@ -893,9 +1037,7 @@ impl SettingsPage {
         }
         match self.source.file.origin {
             ConfigOrigin::Explicit => "Given with --config. Changes are saved here.",
-            ConfigOrigin::Default => {
-                "Edit it by hand or here. A change is saved at once and keeps comments."
-            }
+            ConfigOrigin::Default => "Edit it by hand or here. Saving keeps comments.",
         }
     }
 
@@ -945,6 +1087,9 @@ impl SettingsPage {
     fn hints(&self) -> Vec<(&'static str, String)> {
         let def = &DEFS[self.selected];
         let select = ("↑↓", "select".to_owned());
+        if self.saving() {
+            return vec![select, ("Esc", "back to agents".into())];
+        }
         if self.broken.is_some() {
             return vec![("", "fix the file by hand".into()), select];
         }
@@ -1164,8 +1309,10 @@ pub(super) fn draw_settings(buf: &mut Buffer, body: Rect, state: &mut UiState, c
         t,
         "SETTINGS",
         Some(
-            if page.source.save_path.is_some() {
-                "saved at once"
+            if page.saving() {
+                "Saving…"
+            } else if page.source.save_path.is_some() {
+                "auto-save"
             } else {
                 "demo, not saved"
             }
@@ -1204,7 +1351,8 @@ pub(super) fn draw_settings(buf: &mut Buffer, body: Rect, state: &mut UiState, c
     let mut path = page.path_lines(t, width, 3);
     let mut notes = page.note_lines(t, width);
     notes.push(Line::default());
-    let mut status = match &page.status {
+    let saving = page.saving_notice();
+    let mut status = match saving.as_ref().or(page.status.as_ref()) {
         Some((text, role)) => wrap(text, width)
             .into_iter()
             .map(|part| Line::from(fit(vec![seg(part, t.s(*role))], width, Align::Left)))
@@ -1326,7 +1474,8 @@ mod tests {
             refresh: None,
             at_ms: ttam_core::demo::FROZEN_NOW_MS,
         };
-        state.key(KeyEvent::new(code, modifiers), &Snapshot::empty(), &keys)
+        let snapshot = ttam_core::demo::snapshot_at(keys.at_ms);
+        state.key(KeyEvent::new(code, modifiers), &snapshot, &keys)
     }
 
     fn press(state: &mut UiState, code: KeyCode) -> InputResult {
@@ -1897,6 +2046,132 @@ mod tests {
         assert_eq!(press(&mut state, Char('q')), InputResult::Quit);
     }
 
+    fn finish_save(state: &mut UiState) -> InputResult {
+        fn run(_name: &str, work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+            std::thread::spawn(work).join().unwrap();
+            Ok(())
+        }
+        state.settings.start_save(run);
+        state.poll_save(ttam_core::demo::FROZEN_NOW_MS)
+    }
+
+    #[test]
+    fn a_slow_save_keeps_navigation_live_and_applies_just_the_original_edit() {
+        // Hold the worker at its first instruction, without timing the test.
+        thread_local! {
+            static WORK: std::cell::RefCell<Option<Box<dyn FnOnce() + Send>>> = const { std::cell::RefCell::new(None) };
+        }
+        fn hold(_name: &str, work: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+            assert!(WORK.replace(Some(work)).is_none());
+            Ok(())
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let mut state = file_page(&path);
+        select(&mut state, "panes.helpers");
+        press(&mut state, Enter);
+        state.settings.start_save(hold);
+        assert_eq!(state.poll_save(0), InputResult::Ignored);
+        press(&mut state, Down);
+        assert_eq!(DEFS[state.settings.selected].key, "panes.coverage");
+        for key in [Enter, Char('r'), Right] {
+            assert_eq!(press(&mut state, key), InputResult::Ignored);
+            state.settings.start_save(hold);
+        }
+        assert!(!state.shown.shown(Pane::Helpers));
+        press(&mut state, Esc);
+        press(&mut state, Down);
+        let id = state.selected_id.clone();
+        assert!(id.is_some());
+        let pending = render(&mut state, 120, 40);
+        assert!(pending.contains("Saving panes.helpers"), "{pending}");
+        assert_eq!(state.poll_save(0), InputResult::Ignored);
+        assert!(!path.exists());
+
+        std::thread::spawn(WORK.take().unwrap()).join().unwrap();
+        assert_eq!(
+            state.poll_save(ttam_core::demo::FROZEN_NOW_MS),
+            InputResult::Changed
+        );
+        assert!(state.shown.shown(Pane::Helpers));
+        assert_eq!(state.selected_id, id);
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            "[panes]\nhelpers = true\n"
+        );
+        assert!(render(&mut state, 120, 40).contains("Saved"));
+        assert_eq!(state.poll_save(0), InputResult::Ignored);
+    }
+
+    #[test]
+    fn quit_after_a_save_waits_for_success_and_a_failure_keeps_the_draft() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let mut state = file_page(&path);
+        select(&mut state, "interval_seconds");
+        press(&mut state, Enter);
+        typed(&mut state, "2.5");
+        press(&mut state, Enter);
+        press(&mut state, Down);
+        assert_eq!(press(&mut state, Char('q')), InputResult::Changed);
+        fs::write(&path, "theme = [").unwrap();
+        assert_eq!(finish_save(&mut state), InputResult::Changed);
+        assert_eq!(state.settings.edit, Edit::Number("2.5".into()));
+        assert_eq!(DEFS[state.settings.selected].key, "interval_seconds");
+        assert!(status(&state).contains("Not saved"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theme = [");
+
+        fs::write(&path, "").unwrap();
+        press(&mut state, Enter);
+        assert_eq!(press(&mut state, Char('q')), InputResult::Changed);
+        assert_eq!(finish_save(&mut state), InputResult::Quit);
+        assert!(
+            fs::read_to_string(path)
+                .unwrap()
+                .contains("interval_seconds = 2.5")
+        );
+    }
+
+    #[test]
+    fn a_background_failure_reports_on_the_dashboard_and_keeps_paths_on_the_page() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("private-dir");
+        fs::write(&file, "").unwrap();
+        let mut state = file_page(&file.join("config.toml"));
+        select(&mut state, "interval_seconds");
+        press(&mut state, Enter);
+        typed(&mut state, "2.5");
+        press(&mut state, Enter);
+        press(&mut state, Esc);
+        assert_eq!(finish_save(&mut state), InputResult::Changed);
+        let frame = render(&mut state, 120, 40);
+        assert!(
+            frame.contains("Not saved") && !frame.contains("private-dir"),
+            "{frame}"
+        );
+        press(&mut state, Char('s'));
+        assert_eq!(state.settings.edit, Edit::Number("2.5".into()));
+        assert!(status(&state).contains("private-dir"));
+    }
+
+    #[test]
+    fn a_save_that_cannot_start_allows_retry_and_keeps_the_live_theme() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let mut state = file_page(&path);
+        press(&mut state, Enter);
+        state
+            .settings
+            .start_save(|_, _| Err(io::Error::other("no threads")));
+        assert_eq!(state.poll_save(0), InputResult::Changed);
+        assert!(status(&state).contains("no threads"));
+        assert!(state.settings.theme.is_none());
+        assert!(!path.exists());
+        press(&mut state, Enter);
+        assert_eq!(finish_save(&mut state), InputResult::Changed);
+        assert_eq!(state.settings.theme.as_deref(), Some("dark"));
+    }
+
     #[test]
     fn changes_are_saved_at_once_and_a_failed_save_changes_nothing() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1914,6 +2189,7 @@ mod tests {
         // The first change creates the directory and the file.
         select(&mut state, "panes.helpers");
         press(&mut state, Enter);
+        assert_eq!(finish_save(&mut state), InputResult::Changed);
         assert!(status(&state).starts_with("✓ Saved"), "{}", status(&state));
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
@@ -1927,6 +2203,7 @@ mod tests {
         fs::write(&path, by_hand).unwrap();
         select(&mut state, "layout.two_columns_width");
         press(&mut state, Right);
+        assert_eq!(finish_save(&mut state), InputResult::Changed);
         assert!(status(&state).starts_with("✓ Saved"), "{}", status(&state));
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.starts_with(by_hand), "{text}");
@@ -1939,6 +2216,7 @@ mod tests {
         fs::write(&path, broken).unwrap();
         select(&mut state, "panes.plan");
         press(&mut state, Enter);
+        assert_eq!(finish_save(&mut state), InputResult::Changed);
         assert!(state.layout.panes.plan);
         assert!(state.settings.values.layout.panes.plan);
         assert!(status(&state).contains("Not saved"), "{}", status(&state));
@@ -1950,6 +2228,7 @@ mod tests {
         fs::write(&path, "").unwrap();
         select(&mut state, "usage.live");
         press(&mut state, Enter);
+        assert_eq!(finish_save(&mut state), InputResult::Changed);
         assert!(status(&state).contains("applies at the next start"));
 
         // A save error gives its cause before the long path.
@@ -1967,6 +2246,7 @@ mod tests {
         press(&mut state, Char('s'));
         select(&mut state, "panes.helpers");
         press(&mut state, Enter);
+        assert_eq!(finish_save(&mut state), InputResult::Changed);
         let text = status(&state);
         let cause = text.find("os error").expect("the cause");
         // Windows fails creating the directory, Linux already reading the file.
@@ -1995,9 +2275,11 @@ mod tests {
         assert!(render(&mut state, 80, 24).contains("Given with --config"));
         select(&mut state, "theme");
         press(&mut state, Enter);
+        assert_eq!(finish_save(&mut state), InputResult::Changed);
         assert_eq!(state.settings.theme.as_deref(), Some("ansi"));
         select(&mut state, "layout.two_columns_width");
         press(&mut state, Right);
+        assert_eq!(finish_save(&mut state), InputResult::Changed);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "# synthetic\ntheme = \"ansi\" # mine\n\n[layout]\n# wide\ntwo_columns_width = 180\n"

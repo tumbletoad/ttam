@@ -488,8 +488,6 @@ a saved sign-in, the process list or the configuration file. A step without a na
 - A long-running mode that hangs before its first view, page or line says nothing.
 - A command that hangs while it writes its output says nothing and ends nothing.
 - A laptop that slept during a read can look like a hang, so a one-shot command may give up once.
-- Saving a setting on the settings page waits for the save, so a save to a configuration folder
-  that hangs freezes the live view's input until it returns.
 
 ## Configuration
 
@@ -564,12 +562,17 @@ in the file, its value, a short description and `●` with the default when the 
 | `r` or Delete | reset to the default by removing the key, with the comment lines right above it |
 | `s` or Esc | close the page |
 
-The theme, `[panes]` and `[layout]` apply at once. `interval_seconds`, the `[usage]` keys and the
+The theme, `[panes]` and `[layout]` apply once saved. `interval_seconds`, the `[usage]` keys and the
 provider keys apply at the next start and are marked "restart to apply". A provider's `homes` is
 shown but edited by hand. Command-line options still win for the current run, except `--theme`,
 which a theme picked on the page replaces.
 
-Each change is saved at once and checked with the rules TTAM applies at start. The file is read
+Saving starts when you accept a change. While **Saving** shows you can browse settings or
+press Esc to return to the monitor. Wait for the save to finish before making another edit.
+Press `q` to quit after a successful save, or `q` again to quit now and risk losing that change.
+A failed save preserves your draft. If you left the page, press `s` to return to it.
+
+TTAM checks each change with the rules it applies at start. The file is read
 again, the one key is set or removed, and comments, key order and formatting elsewhere stay. The
 result goes to a temporary file that is then renamed over the file, so a failed write never
 leaves a truncated file. A hand edit made since start is kept. An invalid value, or a file that

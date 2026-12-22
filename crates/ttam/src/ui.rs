@@ -646,13 +646,21 @@ fn event_loop(
                         InputResult::Changed => dirty = true,
                         InputResult::Ignored => {}
                     }
-                    if let Some(theme) = state.settings.theme.take() {
-                        apply_theme(&mut ctx, &theme, &mut auto);
-                    }
                 }
                 Event::Resize(_, _) => dirty = true,
                 _ => {}
             }
+        }
+        // A failed save can reopen an editor. Finish handling the key
+        // intended for the old page before replacing it.
+        match state.poll_save(now_ms()) {
+            InputResult::Quit => return Ok(()),
+            InputResult::Changed => dirty = true,
+            InputResult::Ignored => {}
+        }
+        state.settings.start_save(crate::confirm::spawn);
+        if let Some(theme) = state.settings.theme.take() {
+            apply_theme(&mut ctx, &theme, &mut auto);
         }
     }
     Ok(())
@@ -2058,6 +2066,11 @@ impl UiState {
         }
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return InputResult::Quit;
+        }
+        if !self.searching
+            && let Some(result) = self.settings.quit_during_save(key.code)
+        {
+            return result;
         }
         if self.help {
             if key.code == KeyCode::Char('q') {
@@ -3737,6 +3750,7 @@ fn draw_footer(
         .message
         .as_ref()
         .map(|(text, _, role)| (clean(text), *role))
+        .or_else(|| state.settings.dashboard_notice(view.at_ms))
         .or_else(|| {
             state
                 .pane_hint
@@ -3750,6 +3764,8 @@ fn draw_footer(
     } else if state.kill.is_some() {
         keys.push(("y".into(), "kill".into(), u8::MAX));
         keys.push(("any other key".into(), "cancel".into(), u8::MAX));
+    } else if state.settings.quitting() {
+        keys.push(("q".into(), "quit now".into(), u8::MAX));
     } else if state.help {
         keys.push(("↑↓".into(), "scroll".into(), 5));
         keys.push(("any key".into(), "close".into(), u8::MAX));
@@ -3759,7 +3775,10 @@ fn draw_footer(
         if !state.settings.typing() {
             keys.push(("q".into(), "quit".into(), u8::MAX));
         }
-        if editing {
+        if state.settings.saving() {
+            keys.push(("Esc".into(), "back".into(), u8::MAX));
+            keys.push(("?".into(), "help".into(), 5));
+        } else if editing {
             keys.push(("Esc".into(), "cancel".into(), u8::MAX));
         } else {
             keys.push(("s Esc".into(), "close".into(), u8::MAX));
@@ -7753,8 +7772,7 @@ pub mod export {
         pub live_usage: LiveUsage,
         /// The configured panes and layout.
         pub layout: LayoutSettings,
-        /// The configuration file the settings page shows. Scenarios with a
-        /// save path never change a setting, so nothing is written.
+        /// A synthetic file. Only the live event loop services save requests.
         pub settings: SettingsSource,
         /// Included in the committed golden frames.
         pub golden: bool,
@@ -8371,8 +8389,7 @@ pub mod export {
             Scenario::new("dark-80x12-resized", demo.clone(), 80, 12)
                 .with(vec![Step::Select("Garden planner"), Step::Frame(120, 30)]),
         );
-        // The settings page. A synthetic file that is never written: these
-        // scenarios only select and start edits.
+        // The settings page, including a save still waiting for the disk.
         let file = SettingsSource {
             file: crate::config::ConfigFile {
                 origin: crate::config::ConfigOrigin::Default,
@@ -8387,6 +8404,20 @@ pub mod export {
             steps.extend_from_slice(more);
             steps
         };
+        for (w, h) in [(20, 5), (40, 12), (80, 24), (120, 40)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-settings-saving"), demo.clone(), w, h)
+                    .settings(file.clone())
+                    .with(open(4, &[Step::Key(Enter)]))
+                    .review(),
+            );
+        }
+        out.push(
+            Scenario::new("dark-100x24-saving-dashboard", demo.clone(), 100, 24)
+                .settings(file.clone())
+                .with(open(4, &[Step::Key(Enter), Step::Key(Esc)]))
+                .review(),
+        );
         out.push(
             Scenario::new("dark-120x40-settings", demo.clone(), 120, 40)
                 .settings(file.clone())
