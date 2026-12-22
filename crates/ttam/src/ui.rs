@@ -6649,10 +6649,10 @@ fn scroll_area(
     t: Theme,
 ) -> (Rect, Window) {
     let (outer, mut content) = panel_rects(body);
-    if let Some(header) = header
+    if let Some(header) = &header
         && content.height > 1
     {
-        put_line(buf, content.x, content.y, content.width as usize, &header);
+        put_line(buf, content.x, content.y, content.width as usize, header);
         content.y += 1;
         content.height -= 1;
     }
@@ -6671,7 +6671,14 @@ fn scroll_area(
     } else {
         let mut width = body.width as usize;
         if win.end - win.start < rows {
-            let mut range = format!("{}–{}/{}", win.start + 1, win.end, rows);
+            let mut range = format!("{}–{}/{rows}", win.start + 1, win.end);
+            // In a borderless table, prefer the sort shortcut to the first
+            // row number. At the smallest size only one process fits.
+            if header.is_some()
+                && (win.start + 1 == win.end || width_of(&title) + tw(&range) >= width)
+            {
+                range = format!("{}/{rows}", win.end);
+            }
             while hints && title.len() > 1 && width_of(&title) + tw(&range) >= width {
                 title.pop();
             }
@@ -13374,6 +13381,31 @@ mod tests {
         assert!(top.contains("41230") && top.contains("412M"), "{top}");
         key(&mut state, &s, KeyCode::Esc);
         assert_eq!(state.panel, Panel::None);
+    }
+
+    #[test]
+    fn resources_page_over_processes_without_counting_the_header() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        let page = |state: &mut UiState, range: &str| {
+            let view = resources_text(&s, state, 40, 9);
+            assert!(view.contains(range) && view.contains("PROCESS"), "{view}");
+            view
+        };
+        let first = page(&mut state, "1–4 of 15");
+        key(&mut state, &s, KeyCode::PageDown);
+        let second = page(&mut state, "4–7 of 15");
+        assert!(first.contains("5520") && second.contains("5520"));
+        key(&mut state, &s, KeyCode::PageUp);
+        assert_eq!(page(&mut state, "1–4 of 15"), first);
+        key(&mut state, &s, KeyCode::End);
+        key(&mut state, &s, KeyCode::Tab);
+        let by_mem = page(&mut state, "1–4 of 15");
+        assert!(by_mem.contains("MEM↓"), "{by_mem}");
+        key(&mut state, &s, KeyCode::End);
+        let last = resources_text(&s, &mut state, 20, 5);
+        assert!(last.contains("Tab") && last.contains("15/15"), "{last}");
     }
 
     #[test]

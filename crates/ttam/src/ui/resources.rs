@@ -355,7 +355,7 @@ pub(super) fn draw(
         plural(s.resources.len(), "host", "hosts"),
         plural(s.helpers.len(), "helper", "helpers")
     );
-    if width >= 45 && width_of(&title) + tw(&counts) <= width {
+    if width >= 48 && width_of(&title) + tw(&counts) <= width {
         title.push(seg(counts, t.s(Role::Subtle)));
         let total: Option<f32> = rows.iter().map(|p| p.cpu).sum();
         let mem = rows
@@ -367,9 +367,10 @@ pub(super) fn draw(
         }
     } else {
         title.push(seg(
-            format!(" · Tab {}", order.other().label()),
+            if width < 24 { " Tab" } else { " · Tab" },
             t.s(Role::Dim),
         ));
+        title.push(seg(format!(" {}", order.other().label()), t.s(Role::Dim)));
     }
     let (area, win) = scroll_area(
         buf,
