@@ -481,7 +481,7 @@ pub fn check_row(snapshot: &Snapshot, row_id: &str, lineage: &[u32]) -> Result<T
         Some((_, ProcessRole::Cli(provider))) if provider == agent.provider => {}
         Some((_, ProcessRole::Unknown)) => {
             return Err(Refusal::Unverified(
-                "this row's process arguments could not be read, so whether it is the agent's own CLI or a server that hosts other sessions is not known",
+                "this row's process mode is not known. Its arguments do not establish whether it is the agent's own CLI or a server that hosts other sessions",
                 "process mode not known",
             ));
         }
