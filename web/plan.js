@@ -421,26 +421,28 @@ function passedOf(window) {
   return length > 0 && left >= 0 && left <= length ? (length - left) / length : null;
 }
 
-/** A pace says nothing in a window's first tenth, and running out in its last tenth is no news. */
-const PACE_EDGE = 0.1;
-
 /**
  * When a window runs out at its average rate so far, where that is well
- * before its reset (crates/ttam/src/ui/plan.rs, runs_out).
+ * before its reset and no limit stops its use until later
+ * (crates/ttam/src/ui/plan.rs, runs_out).
  * @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs
  */
 function runsOut(entry, window, atMs) {
-  const { window_minutes: length } = window;
-  const passed = passedOf(window);
-  if (length === null || passed === null || passed < PACE_EDGE) return null;
-  const full = (passed * 100) / window.used_percent;
-  if (!(full > passed && full < 1 - PACE_EDGE) || ownLimit(entry) !== null) return null;
-  // A reached shorter window only pauses its use.
-  const over = windowsOf(entry, null).filter((w) => w.window_minutes !== null && w.window_minutes >= length);
-  if ([window, ...over].some((w) => markOf(entry, w, atMs)?.kind === "reached")) return null;
-  const at = window.observed_at_ms + Math.round((full - passed) * (length * 60_000));
-  return at > atMs ? at : null;
+  const { window_minutes: minutes, resets_at_ms: reset, used_percent: used } = window;
+  if (minutes === null || reset === null || used >= 100 || ownLimit(entry) !== null) return null;
+  const tenth = minutes * 6_000;
+  const start = reset - 10 * tenth;
+  const usedFor = window.observed_at_ms - start;
+  const at = start + Math.round((usedFor * 100) / used);
+  if (usedFor < tenth || at <= atMs || at >= reset - tenth) return null;
+  const scope = scopeOf(window);
+  const stops = (/** @type {UsageWindow} */ w) =>
+    (scopeOf(w) === null || sameScope(scopeOf(w), scope)) && spent(entry, w, atMs) && (w.resets_at_ms === null || w.resets_at_ms > at);
+  return entry.windows.some(stops) ? null : at;
 }
+
+/** Whether nothing is left of a running window: reached, or all of it used. @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs */
+const spent = (entry, window, atMs) => markOf(entry, window, atMs)?.kind === "reached" || (window.used_percent >= 100 && current(window, atMs));
 
 /** The entry's reached limit that is no window's: it repeats the reason of an account-wide window that runs. @param {AccountUsage} entry */
 function ownLimit(entry) {

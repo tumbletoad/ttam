@@ -882,8 +882,17 @@ mod tests {
         assert_eq!(out(&week(50.0, 50)), None);
         assert_eq!(out(&week(54.0, 50)), None);
         assert!(out(&week(56.0, 50)).is_some());
-        // Half used in 45% of the week runs out when 90% of it has passed.
+        // Half used in 45% of the week runs out when 90% of it has passed,
+        // and 32% of five hours in 86m24s at 270 minutes, to the
+        // millisecond: that is no forecast, and any sooner is one.
         assert_eq!(out(&week(50.0, 45)), None);
+        let mut entry = week(32.0, 0);
+        entry.windows[0].window_minutes = Some(300);
+        for (used_for, some) in [(5_184_000, false), (5_183_999, true)] {
+            entry.windows[0].resets_at_ms =
+                Some(entry.windows[0].observed_at_ms + 300 * MIN - used_for);
+            assert_eq!(out(&entry).is_some(), some, "{used_for}");
+        }
         // Too early in the week to go by.
         assert_eq!(out(&week(50.0, 9)), None);
         assert!(out(&week(50.0, 11)).is_some());
@@ -908,6 +917,15 @@ mod tests {
             entry.windows.insert(0, five);
             assert_eq!(out(&entry).as_deref(), Some("21h"));
         }
+        // But the week does not run out within that pause.
+        let mut entry = week(99.0, 50);
+        assert_eq!(out(&entry).as_deref(), Some("50m"));
+        let mut five = window(None, 100.0, 300, Some(NOW + 150 * MIN), NOW);
+        entry.windows.insert(0, five.clone());
+        assert_eq!(out(&entry), None);
+        five.resets_at_ms = Some(NOW + 40 * MIN);
+        entry.windows[0] = five;
+        assert_eq!(out(&entry).as_deref(), Some("50m"));
         // A reached week stops the five hours' and a model's.
         let mut entry = scoped.clone();
         entry
@@ -922,6 +940,15 @@ mod tests {
         entry.windows[2] = week(100.0, 50).windows.remove(0);
         entry.windows[2].limited = Some("weekly_limit".into());
         assert_eq!(outs(&entry), [false, false, false]);
+        // Also where the provider only says that all of it is used, and a
+        // model family's own week those of that family alone.
+        entry.windows[2].limited = None;
+        assert_eq!(outs(&entry), [false, false, false]);
+        for (scope, some) in [("Fable", false), ("Sonnet", true)] {
+            entry.windows[1].scope = Some("Fable".into());
+            entry.windows[2].scope = Some(scope.into());
+            assert_eq!(outs(&entry)[1], some, "{scope}");
+        }
         // An old reading whose forecast has passed.
         let mut entry = fast;
         entry.windows[0].observed_at_ms -= 22 * 60 * MIN;

@@ -1108,13 +1108,27 @@ fn resolved() -> Snapshot {
     let mut named = codex("named", Some(MIN), 100.0);
     named.status.limited = Some("seven_day".into());
     // Fast weeks: one whose use a reached five-hour limit only pauses, one
-    // that its account's own limit stops, and one that would run out when
-    // exactly nine tenths of it have passed. A reached week stops the fast
-    // five hours beside it.
+    // that would run out within that pause, one that its account's own limit
+    // stops, and one that would run out when exactly nine tenths of it have
+    // passed, as five hours in `exact` would. A reached week stops the fast
+    // five hours beside it, as does a model family's week in `family`, whose
+    // provider only says that all of it is used.
     let mut paused = codex("paused", Some(MIN), 90.0);
     paused.windows[0].used_percent = 100.0;
     paused.windows[0].limited = Some("five_hour".into());
     paused.status.limited = Some("five_hour".into());
+    let mut within = codex("within", Some(MIN), 99.9);
+    within.windows[0] = paused.windows[0].clone();
+    within.status = paused.status.clone();
+    let mut exact = codex("exact", Some(0), 10.0);
+    exact.windows[0].used_percent = 32.0;
+    exact.windows[0].resets_at_ms = Some(NOW + 300 * MIN - 5_184_000);
+    let mut family = codex("family", Some(0), 100.0);
+    family.windows[0].used_percent = 70.0;
+    family.windows[0].resets_at_ms = ahead(2 * HOUR);
+    for window in &mut family.windows {
+        window.scope = Some("Gemini".into());
+    }
     let mut stopped = codex("stopped", Some(MIN), 100.0);
     stopped.windows[0].used_percent = 90.0;
     stopped.windows[0].resets_at_ms = ahead(2 * HOUR);
@@ -1178,6 +1192,9 @@ fn resolved() -> Snapshot {
         reached_older,
         named,
         paused,
+        within,
+        exact,
+        family,
         stopped,
         edge,
         own,

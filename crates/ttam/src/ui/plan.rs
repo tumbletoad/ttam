@@ -639,29 +639,37 @@ pub(super) fn passed(window: &UsageWindow) -> Option<f64> {
     (length > 0 && left <= length).then(|| (length - left) as f64 / length as f64)
 }
 
-/// A pace says nothing in a window's first tenth, and running out in its
-/// last tenth is no news.
-const PACE_EDGE: f64 = 0.1;
-
 /// When a window runs out, if its use goes on at its average rate since the
-/// window began, where that is well before its reset. `None` while nothing
-/// can use it until that reset: it is reached, or the account's own limit is,
-/// or an account-wide window at least as long. A reached shorter window only
-/// pauses its use.
+/// window began. A rate says nothing in a window's first tenth, and running
+/// out in its last tenth is no news. `None` too while a limit keeps the
+/// account from using it until after that time: a spent window of its own
+/// scope or of the whole account, or the account's own limit.
 pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -> Option<u64> {
-    let passed = passed(window).filter(|&passed| passed >= PACE_EDGE)?;
-    let full = passed * 100.0 / window.used_percent;
-    if !(full > passed && full < 1.0 - PACE_EDGE) || own_limit(entry).is_some() {
+    let length = window.window_minutes?.checked_mul(60_000)?;
+    let reset = window.resets_at_ms?;
+    let start = reset.checked_sub(length)?;
+    let used_for = window.observed_at_ms.checked_sub(start)?;
+    let tenth = length / 10;
+    if used_for < tenth || window.used_percent >= 100.0 || own_limit(entry).is_some() {
         return None;
     }
-    let mut over = windows_of(entry, None).filter(|w| w.window_minutes >= window.window_minutes);
-    let stopped = |w: &UsageWindow| matches!(mark(entry, w, at_ms), Some(Mark::Reached(_)));
-    if stopped(window) || over.any(stopped) {
-        return None;
-    }
-    let length = window.window_minutes? as f64 * 60_000.0;
-    let at = window.observed_at_ms + ((full - passed) * length).round() as u64;
-    (at > at_ms).then_some(at)
+    let full_after = (used_for as f64 * 100.0 / window.used_percent).round();
+    let at = start.saturating_add(full_after as u64);
+    let scope = scope_of(window);
+    let stops = |w: &UsageWindow| {
+        let theirs = scope_of(w);
+        (theirs.is_none() || same_scope(theirs.as_deref(), scope.as_deref()))
+            && spent(entry, w, at_ms)
+            && w.resets_at_ms.is_none_or(|reset| reset > at)
+    };
+    (at > at_ms && at < reset - tenth && !entry.windows.iter().any(stops)).then_some(at)
+}
+
+/// Whether nothing is left of a running window: its provider says it is
+/// reached, or, as not every provider says so, all of it is used.
+fn spent(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -> bool {
+    matches!(mark(entry, window, at_ms), Some(Mark::Reached(_)))
+        || window.used_percent >= 100.0 && window.current(at_ms)
 }
 
 /// The entry's reached limit that is no window's: the account's own
