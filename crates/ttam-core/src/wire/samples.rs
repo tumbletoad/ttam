@@ -265,6 +265,7 @@ fn unknown_row() -> Agent {
         activity: Activity::Idle,
         activity_source: "synthetic activity".into(),
         activity_since_ms: Some(NOW + 3_000),
+        timeline: Vec::new(),
         evidence: "synthetic evidence".into(),
         project: Some(style.path("projects/synthetic-project")),
         surface: None,
@@ -589,12 +590,13 @@ fn json_samples_include_the_query_conversations() {
 /// recorded pass observed lies after it.
 #[test]
 fn the_recorded_passes_observed_nothing_after_they_finished() {
-    const OBSERVED: [&str; 6] = [
+    const OBSERVED: [&str; 7] = [
         "activity_since_ms",
         "at_ms",
         "last_activity_ms",
         "observed_at_ms",
         "context_observed_at_ms",
+        "since_ms",
         "started_at_ms",
     ];
     fn later(value: &serde_json::Value, captured: u64, path: &str, found: &mut Vec<String>) {

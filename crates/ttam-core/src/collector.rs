@@ -482,6 +482,7 @@ struct Seen {
     since_ms: Option<u64>,
     /// The last pass that read the row, which a held row outlives.
     read_ms: u64,
+    timeline: Vec<Stretch>,
     provider: Provider,
     model: Option<String>,
     effort: Option<String>,
@@ -492,6 +493,59 @@ struct Seen {
     thread: Option<Thread>,
     /// Whether T3 Code hosts the row.
     hosted: bool,
+}
+
+/// How far back a timeline goes.
+const TIMELINE_MS: u64 = 60 * 60 * 1000;
+/// At most this many stretches of a row are kept and sent.
+const STRETCHES_MAX: usize = 100;
+
+/// What a row did up to the pass at `at_ms`, which read it as `seen`, after
+/// `old` of an earlier pass. Time in which no pass read the row is unknown,
+/// unless its provider says that its state has lasted since.
+fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, gap: bool) -> Vec<Stretch> {
+    let mut timeline = old.map_or_else(Vec::new, |old| old.timeline.clone());
+    let now = Stretch {
+        activity: seen.activity,
+        since_ms: seen.since_ms.unwrap_or(at_ms),
+    };
+    let unread = old
+        .filter(|old| gap || !lately(old.read_ms, at_ms))
+        .map(|old| Stretch {
+            activity: Activity::Unknown,
+            since_ms: old.read_ms,
+        })
+        .filter(|unread| unread.since_ms < now.since_ms);
+    for next in unread.into_iter().chain([now]) {
+        // A provider's record can date a change before the pass that saw it.
+        while timeline
+            .last()
+            .is_some_and(|last| last.since_ms >= next.since_ms)
+        {
+            timeline.pop();
+        }
+        if timeline
+            .last()
+            .is_none_or(|last| last.activity != next.activity)
+        {
+            timeline.push(next);
+        }
+    }
+    let start = at_ms.saturating_sub(TIMELINE_MS);
+    let over = timeline
+        .iter()
+        .skip(1)
+        .take_while(|next| next.since_ms <= start);
+    let over = over
+        .count()
+        .max(timeline.len().saturating_sub(STRETCHES_MAX));
+    timeline.drain(..over);
+    timeline
+}
+
+/// Whether the time from `then` to `at_ms` is no gap.
+fn lately(then: u64, at_ms: u64) -> bool {
+    at_ms.saturating_sub(then) <= DEFAULT_GAP.as_millis() as u64
 }
 
 impl Seen {
@@ -618,6 +672,7 @@ impl History {
                     activity: a.activity,
                     since_ms: a.activity_since_ms.filter(|&at| at <= at_ms),
                     read_ms: at_ms,
+                    timeline: Vec::new(),
                     provider: a.provider,
                     model: a.model.clone(),
                     effort: a.effort.clone(),
@@ -688,18 +743,28 @@ impl History {
         // new, or that the last passes could not tell or read, may have
         // begun long before.
         if let Some(previous) = previous.as_ref().filter(|_| !gap) {
-            let lately = |at: u64| at_ms.saturating_sub(at) <= DEFAULT_GAP.as_millis() as u64;
             for agent in agents {
                 let Some(seen) = current.get_mut(&agent.id) else {
                     continue;
                 };
                 seen.since_ms = seen.since_ms.or_else(|| match previous.get(&agent.id) {
-                    Some(old) if old.activity == Activity::Unknown || !lately(old.read_ms) => None,
+                    Some(old)
+                        if old.activity == Activity::Unknown || !lately(old.read_ms, at_ms) =>
+                    {
+                        None
+                    }
                     Some(old) if old.activity == seen.activity => old.since_ms,
                     Some(_) => Some(at_ms),
-                    None => agent.started_at_ms.is_some_and(lately).then_some(at_ms),
+                    None => agent
+                        .started_at_ms
+                        .is_some_and(|then| lately(then, at_ms))
+                        .then_some(at_ms),
                 });
             }
+        }
+        for (id, seen) in &mut current {
+            let old = previous.as_ref().and_then(|rows| rows.get(id));
+            seen.timeline = timeline(old, seen, at_ms, gap);
         }
         // A row often has no model yet in the pass that first shows it.
         for event in self.events.iter_mut().filter(|e| e.model.is_none()) {
@@ -747,16 +812,15 @@ impl History {
         self.rows = Some(current);
     }
 
-    /// Date the state of each row of the pass just observed. Nothing dates
-    /// an unknown one.
+    /// Date the state of each row of the pass just observed, and tell its
+    /// last hour. Nothing dates an unknown state.
     pub(crate) fn date(&self, agents: &mut [Agent]) {
         for agent in agents {
-            agent.activity_since_ms = self
-                .rows
-                .as_ref()
-                .and_then(|rows| rows.get(&agent.id))
+            let seen = self.rows.as_ref().and_then(|rows| rows.get(&agent.id));
+            agent.activity_since_ms = seen
                 .filter(|_| agent.activity != Activity::Unknown)
                 .and_then(|seen| seen.since_ms);
+            agent.timeline = seen.map_or_else(Vec::new, |seen| seen.timeline.clone());
         }
     }
 
@@ -3589,6 +3653,96 @@ mod tests {
         assert_eq!(pass(1_200, false, Working, None), Some(1_200));
         assert_eq!(pass(90_000, true, Working, None), None, "after a gap");
         assert_eq!(pass(90_100, false, Working, None), None);
+    }
+
+    /// The first row of the demo after passes that read it as each of
+    /// `passes`: when, after a gap or not, its activity and its record of it.
+    fn timeline_of(passes: &[(u64, bool, Activity, Option<u64>)]) -> Vec<(Activity, u64)> {
+        let mut history = History::default();
+        let mut rows = crate::demo::snapshot().agents;
+        rows.truncate(1);
+        for &(at_ms, gap, activity, recorded) in passes {
+            rows[0].activity = activity;
+            rows[0].activity_since_ms = recorded;
+            history.observe(&rows, at_ms, gap, &Held::default(), &Paused::default());
+            history.date(&mut rows);
+        }
+        let stretches = rows[0].timeline.iter();
+        stretches.map(|s| (s.activity, s.since_ms)).collect()
+    }
+
+    #[test]
+    fn a_timeline_joins_what_passes_saw_with_what_the_provider_records() {
+        use Activity::{Idle, Unknown, Waiting, Working};
+        let mut passes = vec![
+            (100, false, Working, None),
+            (200, false, Working, None),
+            (300, false, Waiting, None),
+        ];
+        assert_eq!(timeline_of(&passes), [(Working, 100), (Waiting, 300)]);
+        // The record dates the approval request before the pass that saw it.
+        passes.push((400, false, Waiting, Some(290)));
+        assert_eq!(timeline_of(&passes), [(Working, 100), (Waiting, 290)]);
+        // One turn after another is one time of work.
+        passes.push((500, false, Working, Some(450)));
+        passes.push((600, false, Working, Some(590)));
+        passes.push((700, false, Unknown, None));
+        passes.push((800, false, Idle, None));
+        assert_eq!(
+            timeline_of(&passes)[2..],
+            [(Working, 450), (Unknown, 700), (Idle, 800)]
+        );
+        // What was known before is one state with what the record says now.
+        passes.push((900, false, Working, Some(650)));
+        assert_eq!(timeline_of(&passes)[2..], [(Working, 450)]);
+    }
+
+    #[test]
+    fn time_in_which_no_pass_read_a_row_is_unknown_in_its_timeline() {
+        use Activity::{Idle, Unknown, Working};
+        let after = |recorded| {
+            let passes = [
+                (100, false, Working, None),
+                (900_000, true, Working, recorded),
+            ];
+            timeline_of(&passes)
+        };
+        assert_eq!(after(None), [(Unknown, 100), (Working, 900_000)]);
+        assert_eq!(after(Some(90)), [(Working, 90)]);
+        let passes = [
+            (100, false, Working, None),
+            (5_000, false, Working, None),
+            (900_000, true, Idle, Some(600_000)),
+        ];
+        assert_eq!(
+            timeline_of(&passes),
+            [(Working, 100), (Unknown, 5_000), (Idle, 600_000)]
+        );
+    }
+
+    #[test]
+    fn a_timeline_is_an_hour_and_bounded() {
+        use Activity::{Idle, Working};
+        const HOUR: u64 = 3_600_000;
+        let each = |step: u64| {
+            let passes: Vec<_> = (0..=2 * HOUR / step)
+                .map(|i| {
+                    (
+                        i * step,
+                        false,
+                        if i % 2 == 0 { Working } else { Idle },
+                        None,
+                    )
+                })
+                .collect();
+            timeline_of(&passes)
+        };
+        let slow = each(50_000);
+        assert_eq!(slow.len(), 73);
+        assert!(slow[0].1 <= HOUR && slow[1].1 > HOUR, "{slow:?}");
+        let fast = each(10_000);
+        assert_eq!(fast.len(), STRETCHES_MAX);
+        assert_eq!(fast.last(), Some(&(Working, 2 * HOUR)));
     }
 
     /// A row that appears is dated only when it is new, and one of a home
