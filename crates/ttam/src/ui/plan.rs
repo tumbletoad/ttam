@@ -224,6 +224,25 @@ pub(super) fn window_state(window: Option<&UsageWindow>, at_ms: u64) -> WindowSt
     WindowState::Used(window.used_percent, window.resets_at_ms.map(|r| r - at_ms))
 }
 
+/// Keep whole percentages within the four cells shared by PLAN and the
+/// group line, without rounding away the last fraction of a window.
+pub(super) fn usage_share(pct: f64) -> String {
+    match pct.round_ties_even() as u8 {
+        0 if pct > 0.0 => "<1%".into(),
+        100 if pct < 100.0 => ">99%".into(),
+        whole => format!("{whole}%"),
+    }
+}
+
+fn detailed_share(pct: f64) -> String {
+    let text = format!("{:.1}%", pct.abs());
+    match text.as_str() {
+        "0.0%" if pct > 0.0 => "<0.1%".into(),
+        "100.0%" if pct < 100.0 => ">99.9%".into(),
+        _ => text,
+    }
+}
+
 fn window_label(minutes: u64) -> String {
     match minutes {
         0 => String::new(),
@@ -779,7 +798,7 @@ impl GroupUsage {
                 let style = if reached { t.bold(role) } else { t.s(role) };
                 let reset = reset_in.map(age).unwrap_or_default();
                 (
-                    seg(format!("{:>4}", format!("{pct:.0}%")), style),
+                    seg(format!("{:>4}", usage_share(pct)), style),
                     seg(format!("{reset:<5}"), t.s(Role::Dim)),
                 )
             }
@@ -1171,7 +1190,7 @@ pub(super) fn account_details(
                 None => "reset since the reading · reset time unknown".to_owned(),
             },
             (WindowState::Used(pct, Some(left)), Some(w)) => {
-                let mut text = format!("{pct:.1}% used{}", recent_use(w));
+                let mut text = format!("{} used{}", detailed_share(pct), recent_use(w));
                 if let Some(passed) = passed(w) {
                     text.push_str(&format!(", {} of the time passed", whole_share(passed)));
                 }
@@ -1185,7 +1204,9 @@ pub(super) fn account_details(
                 }
                 text
             }
-            (WindowState::Used(pct, None), _) => format!("{pct:.1}% used · reset time unknown"),
+            (WindowState::Used(pct, None), _) => {
+                format!("{} used · reset time unknown", detailed_share(pct))
+            }
             _ => "—".to_owned(),
         };
         if let Some(window) = window {
@@ -1464,7 +1485,10 @@ mod tests {
         ] {
             rows[0].windows[0].used_percent = used;
             let text = usage_text(&rows);
-            assert!(text.contains(&format!("5h        {display} used,")), "{used}: {text}");
+            assert!(
+                text.contains(&format!("5h        {display} used,")),
+                "{used}: {text}"
+            );
         }
     }
 

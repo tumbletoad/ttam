@@ -159,6 +159,16 @@ function windowState(window, atMs) {
   return { kind: "used", percent: used, resetIn: window.resets_at_ms === null ? null : window.resets_at_ms - atMs };
 }
 
+/** A window's share, keeping a partial reading distinct from empty and full.
+ * @param {number} percent @param {0 | 1} digits
+ */
+function usageShare(percent, digits) {
+  const text = fixed(percent, digits);
+  if (percent > 0 && (text === "0" || text === "0.0")) return digits === 0 ? "<1%" : "<0.1%";
+  if (percent < 100 && (text === "100" || text === "100.0")) return digits === 0 ? ">99%" : ">99.9%";
+  return `${text}%`;
+}
+
 /** The period a reached limit's reason names (crates/ttam-core/src/model.rs, Period::named_by). @param {string} reason @returns {Period | null} */
 function periodNamed(reason) {
   const words = asciiLower(trim(reason));
@@ -521,7 +531,7 @@ function limitOf(entry, label, title, window, atMs) {
   /** @type {[Seg[], Seg, Seg]} */
   let parts;
   if (state.kind === "used") {
-    const share = `${fixed(state.percent, 0)}%`.padStart(4);
+    const share = usageShare(state.percent, 0).padStart(4);
     parts = [tick(meter(state.percent / 100, METER), window === null || reached ? null : passedOf(window)), reached ? seg(share, "text", "bold") : seg(share, "text"), seg((state.resetIn === null ? "" : age(state.resetIn)).padEnd(5), "dim")];
   } else if (state.kind === "reset") parts = [[seg("━".repeat(METER), "track", "drawn")], seg("   –", "shade"), seg("reset", "shade")];
   else parts = [[dashed], state.kind === "missing" ? seg("   —", "shade") : seg("   ?", "dim"), blank("     ")];
@@ -624,7 +634,7 @@ function groupUsageOf(account, homeId, providers, atMs) {
   let figure;
   if (state.kind === "used") {
     const role = severity(state.percent / 100);
-    const share = `${fixed(state.percent, 0)}%`.padStart(4);
+    const share = usageShare(state.percent, 0).padStart(4);
     figure = [reached ? seg(share, role, "bold") : seg(share, role), seg((state.resetIn === null ? "" : age(state.resetIn)).padEnd(5), "dim")];
   } else if (state.kind === "reset") figure = [seg("   –", "shade"), seg("reset", "shade")];
   else figure = [state.kind === "invalid" ? seg("   ?", "dim") : blank("    "), blank("     ")];
@@ -783,11 +793,11 @@ function detailsOf(account, providers, atMs) {
     if (shown.kind === "missing") text = "no reading";
     else if (shown.kind === "invalid") text = "unreadable percentage";
     else if (shown.kind === "reset") text = resetAt === null ? "reset since the reading · reset time unknown" : `window restarted at ${at} · the cached figure no longer applies`;
-    else if (window === null || shown.resetIn === null) text = `${fixed(shown.percent, 1)}% used · reset time unknown`;
+    else if (window === null || shown.resetIn === null) text = `${usageShare(shown.percent, 1)} used · reset time unknown`;
     else {
       const passed = passedOf(window);
       const out = runsOut(entry, window, atMs);
-      text = `${fixed(shown.percent, 1)}% used${recentUse(window)}${passed === null ? "" : `, ${wholeShare(passed)} of the time passed`} · resets in ${age(shown.resetIn)} (${at})`;
+      text = `${usageShare(shown.percent, 1)} used${recentUse(window)}${passed === null ? "" : `, ${wholeShare(passed)} of the time passed`} · resets in ${age(shown.resetIn)} (${at})`;
       if (out !== null) {
         const rate = out.over === null ? "its average rate" : `its rate over ${age(out.over)}`;
         text += ` · at ${rate} runs out in ${age(out.at - atMs)} (${absoluteUtc(out.at)})`;

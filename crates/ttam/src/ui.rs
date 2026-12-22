@@ -8528,6 +8528,15 @@ pub mod export {
         snapshot
     }
 
+    pub(super) fn with_fractional_usage(mut demo: Snapshot) -> Snapshot {
+        let windows = &mut demo.account_usage[0].windows;
+        windows[0].used_percent = 0.01;
+        windows[1].used_percent = 99.99;
+        windows[2].used_percent = 99.99;
+        windows[2].resets_at_ms = None;
+        demo
+    }
+
     /// The standard review set, frozen at [`ttam_core::demo::FROZEN_NOW_MS`].
     pub fn scenarios() -> Vec<Scenario> {
         use KeyCode::*;
@@ -8641,6 +8650,14 @@ pub mod export {
         for (w, h) in [(100, 30), (120, 40), (240, 60)] {
             out.push(Scenario::new(format!("dark-{w}x{h}"), demo.clone(), w, h).review());
         }
+        let partial = with_fractional_usage(demo.clone());
+        out.push(Scenario::new("dark-60x20-partial", partial.clone(), 60, 20).review());
+        out.push(Scenario::new("dark-160x50-partial", partial.clone(), 160, 50).review());
+        out.push(
+            Scenario::new("dark-100x32-partial-usage", partial, 100, 32)
+                .with(vec![Step::Key(Char('U'))])
+                .review(),
+        );
         // PLAN with every state of a reading, two homes of one account, a
         // line read before its account's, a reached limit and an account's
         // own; and a scope far longer than a block.
@@ -12399,20 +12416,9 @@ mod tests {
         }
     }
 
-    fn fractional_usage() -> Snapshot {
-        let mut s = demo();
-        s.account_usage.truncate(1);
-        let windows = &mut s.account_usage[0].windows;
-        windows[0].used_percent = 0.01;
-        windows[1].used_percent = 99.99;
-        windows[2].used_percent = 99.99;
-        windows[2].resets_at_ms = None;
-        s
-    }
-
     #[test]
     fn fractional_usage_stays_distinct_from_empty_and_full_in_the_terminal() {
-        let s = fractional_usage();
+        let s = export::with_fractional_usage(demo());
         for width in [60, 120] {
             let group = group_line(&s, width, "CLAUDE CODE");
             assert!(group.contains("week >99%"), "{group}");
@@ -12428,7 +12434,7 @@ mod tests {
 
     #[test]
     fn fractional_usage_in_both_reports_matches_the_detailed_view() {
-        let s = fractional_usage();
+        let s = export::with_fractional_usage(demo());
         for report in [format_once(&s), usage_text(&s, NOW)] {
             assert!(report.contains("5h        <0.1% used"), "{report}");
             assert_eq!(report.matches(">99.9% used").count(), 2, "{report}");

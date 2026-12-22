@@ -66,7 +66,7 @@ impl Limit {
                         window.and_then(passed).filter(|_| !reached),
                         t,
                     ),
-                    seg(format!("{:>4}", format!("{pct:.0}%")), style),
+                    seg(format!("{:>4}", plan::usage_share(pct)), style),
                     seg(
                         format!("{:<5}", reset_in.map(age).unwrap_or_default()),
                         t.s(Role::Dim),
