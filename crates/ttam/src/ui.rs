@@ -11173,14 +11173,16 @@ mod tests {
     /// Rounding makes no running limit's time read as none or all of it.
     #[test]
     fn a_running_limit_has_some_of_its_time_behind_it_and_some_left() {
-        const MIN: u64 = 60_000;
+        const WEEK: u64 = 10_080 * 60_000;
+        // Half a percent of the week, where the rounding turns.
+        const HALF: u64 = WEEK / 200;
         for (left, said) in [
-            (10_080 * MIN, "under 1%"),
-            (10_040 * MIN, "under 1%"),
-            (10_020 * MIN, "1%"),
-            (60 * MIN, "99%"),
-            (40 * MIN, "over 99%"),
-            (5 * MIN, "over 99%"),
+            (WEEK, "under 1%"),
+            (WEEK - HALF, "under 1%"),
+            (WEEK - HALF - 1, "1%"),
+            (HALF + 1, "99%"),
+            (HALF, "over 99%"),
+            (60_000, "over 99%"),
         ] {
             let mut s = demo();
             let week = &mut s.account_usage[0].windows[1];
