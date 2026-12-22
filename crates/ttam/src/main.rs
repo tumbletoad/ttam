@@ -506,7 +506,7 @@ fn run() -> Result<()> {
         plain: cli.plain,
         layout: config.layout.clone(),
         theme: config.theme.clone(),
-        live_usage: ui::LiveUsage::of(&config),
+        live_usage: ui::LiveUsage::of(&config, cli.demo),
         refresh_usage: refresh_usage.clone(),
         usage_drawn: usage_drawn.clone(),
         settings: ui::SettingsSource::of(&config),

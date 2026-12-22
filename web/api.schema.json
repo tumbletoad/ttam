@@ -15,6 +15,7 @@
         "quiet_after_ms",
         "home",
         "live_usage",
+        "legend",
         "providers",
         "graceful"
       ],
@@ -37,7 +38,11 @@
           "$ref": "../schemas/snapshot-v8.schema.json#/$defs/NullableString",
           "description": "The user's home directory, for shortening paths. null when it is not known."
         },
-        "live_usage": { "$ref": "#/$defs/LiveUsage" },
+        "live_usage": {
+          "type": "string",
+          "description": "Whether the collector asks for account usage, in words for display: whose, or how to turn it on."
+        },
+        "legend": { "$ref": "#/$defs/Legend" },
         "providers": {
           "type": "array",
           "items": { "$ref": "#/$defs/ProviderInfo" },
@@ -58,17 +63,31 @@
         "since_ms": { "$ref": "../schemas/snapshot-v8.schema.json#/$defs/SafeUInt", "description": "As the waiting line's." }
       }
     },
-    "LiveUsage": {
+    "Legend": {
       "type": "object",
-      "description": "Whose account usage the collector queries live.",
-      "required": ["on", "enabled"],
+      "description": "The terminal help's states and terms.",
+      "required": ["states", "terms"],
       "properties": {
-        "on": { "type": "boolean", "description": "The master switch." },
-        "enabled": {
-          "type": "object",
-          "additionalProperties": { "type": "boolean" },
-          "description": "Whether each provider is asked while `on` is true, by provider id: its usage is on, and so is a kind of route that asks it."
-        }
+        "states": { "type": "array", "items": { "$ref": "#/$defs/LegendState" } },
+        "terms": { "type": "array", "items": { "$ref": "#/$defs/LegendTerm" } }
+      }
+    },
+    "LegendState": {
+      "type": "object",
+      "required": ["mark", "word", "role", "text"],
+      "properties": {
+        "mark": { "type": "string", "description": "The mark before the state's word." },
+        "word": { "type": "string" },
+        "role": { "type": "string", "description": "The role that colours both, a name of the page's theme." },
+        "text": { "type": "string", "description": "What the state says of a session." }
+      }
+    },
+    "LegendTerm": {
+      "type": "object",
+      "required": ["term", "text"],
+      "properties": {
+        "term": { "type": "string" },
+        "text": { "type": "string" }
       }
     },
     "ProviderInfo": {
