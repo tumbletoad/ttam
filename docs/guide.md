@@ -145,7 +145,8 @@ Missing data is unavailable, never zero. A window past its reset no longer shows
 state that took most of it, and beside it how long the row worked and how long it waited for you.
 Codex and Antigravity record no wait, so theirs counts as work. The table leaves out columns to make
 room, as in a narrower window, and a second `t` brings them back. The line above the table adds up
-the sessions, without their subagents. The browser page shows the same as a pane.
+the sessions, without their subagents, and with a filter only those that match. The browser page
+shows the same as a pane.
 
 A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
