@@ -361,15 +361,7 @@ impl Collector {
         self.sign_ins
             .same_accounts(&homes, &mut looks, &mut snapshot.account_usage);
         snapshot.captured_at_ms = captured;
-        self.history.observe(
-            &snapshot.agents,
-            snapshot.captured_at_ms,
-            gap,
-            &held,
-            &paused,
-        );
-        self.history.date(&mut snapshot.agents);
-        snapshot.events = self.history.events();
+        self.history.record(&mut snapshot, gap, &held, &paused);
         snapshot.collection_ms = began.elapsed().as_millis() as u64;
         self.settling = settles(self.generation, gap, incomplete);
         self.finished = Some(Instant::now());
@@ -592,6 +584,20 @@ impl History {
         snapshot.promptless = promptless;
     }
 
+    /// Take a complete pass into the history, and give it what the history
+    /// knows: its events, and when the state of each row began.
+    pub(crate) fn record(
+        &mut self,
+        snapshot: &mut Snapshot,
+        gap: bool,
+        held: &Held,
+        paused: &Paused,
+    ) {
+        self.observe(&snapshot.agents, snapshot.captured_at_ms, gap, held, paused);
+        self.date(&mut snapshot.agents);
+        snapshot.events = self.events();
+    }
+
     /// Compare the verified rows of a complete pass, observed at `at_ms`,
     /// with those kept, and keep them for the next. The first pass has none
     /// to compare with, and a pass after a gap records nothing either. The
@@ -686,9 +692,12 @@ impl History {
         });
         // A pass dates only a state it saw begin. One in a row that is not
         // new, or that the last passes could not tell or read, may have
-        // begun long before.
+        // begun long before. After the clock went back nothing is recent.
         if let Some(previous) = previous.as_ref().filter(|_| !gap) {
-            let lately = |at: u64| at_ms.saturating_sub(at) <= DEFAULT_GAP.as_millis() as u64;
+            let lately = |at: u64| {
+                let ago = at_ms.checked_sub(at);
+                ago.is_some_and(|ms| ms <= DEFAULT_GAP.as_millis() as u64)
+            };
             for agent in agents {
                 let Some(seen) = current.get_mut(&agent.id) else {
                     continue;
@@ -3589,6 +3598,9 @@ mod tests {
         assert_eq!(pass(1_200, false, Working, None), Some(1_200));
         assert_eq!(pass(90_000, true, Working, None), None, "after a gap");
         assert_eq!(pass(90_100, false, Working, None), None);
+        assert_eq!(pass(90_200, false, Idle, None), Some(90_200));
+        assert_eq!(pass(80_000, false, Idle, None), None, "the clock went back");
+        assert_eq!(pass(80_100, false, Working, None), Some(80_100));
     }
 
     /// A row that appears is dated only when it is new, and one of a home
@@ -3610,6 +3622,7 @@ mod tests {
         };
         assert_eq!(since(Some(NOW - 2_000)), Some(NOW));
         assert_eq!(since(Some(NOW - 3_600_000)), None);
+        assert_eq!(since(Some(NOW + 500_000)), None, "by another clock");
         assert_eq!(since(None), None);
 
         let held_for = |ms: u64| {
