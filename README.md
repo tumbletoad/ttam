@@ -101,6 +101,7 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 | Key | Action |
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
+| `w` | select the next session shown waiting |
 | `Enter` | full details of the selected session |
 | `/` | filter |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE |
