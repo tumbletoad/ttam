@@ -368,6 +368,10 @@ pub struct Snapshot {
     /// it. Internal: never part of the JSON output.
     #[serde(skip)]
     pub unchecked_parents: std::collections::HashSet<String>,
+    /// A process with a missing ownership check in any home might host
+    /// another session. Kill refuses it. Never part of the JSON output.
+    #[serde(skip)]
+    pub unchecked_owners: std::collections::HashSet<ProcessKey>,
     /// The sessions with no prompt seen, as the rows they would be. They are
     /// in no row, count or event, and their processes are helpers, but kill
     /// counts them: ending such a process ends them too. Internal: never
@@ -412,6 +416,7 @@ impl Snapshot {
             owners: Default::default(),
             unobserved_parents: Default::default(),
             unchecked_parents: Default::default(),
+            unchecked_owners: Default::default(),
             promptless: vec![],
         }
     }
@@ -1111,6 +1116,8 @@ pub struct ProviderResult {
     /// Row IDs whose parent status could not be read this cycle. The
     /// collector adds them to `Snapshot::unchecked_parents`.
     pub unchecked_parents: Vec<String>,
+    /// Processes whose sessions could not all be accounted for in this home.
+    pub unchecked_owners: std::collections::HashSet<ProcessKey>,
     /// A bounded read ran out of its budget, or a pass could not read all
     /// it needed, so another cycle may show more.
     pub incomplete: bool,
@@ -1215,6 +1222,8 @@ pub struct SessionOwner {
 pub struct OwnershipResult {
     pub owners: Vec<SessionOwner>,
     pub diagnostics: Vec<Diagnostic>,
+    /// Candidates for which the scan may have missed a held file.
+    pub unchecked_owners: std::collections::HashSet<ProcessKey>,
 }
 
 #[derive(Debug, Default)]

@@ -12,9 +12,6 @@ These wait for nothing.
 
 ### Known defects
 
-- **Ending a process whose ownership scan was incomplete.** Two passes that both miss a second
-  thread's lock still let a process be ended that hosts another thread. An incomplete scan of the
-  selected process should refuse.
 - **Events from a row that was unreadable for one pass.** A registration that cannot be read for
   one pass gives `ended` and then a second `started`. A row whose evidence is missing should be
   held, not ended.
