@@ -22,8 +22,9 @@ From top to bottom: PLAN (account usage), AGENTS (the session table), DETAILS, E
 COVERAGE. PLAN, AGENTS and EVENTS show at start. DETAILS shows the selected session and is there
 exactly while one is selected; nothing is selected at start. HELPERS lists processes that are not
 sessions, such as servers, TTAM's own usage queries and the [T3 Code threads](#t3-code-threads)
-that wait for their delegates. COVERAGE lists what TTAM could not read or check; while it is
-hidden, the footer still marks coverage gaps.
+that wait for their delegates. COVERAGE lists what TTAM could not read or check. The footer marks
+gaps even when the pane is hidden. Press `C` to read every note in full, with gaps first. The list
+updates with each collection. Use the arrow keys to scroll and `C` or Esc to return.
 
 ### States
 
@@ -167,6 +168,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first |
+| `C` | all coverage notes, gaps first |
 | `U` | usage details |
 | `t` | the timeline: what each session did in the last hour (see [Timeline](#timeline)) |
 | `u` | refresh live account usage now |

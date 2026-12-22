@@ -219,7 +219,7 @@ impl Timeline {
 }
 
 /// The timeline fitted to `width` cells, the column heads first.
-fn lines(view: &View<'_>, filter: &str, width: usize, t: Theme) -> Vec<Line<'static>> {
+pub(super) fn lines(view: &View<'_>, filter: &str, width: usize, t: Theme) -> Vec<Line<'static>> {
     let names = view.rows.iter().map(|row| match row {
         Row::Agent(row) => {
             let name = agent_name_text(&view.s.agents[row.index], row.depth);
@@ -283,27 +283,6 @@ fn lines(view: &View<'_>, filter: &str, width: usize, t: Theme) -> Vec<Line<'sta
         lines.last_mut().expect("the heads").extend(spans);
     }
     lines
-}
-
-pub(super) fn draw(
-    buf: &mut Buffer,
-    body: Rect,
-    view: &View<'_>,
-    state: &mut UiState,
-    ctx: &ViewContext,
-) {
-    let t = ctx.theme;
-    let mut scroll = state.panel_scroll;
-    draw_scroll_panel(
-        buf,
-        body,
-        card_title(t, "TIMELINE", Some("the last hour · t closes".into())),
-        1,
-        |width| lines(view, &state.filter, width, t),
-        &mut scroll,
-        t,
-    );
-    state.panel_scroll = scroll;
 }
 
 #[cfg(test)]

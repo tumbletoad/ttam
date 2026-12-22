@@ -1,0 +1,12 @@
+ ◆    12    work 7    wait 2    ● 08:30 
+ ╭ COVERAGE · 2 gaps · C closes ──────╮ 
+ │ ◐ gap · claude                     │ 
+ │   1 workflow member has an         │ 
+ │   unverified transcript identity;  │ 
+ │   it is omitted.                   │ 
+ │ ◐ gap · codex-work                 │ 
+ │   1 loaded thread has no persisted │ 
+ │   turn state; its activity is      │ 
+ │   unknown.                         │ 
+ ╰────────────────────── 1–8 of 24 ↓ ─╯ 
+ q quit  Esc back  ? help      ◐ 2 gaps 

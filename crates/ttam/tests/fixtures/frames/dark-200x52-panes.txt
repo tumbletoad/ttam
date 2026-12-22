@@ -48,5 +48,5 @@
  │                                                                                                                    │ │ ○ account_usage  Live usage is off here; this reading comes from cached us… │ 
  │                                                                                                                    │ │ ○ Antigravity  Idle sessions of 1 agy acp process are not shown: agy lets…  │ 
  │                                                                                                                    │ │                                                                             │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────── C all notes ─╯ 
    q  quit    ↑↓  select    /  filter    p e h c  panes    E  events    t  timeline    u  usage    s  settings    ?  help                                               ◐ 2 coverage gaps · scan 38 ms  
