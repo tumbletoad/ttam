@@ -10,7 +10,8 @@
  │ ↑↓ j k       select a session; DETAILS shows it and the list scrolls with it                   │ 
  │ PgUp PgDn    move one page                                                                     │ 
  │ Home End     first or last session                                                             │ 
- │ /            filter by name, project, model, state, provider or PID                            │ 
+ │ /            match words across name, project, model, effort, state, provider, profile,        │ 
+ │              surface, tool, agent type, liveness, session ID or PID. Try /codex working        │ 
  │ Esc          clear the filter, close a panel, or clear the selection, which hides DETAILS      │ 
  │ Enter        full details for the selected session                                             │ 
  │ p            show or hide PLAN, the account usage                                              │ 
@@ -19,6 +20,5 @@
  │ c / C        show or hide COVERAGE / read all notes, gaps first                                │ 
  │              Toggles last for this session. [panes] and [layout] in the configuration file set │ 
  │              the defaults, the order, which panes stay longest when space is short and the     │ 
- │              spacing. s edits them                                                             │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 66 ↓ ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 67 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  
