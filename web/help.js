@@ -1,0 +1,32 @@
+// HELP: the page's own keys, and the terminal help's states and terms
+// (crates/ttam/src/ui.rs, Legend), which come with the setup.
+import { seg } from "./cells.js";
+import { PAGE } from "./selection.js";
+
+/** @typedef {import("./cells.js").Seg} Seg */
+/** What an entry explains, and its text. @typedef {readonly [Seg[], string]} Entry */
+
+/** @type {readonly (readonly [string, string])[]} */
+const KEYS = [
+  ["↑ ↓", "go to the next or the previous session"],
+  ["PgUp PgDn", `go ${PAGE} sessions up or down`],
+  ["Home End", "go to the first or the last session"],
+  ["Enter Space", "show or hide DETAILS of the session, as a click on its row does"],
+  ["Esc", "hide DETAILS, or this help while you read it"],
+  ["?", "show or hide this help"],
+  ["Tab", "go between the accounts of PLAN, the sessions and the buttons. Enter on an account, or a click, shows its windows, resets and sources"],
+];
+
+/**
+ * HELP's sections.
+ * @param {import("./wire.js").Legend} legend
+ * @returns {{ title: string, entries: Entry[] }[]}
+ */
+export function helpSections(legend) {
+  const bold = (/** @type {string} */ text) => [seg(text, "bright", "bold")];
+  return [
+    { title: "KEYS", entries: KEYS.map(([key, text]) => [bold(key), text]) },
+    { title: "STATES", entries: legend.states.map(({ mark, word, role, text }) => [[seg(mark, role, "drawn"), seg(` ${word}`, role)], text]) },
+    { title: "TERMS", entries: legend.terms.map(({ term, text }) => [bold(term), text]) },
+  ];
+}
