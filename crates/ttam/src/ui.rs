@@ -5199,10 +5199,9 @@ fn group_heading(group: &GroupRow, sessions: bool, subagents: bool, t: Theme) ->
 /// `width`. Every line shows its usage in the fullest form, down to the reset
 /// time, that fits them all with whole labels and session counts. Failing
 /// that, lines narrowed by a host show no usage, and the others take the
-/// fullest form that fits them, down to a label of 7 cells, no session
-/// count and single spaces. Where even that fails, no line shows usage.
-/// A line without usage keeps its whole heading. Each line comes with
-/// whether it shows usage.
+/// fullest form that fits them, down to a label of 8 cells and no session
+/// count. A reached limit's note can take one more cell from the label and
+/// narrow the gaps. A line without usage keeps its whole heading.
 fn group_lefts<'v>(
     view: &'v View<'_>,
     heading: impl Fn(&GroupRow, &Form) -> Vec<Seg>,
@@ -5259,11 +5258,9 @@ fn group_lefts<'v>(
         ..forms[forms.len() - 1]
     };
     forms.push(names);
-    // Keep a reached account visible before giving up usage on every line.
-    // Seven cells still take a marked month in full.
     forms.push(Form {
         tight: true,
-        slot: names.slot.min(7),
+        slot: names.slot.min(7), // fits a marked month
         ..names
     });
     let lay = |form: &Form, hosts_go: bool| {
@@ -5271,11 +5268,13 @@ fn group_lefts<'v>(
         let gap = if form.tight { 1 } else { 3 };
         let start = headings.iter().map(|h| width_of(h)).max().unwrap_or(0) + gap;
         let mut lines = Vec::new();
+        let mut shows_note = false;
         for ((group, mut left), usage) in groups.iter().zip(headings).zip(&usages) {
             if let Some(usage) = usage {
                 let segs = usage.segs(*form, t);
                 let room = room(group, &left);
                 if start + width_of(&segs) <= room {
+                    shows_note |= !usage.note.is_empty();
                     left.push(seg(" ".repeat(start - width_of(&left)), Style::default()));
                     left.extend(segs);
                     lines.push((group.home_id.as_str(), (left, true)));
@@ -5287,7 +5286,9 @@ fn group_lefts<'v>(
             }
             lines.push((group.home_id.as_str(), (heading(group, &full), false)));
         }
-        Some(lines)
+        // A note crowded out by a shared host must not lower the threshold
+        // for ordinary usage on other lines. It also governs live queries.
+        (!form.tight || shows_note).then_some(lines)
     };
     let laid = widest.and_then(|_| {
         forms[..whole]
@@ -11298,6 +11299,23 @@ mod tests {
     }
 
     #[test]
+    fn a_note_hidden_by_a_shared_host_cannot_switch_on_usage_queries() {
+        let mut s = demo();
+        let host = s
+            .account_usage
+            .iter_mut()
+            .find(|r| r.profile == "codex-work")
+            .unwrap();
+        host.status.limited = Some("organization_policy".into());
+        let mut state = UiState::new();
+        state.shown.plan = false;
+        let frame = text(&render(&s, &mut state, 50, 40));
+        assert!(frame.contains("▍CODEX · codex-work"), "{frame}");
+        assert!(!frame.contains("✗ account"), "{frame}");
+        assert!(!state.usage_drawn, "{frame}");
+    }
+
+    #[test]
     fn a_group_line_keeps_the_account_restriction_beside_a_reached_scope() {
         let mut s = demo();
         let mut reading = policy_reading(true);
@@ -11309,9 +11327,15 @@ mod tests {
         reading.observe(read, [week, scoped]);
         // The five-hour limit has reset. Only Fable and the account remain.
         s.account_usage = vec![reading.resolve(NOW)];
-        for width in [60, 100, 200] {
-            let line = group_line(&s, width, "CLAUDE CODE");
-            assert!(line.contains("✗ account +1"), "{width}: {line}");
+        let mut state = UiState::new();
+        state.shown.plan = false;
+        // A resize can take the last usage line away, then bring it back.
+        for width in [200, 100, 60, 50, 60] {
+            let frame = text(&render(&s, &mut state, width, 40));
+            let line = frame.lines().find(|l| l.contains("▍CLAUDE CODE")).unwrap();
+            let shown = line.contains("✗ account +1");
+            assert_eq!(shown, width >= 60, "{width}: {line}");
+            assert_eq!(state.usage_drawn, shown, "{width}: {line}");
         }
     }
 
