@@ -6675,7 +6675,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("context", "meter, latest-call tokens and %; green below 60%, yellow from 60%, red from 90%. % only with a known window; ? means the window is unknown. Details name the window's source".into()),
         Pair("+out", "green: output tokens since TTAM started".into()),
         Pair("● live", "usage read just now · ○ cached reading · – reset: the window restarted".into()),
-        Pair("│ in PLAN", "how much of the limit's time had passed when it was read; a meter filled beyond it is used faster than time passes. Yellow before the meter: when the limit runs out at its average rate so far, if well before its reset".into()),
+        Pair("│ in PLAN", "how much of the limit's time had passed when it was read; a meter filled beyond it is used faster than time passes. Yellow before the meter (out in 1d1h, ~1d1h): when the limit runs out at its average rate so far, if well before its reset".into()),
         Heading("ABOUT"),
         Pair(
             "theme",
@@ -10271,7 +10271,7 @@ mod tests {
             "– reset",
             "│ ✗ week ",
             "— not read",
-            "! failed 3h00",
+            "! failed · cached 3h00",
         ] {
             assert!(t.contains(part), "PLAN lacks {part}\n{t}");
         }
@@ -10543,7 +10543,7 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('U'));
         let t = text(&render(&s, &mut state, 160, 40));
         assert!(
-            t.contains("passed · resets in 2d18h (2026-11-14 02:30 UTC) · read 3h00 ago"),
+            t.contains("58.0% used, 59% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC) · read 3h00 ago"),
             "{t}"
         );
         // Five minutes before the reading it is older; under that it is the

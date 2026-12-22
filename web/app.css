@@ -215,11 +215,21 @@ main {
 }
 
 /* Mark, label and figures in the terminal's slots: the figures keep their
-   22 cells and the label takes the rest. */
+   22 cells and the label takes the rest. A forecast stands before the
+   figures where the label leaves it room, and else under the label. */
 .b-limit {
   display: grid;
-  grid-template-columns: 2ch minmax(0, 1fr) auto 22ch;
+  grid-template-columns: 2ch minmax(0, 1fr) 22ch;
   white-space: pre;
+}
+
+.b-slot {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.b-out {
+  margin-inline-start: auto;
 }
 
 .b-own {

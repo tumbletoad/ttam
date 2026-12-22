@@ -1,28 +1,28 @@
   ◆    agents 12    working 7    waiting 2    shell 1    idle 4    suspended 1    quiet 1    unknown 1    subagents 5    │    cpu 38.6%    mem 2.5G    load 1.34 2.31 6.54     demo-host    ● 08:30:00  
                                                                                                                                                                                                         
- ╭ PLAN ────────────────────────────────────────┬──────────────────────────────────────────────┬──────────────────────────────────────────────┬───────────────────────────────────────────────────────╮ 
- │ ▍Claude Code  Max 20x                   ● 0m │ ▍codex-work + codex-personal  Plus      ● 1m │ ▍Antigravity                            ● 0m │ ▍codex-team  Team       ! failed · cached 9m          │ 
- │   5h                   ━━━━━│━━━━   6% 2h26  │   5h                   ╌╌╌╌╌╌╌╌╌╌    —       │   5h · Gemini          ━━━│━━━━━━  15% 3h10  │   5h                   ━━━│━━━━━━  22% 3h00           │ 
- │   week                 ━━━━━━│━━━  36% 2d18h │ ✗ week                 ━━━━━━━━━━ 100% 5d15h │   5h · Claude          ━━━━━━━━━━   0%       │   week                 ━━━━━━━│━━  64% 2d             │ 
- │ ○ week · Fable         ━━━━━│━━━━  58% 2d18h │   credits 1,200                              │   week · Gemini   2d7h ━│━━━━━━━━  30% 6d    │ ✗ spend cap                                           │ 
- │   resets 2 · 4d6h   extra 12%                │                                              │   week · Claude        ━━━━━━━━━━   0%       │                                                       │ 
- │                                              │                                              │   week · Argon         ━━━━━━━━━━   0%       │                                                       │ 
- ├──────────────────────────────────────────────┼──────────────────────────────────────────────┼──────────────────────────────────────────────┼───────────────────────────────────────────────────────┤ 
- │ ▍codex-held                        ! refused │ ▍codex-old           ⊘ expired · cached 3h00 │ ▍codex-shared                   ⊘ no account │ ▍codex-key                   ⊘ no plan usage          │ 
- │   May ask again in 9m · The usage service    │   5h                   ━━━━━━━━━━  22% 3h00  │   sign-in names no account, so it is not     │   An API key sign-in has no plan usage.               │ 
- │   turned the request away.                   │   week                 ━━━━━━│━━━  64% 2d    │   asked                                      │                                                       │ 
- │                                              │   sign-in expired                            │                                              │                                                       │ 
- ├──────────────────────────────────────────────┼──────────────────────────────────────────────┼──────────────────────────────────────────────┼───────────────────────────────────────────────────────┤ 
- │ ▍codex-asking                       ◌ asking │ ▍codex-new                        — not read │ ▍codex-share          ! unseen · cached 2h00 │ ▍Antigravity              ⊘ sign-in not read          │ 
- │                                              │   No cached usage reading available.         │   5h                   │━━━━━━━━━  22% 3h00  │   No token file here: Antigravity keeps its           │ 
- │                                              │                                              │   week                 ━━━━━━━│━━  64% 2d    │   sign-in in the system keyring, which TTAM           │ 
- │                                              │                                              │   Home directory could not be looked at: its │   does not read.                                      │ 
- │                                              │                                              │   account is not read this time.             │                                                       │ 
- ├──────────────────────────────────────────────┴──────────────────────────────────────────────┴──────────────────────────────────────────────┴───────────────────────────────────────────────────────┤ 
- │ ▍claude-hub              ⊘ account not shown                                                                                                                                                       │ 
- │   Its settings.json sets                                                                                                                                                                           │ 
- │   ANTHROPIC_AUTH_TOKEN: Claude Code here may                                                                                                                                                       │ 
- │   not use the home's saved sign-in.                                                                                                                                                                │ 
+ ╭ PLAN ──────────────────────────────────────────┬────────────────────────────────────────────────┬────────────────────────────────────────────────┬─────────────────────────────────────────────────╮ 
+ │ ▍Claude Code  Max 20x                     ● 0m │ ▍codex-work + codex-personal  Plus        ● 1m │ ▍Antigravity                              ● 0m │ ▍codex-team  Team         ! failed · cached 9m  │ 
+ │   5h                     ━━━━━│━━━━   6% 2h26  │   5h                     ╌╌╌╌╌╌╌╌╌╌    —       │   5h · Gemini            ━━━│━━━━━━  15% 3h10  │   5h                     ━━━│━━━━━━  22% 3h00   │ 
+ │   week                   ━━━━━━│━━━  36% 2d18h │ ✗ week                   ━━━━━━━━━━ 100% 5d15h │   5h · Claude            ━━━━━━━━━━   0%       │   week                   ━━━━━━━│━━  64% 2d     │ 
+ │ ○ week · Fable           ━━━━━│━━━━  58% 2d18h │   credits 1,200                                │   week · Gemini    ~2d7h ━│━━━━━━━━  30% 6d    │ ✗ spend cap                                     │ 
+ │   resets 2 · 4d6h   extra 12%                  │                                                │   week · Claude          ━━━━━━━━━━   0%       │                                                 │ 
+ │                                                │                                                │   week · Argon           ━━━━━━━━━━   0%       │                                                 │ 
+ ├────────────────────────────────────────────────┼────────────────────────────────────────────────┼────────────────────────────────────────────────┼─────────────────────────────────────────────────┤ 
+ │ ▍codex-held                          ! refused │ ▍codex-old             ⊘ expired · cached 3h00 │ ▍codex-shared                     ⊘ no account │ ▍codex-key                     ⊘ no plan usage  │ 
+ │   May ask again in 9m · The usage service      │   5h                     ━━━━━━━━━━  22% 3h00  │   sign-in names no account, so it is not asked │   An API key sign-in has no plan usage.         │ 
+ │   turned the request away.                     │   week                   ━━━━━━│━━━  64% 2d    │                                                │                                                 │ 
+ │                                                │   sign-in expired                              │                                                │                                                 │ 
+ ├────────────────────────────────────────────────┼────────────────────────────────────────────────┼────────────────────────────────────────────────┼─────────────────────────────────────────────────┤ 
+ │ ▍codex-asking                         ◌ asking │ ▍codex-new                          — not read │ ▍codex-share            ! unseen · cached 2h00 │ ▍Antigravity                ⊘ sign-in not read  │ 
+ │                                                │   No cached usage reading available.           │   5h                     │━━━━━━━━━  22% 3h00  │   No token file here: Antigravity keeps its     │ 
+ │                                                │                                                │   week                   ━━━━━━━│━━  64% 2d    │   sign-in in the system keyring, which TTAM     │ 
+ │                                                │                                                │   Home directory could not be looked at: its   │   does not read.                                │ 
+ │                                                │                                                │   account is not read this time.               │                                                 │ 
+ ├────────────────────────────────────────────────┴────────────────────────────────────────────────┴────────────────────────────────────────────────┴─────────────────────────────────────────────────┤ 
+ │ ▍claude-hub                ⊘ account not shown                                                                                                                                                     │ 
+ │   Its settings.json sets ANTHROPIC_AUTH_TOKEN:                                                                                                                                                     │ 
+ │   Claude Code here may not use the home's                                                                                                                                                          │ 
+ │   saved sign-in.                                                                                                                                                                                   │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ STATE         SURFACE      AGENT                                 PROJECT                    MODEL               CONTEXT                  LAST ACTIVITY           UP   CPU              MEM     PID │ 

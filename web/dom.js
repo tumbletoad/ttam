@@ -423,8 +423,11 @@ export function createDom(doc, at) {
           const line = element("div", "b-limit");
           const label = holding("span", "b-label", [[limit.label, "subtle"]]);
           if (limit.title !== null) label.title = limit.title;
-          const out = holding("span", "b-out", limit.out === null ? [] : [[`out in ${limit.out}`, "yellow"]]);
-          line.replaceChildren(span(limit.mark, MARKS[limit.mark[0]]), label, out, holding("span", "b-figure", limit.figure));
+          const slot = element("span", "b-slot");
+          slot.replaceChildren(label);
+          // Its space keeps the two words apart, also where they are read or copied.
+          if (limit.out !== null) slot.append(holding("span", "b-out", [[` out in ${limit.out}`, "yellow"]]));
+          line.replaceChildren(span(limit.mark, MARKS[limit.mark[0]]), slot, holding("span", "b-figure", limit.figure));
           return line;
         },
       });

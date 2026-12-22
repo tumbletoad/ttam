@@ -120,7 +120,7 @@ limit on part of an account, such as one model family, always shows its scope.
 `│` in a meter stands where the limit's time had come to when it was read: a meter filled beyond it
 is used faster than the time passes. Where a limit would run out well before its reset at the
 average rate since its window began, the time until then stands in yellow before the meter
-(`week  out in 1d4h`), or alone beside a long label. It shows once a tenth of the window has
+(`week  out in 1d4h`, or `~1d4h` where there is less room). It shows once a tenth of the window has
 passed, and only for a limit that would run out more than a tenth of the window before its reset. A
 limit whose length or reset the provider does not say has neither. A reset of the usage within a
 window makes the average too low.

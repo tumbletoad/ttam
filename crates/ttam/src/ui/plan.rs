@@ -644,12 +644,21 @@ pub(super) fn passed(window: &UsageWindow) -> Option<f64> {
 const PACE_EDGE: f64 = 0.1;
 
 /// When a window runs out, if its use goes on at its average rate since the
-/// window began, where that is well before its reset. `None` once a limit
-/// that covers the window is reached.
+/// window began, where that is well before its reset. `None` while nothing
+/// can use it until that reset: it is reached, or the account's own limit is,
+/// or an account-wide window at least as long. A reached shorter window only
+/// pauses its use.
 pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -> Option<u64> {
-    let reached = entry.status.limited.is_some() || window.limited.is_some();
-    let passed = passed(window).filter(|&passed| !reached && passed >= PACE_EDGE)?;
-    let full = Some(passed * 100.0 / window.used_percent).filter(|&f| f <= 1.0 - PACE_EDGE)?;
+    let passed = passed(window).filter(|&passed| passed >= PACE_EDGE)?;
+    let full = passed * 100.0 / window.used_percent;
+    if !(full > passed && full < 1.0 - PACE_EDGE) || own_limit(entry).is_some() {
+        return None;
+    }
+    let mut over = windows_of(entry, None).filter(|w| w.window_minutes >= window.window_minutes);
+    let stopped = |w: &UsageWindow| matches!(mark(entry, w, at_ms), Some(Mark::Reached(_)));
+    if stopped(window) || over.any(stopped) {
+        return None;
+    }
     let length = window.window_minutes? as f64 * 60_000.0;
     let at = window.observed_at_ms + ((full - passed) * length).round() as u64;
     (at > at_ms).then_some(at)

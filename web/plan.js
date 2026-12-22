@@ -430,11 +430,15 @@ const PACE_EDGE = 0.1;
  * @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs
  */
 function runsOut(entry, window, atMs) {
+  const { window_minutes: length } = window;
   const passed = passedOf(window);
-  if (entry.status.limited !== null || window.limited !== null || window.window_minutes === null || passed === null || passed < PACE_EDGE) return null;
+  if (length === null || passed === null || passed < PACE_EDGE) return null;
   const full = (passed * 100) / window.used_percent;
-  if (!(full <= 1 - PACE_EDGE)) return null;
-  const at = window.observed_at_ms + Math.round((full - passed) * (window.window_minutes * 60_000));
+  if (!(full > passed && full < 1 - PACE_EDGE) || ownLimit(entry) !== null) return null;
+  // A reached shorter window only pauses its use.
+  const over = windowsOf(entry, null).filter((w) => w.window_minutes !== null && w.window_minutes >= length);
+  if ([window, ...over].some((w) => markOf(entry, w, atMs)?.kind === "reached")) return null;
+  const at = window.observed_at_ms + Math.round((full - passed) * (length * 60_000));
   return at > atMs ? at : null;
 }
 

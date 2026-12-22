@@ -471,7 +471,7 @@ test("PLAN shows a block per account, each closed until it is opened", () => {
     "✗ week ━━━━━━━━━━ 100% 5d15h",
     "credits 1,200",
   ]);
-  assert.equal(blocksOf(at.plan)[1]?.[2], "  weekout in 1d1h ━━━━│━━━━━  71% 4d   ");
+  assert.equal(blocksOf(at.plan)[1]?.[2], "  week out in 1d1h ━━━━│━━━━━  71% 4d   ");
   // Each block's head is its button, which names its account and state in
   // words and says that it is closed; each mark says what it means.
   const heads = at.plan.children.map((block) => block.children[0]);
@@ -562,14 +562,14 @@ test("a PLAN head shows a long home label whole, and a scoped label is its perio
   show(START_MS);
   const codex = /** @type {Element} */ (at.plan.children[1]);
   assert.equal(codex.children[0]?.children[0]?.textContent, `▍Codex · ${label}  Business`);
-  const scoped = codex.children.map((line) => line.children[1]).find((part) => part?.title === `${scope} week`);
+  const scoped = codex.children.map((line) => line.children[1]?.children[0]).find((part) => part?.title === `${scope} week`);
   assert.equal(scoped?.textContent, "week · A");
-  const own = at.plan.children[0]?.children[1]?.children[1];
+  const own = at.plan.children[0]?.children[1]?.children[1]?.children[0];
   assert.equal(own?.textContent, "5h");
   assert.ok(!own?.title, "an account-wide label names no scope");
   // A head's bar and a missing window's dashed meter are drawings.
   assert.equal(codex.children[0]?.children[0]?.children[0]?.attributes["aria-hidden"], "true");
-  const figures = at.plan.children.flatMap((block) => block.children.flatMap((line) => line.children[3]?.children ?? []));
+  const figures = at.plan.children.flatMap((block) => block.children.flatMap((line) => line.children[2]?.children ?? []));
   const dashed = figures.filter((part) => part.textContent === "╌".repeat(10));
   assert.ok(dashed.length > 0);
   assert.ok(dashed.every((part) => part.attributes["aria-hidden"] === "true"));

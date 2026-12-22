@@ -1107,7 +1107,21 @@ fn resolved() -> Snapshot {
     reached_older.windows[1].observed_at_ms = NOW - 11 * MIN;
     let mut named = codex("named", Some(MIN), 100.0);
     named.status.limited = Some("seven_day".into());
-    let mut own = codex("own", Some(MIN), 40.0);
+    // Fast weeks: one whose use a reached five-hour limit only pauses, one
+    // that its account's own limit stops, and one that would run out when
+    // exactly nine tenths of it have passed. A reached week stops the fast
+    // five hours beside it.
+    let mut paused = codex("paused", Some(MIN), 90.0);
+    paused.windows[0].used_percent = 100.0;
+    paused.windows[0].limited = Some("five_hour".into());
+    paused.status.limited = Some("five_hour".into());
+    let mut stopped = codex("stopped", Some(MIN), 100.0);
+    stopped.windows[0].used_percent = 90.0;
+    stopped.windows[0].resets_at_ms = ahead(2 * HOUR);
+    stopped.windows[1].limited = Some("weekly_limit".into());
+    let mut edge = codex("edge", Some(0), 50.0);
+    edge.windows[1].resets_at_ms = ahead(55 * 10_080 * MIN / 100);
+    let mut own = codex("own", Some(MIN), 90.0);
     own.status.limited = Some("spend_cap".into());
     own.status.credits = Some(ttam_core::model::Credits {
         has_credits: true,
@@ -1163,6 +1177,9 @@ fn resolved() -> Snapshot {
         reached,
         reached_older,
         named,
+        paused,
+        stopped,
+        edge,
         own,
         repeated,
     ]);
