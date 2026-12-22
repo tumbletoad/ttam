@@ -147,7 +147,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
 | `w` | select the next session shown waiting |
 | `Enter` | full details of the selected session |
-| `/` | filter by name, project, model, state, provider or PID |
+| `/` | filter sessions by one or more words |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first |
@@ -158,6 +158,12 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `x` / `X` | end the selected session's process / force it |
 | `?` | help |
 | `q`, Ctrl-C | quit |
+
+Try `/codex working` or `/T3 Code edit`. Each word matches part of the same agent's name,
+project, model, effort, state, provider, profile, surface, tool, agent type, liveness (reported
+or verified), session ID or PID, in any order and without regard to case. Enter keeps the filter
+and Esc clears it. Parents that do not match stay visible with dim names. Selection skips
+them and the count lists them separately when there is room.
 
 The live view also ends when its terminal closes, and on SIGTERM or SIGHUP.
 
