@@ -2335,6 +2335,18 @@ impl<'a> View<'a> {
         self.rows.iter().filter(|row| row.is_group()).count()
     }
 
+    /// How long the row has been in a state that STATE dates: a turn, a wait
+    /// for you or a command. LAST ACTIVITY dates the others.
+    fn state_age(&self, index: usize) -> Option<u64> {
+        matches!(
+            self.shown[index],
+            Shown::Working | Shown::Waiting | Shown::Shell
+        )
+        .then(|| self.s.agents[index].activity_since_ms)
+        .flatten()
+        .map(|since| self.at_ms.saturating_sub(since))
+    }
+
     fn owned(&self, index: usize) -> Owned<'a> {
         let agent = &self.s.agents[index];
         if self.parent_owner[index] == Some(agent.owner) {
@@ -2683,6 +2695,16 @@ pub(crate) fn age(ms: u64) -> String {
         format!("{}d{}h", s / 86_400, s % 86_400 / 3600)
     } else {
         format!("{}d", (s / 86_400).min(999))
+    }
+}
+
+/// An age beside a state, in its largest unit: up to three cells for the
+/// first hundred days, so that STATE keeps its width.
+fn state_age(ms: u64) -> String {
+    match ms / 1000 {
+        s if s < 3600 => age(ms),
+        s if s < 86_400 => format!("{}h", s / 3600),
+        s => format!("{}d", (s / 86_400).min(999)),
     }
 }
 
@@ -4272,13 +4294,15 @@ enum Shrink {
     LastTool,
     /// AGENT narrows down to 16 cells.
     AgentNarrow,
+    /// STATE loses how long it has been so.
+    StateAge,
     /// STATE keeps its mark and loses the word.
     StateWord,
 }
 
 /// How the session table gives up width, first step first, until the rest
 /// fits. STATE and AGENT always stay.
-const SHRINK_ORDER: [Shrink; 14] = [
+const SHRINK_ORDER: [Shrink; 15] = [
     Shrink::Drop(Col::Pid),
     Shrink::Drop(Col::Up),
     Shrink::Drop(Col::Mem),
@@ -4288,6 +4312,7 @@ const SHRINK_ORDER: [Shrink; 14] = [
     Shrink::Drop(Col::Project),
     Shrink::Drop(Col::Cpu),
     Shrink::Drop(Col::Model),
+    Shrink::StateAge,
     Shrink::ContextDelta,
     Shrink::ContextMeter,
     Shrink::LastTool,
@@ -4313,6 +4338,26 @@ const DROP_ORDER: [Col; 9] = {
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StateMode {
+    /// The mark, the word and its [`state_age`] in this many cells, kept
+    /// also while no row has one: a lone session's turns move no column.
+    Age(usize),
+    Word,
+    Mark,
+}
+
+impl StateMode {
+    fn width(self) -> usize {
+        match self {
+            // The mark, and the longest word that has an age beside it.
+            Self::Age(cells) => 2 + 7 + 1 + cells,
+            Self::Word => 11,
+            Self::Mark => 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CtxMode {
     Full,
     NoOut,
@@ -4322,7 +4367,7 @@ enum CtxMode {
 #[derive(Clone, Debug)]
 struct ColumnPlan {
     cols: Vec<(Col, usize)>,
-    state_word: bool,
+    state: StateMode,
     ctx: CtxMode,
     tool: bool,
     /// The cells of LAST's age.
@@ -4399,6 +4444,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         .collect();
     let mut has_last = false;
     let mut last_ages = Vec::new();
+    let mut state_ages = Vec::new();
     let mut up_ages = Vec::new();
     let mut tool_content = 0;
     let mut has_ctx = false;
@@ -4419,6 +4465,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
                 .last_activity_ms
                 .map(|at| view.at_ms.saturating_sub(at)),
         );
+        state_ages.extend(view.state_age(row.index));
         up_ages.extend(agent.started_at_ms.map(|at| view.at_ms.saturating_sub(at)));
         if let Some(tool) = &agent.last_tool {
             tool_content = tool_content.max(tw(&tool_label(tool)));
@@ -4470,9 +4517,10 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         ctx_mode = CtxMode::NoMeter;
     }
     let mut tool = tool_content > 0;
-    let tool_natural = tool_content.clamp(4, 12);
-    let mut state_word = true;
-    let mut agent_w = 22usize;
+    let tool_natural = tool_content.clamp(4, 11);
+    let ages = state_ages.into_iter().map(|ms| tw(&state_age(ms)));
+    let mut state = StateMode::Age(ages.fold(3, usize::max));
+    let mut agent_w = 23usize;
     let project_natural = project_content.clamp(7, 19);
     let model_natural = model_content.clamp(5, 17);
     // Columns that go whole at their natural width, in drop order. CONTEXT
@@ -4498,12 +4546,12 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     let last_width = |tool: bool, tool_w: usize| last_age + if tool { 2 + tool_w } else { 0 };
     let total = |optional: &[(Col, usize)],
                  agent_w: usize,
-                 state_word: bool,
+                 state: StateMode,
                  keep_last: bool,
                  tool: bool,
                  keep_context: bool,
                  ctx_mode: CtxMode| {
-        let mut widths = vec![if state_word { 11 } else { 1 }, agent_w];
+        let mut widths = vec![state.width(), agent_w];
         if keep_last {
             widths.push(last_width(tool, tool_natural));
         }
@@ -4515,7 +4563,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     };
     // Names matter more than PIDs and uptime: those two only stay while the
     // AGENT column can also have a comfortable width.
-    let agent_pref = agent_content.clamp(22, 28);
+    let agent_pref = agent_content.clamp(23, 28);
     let effective = |optional: &[(Col, usize)], agent_w: usize| {
         if optional
             .iter()
@@ -4531,7 +4579,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         let need = total(
             &optional,
             effective(&optional, agent_w),
-            state_word,
+            state,
             keep_last,
             tool,
             keep_context,
@@ -4553,8 +4601,11 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
             }
             Some(Shrink::LastTool) if keep_last => tool = false,
             Some(Shrink::AgentNarrow) => agent_w = agent_w.saturating_sub(need - inner).max(16),
-            Some(Shrink::StateWord) => state_word = false,
-            Some(Shrink::ContextDelta | Shrink::ContextMeter | Shrink::LastTool) => {}
+            Some(Shrink::StateAge) if matches!(state, StateMode::Age(_)) => state = StateMode::Word,
+            Some(Shrink::StateWord) => state = StateMode::Mark,
+            Some(
+                Shrink::StateAge | Shrink::ContextDelta | Shrink::ContextMeter | Shrink::LastTool,
+            ) => {}
             None => {
                 agent_w = inner.saturating_sub(need - agent_w).max(1);
                 break;
@@ -4564,7 +4615,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     let mut spare = inner.saturating_sub(total(
         &optional,
         agent_w,
-        state_word,
+        state,
         keep_last,
         tool,
         keep_context,
@@ -4594,7 +4645,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         grow(w, model_content, &mut spare);
     }
     let mut kept = optional;
-    kept.push((Col::State, if state_word { 11 } else { 1 }));
+    kept.push((Col::State, state.width()));
     kept.push((Col::Agent, agent_w));
     if keep_last {
         kept.push((Col::Last, last_width(tool, tool_w)));
@@ -4608,7 +4659,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         .collect();
     ColumnPlan {
         cols,
-        state_word,
+        state,
         ctx: ctx_mode,
         tool,
         last_age,
@@ -4796,7 +4847,7 @@ fn draw_table(
             if index > 0 {
                 header.extend(fit(vec![], plan.gap, Align::Left));
             }
-            let (label, align) = column_header(col, w, plan.state_word);
+            let (label, align) = column_header(col, w, plan.state);
             header.extend(fit(vec![seg(label, t.s(Role::Dim))], w, align));
         }
         put_line(buf, inner.x, inner.y, width, &Line::from(header));
@@ -4945,9 +4996,16 @@ fn draw_table(
 }
 
 /// A column's header in `width` cells, and how the column aligns.
-fn column_header(col: Col, width: usize, state_word: bool) -> (&'static str, Align) {
+fn column_header(col: Col, width: usize, state: StateMode) -> (&'static str, Align) {
     match col {
-        Col::State => (if state_word { "STATE" } else { "" }, Align::Left),
+        Col::State => (
+            if state == StateMode::Mark {
+                ""
+            } else {
+                "STATE"
+            },
+            Align::Left,
+        ),
         Col::Surface if width >= 7 => ("SURFACE", Align::Left),
         Col::Surface => ("SURF", Align::Left),
         Col::Agent => ("AGENT", Align::Left),
@@ -5313,7 +5371,7 @@ fn agent_cells(
     spans
 }
 
-fn state_segs(view: &View<'_>, index: usize, word: bool, t: Theme, at_ms: u64) -> Vec<Seg> {
+fn state_segs(view: &View<'_>, index: usize, mode: StateMode, t: Theme, at_ms: u64) -> Vec<Seg> {
     let agent = &view.s.agents[index];
     let shown = view.shown[index];
     let style = if agent.liveness == Liveness::Reported {
@@ -5332,8 +5390,17 @@ fn state_segs(view: &View<'_>, index: usize, word: bool, t: Theme, at_ms: u64) -
         style
     };
     let mut segs = vec![seg(glyph, glyph_style)];
-    if word {
+    if mode != StateMode::Mark {
         segs.push(seg(format!(" {}", shown.label()), style));
+    }
+    if let StateMode::Age(cells) = mode
+        && let Some(ms) = view.state_age(index)
+    {
+        let word = tw(shown.label());
+        segs.push(seg(
+            format!("{:>1$}", state_age(ms), 8 - word + cells),
+            style,
+        ));
     }
     segs
 }
@@ -5371,7 +5438,7 @@ fn cell(
     let stopped = view.shown[row.index] == Shown::Suspended;
     match col {
         Col::State => (
-            state_segs(view, row.index, plan.state_word, t, at_ms),
+            state_segs(view, row.index, plan.state, t, at_ms),
             Align::Left,
         ),
         Col::Agent => {
@@ -6037,7 +6104,7 @@ fn detail_sections(view: &View<'_>, index: usize, ctx: &ViewContext, at_ms: u64)
                 agent.activity.label()
             )
         } else {
-            shown.label().to_owned()
+            state_text(shown, agent, at_ms)
         },
         shown.role(),
     )];
@@ -6659,13 +6726,14 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("?", "this help".into()),
         Pair("q Ctrl-C", "quit".into()),
         Heading("STATES"),
-        State(Shown::Working, "the agent is generating or running a tool"),
+        State(Shown::Working, "a turn is in progress"),
         State(Shown::Waiting, "waiting for you (approval or input)"),
         State(Shown::Shell, "running a shell command you started"),
         State(Shown::Idle, "loaded and idle"),
         State(Shown::Suspended, "process stopped"),
         State(Shown::Quiet, "a reported subagent silent for 15 min; display only"),
         State(Shown::Unknown, "no trustworthy activity signal"),
+        Pair("12m", "beside a state: how long the turn, the wait or the command has lasted".into()),
         Heading("TERMS"),
         Pair("verified", "an exact live process owns the row".into()),
         Pair("reported", "softer italic state: the provider reports this subagent; its parent process is verified".into()),
@@ -7233,11 +7301,21 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     out
 }
 
+/// A state and how long it has been so, where that is known.
+fn state_text(shown: Shown, agent: &Agent, at_ms: u64) -> String {
+    match agent.activity_since_ms {
+        Some(since) if shown != Shown::Quiet => {
+            format!("{} for {}", shown.label(), age(at_ms.saturating_sub(since)))
+        }
+        _ => shown.label().to_owned(),
+    }
+}
+
 fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -> String {
     let agent = &view.s.agents[row.index];
     let mut parts = vec![
         agent_name_text(agent, row.depth),
-        view.shown[row.index].label().to_owned(),
+        state_text(view.shown[row.index], agent, at_ms),
         match agent.liveness {
             Liveness::Confirmed => "verified".into(),
             Liveness::Reported => "reported".into(),
@@ -8779,7 +8857,7 @@ mod tests {
         assert_eq!(theme.role_of(pgup.fg), Some(Role::Bright));
         assert!(pgup.modifier.contains(Modifier::BOLD), "key weight");
         for (line, word, role) in [
-            ("generating or running", "working", Role::Green),
+            ("turn is in progress", "working", Role::Green),
             ("waiting for you", "waiting", Role::Yellow),
             ("shell command you started", "shell", Role::Accent),
             ("loaded and idle", "idle", Role::Dim),
@@ -9163,7 +9241,13 @@ mod tests {
                         before.ctx != CtxMode::NoMeter && after.ctx == CtxMode::NoMeter
                     }
                     Shrink::LastTool => before.tool && !after.tool,
-                    Shrink::StateWord => before.state_word && !after.state_word,
+                    Shrink::StateAge => {
+                        matches!(before.state, StateMode::Age(_))
+                            && !matches!(after.state, StateMode::Age(_))
+                    }
+                    Shrink::StateWord => {
+                        before.state != StateMode::Mark && after.state == StateMode::Mark
+                    }
                     Shrink::AgentNarrow => false,
                 };
                 let widest = plan_at(400);
@@ -12592,7 +12676,7 @@ mod tests {
         state.reconcile(&s, NOW);
         let t = text(&render(&s, &mut state, 100, 24));
         assert_eq!(state.offset, offset);
-        assert!(t.contains("◆ waiting     session-29"), "{t}");
+        assert!(t.contains("◆ waiting 12h   session-29"), "{t}");
     }
 
     // ---- helpers and formats ----
@@ -12620,6 +12704,35 @@ mod tests {
         );
     }
 
+    /// STATE dates a turn, a wait and a command; the words and their times
+    /// line up. DETAILS and `--once` date every state but quiet, which is
+    /// TTAM's own.
+    #[test]
+    fn a_state_shows_how_long_it_has_lasted() {
+        let mut s = demo();
+        let since = Some(s.captured_at_ms - 12 * 60_000);
+        for a in &mut s.agents {
+            a.activity_since_ms = since;
+        }
+        let frame = text(&render(&s, &mut UiState::new(), 200, 60));
+        for cell in ["◆ waiting 12m ", " working 12m ", "❯ shell   12m "] {
+            assert!(frame.contains(cell), "{cell:?}\n{frame}");
+        }
+        for word in ["idle", "quiet", "suspended", "unknown"] {
+            for line in frame.lines().filter(|line| line.contains(word)) {
+                assert!(!line.contains(&format!("{word} 12m")), "{line}");
+            }
+        }
+        let once = format_once(&s);
+        assert!(once.contains("idle for 12m"), "{once}");
+        assert!(!once.contains("quiet for"), "{once}");
+        for a in &mut s.agents {
+            a.activity_since_ms = None;
+        }
+        let frame = text(&render(&s, &mut UiState::new(), 200, 60));
+        assert!(frame.contains("◆ waiting       SDK"), "{frame}");
+    }
+
     #[test]
     fn compact_formats() {
         assert_eq!(age(3_000), "3s");
@@ -12629,6 +12742,9 @@ mod tests {
         assert_eq!(age(27 * 3_600_000), "1d3h");
         assert_eq!(age(24 * 3_600_000), "1d");
         assert_eq!(age(40 * 86_400_000), "40d");
+        assert_eq!(state_age(59_999), "59s");
+        assert_eq!(state_age(3 * 3_600_000 + 57 * 60_000), "3h");
+        assert_eq!(state_age(27 * 3_600_000), "1d");
         assert_eq!(tokens(900), "900");
         assert_eq!(tokens(3_100), "3.1k");
         assert_eq!(tokens(64_000), "64k");
@@ -13264,10 +13380,10 @@ mod tests {
                 .find(|l| l.contains("Codex app server") && l.contains("VS Code"))
                 .unwrap();
             let extra = usize::from(spacing);
-            // STATE is 11 cells: the gap after it is 2 plus the spacing.
+            // STATE is 13 cells: the gap after it is 2 plus the spacing.
             assert_eq!(
                 end_col(&header, "SURFACE") - end_col(&header, "STATE"),
-                11 - 5 + 2 + extra + 7,
+                13 - 5 + 2 + extra + 7,
                 "{header}"
             );
             assert_eq!(

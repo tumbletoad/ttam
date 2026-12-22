@@ -374,6 +374,7 @@ export const documents = {
           "shared_with",
           "activity",
           "activity_source",
+          "activity_since_ms",
           "evidence",
           "project",
           "surface",
@@ -447,6 +448,9 @@ export const documents = {
           },
           "activity_source": {
             "type": "string"
+          },
+          "activity_since_ms": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableSafeUInt"
           },
           "evidence": {
             "type": "string"

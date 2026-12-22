@@ -233,6 +233,7 @@ impl CodexCollector {
                 owner: owner.owner,
                 activity: Activity::Unknown,
                 activity_source: "exact live owner; turn state unavailable".into(),
+                activity_since_ms: None,
                 evidence: owner.evidence.clone(),
                 project: process.cwd.as_deref().map(crate::wire::display_path),
                 surface: None,
@@ -384,6 +385,7 @@ impl CodexCollector {
             if process.suspended {
                 agent.activity = Activity::Suspended;
                 agent.activity_source = "native process suspension state".into();
+                agent.activity_since_ms = None;
             }
             verdicts.push(context_details(
                 owner_verdict(owner, VerdictStatus::Shown, "exact live process ownership")
@@ -1533,15 +1535,15 @@ struct TurnMeta {
 
 impl TurnMeta {
     fn apply(&self, agent: &mut Agent, diagnostics: &mut Diagnostics) {
-        agent.activity = match self.status.as_deref() {
-            Some("inProgress") => Activity::Working,
-            Some("completed" | "interrupted" | "failed") => Activity::Idle,
+        (agent.activity, agent.activity_since_ms) = match self.status.as_deref() {
+            Some("inProgress") => (Activity::Working, self.started),
+            Some("completed" | "interrupted" | "failed") => (Activity::Idle, self.completed),
             _ => {
                 diagnostics.info(
                     "turn-status",
                     "An unrecognized Codex turn status was preserved as unknown activity.",
                 );
-                Activity::Unknown
+                (Activity::Unknown, None)
             }
         };
         agent.activity_source =
@@ -3070,14 +3072,19 @@ mod tests {
             fixture.turn(&id, 1, status);
         }
         let result = fixture.collect(&["session-0", "session-1", "session-2", "session-3"]);
-        let states: Vec<_> = result.agents.iter().map(|a| a.activity).collect();
+        let states: Vec<_> = result
+            .agents
+            .iter()
+            .map(|a| (a.activity, a.activity_since_ms))
+            .collect();
+        let ended = Some(1_794_378_600_000);
         assert_eq!(
             states,
             [
-                Activity::Unknown,
-                Activity::Idle,
-                Activity::Idle,
-                Activity::Unknown
+                (Activity::Unknown, None),
+                (Activity::Idle, ended),
+                (Activity::Idle, ended),
+                (Activity::Unknown, None)
             ]
         );
         assert_eq!(

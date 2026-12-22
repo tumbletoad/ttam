@@ -121,7 +121,7 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
         .cols
         .iter()
         .map(|&(col, width)| {
-            let (_, align) = column_header(col, width, plan.state_word);
+            let (_, align) = column_header(col, width, plan.state);
             json!({ "id": col_id(col), "align": align_id(align) })
         })
         .collect();
@@ -569,6 +569,28 @@ fn edges() -> Snapshot {
             a.started_at_ms = Some(ago(1_000 * 86_400_000));
         }),
     ));
+    // STATE's time at each step, beside words of each length, as wide as its
+    // widest, and none beside a state that LAST ACTIVITY dates.
+    let since: [(Activity, u64); 9] = [
+        (Activity::Working, 59_999),
+        (Activity::Waiting, 60_000),
+        (Activity::Shell, 3_599_999),
+        (Activity::Working, 3_600_000),
+        (Activity::Waiting, 86_399_999),
+        (Activity::Shell, 86_400_000),
+        (Activity::Working, 100 * 86_400_000),
+        (Activity::Idle, 60_000),
+        (Activity::Suspended, 60_000),
+    ];
+    for (n, (activity, ms)) in since.into_iter().enumerate() {
+        rows.push((
+            format!("edge-since-{n}"),
+            Box::new(move |a, _| {
+                a.activity = activity;
+                a.activity_since_ms = Some(ago(ms));
+            }),
+        ));
+    }
     // CONTEXT at each rounding of its share, its colour and its meter, with
     // token counts and output deltas at each unit's edge.
     let contexts: [(u64, u64, u64); 14] = [

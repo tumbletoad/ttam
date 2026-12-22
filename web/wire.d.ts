@@ -130,6 +130,8 @@ export type Agent = {
   readonly shared_with: ProcessKey | null;
   readonly activity: Activity;
   readonly activity_source: string;
+  /** When the present activity began: the provider's own record of it, else the collection in which TTAM saw the row change to it. null when neither is known. */
+  readonly activity_since_ms: NullableSafeUInt;
   /** Why the row is shown. */
   readonly evidence: string;
   readonly project: NullableString;

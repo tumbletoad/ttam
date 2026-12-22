@@ -257,6 +257,7 @@ A home that is not `true` is not read in that pass.
 | `shared_with` | ProcessKey or null | The process that accounts this conversation's transcript, when another process does. Usage on this row is then not counted. |
 | `activity` | `working`, `idle`, `waiting`, `shell`, `suspended`, `unknown` | Latest persisted activity. `working` means a turn is in progress, not that tokens are being generated now. |
 | `activity_source` | string | Where `activity` came from. |
+| `activity_since_ms` | integer or null | When the present `activity` began (see below). |
 | `evidence` | string | Why the row is shown. |
 | `project` | string or null | Working directory, without the Windows `\\?\` prefix (`\\?\UNC\server\share` becomes `\\server\share`). |
 | `surface` | string or null | Where the session runs (see below). null when no evidence names it. An open set. |
@@ -274,6 +275,13 @@ A home that is not `true` is not read in that pass.
 **`kind`**: `session` is the conversation's own agent: a Claude session process, a Codex thread,
 also a spawned child thread, or an Antigravity conversation, also a subagent, which is a
 conversation of its own.
+
+**`activity_since_ms`** is the provider's own record where it keeps one: the time of a Claude
+registration's status, the start or end of a Codex or Grok turn, or a Grok approval request or your
+answer to it.
+Without one it is the `captured_at_ms` of the collection in which TTAM saw the row change to its
+`activity`, so it is null for a state TTAM found already there. It is null for `unknown`, and after
+a rest between two collections in which a state can have come and gone.
 
 **`surface`** by provider:
 

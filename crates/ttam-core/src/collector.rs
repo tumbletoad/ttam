@@ -368,6 +368,7 @@ impl Collector {
             &held,
             &paused,
         );
+        self.history.date(&mut snapshot.agents);
         snapshot.events = self.history.events();
         snapshot.collection_ms = began.elapsed().as_millis() as u64;
         self.settling = settles(self.generation, gap, incomplete);
@@ -477,6 +478,8 @@ impl Held {
 struct Seen {
     name: String,
     activity: Activity,
+    /// When `activity` began, where the provider or a pass dated it.
+    since_ms: Option<u64>,
     provider: Provider,
     model: Option<String>,
     effort: Option<String>,
@@ -611,6 +614,7 @@ impl History {
                 let seen = Seen {
                     name: a.name.clone(),
                     activity: a.activity,
+                    since_ms: a.activity_since_ms.filter(|&at| at <= at_ms),
                     provider: a.provider,
                     model: a.model.clone(),
                     effort: a.effort.clone(),
@@ -677,6 +681,17 @@ impl History {
             }
             true
         });
+        // After a gap a state may have come and gone unseen.
+        if let Some(previous) = previous.as_ref().filter(|_| !gap) {
+            for (id, seen) in &mut current {
+                if seen.since_ms.is_none() {
+                    seen.since_ms = match previous.get(id) {
+                        Some(old) if old.activity == seen.activity => old.since_ms,
+                        _ => Some(at_ms),
+                    };
+                }
+            }
+        }
         // A row often has no model yet in the pass that first shows it.
         for event in self.events.iter_mut().filter(|e| e.model.is_none()) {
             if let Some(seen) = event.row_id.as_ref().and_then(|id| current.get(id))
@@ -721,6 +736,19 @@ impl History {
         }
         self.events.truncate(30);
         self.rows = Some(current);
+    }
+
+    /// Date the state of each row of the pass just observed. Nothing dates
+    /// an unknown one.
+    pub(crate) fn date(&self, agents: &mut [Agent]) {
+        for agent in agents {
+            agent.activity_since_ms = self
+                .rows
+                .as_ref()
+                .and_then(|rows| rows.get(&agent.id))
+                .filter(|_| agent.activity != Activity::Unknown)
+                .and_then(|seen| seen.since_ms);
+        }
     }
 
     pub(crate) fn events(&self) -> Vec<Event> {
@@ -3520,6 +3548,37 @@ mod tests {
             .map(|a| a.id.clone())
             .collect();
         assert_eq!(ended, expected);
+    }
+
+    /// A state is dated by its provider's record, else by the pass that saw
+    /// the row change to it.
+    #[test]
+    fn a_state_began_when_its_provider_says_or_a_pass_saw_it_change() {
+        let none = (Held::default(), Paused::default());
+        let mut history = History::default();
+        let mut pass = |at_ms: u64, gap: bool, activity: Activity, recorded: Option<u64>| {
+            let mut rows = crate::demo::snapshot().agents;
+            rows.truncate(1);
+            rows[0].activity = activity;
+            rows[0].activity_since_ms = recorded;
+            history.observe(&rows, at_ms, gap, &none.0, &none.1);
+            history.date(&mut rows);
+            rows[0].activity_since_ms
+        };
+        use Activity::{Idle, Unknown, Waiting, Working};
+        assert_eq!(pass(100, false, Working, None), None, "already so");
+        assert_eq!(pass(200, false, Working, None), None);
+        assert_eq!(pass(300, false, Waiting, None), Some(300));
+        assert_eq!(pass(400, false, Waiting, None), Some(300));
+        assert_eq!(pass(500, false, Waiting, Some(290)), Some(290));
+        assert_eq!(pass(600, false, Waiting, None), Some(290));
+        assert_eq!(pass(700, false, Working, Some(650)), Some(650));
+        assert_eq!(pass(800, false, Working, Some(790)), Some(790), "anew");
+        assert_eq!(pass(900, false, Idle, Some(5_000)), Some(900), "to come");
+        assert_eq!(pass(1_000, false, Unknown, None), None);
+        assert_eq!(pass(1_100, false, Idle, None), Some(1_100));
+        assert_eq!(pass(90_000, true, Idle, None), None, "after a gap");
+        assert_eq!(pass(90_100, false, Idle, None), None);
     }
 
     #[test]

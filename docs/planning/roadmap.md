@@ -44,8 +44,6 @@ commands, never part of `query` or `stream`.
 
 - A longer live run with several simultaneous Claude and Codex sessions, resumes, workflows and
   account homes, on Windows and Linux.
-- The help text for "working" says the agent is generating or running a tool; match it to what
-  the state proves (see the [guide](../guide.md#states)).
 - The browser view in Firefox, Safari, on a touch screen and with a screen reader, and a real
   session ended from the page. It was checked only in headless Edge, and only the demo ended a
   session through the page.

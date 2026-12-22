@@ -178,7 +178,7 @@ test("a row keeps its element across answers, and a cell is written again only w
     const expected = row.dataset["state"] === "working" ? ["cell c-state a-left"] : [];
     assert.deepEqual(changed.map((cell) => cell.className), expected, id);
   }
-  assert.ok(log.writes - before < 40, `${log.writes - before} writes`);
+  assert.ok(log.writes - before < 50, `${log.writes - before} writes`);
 });
 
 test("a cell that says the same stays the same attached element across a tick, so a selection in it holds", () => {

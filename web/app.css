@@ -310,12 +310,14 @@ main {
   border-bottom: 1px solid var(--line-rule);
 }
 
-.c-state { grid-column: state; padding-inline-start: 0; }
+/* Room for a state and its time, also while no row has one: a lone
+   session's turns move no column. */
+.c-state { grid-column: state; min-width: 13ch; padding-inline-start: 0; }
 /* The terminal's narrowest width for a column it narrows, and the gap. A
    long path keeps its end, where the project's name is. */
 .c-surface { grid-column: surface; min-width: 6ch; }
 .c-agent { grid-column: agent; min-width: 18ch; }
-.c-project { grid-column: project; min-width: 9ch; direction: rtl; text-align: left; }
+.c-project { grid-column: project; min-width: 9ch; padding-inline: 0 2ch; direction: rtl; text-align: left; }
 .c-project > * { direction: ltr; unicode-bidi: isolate; }
 .c-model { grid-column: model; min-width: 7ch; }
 .c-context { grid-column: context; }
@@ -391,7 +393,8 @@ main {
 /* A narrower table leaves columns out in the terminal's order, first PID,
    last LAST ACTIVITY, at widths that leave each kept column its narrowest
    width. A shared host's PID then joins its label. Below 64 cells CONTEXT and LAST take their short
-   forms, and below 36 STATE keeps its glyph, its word still heard. */
+   forms and STATE leaves its age out, and below 36 it keeps its glyph, its
+   word still heard. */
 @container agents (width < 150ch) {
   .c-pid,
   .c-up,
@@ -419,7 +422,12 @@ main {
 }
 
 @container agents (width < 64ch) {
-  .full {
+  .c-state {
+    min-width: 0;
+  }
+
+  .full,
+  .c-state > :nth-child(3) {
     display: none;
   }
 
