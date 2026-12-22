@@ -10,7 +10,7 @@
  │ ↑↓ j k       select a session; DETAILS shows it and the list scrolls with it                   │ 
  │ PgUp PgDn    move one page                                                                     │ 
  │ Home End     first or last session                                                             │ 
- │ w            next session that waits for you, and after the last one the first                 │ 
+ │ w            next session shown waiting, and after the last one the first                      │ 
  │ /            filter by name, project, model, state, provider or PID                            │ 
  │ Esc          clear the filter, close a panel, or clear the selection, which hides DETAILS      │ 
  │ Enter        full details for the selected session                                             │ 

@@ -1856,10 +1856,11 @@ impl UiState {
         if let Some((_, id)) = next {
             self.select(Some((*id).clone()));
         } else {
+            // Not every provider records that it waits.
             let text = if self.filter.is_empty() {
-                "no session waits for you"
+                "no session is shown waiting"
             } else {
-                "no session that matches the filter waits for you"
+                "no session that matches the filter is shown waiting"
             };
             self.message = Some((text.into(), at_ms + 5_000, Role::Subtle));
         }
@@ -6698,7 +6699,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("↑↓ j k", "select a session; DETAILS shows it and the list scrolls with it".into()),
         Pair("PgUp PgDn", "move one page".into()),
         Pair("Home End", "first or last session".into()),
-        Pair("w", "next session that waits for you, and after the last one the first".into()),
+        Pair("w", "next session shown waiting, and after the last one the first".into()),
         Pair("/", "filter by name, project, model, state, provider or PID".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
@@ -10244,7 +10245,7 @@ mod tests {
             agent.activity = Activity::Idle;
         }
         let none = go(&mut state, &s);
-        assert!(none.contains("no session waits for you"), "{none}");
+        assert!(none.contains("no session is shown waiting"), "{none}");
         assert!(!none.contains("w  waiting"), "{none}");
     }
 
