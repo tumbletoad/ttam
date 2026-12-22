@@ -7923,6 +7923,26 @@ pub mod export {
                     .with(vec![Step::Key(Char('C'))]),
             );
         }
+        for (w, h, name) in [
+            (20, 5, "Debug Bluetooth pairing"),
+            (34, 6, "API documentation"),
+            (40, 6, "Debug Bluetooth pairing"),
+            (80, 6, "Debug Bluetooth pairing"),
+        ] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-details-page"), demo.clone(), w, h)
+                    .with(vec![
+                        Step::Select(name),
+                        Step::Key(Enter),
+                        Step::Frame(w, h),
+                        Step::Key(PageDown),
+                        Step::Key(PageDown),
+                        Step::Key(PageDown),
+                        Step::Key(PageDown),
+                    ])
+                    .review(),
+            );
+        }
         for (w, h) in [(20, 5), (80, 6), (80, 10), (100, 24)] {
             out.push(
                 Scenario::new(format!("dark-{w}x{h}-usage-page"), demo.clone(), w, h)
@@ -12035,6 +12055,60 @@ mod tests {
             key(&mut state, &s, KeyCode::PageDown);
             let next = text(&render(&s, &mut state, 20, 5));
             assert!(next.contains(title) && next.contains("2–3/"), "{next}");
+        }
+    }
+
+    #[test]
+    fn paging_keeps_the_session_name_when_the_range_gains_a_digit() {
+        let s = demo();
+        for (w, name) in [(40, "Debug Bluetooth pairing"), (34, "API documentation")] {
+            let mut state = UiState::new();
+            select(&mut state, &s, name);
+            key(&mut state, &s, KeyCode::Enter);
+            let title = |state: &mut UiState| lines(&render(&s, state, w, 6))[1].clone();
+            let first = title(&mut state);
+            assert!(first.contains(name) && first.contains("1–3/"), "{first}");
+            for _ in 0..4 {
+                key(&mut state, &s, KeyCode::PageDown);
+                let caption = title(&mut state);
+                assert!(caption.contains(name), "{caption}");
+            }
+            let later = title(&mut state);
+            assert!(later.contains("11/"), "{later}");
+            key(&mut state, &s, KeyCode::End);
+            let last = title(&mut state);
+            assert!(last.contains(name) && last.contains('/'), "{last}");
+            key(&mut state, &s, KeyCode::Home);
+            assert_eq!(title(&mut state), first);
+        }
+    }
+
+    #[test]
+    fn paging_narrow_details_keeps_a_name_and_a_position() {
+        let mut s = demo();
+        for (name, prefix) in [
+            ("Debug Bluetooth pairing", "Deb"),
+            ("東京で会議を開く", "東"),
+        ] {
+            s.agents[0].name = name.into();
+            let mut state = UiState::new();
+            select(&mut state, &s, name);
+            key(&mut state, &s, KeyCode::Enter);
+            for (code, position) in [
+                (KeyCode::Home, "2/"),
+                (KeyCode::PageDown, "3/"),
+                (KeyCode::End, "/"),
+            ] {
+                key(&mut state, &s, code);
+                let heading = &lines(&render(&s, &mut state, 20, 5))[1];
+                assert!(
+                    heading.contains("DETAILS")
+                        && heading.contains(prefix)
+                        && heading.contains('…')
+                        && heading.contains(position),
+                    "{heading}"
+                );
+            }
         }
     }
 
