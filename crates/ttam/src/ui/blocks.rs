@@ -49,7 +49,7 @@ impl Limit {
         at_ms: u64,
         t: Theme,
     ) -> Self {
-        let reached = window.is_some_and(|w| reached_reason(entry, w, at_ms).is_some());
+        let reached = window.is_some_and(|w| reached_reason(w, at_ms).is_some());
         let gap = || seg(" ", Style::default());
         let dashed = || seg("╌".repeat(METER), t.s(Role::Track));
         let (meter_segs, share, reset, marked) = match window_state(window, at_ms) {

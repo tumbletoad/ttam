@@ -131,9 +131,10 @@ dim line says what the state leaves open. `U` lists every account, window, reset
 source.
 
 When an older limit is also reached, PLAN shows `✗` and `U` gives both the reason and the reading's
-age. A window past its reset loses its old share and any limit tied to it. Without a reset time,
-TTAM knows the window is over once its full length has passed since the reading. With neither a
-reset time nor a length, TTAM keeps the limit until the reading changes.
+age. A window past its reset loses its old share and any limit tied to it. A separate account
+restriction stays, even when it names the same period. Without a reset time, TTAM knows the window
+is over once its full length has passed since the reading. With neither a reset time nor a length,
+TTAM keeps the limit until the reading changes.
 
 Missing data is unavailable, never zero.
 

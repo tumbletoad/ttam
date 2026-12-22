@@ -488,10 +488,9 @@ Without a length the kind comes from what the provider calls the window.
 | `limited` | string or null | Why this window blocks usage, when the provider says so (see below). The account's own reached limit is `status.limited`. |
 | `observed_at_ms` | integer | When this window was read. Can be older than the account's `observed_at_ms` (see below). |
 
-- **`limited`**: Codex marks a whole extra bucket, so each of its windows carries the mark. A
-  reason the provider gives for the whole account that names this window's period, such as
-  Claude's `weekly_limit` for its weekly window, is this window's, so it ends with the window's
-  cycle.
+- **`limited`**: Codex marks a whole extra bucket, so each of its windows carries the mark. When
+  the same provider record gives a reason for the account and the account-wide window it names,
+  such as Claude's `weekly_limit` and its weekly window, the reason ends with that window.
 - **`observed_at_ms`**: for example, the Claude status line updates only the account-wide windows,
   so scoped windows keep the time of the cache or query they came from. A passive Codex bucket
   keeps the time of its own newest rollout record.
@@ -526,8 +525,10 @@ reading that `error` says at once.
   `overridden_by_settings` the entry has no reading at all, so `live` is false.
 - The same for every provider, with live queries or without.
 
-**`limited`**: the provider's reason for the whole account where it names no window the same record
-reports, else the `limited` of an account-wide window listed that still runs.
+**`limited`** gives the provider's reason for the whole account where it names no window the same
+record reports, else the `limited` of an account-wide window listed that still runs. A window of
+the same period can come from a different record. Only the window's own `limited` ties a reason
+to its reset.
 
 **`error`**: a reading shown beside it is from an earlier query or a cache. Said only while the
 reading is not live.

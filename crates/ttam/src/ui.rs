@@ -7761,6 +7761,7 @@ pub mod export {
         let account = &mut separate.account_usage[0];
         account.status.limited = Some("weekly_limit".into());
         account.status.live = false;
+        account.source = "cached Claude statusline cache".into();
         account.observed_at_ms = Some(now - 30 * 60_000);
         account.windows[1].observed_at_ms = now - 30 * 60_000;
         account.windows[1].resets_at_ms = Some(now - 10 * 60_000);

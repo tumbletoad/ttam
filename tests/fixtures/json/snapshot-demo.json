@@ -1403,7 +1403,7 @@
           "used_percent": 100.0,
           "window_minutes": 10080,
           "resets_at_ms": 1794871800000,
-          "limited": null,
+          "limited": "weekly",
           "observed_at_ms": 1794385740000
         }
       ],

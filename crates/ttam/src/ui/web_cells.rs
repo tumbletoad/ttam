@@ -1107,6 +1107,11 @@ fn resolved() -> Snapshot {
     reached_older.windows[1].observed_at_ms = NOW - 11 * MIN;
     let mut named = codex("named", Some(MIN), 100.0);
     named.status.limited = Some("seven_day".into());
+    // The account record named the week but had no window. The week
+    // came from another record and cannot clear the account's limit.
+    let mut separate = codex("separate", Some(30 * MIN), 70.0);
+    separate.status.limited = Some("weekly_limit".into());
+    separate.windows[1].resets_at_ms = Some(NOW - 10 * MIN);
     // Fast weeks: one whose use a reached five-hour limit only pauses, one
     // that would run out within that pause, one that its account's own limit
     // stops, and one that would run out when exactly nine tenths of it have
@@ -1193,6 +1198,7 @@ fn resolved() -> Snapshot {
         reached,
         reached_older,
         named,
+        separate,
         paused,
         within,
         exact,
