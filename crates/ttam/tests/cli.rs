@@ -474,3 +474,88 @@ fn provider_options_name_the_provider_and_an_unknown_key_is_refused() {
         "{homes:?}"
     );
 }
+
+/// Raw mode leaves Ctrl+Break to Windows, which ends a program that does not
+/// handle it. The view runs in a console without a window, which a child of
+/// this test has to itself.
+#[cfg(windows)]
+#[test]
+fn ctrl_break_ends_the_view_and_gives_the_terminal_back() {
+    use std::fs::File;
+    use std::os::windows::{io::AsRawHandle, process::CommandExt};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::System::Console::{
+        CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, GetConsoleMode, GetConsoleScreenBufferInfo,
+        SetConsoleCtrlHandler,
+    };
+
+    const OWN_CONSOLE: &str = "TTAM_TEST_OWN_CONSOLE";
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if std::env::var_os(OWN_CONSOLE).is_none() {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "ctrl_break_ends_the_view_and_gives_the_terminal_back",
+            ])
+            .env(OWN_CONSOLE, "1")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+        return;
+    }
+
+    let console = |name: &str| File::options().read(true).write(true).open(name).unwrap();
+    // The input mode, which raw mode changes, and the height of the screen
+    // buffer, which the alternate screen changes.
+    let state = || {
+        let (keys, screen) = (console("CONIN$"), console("CONOUT$"));
+        let (mut mode, mut buffer) = Default::default();
+        // SAFETY: the handles are open, and each structure is writable.
+        let read = unsafe {
+            GetConsoleMode(keys.as_raw_handle(), &mut mode) != 0
+                && GetConsoleScreenBufferInfo(screen.as_raw_handle(), &mut buffer) != 0
+        };
+        assert!(read, "{}", std::io::Error::last_os_error());
+        (mode, buffer.dwSize.Y)
+    };
+    unsafe extern "system" fn stay(_event: u32) -> i32 {
+        1
+    }
+    let before = state();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut view = ttam(tmp.path())
+        .arg("--demo")
+        .stdin(console("CONIN$"))
+        .stdout(console("CONOUT$"))
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    let drawn = |now: (u32, i16)| now.0 != before.0 && now.1 != before.1;
+    while !drawn(state()) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let during = state();
+    // SAFETY: `stay` is a function; the event reaches this console only.
+    unsafe {
+        SetConsoleCtrlHandler(Some(stay), 1);
+        GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0);
+    }
+    let ended = loop {
+        match view.try_wait().unwrap() {
+            None if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+            None => {
+                view.kill().unwrap();
+                break None;
+            }
+            ended => break ended,
+        }
+    };
+    assert!(drawn(during), "before {before:?}, during {during:?}");
+    assert!(ended.is_some_and(|status| status.success()), "{ended:?}");
+    assert_eq!(state(), before);
+}

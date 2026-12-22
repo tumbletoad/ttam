@@ -164,7 +164,7 @@ or verified), session ID or PID, in any order and without regard to case. Enter 
 and Esc clears it. Parents that do not match stay visible with dim names. Selection skips
 them and the count lists them separately when there is room.
 
-The live view also ends when its terminal closes, and on SIGTERM or SIGHUP.
+The live view also ends when its terminal closes, and on SIGTERM, SIGHUP or, on Windows, Ctrl+Break.
 
 `NO_COLOR` turns colours off. `--plain` prints a plain stream in an interactive terminal, and
 redirected output is one plain snapshot.
