@@ -35,8 +35,9 @@ use std::{
     time::{Duration, Instant},
 };
 use ttam_core::model::{
-    AccountUsage, Activity, Agent, EventKind, Liveness, PerProvider, Period, ProcessKey, Provider,
-    ResourceUsage, Severity, Snapshot, Unusable, UsageWindow, WindowKind, now_ms, same_scope,
+    AccountUsage, Activity, Agent, Diagnostic, EventKind, Liveness, PerProvider, Period,
+    ProcessKey, Provider, ResourceUsage, Severity, Snapshot, Unusable, UsageWindow, WindowKind,
+    now_ms, same_scope,
 };
 use ttam_core::platform::Stop;
 use unicode_segmentation::UnicodeSegmentation;
@@ -69,6 +70,7 @@ const EVENTS_DEFAULT: usize = 5;
 const EVENTS_MAX: usize = 30;
 const HELPERS_MAX: usize = 8;
 const COVERAGE_MAX: usize = 6;
+const COVERAGE_HINT: &str = "C for all notes · COVERAGE pane needs more room";
 const GAP: usize = 2;
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const SPARK: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
@@ -1550,6 +1552,7 @@ enum Panel {
     Details,
     Events,
     Usage,
+    Coverage,
 }
 
 #[derive(Debug, Default)]
@@ -1946,6 +1949,7 @@ impl UiState {
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
                 KeyCode::Char('E') if self.panel == Panel::Events => self.panel = Panel::None,
                 KeyCode::Char('U') if self.panel == Panel::Usage => self.panel = Panel::None,
+                KeyCode::Char('C') if self.panel == Panel::Coverage => self.panel = Panel::None,
                 KeyCode::Char('u') => self.request_refresh(keys),
                 code if Self::scroll(&mut self.panel_scroll, code) => {}
                 _ => return InputResult::Ignored,
@@ -1986,6 +1990,11 @@ impl UiState {
             KeyCode::Char('u') => self.request_refresh(keys),
             KeyCode::Char('U') => {
                 self.panel = Panel::Usage;
+                self.panel_scroll = 0;
+            }
+            KeyCode::Char('C') => {
+                self.message.take_if(|(text, ..)| text == COVERAGE_HINT);
+                self.panel = Panel::Coverage;
                 self.panel_scroll = 0;
             }
             KeyCode::Char('s') => self.open_settings(),
@@ -3071,12 +3080,13 @@ fn draw(
             Panel::Details => draw_panel_details(buf, body, &view, state, ctx, at_ms),
             Panel::Events => draw_panel_events(buf, body, &view, state, ctx, at_ms, compact),
             Panel::Usage => draw_panel_usage(buf, body, &view, state, ctx, at_ms, compact),
+            Panel::Coverage => draw_panel_coverage(buf, body, snapshot, state, ctx),
             Panel::None if compact => {
                 // No panes here, and a selection here is the whole point:
                 // only a pane turned on says it needs room.
                 if let Some(pane) = fit_check.filter(|&pane| pane != Pane::Details) {
                     state.message = Some((
-                        format!("{} needs a larger window", pane_title(pane)),
+                        pane_space_hint(pane, "needs a larger window"),
                         at_ms + 5_000,
                         Role::Subtle,
                     ));
@@ -3920,6 +3930,14 @@ fn grow_events(view: &View<'_>, row: &mut CardRow, spare: &mut u16, available: u
     }
 }
 
+fn pane_space_hint(pane: Pane, reason: &str) -> String {
+    match pane {
+        Pane::Coverage => COVERAGE_HINT.into(),
+        Pane::Details => format!("DETAILS {reason} · Enter opens the full view"),
+        _ => format!("{} {reason}", pane_title(pane)),
+    }
+}
+
 fn draw_dashboard(
     buf: &mut Buffer,
     body: Rect,
@@ -4023,15 +4041,7 @@ fn draw_dashboard(
                 _ => None,
             }
         } else if sizes[pane as usize].is_none() {
-            let hint = if pane == Pane::Details {
-                " · Enter opens the full view"
-            } else {
-                ""
-            };
-            Some(format!(
-                "{} does not fit at this height{hint}",
-                pane_title(pane)
-            ))
+            Some(pane_space_hint(pane, "does not fit at this height"))
         } else {
             None
         };
@@ -5854,15 +5864,22 @@ fn coverage_lines(
         .collect();
     if notes > max {
         lines.push(Line::from(fit(
-            vec![seg(
-                format!("+{} more · ttam doctor lists all", notes - max),
-                t.s(Role::Shade),
-            )],
+            vec![seg(format!("+{} more", notes - max), t.s(Role::Shade))],
             width,
             Align::Left,
         )));
     }
     lines
+}
+
+fn sorted_diagnostics(s: &Snapshot) -> Vec<&Diagnostic> {
+    let mut diagnostics: Vec<_> = s.diagnostics.iter().collect();
+    diagnostics.sort_by_key(|d| match d.severity {
+        Severity::Error => 0,
+        Severity::Warning => 1,
+        Severity::Info => 2,
+    });
+    diagnostics
 }
 
 /// What COVERAGE says: when exits are seen, then every note, gaps first.
@@ -5871,14 +5888,7 @@ fn coverage_items(s: &Snapshot, interval: Duration, t: Theme) -> Vec<Vec<Seg>> {
         seg("○ ", t.s(Role::Dim)),
         seg(exit_text(interval), t.s(Role::Subtle)),
     ]];
-    let mut diagnostics: Vec<_> = s.diagnostics.iter().collect();
-    // Gaps first, then notes.
-    diagnostics.sort_by_key(|d| match d.severity {
-        Severity::Error => 0,
-        Severity::Warning => 1,
-        Severity::Info => 2,
-    });
-    items.extend(diagnostics.into_iter().map(|diagnostic| {
+    items.extend(sorted_diagnostics(s).into_iter().map(|diagnostic| {
         vec![
             coverage_mark(diagnostic.severity, t),
             seg(
@@ -5915,7 +5925,8 @@ fn coverage_title(s: &Snapshot, t: Theme) -> Vec<Seg> {
 
 fn draw_coverage_card(buf: &mut Buffer, rect: Rect, view: &View<'_>, ctx: &ViewContext) {
     let t = ctx.theme;
-    let block = card_block(t, coverage_title(view.s, t), Role::Track);
+    let block = card_block(t, coverage_title(view.s, t), Role::Track)
+        .title_bottom(bottom_note(t, "C all notes".into()));
     let inner = card_inner(rect);
     for (index, line) in coverage_lines(view, ctx, inner.width as usize, COVERAGE_MAX)
         .iter()
@@ -6351,7 +6362,7 @@ impl DetailsCard {
     }
 }
 
-/// A full-body scrollable panel: details, all events, usage details.
+/// A scrollable panel, with a border where it fits.
 fn draw_scroll_panel(
     buf: &mut Buffer,
     body: Rect,
@@ -6611,6 +6622,56 @@ fn draw_panel_usage(
     state.usage_drawn = true;
 }
 
+fn coverage_label(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Info => "info",
+        Severity::Warning => "gap",
+        Severity::Error => "error",
+    }
+}
+
+fn draw_panel_coverage(
+    buf: &mut Buffer,
+    body: Rect,
+    s: &Snapshot,
+    state: &mut UiState,
+    ctx: &ViewContext,
+) {
+    let t = ctx.theme;
+    let mut title = coverage_title(s, t);
+    title.push(seg(" · C closes", t.s(Role::Dim)));
+    let notes = |width: usize| {
+        if s.generation == 0 {
+            return vec![Line::styled("Collecting…", t.s(Role::Dim))];
+        }
+        let mut lines = Vec::new();
+        if s.diagnostics.is_empty() {
+            lines.push(Line::styled("No coverage notes.", t.s(Role::Subtle)));
+        }
+        for d in sorted_diagnostics(s) {
+            let mark = coverage_mark(d.severity, t);
+            let heading = format!(
+                "{} · {}",
+                coverage_label(d.severity),
+                source_name(&d.source)
+            );
+            for (i, part) in wrap(&heading, width - 2).into_iter().enumerate() {
+                let bullet = if i == 0 { &mark.text } else { " " };
+                lines.push(Line::styled(format!("{bullet} {part}"), mark.style));
+            }
+            for part in wrap(&clean(&d.message), width - 2) {
+                lines.push(Line::styled(format!("  {part}"), t.s(Role::Text)));
+            }
+        }
+        lines.push(Line::default());
+        for part in wrap(&exit_text(ctx.interval), width) {
+            lines.push(Line::styled(part, t.s(Role::Dim)));
+        }
+        lines
+    };
+    draw_scroll_panel(buf, body, title, notes, &mut state.panel_scroll, t);
+}
+
 // ---------------------------------------------------------------------------
 // Help
 // ---------------------------------------------------------------------------
@@ -6638,7 +6699,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("p", "show or hide PLAN, the account usage".into()),
         Pair("e", "show or hide EVENTS".into()),
         Pair("h", "show or hide HELPERS, the helper processes".into()),
-        Pair("c", "show or hide COVERAGE, the coverage notes".into()),
+        Pair("c / C", "show or hide COVERAGE / read all notes, gaps first".into()),
         Pair("", "Toggles last for this session. [panes] and [layout] in the configuration file set the defaults, the order, which panes stay longest when space is short and the spacing. s edits them".into()),
         Pair("E", "all events, newest first".into()),
         Pair(
@@ -7212,11 +7273,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     if !snapshot.diagnostics.is_empty() {
         let _ = writeln!(out, "\nCoverage:");
         for diagnostic in snapshot.diagnostics.iter().take(ONCE_MAX) {
-            let label = match diagnostic.severity {
-                Severity::Info => "info",
-                Severity::Warning => "gap",
-                Severity::Error => "error",
-            };
+            let label = coverage_label(diagnostic.severity);
             let _ = writeln!(
                 out,
                 "  {label} · {}: {}",
@@ -7751,6 +7808,12 @@ pub mod export {
             Scenario::new("dark-100x24-usage", demo.clone(), 100, 24)
                 .with(vec![Step::Key(Char('U'))]),
         );
+        for (w, h) in [(100, 24), (40, 12)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-coverage"), demo.clone(), w, h)
+                    .with(vec![Step::Key(Char('C'))]),
+            );
+        }
         out.push(
             Scenario::new("dark-100x24-filter", demo.clone(), 100, 24).with(vec![
                 Step::Key(Char('/')),
@@ -8136,9 +8199,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use ttam_core::demo::{FROZEN_NOW_MS as NOW, overflow_at, snapshot_at};
-    use ttam_core::model::{
-        AccountStatus, Credits, Diagnostic, Event as LifecycleEvent, Helper, Usage,
-    };
+    use ttam_core::model::{AccountStatus, Credits, Event as LifecycleEvent, Helper, Usage};
 
     const NAMES: [&str; 17] = [
         "ttam-ui",
@@ -9573,6 +9634,50 @@ mod tests {
             footer.contains("Esc clear") && footer.contains("E events") && footer.contains("◐"),
             "{footer}"
         );
+    }
+
+    #[test]
+    fn coverage_reader_wraps_every_note_and_follows_the_latest_collection() {
+        let mut s = demo();
+        s.diagnostics = (1..=12)
+            .map(|n| Diagnostic::info("codex:codex-work", format!("Note number {n}.")))
+            .collect();
+        s.diagnostics.push(Diagnostic::warning(
+            "a-source-longer-than-the-line-東京",
+            "An unverified owner.\nDo not act.",
+        ));
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('c'));
+        let t = text(&render(&s, &mut state, 40, 12));
+        assert!(t.contains("C for all notes"), "{t}");
+        key(&mut state, &s, KeyCode::Char('C'));
+        let t = text(&render(&s, &mut state, 40, 12));
+        assert!(
+            t.contains("COVERAGE · 1 gap") && !t.contains("C for all notes"),
+            "{t}"
+        );
+        let joined = t.replace(['│', ' ', '\n'], "");
+        assert!(joined.contains("a-source-longer-than-the-line-東京"), "{t}");
+        assert!(joined.contains("Anunverifiedowner.Donotact."), "{t}");
+        assert!(
+            t.find("◐ gap").unwrap() < t.find("○ info · codex-work").unwrap(),
+            "{t}"
+        );
+        key(&mut state, &s, KeyCode::End);
+        let t = text(&render(&s, &mut state, 40, 12));
+        assert!(
+            t.contains("Note number 12.") && !t.contains("Note number 1."),
+            "{t}"
+        );
+        s.diagnostics.clear();
+        let t = text(&render(&s, &mut state, 40, 12));
+        assert!(
+            t.contains("No coverage notes.") && !t.contains("Note number"),
+            "{t}"
+        );
+        key(&mut state, &s, KeyCode::Char('C'));
+        let t = text(&render(&s, &mut state, 200, 52));
+        assert!(t.contains("STATE") && t.contains("C all notes"), "{t}");
     }
 
     #[test]

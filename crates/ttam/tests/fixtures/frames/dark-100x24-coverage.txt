@@ -1,0 +1,24 @@
+  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
+ ╭ COVERAGE · 2 gaps · C closes ──────────────────────────────────────────────────────────────────╮ 
+ │ ◐ gap · claude                                                                                 │ 
+ │   1 workflow member has an unverified transcript identity; it is omitted.                      │ 
+ │ ◐ gap · codex-work                                                                             │ 
+ │   1 loaded thread has no persisted turn state; its activity is unknown.                        │ 
+ │ ○ info · demo                                                                                  │ 
+ │   Synthetic data. No agent files or processes were read.                                       │ 
+ │ ○ info · account_usage                                                                         │ 
+ │   Live usage is off here; this reading comes from cached usage.                                │ 
+ │ ○ info · Antigravity                                                                           │ 
+ │   Idle sessions of 1 agy acp process are not shown: agy lets an idle conversation go after     │ 
+ │   about 30 seconds, and an ACP session leaves nothing else that ties it to its process.        │ 
+ │                                                                                                │ 
+ │ exits are detected at the next collection (every 1 s)                                          │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+   q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  
