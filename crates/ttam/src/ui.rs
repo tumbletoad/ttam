@@ -1652,6 +1652,10 @@ impl UiState {
     fn select(&mut self, id: Option<String>) {
         if self.selected_id.is_none() && id.is_some() {
             self.fit_check = Some(Pane::Details);
+        } else if id.is_none() {
+            self.fit_check.take_if(|pane| *pane == Pane::Details);
+            self.pane_hint
+                .take_if(|(pane, _, _)| *pane == Pane::Details);
         }
         self.selected_id = id;
     }
@@ -1774,7 +1778,7 @@ impl UiState {
         {
             return;
         }
-        self.selected_id = None;
+        self.select(None);
         if self.panel == Panel::Details {
             self.panel = Panel::None;
         }
@@ -1818,7 +1822,20 @@ impl UiState {
             .as_ref()
             .and_then(|id| ids.iter().position(|&(_, candidate)| candidate == id));
         let next = match current {
-            Some(index) => index.saturating_add_signed(delta).min(ids.len() - 1),
+            Some(index) => {
+                // Page distances count screen rows, including context parents
+                // and group headings. Stop on the last match within reach,
+                // or the very next match if the interval is all context.
+                let target = ids[index].0.saturating_add_signed(delta);
+                if delta > 0 {
+                    ids.partition_point(|&(row, _)| row <= target)
+                        .saturating_sub(1)
+                        .max((index + 1).min(ids.len() - 1))
+                } else {
+                    ids.partition_point(|&(row, _)| row < target)
+                        .min(index.saturating_sub(1))
+                }
+            }
             None if delta >= 0 => ids
                 .iter()
                 .position(|(row, _)| *row >= self.offset)
@@ -2352,7 +2369,9 @@ impl<'a> View<'a> {
             })
     }
 
-    fn filter_count(&self, room: usize) -> String {
+    // Abbreviate the count first. A shorter prefix can buy a little
+    // more room for the parent count before we have to drop it.
+    fn filter_count(&self, preferred: usize, available: usize) -> String {
         let parents = self.parents_only.len();
         let hits = self.agent_rows - parents;
         let total = self.s.agents.len();
@@ -2362,11 +2381,11 @@ impl<'a> View<'a> {
             String::new()
         };
         let full = format!("{hits} of {total}{extra}");
-        if full.len() <= room {
+        if full.len() <= preferred {
             return full;
         }
         let short = format!("{hits}/{total}");
-        if short.len() + extra.len() <= room {
+        if short.len() + extra.len() <= available {
             format!("{short}{extra}")
         } else {
             short
@@ -3613,7 +3632,7 @@ fn draw_footer(
         keys.push(("Enter".into(), "keep".into(), 4));
         keys.push(("Esc".into(), "clear".into(), 5));
         keys.push(("↑↓".into(), "select".into(), 3));
-        right.push(seg(view.filter_count(width), t.s(Role::Dim)));
+        right.push(seg(view.filter_count(width, width), t.s(Role::Dim)));
     } else if state.panel != Panel::None {
         keys.push(("q".into(), "quit".into(), u8::MAX));
         keys.push(("↑↓".into(), "scroll".into(), 6));
@@ -4823,18 +4842,26 @@ fn draw_table(
     let mut title = Vec::new();
     if state.searching || !state.filter.is_empty() {
         let room = usize::from(rect.width.saturating_sub(4));
-        let (prefix, value) = if state.searching {
-            ("/ ", format!("{}▏", clean(&state.filter)))
+        let value = if state.searching {
+            format!("{}▏", clean(&state.filter))
         } else {
-            ("filter ", format!("\"{}\"", clean(&state.filter)))
+            format!("\"{}\"", clean(&state.filter))
         };
-        let count = view.filter_count(room.saturating_sub(prefix.len() + tw(&value) + 3));
-        let suffix = format!(" · {count}");
+        let short = "/ ";
+        let value_width = tw(&value);
+        let preferred = if state.searching { short } else { "filter " };
+        let count_room = |prefix: &str| room.saturating_sub(prefix.len() + value_width + 3);
+        let count = view.filter_count(count_room(preferred), count_room(short));
+        let mut suffix = format!(" · {count}");
+        let hint = " · Esc clears";
+        if !state.searching && short.len() + value_width + tw(&suffix) + tw(hint) <= room {
+            suffix.push_str(hint);
+        }
         let space = room.saturating_sub(tw(&suffix));
-        let prefix = if prefix.len() + tw(&value) <= space {
-            prefix
+        let prefix = if preferred.len() + value_width <= space {
+            preferred
         } else {
-            "/ "
+            short
         };
         title.push(seg(prefix, t.s(Role::Dim)));
         title.push(seg(
@@ -4842,10 +4869,6 @@ fn draw_table(
             t.s(Role::Bright),
         ));
         title.push(seg(suffix, t.s(Role::Dim)));
-        let hint = " · Esc clears";
-        if !state.searching && width_of(&title) + tw(hint) <= room {
-            title.push(seg(hint, t.s(Role::Dim)));
-        }
     }
     let stale = is_stale(s, at_ms, ctx.interval);
     let title_width = width_of(&title);
@@ -6729,7 +6752,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("↑↓ j k", "select a session; DETAILS shows it and the list scrolls with it".into()),
         Pair("PgUp PgDn", "move one page".into()),
         Pair("Home End", "first or last session".into()),
-        Pair("/", "filter by name, project, model, state, provider or PID. Try /codex working".into()),
+        Pair("/", "match words across name, project, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
@@ -10298,9 +10321,9 @@ mod tests {
     #[test]
     fn paging_a_filtered_tree_shows_every_matching_child_in_both_directions() {
         let mut s = overflow_at(NOW, 24);
-        for (i, pair) in s.agents.chunks_exact_mut(2).enumerate() {
-            pair[1].parent_id = Some(pair[0].id.clone());
-            pair[1].name = format!("hit-{i:02}");
+        for (i, [parent, child]) in s.agents.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            child.parent_id = Some(parent.id.clone());
+            child.name = format!("hit-{i:02}");
         }
         for (width, height) in [(40, 12), (60, 18), (100, 24)] {
             for (start, page, last) in [
