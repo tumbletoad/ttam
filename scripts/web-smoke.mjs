@@ -693,7 +693,7 @@ const AGENTS_ROOM = `(() => {
   return short.length === 0 ? "ok" : short.slice(0, 4).join(" | ");
 })()`;
 
-/** PLAN at a desktop's and a phone's width; the page with the longest values, an unusable sign-in, the wrapped bar, a reordered refresh and HELPERS on a phone; shots with `dir`. */
+/** PLAN at a desktop's and a phone's width; the page with the longest values, an unusable sign-in, the wrapped bar, a reordered refresh, and TIMELINE and HELPERS on a phone; shots with `dir`. */
 async function changed(tab, dir) {
   for (const [width, height] of [
     [1440, 900],
@@ -775,7 +775,22 @@ async function changed(tab, dir) {
   check((await evaluate(tab, FOCUSED)) === moved && (await evaluate(tab, order)) === before, "and so does the refresh that moves it back");
   await evaluate(tab, `document.activeElement?.blur()`);
 
-  await resize(tab, 390, 844);
+  // Each strip whole beside its totals, 60 cells long or, on a phone, 20.
+  const strips = `[...document.querySelectorAll("#timeline .t-row .t-strip")].map((c) => { const form = [...c.querySelectorAll(".full, .short")].find((f) => f.checkVisibility()); return c.scrollWidth > c.clientWidth + 1 ? "cut" : form.textContent.length; })`;
+  for (const [width, height, cells] of [
+    [1440, 900, 60],
+    [390, 844, 20],
+  ]) {
+    await resize(tab, width, height);
+    const drawn = await evaluate(tab, strips);
+    check(drawn.length > 0 && drawn.every((/** @type {any} */ n) => n === cells), `${width}px: TIMELINE draws each row's hour whole in ${cells} cells (${[...new Set(drawn)].join(" ")})`);
+    if (dir !== undefined) {
+      await evaluate(tab, `document.getElementById("timeline-pane").scrollIntoView()`);
+      await capture(tab, join(dir, `web-dark-${width}x${height}-timeline.png`));
+      await evaluate(tab, `window.scrollTo(0, 0)`);
+    }
+  }
+
   const cut = await evaluate(tab, `[...document.querySelectorAll("#helpers td")].filter((c) => c.scrollWidth > c.clientWidth + 1).length`);
   check(cut === 0, `390px: HELPERS wraps its labels and details rather than cut them (${cut} cut)`);
   if (dir !== undefined) {

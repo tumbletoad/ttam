@@ -135,6 +135,18 @@ source.
 
 Missing data is unavailable, never zero. A window past its reset no longer shows its old share.
 
+### Timeline
+
+`t` shows what each row of the table did in the last hour: a strip of equal parts, each with the
+state that took most of it, and beside it how long the row worked and how long it waited for you.
+The last line adds up the sessions, without their subagents. The browser page shows the same as a
+pane.
+
+A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
+stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
+session that ends takes its row along. A state shorter than the pace of the collections can be
+missed. Time in a state TTAM does not know is `?` in the strip and in no total.
+
 ### Layout
 
 The session table always shows. Up to 40 columns or 12 lines it fills the window without a
@@ -154,6 +166,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first |
 | `U` | usage details |
+| `t` | the timeline: what each session did in the last hour (see [Timeline](#timeline)) |
 | `u` | refresh live account usage now |
 | `s` | the [settings page](#settings-page) |
 | `x` / `X` | end the selected session's process / force it |
@@ -646,7 +659,7 @@ serves the synthetic demo, whose page ends nothing.
 ### The page
 
 The page shows every pane, one under the other: PLAN, AGENTS, DETAILS while a session is chosen,
-EVENTS, HELPERS and COVERAGE. `[panes]`, `[layout]` and the live view's keys do not change it. Each
+EVENTS, TIMELINE, HELPERS and COVERAGE. `[panes]`, `[layout]` and the live view's keys do not change it. Each
 line says what the live view says; the browser sizes the panes, and a narrow table leaves columns
 out in the live view's order. A cut name, path or label shows in full when you point at it. When a
 limit would run out goes under its label where the live view shortens it or leaves it out. The page

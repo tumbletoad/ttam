@@ -45,4 +45,4 @@
  │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                                                                               │ 
  │   9m  ▼  Antigravity · Draft the tile format notes ended                                                                                                   │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit   ↑↓  select   /  filter   Esc  clear   Enter  open   x  kill   p e h c  panes   E  events   u  usage   s  settings   ?  help              ◐ 2 gaps  
+  q  quit   ↑↓  select   /  filter   Esc  clear   Enter  open   x  kill   p e h c  panes   E  events   t  timeline   u  usage   s  settings   ?  help  ◐ 2 gaps 

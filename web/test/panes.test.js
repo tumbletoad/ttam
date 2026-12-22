@@ -1,11 +1,12 @@
 // The page's panes against the terminal: for each case of cells.json PLAN's
-// blocks, DETAILS of every row, and EVENTS, HELPERS and COVERAGE, as
-// crates/ttam/src/ui.rs writes them.
+// blocks, DETAILS of every row, TIMELINE, and EVENTS, HELPERS and COVERAGE,
+// as crates/ttam/src/ui.rs writes them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentsPane } from "../agents.js";
 import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines } from "../cards.js";
 import { planPane } from "../plan.js";
+import { STRIPS, axis, timelinePane } from "../timeline.js";
 import { detailSections, detailsTitle } from "../details.js";
 import { CELLS, plain, setupOf, snapshotOf } from "./oracle.js";
 
@@ -52,6 +53,23 @@ for (const at of CELLS.cases) {
         expected.sections,
         expected.row_id,
       );
+    }
+  });
+
+  test(`TIMELINE says what the terminal's says: ${at.name}`, () => {
+    const said = timelinePane(paneOf(at).pane.table);
+    for (const form of /** @type {const} */ (["full", "short"])) {
+      const cells = STRIPS[form];
+      const lines = (said?.lines ?? []).map((line) =>
+        line.strip === null || line.worked === undefined || line.waited === undefined
+          ? [plain(line.name)]
+          : [plain(line.name), plain(line.strip[form]), ...plain([line.worked, line.waited])],
+      );
+      const expected = at.timeline[form];
+      assert.equal(axis(cells), expected.axis);
+      assert.deepEqual(lines, expected.lines);
+      if (said !== null) assert.deepEqual(plain(said.total), expected.total);
+      if (said !== null && form === "full") assert.deepEqual(said.legend.map(plain), expected.legend);
     }
   });
 

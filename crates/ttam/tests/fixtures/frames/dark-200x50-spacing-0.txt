@@ -47,4 +47,4 @@
  │  30m ▲ Claude · opus-5.5·high · dev-72 started                                                                     │ │                                                                             │ 
  │  50m ◆ Codex · gpt-6.1·med · Garden planner waiting                                                                │ │                                                                             │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit    ↑↓  select    /  filter    p e h c  panes    E  events    u  usage    s  settings    ?  help                                                              ◐ 2 coverage gaps · scan 38 ms  
+   q  quit    ↑↓  select    /  filter    p e h c  panes    E  events    t  timeline    u  usage    s  settings    ?  help                                               ◐ 2 coverage gaps · scan 38 ms  

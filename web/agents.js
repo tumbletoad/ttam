@@ -49,6 +49,9 @@ export const SHOWN = {
 /** The activities the wire writes today. @type {ReadonlySet<string>} */
 const ACTIVITIES = new Set(["working", "waiting", "shell", "idle", "suspended", "unknown"]);
 
+/** An activity as a state. One this page does not know is unknown. @param {string} activity @returns {Shown} */
+export const stateOf = (activity) => (ACTIVITIES.has(activity) ? /** @type {Shown} */ (activity) : "unknown");
+
 /**
  * The state a row shows. An activity this page does not know is unknown, and
  * no rule of the terminal reads it: the quiet rule knows only the values the
@@ -64,7 +67,7 @@ export function shownOf(agent, atMs, quietAfterMs) {
   const silent = agent.last_activity_ms !== null && atMs - agent.last_activity_ms >= quietAfterMs;
   // Display only: liveness and the counts of verified rows never change.
   if ((activity === "working" || activity === "unknown") && agent.liveness === "reported" && silent) return "quiet";
-  return /** @type {Shown} */ (activity);
+  return stateOf(activity);
 }
 
 /**
@@ -398,6 +401,19 @@ function nameText(agent, depth) {
   return depth > 0 && kind !== null && kind !== "" && kind !== name ? `${clean(kind)} · ${name}` : name;
 }
 
+/** The agent's name behind its place in the tree; a stopped one's recedes. @param {Table} table @param {TreeRow} row @returns {Seg[]} */
+export function nameSegs(table, row) {
+  const agent = /** @type {Agent} */ (table.snapshot.agents[row.index]);
+  const segs = [seg(treePrefix(row), "track", "drawn")];
+  const name = clean(trim(agent.name));
+  const text = nameText(agent, row.depth);
+  if (text !== name) {
+    segs.push(seg(text.slice(0, -name.length - " · ".length), providerRole(agent.provider)), seg(" · ", "dim"));
+  }
+  segs.push(table.shown[row.index] === "suspended" ? seg(name, "dim") : row.depth === 0 ? seg(name, "bright", "bold") : seg(name, "text"));
+  return segs;
+}
+
 /** @param {number} ago */
 const lastAgeRole = (ago) => (ago < 10_000 ? "green" : ago < 300_000 ? "text" : "subtle");
 /** CPU percentages under 1% recede. @param {number} cpu An f32. */
@@ -493,16 +509,8 @@ function cellOf(table, plan, row, column, at) {
       const since = stateAge(shown, agent, at.atMs);
       return left([markSeg, word(` ${label}`), ...(since === null ? [] : [word(shortAge(since).padStart(8 - label.length + plan.stateAge))])]);
     }
-    case "agent": {
-      const segs = [seg(treePrefix(row), "track", "drawn")];
-      const name = clean(trim(agent.name));
-      const text = nameText(agent, row.depth);
-      if (text !== name) {
-        segs.push(seg(text.slice(0, -name.length - " · ".length), providerRole(agent.provider)), seg(" · ", "dim"));
-      }
-      segs.push(stopped ? seg(name, "dim") : row.depth === 0 ? seg(name, "bright", "bold") : seg(name, "text"));
-      return left(segs);
-    }
+    case "agent":
+      return left(nameSegs(table, row));
     case "surface": {
       const surface = table.surface[row.index] ?? null;
       if (surface !== null) return left([seg(surface, stopped ? "dim" : "subtle")]);
@@ -547,7 +555,7 @@ function cellOf(table, plan, row, column, at) {
 }
 
 /** The group's title: the provider in bold, a named home in the same hue. @param {ReturnType<typeof providerOf>} provider @param {string} profile @returns {Seg[]} */
-function groupTitle(provider, profile) {
+export function groupTitle(provider, profile) {
   const role = providerRole(provider.id);
   const title = isDefaultLabel(provider, profile) ? provider.title : `${provider.title} · ${clean(profile)}`;
   const at = title.indexOf(" · ");

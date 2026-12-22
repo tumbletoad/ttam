@@ -44,6 +44,7 @@ use unicode_segmentation::UnicodeSegmentation;
 mod blocks;
 mod plan;
 mod settings;
+mod timeline;
 #[cfg(test)]
 mod web_cells;
 pub use plan::format_usage;
@@ -1550,6 +1551,7 @@ enum Panel {
     Details,
     Events,
     Usage,
+    Timeline,
 }
 
 #[derive(Debug, Default)]
@@ -1946,6 +1948,7 @@ impl UiState {
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
                 KeyCode::Char('E') if self.panel == Panel::Events => self.panel = Panel::None,
                 KeyCode::Char('U') if self.panel == Panel::Usage => self.panel = Panel::None,
+                KeyCode::Char('t') if self.panel == Panel::Timeline => self.panel = Panel::None,
                 KeyCode::Char('u') => self.request_refresh(keys),
                 code if Self::scroll(&mut self.panel_scroll, code) => {}
                 _ => return InputResult::Ignored,
@@ -1988,6 +1991,10 @@ impl UiState {
                 self.panel = Panel::Usage;
                 self.panel_scroll = 0;
             }
+            KeyCode::Char('t') => {
+                self.panel = Panel::Timeline;
+                self.panel_scroll = 0;
+            }
             KeyCode::Char('s') => self.open_settings(),
             KeyCode::Char('x') => self.open_kill(snapshot, Stop::Graceful, at_ms),
             KeyCode::Char('X') => self.open_kill(snapshot, Stop::Forced, at_ms),
@@ -2016,6 +2023,19 @@ enum Shown {
     Unknown,
 }
 
+impl From<Activity> for Shown {
+    fn from(activity: Activity) -> Self {
+        match activity {
+            Activity::Working => Self::Working,
+            Activity::Waiting => Self::Waiting,
+            Activity::Shell => Self::Shell,
+            Activity::Idle => Self::Idle,
+            Activity::Suspended => Self::Suspended,
+            Activity::Unknown => Self::Unknown,
+        }
+    }
+}
+
 impl Shown {
     fn of(agent: &Agent, at_ms: u64) -> Self {
         let silent = agent
@@ -2028,12 +2048,7 @@ impl Shown {
             {
                 Self::Quiet
             }
-            Activity::Working => Self::Working,
-            Activity::Waiting => Self::Waiting,
-            Activity::Shell => Self::Shell,
-            Activity::Idle => Self::Idle,
-            Activity::Suspended => Self::Suspended,
-            Activity::Unknown => Self::Unknown,
+            activity => activity.into(),
         }
     }
     fn label(self) -> &'static str {
@@ -3093,6 +3108,7 @@ fn draw(
             Panel::Details => draw_panel_details(buf, body, &view, state, ctx, at_ms),
             Panel::Events => draw_panel_events(buf, body, &view, state, ctx, at_ms, compact),
             Panel::Usage => draw_panel_usage(buf, body, &view, state, ctx, at_ms, compact),
+            Panel::Timeline => timeline::draw(buf, body, &view, state, ctx),
             Panel::None if compact => {
                 // No panes here, and a selection here is the whole point:
                 // only a pane turned on says it needs room.
@@ -3520,6 +3536,8 @@ fn draw_footer(
     let t = ctx.theme;
     let s = view.s;
     let width = rect.width as usize;
+    /// The rank of a key that shows only where no other loses its cap.
+    const WITH_ROOM: u8 = 0;
     // (key, label, keep rank: lower drops first, u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
     let mut right: Vec<Seg> = Vec::new();
@@ -3586,6 +3604,9 @@ fn draw_footer(
             keys.push(("p e h c".into(), "panes".into(), 3));
         }
         keys.push(("E".into(), "events".into(), 6));
+        if any_rows {
+            keys.push(("t".into(), "timeline".into(), WITH_ROOM));
+        }
         if !s.account_usage.is_empty() || ctx.live_usage.any() {
             keys.push((
                 "u".into(),
@@ -3698,6 +3719,13 @@ fn draw_footer(
         &[false]
     };
     let spacing = [(3, 0, 0), (2, 0, 0), (2, 1, 0), (2, 1, 1), (2, 1, 2)];
+    while let Some(extra) = keys.iter().rposition(|(_, _, rank)| *rank == WITH_ROOM)
+        && !spacing
+            .iter()
+            .any(|&(gap, choice, level)| fits(&keys, gap, caps[0], choice, level))
+    {
+        keys.remove(extra);
+    }
     let found = caps.iter().find_map(|&capped| {
         spacing
             .into_iter()
@@ -4674,6 +4702,28 @@ fn model_text(agent: &Agent, model: &str) -> String {
     }
 }
 
+/// The agent's name behind its place in the tree.
+fn agent_name_segs(row: &AgentRow, agent: &Agent, stopped: bool, t: Theme) -> Vec<Seg> {
+    let mut segs = vec![seg(tree_prefix(row), t.s(Role::Track))];
+    let name_style = if stopped {
+        t.s(Role::Dim)
+    } else if row.depth == 0 {
+        t.bold(Role::Bright)
+    } else {
+        t.s(Role::Text)
+    };
+    let name = clean(agent.name.trim());
+    match agent.agent_type.as_deref().map(str::trim) {
+        Some(kind) if row.depth > 0 && !kind.is_empty() && kind != name => {
+            segs.push(seg(clean(kind), t.s(t.provider_detail(agent.provider))));
+            segs.push(seg(" · ", t.s(Role::Dim)));
+            segs.push(seg(name, name_style));
+        }
+        _ => segs.push(seg(name, name_style)),
+    }
+    segs
+}
+
 fn agent_name_text(agent: &Agent, depth: usize) -> String {
     let name = clean(agent.name.trim());
     match agent.agent_type.as_deref().map(str::trim) {
@@ -4778,6 +4828,22 @@ fn scroll_note(win: &Window, total: usize) -> Option<String> {
     Some(format!("{}–{} of {total} {arrow}", win.start + 1, win.end))
 }
 
+/// What stands in place of the rows when there are none.
+fn no_rows(s: &Snapshot, filter: &str, width: usize) -> String {
+    if s.generation == 0 {
+        "◌ collecting…".to_owned()
+    } else if !filter.is_empty() {
+        format!(
+            "No sessions match \"{}\". Esc clears the filter.",
+            clean(filter)
+        )
+    } else {
+        Some(no_sessions())
+            .filter(|long| long.chars().count() <= width)
+            .unwrap_or_else(|| "No sessions found.".to_owned())
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_table(
     buf: &mut Buffer,
@@ -4863,18 +4929,7 @@ fn draw_table(
         );
     }
     if view.agent_rows == 0 {
-        let message = if s.generation == 0 {
-            "◌ collecting…".to_owned()
-        } else if !state.filter.is_empty() {
-            format!(
-                "No sessions match \"{}\". Esc clears the filter.",
-                clean(&state.filter)
-            )
-        } else {
-            Some(no_sessions())
-                .filter(|long| long.chars().count() <= width)
-                .unwrap_or_else(|| "No sessions found.".to_owned())
-        };
+        let message = no_rows(s, &state.filter, width);
         if data_lines > 0 {
             put(
                 buf,
@@ -5441,27 +5496,7 @@ fn cell(
             state_segs(view, row.index, plan.state, t, at_ms),
             Align::Left,
         ),
-        Col::Agent => {
-            let prefix = tree_prefix(row);
-            let mut segs = vec![seg(prefix.clone(), t.s(Role::Track))];
-            let name_style = if stopped {
-                t.s(Role::Dim)
-            } else if row.depth == 0 {
-                t.bold(Role::Bright)
-            } else {
-                t.s(Role::Text)
-            };
-            let name = clean(agent.name.trim());
-            match agent.agent_type.as_deref().map(str::trim) {
-                Some(kind) if row.depth > 0 && !kind.is_empty() && kind != name => {
-                    segs.push(seg(clean(kind), t.s(t.provider_detail(agent.provider))));
-                    segs.push(seg(" · ", t.s(Role::Dim)));
-                    segs.push(seg(name, name_style));
-                }
-                _ => segs.push(seg(name, name_style)),
-            }
-            (segs, Align::Left)
-        }
+        Col::Agent => (agent_name_segs(row, agent, stopped, t), Align::Left),
         Col::Surface => match &view.surface[row.index] {
             Some(surface) => (
                 vec![seg(
@@ -6418,11 +6453,13 @@ impl DetailsCard {
     }
 }
 
-/// A full-body scrollable panel: details, all events, usage details.
+/// A full-body scrollable panel: details, all events, usage details, the
+/// timeline. Its first `fixed` lines stay while the others scroll.
 fn draw_scroll_panel(
     buf: &mut Buffer,
     body: Rect,
     title: Vec<Seg>,
+    fixed: usize,
     build: impl FnOnce(usize) -> Vec<Line<'static>>,
     scroll: &mut usize,
     t: Theme,
@@ -6458,7 +6495,9 @@ fn draw_scroll_panel(
     let height = content.height as usize;
     let max = lines.len().saturating_sub(height);
     *scroll = (*scroll).min(max);
-    for (row, line) in lines.iter().skip(*scroll).take(height).enumerate() {
+    let (head, rest) = lines.split_at(fixed.min(height).min(lines.len()));
+    let shown = head.iter().chain(rest.iter().skip(*scroll)).take(height);
+    for (row, line) in shown.enumerate() {
         put_line(
             buf,
             content.x,
@@ -6535,6 +6574,7 @@ fn draw_details_full(
         buf,
         body,
         title,
+        0,
         |width| details_full_lines(view, state, ctx, at_ms, width),
         &mut scroll,
         t,
@@ -6641,6 +6681,7 @@ fn draw_panel_events(
         buf,
         rect,
         title,
+        0,
         |width| event_lines(view, at_ms, width, t, spacing),
         &mut scroll,
         t,
@@ -6670,6 +6711,7 @@ fn draw_panel_usage(
             "USAGE",
             Some("sources and reset times · U closes".into()),
         ),
+        0,
         |width| usage_detail_lines(view, ctx, at_ms, width),
         &mut scroll,
         t,
@@ -6720,6 +6762,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
             },
         ),
         Pair("U", "usage details: every window with its scope, reset and read time, sources and notes".into()),
+        Pair("t", "the timeline: what each session did in the last hour, how long it worked and how long it waited for you".into()),
         Pair("s", "settings: every option with its file key, edited in place and saved to the configuration file at once".into()),
         Pair("x", "end the selected session's process. A dialog shows what ends. Only y confirms, any other key cancels. Unix sends SIGTERM. Windows always ends the process forcibly".into()),
         Pair("X", "the same with SIGKILL on Unix".into()),
@@ -6830,6 +6873,7 @@ fn draw_help(buf: &mut Buffer, area: Rect, state: &mut UiState, ctx: &ViewContex
         buf,
         rect,
         card_title(t, "HELP", Some(PRODUCT_NAME.into())),
+        0,
         |w| help_lines(ctx, w),
         &mut scroll,
         t,
@@ -7830,6 +7874,17 @@ pub mod export {
             Scenario::new("dark-60x20-events", demo.clone(), 60, 20)
                 .with(vec![Step::Key(Char('E'))]),
         );
+        for (w, h) in [(160, 40), (100, 24), (60, 20)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-timeline"), demo.clone(), w, h)
+                    .with(vec![Step::Key(Char('t'))]),
+            );
+        }
+        out.push(
+            Scenario::new("mono-120x36-timeline", demo.clone(), 120, 36)
+                .palette(Palette::Mono)
+                .with(vec![Step::Key(Char('t'))]),
+        );
         out.push(
             Scenario::new("dark-100x24-usage", demo.clone(), 100, 24)
                 .with(vec![Step::Key(Char('U'))]),
@@ -8560,6 +8615,7 @@ mod tests {
             let main = !scenario.name.contains("usage")
                 && !scenario.name.contains("details")
                 && !scenario.name.contains("help")
+                && !scenario.name.contains("timeline")
                 && !scenario.name.contains("settings");
             assert_invariants(&buf, &scenario.name, main);
         }
@@ -8576,6 +8632,7 @@ mod tests {
                         vec![KeyCode::Char('?')],
                         vec![KeyCode::Char('E')],
                         vec![KeyCode::Char('U')],
+                        vec![KeyCode::Char('t')],
                         vec![KeyCode::Down],
                         vec![KeyCode::Down, KeyCode::Enter],
                         // Every pane at once, and none but the table.
@@ -11393,6 +11450,25 @@ mod tests {
 
     /// An age over a day shows whole in UP, LAST ACTIVITY and EVENTS, and the
     /// ages of a column stand right-aligned on one edge.
+    /// `t` opens the timeline over the table and closes it, and its column
+    /// heads stay in place while its rows scroll.
+    #[test]
+    fn t_opens_the_timeline_and_its_heads_stay() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('t'));
+        let top = lines(&render(&s, &mut state, 100, 24));
+        assert!(top[1].contains("TIMELINE · the last hour · t closes"));
+        assert!(top[2].contains("60m") && top[3].contains("CLAUDE CODE"));
+        key(&mut state, &s, KeyCode::End);
+        let end = lines(&render(&s, &mut state, 100, 24));
+        assert_eq!(end[2], top[2]);
+        assert!(end.iter().any(|line| line.contains("▆ working")));
+        assert!(!end[3].contains("CLAUDE CODE"));
+        key(&mut state, &s, KeyCode::Char('t'));
+        assert_eq!(state.panel, Panel::None);
+    }
+
     #[test]
     fn an_age_over_a_day_shows_whole() {
         const HOUR: u64 = 3_600_000;
