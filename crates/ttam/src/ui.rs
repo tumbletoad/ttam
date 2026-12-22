@@ -12399,6 +12399,42 @@ mod tests {
         }
     }
 
+    fn fractional_usage() -> Snapshot {
+        let mut s = demo();
+        s.account_usage.truncate(1);
+        let windows = &mut s.account_usage[0].windows;
+        windows[0].used_percent = 0.01;
+        windows[1].used_percent = 99.99;
+        windows[2].used_percent = 99.99;
+        windows[2].resets_at_ms = None;
+        s
+    }
+
+    #[test]
+    fn fractional_usage_stays_distinct_from_empty_and_full_in_the_terminal() {
+        let s = fractional_usage();
+        for width in [60, 120] {
+            let group = group_line(&s, width, "CLAUDE CODE");
+            assert!(group.contains("week >99%"), "{group}");
+        }
+        let plan = plan_pane(&s, 120).join("\n");
+        assert!(plan.contains("<1%") && plan.contains(">99%"), "{plan}");
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let details = text(&render(&s, &mut state, 120, 40));
+        assert!(details.contains("<0.1% used"), "{details}");
+        assert_eq!(details.matches(">99.9% used").count(), 2, "{details}");
+    }
+
+    #[test]
+    fn fractional_usage_in_both_reports_matches_the_detailed_view() {
+        let s = fractional_usage();
+        for report in [format_once(&s), usage_text(&s, NOW)] {
+            assert!(report.contains("5h        <0.1% used"), "{report}");
+            assert_eq!(report.matches(">99.9% used").count(), 2, "{report}");
+        }
+    }
+
     #[test]
     fn an_account_without_a_reading_says_why_in_the_details() {
         let s = ttam_core::demo::with_providers_at(NOW);

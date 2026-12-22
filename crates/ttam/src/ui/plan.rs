@@ -1447,6 +1447,27 @@ mod tests {
         snapshot_at(NOW)
     }
 
+    #[test]
+    fn usage_text_reserves_zero_and_full_for_the_actual_endpoints() {
+        let mut rows = demo().account_usage;
+        rows.truncate(1);
+        for (used, display) in [
+            (-0.0, "0.0%"),
+            (f64::from_bits(1), "<0.1%"),
+            (0.05_f64.next_down(), "<0.1%"),
+            (0.05, "0.1%"),
+            (0.25, "0.2%"),
+            (99.95_f64.next_down(), "99.9%"),
+            (99.95, ">99.9%"),
+            (100.0_f64.next_down(), ">99.9%"),
+            (100.0, "100.0%"),
+        ] {
+            rows[0].windows[0].used_percent = used;
+            let text = usage_text(&rows);
+            assert!(text.contains(&format!("5h        {display} used,")), "{used}: {text}");
+        }
+    }
+
     /// The blocks of `rows` in UTC, in the homes of the demo.
     fn usage_text(rows: &[AccountUsage]) -> String {
         format_usage_with(rows, &demo().homes, NOW, true, &|_| 0)
