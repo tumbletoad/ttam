@@ -531,6 +531,51 @@ async function openBlock(tab, dir) {
   await tab.send("Emulation.clearDeviceMetricsOverride");
 }
 
+/**
+ * HELP by its key, from the row that has the focus, and every way back; shots with `dir`.
+ * @param {any} tab @param {readonly string[]} ids The rows' IDs. @param {string} [dir]
+ */
+async function helpByKey(tab, ids, dir) {
+  const place = `[scrollY, document.querySelector("#help").checkVisibility(), document.activeElement === document.body ? "nothing" : document.activeElement.id || (${FOCUSED})]`;
+  const at = async () => JSON.stringify(await evaluate(tab, place));
+  const open = async () => {
+    await press(tab, "?");
+    const seen = await evaluate(tab, `(() => { const title = document.querySelector("#help-heading").getBoundingClientRect(); return title.top >= 0 && title.bottom < innerHeight; })()`);
+    return seen && JSON.parse(await at()).slice(1).join() === "true,help-head";
+  };
+  const row = await at();
+  check(await open(), "? opens HELP, brings its title into view and gives it the focus");
+  if (dir !== undefined) await capture(tab, join(dir, "web-dark-1440x900-help.png"));
+  await press(tab, "?");
+  check((await at()) === row, `? again closes HELP, with the focus and the page where they were (${row}, ${await at()})`);
+  await open();
+  await press(tab, "Escape");
+  check((await at()) === row, `so does Escape (${await at()})`);
+  await open();
+  await click(tab, "#help-head");
+  await evaluate(tab, `document.querySelector('[data-row-id="${ids[6]}"]').focus()`);
+  await click(tab, "#help-head");
+  await press(tab, "?");
+  check((await at()).endsWith('false,"help-head"]'), `HELP opened by hand closes in its place (${await at()})`);
+  await evaluate(tab, `document.querySelector('[data-row-id="${ids[3]}"]').focus()`);
+  await open();
+  await evaluate(tab, `document.querySelector('[data-row-id="${ids[6]}"]').focus()`);
+  await press(tab, "?");
+  check((await at()).endsWith(`false,${JSON.stringify(ids[6])}]`), `a row chosen beside HELP keeps the focus (${await at()})`);
+  await evaluate(tab, `document.activeElement.blur(), window.scrollTo(0, 0)`);
+  await open();
+  await press(tab, "?");
+  check((await at()) === '[0,false,"nothing"]', `from the top of the page ? leads back to it (${await at()})`);
+  for (const width of [1024, 390]) {
+    await resize(tab, width, 844);
+    check(await open(), `${width}px: ? brings HELP's title into view`);
+    const wide = await evaluate(tab, `[...document.querySelectorAll("#help dd")].every((text) => text.scrollWidth <= text.clientWidth) && document.documentElement.scrollWidth <= innerWidth`);
+    check(wide, `${width}px: HELP is not cut and nothing scrolls sideways`);
+    if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x844-help.png`));
+    await press(tab, "?");
+  }
+}
+
 /** Choosing a row by keys and by pointer, and what it shows; shots with `dir`. */
 async function choose(tab, dir) {
   await resize(tab, 1440, 900);
@@ -564,13 +609,7 @@ async function choose(tab, dir) {
   await press(tab, "Enter");
   await press(tab, "Escape");
   check((await evaluate(tab, DETAILS)) === null && (await evaluate(tab, FOCUSED)) === fourth, "Escape closes DETAILS and the focus stays on row 4");
-  await press(tab, "?");
-  const helpShows = `document.querySelector("#help").checkVisibility()`;
-  const help = await evaluate(tab, `${helpShows} && document.querySelector("#help").getBoundingClientRect().top < innerHeight && document.activeElement.matches("#help-pane summary")`);
-  check(help, "? opens HELP, brings it into view and gives it the focus");
-  if (dir !== undefined) await capture(tab, join(dir, "web-dark-1440x900-help.png"));
-  await press(tab, "?");
-  check(!(await evaluate(tab, helpShows)) && (await evaluate(tab, FOCUSED)) === fourth, "? again closes HELP and the focus is back on row 4");
+  await helpByKey(tab, rows.map(([id]) => id), dir);
   await resize(tab, 390, 844);
   const second = rows[1][0];
   await click(tab, `[data-row-id="${second}"]`);

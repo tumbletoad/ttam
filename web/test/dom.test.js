@@ -515,7 +515,7 @@ test("an open block shows the terminal's usage details of its account, and its h
       ["read", "1m ago (2026-11-11 08:29 UTC)"],
       ["source", "live Codex app-server account query"],
       ["credits", "1,200"],
-      ["live", "off: remove --no-live-usage or [usage] live = false"],
+      ["live", "off: the demo has no account to ask"],
     ],
   );
   // Another account's block stays closed, and a tick keeps this one open.
@@ -581,7 +581,7 @@ test("PLAN without an account says so, and whether live usage is on", () => {
   const { at, show } = page((snapshot) => (snapshot.account_usage = []));
   show(START_MS);
   assert.equal(at.planPane.hidden, false);
-  assert.deepEqual(blocksOf(at.plan), [["No usage readings.", "liveoff: remove --no-live-usage or [usage] live = false"]]);
+  assert.deepEqual(blocksOf(at.plan), [["No usage readings.", "liveoff: the demo has no account to ask"]]);
 });
 
 test("HELP explains the page's keys, and every state and term in the terminal's words and colours", () => {

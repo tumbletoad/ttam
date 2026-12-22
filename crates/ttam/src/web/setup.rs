@@ -57,7 +57,7 @@ fn answer_of(config: &Config, demo: bool, graceful: bool, build: Option<&str>) -
         stale_after_ms: crate::ui::stale_after(config.settings.interval),
         quiet_after_ms: crate::ui::QUIET_AFTER_MS,
         home,
-        live_usage: LiveUsage::of(config).page_text(),
+        live_usage: LiveUsage::of(config, demo).page_text(),
         legend: Legend::new(),
         providers: Provider::ALL
             .into_iter()
@@ -146,10 +146,7 @@ mod tests {
         assert_eq!(value["quiet_after_ms"], 900_000);
         let hello: Value = serde_json::from_str(&ttam_core::machine::lines::hello()).unwrap();
         assert_eq!(value["hello"], hello, "the hello of `ttam query`");
-        assert_eq!(
-            value["live_usage"],
-            "off: remove --no-live-usage or [usage] live = false"
-        );
+        assert_eq!(value["live_usage"], "off: the demo has no account to ask");
         assert_eq!(
             value["legend"]["states"][1],
             json!({"mark": "◆", "word": "waiting", "role": "yellow", "text": "waiting for you (approval or input)"})

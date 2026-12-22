@@ -15,6 +15,9 @@ These wait for nothing.
 - **Ending a process whose ownership scan was incomplete.** Two passes that both miss a second
   thread's lock still let a process be ended that hosts another thread. An incomplete scan of the
   selected process should refuse.
+- **Events from a row that was unreadable for one pass.** A registration that cannot be read for
+  one pass gives `ended` and then a second `started`. A row whose evidence is missing should be
+  held, not ended.
 - **Saving a setting freezes input while the save hangs.** Saving from the live view runs on the
   input thread, so a save to a folder that hangs freezes input until it returns. The save moves to
   a thread with a "saving" state.
@@ -28,8 +31,6 @@ commands, never part of `query` or `stream`.
 
 - A longer live run with several simultaneous Claude and Codex sessions, resumes, workflows and
   account homes, on Windows and Linux.
-- The help text for "working" says the agent is generating or running a tool; match it to what
-  the state proves (see the [guide](../guide.md#states)).
 - The browser view in Firefox, Safari, on a touch screen and with a screen reader, and a real
   session ended from the page. It was checked only in headless Edge, and only the demo ended a
   session through the page.

@@ -70,6 +70,7 @@ endForce.textContent = end.LABELS.force;
 endCancel.textContent = end.LABELS.cancel;
 
 const help = /** @type {HTMLDetailsElement} */ (element("help-details"));
+const helpHead = element("help-head");
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -121,22 +122,32 @@ function choose(next) {
   if (moved && next.focus !== null) draw.row(next.focus)?.focus();
 }
 
-// `?` opens HELP with the focus on it, as in the terminal, and closes it with
-// the focus back where it was.
-/** @type {Element | null} */
+// `?` opens HELP with the focus on it, as in the terminal, and `?` or Escape
+// closes it with the page as it was: what had the focus, and how far down.
+/** @type {{ focus: Element | null, y: number } | null} */
 let beforeHelp = null;
+// Whoever closes HELP by hand stays where they are.
+help.addEventListener("toggle", () => {
+  if (!help.open) beforeHelp = null;
+});
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "?" || event.altKey || event.ctrlKey || event.metaKey || dialog.open) return;
-  if (help.open) {
-    help.open = false;
-    if (beforeHelp instanceof HTMLElement) beforeHelp.focus();
-    beforeHelp = null;
+  if (event.altKey || event.ctrlKey || event.metaKey || dialog.open) return;
+  const reading = help.open && help.contains(document.activeElement);
+  if (event.key !== "?" && !(event.key === "Escape" && reading)) return;
+  if (!help.open) {
+    beforeHelp = { focus: document.activeElement, y: scrollY };
+    help.open = true;
+    helpHead.focus({ preventScroll: true });
+    element("help-pane").scrollIntoView();
     return;
   }
-  beforeHelp = document.activeElement;
-  help.open = true;
-  help.querySelector("summary")?.focus();
-  help.scrollIntoView({ block: "nearest" });
+  // Whoever went on from HELP to another place stays there.
+  const before = reading ? beforeHelp : null;
+  help.open = false;
+  if (before === null) return;
+  helpHead.blur();
+  if (before.focus instanceof HTMLElement) before.focus.focus({ preventScroll: true });
+  scrollTo(scrollX, before.y);
 });
 agents.addEventListener("keydown", (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;

@@ -12,7 +12,7 @@ const KEYS = [
   ["PgUp PgDn", `go ${PAGE} sessions up or down`],
   ["Home End", "go to the first or the last session"],
   ["Enter Space", "show or hide DETAILS of the session, as a click on its row does"],
-  ["Esc", "hide DETAILS"],
+  ["Esc", "hide DETAILS or this help"],
   ["?", "show or hide this help"],
   ["Tab", "go between the accounts of PLAN, the sessions and the buttons. Enter on an account, or a click, shows its windows, resets and sources"],
 ];

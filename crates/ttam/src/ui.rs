@@ -106,6 +106,8 @@ pub struct LiveUsage {
     /// Provider programs are off for every provider: `--no-usage-programs` or
     /// `[usage] programs = false`.
     pub no_programs: bool,
+    /// The demo, which has no account to ask, whatever is turned on.
+    pub demo: bool,
 }
 
 /// What keeps a provider from being asked for its usage.
@@ -118,7 +120,7 @@ pub enum Off {
 }
 
 impl LiveUsage {
-    pub fn of(config: &crate::config::Config) -> Self {
+    pub fn of(config: &crate::config::Config, demo: bool) -> Self {
         let settings = &config.settings;
         Self {
             on: settings.live_usage == Some(true),
@@ -134,6 +136,7 @@ impl LiveUsage {
             }),
             no_requests: !settings.requests,
             no_programs: !settings.programs,
+            demo,
         }
     }
 
@@ -191,8 +194,11 @@ impl LiveUsage {
         switches
     }
 
-    /// How to turn queries on while none runs.
+    /// How to turn queries on while none runs, or that the demo never asks.
     fn off_hint(self) -> String {
+        if self.demo {
+            return "the demo has no account to ask".into();
+        }
         let master = "remove --no-live-usage or [usage] live = false";
         let removed = |conjunction| {
             let mut removed: Vec<String> = self
@@ -6672,7 +6678,10 @@ enum HelpEntry {
 
 /// The help's states, each with what it says of a row.
 const STATES: [(Shown, &str); 7] = [
-    (Shown::Working, "the agent is generating or running a tool"),
+    (
+        Shown::Working,
+        "the provider last recorded a turn in progress",
+    ),
     (Shown::Waiting, "waiting for you (approval or input)"),
     (Shown::Shell, "running a shell command you started"),
     (Shown::Idle, "loaded and idle"),
@@ -6714,7 +6723,7 @@ const TERMS: [(&str, &str); 9] = [
     ),
     (
         "│ in PLAN",
-        "how much of the limit's time had passed when it was read; a meter filled beyond it is used faster than time passes. In yellow (out in 1d1h, ~1d1h): when the limit runs out at its average rate so far, if well before its reset",
+        "how much of the limit's time had passed when it was read; a meter filled beyond it is used faster than time passes. Yellow beside the meter (out in 1d1h, ~1d1h): when the limit runs out at its average rate so far, if well before its reset",
     ),
 ];
 
@@ -8903,7 +8912,7 @@ mod tests {
         assert_eq!(theme.role_of(pgup.fg), Some(Role::Bright));
         assert!(pgup.modifier.contains(Modifier::BOLD), "key weight");
         for (line, word, role) in [
-            ("generating or running", "working", Role::Green),
+            ("a turn in progress", "working", Role::Green),
             ("waiting for you", "waiting", Role::Yellow),
             ("shell command you started", "shell", Role::Accent),
             ("loaded and idle", "idle", Role::Dim),
@@ -11477,7 +11486,7 @@ mod tests {
             let mut settings = ttam_core::demo::config(Duration::from_secs(1));
             settings.live_usage = Some(true);
             change(&mut settings);
-            LiveUsage::of(&crate::config::Config::unsaved(settings))
+            LiveUsage::of(&crate::config::Config::unsaved(settings), false)
         };
         let requests = of(|s| s.no_requests());
         assert!(requests.queried(Provider::Claude) && !requests.queried(Provider::Grok));
