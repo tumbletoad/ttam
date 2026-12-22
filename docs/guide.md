@@ -138,11 +138,13 @@ Press `R` to see which processes are busiest. Tab switches between CPU and resid
 The list includes every agent process and helper, even when AGENTS is filtered. A shared server
 appears once with its thread count. Press `R` or Esc to return to the same selection.
 
-SHARE is the process’s part of the selected column’s total across this list. The summary bar
-above the table counts agent processes only. A missing CPU rate or a zero total leaves no share.
+SHARE shows how much each process contributes to the selected total, including helpers. The
+dashboard summary counts agent processes only. A missing CPU rate hides CPU share, and a zero
+total has no share. On narrow screens, `h` marks a helper.
+
 CPU is a percentage of one core and can exceed 100%. RECENT CPU and PEAK CPU cover up to 12 known
-rates per agent process. The charts share a scale, newest reading on the right. Helpers have
-no history.
+readings since the last collection gap. The charts share a scale, newest reading on the right.
+The history skips missing readings and is available for agent processes only.
 
 ### Layout
 

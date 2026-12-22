@@ -62,33 +62,46 @@ impl Process<'_> {
         &r.cpu_history[r.cpu_history.len().saturating_sub(READINGS)..]
     }
 
-    fn name(&self, width: usize, t: Theme) -> Vec<Seg> {
+    fn name(&self, width: usize, ctx: &ViewContext) -> Vec<Seg> {
+        let t = ctx.theme;
         match self.source {
             Source::Host(host) => {
                 let Some(agent) = host.first else {
                     return vec![seg("host", t.s(Role::Dim))];
                 };
                 if host.threads > 1 {
-                    return vec![
-                        seg(format!("{} threads", host.threads), t.bold(Role::Bright)),
-                        seg(" · shared host", t.s(Role::Dim)),
-                    ];
+                    let mut name = format!("{} threads", host.threads);
+                    if name.len() + tw(" · shared host") <= width {
+                        name.push_str(" · shared host");
+                    }
+                    return vec![seg(name, t.bold(Role::Bright))];
                 }
                 let mut name = vec![seg(clean(&agent.name), t.s(Role::Bright))];
-                if let Some(surface) = surface_text(agent.surface.as_deref()) {
+                if let Some(surface) = surface_text(agent.surface.as_deref())
+                    && width_of(&name) + 3 + tw(&surface) <= width
+                {
                     name.push(seg(format!(" · {surface}"), t.s(Role::Dim)));
+                }
+                let room = width.saturating_sub(width_of(&name) + 3);
+                if room >= 12
+                    && let Some(project) = &agent.project
+                {
+                    let path = short_path(project, ctx.home.as_deref(), room);
+                    name.push(seg(format!(" · {path}"), t.s(Role::Subtle)));
                 }
                 name
             }
             Source::Helper(helper) => {
                 let mut name = vec![
                     seg(
-                        if width < 18 { "h " } else { "helper · " },
+                        if width < 14 { "h " } else { "helper · " },
                         t.s(Role::Subtle),
                     ),
                     seg(clean(&helper.label), t.s(Role::Text)),
                 ];
-                if let Some(detail) = &helper.detail {
+                if let Some(detail) = &helper.detail
+                    && width_of(&name) + 8 <= width
+                {
                     name.push(seg(format!(" · {}", clean(detail)), t.s(Role::Dim)));
                 }
                 name
@@ -150,9 +163,11 @@ impl Table {
         let total: Option<f64> = rows.iter().map(|p| order.amount(p)).sum();
         let total = total.filter(|&sum| sum > 0.0);
         let gap = if width >= 55 { 2 } else { 1 };
-        let cpu = cpu_text(rows.iter().filter_map(|p| p.cpu).reduce(f32::max))
+        // A rate just below 100 can round to "100.0%", wider than "125%".
+        let fastest = rows.iter().filter_map(|p| p.cpu).reduce(f32::max);
+        let cpu = cpu_text(fastest)
             .len()
-            .max(5);
+            .max(if fastest >= Some(100.0) { 6 } else { 5 });
         let memory = bytes(rows.iter().map(|p| p.memory).max().unwrap_or_default())
             .len()
             .max(5);
@@ -179,7 +194,7 @@ impl Table {
 
         // Reserve room to identify a process before adding more metrics.
         let mut free = width.saturating_sub(cpu + memory + 2 * gap);
-        let name_min = if width < 55 { 10 } else { 17 };
+        let name_min = if width < 46 { 10 } else { 17 };
         let mut take = |cells| {
             if free >= cells + gap + name_min {
                 free -= cells + gap;
@@ -220,7 +235,7 @@ impl Table {
         }
     }
 
-    fn line(&self, process: Option<&Process<'_>>, t: Theme) -> Line<'static> {
+    fn line(&self, process: Option<&Process<'_>>, ctx: &ViewContext) -> Line<'static> {
         let mut line = Vec::new();
         for &(col, width) in &self.columns {
             if !line.is_empty() {
@@ -231,8 +246,8 @@ impl Table {
                 _ => Align::Right,
             };
             let cells = match process {
-                None => self.heading(col, width, t),
-                Some(p) => self.cell(p, col, width, t),
+                None => self.heading(col, width, ctx.theme),
+                Some(p) => self.cell(p, col, width, ctx),
             };
             line.extend(fit(cells, width, align));
         }
@@ -259,7 +274,8 @@ impl Table {
         vec![seg(name, t.bold(Role::Subtle))]
     }
 
-    fn cell(&self, p: &Process<'_>, col: Column, width: usize, t: Theme) -> Vec<Seg> {
+    fn cell(&self, p: &Process<'_>, col: Column, width: usize, ctx: &ViewContext) -> Vec<Seg> {
+        let t = ctx.theme;
         let tone = p
             .provider()
             .map_or(Role::Subtle, |provider| t.provider_detail(provider));
@@ -298,7 +314,7 @@ impl Table {
             ),
             Column::Pid => seg(p.key.pid.to_string(), t.s(Role::Subtle)),
             Column::App => seg(p.provider().map_or("—", Provider::label), t.s(tone)),
-            Column::Name => return p.name(width, t),
+            Column::Name => return p.name(width, ctx),
         };
         vec![value]
     }
@@ -310,8 +326,9 @@ pub(super) fn draw(
     view: &View<'_>,
     order: Order,
     scroll: &mut PanelScroll,
-    t: Theme,
+    ctx: &ViewContext,
 ) {
+    let t = ctx.theme;
     let rows = ranked(view, order);
     let width = panel_rects(rect).1.width as usize;
     let s = view.s;
@@ -338,7 +355,7 @@ pub(super) fn draw(
         plural(s.resources.len(), "host", "hosts"),
         plural(s.helpers.len(), "helper", "helpers")
     );
-    if width >= 45 {
+    if width >= 45 && width_of(&title) + tw(&counts) <= width {
         title.push(seg(counts, t.s(Role::Subtle)));
         let total: Option<f32> = rows.iter().map(|p| p.cpu).sum();
         let mem = rows
@@ -358,13 +375,13 @@ pub(super) fn draw(
         buf,
         rect,
         ScrollTitle::WithHints(title),
-        Some(table.line(None, t)),
+        Some(table.line(None, ctx)),
         rows.len(),
         scroll,
         t,
     );
     for (row, p) in rows[win.start..win.end].iter().enumerate() {
-        let line = table.line(Some(p), t);
+        let line = table.line(Some(p), ctx);
         put_line(buf, area.x, area.y + row as u16, width, &line);
     }
 }

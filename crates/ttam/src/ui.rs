@@ -3704,6 +3704,7 @@ fn draw_footer(
     let width = rect.width as usize;
     // (key, label, keep rank: lower drops first, u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
+    let mut resource_hint = None;
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
     let mut message = state
@@ -3759,8 +3760,10 @@ fn draw_footer(
         }
         if let Panel::Resources(order) = state.panel {
             keys.push(("Tab".into(), format!("by {}", order.other().label()), 7));
+            keys.push(("?".into(), "help".into(), 8));
+        } else {
+            keys.push(("?".into(), "help".into(), u8::MAX));
         }
-        keys.push(("?".into(), "help".into(), u8::MAX));
     } else {
         let any_rows = view.agent_rows > 0;
         keys.push(("q".into(), "quit".into(), u8::MAX));
@@ -3779,7 +3782,9 @@ fn draw_footer(
             keys.push(("p e h c".into(), "panes".into(), 3));
         }
         keys.push(("E".into(), "events".into(), 6));
-        keys.push(("R".into(), "resources".into(), 0));
+        if !s.resources.is_empty() || !s.helpers.is_empty() {
+            resource_hint = Some(keys.len());
+        }
         if !s.account_usage.is_empty() || ctx.live_usage.any() {
             keys.push((
                 "u".into(),
@@ -3930,6 +3935,16 @@ fn draw_footer(
             }
         }
     };
+    // Advertise the optional view only in spare space. Keep the same
+    // key caps, spacing and coverage message as the rest of the dashboard.
+    if found.is_some()
+        && let Some(index) = resource_hint
+    {
+        keys.insert(index, ("R".into(), "resources".into(), 0));
+        if !fits(&keys, gap, capped, choice, level) {
+            keys.remove(index);
+        }
+    }
     let mut r = right_of(choice);
     if !r.is_empty() {
         r.push(seg(" ".repeat(insets(level).2), Style::default()));
@@ -6850,7 +6865,7 @@ fn draw_panel(
         Panel::Resources(order) => {
             let rows = view.s.resources.len() + view.s.helpers.len();
             let rect = panel_area(buf, body, view, state, ctx, at_ms, compact, rows + 1);
-            return resources::draw(buf, rect, view, order, &mut state.panel_scroll, t);
+            return resources::draw(buf, rect, view, order, &mut state.panel_scroll, ctx);
         }
     };
     let rect = if state.panel == Panel::Details {
@@ -7016,13 +7031,13 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("/", "match words across name, project, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
+        Pair("R", "all processes by CPU. Tab switches to memory. R or Esc returns".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
         Pair("e", "show or hide EVENTS".into()),
         Pair("h", "show or hide HELPERS, the helper processes".into()),
         Pair("c / C", "show or hide COVERAGE / read all notes, gaps first".into()),
         Pair("", "Toggles last for this session. [panes] and [layout] in the configuration file set the defaults, the order, which panes stay longest when space is short and the spacing. s edits them".into()),
         Pair("E", "all events, newest first".into()),
-        Pair("R", "all agent processes and helpers, busiest first. Tab switches between CPU and memory. R or Esc returns to the dashboard".into()),
         Pair(
             "u",
             if ctx.live_usage.any() {
@@ -13256,10 +13271,24 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('R'));
         let before = resources_text(&s, &mut state, 100, 46);
         assert!(before.find("41230").unwrap() < before.find("3812").unwrap());
+        assert!(
+            before.contains("CPU SHARE") && before.contains("CPU 38.6%"),
+            "{before}"
+        );
+        assert!(
+            before
+                .lines()
+                .any(|l| l.contains("41230") && l.contains("61%")),
+            "{before}"
+        );
         s.resources[0].cpu_percent = None;
         s.resources[0].cpu_history.clear();
         state.reconcile(&s, NOW);
         let after = resources_text(&s, &mut state, 100, 46);
+        assert!(
+            !after.contains("SHARE") && after.contains("CPU —"),
+            "{after}"
+        );
         assert!(
             after.find("41230").unwrap() > after.find("3812").unwrap(),
             "{after}"
@@ -13282,6 +13311,46 @@ mod tests {
         state.reconcile(&s, NOW);
         let empty = resources_text(&s, &mut state, 60, 16);
         assert!(empty.contains("No processes"), "{empty}");
+    }
+
+    #[test]
+    fn resources_share_counts_helpers_and_peak_uses_only_recent_known_rates() {
+        let mut s = demo();
+        s.resources[0].cpu_history.insert(0, 900.0);
+        for r in &mut s.resources {
+            r.cpu_percent = Some(0.0);
+        }
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        let idle = resources_text(&s, &mut state, 120, 44);
+        assert!(
+            idle.contains("CPU 0.0%") && !idle.contains("SHARE"),
+            "{idle}"
+        );
+        assert!(!idle.contains("900%") && idle.contains("40.0%"), "{idle}");
+
+        s.resources[0].cpu_percent = Some(0.2);
+        s.helpers[0].cpu_percent = Some(125.0);
+        let busy = resources_text(&s, &mut state, 120, 44);
+        assert!(busy.contains("CPU 125%"), "{busy}");
+        assert!(
+            busy.lines()
+                .any(|l| l.contains("7802") && l.contains(">99%")),
+            "{busy}"
+        );
+        assert!(
+            busy.lines()
+                .any(|l| l.contains("41230") && l.contains("<1%")),
+            "{busy}"
+        );
+        key(&mut state, &s, KeyCode::Tab);
+        let mem = resources_text(&s, &mut state, 120, 44);
+        assert!(mem.contains("MEM SHARE"), "{mem}");
+        assert!(
+            mem.lines()
+                .any(|l| l.contains("41230") && l.contains("13%")),
+            "{mem}"
+        );
     }
 
     #[test]
