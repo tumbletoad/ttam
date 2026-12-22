@@ -1298,20 +1298,7 @@ pub(super) fn usage_detail_lines(
     lines.extend(wrapped_field(
         &field(
             "live",
-            if ctx.live_usage.any() {
-                let queried: Vec<&str> = Provider::ALL
-                    .into_iter()
-                    .filter(|&p| ctx.live_usage.queried(p))
-                    .map(Provider::label)
-                    .collect();
-                format!(
-                    "on: u asks the collector for private {} account queries (no model calls){}",
-                    ttam_core::providers::sentence(&queried, "and"),
-                    ctx.live_usage.off_note()
-                )
-            } else {
-                format!("off: {}", ctx.live_usage.off_hint())
-            },
+            ctx.live_usage.said("u asks the collector for "),
             Role::Dim,
         ),
         width,
