@@ -928,7 +928,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// The `ide` row, an Antigravity session whose process runs `args`.
     /// The sessions a process runs beside its row may be more than those
     /// shown while what it holds was not read in full.
     #[test]
@@ -942,6 +941,7 @@ pub(crate) mod tests {
         assert!(still_stands(&target, &s, LINEAGE).is_err());
     }
 
+    /// The `ide` row, an Antigravity session whose process runs `args`.
     fn antigravity_row(args: &[&str]) -> Snapshot {
         let mut s = snapshot();
         let row = s.agents.iter_mut().find(|a| a.id == "ide").unwrap();

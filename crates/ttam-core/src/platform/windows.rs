@@ -1307,7 +1307,7 @@ mod tests {
         let free = folder.path().join("free.lock");
         fs::write(&free, []).unwrap();
         // No path can hold a NUL, so no question about it can be asked.
-        let broken = folder.path().join("a b.lock");
+        let broken = folder.path().join("a\0b.lock");
         let candidates = [42, 43].map(|pid| ProcessKey { pid, started: 99 });
         let ask = |files: &[PathBuf]| {
             let go = AtomicBool::new(false);
