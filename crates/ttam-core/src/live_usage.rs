@@ -9667,7 +9667,7 @@ pub(crate) mod tests {
         let row = watch(&mut service, &mut collector, &home, 0, true);
         assert!(row.plan.is_none() && row.windows.is_empty());
         assert_eq!(row.status.error.as_deref(), Some(CACHED_BEFORE));
-        fs::write(&path, file).unwrap();
+        save_answer_in(&path, &file, ACCOUNT, 3000, 10);
         let row = watch(&mut service, &mut collector, &home, 30_000, true);
         assert!(row.plan.is_none() && row.status.live, "{row:?}");
         assert_eq!(row.own(WindowKind::Weekly).unwrap().used_percent, 37.0);

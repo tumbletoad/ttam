@@ -2337,8 +2337,8 @@ pub(crate) mod tests {
         let temp = TempDir::new().unwrap();
         let path = temp.path().join("synthetic.json");
         let home = home(temp.path(), ".claude");
-        let read = |kind: &str, billing: &str, fetched: u64| {
-            fs::write(&path, format!(r#"{{"oauthAccount":{{"accountUuid":"same","organizationType":"{kind}","billingType":{billing},"profileFetchedAt":2000}},"cachedUsageUtilization":{{"accountUuid":"same","fetchedAtMs":{fetched},"utilization":{{"seven_day":{{"utilization":38}}}}}}}}"#)).unwrap();
+        let read = |kind: &str, billing: &str, fetched: u64, profile: &str| {
+            fs::write(&path, format!(r#"{{"oauthAccount":{{"accountUuid":"same","organizationType":"{kind}","billingType":{billing},"profileFetchedAt":{profile}}},"cachedUsageUtilization":{{"accountUuid":"same","fetchedAtMs":{fetched},"utilization":{{"seven_day":{{"utilization":38}}}}}}}}"#)).unwrap();
             claude_row(
                 &path,
                 &home,
@@ -2348,19 +2348,46 @@ pub(crate) mod tests {
             .0
         };
         for kind in ["claude_max", "claude_pro"] {
-            let old = read(kind, r#""none""#, 1000);
+            let old = read(kind, r#""none""#, 1000, "2000");
             assert_eq!(old.plan, None);
             assert!(old.windows.is_empty() && old.observed_at_ms.is_none());
             assert!(old.note.unwrap().contains("billing"));
-            assert_eq!(read(kind, r#""none""#, 2000).windows.len(), 1);
+            assert_eq!(read(kind, r#""none""#, 2000, "2000").windows.len(), 1);
+            let undated = read(kind, r#""none""#, 1000, "null");
+            assert!(undated.plan.is_none() && undated.windows.len() == 1);
             for billing in [r#""stripe_subscription""#, "null", "42"] {
-                let active = read(kind, billing, 1000);
+                let active = read(kind, billing, 1000, "2000");
                 assert!(active.plan.is_some() && active.windows.len() == 1);
             }
         }
         for kind in ["claude_team", "claude_enterprise", "claude_free"] {
-            let other = read(kind, r#""none""#, 1000);
+            let other = read(kind, r#""none""#, 1000, "2000");
             assert!(other.plan.is_some() && other.windows.len() == 1);
+        }
+    }
+
+    #[test]
+    fn a_claude_organization_with_a_personal_rate_limit_keeps_its_plan_and_usage() {
+        let temp = TempDir::new().unwrap();
+        let path = temp.path().join("synthetic.json");
+        for (kind, expected) in [
+            ("claude_team", "Claude Team"),
+            ("claude_enterprise", "Claude Enterprise"),
+            ("claude_free", "Claude Free"),
+        ] {
+            let file = format!(
+                r#"{{"oauthAccount":{{"accountUuid":"same","organizationType":"{kind}","organizationRateLimitTier":"default_claude_max_20x","billingType":"none","profileFetchedAt":2000}}}}"#
+            );
+            crate::live_usage::tests::save_answer_in(&path, &file, "same", 1000, 0);
+            let row = claude_row(
+                &path,
+                &home(temp.path(), ".claude"),
+                &mut BYTE_BUDGET.clone(),
+                &mut Diagnostics::default(),
+            )
+            .0;
+            assert_eq!(row.plan.as_deref(), Some(expected));
+            assert_eq!(row.observed_at_ms, Some(1000));
         }
     }
 
