@@ -70,7 +70,6 @@ const EVENTS_DEFAULT: usize = 5;
 const EVENTS_MAX: usize = 30;
 const HELPERS_MAX: usize = 8;
 const COVERAGE_MAX: usize = 6;
-const COVERAGE_HINT: &str = "C for all notes · COVERAGE pane needs more room";
 const GAP: usize = 2;
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const SPARK: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
@@ -1569,6 +1568,9 @@ struct UiState {
     /// A pane just turned on, or DETAILS after a first selection. The next
     /// frame says so if it does not fit.
     fit_check: Option<Pane>,
+    /// A pane that could not be shown, its hint and when to forget it.
+    /// A hint never displaces an action's result in the footer.
+    pane_hint: Option<(Pane, String, u64)>,
     /// Panes the last frame placed, by `Pane as usize`. None before the
     /// first frame and on screens that do not place panes.
     placed: Option<[bool; 6]>,
@@ -1752,13 +1754,10 @@ impl UiState {
         let shown = !self.shown.shown(pane);
         self.shown.set(pane, shown);
         self.fit_check = shown.then_some(pane);
+        self.pane_hint = None;
         if !shown && self.placed.is_some_and(|placed| !placed[pane as usize]) {
             // Nothing on screen changes, so say what the key did.
-            self.message = Some((
-                format!("{} hidden", pane_title(pane)),
-                at_ms + 3_000,
-                Role::Subtle,
-            ));
+            self.pane_hint = Some((pane, format!("{} hidden", pane_title(pane)), at_ms + 3_000));
         }
     }
 
@@ -1993,7 +1992,6 @@ impl UiState {
                 self.panel_scroll = 0;
             }
             KeyCode::Char('C') => {
-                self.message.take_if(|(text, ..)| text == COVERAGE_HINT);
                 self.panel = Panel::Coverage;
                 self.panel_scroll = 0;
             }
@@ -3072,31 +3070,32 @@ fn draw(
     );
     let body = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
     let fit_check = state.fit_check.take();
+    if fit_check.is_some() {
+        state.pane_hint = None;
+    }
     state.placed = None;
     if state.settings.open {
         settings::draw_settings(buf, body, state, ctx);
-    } else {
-        match state.panel {
-            Panel::Details => draw_panel_details(buf, body, &view, state, ctx, at_ms),
-            Panel::Events => draw_panel_events(buf, body, &view, state, ctx, at_ms, compact),
-            Panel::Usage => draw_panel_usage(buf, body, &view, state, ctx, at_ms, compact),
-            Panel::Coverage => draw_panel_coverage(buf, body, snapshot, state, ctx),
-            Panel::None if compact => {
-                // No panes here, and a selection here is the whole point:
-                // only a pane turned on says it needs room.
-                if let Some(pane) = fit_check.filter(|&pane| pane != Pane::Details) {
-                    state.message = Some((
-                        pane_space_hint(pane, "needs a larger window"),
-                        at_ms + 5_000,
-                        Role::Subtle,
-                    ));
-                }
-                state.placed = Some(Pane::ALL.map(|pane| pane == Pane::Agents));
-                draw_table(buf, body, &view, state, ctx, at_ms, false, false)
-            }
-            Panel::None => draw_dashboard(buf, body, &view, state, ctx, at_ms, fit_check),
+    } else if state.panel != Panel::None {
+        draw_panel(buf, body, &view, state, ctx, at_ms, compact);
+    } else if compact {
+        // No panes here, and a selection here is the whole point:
+        // only a pane turned on says it needs room.
+        if let Some(pane) = fit_check.filter(|&pane| pane != Pane::Details) {
+            state.pane_hint = Some((
+                pane,
+                pane_space_hint(pane, "needs a larger window"),
+                at_ms + 5_000,
+            ));
         }
+        state.placed = Some(Pane::ALL.map(|pane| pane == Pane::Agents));
+        draw_table(buf, body, &view, state, ctx, at_ms, false, false)
+    } else {
+        draw_dashboard(buf, body, &view, state, ctx, at_ms, fit_check);
     }
+    state.pane_hint.take_if(|(pane, _, until)| {
+        *until <= at_ms || state.placed.is_none_or(|placed| placed[*pane as usize])
+    });
     // The footer says so when the window cannot show the whole dialog.
     let kill = state
         .kill
@@ -3515,7 +3514,13 @@ fn draw_footer(
     let mut message = state
         .message
         .as_ref()
-        .map(|(text, _, role)| (clean(text), *role));
+        .map(|(text, _, role)| (clean(text), *role))
+        .or_else(|| {
+            state
+                .pane_hint
+                .as_ref()
+                .map(|(_, text, _)| (text.clone(), Role::Subtle))
+        });
     if state.kill.is_some() && state.kill_shown.is_none() {
         // The dialog is not on screen, so y cannot confirm.
         keys.push(("any key".into(), "cancel".into(), u8::MAX));
@@ -3932,7 +3937,7 @@ fn grow_events(view: &View<'_>, row: &mut CardRow, spare: &mut u16, available: u
 
 fn pane_space_hint(pane: Pane, reason: &str) -> String {
     match pane {
-        Pane::Coverage => COVERAGE_HINT.into(),
+        Pane::Coverage => format!("C for all notes · COVERAGE {reason}"),
         Pane::Details => format!("DETAILS {reason} · Enter opens the full view"),
         _ => format!("{} {reason}", pane_title(pane)),
     }
@@ -4046,7 +4051,7 @@ fn draw_dashboard(
             None
         };
         if let Some(note) = note {
-            state.message = Some((note, at_ms + 5_000, Role::Subtle));
+            state.pane_hint = Some((pane, note, at_ms + 5_000));
         }
     }
 
@@ -5830,6 +5835,14 @@ fn coverage_mark(severity: Severity, t: Theme) -> Seg {
     }
 }
 
+fn coverage_text(severity: Severity, t: Theme) -> Style {
+    t.s(if severity == Severity::Info {
+        Role::Dim
+    } else {
+        Role::Text
+    })
+}
+
 fn exit_text(interval: Duration) -> String {
     format!(
         "exits are detected at the next collection (every {})",
@@ -5898,11 +5911,7 @@ fn coverage_items(s: &Snapshot, interval: Duration, t: Theme) -> Vec<Vec<Seg>> {
             seg("  ", Style::default()),
             seg(
                 clean(&diagnostic.message),
-                t.s(if diagnostic.severity == Severity::Info {
-                    Role::Dim
-                } else {
-                    Role::Text
-                }),
+                coverage_text(diagnostic.severity, t),
             ),
         ]
     }));
@@ -6362,17 +6371,9 @@ impl DetailsCard {
     }
 }
 
-/// A scrollable panel, with a border where it fits.
-fn draw_scroll_panel(
-    buf: &mut Buffer,
-    body: Rect,
-    title: Vec<Seg>,
-    build: impl FnOnce(usize) -> Vec<Line<'static>>,
-    scroll: &mut usize,
-    t: Theme,
-) {
-    let bordered = body.width >= 24 && body.height >= 5;
-    let (outer, content) = if bordered {
+/// The border, when it fits, and the space to wrap the content in.
+fn panel_rects(body: Rect) -> (Option<Rect>, Rect) {
+    if body.width >= 24 && body.height >= 5 {
         let margin = u16::from(body.width >= 40);
         let outer = Rect::new(
             body.x + margin,
@@ -6380,25 +6381,27 @@ fn draw_scroll_panel(
             body.width - 2 * margin,
             body.height,
         );
-        (outer, card_inner(outer))
+        (Some(outer), card_inner(outer))
     } else {
-        put(
-            buf,
-            body.x,
-            body.y,
-            body.width as usize,
-            title.clone(),
-            Align::Left,
-        );
         let content = Rect::new(
             body.x,
             body.y + 1,
             body.width,
             body.height.saturating_sub(1),
         );
-        (body, content)
-    };
-    let lines = build(content.width as usize);
+        (None, content)
+    }
+}
+
+fn draw_scroll_panel(
+    buf: &mut Buffer,
+    body: Rect,
+    title: Vec<Seg>,
+    lines: &[Line<'_>],
+    scroll: &mut usize,
+    t: Theme,
+) {
+    let (outer, content) = panel_rects(body);
     let height = content.height as usize;
     let max = lines.len().saturating_sub(height);
     *scroll = (*scroll).min(max);
@@ -6411,7 +6414,7 @@ fn draw_scroll_panel(
             line,
         );
     }
-    if bordered {
+    if let Some(outer) = outer {
         let mut block = card_block(t, title, Role::Track);
         if lines.len() > height {
             let win = Window {
@@ -6424,6 +6427,8 @@ fn draw_scroll_panel(
             }
         }
         block.render(outer, buf);
+    } else {
+        put(buf, body.x, body.y, body.width as usize, title, Align::Left);
     }
 }
 
@@ -6459,44 +6464,6 @@ fn details_full_lines(
     lines
 }
 
-fn draw_details_full(
-    buf: &mut Buffer,
-    body: Rect,
-    view: &View<'_>,
-    state: &mut UiState,
-    ctx: &ViewContext,
-    at_ms: u64,
-) {
-    let t = ctx.theme;
-    let name = state
-        .selected_id
-        .as_ref()
-        .and_then(|id| view.s.agents.iter().find(|a| &a.id == id))
-        .map(|agent| truncate(&clean(&agent.name), 40));
-    let title = card_title(t, "DETAILS", name);
-    let mut scroll = state.panel_scroll;
-    draw_scroll_panel(
-        buf,
-        body,
-        title,
-        |width| details_full_lines(view, state, ctx, at_ms, width),
-        &mut scroll,
-        t,
-    );
-    state.panel_scroll = scroll;
-}
-
-fn draw_panel_details(
-    buf: &mut Buffer,
-    body: Rect,
-    view: &View<'_>,
-    state: &mut UiState,
-    ctx: &ViewContext,
-    at_ms: u64,
-) {
-    draw_details_full(buf, body, view, state, ctx, at_ms);
-}
-
 /// Place a bottom panel under the session table when the table can keep at
 /// least six rows; otherwise the panel takes the whole body.
 #[allow(clippy::too_many_arguments)]
@@ -6524,7 +6491,7 @@ fn panel_area(
     } else {
         5
     };
-    let want = (panel_lines as u16 + 2).max(6);
+    let want = panel_lines.saturating_add(2).clamp(6, u16::MAX as usize) as u16;
     let panel_min = want.min((body.height / 2).max(6));
     let table_h = table_nat.min(body.height.saturating_sub(panel_min));
     if table_h < keep {
@@ -6561,8 +6528,7 @@ fn event_lines(
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_panel_events(
+fn draw_panel(
     buf: &mut Buffer,
     body: Rect,
     view: &View<'_>,
@@ -6571,55 +6537,57 @@ fn draw_panel_events(
     at_ms: u64,
     compact: bool,
 ) {
+    // When the table fits above a panel it takes height only, so the same
+    // wrapped lines determine the panel's height and go on screen.
+    let width = panel_rects(body).1.width as usize;
     let t = ctx.theme;
-    let count = view.s.events.len().min(EVENTS_MAX);
-    let rect = panel_area(buf, body, view, state, ctx, at_ms, compact, count.max(1));
-    let title = card_title(
-        t,
-        "EVENTS",
-        Some(format!("{count} newest first · E closes")),
-    );
-    let mut scroll = state.panel_scroll;
-    let spacing = state.layout.spacing.into();
-    draw_scroll_panel(
-        buf,
-        rect,
-        title,
-        |width| event_lines(view, at_ms, width, t, spacing),
-        &mut scroll,
-        t,
-    );
-    state.panel_scroll = scroll;
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_panel_usage(
-    buf: &mut Buffer,
-    body: Rect,
-    view: &View<'_>,
-    state: &mut UiState,
-    ctx: &ViewContext,
-    at_ms: u64,
-    compact: bool,
-) {
-    let t = ctx.theme;
-    let lines = usage_detail_lines(view, ctx, at_ms, body.width.saturating_sub(6) as usize).len();
-    let rect = panel_area(buf, body, view, state, ctx, at_ms, compact, lines);
-    let mut scroll = state.panel_scroll;
-    draw_scroll_panel(
-        buf,
-        rect,
-        card_title(
-            t,
-            "USAGE",
-            Some("sources and reset times · U closes".into()),
-        ),
-        |width| usage_detail_lines(view, ctx, at_ms, width),
-        &mut scroll,
-        t,
-    );
-    state.panel_scroll = scroll;
-    state.usage_drawn = true;
+    let (title, lines) = match state.panel {
+        Panel::None => return,
+        Panel::Details => {
+            let name = state
+                .selected_id
+                .as_ref()
+                .and_then(|id| view.s.agents.iter().find(|a| &a.id == id))
+                .map(|agent| truncate(&clean(&agent.name), 40));
+            (
+                card_title(t, "DETAILS", name),
+                details_full_lines(view, state, ctx, at_ms, width),
+            )
+        }
+        Panel::Events => {
+            let count = view.s.events.len().min(EVENTS_MAX);
+            (
+                card_title(
+                    t,
+                    "EVENTS",
+                    Some(format!("{count} newest first · E closes")),
+                ),
+                event_lines(view, at_ms, width, t, state.layout.spacing.into()),
+            )
+        }
+        Panel::Usage => {
+            state.usage_drawn = true;
+            (
+                card_title(
+                    t,
+                    "USAGE",
+                    Some("sources and reset times · U closes".into()),
+                ),
+                usage_detail_lines(view, ctx, at_ms, width),
+            )
+        }
+        Panel::Coverage => {
+            let mut title = coverage_title(view.s, t);
+            title.push(seg(" · C closes", t.s(Role::Dim)));
+            (title, coverage_detail_lines(view.s, ctx, width))
+        }
+    };
+    let rect = if state.panel == Panel::Details {
+        body
+    } else {
+        panel_area(buf, body, view, state, ctx, at_ms, compact, lines.len())
+    };
+    draw_scroll_panel(buf, rect, title, &lines, &mut state.panel_scroll, t);
 }
 
 fn coverage_label(severity: Severity) -> &'static str {
@@ -6630,46 +6598,39 @@ fn coverage_label(severity: Severity) -> &'static str {
     }
 }
 
-fn draw_panel_coverage(
-    buf: &mut Buffer,
-    body: Rect,
-    s: &Snapshot,
-    state: &mut UiState,
-    ctx: &ViewContext,
-) {
+fn coverage_detail_lines(s: &Snapshot, ctx: &ViewContext, width: usize) -> Vec<Line<'static>> {
     let t = ctx.theme;
-    let mut title = coverage_title(s, t);
-    title.push(seg(" · C closes", t.s(Role::Dim)));
-    let notes = |width: usize| {
-        if s.generation == 0 {
-            return vec![Line::styled("Collecting…", t.s(Role::Dim))];
+    if s.generation == 0 {
+        return vec![Line::styled("Collecting…", t.s(Role::Dim))];
+    }
+    let mut lines = Vec::new();
+    if s.diagnostics.is_empty() {
+        lines.push(Line::styled("No coverage notes.", t.s(Role::Subtle)));
+    }
+    let indented = width.saturating_sub(2);
+    for d in sorted_diagnostics(s) {
+        let mark = coverage_mark(d.severity, t);
+        let heading = format!(
+            "{} · {}",
+            coverage_label(d.severity),
+            source_name(&d.source)
+        );
+        for (i, part) in wrap(&heading, indented).into_iter().enumerate() {
+            let bullet = if i == 0 { &mark.text } else { " " };
+            lines.push(Line::styled(format!("{bullet} {part}"), mark.style));
         }
-        let mut lines = Vec::new();
-        if s.diagnostics.is_empty() {
-            lines.push(Line::styled("No coverage notes.", t.s(Role::Subtle)));
+        for part in wrap(&clean(&d.message), indented) {
+            lines.push(Line::styled(
+                format!("  {part}"),
+                coverage_text(d.severity, t),
+            ));
         }
-        for d in sorted_diagnostics(s) {
-            let mark = coverage_mark(d.severity, t);
-            let heading = format!(
-                "{} · {}",
-                coverage_label(d.severity),
-                source_name(&d.source)
-            );
-            for (i, part) in wrap(&heading, width - 2).into_iter().enumerate() {
-                let bullet = if i == 0 { &mark.text } else { " " };
-                lines.push(Line::styled(format!("{bullet} {part}"), mark.style));
-            }
-            for part in wrap(&clean(&d.message), width - 2) {
-                lines.push(Line::styled(format!("  {part}"), t.s(Role::Text)));
-            }
-        }
-        lines.push(Line::default());
-        for part in wrap(&exit_text(ctx.interval), width) {
-            lines.push(Line::styled(part, t.s(Role::Dim)));
-        }
-        lines
-    };
-    draw_scroll_panel(buf, body, title, notes, &mut state.panel_scroll, t);
+    }
+    lines.push(Line::default());
+    for part in wrap(&exit_text(ctx.interval), width) {
+        lines.push(Line::styled(part, t.s(Role::Dim)));
+    }
+    lines
 }
 
 // ---------------------------------------------------------------------------
@@ -6806,9 +6767,9 @@ fn draw_help(buf: &mut Buffer, area: Rect, state: &mut UiState, ctx: &ViewContex
         return;
     }
     let width = body.width.min(100);
-    let content_w = width.saturating_sub(4) as usize;
-    let total = help_lines(ctx, content_w).len() as u16;
-    let height = (total + 2).min(body.height);
+    let content_w = panel_rects(Rect { width, ..body }).1.width as usize;
+    let lines = help_lines(ctx, content_w);
+    let height = (lines.len() + 2).min(body.height as usize) as u16;
     let rect = Rect::new(
         body.x + (body.width - width) / 2,
         body.y + (body.height - height) / 2,
@@ -6817,16 +6778,14 @@ fn draw_help(buf: &mut Buffer, area: Rect, state: &mut UiState, ctx: &ViewContex
     );
     // Clear the whole body so no partial card shows around the overlay.
     Clear.render(body, buf);
-    let mut scroll = state.help_scroll;
     draw_scroll_panel(
         buf,
         rect,
         card_title(t, "HELP", Some(PRODUCT_NAME.into())),
-        |w| help_lines(ctx, w),
-        &mut scroll,
+        &lines,
+        &mut state.help_scroll,
         t,
     );
-    state.help_scroll = scroll;
 }
 
 // ---------------------------------------------------------------------------
@@ -8554,6 +8513,7 @@ mod tests {
                         vec![KeyCode::Char('?')],
                         vec![KeyCode::Char('E')],
                         vec![KeyCode::Char('U')],
+                        vec![KeyCode::Char('C')],
                         vec![KeyCode::Down],
                         vec![KeyCode::Down, KeyCode::Enter],
                         // Every pane at once, and none but the table.
@@ -9637,15 +9597,8 @@ mod tests {
     }
 
     #[test]
-    fn coverage_reader_wraps_every_note_and_follows_the_latest_collection() {
-        let mut s = demo();
-        s.diagnostics = (1..=12)
-            .map(|n| Diagnostic::info("codex:codex-work", format!("Note number {n}.")))
-            .collect();
-        s.diagnostics.push(Diagnostic::warning(
-            "a-source-longer-than-the-line-東京",
-            "An unverified owner.\nDo not act.",
-        ));
+    fn coverage_hint_leads_to_the_reader_and_disappears_on_entry() {
+        let s = demo();
         let mut state = UiState::new();
         key(&mut state, &s, KeyCode::Char('c'));
         let t = text(&render(&s, &mut state, 40, 12));
@@ -9653,9 +9606,43 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('C'));
         let t = text(&render(&s, &mut state, 40, 12));
         assert!(
-            t.contains("COVERAGE · 1 gap") && !t.contains("C for all notes"),
+            t.contains("COVERAGE · 2 gaps") && !t.contains("C for all notes"),
             "{t}"
         );
+        let t = text(&render(&s, &mut state, 100, 24));
+        assert!(
+            t.contains("STATE") && t.contains("COVERAGE · 2 gaps"),
+            "{t}"
+        );
+        key(&mut state, &s, KeyCode::Char('C'));
+        let t = text(&render(&s, &mut state, 200, 52));
+        assert!(t.contains("STATE") && t.contains("C all notes"), "{t}");
+    }
+
+    #[test]
+    fn a_pane_hint_never_displaces_a_process_warning() {
+        let s = demo();
+        let mut state = kill_state(&s, "API documentation");
+        key(&mut state, &s, KeyCode::Char('x'));
+        for c in ['c', 'C'] {
+            key(&mut state, &s, KeyCode::Char(c));
+            let t = text(&render(&s, &mut state, 100, 24));
+            assert!(t.contains("cannot kill: Codex app server"), "{t}");
+        }
+    }
+
+    #[test]
+    fn coverage_reader_wraps_the_whole_source_and_message_and_puts_gaps_first() {
+        let mut s = demo();
+        s.diagnostics = vec![Diagnostic::info("codex:codex-work", "Another note.")];
+        s.diagnostics.push(Diagnostic::warning(
+            "a-source-longer-than-the-line-東京",
+            "An unverified owner.\nDo not act.",
+        ));
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('C'));
+        let t = text(&render(&s, &mut state, 40, 12));
+        assert!(t.contains("COVERAGE · 1 gap ·"), "{t}");
         let joined = t.replace(['│', ' ', '\n'], "");
         assert!(joined.contains("a-source-longer-than-the-line-東京"), "{t}");
         assert!(joined.contains("Anunverifiedowner.Donotact."), "{t}");
@@ -9663,6 +9650,16 @@ mod tests {
             t.find("◐ gap").unwrap() < t.find("○ info · codex-work").unwrap(),
             "{t}"
         );
+    }
+
+    #[test]
+    fn coverage_reader_reaches_the_last_note_and_follows_a_shrinking_list() {
+        let mut s = demo();
+        s.diagnostics = (1..=12)
+            .map(|n| Diagnostic::info("codex:codex-work", format!("Note number {n}.")))
+            .collect();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('C'));
         key(&mut state, &s, KeyCode::End);
         let t = text(&render(&s, &mut state, 40, 12));
         assert!(
@@ -9675,9 +9672,6 @@ mod tests {
             t.contains("No coverage notes.") && !t.contains("Note number"),
             "{t}"
         );
-        key(&mut state, &s, KeyCode::Char('C'));
-        let t = text(&render(&s, &mut state, 200, 52));
-        assert!(t.contains("STATE") && t.contains("C all notes"), "{t}");
     }
 
     #[test]
@@ -12227,7 +12221,6 @@ mod tests {
         let t = text(&render(&s, &mut state, 100, 24));
         assert!(t.contains("EVENTS hidden"), "{t}");
         // A pane on screen just goes away.
-        state.message = None;
         render(&s, &mut state, 100, 40);
         key(&mut state, &s, KeyCode::Char('p'));
         let t = text(&render(&s, &mut state, 100, 40));
@@ -12249,9 +12242,15 @@ mod tests {
             "{t}"
         );
         // Moving on with the selection says nothing again.
-        state.message = None;
         key(&mut state, &s, KeyCode::Down);
-        let t = text(&render(&s, &mut state, 100, 24));
+        let t = text(&render_with(
+            &s,
+            &mut state,
+            &ctx(Palette::Dark, false),
+            100,
+            24,
+            NOW + 6_000,
+        ));
         assert!(!t.contains("does not fit"), "{t}");
         // Where it fits, nothing is said; a short window never says so.
         for (w, h) in [(200, 70), (40, 12)] {
