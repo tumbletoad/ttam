@@ -1172,44 +1172,15 @@ fn is_native_claude_version(executable: &Path) -> bool {
 
 /// A short public-safe label. Never formats command lines or arbitrary arguments.
 pub fn process_label(process: &ProcessInfo) -> String {
-    let Some(provider) = provider_for_process(process) else {
-        return "Other process".into();
-    };
-    match provider {
-        Provider::Codex => {
-            if let Some(helper) = codex_helper(process) {
-                return helper.into();
-            }
-        }
-        Provider::Antigravity => return crate::providers::antigravity::label(process).into(),
-        Provider::Cursor => return crate::providers::cursor::label(process).into(),
-        Provider::Grok => return crate::providers::grok::label(process).into(),
-        Provider::Claude => {}
+    match provider_for_process(process) {
+        None => "Other process",
+        Some(Provider::Codex) => codex_mode(process).label(),
+        Some(Provider::Antigravity) => crate::providers::antigravity::label(process),
+        Some(Provider::Cursor) => crate::providers::cursor::label(process),
+        Some(Provider::Grok) => crate::providers::grok::label(process),
+        Some(Provider::Claude) => "Claude CLI",
     }
-    format!("{} CLI", provider.label())
-}
-
-/// The Codex helper a Codex process is, when it is not the CLI itself.
-fn codex_helper(process: &ProcessInfo) -> Option<&'static str> {
-    let executable = file_name(&process.executable);
-    if runtime(&process.executable) {
-        return Some("Codex node launcher");
-    }
-    [
-        ("app-server", "Codex app server"),
-        ("exec-server", "Codex exec server"),
-        ("code-mode-host", "Codex code mode host"),
-        ("daemon", "Codex daemon supervisor"),
-    ]
-    .into_iter()
-    .find(|(token, _)| {
-        executable == *token
-            || executable == format!("{token}.exe")
-            || executable == format!("codex-{token}")
-            || executable == format!("codex-{token}.exe")
-            || codex_subcommand(process) == Some(token)
-    })
-    .map(|(_, label)| label)
+    .into()
 }
 
 /// Whether `args` is a process's whole argument list. A list that could not
@@ -1307,7 +1278,7 @@ pub fn refusal_by_arguments_now(key: ProcessKey, provider: Provider) -> Option<&
         Ok(Some(process)) => match owner_process(&process).role {
             ProcessRole::Cli(cli) if cli == provider => None,
             ProcessRole::Unknown => Some(
-                "a process whose arguments, read again, are not whole, so whether it is the agent's own CLI or a server is not known",
+                "a process whose arguments, read again, do not establish whether it is the agent's own CLI or a server",
             ),
             _ => Some("not the agent's own CLI, as its arguments read again show"),
         },
@@ -1370,29 +1341,29 @@ fn read_again(key: ProcessKey, executable: PathBuf, args: &[std::ffi::OsString])
 
 /// What kill knows of a process that owns rows. A Codex process counts as
 /// its CLI only without a subcommand or with `exec`, `e`, `resume` or
-/// `fork` ([`codex_subcommand`]). Any other subcommand, for example
+/// `fork` ([`codex_mode`]). Any other subcommand, for example
 /// `mcp-server`, may host threads for another client, so kill refuses it.
-/// A one-word lowercase prompt is refused too, and so is a one-word
-/// lowercase value of an option TTAM does not know. An `agy` process counts
+/// This can also refuse a one-word lowercase prompt or option value
+/// that reads like a server command. An `agy` process counts
 /// as its CLI only without any subcommand: `agy acp` and its workers serve
 /// a client's sessions. Without its whole argument list neither can be told
 /// from a server.
 pub fn owner_process(process: &ProcessInfo) -> OwnerProcess {
-    let label = process_label(process);
     let role = match provider_for_process(process) {
         None => ProcessRole::Host,
         Some(Provider::Claude) => ProcessRole::Cli(Provider::Claude),
-        Some(Provider::Codex) if codex_helper(process).is_some() => ProcessRole::Host,
-        Some(Provider::Codex) if !arguments_known(&process.args) => ProcessRole::Unknown,
-        Some(Provider::Codex) => match codex_subcommand(process) {
-            None | Some("exec" | "e" | "resume" | "fork") => ProcessRole::Cli(Provider::Codex),
-            Some(_) => {
-                return OwnerProcess {
-                    label: "Codex process in a server or tool mode".into(),
-                    role: ProcessRole::Host,
-                };
-            }
-        },
+        Some(Provider::Codex) => {
+            let mode = codex_mode(process);
+            return match mode {
+                CodexMode::Cli => OwnerProcess::cli(Provider::Codex),
+                CodexMode::Unknown => OwnerProcess {
+                    label: mode.label().into(),
+                    role: ProcessRole::Unknown,
+                },
+                CodexMode::Other => OwnerProcess::host("Codex process in a server or tool mode"),
+                CodexMode::AppServer | CodexMode::Helper(_) => OwnerProcess::host(mode.label()),
+            };
+        }
         Some(Provider::Antigravity) => match crate::providers::antigravity::mode(&process.args) {
             crate::providers::antigravity::Mode::Cli => ProcessRole::Cli(Provider::Antigravity),
             crate::providers::antigravity::Mode::Unknown => ProcessRole::Unknown,
@@ -1411,24 +1382,62 @@ pub fn owner_process(process: &ProcessInfo) -> OwnerProcess {
             _ => ProcessRole::Unknown,
         },
     };
-    OwnerProcess { label, role }
+    OwnerProcess {
+        label: process_label(process),
+        role,
+    }
 }
 
-/// The subcommand a Codex process runs: its first argument that is no
-/// option, no value of an option below and reads as a subcommand word
-/// (lowercase letters, digits and hyphens). An argument that reads as none,
-/// such as a path, a prompt or a feature name with an underscore, does not
-/// end the search, since it may be the value of an option that is not
-/// below: codex-cli 0.171.0 takes `--enable shell_snapshot app-server` for
-/// its app server (its help text, Windows, 2026-11-23).
-fn codex_subcommand(process: &ProcessInfo) -> Option<&str> {
-    let start = if runtime(&process.executable) {
-        let script = runtime_script(&process.args)?;
-        process.args.iter().position(|arg| arg == script)? + 1
-    } else {
-        1
-    };
-    let mut args = process.args.iter().skip(start);
+#[derive(Clone, Copy)]
+pub(crate) enum CodexMode {
+    Cli,
+    AppServer,
+    /// A word that could name another server or tool.
+    Other,
+    /// Infrastructure that owns no sessions.
+    Helper(&'static str),
+    Unknown,
+}
+
+impl CodexMode {
+    fn command(word: &str) -> Self {
+        match word {
+            "app-server" => Self::AppServer,
+            "exec-server" => Self::Helper("Codex exec server"),
+            "code-mode-host" => Self::Helper("Codex code mode host"),
+            "daemon" => Self::Helper("Codex daemon supervisor"),
+            _ => Self::Other,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Cli => "Codex CLI",
+            Self::AppServer => "Codex app server",
+            Self::Helper(label) => label,
+            Self::Unknown | Self::Other => "Codex process",
+        }
+    }
+}
+
+/// A word such as `exec` just after an unfamiliar option could be its value.
+/// Keep looking in that case. If the rest could run a server, neither the
+/// CLI nor that server is established: the server word could be a prompt.
+pub(crate) fn codex_mode(process: &ProcessInfo) -> CodexMode {
+    if runtime(&process.executable) {
+        return CodexMode::Helper("Codex node launcher");
+    }
+    let executable = file_name(&process.executable);
+    let name = executable.strip_suffix(".exe").unwrap_or(&executable);
+    if name != "codex" {
+        return CodexMode::command(name.strip_prefix("codex-").unwrap_or(name));
+    }
+    if !arguments_known(&process.args) {
+        return CodexMode::Unknown;
+    }
+    let mut args = process.args.iter().skip(1);
+    let mut possible_value = false;
+    let mut possible_cli = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-c"
@@ -1451,21 +1460,38 @@ fn codex_subcommand(process: &ProcessInfo) -> Option<&str> {
             | "-i"
             | "--image"
             | "--local-provider" => {
-                args.next()?;
+                if args.next().is_none() {
+                    return CodexMode::Unknown;
+                }
             }
-            "--" => return None,
-            _ if arg.starts_with('-') => {}
+            "--" => break,
+            _ if arg.starts_with('-') => {
+                possible_value = !arg.contains('=');
+                continue;
+            }
+            "exec" | "e" | "resume" | "fork" => {
+                if !possible_value {
+                    break;
+                }
+                possible_cli = true;
+            }
             _ if arg.starts_with(|c: char| c.is_ascii_lowercase())
                 && arg
                     .chars()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') =>
             {
-                return Some(arg);
+                return if possible_cli || possible_value {
+                    CodexMode::Unknown
+                } else {
+                    CodexMode::command(arg)
+                };
             }
+            // A path or prompt can also be the value of an unknown option.
             _ => {}
         }
+        possible_value = false;
     }
-    None
+    CodexMode::Cli
 }
 
 /// The script a script runtime runs: its first argument that is not one of
@@ -2762,6 +2788,25 @@ pub(crate) mod tests {
         ] {
             assert!(check(args).is_ok(), "{args:?}");
         }
+    }
+
+    #[test]
+    fn an_ambiguous_codex_process_is_neither_a_known_cli_nor_a_known_helper() {
+        use crate::model::VerdictStatus;
+        use crate::providers::codex::unowned;
+
+        for args in [
+            &["codex", "--new-option", "exec", "daemon"][..],
+            &["codex", "--new-option", "daemon", "app-server"],
+        ] {
+            let candidate = process("codex", args);
+            assert_eq!(process_label(&candidate), "Codex process");
+            let verdict = unowned(&candidate, None);
+            assert_eq!(verdict.status, VerdictStatus::Unknown);
+            assert!(!verdict.reason.contains("daemon"));
+        }
+        let helper = process("codex", &["codex", "daemon"]);
+        assert_eq!(unowned(&helper, None).status, VerdictStatus::Rejected);
     }
 
     #[test]

@@ -921,7 +921,8 @@ follow.
 - Only no subcommand, `exec`, `e`, `resume` or `fork` counts as the Codex CLI. An argument that
   reads as no subcommand word does not end the search for one, because it may be the value of an
   option TTAM does not know: codex-cli 0.171.0 takes `codex --enable shell_snapshot app-server` for
-  its app server (its help text, Windows, 2026-11-23).
+  its app server (its help text, Windows, 2026-11-23). Even `exec` can be the value of an
+  unfamiliar option, unless the option already carries its value as `--option=value`.
 - Windows reports a parent PID even after the parent exited, so a stale entry can widen the refusal
   of TTAM's ancestors but never narrow it.
 - **Windows.** An open handle keeps the process object and its PID, so PID reuse cannot redirect a
