@@ -550,9 +550,9 @@ table, HELPERS, DETAILS, the top bar and EVENTS. `--interval SECONDS` overrides
 
 ### Settings page
 
-Press `s` in the live view. The page shows the path of the file a change is saved to and whether
-it exists yet, then every setting by section, one section per provider, with its key as written
-in the file, its value, a short description and `●` with the default when the value differs.
+Press `s` in the live view. Each setting shows its key as written in the file, its value, a short
+description and `●` with the default when the value differs. Each provider has its own section.
+Where space allows, the page also shows the file path and whether the file exists.
 
 | Key | Action |
 |---|---|
@@ -569,8 +569,9 @@ which a theme picked on the page replaces.
 
 Saving starts when you accept a change. While **Saving** shows you can browse settings or
 press Esc to return to the monitor. Wait for the save to finish before making another edit.
-Press `q` to quit after a successful save, or `q` again to quit now and risk losing that change.
-A failed save preserves your draft. If you left the page, press `s` to return to it.
+Press `q` to quit after a successful save. Any other navigation resumes monitoring. Press `q`
+again or Ctrl+C to quit immediately and risk losing that change. A failed save keeps the draft.
+If you left the page, the monitor reports the failure until you press `s` to return.
 
 TTAM checks each change with the rules it applies at start. The file is read
 again, the one key is set or removed, and comments, key order and formatting elsewhere stay. The

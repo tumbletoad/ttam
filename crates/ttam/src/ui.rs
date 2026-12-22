@@ -3750,12 +3750,23 @@ fn draw_footer(
         .message
         .as_ref()
         .map(|(text, _, role)| (clean(text), *role))
-        .or_else(|| state.settings.dashboard_notice(view.at_ms))
         .or_else(|| {
-            state
+            let hint = state
                 .pane_hint
                 .as_ref()
-                .map(|(_, text, _)| (text.clone(), Role::Subtle))
+                .map(|(_, text, _)| (text.clone(), Role::Subtle));
+            if state.kill.is_some()
+                || (!state.settings.quitting()
+                    && (state.searching || state.help || state.panel != Panel::None))
+            {
+                return hint;
+            }
+            match (hint, state.settings.dashboard_notice(view.at_ms)) {
+                (Some((hint, _)), Some((text, role))) if !state.settings.quitting() => {
+                    Some((format!("{hint} · {text}"), role))
+                }
+                (hint, status) => status.or(hint),
+            }
         });
     if state.kill.is_some() && state.kill_shown.is_none() {
         // The dialog is not on screen, so y cannot confirm.
