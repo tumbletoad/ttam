@@ -12,6 +12,7 @@
 //! was started by it or by the ttam it started.
 
 use std::io::{BufRead, BufReader, Write};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{
@@ -23,7 +24,7 @@ use std::time::{Duration, Instant};
 use ttam_core::test_support::isolated;
 
 /// A case that needs no parent.
-type Check = fn() -> Result<(), String>;
+type Check = fn() -> Result<String, String>;
 
 const ROLE: &str = "TTAM_TEST_ROLE";
 /// The directory where each fake provider process leaves its PID.
@@ -51,63 +52,60 @@ fn main() {
         .skip(1)
         .filter(|arg| !arg.starts_with('-'))
         .collect();
+    let asked_for = |name: &str| filters.is_empty() || filters.iter().any(|f| name.contains(f));
     let node = node();
     if node.is_none() {
         println!("lifecycle: node is not on the path; the Node parent cases are skipped");
     }
-    let mut failed = Vec::new();
-    let mut ran = 0;
+    let mut cases = Vec::new();
     for parent in [Parent::Rust, Parent::Node] {
         if parent == Parent::Node && node.is_none() {
             continue;
         }
         for end in [End::Killed, End::StopsReading] {
             for state in [State::Rest, State::Pass, State::InFlight] {
-                let case = Case { parent, end, state };
-                let name = case.name();
-                if !filters.is_empty() && !filters.iter().any(|f| name.contains(f.as_str())) {
-                    continue;
-                }
-                ran += 1;
-                match std::panic::catch_unwind(|| case.run(node.as_deref())) {
-                    Ok(Ok(report)) => println!("lifecycle {name} ... ok: {report}"),
-                    Ok(Err(error)) => {
-                        println!("lifecycle {name} ... FAILED: {error}");
-                        failed.push(name);
-                    }
-                    Err(_) => {
-                        println!("lifecycle {name} ... FAILED: panicked");
-                        failed.push(name);
-                    }
-                }
+                cases.push(Case { parent, end, state });
             }
         }
     }
+    cases.retain(|case| asked_for(&case.name()));
+    // Together: most of their time is ttam's 10 second stall.
+    let mut passed: Vec<bool> = std::thread::scope(|scope| {
+        let node = node.as_deref();
+        let running: Vec<_> = cases
+            .iter()
+            .map(|case| scope.spawn(move || check(&case.name(), || case.run(node))))
+            .collect();
+        running
+            .into_iter()
+            .map(|case| case.join().unwrap())
+            .collect()
+    });
     let others: [(&str, Check); 2] = [
         ("default-starts-no-provider", the_default_starts_no_provider),
         ("outside-homes-stay-out", homes_outside_the_fixture_stay_out),
     ];
-    for (name, case) in others {
-        if !filters.is_empty() && !filters.iter().any(|f| name.contains(f.as_str())) {
-            continue;
-        }
-        ran += 1;
-        match std::panic::catch_unwind(case) {
-            Ok(Ok(_)) => println!("lifecycle {name} ... ok"),
-            Ok(Err(error)) => {
-                println!("lifecycle {name} ... FAILED: {error}");
-                failed.push(name.into());
-            }
-            Err(_) => {
-                println!("lifecycle {name} ... FAILED: panicked");
-                failed.push(name.into());
-            }
-        }
+    for (name, case) in others.into_iter().filter(|(name, _)| asked_for(name)) {
+        passed.push(check(name, case));
     }
-    println!("lifecycle: {ran} cases, {} failed", failed.len());
-    if !failed.is_empty() {
+    let failed = passed.iter().filter(|passed| !**passed).count();
+    println!("lifecycle: {} cases, {failed} failed", passed.len());
+    if failed > 0 {
         std::process::exit(1);
     }
+}
+
+/// Whether `case` passed, after a line that says so and what it noted.
+fn check(name: &str, case: impl FnOnce() -> Result<String, String>) -> bool {
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(case));
+    let said = match &outcome {
+        Ok(Ok(notes)) if notes.is_empty() => "ok".into(),
+        Ok(Ok(notes)) => format!("ok: {notes}"),
+        Ok(Err(error)) => format!("FAILED: {error}"),
+        Err(_) => "FAILED: panicked".into(),
+    };
+    println!("lifecycle {name} ... {said}");
+    matches!(outcome, Ok(Ok(_)))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -365,7 +363,7 @@ fn asked(
 /// Without `--live-usage` a request for live usage is answered from what
 /// the providers cached, and the stand-in provider program, which the
 /// in-flight cases see started, is never started.
-fn the_default_starts_no_provider() -> Result<(), String> {
+fn the_default_starts_no_provider() -> Result<String, String> {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let (claude, codex) = (root.join("claude-fake"), root.join("codex-fake"));
@@ -397,14 +395,14 @@ fn the_default_starts_no_provider() -> Result<(), String> {
     if status.code() != Some(0) {
         return Err(format!("ttam-core ended with {status}"));
     }
-    Ok(())
+    Ok(String::new())
 }
 
 /// Homes outside the fixture, named by a provider's variable, by `--home`
 /// and by a running provider process, are not listed, and with live usage
 /// on no stand-in provider program starts for them. A home in the fixture
 /// is.
-fn homes_outside_the_fixture_stay_out() -> Result<(), String> {
+fn homes_outside_the_fixture_stay_out() -> Result<String, String> {
     let (fixture, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let root = fixture.path();
     let home = |dir: &Path, name: &str| {
@@ -473,7 +471,7 @@ fn homes_outside_the_fixture_stay_out() -> Result<(), String> {
     if status.code() != Some(0) {
         return Err(format!("ttam-core ended with {status}"));
     }
-    Ok(())
+    Ok(String::new())
 }
 
 /// A process named like Codex, so Windows asks about every writer lock of
