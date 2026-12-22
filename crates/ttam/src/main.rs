@@ -532,9 +532,13 @@ fn run() -> Result<()> {
         let stop = stop.clone();
         let interval = config.settings.interval;
         std::thread::spawn(move || {
+            let mut passed = Instant::now();
             while !stop.load(Ordering::Relaxed) {
-                if let Ok(mut snapshot) = shared.lock() {
+                if passed.elapsed() >= interval
+                    && let Ok(mut snapshot) = shared.lock()
+                {
                     *snapshot = ttam_core::demo::next_at(&snapshot, ttam_core::model::now_ms());
+                    passed = Instant::now();
                 }
                 std::thread::sleep(interval.min(Duration::from_millis(100)));
             }
