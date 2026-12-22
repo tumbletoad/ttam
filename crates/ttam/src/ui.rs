@@ -263,8 +263,8 @@ pub fn run(shared: Arc<Mutex<Snapshot>>, stop: Arc<AtomicBool>, options: UiOptio
     let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
         // Raw mode is on, so a bounded background query cannot echo.
         let detected = detect_palette(&options.theme, true);
-        let titled = title::take(&mut io::stdout(), |name| std::env::var(name).ok())
-            .context("could not keep the terminal's title")?;
+        let titled =
+            title::take(&mut io::stdout()).context("could not keep the terminal's title")?;
         let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
         let result = event_loop(&mut terminal, &shared, &stop, &options, detected, titled);
         // Once the terminal is gone this fails, and ratatui's drop reports

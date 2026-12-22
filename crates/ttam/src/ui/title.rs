@@ -1,6 +1,6 @@
 //! The terminal's title while the live view runs. A tab or a task bar shows
-//! it while the view itself is out of sight. The title from before comes back
-//! with the terminal, and where TTAM cannot tell that it would, it sets none.
+//! it while the view itself is out of sight. TTAM's own goes with the view, and
+//! the one from before comes back where the terminal has kept it.
 
 use std::io::{self, Write};
 use std::sync::{Mutex, PoisonError};
@@ -8,8 +8,8 @@ use std::sync::{Mutex, PoisonError};
 /// The title from before, from [`take`] to [`give_back`].
 static BEFORE: Mutex<Option<Before>> = Mutex::new(None);
 
-/// A Unix terminal keeps it on a stack of its own, and tells no program what
-/// it is.
+/// A Unix terminal keeps it on a stack of its own, if it has one, and tells no
+/// program either.
 #[cfg(not(windows))]
 struct Before;
 
@@ -19,24 +19,24 @@ struct Before(console::Title);
 
 #[cfg(not(windows))]
 impl Before {
-    fn kept(out: &mut impl Write, var: impl Var) -> io::Result<Option<Self>> {
-        if !has_stack(var) {
-            return Ok(None);
-        }
+    fn kept(out: &mut impl Write) -> io::Result<Option<Self>> {
         out.write_all(b"\x1b[22;0t")?;
         out.flush()?;
         Ok(Some(Self))
     }
 
     fn restore(self, out: &mut impl Write) -> io::Result<()> {
-        out.write_all(b"\x1b[23;0t")?;
+        // A terminal without the stack ignores the second sequence, and some
+        // with one keep nothing where there was no title. The first takes
+        // TTAM's away in these too.
+        out.write_all(b"\x1b]0;\x07\x1b[23;0t")?;
         out.flush()
     }
 }
 
 #[cfg(windows)]
 impl Before {
-    fn kept(_: &mut impl Write, _: impl Var) -> io::Result<Option<Self>> {
+    fn kept(_: &mut impl Write) -> io::Result<Option<Self>> {
         Ok(console::title().map(Self))
     }
 
@@ -45,44 +45,10 @@ impl Before {
     }
 }
 
-/// Looks up an environment variable.
-pub(super) trait Var: Fn(&str) -> Option<String> {}
-impl<F: Fn(&str) -> Option<String>> Var for F {}
-
-/// Whether the terminal brings a title back from its stack, by the variables
-/// it sets for the programs in it. Asking the terminal would put its answer
-/// among the key presses, and no answer tells of the stack. WezTerm, Konsole,
-/// Ghostty and Windows Terminal set a title and ignore the stack. The names
-/// and what each does are from their source code, 2026-12-22.
-///
-/// A variable may be left from the terminal this one was started in. Each
-/// terminal sets `TERM`, so that goes first, and what xterm and VTE set counts
-/// only where nothing names another terminal.
-#[cfg_attr(windows, allow(dead_code))]
-fn has_stack(var: impl Var) -> bool {
-    let term = var("TERM").unwrap_or_default();
-    let named = ["tmux", "xterm-kitty", "foot", "alacritty"];
-    if named.iter().any(|known| term.starts_with(known)) {
-        return true;
-    }
-    if var("KONSOLE_VERSION").is_some() {
-        return false;
-    }
-    match var("TERM_PROGRAM").as_deref() {
-        Some(program) => ["tmux", "iTerm.app"].contains(&program),
-        None => {
-            term.starts_with("xterm")
-                && ["XTERM_VERSION", "VTE_VERSION"]
-                    .iter()
-                    .any(|name| var(name).is_some())
-        }
-    }
-}
-
-/// Keep the title for [`give_back`]. False when this terminal may not bring it
-/// back: then its title stays as it is.
-pub(super) fn take(out: &mut impl Write, var: impl Var) -> io::Result<bool> {
-    let before = Before::kept(out, var)?;
+/// Keep the title for [`give_back`]. False when it cannot be read: then it
+/// stays as it is.
+pub(super) fn take(out: &mut impl Write) -> io::Result<bool> {
+    let before = Before::kept(out)?;
     let kept = before.is_some();
     *BEFORE.lock().unwrap_or_else(PoisonError::into_inner) = before;
     Ok(kept)
@@ -100,7 +66,7 @@ pub(super) fn show(_: &mut impl Write, title: &str) -> io::Result<()> {
     console::set_title(&console::Title::new(title))
 }
 
-/// Give the kept title back, once.
+/// Take TTAM's title away and give the kept one back, once.
 pub(super) fn give_back(out: &mut impl Write) -> io::Result<()> {
     let before = BEFORE.lock().unwrap_or_else(PoisonError::into_inner).take();
     before.map_or(Ok(()), |before| before.restore(out))
@@ -164,66 +130,21 @@ mod console {
 mod tests {
     use super::*;
 
-    fn vars(set: &[(&str, &str)]) -> impl Var {
-        let set: Vec<_> = set
-            .iter()
-            .map(|(name, value)| (name.to_string(), value.to_string()))
-            .collect();
-        move |asked: &str| {
-            let found = set.iter().find(|(name, _)| name == asked);
-            found.map(|(_, value)| value.clone())
-        }
-    }
-
-    /// The second variable of some is left from the terminal around it.
-    #[test]
-    fn a_title_is_set_only_in_a_terminal_that_brings_the_old_one_back() {
-        const XTERM: (&str, &str) = ("TERM", "xterm-256color");
-        const VTE: (&str, &str) = ("VTE_VERSION", "7600");
-        for set in [
-            &[("TERM", "tmux-256color")][..],
-            &[("TERM", "screen-256color"), ("TERM_PROGRAM", "tmux")],
-            &[("TERM", "xterm-kitty"), VTE],
-            &[("TERM", "foot")],
-            &[("TERM", "alacritty"), ("TERM_PROGRAM", "WezTerm")],
-            &[XTERM, ("TERM_PROGRAM", "iTerm.app")],
-            &[("TERM", "xterm"), ("XTERM_VERSION", "XTerm(390)")],
-            &[XTERM, VTE],
-        ] {
-            assert!(has_stack(vars(set)), "{set:?}");
-        }
-        for set in [
-            &[][..],
-            &[XTERM],
-            &[XTERM, VTE, ("KONSOLE_VERSION", "250400")],
-            &[XTERM, VTE, ("TERM_PROGRAM", "WezTerm")],
-            &[("TERM", "xterm-ghostty"), ("TERM_PROGRAM", "ghostty")],
-            &[("TERM", "screen"), VTE],
-            &[XTERM, ("TERM_PROGRAM", "Apple_Terminal")],
-        ] {
-            assert!(!has_stack(vars(set)), "{set:?}");
-        }
-    }
-
     /// The one title of before comes back however often the terminal is given
     /// back: after a panic that is twice, and the stack may hold another
     /// program's title.
     #[cfg(not(windows))]
     #[test]
-    fn the_title_from_before_comes_back_once_where_it_was_kept() {
+    fn the_title_goes_and_the_one_from_before_comes_back_once() {
         let mut out = Vec::new();
-        assert!(take(&mut out, vars(&[("TERM", "tmux-256color")])).unwrap());
+        assert!(take(&mut out).unwrap());
         show(&mut out, "2 waiting · TTAM").unwrap();
         give_back(&mut out).unwrap();
         give_back(&mut out).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "\x1b[22;0t\x1b]0;2 waiting · TTAM\x07\x1b[23;0t"
+            "\x1b[22;0t\x1b]0;2 waiting · TTAM\x07\x1b]0;\x07\x1b[23;0t"
         );
-        let mut out = Vec::new();
-        assert!(!take(&mut out, vars(&[])).unwrap());
-        give_back(&mut out).unwrap();
-        assert!(out.is_empty(), "{out:?}");
     }
 
     /// In a child, whose console is its own and has no window.
@@ -253,7 +174,7 @@ mod tests {
             let before = console::Title::new(before);
             console::set_title(&before).unwrap();
             assert_eq!(console::title().as_ref(), Some(&before));
-            assert!(take(&mut out, vars(&[])).unwrap());
+            assert!(take(&mut out).unwrap());
             show(&mut out, "2 waiting · TTAM").unwrap();
             let shown = console::title();
             assert_eq!(shown, Some(console::Title::new("2 waiting · TTAM")));

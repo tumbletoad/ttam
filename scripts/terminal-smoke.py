@@ -44,9 +44,6 @@ print(code, restored, left.hex() or "-", file=report, flush=True)
 # the clock brings within a second.
 CLOSED_BOUND = 2.0
 
-# What a terminal may be known by to bring its title back, beside TERM. This script's own is another terminal.
-NAMED_BY = ("TERM_PROGRAM", "KONSOLE_VERSION", "XTERM_VERSION", "VTE_VERSION")
-
 
 def drain(fd, duration):
     end = time.monotonic() + duration
@@ -81,8 +78,7 @@ def exit_draining(proc, fd, timeout):
 def case(binary, mode):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
-    env = {name: value for name, value in os.environ.items() if name not in NAMED_BY}
-    env["TERM"] = "tmux-256color" if mode == "keys" else "xterm-256color"
+    env = dict(os.environ, TERM="xterm-256color")
     reading, writing = os.pipe()
     leader = subprocess.Popen(
         [sys.executable, "-c", LEADER, str(writing), "3" if mode == "keys" else "0", binary, "--demo"],
@@ -138,15 +134,13 @@ def case(binary, mode):
         assert code == "0", f"exit status {code}"
         assert restored == "1", "terminal attributes were not restored"
         assert b"\x1b[?1049l" in output, "alternate screen was not restored"
-        first, last = output.find(b"\x1b]0;"), output.rfind(b"\x1b]0;")
+        assert 0 <= output.find(b"\x1b[22;0t") < output.find(b"\x1b]0;"), "the title was not kept before the first of the view"
+        assert "\x1b]0;2 waiting · 7 working · TTAM\x07".encode() in output, "the title counts nobody"
+        cleared = output.rfind(b"\x1b]0;")
+        assert output.startswith(b"\x1b]0;\x07\x1b[23;0t", cleared) and output.count(b"\x1b[23;0t") == 1, "the title was not cleared and restored once, last"
         if mode == "keys":
-            assert 0 <= output.find(b"\x1b[22;0t") < first, "the title was not kept before the first of the view"
-            assert "\x1b]0;2 waiting · 7 working · TTAM\x07".encode() in output, "the title counts nobody"
-            assert output.count(b"\x1b[23;0t") == 1 and last < output.find(b"\x1b[23;0t"), "the title was not restored once"
             assert left == b"after quit\n".hex(), f"input typed after quitting was taken, left: {left}"
-        else:
-            assert first < 0, "a terminal that may not bring its title back got another"
-        return {"case": mode, "exit": 0, "attributes_restored": True, "alternate_screen_restored": True, "title": "restored" if mode == "keys" else "left alone"}
+        return {"case": mode, "exit": 0, "attributes_restored": True, "alternate_screen_restored": True, "title_restored": True}
     finally:
         if leader.poll() is None:
             try:

@@ -27,14 +27,14 @@ gaps even when the pane is hidden. Press `C` to read every note in full, with ga
 updates with each collection. Use the arrow keys to scroll and `C` or Esc to return.
 
 The terminal's title counts who waits for you and who works, as the top bar does:
-`2 waiting · 7 working · TTAM`. TTAM sets it only in a terminal that can bring the title from before
-back when TTAM ends: on Windows, and on Linux and macOS in xterm, kitty, foot, Alacritty, iTerm2,
-tmux and the terminals built on VTE, such as GNOME Terminal. Over SSH that is where `TERM` names the
-terminal, as in kitty, foot, Alacritty and tmux.
+`2 waiting · 7 working · TTAM`. When TTAM ends, its title goes. The one from before comes back on
+Windows and in the terminals that keep it, over SSH too: xterm, kitty, foot, Alacritty, iTerm2, tmux
+and those built on VTE, such as GNOME Terminal. In others, such as WezTerm or Konsole on Linux and
+macOS, the title is then empty until the shell or you set the next.
 
 - In tmux it is the title of TTAM's pane. While that pane is the current one, tmux's status line
   shows it, and with `set-titles` on also the tab around tmux.
-- The last count stays after a forced kill, and in a terminal set not to keep titles.
+- The last count stays after a forced kill.
 
 ### States
 
