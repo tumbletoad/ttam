@@ -105,6 +105,7 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 | `/` | filter |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE |
 | `E` / `U` | all events / every usage window with its source |
+| `C` | all coverage notes, gaps first |
 | `u` | refresh account usage now |
 | `s` | settings page |
 | `x` / `X` | end the selected session's process / force it |
