@@ -140,11 +140,11 @@ Missing data is unavailable, never zero. A window past its reset no longer shows
 
 ### Timeline
 
-`t` adds the last hour to the session table: for each row a strip of equal parts, each with the state
-that took most of it, and beside it how long the row worked and how long it waited for you. The table
-leaves out columns to make room, as in a narrower window, and a second `t` brings them back. The
-line above the table adds up the sessions, without their subagents. The browser page shows the same
-as a pane.
+`t` adds the last hour to the session table: for each row a strip of equal parts, each with the
+state that took most of it, and beside it how long the row worked and how long it waited for you.
+Codex and Antigravity record no wait, so theirs counts as work. The table leaves out columns to make
+room, as in a narrower window, and a second `t` brings them back. The line above the table adds up
+the sessions, without their subagents. The browser page shows the same as a pane.
 
 A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
@@ -665,11 +665,11 @@ serves the synthetic demo, whose page ends nothing.
 ### The page
 
 The page shows every pane, one under the other: PLAN, AGENTS, DETAILS while a session is chosen,
-EVENTS, TIMELINE, HELPERS and COVERAGE. `[panes]`, `[layout]` and the live view's keys do not change it. Each
-line says what the live view says; the browser sizes the panes, and a narrow table leaves columns
-out in the live view's order. A cut name, path or label shows in full when you point at it. When a
-limit would run out goes under its label where the live view shortens it or leaves it out. The page
-is dark or light as the browser asks.
+EVENTS, TIMELINE, HELPERS and COVERAGE. `[panes]`, `[layout]` and the live view's keys do not change
+it. Each line says what the live view says; the browser sizes the panes, and a narrow table leaves
+columns out in the live view's order. A cut name, path or label shows in full when you point at it.
+When a limit would run out goes under its label where the live view shortens it or leaves it out.
+The page is dark or light as the browser asks.
 
 A click or tap on a PLAN block, or Enter or Space on its head, opens it to what the live view's
 `U` panel says of that account, and closes it again. A group line of the session table carries its
