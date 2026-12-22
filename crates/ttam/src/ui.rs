@@ -7819,7 +7819,7 @@ pub mod export {
                     .with(vec![Step::Key(Char('C'))]),
             );
         }
-        for (w, h) in [(80, 10), (100, 24)] {
+        for (w, h) in [(20, 5), (80, 6), (80, 10), (100, 24)] {
             out.push(
                 Scenario::new(format!("dark-{w}x{h}-usage-page"), demo.clone(), w, h)
                     .with(vec![
@@ -7830,6 +7830,18 @@ pub mod export {
                     .review(),
             );
         }
+        out.push(
+            Scenario::new("dark-80x20-usage-after-help", demo.clone(), 80, 20)
+                .with(vec![
+                    Step::Key(Char('U')),
+                    Step::Frame(80, 14),
+                    Step::Key(Char('?')),
+                    Step::Frame(80, 20),
+                    Step::Key(Esc),
+                    Step::Key(PageDown),
+                ])
+                .review(),
+        );
         out.push(
             Scenario::new("dark-100x24-filter", demo.clone(), 100, 24).with(vec![
                 Step::Key(Char('/')),
@@ -11622,13 +11634,38 @@ mod tests {
     }
 
     #[test]
-    fn paging_preserves_the_reading_position_across_resizes_and_help() {
+    fn paging_before_the_first_frame_uses_the_opening_height() {
         let s = demo();
         let mut state = UiState::new();
         key(&mut state, &s, KeyCode::Char('U'));
         key(&mut state, &s, KeyCode::PageDown);
         let usage = text(&render(&s, &mut state, 80, 10));
         assert!(usage.contains("6–11 of "), "{usage}");
+    }
+
+    #[test]
+    fn paging_help_leaves_a_panel_at_the_same_position() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        key(&mut state, &s, KeyCode::PageDown);
+        let usage = text(&render(&s, &mut state, 80, 10));
+        assert!(usage.contains("6–11 of "), "{usage}");
+        key(&mut state, &s, KeyCode::Char('?'));
+        render(&s, &mut state, 80, 10);
+        key(&mut state, &s, KeyCode::PageDown);
+        render(&s, &mut state, 80, 10);
+        key(&mut state, &s, KeyCode::Esc);
+        assert_eq!(text(&render(&s, &mut state, 80, 10)), usage);
+        key(&mut state, &s, KeyCode::PageDown);
+        let next = text(&render(&s, &mut state, 80, 10));
+        assert!(next.contains("11–16 of "), "{next}");
+    }
+
+    #[test]
+    fn paging_through_a_resize_keeps_the_edge_line_visible() {
+        let s = demo();
+        let mut state = UiState::new();
         key(&mut state, &s, KeyCode::Char('?'));
         render(&s, &mut state, 80, 10);
         key(&mut state, &s, KeyCode::PageDown);
@@ -11640,11 +11677,41 @@ mod tests {
         key(&mut state, &s, KeyCode::PageUp);
         let help = text(&render(&s, &mut state, 80, 10));
         assert!(help.contains("16–21 of "), "{help}");
+    }
+
+    #[test]
+    fn paging_after_help_uses_the_last_range_the_reader_saw() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let usage = text(&render(&s, &mut state, 80, 14));
+        assert!(usage.contains("1–10 of "), "{usage}");
+        key(&mut state, &s, KeyCode::Char('?'));
+        let help = text(&render(&s, &mut state, 80, 20));
+        assert!(help.contains("HELP"), "{help}");
         key(&mut state, &s, KeyCode::Esc);
-        assert_eq!(text(&render(&s, &mut state, 80, 10)), usage);
         key(&mut state, &s, KeyCode::PageDown);
-        let next = text(&render(&s, &mut state, 80, 10));
-        assert!(next.contains("11–16 of "), "{next}");
+        let next = text(&render(&s, &mut state, 80, 20));
+        assert!(next.contains("10–25 of "), "{next}");
+    }
+
+    #[test]
+    fn paging_without_a_border_shows_the_range_next_to_the_title() {
+        let s = demo();
+        for (code, title) in [
+            ('U', "USAGE"),
+            ('C', "COVERAGE"),
+            ('E', "EVENTS"),
+            ('?', "HELP"),
+        ] {
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char(code));
+            let top = text(&render(&s, &mut state, 20, 5));
+            assert!(top.contains(title) && top.contains("1–2/"), "{top}");
+            key(&mut state, &s, KeyCode::PageDown);
+            let next = text(&render(&s, &mut state, 20, 5));
+            assert!(next.contains(title) && next.contains("2–3/"), "{next}");
+        }
     }
 
     #[test]
