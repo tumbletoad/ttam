@@ -7787,6 +7787,18 @@ pub mod export {
                 Step::Key(Enter),
             ]),
         );
+        for (w, h) in [(100, 24), (60, 18)] {
+            let keys = "/codex map working"
+                .chars()
+                .map(|ch| Step::Key(Char(ch)))
+                .chain([Step::Key(Enter), Step::Key(Down)])
+                .collect();
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-filter-child"), demo.clone(), w, h)
+                    .with(keys)
+                    .review(),
+            );
+        }
         out.push(
             Scenario::new("dark-100x24-nomatch", demo.clone(), 100, 24).with(vec![
                 Step::Key(Char('/')),
@@ -10202,6 +10214,66 @@ mod tests {
             selected_line(&render(&s, &mut state, 100, 24)).is_some(),
             "{t}"
         );
+    }
+
+    #[test]
+    fn filter_words_match_one_agent_across_visible_and_recorded_labels() {
+        let s = demo();
+        let hits = |filter: &str| {
+            let mut state = UiState::new();
+            state.filter = filter.into();
+            session_rows(&render(&s, &mut state, 150, 42)).join("\n")
+        };
+        let found = hits("   t3  CODE   working  api  edit ");
+        assert!(
+            found.contains("API documentation") && !found.contains("Map endpoints"),
+            "{found}"
+        );
+        assert_eq!(found, hits("fileChange  T3-code  working api"));
+        // Edit belongs to the parent, not the explorer below it.
+        assert!(hits("edit endpoints").is_empty());
+        assert_eq!(hits("  "), hits(""));
+    }
+
+    #[test]
+    fn filtering_counts_and_selects_only_matches_while_showing_their_parents() {
+        let mut s = demo();
+        let mut state = UiState::new();
+        select(&mut state, &s, "API documentation");
+        for ch in "/Map endpoints".chars() {
+            key(&mut state, &s, KeyCode::Char(ch));
+        }
+        let buf = render(&s, &mut state, 100, 24);
+        let t = text(&buf);
+        assert!(
+            t.contains("1 of 17 + 1 parent") && t.contains("API documentation"),
+            "{t}"
+        );
+        assert!(selected_line(&buf).is_none());
+        for code in [
+            KeyCode::Down,
+            KeyCode::Enter,
+            KeyCode::Home,
+            KeyCode::Up,
+            KeyCode::End,
+        ] {
+            key(&mut state, &s, code);
+            let buf = render(&s, &mut state, 100, 24);
+            assert!(
+                selected_line(&buf).unwrap().contains("Map endpoints"),
+                "{code:?}\n{}",
+                text(&buf)
+            );
+        }
+        let child = s
+            .agents
+            .iter_mut()
+            .find(|a| a.name == "Map endpoints")
+            .unwrap();
+        child.name = "Renamed".into();
+        state.reconcile(&s, NOW);
+        let buf = render(&s, &mut state, 100, 24);
+        assert!(selected_line(&buf).is_none() && session_rows(&buf).is_empty());
     }
 
     #[test]
