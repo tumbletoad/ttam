@@ -132,6 +132,18 @@ source.
 
 Missing data is unavailable, never zero. A window past its reset no longer shows its old share.
 
+### Resources
+
+Press `R` to see which processes are busiest. Tab switches between CPU and resident memory.
+The list includes every agent process and helper, even when AGENTS is filtered. A shared server
+appears once with its thread count. Press `R` or Esc to return to the same selection.
+
+SHARE is the process’s part of the selected column’s total across this list. The summary bar
+above the table counts agent processes only. A missing CPU rate or a zero total leaves no share.
+CPU is a percentage of one core and can exceed 100%. RECENT CPU and PEAK CPU cover up to 12 known
+rates per agent process. The charts share a scale, newest reading on the right. Helpers have
+no history.
+
 ### Layout
 
 The session table always shows. Up to 40 columns or 12 lines it fills the window without a
@@ -150,6 +162,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first |
+| `R` | processes by CPU or memory, Tab to switch |
 | `C` | all coverage notes, gaps first |
 | `U` | usage details |
 | `u` | refresh live account usage now |

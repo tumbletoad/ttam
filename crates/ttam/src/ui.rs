@@ -45,6 +45,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod blocks;
 mod plan;
+mod resources;
 mod settings;
 #[cfg(test)]
 mod web_cells;
@@ -1582,6 +1583,7 @@ enum Panel {
     Events,
     Usage,
     Coverage,
+    Resources(resources::Order),
 }
 
 fn page_step(height: usize) -> usize {
@@ -2071,6 +2073,15 @@ impl UiState {
                 KeyCode::Char('E') if self.panel == Panel::Events => self.panel = Panel::None,
                 KeyCode::Char('U') if self.panel == Panel::Usage => self.panel = Panel::None,
                 KeyCode::Char('C') if self.panel == Panel::Coverage => self.panel = Panel::None,
+                KeyCode::Char('R') if matches!(self.panel, Panel::Resources(_)) => {
+                    self.panel = Panel::None;
+                }
+                KeyCode::Tab | KeyCode::BackTab => {
+                    let Panel::Resources(order) = self.panel else {
+                        return InputResult::Ignored;
+                    };
+                    self.open_panel(Panel::Resources(order.other()));
+                }
                 KeyCode::Char('u') => self.request_refresh(keys),
                 code if self.panel_scroll.key(code) => {}
                 _ => return InputResult::Ignored,
@@ -2105,6 +2116,7 @@ impl UiState {
             KeyCode::Char('u') => self.request_refresh(keys),
             KeyCode::Char('U') => self.open_panel(Panel::Usage),
             KeyCode::Char('C') => self.open_panel(Panel::Coverage),
+            KeyCode::Char('R') => self.open_panel(Panel::Resources(resources::Order::Cpu)),
             KeyCode::Char('s') => self.open_settings(),
             KeyCode::Char('x') => self.open_kill(snapshot, Stop::Graceful, at_ms),
             KeyCode::Char('X') => self.open_kill(snapshot, Stop::Forced, at_ms),
@@ -2233,15 +2245,23 @@ enum Owned<'a> {
     InParent,
 }
 
+/// The measurements and the process-owning rows they cover. A child
+/// with its own process counts on that host. One running in its parent
+/// adds neither a host nor a thread.
+#[derive(Clone, Copy, Default)]
+struct Host<'a> {
+    usage: Option<&'a ResourceUsage>,
+    first: Option<&'a Agent>,
+    threads: usize,
+}
+
 struct View<'a> {
     s: &'a Snapshot,
     rows: Vec<Row>,
     shown: Vec<Shown>,
     is_root: Vec<bool>,
     parent_owner: Vec<Option<ProcessKey>>,
-    // Process-owning rows, including children with their own process.
-    host_roots: HashMap<ProcessKey, usize>,
-    resources: HashMap<ProcessKey, &'a ResourceUsage>,
+    hosts: HashMap<ProcessKey, Host<'a>>,
     /// What each agent's SURFACE cell shows, by agent index.
     surface: Vec<Option<String>>,
     /// Ancestors kept in the tree only to show where a match belongs.
@@ -2273,13 +2293,17 @@ impl<'a> View<'a> {
         let parent_owner: Vec<Option<ProcessKey>> = (0..s.agents.len())
             .map(|i| parent_of(i).map(|p| s.agents[p].owner))
             .collect();
-        let mut host_roots = HashMap::new();
+        let mut hosts = HashMap::<ProcessKey, Host<'_>>::new();
+        for resource in &s.resources {
+            hosts.entry(resource.owner).or_default().usage = Some(resource);
+        }
         for (index, agent) in s.agents.iter().enumerate() {
             if parent_owner[index] != Some(agent.owner) {
-                *host_roots.entry(agent.owner).or_insert(0) += 1;
+                let host = hosts.entry(agent.owner).or_default();
+                host.first.get_or_insert(agent);
+                host.threads += 1;
             }
         }
-        let resources = s.resources.iter().map(|r| (r.owner, r)).collect();
         // A child repeats no surface: it shows one only when it differs
         // from its parent's.
         let surface: Vec<Option<String>> = (0..s.agents.len())
@@ -2396,7 +2420,10 @@ impl<'a> View<'a> {
                 .filter_map(|row| match row {
                     Row::Agent(a) => {
                         let owner = s.agents[a.index].owner;
-                        (host_roots.get(&owner).copied().unwrap_or(0) >= 2).then_some(owner)
+                        hosts
+                            .get(&owner)
+                            .is_some_and(|host| host.threads >= 2)
+                            .then_some(owner)
                     }
                     _ => None,
                 })
@@ -2426,8 +2453,7 @@ impl<'a> View<'a> {
             shown,
             is_root,
             parent_owner,
-            host_roots,
-            resources,
+            hosts,
             surface,
             parents_only,
             agent_rows,
@@ -2484,14 +2510,19 @@ impl<'a> View<'a> {
         self.rows.iter().filter(|row| row.is_group()).count()
     }
 
+    fn host(&self, key: ProcessKey) -> Host<'a> {
+        self.hosts.get(&key).copied().unwrap_or_default()
+    }
+
     fn owned(&self, index: usize) -> Owned<'a> {
         let agent = &self.s.agents[index];
+        let host = self.host(agent.owner);
         if self.parent_owner[index] == Some(agent.owner) {
             Owned::InParent
-        } else if self.host_roots.get(&agent.owner).copied().unwrap_or(0) >= 2 {
+        } else if host.threads >= 2 {
             Owned::Hosted(agent.owner)
         } else {
-            Owned::Own(self.resources.get(&agent.owner).copied())
+            Owned::Own(host.usage)
         }
     }
 
@@ -3146,6 +3177,10 @@ fn spinner(agent: &Agent, at_ms: u64) -> &'static str {
 fn sparkline(values: &[f32], width: usize, role: Role, t: Theme) -> Vec<Seg> {
     let values = &values[values.len().saturating_sub(width)..];
     let top = values.iter().copied().fold(25.0f32, f32::max);
+    scaled_sparkline(values, top, role, t)
+}
+
+fn scaled_sparkline(values: &[f32], top: f32, role: Role, t: Theme) -> Vec<Seg> {
     values
         .iter()
         .map(|&v| {
@@ -3722,6 +3757,9 @@ fn draw_footer(
         if state.panel == Panel::Usage && ctx.live_usage.any() {
             keys.push(("u".into(), "refresh".into(), 2));
         }
+        if let Panel::Resources(order) = state.panel {
+            keys.push(("Tab".into(), format!("by {}", order.other().label()), 7));
+        }
         keys.push(("?".into(), "help".into(), u8::MAX));
     } else {
         let any_rows = view.agent_rows > 0;
@@ -3741,6 +3779,7 @@ fn draw_footer(
             keys.push(("p e h c".into(), "panes".into(), 3));
         }
         keys.push(("E".into(), "events".into(), 6));
+        keys.push(("R".into(), "resources".into(), 0));
         if !s.account_usage.is_empty() || ctx.live_usage.any() {
             keys.push((
                 "u".into(),
@@ -4635,7 +4674,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         _ => &[],
     }) {
         has_cpu = true;
-        has_mem |= view.resources.contains_key(host);
+        has_mem |= view.host(*host).usage.is_some();
         pid_content = pid_content.max(host.pid.to_string().len());
     }
     let mut ctx_mode = if has_out {
@@ -5357,7 +5396,7 @@ fn host_line(
     let mut pieces: Vec<Placed> = Vec::new();
     let mut label = None;
     if let Some(host) = host {
-        let resource = view.resources.get(&host).copied();
+        let resource = view.host(host).usage;
         let mut column = |piece, col, segs| {
             if let Some((x, width)) = plan.span(col) {
                 pieces.push(Placed {
@@ -5400,7 +5439,7 @@ fn host_line(
         if pid.is_none() {
             segs.push(seg(format!(" {}", host.pid), t.s(Role::Faint)));
         }
-        let threads = view.host_roots.get(&host).copied().unwrap_or(0);
+        let threads = view.host(host).threads;
         let note = seg(
             format!(" · {}", plural(threads, "thread", "threads")),
             t.s(Role::Dim),
@@ -5703,13 +5742,17 @@ fn severity(fraction: f64) -> Role {
 /// A heavy-line meter: the filled part in its severity color on an empty
 /// track. Without color the empty cells use a thin line instead.
 fn meter(fraction: f64, cells: usize, t: Theme) -> Vec<Seg> {
+    meter_in(fraction, cells, severity(fraction), t)
+}
+
+fn meter_in(fraction: f64, cells: usize, fill: Role, t: Theme) -> Vec<Seg> {
     let fraction = fraction.clamp(0.0, 1.0);
     let mut filled = (fraction * cells as f64).round() as usize;
     if fraction > 0.0 {
         filled = filled.max(1);
     }
     vec![
-        seg("━".repeat(filled), t.s(severity(fraction))),
+        seg("━".repeat(filled), t.s(fill)),
         seg(empty_track(t).repeat(cells - filled), t.s(Role::Track)),
     ]
 }
@@ -6180,7 +6223,7 @@ fn detail_sections(view: &View<'_>, index: usize, ctx: &ViewContext, at_ms: u64)
         },
         Role::Text,
     ));
-    let threads = view.host_roots.get(&agent.owner).copied().unwrap_or(0);
+    let threads = view.host(agent.owner).threads;
     let pid = match view.owned(index) {
         Owned::Own(_) => agent.owner.pid.to_string(),
         Owned::Hosted(host) => format!(
@@ -6300,8 +6343,8 @@ fn detail_sections(view: &View<'_>, index: usize, ctx: &ViewContext, at_ms: u64)
         Owned::Own(None) => resources.push(field("cpu/mem", "— · not measured", Role::Shade)),
         Owned::Hosted(host) => {
             let numbers = view
-                .resources
-                .get(&host)
+                .host(host)
+                .usage
                 .map(|r| format!(" · {} · {}", cpu_text(r.cpu_percent), bytes(r.rss_bytes)))
                 .unwrap_or_default();
             resources.push(field(
@@ -6579,45 +6622,46 @@ enum ScrollTitle {
     WithHints(Vec<Seg>),
 }
 
-fn draw_scroll_panel(
+/// Frame a scrolling list. A column heading stays in place and the
+/// scroll range counts only data rows.
+fn scroll_area(
     buf: &mut Buffer,
     body: Rect,
     title: ScrollTitle,
-    lines: &[Line<'_>],
+    header: Option<Line<'_>>,
+    rows: usize,
     scroll: &mut PanelScroll,
     t: Theme,
-) {
-    let (outer, content) = panel_rects(body);
+) -> (Rect, Window) {
+    let (outer, mut content) = panel_rects(body);
+    if let Some(header) = header
+        && content.height > 1
+    {
+        put_line(buf, content.x, content.y, content.width as usize, &header);
+        content.y += 1;
+        content.height -= 1;
+    }
     let height = content.height as usize;
-    let win = scroll.window(lines.len(), height);
+    let win = scroll.window(rows, height);
     let (mut title, hints) = match title {
         ScrollTitle::Details(name) => (card_title(t, "DETAILS", name), false),
         ScrollTitle::WithHints(title) => (title, true),
     };
-    for (row, line) in lines[win.start..win.end].iter().enumerate() {
-        put_line(
-            buf,
-            content.x,
-            content.y + row as u16,
-            content.width as usize,
-            line,
-        );
-    }
     if let Some(outer) = outer {
         let mut block = card_block(t, title, Role::Track);
-        if let Some(note) = scroll_note(&win, lines.len()) {
+        if let Some(note) = scroll_note(&win, rows) {
             block = block.title_bottom(bottom_note(t, note));
         }
         block.render(outer, buf);
     } else {
         let mut width = body.width as usize;
-        if win.end - win.start < lines.len() {
-            let mut range = format!("{}–{}/{}", win.start + 1, win.end, lines.len());
+        if win.end - win.start < rows {
+            let mut range = format!("{}–{}/{}", win.start + 1, win.end, rows);
             while hints && title.len() > 1 && width_of(&title) + tw(&range) >= width {
                 title.pop();
             }
             if width_of(&title) + tw(&range) >= width {
-                range = format!("{}/{}", win.end, lines.len());
+                range = format!("{}/{}", win.end, rows);
             }
             let cells = tw(&range);
             if cells < width {
@@ -6627,6 +6671,27 @@ fn draw_scroll_panel(
             }
         }
         put(buf, body.x, body.y, width, title, Align::Left);
+    }
+    (content, win)
+}
+
+fn draw_scroll_panel(
+    buf: &mut Buffer,
+    body: Rect,
+    title: ScrollTitle,
+    lines: &[Line<'_>],
+    scroll: &mut PanelScroll,
+    t: Theme,
+) {
+    let (content, win) = scroll_area(buf, body, title, None, lines.len(), scroll, t);
+    for (row, line) in lines[win.start..win.end].iter().enumerate() {
+        put_line(
+            buf,
+            content.x,
+            content.y + row as u16,
+            content.width as usize,
+            line,
+        );
     }
 }
 
@@ -6781,6 +6846,11 @@ fn draw_panel(
                 ScrollTitle::WithHints(title),
                 coverage_detail_lines(view.s, ctx, width),
             )
+        }
+        Panel::Resources(order) => {
+            let rows = view.s.resources.len() + view.s.helpers.len();
+            let rect = panel_area(buf, body, view, state, ctx, at_ms, compact, rows + 1);
+            return resources::draw(buf, rect, view, order, &mut state.panel_scroll, t);
         }
     };
     let rect = if state.panel == Panel::Details {
@@ -6952,6 +7022,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("c / C", "show or hide COVERAGE / read all notes, gaps first".into()),
         Pair("", "Toggles last for this session. [panes] and [layout] in the configuration file set the defaults, the order, which panes stay longest when space is short and the spacing. s edits them".into()),
         Pair("E", "all events, newest first".into()),
+        Pair("R", "all agent processes and helpers, busiest first. Tab switches between CPU and memory. R or Esc returns to the dashboard".into()),
         Pair(
             "u",
             if ctx.live_usage.any() {
@@ -7339,8 +7410,8 @@ pub fn format_once(snapshot: &Snapshot) -> String {
                 }
                 for host in &g.hosts {
                     let numbers = view
-                        .resources
-                        .get(host)
+                        .host(*host)
+                        .usage
                         .map(|r| {
                             format!(
                                 " · cpu {} · mem {}",
@@ -7352,11 +7423,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
                     title.push_str(&format!(
                         " · host {}{numbers} · {}",
                         host.pid,
-                        plural(
-                            view.host_roots.get(host).copied().unwrap_or(0),
-                            "thread",
-                            "threads"
-                        )
+                        plural(view.host(*host).threads, "thread", "threads")
                     ));
                 }
                 let _ = writeln!(out, "{title}");
@@ -8038,6 +8105,28 @@ pub mod export {
         out.push(
             Scenario::new("dark-100x24-usage", demo.clone(), 100, 24)
                 .with(vec![Step::Key(Char('U'))]),
+        );
+        for (w, h) in [(20, 5), (40, 12), (60, 20), (100, 24), (160, 40)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-resources"), demo.clone(), w, h)
+                    .with(vec![Step::Key(Char('R'))])
+                    .review(),
+            );
+        }
+        out.push(
+            Scenario::new("dark-100x24-resources-mem", demo.clone(), 100, 24)
+                .with(vec![Step::Key(Char('R')), Step::Key(Tab)])
+                .review(),
+        );
+        out.push(
+            Scenario::new(
+                "dark-80x24-resources-unknown",
+                without_cpu_rates(demo.clone()),
+                80,
+                24,
+            )
+            .with(vec![Step::Key(Char('R'))])
+            .review(),
         );
         for (w, h) in [(100, 24), (40, 12)] {
             out.push(
@@ -14490,7 +14579,10 @@ mod tests {
             assert!(shown.contains(state), "missing {state}");
         }
         assert!(s.agents.iter().any(|a| a.shared_with.is_some()));
-        assert_eq!(view.host_roots.values().filter(|&&n| n == 3).count(), 1);
+        assert_eq!(
+            view.hosts.values().filter(|host| host.threads == 3).count(),
+            1
+        );
         assert!(
             s.agents
                 .iter()
