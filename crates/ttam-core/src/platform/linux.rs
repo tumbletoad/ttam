@@ -529,6 +529,7 @@ mod tests {
             Err(io::Error::from(io::ErrorKind::PermissionDenied))
         });
         assert!(result.owners.is_empty());
+        assert_eq!(result.unchecked_owners, [processes[0].key].into());
         assert_eq!(result.diagnostics.len(), 1);
         assert!(
             result.diagnostics[0]

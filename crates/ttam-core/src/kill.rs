@@ -498,6 +498,12 @@ pub fn check_row(snapshot: &Snapshot, row_id: &str, lineage: &[u32]) -> Result<T
             ));
         }
     }
+    if snapshot.unchecked_owners.contains(&key) {
+        return Err(Refusal::Unverified(
+            "the ownership scan was incomplete for this process, so another session could end with it",
+            "incomplete ownership scan",
+        ));
+    }
     let mut ends_with = Ends::default();
     for other in snapshot
         .agents
