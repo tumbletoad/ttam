@@ -451,7 +451,7 @@ async function capture(tab, file, whole = false) {
 
 /** Presses `key` as a keyboard does. @param {any} tab @param {string} key */
 async function press(tab, key) {
-  const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, " ": 32 };
+  const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, " ": 32, w: 87 };
   const code = /** @type {Record<string, number>} */ (codes)[key];
   const name = key === " " ? "Space" : key;
   const text = key === "Enter" ? { text: "\r" } : key === " " ? { text: " " } : {};
@@ -564,6 +564,14 @@ async function choose(tab, dir) {
   await press(tab, "Enter");
   await press(tab, "Escape");
   check((await evaluate(tab, DETAILS)) === null && (await evaluate(tab, FOCUSED)) === fourth, "Escape closes DETAILS and the focus stays on row 4");
+  const waits = `(() => { const row = document.activeElement.closest("[data-row-id]"); return row?.dataset.state === "waiting" && "chosen" in row.dataset ? row.dataset.rowId : null; })()`;
+  await press(tab, "w");
+  const first = await evaluate(tab, waits);
+  await press(tab, "w");
+  const other = await evaluate(tab, waits);
+  await press(tab, "w");
+  check(first !== null && other !== null && other !== first && (await evaluate(tab, waits)) === first, "w goes from one waiting session to the next and round again, with DETAILS");
+  await press(tab, "Escape");
   await resize(tab, 390, 844);
   const second = rows[1][0];
   await click(tab, `[data-row-id="${second}"]`);

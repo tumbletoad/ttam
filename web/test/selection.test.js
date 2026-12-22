@@ -2,7 +2,7 @@
 // over the agent rows, and an answer without a row lets it go.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NOTHING, PAGE, afterKey, afterPick, settle, tabStop } from "../selection.js";
+import { NOTHING, PAGE, afterKey, afterPick, nextWaiting, settle, tabStop } from "../selection.js";
 
 const IDS = Array.from({ length: 14 }, (_, n) => `row-${n + 1}`);
 
@@ -39,6 +39,14 @@ test("the keys stop at the ends, page by ten rows, and leave every other key to 
   for (const key of ["Tab", "a", "x", "ArrowLeft", "F5"]) assert.equal(afterKey({ focus: "row-1", chosen: null }, IDS, key), null, key);
   assert.equal(afterKey({ focus: "row-1", chosen: null }, IDS, "Escape"), null, "Escape with nothing chosen is the browser's");
   assert.equal(afterKey(NOTHING, [], "ArrowDown"), null);
+});
+
+test("w chooses the next row that waits, round the table", () => {
+  const waiting = ["row-3", "row-9"];
+  const at = (/** @type {string | null} */ focus) => nextWaiting({ focus, chosen: null }, IDS, waiting)?.chosen;
+  assert.deepEqual([null, "row-1", "row-3", "row-5", "row-9", "row-14"].map(at), ["row-3", "row-3", "row-9", "row-9", "row-3", "row-3"]);
+  assert.deepEqual(nextWaiting(NOTHING, IDS, ["row-3"]), { focus: "row-3", chosen: "row-3" });
+  assert.equal(nextWaiting({ focus: "row-1", chosen: "row-1" }, IDS, []), null);
 });
 
 test("a pointer chooses a row, and picking it again lets it go", () => {

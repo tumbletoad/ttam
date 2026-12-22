@@ -655,10 +655,11 @@ account's main limit and state where the line has room for it whole; on a phone 
 PLAN above shows it.
 
 Choose a session with the pointer, or with the arrow keys, PgUp, PgDn, Home and End and then Enter
-or Space, to see its DETAILS; Escape hides them. A pass runs only while a visible page asks for
-one, at `--interval`: a hidden or closed tab asks nothing, and open pages share each pass. Ending a
-session is the page's one action: it cannot change a setting or refresh usage. After Ctrl-C an open
-page says it cannot reach `ttam web` and keeps its last rows, dated.
+or Space, to see its DETAILS; `w` chooses the next one that waits for you, and Escape hides DETAILS.
+A pass runs only while a visible page asks for one, at `--interval`: a hidden or closed tab asks
+nothing, and open pages share each pass. Ending a session is the page's one action: it cannot change
+a setting or refresh usage. After Ctrl-C an open page says it cannot reach `ttam web` and keeps its
+last rows, dated.
 
 ### The link and its token
 

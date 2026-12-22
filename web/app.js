@@ -7,7 +7,7 @@
 import { createDom } from "./dom.js";
 import * as end from "./end.js";
 import { startPage } from "./page.js";
-import { NOTHING, afterKey, afterPick, settle } from "./selection.js";
+import { NOTHING, afterKey, afterPick, nextWaiting, settle } from "./selection.js";
 import { present } from "./view.js";
 
 /** @typedef {import("./client.js").View} View */
@@ -73,6 +73,8 @@ let held = null;
 let selection = NOTHING;
 /** @type {readonly string[]} */
 let ids = [];
+/** @type {readonly string[]} */
+let waiting = [];
 /** The PLAN blocks open to their account's details, by their keys. @type {Set<string>} */
 const open = new Set();
 
@@ -82,7 +84,7 @@ function render() {
   performance.clearMeasures("render");
   const began = performance.now();
   const text = present(held, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches);
-  ids = text.ids;
+  ({ ids, waiting } = text);
   const settled = settle(selection, ids);
   if (settled !== selection) {
     selection = settled;
@@ -116,6 +118,14 @@ function choose(next) {
   if (moved && next.focus !== null) draw.row(next.focus)?.focus();
 }
 
+// `w` works from anywhere on the page, as in the terminal.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "w" || event.repeat || event.altKey || event.ctrlKey || event.metaKey || dialog.open) return;
+  const next = nextWaiting(selection, ids, waiting);
+  if (next === null) return;
+  choose(next);
+  draw.row(next.focus)?.focus();
+});
 agents.addEventListener("keydown", (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   const from = rowOf(event.target);
