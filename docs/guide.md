@@ -22,8 +22,9 @@ From top to bottom: PLAN (account usage), AGENTS (the session table), DETAILS, E
 COVERAGE. PLAN, AGENTS and EVENTS show at start. DETAILS shows the selected session and is there
 exactly while one is selected; nothing is selected at start. HELPERS lists processes that are not
 sessions, such as servers, TTAM's own usage queries and the [T3 Code threads](#t3-code-threads)
-that wait for their delegates. COVERAGE lists what TTAM could not read or check; while it is
-hidden, the footer still marks coverage gaps.
+that wait for their delegates. COVERAGE lists what TTAM could not read or check. The footer marks
+gaps even when the pane is hidden. Press `C` to read every note in full, with gaps first. The list
+updates with each collection. Use the arrow keys to scroll and `C` or Esc to return.
 
 The terminal's title, which its tab shows, counts who waits for you and who works, as the top bar
 does: `2 waiting · 7 working · TTAM`. The title from before comes back when TTAM ends. In a terminal
@@ -154,6 +155,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first |
+| `C` | all coverage notes, gaps first |
 | `U` | usage details |
 | `u` | refresh live account usage now |
 | `s` | the [settings page](#settings-page) |
@@ -620,6 +622,9 @@ does nothing.
   process in which TTAM found several sessions. A session that an incomplete ownership scan missed
   is not counted and ends with the process: before you confirm, look in COVERAGE for a warning
   that ownership coverage is incomplete ([a known defect](planning/roadmap.md#known-defects));
+- a Codex command that could run a server. After an option TTAM does not recognize or a list of
+  images, `exec` could be a value and a later word the command. In `codex --option exec app-server`,
+  for example, TTAM refuses even if `--option` is a flag and `app-server` is the prompt;
 - a Cursor CLI chat or a Grok session, since one such process can hold several and TTAM cannot
   prove at the moment it acts that it holds only the one shown;
 - a row whose liveness is only reported, whose process identity, type or arguments are unknown,
