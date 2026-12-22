@@ -121,7 +121,11 @@ The last line has a Claude account's usage resets (`resets 2 · 4d6h`), extra us
 dim line says what the state leaves open. `U` lists every account, window, reset, read time and
 source.
 
-Missing data is unavailable, never zero. A window past its reset no longer shows its old share.
+When an older limit is also reached, PLAN shows `✗` and `U` gives both the reason and the reading's
+age. A window past its reset loses its old share and any limit tied to it. Without a reset time,
+TTAM knows the window is over once its full length has passed since the reading.
+
+Missing data is unavailable, never zero.
 
 ### Layout
 

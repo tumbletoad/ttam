@@ -1139,6 +1139,8 @@ fn resolved() -> Snapshot {
                 ahead(50 * HOUR),
                 NOW - 2_000 - 300_000,
             ),
+            // A whole period elapsed without a reported reset time.
+            window(Some("Tools"), 25.0, 300, None, NOW - 6 * HOUR),
         ],
     );
     scoped.status.live = true;

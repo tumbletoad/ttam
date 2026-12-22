@@ -3,9 +3,9 @@
 //! slots in every block, so the meters stand under each other.
 
 use super::plan::{
-    Account, Mark, ResetsCell, State, WindowState, account_name, credits_cell, extra_cell,
-    limit_label, limit_text, mark, own_limit, own_periods, period_name, read_age, scopes,
-    tier_label, unusable_text, window_for, window_state, windows_of,
+    Account, ResetsCell, State, WindowState, account_name, credits_cell, extra_cell, limit_label,
+    limit_text, own_limit, own_periods, period_name, reached_reason, read_age, scopes, tier_label,
+    unusable_text, window_for, window_lag, window_state, windows_of,
 };
 use super::*;
 
@@ -44,17 +44,12 @@ impl Limit {
         at_ms: u64,
         t: Theme,
     ) -> Self {
-        let reached = window
-            .and_then(|w| mark(entry, w, at_ms))
-            .map(|mark| match mark {
-                Mark::Reached(_) => true,
-                Mark::Older(_) => false,
-            });
+        let reached = window.is_some_and(|w| reached_reason(entry, w, at_ms).is_some());
         let gap = || seg(" ", Style::default());
         let dashed = || seg("╌".repeat(METER), t.s(Role::Track));
         let (meter_segs, share, reset, marked) = match window_state(window, at_ms) {
             WindowState::Used(pct, reset_in) => {
-                let style = if reached == Some(true) {
+                let style = if reached {
                     t.bold(Role::Text)
                 } else {
                     t.s(Role::Text)
@@ -88,10 +83,10 @@ impl Limit {
                 true,
             ),
         };
-        let mark = match reached.filter(|_| marked) {
-            Some(true) => seg("✗ ", t.bold(Role::Red)),
-            Some(false) => seg("○ ", t.s(Role::Dim)),
-            None => seg("  ", Style::default()),
+        let mark = match window.filter(|_| marked) {
+            Some(_) if reached => seg("✗ ", t.bold(Role::Red)),
+            Some(w) if window_lag(entry, w).is_some() => seg("○ ", t.s(Role::Dim)),
+            _ => seg("  ", Style::default()),
         };
         let mut figure = vec![gap()];
         figure.extend(meter_segs);
@@ -741,6 +736,9 @@ mod tests {
             "{all:?}"
         );
         assert!(all[3].starts_with("○ week · Fable "), "{all:?}");
+        entry.windows[2].limited = Some("weekly_limit".into());
+        assert!(lines(&block(&entry), 52)[3].starts_with("✗ week · Fable "));
+        entry.windows[2].limited = None;
         // A missing week has no mark and a dashed track; a share out of
         // range reads as unknown.
         entry.windows.remove(1);
