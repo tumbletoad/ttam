@@ -40,7 +40,8 @@ impl Before {
         Ok(Self(title))
     }
 
-    /// A terminal without the stack shows its own title for an empty one.
+    /// The empty title is for a terminal without the stack, where the view's
+    /// would stay.
     #[cfg(not(windows))]
     fn restore(self, out: &mut impl Write) -> io::Result<()> {
         write!(out, "\x1b]0;\x07\x1b[23;0t")?;
