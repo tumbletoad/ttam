@@ -82,26 +82,30 @@ pub(super) fn give_back() {
 mod tests {
     use super::*;
 
-    /// In a child, whose console is its own and has no window.
+    /// In a child of itself, whose console is its own and has no window:
+    /// started in any other way, the test leaves its console alone.
     #[test]
     fn a_console_gets_its_title_back_whole() {
         use std::os::windows::process::CommandExt;
+        const OWN_CONSOLE: &str = "TTAM_TEST_OWN_CONSOLE";
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "ui::title::tests::console_child", "--ignored"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&child.stdout);
-        assert!(
-            child.status.success() && said.contains("1 passed"),
-            "{said}"
-        );
-    }
-
-    #[test]
-    #[ignore = "a child of a_console_gets_its_title_back_whole, which gives it a console of its own"]
-    fn console_child() {
+        if std::env::var_os(OWN_CONSOLE).is_none() {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "ui::title::tests::a_console_gets_its_title_back_whole",
+                ])
+                .env(OWN_CONSOLE, "1")
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&child.stdout);
+            assert!(
+                child.status.success() && said.contains("1 passed"),
+                "{said}"
+            );
+            return;
+        }
         let own = |title: &str| assert_eq!(Title::read(), Some(Title::new(title)));
         for before in ["", "before", &"é".repeat(1023), &"long ".repeat(2_000)] {
             assert!(Title::new(before).write());
