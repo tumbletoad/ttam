@@ -1,6 +1,6 @@
 use super::{
-    CpuReading, FileOwners, Holders, Rotation, Stop, TerminateReport, Termination, creation_token,
-    provider_for_process, writer_session,
+    CpuReading, FileOwners, Holders, Inventory, Listed, Rotation, Stop, TerminateReport,
+    Termination, creation_token, provider_for_process, writer_session,
 };
 use crate::model::{
     Diagnostic, Home, Missed, OwnershipResult, ProcessInfo, ProcessKey, Provider, SessionOwner,
@@ -10,15 +10,17 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, WAIT_OBJECT_0,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, HANDLE,
+    STATUS_INFO_LENGTH_MISMATCH, UNICODE_STRING, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
+use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
 
 const MAX_DIRECTORY_ENTRIES: usize = 4_096;
 const MAX_WRITER_RESOURCES: usize = 256;
@@ -79,9 +81,7 @@ pub(super) fn working_directory(_pid: u32) -> io::Result<(u64, PathBuf)> {
 
 /// A 64-bit process's working directory, with the creation time of the
 /// process it was read from, both through one handle, which keeps that
-/// process and so its PID from going. sysinfo 0.40.1 keeps an earlier
-/// process's working directory for a PID once it has dropped its handle
-/// (read in its source).
+/// process and so its PID from going.
 #[cfg(target_pointer_width = "64")]
 pub(super) fn working_directory(pid: u32) -> io::Result<(u64, PathBuf)> {
     use std::os::windows::ffi::OsStringExt;
@@ -320,6 +320,119 @@ fn copy_path(memory: &(impl Memory + ?Sized), length: u16, at: usize) -> io::Res
     Ok(units)
 }
 
+/// The most the process list may take. It holds every thread too: about
+/// 1.3 MiB with 470 processes.
+const PROCESS_LIST_MAX: usize = 64 * 1024 * 1024;
+
+/// Every process, from one call. Toolhelp's snapshot asks the kernel for the
+/// same list and copies it again for each process.
+pub(super) fn processes() -> io::Result<Inventory> {
+    use windows_sys::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SystemProcessInformation,
+    };
+    /// What the last list took and room for more, so that the next one
+    /// seldom asks twice.
+    static ROOM: AtomicUsize = AtomicUsize::new(1024 * 1024);
+    loop {
+        let size = ROOM.load(Ordering::Relaxed);
+        // Whole u64s keep every entry aligned.
+        let mut buffer = vec![0u64; size.div_ceil(8)];
+        let mut length = 0;
+        // SAFETY: `buffer` is writable for `size` bytes.
+        let status = unsafe {
+            NtQuerySystemInformation(
+                SystemProcessInformation,
+                buffer.as_mut_ptr().cast(),
+                size as u32,
+                &mut length,
+            )
+        };
+        let length = length as usize;
+        if status == STATUS_INFO_LENGTH_MISMATCH && size < PROCESS_LIST_MAX {
+            let more = length.max(size) + length.max(size) / 4;
+            ROOM.store(more.min(PROCESS_LIST_MAX), Ordering::Relaxed);
+            continue;
+        }
+        if status < 0 {
+            return Err(io::Error::other("the process list is not readable"));
+        }
+        return list_entries(&buffer);
+    }
+}
+
+/// The entries of the process list the kernel wrote into `buffer`. The
+/// headers call two of the fields read here reserved: the creation FILETIME,
+/// 24 bytes into `Reserved1`, and the parent PID, `Reserved2`.
+fn list_entries(buffer: &[u64]) -> io::Result<Inventory> {
+    let start = buffer.as_ptr() as usize;
+    let size = std::mem::size_of_val(buffer);
+    let within = |at: usize, length: usize| at.checked_add(length).is_some_and(|end| end <= size);
+    let broken = || io::Error::other("the process list is out of range");
+    let mut inventory = Inventory::new();
+    let mut at = 0;
+    loop {
+        if !within(at, std::mem::size_of::<SYSTEM_PROCESS_INFORMATION>()) {
+            return Err(broken());
+        }
+        // SAFETY: the entry lies within `buffer`, and any bytes make one.
+        let entry = unsafe {
+            ptr::read_unaligned(
+                buffer
+                    .as_ptr()
+                    .byte_add(at)
+                    .cast::<SYSTEM_PROCESS_INFORMATION>(),
+            )
+        };
+        // The idle process has no name.
+        let units = usize::from(entry.ImageName.Length) / 2;
+        let name_at = (entry.ImageName.Buffer as usize).wrapping_sub(start);
+        let name = if units == 0 {
+            String::new()
+        } else if within(name_at, 2 * units) && name_at.is_multiple_of(2) {
+            // SAFETY: the range lies within `buffer`, aligned for u16.
+            let name = unsafe { std::slice::from_raw_parts(entry.ImageName.Buffer, units) };
+            String::from_utf16_lossy(name)
+        } else {
+            return Err(broken());
+        };
+        let created = entry
+            .Reserved1
+            .last_chunk::<24>()
+            .and_then(|b| b.first_chunk());
+        let listed = Listed {
+            name,
+            parent: Some(entry.Reserved2 as u32).filter(|pid| *pid != 0),
+            created: created.map_or(0, |bytes| u64::from_ne_bytes(*bytes)),
+            rss_bytes: entry.WorkingSetSize as u64,
+        };
+        inventory.insert(entry.UniqueProcessId as u32, listed);
+        if entry.NextEntryOffset == 0 {
+            return Ok(inventory);
+        }
+        at += entry.NextEntryOffset as usize;
+    }
+}
+
+/// The name of this machine, as its DNS name begins.
+pub(super) fn host_name() -> Option<String> {
+    use windows_sys::Win32::System::SystemInformation::{
+        ComputerNamePhysicalDnsHostname, GetComputerNameExW,
+    };
+    // A DNS label has at most 63 characters.
+    let mut name = [0u16; 256];
+    let mut length = name.len() as u32;
+    // SAFETY: `name` is writable for `length` units.
+    let ok = unsafe {
+        GetComputerNameExW(
+            ComputerNamePhysicalDnsHostname,
+            name.as_mut_ptr(),
+            &mut length,
+        )
+    };
+    let name = name.get(..length as usize)?;
+    (ok != 0).then(|| String::from_utf16_lossy(name))
+}
+
 /// The longest command line Windows gives a process, in UTF-16 units.
 const COMMAND_LINE_MAX: usize = 32_767;
 
@@ -330,6 +443,13 @@ pub(super) fn arguments(pid: u32) -> io::Result<(u64, Vec<std::ffi::OsString>)> 
     let handle = open_limited(pid)?;
     let created = process_times(&handle)?.created;
     Ok((created, command_line(&handle)?))
+}
+
+/// A process's executable, with its creation time as in [`arguments`].
+pub(super) fn executable(pid: u32) -> io::Result<(u64, PathBuf)> {
+    let handle = open_limited(pid)?;
+    let created = process_times(&handle)?.created;
+    Ok((created, image(&handle)?))
 }
 
 /// A running process's creation time, executable and arguments, all
@@ -386,7 +506,6 @@ fn command_line(handle: &ProcessHandle) -> io::Result<Vec<std::ffi::OsString>> {
     use windows_sys::Wdk::System::Threading::{
         NtQueryInformationProcess, ProcessCommandLineInformation,
     };
-    use windows_sys::Win32::Foundation::UNICODE_STRING;
     let header = std::mem::size_of::<UNICODE_STRING>();
     // Whole u64s keep the UNICODE_STRING at the start aligned.
     let mut buffer = vec![0u64; (header + 2 * COMMAND_LINE_MAX).div_ceil(8) + 1];
@@ -754,8 +873,6 @@ fn holding_pids(path: &Path) -> io::Result<Vec<u32>> {
     pids.dedup();
     Ok(pids)
 }
-
-const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
 
 /// What one file query found among the candidate processes.
 #[derive(Debug, Default, PartialEq, Eq)]
