@@ -1652,6 +1652,10 @@ impl UiState {
     fn select(&mut self, id: Option<String>) {
         if self.selected_id.is_none() && id.is_some() {
             self.fit_check = Some(Pane::Details);
+        } else if id.is_none() {
+            self.fit_check.take_if(|pane| *pane == Pane::Details);
+            self.pane_hint
+                .take_if(|(pane, _, _)| *pane == Pane::Details);
         }
         self.selected_id = id;
     }
@@ -1765,20 +1769,23 @@ impl UiState {
         self.viewport.saturating_sub(1).max(1) as isize
     }
 
-    fn reconcile(&mut self, snapshot: &Snapshot, at_ms: u64) {
-        if let Some(id) = &self.selected_id {
-            let view = View::build(snapshot, &self.filter, at_ms);
-            if !view
-                .agent_ids()
-                .iter()
-                .any(|(_, candidate)| candidate == id)
-            {
-                self.selected_id = None;
-                if self.panel == Panel::Details {
-                    self.panel = Panel::None;
-                }
-            }
+    fn reconcile_selection(&mut self, snapshot: &Snapshot, at_ms: u64) {
+        let Some(id) = &self.selected_id else { return };
+        let selected = snapshot.agents.iter().find(|a| &a.id == id);
+        let query = self.filter.trim().to_lowercase();
+        if selected
+            .is_some_and(|a| query.is_empty() || matches_filter(a, Shown::of(a, at_ms), &query))
+        {
+            return;
         }
+        self.select(None);
+        if self.panel == Panel::Details {
+            self.panel = Panel::None;
+        }
+    }
+
+    fn reconcile(&mut self, snapshot: &Snapshot, at_ms: u64) {
+        self.reconcile_selection(snapshot, at_ms);
         if let Some(dialog) = self.kill.take() {
             // The dialog stays open only while the same row still resolves
             // to the same process.
@@ -1804,7 +1811,8 @@ impl UiState {
     }
 
     fn step(&mut self, snapshot: &Snapshot, delta: isize, at_ms: u64) {
-        let ids = View::build(snapshot, &self.filter, at_ms).agent_ids();
+        let view = View::build(snapshot, &self.filter, at_ms);
+        let ids: Vec<_> = view.selectable().collect();
         if ids.is_empty() {
             self.select(None);
             return;
@@ -1812,9 +1820,22 @@ impl UiState {
         let current = self
             .selected_id
             .as_ref()
-            .and_then(|id| ids.iter().position(|(_, candidate)| candidate == id));
+            .and_then(|id| ids.iter().position(|&(_, candidate)| candidate == id));
         let next = match current {
-            Some(index) => index.saturating_add_signed(delta).min(ids.len() - 1),
+            Some(index) => {
+                // Page distances count screen rows, including context parents
+                // and group headings. Stop on the last match within reach,
+                // or the very next match if the interval is all context.
+                let target = ids[index].0.saturating_add_signed(delta);
+                if delta > 0 {
+                    ids.partition_point(|&(row, _)| row <= target)
+                        .saturating_sub(1)
+                        .max((index + 1).min(ids.len() - 1))
+                } else {
+                    ids.partition_point(|&(row, _)| row < target)
+                        .min(index.saturating_sub(1))
+                }
+            }
             None if delta >= 0 => ids
                 .iter()
                 .position(|(row, _)| *row >= self.offset)
@@ -1824,13 +1845,14 @@ impl UiState {
                 .rposition(|(row, _)| *row < self.offset + self.viewport.max(1))
                 .unwrap_or(ids.len() - 1),
         };
-        self.select(Some(ids[next].1.clone()));
+        self.select(Some(ids[next].1.into()));
     }
 
     fn jump(&mut self, snapshot: &Snapshot, last: bool, at_ms: u64) {
-        let ids = View::build(snapshot, &self.filter, at_ms).agent_ids();
-        let pick = if last { ids.last() } else { ids.first() };
-        self.select(pick.map(|(_, id)| id.clone()));
+        let view = View::build(snapshot, &self.filter, at_ms);
+        let mut ids = view.selectable();
+        let pick = if last { ids.next_back() } else { ids.next() };
+        self.select(pick.map(|(_, id)| id.into()));
     }
 
     fn scroll(value: &mut usize, code: KeyCode) -> bool {
@@ -1912,7 +1934,10 @@ impl UiState {
         }
         if self.searching {
             match key.code {
-                KeyCode::Enter => self.searching = false,
+                KeyCode::Enter => {
+                    self.searching = false;
+                    self.filter = self.filter.trim().into();
+                }
                 KeyCode::Esc => {
                     self.searching = false;
                     self.filter.clear();
@@ -1924,6 +1949,8 @@ impl UiState {
                 KeyCode::Down => self.step(snapshot, 1, at_ms),
                 KeyCode::PageUp => self.step(snapshot, -self.page(), at_ms),
                 KeyCode::PageDown => self.step(snapshot, self.page(), at_ms),
+                KeyCode::Home => self.jump(snapshot, false, at_ms),
+                KeyCode::End => self.jump(snapshot, true, at_ms),
                 KeyCode::Char(c)
                     if !key
                         .modifiers
@@ -1935,7 +1962,7 @@ impl UiState {
                 }
                 _ => return InputResult::Ignored,
             }
-            self.reconcile(snapshot, at_ms);
+            self.reconcile_selection(snapshot, at_ms);
             return InputResult::Changed;
         }
         if self.panel != Panel::None {
@@ -2137,6 +2164,8 @@ struct View<'a> {
     resources: HashMap<ProcessKey, &'a ResourceUsage>,
     /// What each agent's SURFACE cell shows, by agent index.
     surface: Vec<Option<String>>,
+    /// Ancestors kept in the tree only to show where a match belongs.
+    parents_only: HashSet<usize>,
     agent_rows: usize,
     at_ms: u64,
 }
@@ -2220,6 +2249,7 @@ impl<'a> View<'a> {
             )
         };
         let mut rows = Vec::new();
+        let mut parents_only = HashSet::new();
         let mut agent_rows = 0;
         for mut members in groups {
             members.sort_by_key(sort_key);
@@ -2231,23 +2261,31 @@ impl<'a> View<'a> {
                     children.entry(parent).or_default().push(index);
                 }
             }
-            let mut included: HashSet<usize> = members
-                .iter()
-                .copied()
-                .filter(|&i| query.is_empty() || matches_filter(&s.agents[i], shown[i], &query))
-                .collect();
-            // Keep actual ancestors of a match, bounded against cycles.
-            for index in included.clone() {
-                let mut parent = parent_of(index);
-                let mut guard = 0;
-                while let Some(ancestor) = parent.filter(|p| members_set.contains(p)) {
-                    if !included.insert(ancestor) || guard > members.len() {
-                        break;
+            let included = if query.is_empty() {
+                members_set
+            } else {
+                let mut hits: HashSet<usize> = members
+                    .iter()
+                    .copied()
+                    .filter(|&i| matches_filter(&s.agents[i], shown[i], &query))
+                    .collect();
+                // Only ancestors added here are context. A previous visit
+                // ends the walk even on malformed parent cycles.
+                for &index in &members {
+                    if !hits.contains(&index) {
+                        continue;
                     }
-                    guard += 1;
-                    parent = parent_of(ancestor);
+                    let mut parent = parent_of(index);
+                    while let Some(ancestor) = parent.filter(|p| members_set.contains(p)) {
+                        if !hits.insert(ancestor) {
+                            break;
+                        }
+                        parents_only.insert(ancestor);
+                        parent = parent_of(ancestor);
+                    }
                 }
-            }
+                hits
+            };
             if included.is_empty() {
                 continue;
             }
@@ -2257,9 +2295,7 @@ impl<'a> View<'a> {
                 .iter()
                 .copied()
                 .filter(|&i| {
-                    included.contains(&i)
-                        && !parent_of(i)
-                            .is_some_and(|p| included.contains(&p) && members_set.contains(&p))
+                    included.contains(&i) && !parent_of(i).is_some_and(|p| included.contains(&p))
                 })
                 .collect();
             append_tree(&top, &children, &included, &mut visited, &mut tree);
@@ -2313,21 +2349,47 @@ impl<'a> View<'a> {
             host_roots,
             resources,
             surface,
+            parents_only,
             agent_rows,
             at_ms,
         }
     }
 
-    /// (row position, agent id) in display order.
-    fn agent_ids(&self) -> Vec<(usize, String)> {
+    /// Only direct matches are selectable. A visible ancestor may own
+    /// other work and can be selected again after clearing the filter.
+    fn selectable(&self) -> impl DoubleEndedIterator<Item = (usize, &'a str)> {
         self.rows
             .iter()
             .enumerate()
             .filter_map(|(pos, row)| match row {
-                Row::Agent(a) => Some((pos, self.s.agents[a.index].id.clone())),
+                Row::Agent(a) if !self.parents_only.contains(&a.index) => {
+                    Some((pos, self.s.agents[a.index].id.as_str()))
+                }
                 _ => None,
             })
-            .collect()
+    }
+
+    // Abbreviate the count first. A shorter prefix can buy a little
+    // more room for the parent count before we have to drop it.
+    fn filter_count(&self, preferred: usize, available: usize) -> String {
+        let parents = self.parents_only.len();
+        let hits = self.agent_rows - parents;
+        let total = self.s.agents.len();
+        let extra = if parents > 0 {
+            format!(" + {}", plural(parents, "parent", "parents"))
+        } else {
+            String::new()
+        };
+        let full = format!("{hits} of {total}{extra}");
+        if full.len() <= preferred {
+            return full;
+        }
+        let short = format!("{hits}/{total}");
+        if short.len() + extra.len() <= available {
+            format!("{short}{extra}")
+        } else {
+            short
+        }
     }
 
     #[cfg(test)]
@@ -2434,29 +2496,42 @@ fn append_tree(
     }
 }
 
+/// Every term must belong to this agent. Keep both the recorded strings and
+/// the labels a user can copy from SURFACE, MODEL and LAST ACTIVITY.
 fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
-    [
-        Some(agent.name.as_str()),
-        Some(agent.provider.label()),
-        Some(agent.profile.as_str()),
-        Some(agent.conversation.session_id.as_str()),
-        agent.project.as_deref(),
-        agent.model.as_deref(),
-        agent.effort.as_deref(),
-        agent.agent_type.as_deref(),
-        agent.surface.as_deref(),
-        agent.last_tool.as_deref(),
-        Some(shown.label()),
-        Some(if agent.liveness == Liveness::Reported {
+    let labels = [
+        agent.name.as_str(),
+        agent.provider.label(),
+        &agent.profile,
+        &agent.conversation.session_id,
+        agent.project.as_deref().unwrap_or_default(),
+        agent.model.as_deref().unwrap_or_default(),
+        agent.effort.as_deref().unwrap_or_default(),
+        agent.agent_type.as_deref().unwrap_or_default(),
+        agent.surface.as_deref().unwrap_or_default(),
+        agent.last_tool.as_deref().unwrap_or_default(),
+        shown.label(),
+        if agent.liveness == Liveness::Reported {
             "reported"
         } else {
             "verified"
-        }),
+        },
+        &agent.owner.pid.to_string(),
+        &surface_text(agent.surface.as_deref()).unwrap_or_default(),
+        &agent
+            .model
+            .as_deref()
+            .map(|m| model_text(agent, m))
+            .unwrap_or_default(),
+        &agent
+            .last_tool
+            .as_deref()
+            .map(tool_label)
+            .unwrap_or_default(),
     ]
-    .into_iter()
-    .flatten()
-    .any(|text| text.to_lowercase().contains(query))
-        || agent.owner.pid.to_string().contains(query)
+    .join(" ")
+    .to_lowercase();
+    query.split_whitespace().all(|term| labels.contains(term))
 }
 
 /// Tree connectors: `├─ └─ │`.
@@ -3052,6 +3127,10 @@ fn draw(
     {
         state.message = None;
     }
+    // A reported session can turn quiet between collections.
+    if !state.filter.is_empty() {
+        state.reconcile_selection(snapshot, at_ms);
+    }
     let view = View::build(snapshot, &state.filter, at_ms);
     // Below five lines no table row fits under the bars and the header.
     if area.width < 20 || area.height < 5 {
@@ -3544,14 +3623,16 @@ fn draw_footer(
             keys.push(("?".into(), "help".into(), u8::MAX));
         }
     } else if state.searching {
-        keys.push(("/".into(), format!("{}▏", clean(&state.filter)), u8::MAX));
+        let query = format!("{}▏", clean(&state.filter));
+        keys.push((
+            "/".into(),
+            cut_middle(&query, width.saturating_sub(3)),
+            u8::MAX,
+        ));
         keys.push(("Enter".into(), "keep".into(), 4));
         keys.push(("Esc".into(), "clear".into(), 5));
         keys.push(("↑↓".into(), "select".into(), 3));
-        right.push(seg(
-            format!("{} of {}", view.agent_rows, s.agents.len()),
-            t.s(Role::Dim),
-        ));
+        right.push(seg(view.filter_count(width, width), t.s(Role::Dim)));
     } else if state.panel != Panel::None {
         keys.push(("q".into(), "quit".into(), u8::MAX));
         keys.push(("↑↓".into(), "scroll".into(), 6));
@@ -4759,25 +4840,35 @@ fn draw_table(
         return;
     }
     let mut title = Vec::new();
-    let filtered = !state.filter.is_empty() || state.searching;
-    if filtered {
-        if state.searching {
-            title.push(seg("/ ", t.s(Role::Dim)));
-            title.push(seg(format!("{}▏", clean(&state.filter)), t.s(Role::Bright)));
+    if state.searching || !state.filter.is_empty() {
+        let room = usize::from(rect.width.saturating_sub(4));
+        let value = if state.searching {
+            format!("{}▏", clean(&state.filter))
         } else {
-            title.push(seg("filter ", t.s(Role::Dim)));
-            title.push(seg(
-                format!("\"{}\"", clean(&state.filter)),
-                t.s(Role::Bright),
-            ));
+            format!("\"{}\"", clean(&state.filter))
+        };
+        let short = "/ ";
+        let value_width = tw(&value);
+        let preferred = if state.searching { short } else { "filter " };
+        let count_room = |prefix: &str| room.saturating_sub(prefix.len() + value_width + 3);
+        let count = view.filter_count(count_room(preferred), count_room(short));
+        let mut suffix = format!(" · {count}");
+        let hint = " · Esc clears";
+        if !state.searching && short.len() + value_width + tw(&suffix) + tw(hint) <= room {
+            suffix.push_str(hint);
         }
+        let space = room.saturating_sub(tw(&suffix));
+        let prefix = if preferred.len() + value_width <= space {
+            preferred
+        } else {
+            short
+        };
+        title.push(seg(prefix, t.s(Role::Dim)));
         title.push(seg(
-            format!(" · {} of {}", view.agent_rows, s.agents.len()),
-            t.s(Role::Dim),
+            cut_middle(&value, space.saturating_sub(prefix.len())),
+            t.s(Role::Bright),
         ));
-        if !state.searching {
-            title.push(seg(" · Esc clears", t.s(Role::Dim)));
-        }
+        title.push(seg(suffix, t.s(Role::Dim)));
     }
     let stale = is_stale(s, at_ms, ctx.interval);
     let title_width = width_of(&title);
@@ -4830,10 +4921,17 @@ fn draw_table(
         let message = if s.generation == 0 {
             "◌ collecting…".to_owned()
         } else if !state.filter.is_empty() {
-            format!(
+            let detail = format!(
                 "No sessions match \"{}\". Esc clears the filter.",
                 clean(&state.filter)
-            )
+            );
+            if tw(&detail) <= width {
+                detail
+            } else if width >= tw("No matches. Esc clears") {
+                "No matches. Esc clears".into()
+            } else {
+                "No matches".into()
+            }
         } else {
             Some(no_sessions())
                 .filter(|long| long.chars().count() <= width)
@@ -5392,7 +5490,7 @@ fn cell(
         Col::Agent => {
             let prefix = tree_prefix(row);
             let mut segs = vec![seg(prefix.clone(), t.s(Role::Track))];
-            let name_style = if stopped {
+            let name_style = if stopped || view.parents_only.contains(&row.index) {
                 t.s(Role::Dim)
             } else if row.depth == 0 {
                 t.bold(Role::Bright)
@@ -6654,7 +6752,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("↑↓ j k", "select a session; DETAILS shows it and the list scrolls with it".into()),
         Pair("PgUp PgDn", "move one page".into()),
         Pair("Home End", "first or last session".into()),
-        Pair("/", "filter by name, project, model, state, provider or PID".into()),
+        Pair("/", "match words across name, project, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
@@ -7804,6 +7902,18 @@ pub mod export {
                 Step::Key(Enter),
             ]),
         );
+        for (w, h) in [(100, 24), (60, 18)] {
+            let keys = "/codex map working"
+                .chars()
+                .map(|ch| Step::Key(Char(ch)))
+                .chain([Step::Key(Enter), Step::Key(Down)])
+                .collect();
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-filter-child"), demo.clone(), w, h)
+                    .with(keys)
+                    .review(),
+            );
+        }
         out.push(
             Scenario::new("dark-100x24-nomatch", demo.clone(), 100, 24).with(vec![
                 Step::Key(Char('/')),
@@ -10147,6 +10257,10 @@ mod tests {
     fn selected_line(buf: &Buffer) -> Option<String> {
         let area = buf.area;
         (0..area.height).find_map(|y| {
+            // Footer keycaps also have a background. Require the selection marker.
+            if !(0..area.width).any(|x| buf[(x, y)].symbol() == "›") {
+                return None;
+            }
             let any = (0..area.width).any(|x| {
                 let cell = &buf[(x, y)];
                 cell.bg != Color::Reset || cell.modifier.contains(Modifier::REVERSED)
@@ -10219,6 +10333,210 @@ mod tests {
             selected_line(&render(&s, &mut state, 100, 24)).is_some(),
             "{t}"
         );
+    }
+
+    #[test]
+    fn paging_a_filtered_tree_shows_every_matching_child_in_both_directions() {
+        let mut s = overflow_at(NOW, 24);
+        for (i, [parent, child]) in s.agents.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            child.parent_id = Some(parent.id.clone());
+            child.name = format!("hit-{i:02}");
+        }
+        for (width, height) in [(40, 12), (60, 18), (100, 24)] {
+            for (start, page, last) in [
+                (KeyCode::Home, KeyCode::PageDown, 23),
+                (KeyCode::End, KeyCode::PageUp, 1),
+            ] {
+                let mut state = UiState::new();
+                state.filter = "hit-".into();
+                state.searching = start == KeyCode::End;
+                let mut unseen: Vec<_> = (0..12).map(|i| format!("hit-{i:02}")).collect();
+                key(&mut state, &s, start);
+                for _ in 0..12 {
+                    let frame = render(&s, &mut state, width, height);
+                    let visible = text(&frame);
+                    assert!(
+                        selected_line(&frame).is_some_and(|l| l.contains("hit-")),
+                        "{visible}"
+                    );
+                    unseen.retain(|label| !visible.contains(label.as_str()));
+                    if state.selected_id.as_ref() == Some(&s.agents[last].id) {
+                        break;
+                    }
+                    key(&mut state, &s, page);
+                }
+                assert!(
+                    unseen.is_empty(),
+                    "{page:?} at {width}x{height} skipped {unseen:?}"
+                );
+                assert_eq!(state.selected_id.as_ref(), Some(&s.agents[last].id));
+            }
+        }
+    }
+
+    #[test]
+    fn a_kept_filter_uses_the_short_prefix_to_fit_its_parent_count_and_hint() {
+        let s = demo();
+        let mut state = UiState::new();
+        state.filter = "Map endpoints".into();
+        let narrow = text(&render(&s, &mut state, 40, 12));
+        assert!(
+            narrow.contains("\"Map endpoints\" · 1/17 + 1 parent"),
+            "{narrow}"
+        );
+        let wider = text(&render(&s, &mut state, 60, 18));
+        assert!(wider.contains("1 of 17 + 1 parent · Esc clears"), "{wider}");
+    }
+
+    #[test]
+    fn clearing_the_selection_also_clears_the_details_hint() {
+        let s = demo();
+        let mut state = UiState::new();
+        for cancelled_by_filter in [false, true] {
+            key(&mut state, &s, KeyCode::Down);
+            assert!(text(&render(&s, &mut state, 100, 24)).contains("DETAILS does not fit"));
+            if cancelled_by_filter {
+                for c in "/Map endpoints".chars() {
+                    key(&mut state, &s, KeyCode::Char(c));
+                }
+                key(&mut state, &s, KeyCode::Enter);
+            } else {
+                key(&mut state, &s, KeyCode::Esc);
+            }
+            let t = text(&render(&s, &mut state, 100, 24));
+            assert!(
+                state.selected_id.is_none() && !t.contains("DETAILS does not fit"),
+                "{t}"
+            );
+        }
+    }
+
+    #[test]
+    fn filter_words_match_one_agent_across_visible_and_recorded_labels() {
+        let s = demo();
+        let hits = |filter: &str| {
+            let mut state = UiState::new();
+            state.filter = filter.into();
+            session_rows(&render(&s, &mut state, 150, 42)).join("\n")
+        };
+        let found = hits("   t3  CODE   working  api  edit ");
+        assert!(
+            found.contains("API documentation") && !found.contains("Map endpoints"),
+            "{found}"
+        );
+        assert_eq!(found, hits("fileChange  T3-code  working api"));
+        // Edit belongs to the parent, not the explorer below it.
+        assert!(hits("edit endpoints").is_empty());
+        assert_eq!(hits("  "), hits(""));
+    }
+
+    #[test]
+    fn a_matching_parent_and_child_are_both_selectable() {
+        let s = demo();
+        let mut state = UiState::new();
+        state.filter = "codex working".into();
+        for (code, name) in [
+            (KeyCode::Home, "API documentation"),
+            (KeyCode::End, "Map endpoints"),
+        ] {
+            key(&mut state, &s, code);
+            let buf = render(&s, &mut state, 160, 36);
+            let t = text(&buf);
+            assert!(t.contains("2 of 17 · Esc clears"), "{t}");
+            assert!(selected_line(&buf).unwrap().contains(name), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_quiet_row_leaves_a_working_filter_between_collections() {
+        let mut s = demo();
+        let child = s
+            .agents
+            .iter_mut()
+            .find(|a| a.name == "Map endpoints")
+            .unwrap();
+        child.liveness = Liveness::Reported;
+        child.last_activity_ms = Some(NOW);
+        let mut state = UiState::new();
+        state.filter = "working endpoints".into();
+        key(&mut state, &s, KeyCode::Home);
+        key(&mut state, &s, KeyCode::Enter);
+        assert!(text(&render(&s, &mut state, 100, 24)).contains("Map endpoints"));
+        let buf = render_with(
+            &s,
+            &mut state,
+            &ctx(Palette::Dark, false),
+            100,
+            24,
+            NOW + QUIET_AFTER_MS,
+        );
+        let t = text(&buf);
+        assert!(
+            state.selected_id.is_none() && t.contains("No sessions match"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn narrow_filter_titles_keep_the_cursor_and_count() {
+        let s = demo();
+        let mut state = UiState::new();
+        for ch in "/map codex".chars() {
+            key(&mut state, &s, KeyCode::Char(ch));
+        }
+        key(&mut state, &s, KeyCode::Enter);
+        let t = text(&render(&s, &mut state, 40, 12));
+        assert!(t.contains("\"map codex\" · 1/17 + 1 parent"), "{t}");
+        for ch in "/ 画像のないテスト end".chars() {
+            key(&mut state, &s, KeyCode::Char(ch));
+        }
+        let t = text(&render(&s, &mut state, 24, 8));
+        assert!(t.contains("end▏ · 0/17") && t.contains("No matches"), "{t}");
+    }
+
+    #[test]
+    fn filtering_counts_and_selects_only_matches_while_showing_their_parents() {
+        let mut s = demo();
+        let mut state = UiState::new();
+        select(&mut state, &s, "API documentation");
+        for ch in "/Map endpoints".chars() {
+            key(&mut state, &s, KeyCode::Char(ch));
+        }
+        let buf = render(&s, &mut state, 100, 24);
+        let t = text(&buf);
+        assert!(
+            t.contains("1 of 17 + 1 parent") && t.contains("API documentation"),
+            "{t}"
+        );
+        assert!(
+            state.selected_id.is_none() && selected_line(&buf).is_none(),
+            "{t}"
+        );
+        for code in [
+            KeyCode::Down,
+            KeyCode::Enter,
+            KeyCode::Home,
+            KeyCode::Up,
+            KeyCode::End,
+        ] {
+            key(&mut state, &s, code);
+            let buf = render(&s, &mut state, 100, 24);
+            assert!(
+                state.selected_id.as_deref() == Some("codex-work-api-explorer")
+                    && selected_line(&buf).unwrap().contains("explorer"),
+                "{code:?}\n{}",
+                text(&buf)
+            );
+        }
+        let child = s
+            .agents
+            .iter_mut()
+            .find(|a| a.name == "Map endpoints")
+            .unwrap();
+        child.name = "Renamed".into();
+        state.reconcile(&s, NOW);
+        let buf = render(&s, &mut state, 100, 24);
+        assert!(selected_line(&buf).is_none() && session_rows(&buf).is_empty());
     }
 
     #[test]
