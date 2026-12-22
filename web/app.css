@@ -327,7 +327,7 @@ main {
    long path keeps its end, where the project's name is. */
 .c-surface { grid-column: surface; min-width: 6ch; }
 .c-agent { grid-column: agent; min-width: 18ch; }
-.c-project { grid-column: project; min-width: 9ch; padding-inline: 0 2ch; direction: rtl; text-align: left; }
+.c-project { grid-column: project; min-width: 9ch; direction: rtl; text-align: left; }
 .c-project > * { direction: ltr; unicode-bidi: isolate; }
 .c-model { grid-column: model; min-width: 7ch; }
 .c-context { grid-column: context; }
