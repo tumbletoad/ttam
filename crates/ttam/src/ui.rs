@@ -11258,6 +11258,24 @@ mod tests {
     }
 
     #[test]
+    fn a_group_line_keeps_the_account_restriction_beside_a_reached_scope() {
+        let mut s = demo();
+        let mut reading = policy_reading(true);
+        let read = NOW - 30 * 60_000;
+        let week = ttam_core::demo::window(None, 40.0, 10_080, Some(NOW + 60_000), read);
+        let mut scoped = week.clone();
+        scoped.scope = Some("Fable".into());
+        scoped.limited = Some("weekly_limit".into());
+        reading.observe(read, [week, scoped]);
+        // The five-hour limit has reset. Only Fable and the account remain.
+        s.account_usage = vec![reading.resolve(NOW)];
+        for width in [60, 100, 200] {
+            let line = group_line(&s, width, "CLAUDE CODE");
+            assert!(line.contains("✗ account +1"), "{width}: {line}");
+        }
+    }
+
+    #[test]
     fn plain_reports_drop_only_the_window_limit_when_its_window_expires() {
         let mut s = Snapshot::empty();
         s.captured_at_ms = NOW;

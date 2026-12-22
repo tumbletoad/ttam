@@ -2181,9 +2181,8 @@ mod tests {
         assert_eq!(words(usage.segs(form, t)), "— not read");
     }
 
-    /// A reached main limit is marked; other reached limits are a note
-    /// that names the first and counts the rest, a scope once; the
-    /// account's own reason counts too.
+    /// The main limit keeps its mark. Among other reached limits, the
+    /// account comes first and each scope counts once.
     #[test]
     fn a_group_line_marks_its_reached_limits() {
         let mut row = entry("work", Some(MIN));
@@ -2206,10 +2205,14 @@ mod tests {
         week.kind = WindowKind::Weekly;
         week.limited = Some("weekly".into());
         row.windows.extend([five, week]);
+        assert_eq!(
+            group_text(&[row.clone()], &[], 0),
+            "  week  40% 2d2h   ○ cached 1m  ✗ 5h +1"
+        );
         row.status.limited = Some("credits_exhausted".into());
         assert_eq!(
             group_text(&[row], &[], 0),
-            "  week  40% 2d2h   ○ cached 1m  ✗ 5h +2"
+            "  week  40% 2d2h   ○ cached 1m  ✗ account +2"
         );
     }
 
