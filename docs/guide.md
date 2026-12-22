@@ -32,7 +32,8 @@ back when TTAM ends: on Windows, and on Linux and macOS in xterm, kitty, foot, A
 tmux and the terminals built on VTE, such as GNOME Terminal. Over SSH that is where `TERM` names the
 terminal, as in kitty, foot, Alacritty and tmux.
 
-- In tmux it is the title of the pane. The tab around tmux shows it with tmux's `set-titles` on.
+- In tmux it is the title of TTAM's pane. While that pane is the current one, tmux's status line
+  shows it, and with `set-titles` on also the tab around tmux.
 - The last count stays after a forced kill, and in a terminal set not to keep titles.
 
 ### States
