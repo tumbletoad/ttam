@@ -103,6 +103,9 @@ function setHidden(node, hidden) {
  * @property {HTMLElement} coveragePane
  * @property {HTMLElement} coverageTitle
  * @property {HTMLElement} coverage
+ * @property {HTMLElement} helpPane
+ * @property {HTMLElement} helpTitle
+ * @property {HTMLElement} help
  */
 
 /**
@@ -140,10 +143,11 @@ export function createDom(doc, at) {
       if (provider !== null) node.dataset["provider"] = provider;
     }
     if (spoken !== undefined) return speak(node, text, spoken);
-    // A screen reader says what the mark means.
-    if (role === "shade" && UNKNOWN.test(text)) return speak(node, text, "unknown");
     // Meters, sparklines and lines: the numbers and the rows' order say it.
+    // So does the word after a state's mark in HELP.
     if (flags.includes("drawn")) node.setAttribute("aria-hidden", "true");
+    // A screen reader says what the mark means.
+    else if (role === "shade" && UNKNOWN.test(text)) return speak(node, text, "unknown");
     node.textContent = text;
     return node;
   };
@@ -204,6 +208,10 @@ export function createDom(doc, at) {
   let coverageTitle = new Map();
   /** @type {Shown} */
   let coverage = new Map();
+  /** @type {Shown} */
+  let helpTitle = new Map();
+  /** @type {Shown} */
+  let help = new Map();
 
   /** @param {NonNullable<Text["bar"]>["left"]} items @returns {Child[]} */
   const barItems = (items) =>
@@ -402,12 +410,12 @@ export function createDom(doc, at) {
   }
 
   /**
-   * What the terminal's `U` panel says of the block's account, a line each:
-   * a label column, and a line of its own where a line has no label.
-   * @param {Block} block @returns {Child[]}
+   * Lines of the terminal's `U` panel: a label column, and a line of its own
+   * where a line has no label.
+   * @param {readonly Block["details"][number][]} lines @returns {Child[]}
    */
-  const factsOf = (block) =>
-    block.details.map(([label, segs], index) => ({
+  const factsOf = (lines) =>
+    lines.map(([label, segs], index) => ({
       key: String(index),
       said: JSON.stringify([label, segs]),
       make: () => {
@@ -476,12 +484,15 @@ export function createDom(doc, at) {
   /**
    * PLAN's blocks. A block's head is a button that keeps its element, and so
    * the keyboard's focus, while what it says changes; an open block ends
-   * with its account's details.
+   * with its account's details and whether live usage is on, which also
+   * stands where there is no account.
    * @param {NonNullable<Text["plan"]>} pane @param {ReadonlySet<string>} open
    */
   function writePlan(pane, open) {
     /** @type {typeof planBlocks} */
     const next = new Map();
+    /** @type {Block["details"][number]} */
+    const live = ["live", [[pane.live, "dim"]]];
     const children = pane.blocks.map((block) => {
       const { key } = block;
       const kept = planBlocks.get(key) ?? { node: element("article", "block"), head: element("button", "b-head"), parts: new Map(), lines: new Map(), details: element("div", "b-details"), facts: new Map() };
@@ -492,14 +503,54 @@ export function createDom(doc, at) {
       if (kept.head.getAttribute("aria-expanded") !== String(shown)) kept.head.setAttribute("aria-expanded", String(shown));
       kept.parts = sync(kept.head, kept.parts, headParts(block, shown));
       const head = { key: "head", said: "", make: () => kept.head };
-      if (shown) kept.facts = sync(kept.details, kept.facts, factsOf(block));
+      if (shown) kept.facts = sync(kept.details, kept.facts, factsOf([...block.details, live]));
       const details = { key: "details", said: "", make: () => kept.details };
       kept.lines = sync(kept.node, kept.lines, [head, ...blockLines(block), ...(shown ? [details] : [])]);
       next.set(key, kept);
       return { key, said: "", make: () => kept.node };
     });
     planBlocks = next;
+    if (children.length === 0) {
+      const make = () => {
+        const node = element("div", "b-details b-none");
+        node.replaceChildren(...factsOf([[null, [["No usage readings.", "dim"]]], live]).map((line) => line.make()));
+        return node;
+      };
+      children.push({ key: "none", said: pane.live, make });
+    }
     plan = sync(at.plan, plan, children);
+  }
+
+  /** @param {string} title @param {string} fieldClass @param {readonly (readonly [readonly Seg[], readonly Seg[]])[]} fields */
+  function sectionOf(title, fieldClass, fields) {
+    const node = element("section", "d-section");
+    const heading = element("h3", "d-title r-subtle bold");
+    heading.textContent = title;
+    const list = element("dl", "d-fields");
+    list.replaceChildren(
+      ...fields.map(([name, value]) => {
+        const field = element("div", fieldClass);
+        field.replaceChildren(holding("dt", "", name), holding("dd", "", value));
+        return field;
+      }),
+    );
+    node.replaceChildren(heading, list);
+    return node;
+  }
+
+  /** @param {Text["help"]} shown */
+  function writeHelp(shown) {
+    setHidden(at.helpPane, shown === null);
+    helpTitle = titled(at.helpTitle, helpTitle, shown?.title ?? []);
+    help = sync(
+      at.help,
+      help,
+      (shown?.sections ?? []).map(({ title, entries }) => ({
+        key: title,
+        said: JSON.stringify(entries),
+        make: () => sectionOf(title, "k-field", entries.map(([name, text]) => [name, [[text, "text"]]])),
+      })),
+    );
   }
 
   /** @param {Text["details"]} shown */
@@ -517,25 +568,7 @@ export function createDom(doc, at) {
       shown.sections.map((section) => ({
         key: section.title,
         said: JSON.stringify(section),
-        make: () => {
-          const node = element("section", "d-section");
-          const title = element("h3", "d-title r-subtle bold");
-          title.textContent = section.title;
-          const list = element("dl", "d-fields");
-          list.replaceChildren(
-            ...section.fields.map(([label, value, role]) => {
-              const field = element("div", "d-field");
-              const name = element("dt", "r-dim");
-              name.textContent = label;
-              const said = element("dd", "");
-              said.replaceChildren(span([value, role]));
-              field.replaceChildren(name, said);
-              return field;
-            }),
-          );
-          node.replaceChildren(title, list);
-          return node;
-        },
+        make: () => sectionOf(section.title, "d-field", section.fields.map(([label, value, role]) => [[[label, "dim"]], [[value, role]]])),
       })),
     );
   }
@@ -722,6 +755,7 @@ export function createDom(doc, at) {
       writeDetails(text.details);
       writeCards(text);
       writeTimeline(text.timeline);
+      writeHelp(text.help);
     },
     /** The element of an agent row, to give it the keyboard's focus. @param {string} id */
     row(id) {

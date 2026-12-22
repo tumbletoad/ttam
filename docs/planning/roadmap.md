@@ -22,16 +22,6 @@ These wait for nothing.
   input thread, so a save to a folder that hangs freezes input until it returns. The save moves to
   a thread with a "saving" state.
 
-### The browser view
-
-The page shows what the terminal shows, apart from what stays in the terminal: the settings
-editor, themes, view modes and pane hiding. Still missing from the page:
-
-- the `E` panel with all events;
-- the help's legend of states and terms;
-- the line PLAN shows when no account has a reading;
-- the `U` panel's line that says whether live usage is on or off.
-
 ### Actions on rows
 
 Rows will list the actions they allow in an additive `actions` field. Actions stay separate

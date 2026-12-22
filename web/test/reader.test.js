@@ -115,16 +115,10 @@ test("the setup answer reads, with a provider the page does not know", () => {
 
   const raw = JSON.parse(SETUP);
   raw.providers.push({ id: "gemini", label: "Gemini", product: "Gemini CLI", title: "GEMINI", default_aliases: [] });
-  raw.live_usage.enabled = JSON.parse('{"gemini": true, "__proto__": false}');
   const wider = readSetup(JSON.stringify(raw));
   assert.ok(wider.ok, wider.ok ? "" : wider.error);
   assert.equal(wider.value.providers.at(-1)?.id, "gemini");
-  assert.equal(wider.value.live_usage.enabled["gemini"], true);
-  assert.equal(Object.hasOwn(wider.value.live_usage.enabled, "__proto__"), true);
-  assert.equal(wider.value.live_usage.enabled["__proto__"], false);
 
-  raw.live_usage.enabled = { gemini: "yes" };
-  assert.equal(readSetup(JSON.stringify(raw)).ok, false);
   delete raw.stale_after_ms;
   assert.equal(readSetup(JSON.stringify(raw)).ok, false);
 });

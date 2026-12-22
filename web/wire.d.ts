@@ -336,7 +336,9 @@ export type Setup = {
   readonly quiet_after_ms: SafeUInt;
   /** The user's home directory, for shortening paths. null when it is not known. */
   readonly home: NullableString;
-  readonly live_usage: LiveUsage;
+  /** Whether the collector asks for account usage, in words for display: whose, or how to turn it on. */
+  readonly live_usage: string;
+  readonly legend: Legend;
   /** Every provider this build knows, in its display order. */
   readonly providers: readonly ProviderInfo[];
   /** Whether this system can stop a process gracefully. Where it cannot, every stop is forced. */
@@ -351,14 +353,25 @@ export type Waiting = {
   readonly since_ms: SafeUInt;
 };
 
-/** Whose account usage the collector queries live. */
-export type LiveUsage = {
-  /** The master switch. */
-  readonly on: boolean;
-  /** Whether each provider is asked while `on` is true, by provider id: its usage is on, and so is a kind of route that asks it. */
-  readonly enabled: {
-    readonly [key: string]: boolean;
-  };
+/** The terminal help's states and terms. */
+export type Legend = {
+  readonly states: readonly LegendState[];
+  readonly terms: readonly LegendTerm[];
+};
+
+export type LegendState = {
+  /** The mark before the state's word. */
+  readonly mark: string;
+  readonly word: string;
+  /** The role that colours both, a name of the page's theme. */
+  readonly role: string;
+  /** What the state says of a session. */
+  readonly text: string;
+};
+
+export type LegendTerm = {
+  readonly term: string;
+  readonly text: string;
 };
 
 export type ProviderInfo = {
@@ -464,7 +477,9 @@ export interface Wire {
   ErrorLine: ErrorLine;
   Setup: Setup;
   Waiting: Waiting;
-  LiveUsage: LiveUsage;
+  Legend: Legend;
+  LegendState: LegendState;
+  LegendTerm: LegendTerm;
   ProviderInfo: ProviderInfo;
   EndAsk: EndAsk;
   EndOfferAnswer: EndOfferAnswer;

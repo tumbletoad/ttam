@@ -8,6 +8,7 @@ import { topBar, waitingText } from "./bar.js";
 import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines } from "./cards.js";
 import { clock, seg } from "./cells.js";
 import { detailSections, detailsTitle } from "./details.js";
+import { helpSections } from "./help.js";
 import { groupUsages, planPane } from "./plan.js";
 import { NOTHING } from "./selection.js";
 import { timelinePane } from "./timeline.js";
@@ -22,6 +23,7 @@ import { timelinePane } from "./timeline.js";
  * @typedef {{ title: Seg[], lines: Seg[][] }} HelpersText
  * @typedef {{ title: Seg[], lines: ReturnType<typeof coverageLines> }} CoverageText
  * @typedef {{ rowId: string, title: Seg[], sections: ReturnType<typeof detailSections> }} DetailsText
+ * @typedef {{ title: Seg[], sections: ReturnType<typeof helpSections> }} HelpText
  */
 
 /**
@@ -32,12 +34,13 @@ import { timelinePane } from "./timeline.js";
  * @property {string} captured Empty with no snapshot.
  * @property {ReturnType<typeof topBar> | null} bar
  * @property {ReturnType<typeof agentsPane> | null} pane
- * @property {ReturnType<typeof planPane> | null} plan Null without an account.
+ * @property {ReturnType<typeof planPane> & { live: string } | null} plan `live` says whether live usage is on.
  * @property {DetailsText | null} details Null while no row is chosen.
  * @property {EventsText | null} events
  * @property {ReturnType<typeof timelinePane>} timeline Null without a row.
  * @property {HelpersText | null} helpers Null without a helper process.
  * @property {CoverageText | null} coverage
+ * @property {HelpText | null} help
  * @property {readonly string[]} ids The agent rows in the table's order.
  * @property {boolean} stale Whether the snapshot is older than the setup's bound, as the terminal draws it red.
  */
@@ -71,11 +74,12 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false)
   // The status says what the pass waits for, also before the first snapshot.
   const waiting = view.waiting ? ` The pass is ${waitingText(view.waiting, now_ms)}.` : "";
   /** @type {Text} */
-  const text = { version, state: view.state, status: `${STATUS[view.state]}${waiting}`, captured: "", bar: null, pane: null, plan: null, details: null, events: null, timeline: null, helpers: null, coverage: null, ids: [], stale: false };
+  const text = { version, state: view.state, status: `${STATUS[view.state]}${waiting}`, captured: "", bar: null, pane: null, plan: null, details: null, events: null, timeline: null, helpers: null, coverage: null, help: null, ids: [], stale: false };
+  if (setup !== null) text.help = { title: cardTitle("HELP", null), sections: helpSections(setup.legend) };
   if (line === null || setup === null) return text;
   const { snapshot } = line;
   const collected = snapshot.generation > 0;
-  const plan = collected && snapshot.account_usage.length > 0 ? planPane(snapshot, setup.providers, now_ms) : null;
+  const plan = collected ? { ...planPane(snapshot, setup.providers, now_ms), live: setup.live_usage } : null;
   const pane = agentsPane(snapshot, setup, now_ms, still, groupUsages(snapshot, setup.providers, now_ms));
   const ids = pane.rows.flatMap((row) => (row.kind === "agent" ? [row.row_id] : []));
   const index = selection.chosen === null ? -1 : snapshot.agents.findIndex((agent) => agent.row_id === selection.chosen);

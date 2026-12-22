@@ -9,6 +9,7 @@ import { createDom } from "../dom.js";
 import { read, readSetup, readSnapshotAnswer } from "../reader.js";
 import { NOTHING } from "../selection.js";
 import { present } from "../view.js";
+import { SHOWN } from "../agents.js";
 import { SETUP, START_MS, fixture, snapshotBody } from "./fakes.js";
 
 /** `focused` is the document's active element. @typedef {{ writes: number, data: number, focused: Element | null }} Log */
@@ -118,7 +119,7 @@ class Element {
   }
 }
 
-const PLACES = ["barLeft", "barRight", "agents", "pane", "planPane", "plan", "detailsPane", "detailsTitle", "details", "eventsPane", "eventsTitle", "events", "timelinePane", "timelineTitle", "timeline", "timelineLegend", "helpersPane", "helpersTitle", "helpers", "coveragePane", "coverageTitle", "coverage"];
+const PLACES = ["barLeft", "barRight", "agents", "pane", "planPane", "plan", "detailsPane", "detailsTitle", "details", "eventsPane", "eventsTitle", "events", "timelinePane", "timelineTitle", "timeline", "timelineLegend", "helpersPane", "helpersTitle", "helpers", "coveragePane", "coverageTitle", "coverage", "helpPane", "helpTitle", "help"];
 
 /** A page of the demo, each snapshot changed by `change`. @param {(snapshot: any) => void} [change] */
 function page(change = () => {}) {
@@ -514,6 +515,7 @@ test("an open block shows the terminal's usage details of its account, and its h
       ["read", "1m ago (2026-11-11 08:29 UTC)"],
       ["source", "live Codex app-server account query"],
       ["credits", "1,200"],
+      ["live", "off: the demo has no account to ask"],
     ],
   );
   // Another account's block stays closed, and a tick keeps this one open.
@@ -573,6 +575,39 @@ test("a PLAN head shows a long home label whole, and a scoped label is its perio
   const dashed = figures.filter((part) => part.textContent === "╌".repeat(10));
   assert.ok(dashed.length > 0);
   assert.ok(dashed.every((part) => part.attributes["aria-hidden"] === "true"));
+});
+
+test("PLAN without an account says so, and whether live usage is on", () => {
+  const { at, show } = page((snapshot) => (snapshot.account_usage = []));
+  show(START_MS);
+  assert.equal(at.planPane.hidden, false);
+  assert.deepEqual(blocksOf(at.plan), [["No usage readings.", "liveoff: the demo has no account to ask"]]);
+});
+
+test("HELP explains the page's keys, and every state and term in the terminal's words and colours", () => {
+  const { at, blank, show, setup } = page();
+  blank();
+  assert.equal(at.helpPane.hidden, false);
+  const said = (/** @type {Element | undefined} */ node) => (node?.children ?? []).map((field) => field.children.map((part) => part.textContent));
+  const [keys, states, terms] = at.help.children;
+  assert.deepEqual(
+    at.help.children.map((section) => section.children[0]?.textContent),
+    ["KEYS", "STATES", "TERMS"],
+  );
+  assert.ok(said(keys?.children[1]).some(([key]) => key === "PgUp PgDn"));
+  assert.deepEqual(
+    said(states?.children[1]),
+    setup.legend.states.map(({ mark, word, text }) => [`${mark} ${word}`, text]),
+  );
+  assert.deepEqual(
+    said(terms?.children[1]),
+    setup.legend.terms.map(({ term, text }) => [term, text]),
+  );
+  // Every state that AGENTS can show has its word here, in AGENTS' colour.
+  show(START_MS);
+  const legend = new Map(setup.legend.states.map(({ word, role }) => [word, role]));
+  for (const { label, role } of Object.values(SHOWN)) assert.equal(legend.get(label), role, label);
+  assert.equal(at.help.children[1], states, "an answer writes HELP no second time");
 });
 
 test("EVENTS lists newest first, and each COVERAGE mark says its severity", () => {
