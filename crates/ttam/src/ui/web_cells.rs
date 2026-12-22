@@ -258,6 +258,7 @@ fn plan_blocks(s: &Snapshot, at_ms: u64, t: Theme) -> Vec<Value> {
                     json!({
                         "mark": segs_value(std::slice::from_ref(&limit.mark), t),
                         "label": limit.label,
+                        "out": limit.out,
                         "figure": segs_value(&limit.figure, t),
                     })
                 })

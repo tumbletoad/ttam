@@ -471,6 +471,7 @@ test("PLAN shows a block per account, each closed until it is opened", () => {
     "✗ week ━━━━━━━━━━ 100% 5d15h",
     "credits 1,200",
   ]);
+  assert.equal(blocksOf(at.plan)[1]?.[2], "  weekout in 1d1h ━━━━│━━━━━  71% 4d   ");
   // Each block's head is its button, which names its account and state in
   // words and says that it is closed; each mark says what it means.
   const heads = at.plan.children.map((block) => block.children[0]);
@@ -509,7 +510,7 @@ test("an open block shows the terminal's usage details of its account, and its h
       ["codex-personal", "  Plus"],
       ["status", "● live · ✗ weekly limit"],
       ["5h", "no reading"],
-      ["week", "100.0% used · resets in 5d15h (2026-11-16 23:30 UTC) · limited: weekly limit"],
+      ["week", "100.0% used, 20% of the time passed · resets in 5d15h (2026-11-16 23:30 UTC) · limited: weekly limit"],
       ["read", "1m ago (2026-11-11 08:29 UTC)"],
       ["source", "live Codex app-server account query"],
       ["credits", "1,200"],
@@ -568,7 +569,7 @@ test("a PLAN head shows a long home label whole, and a scoped label is its perio
   assert.ok(!own?.title, "an account-wide label names no scope");
   // A head's bar and a missing window's dashed meter are drawings.
   assert.equal(codex.children[0]?.children[0]?.children[0]?.attributes["aria-hidden"], "true");
-  const figures = at.plan.children.flatMap((block) => block.children.flatMap((line) => line.children[2]?.children ?? []));
+  const figures = at.plan.children.flatMap((block) => block.children.flatMap((line) => line.children[3]?.children ?? []));
   const dashed = figures.filter((part) => part.textContent === "╌".repeat(10));
   assert.ok(dashed.length > 0);
   assert.ok(dashed.every((part) => part.attributes["aria-hidden"] === "true"));

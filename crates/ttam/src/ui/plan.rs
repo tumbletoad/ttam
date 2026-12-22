@@ -631,6 +631,30 @@ pub(super) fn mark<'a>(
     }
 }
 
+/// How much of its length a window had behind it when it was read, from 0
+/// to 1. `None` for a window of unknown length or reset.
+pub(super) fn passed(window: &UsageWindow) -> Option<f64> {
+    let length = window.window_minutes?.checked_mul(60_000)?;
+    let left = window.resets_at_ms?.checked_sub(window.observed_at_ms)?;
+    (length > 0 && left <= length).then(|| (length - left) as f64 / length as f64)
+}
+
+/// A pace says nothing in a window's first tenth, and running out in its
+/// last tenth is no news.
+const PACE_EDGE: f64 = 0.1;
+
+/// When a window runs out, if its use goes on at its average rate since the
+/// window began, where that is well before its reset. `None` once a limit
+/// that covers the window is reached.
+pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -> Option<u64> {
+    let reached = entry.status.limited.is_some() || window.limited.is_some();
+    let passed = passed(window).filter(|&passed| !reached && passed >= PACE_EDGE)?;
+    let full = Some(passed * 100.0 / window.used_percent).filter(|&f| f <= 1.0 - PACE_EDGE)?;
+    let length = window.window_minutes? as f64 * 60_000.0;
+    let at = window.observed_at_ms + ((full - passed) * length).round() as u64;
+    (at > at_ms).then_some(at)
+}
+
 /// The entry's reached limit that is no window's: the account's own
 /// reason. The entry repeats the reason of an account-wide window that
 /// runs, and that one is the window's, also once the window has reset.
@@ -1103,11 +1127,25 @@ pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<
                 "window restarted at {}; the cached figure no longer applies",
                 w.resets_at_ms.map(absolute_utc).unwrap_or_default()
             ),
-            (WindowState::Used(pct, Some(left)), Some(w)) => format!(
-                "{pct:.1}% used · resets in {} ({})",
-                age(left),
-                w.resets_at_ms.map(absolute_utc).unwrap_or_default()
-            ),
+            (WindowState::Used(pct, Some(left)), Some(w)) => {
+                let mut text = format!("{pct:.1}% used");
+                if let Some(passed) = passed(w) {
+                    text.push_str(&format!(", {:.0}% of the time passed", passed * 100.0));
+                }
+                text.push_str(&format!(
+                    " · resets in {} ({})",
+                    age(left),
+                    w.resets_at_ms.map(absolute_utc).unwrap_or_default()
+                ));
+                if let Some(at) = runs_out(account, w, at_ms) {
+                    let left = age(at - at_ms);
+                    text.push_str(&format!(
+                        " · at this rate runs out in {left} ({})",
+                        absolute_utc(at)
+                    ));
+                }
+                text
+            }
             (WindowState::Used(pct, None), _) => format!("{pct:.1}% used · reset time unknown"),
             _ => "—".to_owned(),
         };
@@ -1320,6 +1358,13 @@ fn usage_line(
                 text.push_str(&format!(
                     ", resets in {} at {}",
                     age(reset_in),
+                    local_stamp(at, offset(at))
+                ));
+            }
+            if let Some(at) = window.and_then(|w| runs_out(account, w, at_ms)) {
+                text.push_str(&format!(
+                    ", at this rate runs out in {} at {}",
+                    age(at - at_ms),
                     local_stamp(at, offset(at))
                 ));
             }

@@ -423,7 +423,8 @@ export function createDom(doc, at) {
           const line = element("div", "b-limit");
           const label = holding("span", "b-label", [[limit.label, "subtle"]]);
           if (limit.title !== null) label.title = limit.title;
-          line.replaceChildren(span(limit.mark, MARKS[limit.mark[0]]), label, holding("span", "b-figure", limit.figure));
+          const out = holding("span", "b-out", limit.out === null ? [] : [[`out in ${limit.out}`, "yellow"]]);
+          line.replaceChildren(span(limit.mark, MARKS[limit.mark[0]]), label, out, holding("span", "b-figure", limit.figure));
           return line;
         },
       });
