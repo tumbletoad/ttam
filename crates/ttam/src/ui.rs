@@ -7778,6 +7778,17 @@ pub mod export {
                     .with(vec![Step::Key(Char('C'))]),
             );
         }
+        for (w, h) in [(80, 10), (100, 24)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-usage-page"), demo.clone(), w, h)
+                    .with(vec![
+                        Step::Key(Char('U')),
+                        Step::Frame(w, h),
+                        Step::Key(PageDown),
+                    ])
+                    .review(),
+            );
+        }
         out.push(
             Scenario::new("dark-100x24-filter", demo.clone(), 100, 24).with(vec![
                 Step::Key(Char('/')),
@@ -11544,6 +11555,62 @@ mod tests {
             &keys,
         );
         assert_eq!(state.panel, Panel::Events);
+    }
+
+    #[test]
+    fn paging_keeps_one_line_of_context_in_short_panels() {
+        let s = demo();
+        for open in [
+            KeyCode::Char('?'),
+            KeyCode::Char('E'),
+            KeyCode::Char('U'),
+            KeyCode::Char('C'),
+            KeyCode::Enter,
+        ] {
+            let mut state = UiState::new();
+            select(&mut state, &s, "API documentation");
+            key(&mut state, &s, open);
+            let top = text(&render(&s, &mut state, 80, 8));
+            assert!(top.contains("1–4 of "), "{open:?}\n{top}");
+            key(&mut state, &s, KeyCode::PageDown);
+            let next = text(&render(&s, &mut state, 80, 8));
+            assert!(next.contains("4–7 of "), "{open:?}\n{next}");
+            key(&mut state, &s, KeyCode::PageUp);
+            assert_eq!(text(&render(&s, &mut state, 80, 8)), top, "{open:?}");
+        }
+    }
+
+    #[test]
+    fn paging_uses_the_current_panel_after_a_resize_or_an_overlay() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        key(&mut state, &s, KeyCode::PageDown);
+        let usage = text(&render(&s, &mut state, 80, 10));
+        assert!(usage.contains("6–11 of "), "{usage}");
+        key(&mut state, &s, KeyCode::Char('?'));
+        render(&s, &mut state, 80, 10);
+        key(&mut state, &s, KeyCode::PageDown);
+        let help = text(&render(&s, &mut state, 80, 20));
+        assert!(help.contains("16–31 of "), "{help}");
+        key(&mut state, &s, KeyCode::Esc);
+        assert_eq!(text(&render(&s, &mut state, 80, 10)), usage);
+        key(&mut state, &s, KeyCode::PageDown);
+        let next = text(&render(&s, &mut state, 80, 10));
+        assert!(next.contains("11–16 of "), "{next}");
+    }
+
+    #[test]
+    fn paging_back_from_end_keeps_fast_keys_in_order() {
+        let mut s = demo();
+        s.events.truncate(9);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('E'));
+        render(&s, &mut state, 80, 8);
+        key(&mut state, &s, KeyCode::End);
+        key(&mut state, &s, KeyCode::PageUp);
+        let t = text(&render(&s, &mut state, 80, 8));
+        assert!(t.contains("3–6 of 9"), "{t}");
     }
 
     #[test]
