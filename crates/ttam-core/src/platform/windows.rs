@@ -1,9 +1,9 @@
 use super::{
-    CpuReading, FileOwners, Holders, Rotation, Stop, TerminateReport, Termination, creation_token,
-    provider_for_process, writer_session,
+    CpuReading, FileOwners, Holders, Rotation, Stop, TerminateReport, Termination,
+    codex_candidates, creation_token, writer_session,
 };
 use crate::model::{
-    Diagnostic, Home, Missed, OwnershipResult, ProcessInfo, ProcessKey, Provider, SessionOwner,
+    Diagnostic, Home, Missed, OwnershipResult, ProcessInfo, ProcessKey, SessionOwner,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -21,7 +21,6 @@ use windows_sys::Win32::System::Threading::{
 };
 
 const MAX_DIRECTORY_ENTRIES: usize = 4_096;
-const MAX_WRITER_RESOURCES: usize = 256;
 const MAX_FILE_HOLDERS: usize = 128;
 
 /// The largest environment block read, in bytes, as on Linux.
@@ -867,13 +866,10 @@ pub(super) fn codex_owners(
     missed: &Missed,
     rotation: &mut Rotation,
     stop: &AtomicBool,
+    limit: usize,
 ) -> OwnershipResult {
     let mut result = OwnershipResult::default();
-    let candidates: Vec<_> = processes
-        .iter()
-        .filter(|process| provider_for_process(process) == Some(Provider::Codex))
-        .map(|process| process.key)
-        .collect();
+    let candidates: Vec<_> = codex_candidates(processes).collect();
     if candidates.is_empty() {
         return result;
     }
@@ -930,7 +926,7 @@ pub(super) fn codex_owners(
     }
     resources.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let (sessions, paths): (Vec<String>, Vec<PathBuf>) = resources.into_iter().unzip();
-    let (chosen, all) = rotation.choose(&sessions, MAX_WRITER_RESOURCES);
+    let (chosen, all) = rotation.choose(&sessions, limit);
     let asked: Vec<PathBuf> = chosen.iter().map(|&n| paths[n].clone()).collect();
     let answers = file_holders(&asked, &candidates, missed, stop);
     // An unasked or unreadable file could belong to any candidate. A PID
@@ -980,7 +976,7 @@ pub(super) fn codex_owners(
         result.diagnostics.push(Diagnostic::warning("codex ownership", format!("Writer resource discovery reached its limit of {MAX_DIRECTORY_ENTRIES} directory entries; coverage is incomplete.")));
     }
     if !all {
-        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("{} writer resources are more than the {MAX_WRITER_RESOURCES} one pass asks about; the others are asked in later passes, so coverage is incomplete.", sessions.len())));
+        result.diagnostics.push(Diagnostic::warning("codex ownership", format!("{} writer resources are more than the {limit} one pass asks about; the others are asked in later passes, so coverage is incomplete.", sessions.len())));
     }
     result
 }

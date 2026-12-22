@@ -3,9 +3,9 @@
 //! live. Each system lists a process's open files its own way; the walk,
 //! its limits and what it proves are the same on each.
 
-use super::{FileOwners, Holders, provider_for_process, rollout_session, writer_session};
+use super::{FileOwners, Holders, codex_candidates, rollout_session, writer_session};
 use crate::model::{
-    Diagnostic, Home, Missed, OwnershipResult, ProcessInfo, ProcessKey, Provider, SessionOwner,
+    Diagnostic, Home, Missed, OwnershipResult, ProcessInfo, ProcessKey, SessionOwner,
 };
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -228,11 +228,7 @@ pub(super) fn codex_owners<F: OpenFile, I: Iterator<Item = io::Result<F>>>(
     open_files: impl FnMut(u32) -> io::Result<I>,
 ) -> OwnershipResult {
     let mut result = OwnershipResult::default();
-    let candidates: Vec<ProcessKey> = processes
-        .iter()
-        .filter(|process| provider_for_process(process) == Some(Provider::Codex))
-        .map(|process| process.key)
-        .collect();
+    let candidates: Vec<_> = codex_candidates(processes).collect();
     let home_path = match std::fs::canonicalize(&home.path) {
         Ok(path) => path,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return result,
