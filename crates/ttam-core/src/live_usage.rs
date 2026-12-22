@@ -125,7 +125,7 @@ const TO_CHILD: &str = "TTAM may no longer use this home's saved Claude sign-in,
 /// Why an answer of Claude Code is not taken.
 const CHANGED: &str = "The saved Claude sign-in changed while Claude Code answered, so whose usage it read is not known; asked again.";
 /// Why a Claude usage answer after a switch is not taken.
-const CACHED_BEFORE: &str = "Claude Code held a usage reading older than this sign-in and may have answered from it; asked again later.";
+const CACHED_BEFORE: &str = "Claude Code may have answered from a usage reading older than the current sign-in or plan. TTAM will ask again later.";
 /// Why a query found its home gone, or not to be looked at, as it was to start.
 const HOME_NOT_THERE: &str =
     "The home's directory was not there when the account query was to start; nothing was started.";
@@ -823,6 +823,7 @@ impl Fact {
 #[derive(Debug, Default)]
 struct State {
     usage: Fact,
+    unbilled_profile_ms: Option<u64>,
     /// A routed home's usage resets: read with its usage in web mode, and
     /// on their own otherwise.
     resets: Fact,
@@ -840,6 +841,25 @@ struct State {
 }
 
 impl State {
+    /// Preserve the provider's retry wait even when a profile update
+    /// invalidates the last successful answers.
+    fn apply_profile(&mut self, profile: Option<u64>) {
+        self.unbilled_profile_ms = profile;
+        let Some(since) = profile else { return };
+        for fact in [&mut self.usage, &mut self.resets] {
+            let at = match &fact.answer {
+                Some(Answer::Reading(reading)) => reading.row.observed_at_ms,
+                Some(Answer::Resets(resets)) => Some(resets.observed_at_ms),
+                Some(Answer::Unavailable { at_ms, .. }) => Some(*at_ms),
+                None => continue,
+            };
+            if at < Some(since) {
+                fact.answer = None;
+                fact.read_at = None;
+            }
+        }
+    }
+
     /// Take what an attempt asked for `asked` found of the usage and of the
     /// resets, each `None` where it found nothing to show. `at`: when the
     /// pass that started it began. A refusal taken at `taken` waits from
@@ -1254,7 +1274,12 @@ impl Slot {
         // sign-in gave only where the file gives none.
         if claude {
             let named = passive.and_then(|passive| passive.row.plan.as_deref());
-            let answered = usage.answer.as_ref().and_then(Answer::plan);
+            // The program may repeat the old tier from its saved sign-in.
+            let answered = usage
+                .answer
+                .as_ref()
+                .filter(|_| self.state.unbilled_profile_ms.is_none())
+                .and_then(Answer::plan);
             row.plan = named.or(answered).map(str::to_owned);
         }
         if self.routed {
@@ -1657,7 +1682,14 @@ impl LiveUsageService {
             }
         }
         for slot in &mut self.slots {
-            slot.passive_fresh_until = passive_fresh_until(slot, passive_row(slot), at, now_ms);
+            let passive = passive_row(slot);
+            if slot.provider == Provider::Claude
+                && let Some(row) =
+                    passive.filter(|r| r.row.sign_in == slot.seen.map(|s| s.generation))
+            {
+                slot.state.apply_profile(row.unbilled_profile_ms);
+            }
+            slot.passive_fresh_until = passive_fresh_until(slot, passive, at, now_ms);
         }
         if starts == Starts::All {
             for slot in self.slots.iter_mut().filter(|slot| slot.task.is_none()) {
@@ -1988,7 +2020,8 @@ impl LiveUsageService {
                             launcher,
                             slot.provider,
                             &home,
-                            seen,
+                            seen.since_ms
+                                .max(state.unbilled_profile_ms.unwrap_or_default()),
                             sign_ins,
                             timeout,
                             matches!(route, Route::Renew { .. }),
@@ -2996,14 +3029,13 @@ impl Unstarted {
     }
 }
 
-/// The query of `home`'s usage that `launcher` starts, for the sign-in
-/// `seen`, with `timeout`. A `renewal`'s answer is not used, so it reads
-/// nothing to judge one.
+/// Ask the provider program for usage, rejecting answers it may have
+/// cached before `since_ms`. A renewal ignores the answer entirely.
 fn launcher_query(
     launcher: &Launcher,
     provider: Provider,
     home: &Home,
-    seen: Seen,
+    since_ms: u64,
     sign_ins: &SignIns,
     timeout: Duration,
     renewal: bool,
@@ -3011,15 +3043,14 @@ fn launcher_query(
     let home = home.clone();
     let launcher = launcher.clone();
     let config_dir = sign_ins.claude_config_dir(&home);
-    // After a switch Claude Code may answer from its cache of the sign-in
-    // before, which names only the account, and does not say so.
-    let switched = (provider == Provider::Claude && seen.since_ms > 0 && !renewal)
+    // Claude Code may silently reuse a reading from the previous plan or sign-in.
+    let switched = (provider == Provider::Claude && since_ms > 0 && !renewal)
         .then(|| sign_ins.claude_account_file(&home));
     Box::new(move |ready: Ready<'_>, cancel: crate::http::Cancel<'_>| {
         let cached_before = || {
             switched.as_ref().is_some_and(|file| {
                 file.as_deref()
-                    .and_then(|file| crate::account_usage::claude_cache_before(file, seen.since_ms))
+                    .and_then(|file| crate::account_usage::claude_cache_before(file, since_ms))
                     != Some(false)
             })
         };
@@ -9620,6 +9651,75 @@ pub(crate) mod tests {
             // The resets of a home in child mode are asked every ten minutes.
             assert_eq!(anthropic.count("resets"), if off { 0 } else { 2 });
         }
+    }
+
+    #[test]
+    fn claude_code_cannot_restore_an_old_paid_plan_from_its_own_cache() {
+        use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION};
+        let temp = TempDir::new().unwrap();
+        let home = home(temp.path(), "custom");
+        let mut service = service(vec![home.clone()], "claude-success");
+        let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+        let file = format!(
+            r#"{{"oauthAccount":{{"accountUuid":"{ACCOUNT}","organizationUuid":"{ORGANIZATION}","organizationType":"claude_pro","billingType":"none","profileFetchedAt":2000}}}}"#
+        );
+        let path = home.path.join(".claude.json");
+        save_answer_in(&path, &file, ACCOUNT, 1000, 0);
+        let row = watch(&mut service, &mut collector, &home, 0, true);
+        assert!(row.plan.is_none() && row.windows.is_empty());
+        assert_eq!(row.status.error.as_deref(), Some(CACHED_BEFORE));
+        save_answer_in(&path, &file, ACCOUNT, 3000, 10);
+        let row = watch(&mut service, &mut collector, &home, 30_000, true);
+        assert!(row.plan.is_none() && row.status.live, "{row:?}");
+        assert_eq!(row.own(WindowKind::Weekly).unwrap().used_percent, 37.0);
+    }
+
+    #[test]
+    fn a_claude_profile_without_billing_supersedes_older_paid_usage_even_after_a_refusal() {
+        use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION};
+        static WALL: AtomicU64 = AtomicU64::new(0);
+        fn wall() -> u64 {
+            WALL.load(Ordering::SeqCst)
+        }
+        let temp = TempDir::new().unwrap();
+        let home = claude_home(temp.path(), ACCOUNT);
+        let (mut service, anthropic, _) = claude_web_on(temp.path(), &home, wall);
+        let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+        anthropic.then_usage([
+            Ok(crate::claude_usage::tests::usage_body()),
+            refused(429, Some(3600)),
+        ]);
+        WALL.store(claude_clock(), Ordering::SeqCst);
+        let first = watch(&mut service, &mut collector, &home, 0, false);
+        assert!(first.status.live && first.reset_credits.unwrap().reading.is_some());
+
+        let profile = claude_clock() + FRESH_MS;
+        let file = format!(
+            r#"{{"oauthAccount":{{"accountUuid":"{ACCOUNT}","organizationUuid":"{ORGANIZATION}","organizationType":"claude_max","organizationRateLimitTier":"default_claude_max_20x","billingType":"none","profileFetchedAt":{profile}}}}}"#
+        );
+        let path = home.path.join(".claude.json");
+        save_answer_in(&path, &file, ACCOUNT, claude_clock() - 1, 0);
+        WALL.store(profile, Ordering::SeqCst);
+        let row = watch(&mut service, &mut collector, &home, FRESH_MS, false);
+        assert!(row.status.retry_at_ms.is_some());
+        assert_eq!(row.plan, None);
+        assert_eq!(row.observed_at_ms, None);
+        assert!(row.windows.is_empty() && row.status.extra_usage.is_none());
+        assert!(row.reset_credits.and_then(|r| r.reading).is_none());
+
+        // A later reading is still useful, even during the retry wait.
+        WALL.store(profile + 30_000, Ordering::SeqCst);
+        save_answer_in(&path, &file, ACCOUNT, wall(), 10);
+        let later = watch(
+            &mut service,
+            &mut collector,
+            &home,
+            FRESH_MS + 30_000,
+            false,
+        );
+        assert_eq!(session(&later), Some(SAVED_SHARE));
+        assert!(later.status.live && later.plan.is_none());
+        assert_eq!(usage_asks(&anthropic), 2);
     }
 
     /// A refusal of TTAM's own attempt says nothing of the fresh readings

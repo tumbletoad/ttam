@@ -630,6 +630,10 @@ pub struct AccountReading {
     /// The provider's own saved copy of the answer its live route gives,
     /// where the reading holds it. Not in the JSON.
     pub saved: Option<Saved>,
+    /// A Claude profile that contradicts the paid tier. Older answers may
+    /// belong to that tier even though the account did not change. Zero
+    /// withholds the tier without discarding undatable usage history.
+    pub(crate) unbilled_profile_ms: Option<u64>,
     /// What the row says while it is live, set by its producer where
     /// nothing stands against it: the reading is of the sign-in seen, which
     /// could be read, of a home that could be looked at, and, for a passive
@@ -678,6 +682,7 @@ impl AccountReading {
             row,
             reports: Vec::new(),
             saved: None,
+            unbilled_profile_ms: None,
             live: None,
         }
     }
