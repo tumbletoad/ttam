@@ -51,10 +51,10 @@ pub use plan::format_usage;
 #[cfg(test)]
 use plan::{Account, credit_balance, format_usage_with};
 use plan::{
-    Form, GroupUsage, State, WindowState, absolute_utc, account_limits, account_name, accounts,
-    credits_text, error_text, limit_text, own_periods, period_name, period_text, reached_reason,
-    resets_text, runs_out, same_account_text, scopes, source_name, tier_label, unusable_text,
-    usage_detail_lines, window_for, window_lag, window_name, window_state, windows_of,
+    Form, GroupUsage, State, WindowState, absolute_utc, account_name, accounts, credits_text,
+    error_text, once_limits, own_periods, period_name, period_text, resets_text, runs_out,
+    same_account_text, source_name, tier_label, unusable_text, usage_detail_lines, window_for,
+    window_lag, window_name, window_state,
 };
 use settings::SettingsPage;
 pub use settings::SettingsSource;
@@ -6971,14 +6971,7 @@ fn once_more(out: &mut String, total: usize, what: &str) {
 /// were chosen.
 pub fn format_once(snapshot: &Snapshot) -> String {
     use std::fmt::Write as _;
-    let at_ms = snapshot.captured_at_ms.max(
-        snapshot
-            .agents
-            .iter()
-            .filter_map(|a| a.last_activity_ms)
-            .max()
-            .unwrap_or(0),
-    );
+    let at_ms = snapshot.captured_at_ms;
     let view = View::build(snapshot, "", at_ms);
     let home = ttam_core::settings::user_home()
         .ok()
@@ -7106,7 +7099,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
             Row::Host(..) | Row::Gap => {}
         }
     }
-    let usage_at = snapshot.usage_at_ms.unwrap_or(0).max(at_ms);
+    let usage_at = snapshot.usage_at_ms.unwrap_or(at_ms);
     let _ = writeln!(out, "\nUsage:");
     if snapshot.account_usage.is_empty() {
         let _ = writeln!(
@@ -7145,7 +7138,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
             .map(|at| format!(", read {} ago", age(usage_at.saturating_sub(at))))
             .unwrap_or_default();
         let mut extras = String::new();
-        for limit in account_limits(account, usage_at) {
+        for limit in once_limits(account, usage_at) {
             extras.push_str(&format!(" · limited: {limit}"));
         }
         if let Some(same) = same_account_text(account, &snapshot.account_usage) {
@@ -7159,13 +7152,6 @@ pub fn format_once(snapshot: &Snapshot) -> String {
         }
         if let Some(extra) = &account.status.extra_usage {
             extras.push_str(&format!(" · {}", clean(extra)));
-        }
-        for scope in scopes(account) {
-            if let Some(reason) =
-                windows_of(account, Some(&scope)).find_map(|w| reached_reason(account, w, usage_at))
-            {
-                extras.push_str(&format!(" · limited: {scope} ({})", limit_text(reason)));
-            }
         }
         let mut windows: Vec<String> = own_periods(account)
             .iter()
@@ -10667,6 +10653,25 @@ mod tests {
         // A separate account-wide reason survives a window reset.
         s.account_usage[0].windows[0].limited = None;
         assert_eq!(reports(&s, "synthetic lock"), [1, 1]);
+    }
+
+    #[test]
+    fn once_lists_distinct_active_reasons_within_each_scope() {
+        let mut s = demo();
+        s.account_usage.truncate(1);
+        let a = &mut s.account_usage[0];
+        a.windows[2].limited = Some("weekly_limit".into());
+        let mut short = a.windows[0].clone();
+        short.scope = Some("fable".into());
+        short.limited = Some("short_lock".into());
+        a.windows.push(short);
+        let text = format_once(&s);
+        assert!(text.contains("limited: Fable (weekly limit)"), "{text}");
+        assert!(text.contains("limited: Fable (short lock)"), "{text}");
+        s.account_usage[0].windows[3].limited = Some("weekly_limit".into());
+        assert_eq!(format_once(&s).matches("limited: Fable").count(), 1);
+        s.account_usage[0].windows[2].resets_at_ms = Some(NOW);
+        assert_eq!(format_once(&s).matches("limited: Fable").count(), 1);
     }
 
     #[test]

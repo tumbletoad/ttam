@@ -132,7 +132,8 @@ source.
 
 When an older limit is also reached, PLAN shows `✗` and `U` gives both the reason and the reading's
 age. A window past its reset loses its old share and any limit tied to it. Without a reset time,
-TTAM knows the window is over once its full length has passed since the reading.
+TTAM knows the window is over once its full length has passed since the reading. With neither a
+reset time nor a length, TTAM keeps the limit until the reading changes.
 
 Missing data is unavailable, never zero.
 

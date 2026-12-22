@@ -674,16 +674,17 @@ pub(super) fn own_limit(entry: &AccountUsage) -> Option<&str> {
     (!windows_of(entry, None).any(of_window)).then_some(reason)
 }
 
-/// The reached limits among `windows` and the entry's own after them, each
-/// once, in [`limit_text`]'s words.
+/// Each reason once, in [`limit_text`]'s words. A bucket can repeat
+/// the same reason on every window.
 fn reached<'a>(
     entry: &'a AccountUsage,
     windows: impl Iterator<Item = &'a UsageWindow>,
     at_ms: u64,
+    own: Option<&'a str>,
 ) -> Vec<String> {
     let reasons = windows.filter_map(|window| reached_reason(entry, window, at_ms));
     let mut texts: Vec<String> = Vec::new();
-    for reason in reasons.chain(own_limit(entry)) {
+    for reason in reasons.chain(own) {
         let text = limit_text(reason);
         if !texts.contains(&text) {
             texts.push(text);
@@ -695,12 +696,25 @@ fn reached<'a>(
 /// Every reached limit of the entry, in [`limit_text`]'s words: its
 /// windows' and its own.
 pub(super) fn reached_limits(entry: &AccountUsage, at_ms: u64) -> Vec<String> {
-    reached(entry, entry.windows.iter(), at_ms)
+    reached(entry, entry.windows.iter(), at_ms, own_limit(entry))
 }
 
 /// Plain reports give scoped limits separately, with the scope's name.
-pub(super) fn account_limits(entry: &AccountUsage, at_ms: u64) -> Vec<String> {
-    reached(entry, windows_of(entry, None), at_ms)
+fn account_limits(entry: &AccountUsage, at_ms: u64) -> Vec<String> {
+    reached(entry, windows_of(entry, None), at_ms, own_limit(entry))
+}
+
+/// `--once` puts the reasons together. `usage` puts each scoped
+/// reason beside its window instead.
+pub(super) fn once_limits(entry: &AccountUsage, at_ms: u64) -> Vec<String> {
+    let mut limits = account_limits(entry, at_ms);
+    for scope in scopes(entry) {
+        let windows = windows_of(entry, Some(&scope));
+        for limit in reached(entry, windows, at_ms, None) {
+            limits.push(format!("{scope} ({limit})"));
+        }
+    }
+    limits
 }
 
 /// Each reached limit after a state: ` · ✗ weekly limit`.
