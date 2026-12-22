@@ -413,6 +413,37 @@ function markOf(entry, window, atMs) {
   return at === null ? null : { kind: "older", at };
 }
 
+/** How much of its length a window had behind it when it was read (crates/ttam/src/ui/plan.rs, passed). @param {UsageWindow} window */
+function passedOf(window) {
+  if (window.window_minutes === null || window.resets_at_ms === null) return null;
+  const length = window.window_minutes * 60_000;
+  const left = window.resets_at_ms - window.observed_at_ms;
+  return length > 0 && left >= 0 && left <= length ? (length - left) / length : null;
+}
+
+/**
+ * When a window runs out at its average rate so far, where that is well
+ * before its reset and no limit stops its use until later
+ * (crates/ttam/src/ui/plan.rs, runs_out).
+ * @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs
+ */
+function runsOut(entry, window, atMs) {
+  const { window_minutes: minutes, resets_at_ms: reset, used_percent: used } = window;
+  if (minutes === null || reset === null || used >= 100 || ownLimit(entry) !== null) return null;
+  const tenth = minutes * 6_000;
+  const start = reset - 10 * tenth;
+  const usedFor = window.observed_at_ms - start;
+  const at = start + Math.round((usedFor * 100) / used);
+  if (usedFor < tenth || at <= atMs || at >= reset - tenth) return null;
+  const scope = scopeOf(window);
+  const stops = (/** @type {UsageWindow} */ w) =>
+    (scopeOf(w) === null || sameScope(scopeOf(w), scope)) && spent(entry, w, atMs) && (w.resets_at_ms === null || w.resets_at_ms > at);
+  return entry.windows.some(stops) ? null : at;
+}
+
+/** Whether nothing is left of a running window: reached, or all of it used. @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs */
+const spent = (entry, window, atMs) => markOf(entry, window, atMs)?.kind === "reached" || (window.used_percent >= 100 && current(window, atMs));
+
 /** The entry's reached limit that is no window's: it repeats the reason of an account-wide window that runs. @param {AccountUsage} entry */
 function ownLimit(entry) {
   const reason = entry.status.limited;
@@ -462,7 +493,20 @@ function reasonOf(entry, state, atMs) {
   return text(entry.note);
 }
 
-/** `title` names a scoped limit whole. @typedef {{ mark: Seg, label: string, title: string | null, figure: Seg[] }} Limit */
+/** The meter with `│` in the cell its window had reached when it was read. @param {Seg[]} meter @param {number | null} passed @returns {Seg[]} */
+function tick(meter, passed) {
+  if (passed === null) return meter;
+  const at = Math.min(Math.floor(passed * METER), METER - 1);
+  let x = 0;
+  return meter.flatMap(([text, ...style]) => {
+    const start = x;
+    x += text.length;
+    if (at < start || at >= x) return [/** @type {Seg} */ ([text, ...style])];
+    return [/** @type {Seg} */ ([text.slice(0, at - start), ...style]), seg("│", "text", "drawn"), /** @type {Seg} */ ([text.slice(at - start + 1), ...style])];
+  });
+}
+
+/** `title` names a scoped limit whole, and `out` is the time until it runs out at its rate so far. @typedef {{ mark: Seg, label: string, title: string | null, out: string | null, figure: Seg[] }} Limit */
 
 /** A limit line before its label is fitted. @param {AccountUsage} entry @param {string} label @param {string | null} title @param {UsageWindow | null} window @param {number} atMs @returns {Limit} */
 function limitOf(entry, label, title, window, atMs) {
@@ -473,15 +517,17 @@ function limitOf(entry, label, title, window, atMs) {
   let parts;
   if (state.kind === "used") {
     const share = `${fixed(state.percent, 0)}%`.padStart(4);
-    parts = [meter(state.percent / 100, METER), mark?.kind === "reached" ? seg(share, "text", "bold") : seg(share, "text"), seg((state.resetIn === null ? "" : age(state.resetIn)).padEnd(5), "dim")];
+    parts = [tick(meter(state.percent / 100, METER), window === null || mark?.kind === "reached" ? null : passedOf(window)), mark?.kind === "reached" ? seg(share, "text", "bold") : seg(share, "text"), seg((state.resetIn === null ? "" : age(state.resetIn)).padEnd(5), "dim")];
   } else if (state.kind === "reset") parts = [[seg("━".repeat(METER), "track", "drawn")], seg("   –", "shade"), seg("reset", "shade")];
   else parts = [[dashed], state.kind === "missing" ? seg("   —", "shade") : seg("   ?", "dim"), blank("     ")];
   const marked = state.kind === "used" || state.kind === "invalid";
   const shown = marked ? mark : null;
+  const out = window === null ? null : runsOut(entry, window, atMs);
   return {
     mark: shown?.kind === "reached" ? seg("✗ ", "red", "bold") : shown?.kind === "older" ? seg("○ ", "dim") : blank("  "),
     label,
     title,
+    out: out === null ? null : age(out - atMs),
     figure: [blank(" "), ...parts[0], blank(" "), parts[1], blank(" "), parts[2]],
   };
 }
@@ -698,7 +744,13 @@ function detailsOf(account, providers, atMs) {
     if (shown.kind === "missing") text = "no reading";
     else if (shown.kind === "invalid") text = "unreadable percentage";
     else if (shown.kind === "reset") text = `window restarted at ${at}; the cached figure no longer applies`;
-    else text = shown.resetIn === null ? `${fixed(shown.percent, 1)}% used · reset time unknown` : `${fixed(shown.percent, 1)}% used · resets in ${age(shown.resetIn)} (${at})`;
+    else if (window === null || shown.resetIn === null) text = `${fixed(shown.percent, 1)}% used · reset time unknown`;
+    else {
+      const passed = passedOf(window);
+      const out = runsOut(entry, window, atMs);
+      text = `${fixed(shown.percent, 1)}% used${passed === null ? "" : `, ${fixed(passed * 100, 0)}% of the time passed`} · resets in ${age(shown.resetIn)} (${at})`;
+      if (out !== null) text += ` · at this rate runs out in ${age(out - atMs)} (${absoluteUtc(out)})`;
+    }
     const mark = window === null ? null : markOf(entry, window, atMs);
     if (mark?.kind === "reached") text += ` · limited: ${limitText(mark.reason)}`;
     if (mark?.kind === "older") text += ` · read ${stamp(mark.at)}, before the account's reading`;
