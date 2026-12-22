@@ -10670,6 +10670,31 @@ mod tests {
     }
 
     #[test]
+    fn a_future_agent_timestamp_cannot_expire_another_accounts_limit() {
+        let mut s = demo();
+        s.account_usage.truncate(1);
+        let account = &mut s.account_usage[0];
+        let reset = NOW + 10 * 60_000;
+        account.windows[0].resets_at_ms = Some(reset);
+        account.windows[0].limited = Some("synthetic_lock".into());
+        account.status.limited = account.windows[0].limited.clone();
+        let codex = s
+            .agents
+            .iter_mut()
+            .find(|a| a.provider == Provider::Codex)
+            .unwrap();
+        codex.last_activity_ms = Some(reset + 60_000);
+
+        for at in [None, Some(NOW), Some(reset - 1)] {
+            s.usage_at_ms = at;
+            let text = format_once(&s);
+            assert!(text.contains("limited: synthetic lock"), "{at:?}\n{text}");
+        }
+        s.usage_at_ms = Some(reset);
+        assert!(!format_once(&s).contains("limited: synthetic lock"));
+    }
+
+    #[test]
     fn usage_details_explain_an_expired_window_without_a_reset_time() {
         let mut s = demo();
         s.account_usage.truncate(1);
