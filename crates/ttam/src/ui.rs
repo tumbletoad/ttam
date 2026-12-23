@@ -45,6 +45,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod blocks;
 mod plan;
+mod resources;
 mod settings;
 mod timeline;
 #[cfg(windows)]
@@ -1611,6 +1612,7 @@ enum Panel {
     Events,
     Usage,
     Coverage,
+    Resources(resources::Order),
 }
 
 fn page_step(height: usize) -> usize {
@@ -2115,6 +2117,15 @@ impl UiState {
                 KeyCode::Char('E') if self.panel == Panel::Events => self.panel = Panel::None,
                 KeyCode::Char('U') if self.panel == Panel::Usage => self.panel = Panel::None,
                 KeyCode::Char('C') if self.panel == Panel::Coverage => self.panel = Panel::None,
+                KeyCode::Char('R') if matches!(self.panel, Panel::Resources(_)) => {
+                    self.panel = Panel::None;
+                }
+                KeyCode::Tab | KeyCode::BackTab => {
+                    let Panel::Resources(order) = self.panel else {
+                        return InputResult::Ignored;
+                    };
+                    self.open_panel(Panel::Resources(order.other()));
+                }
                 KeyCode::Char('u') => self.request_refresh(keys),
                 code if self.panel_scroll.key(code) => {}
                 _ => return InputResult::Ignored,
@@ -2150,6 +2161,7 @@ impl UiState {
             KeyCode::Char('U') => self.open_panel(Panel::Usage),
             KeyCode::Char('C') => self.open_panel(Panel::Coverage),
             KeyCode::Char('t') => self.timeline = !self.timeline,
+            KeyCode::Char('R') => self.open_panel(Panel::Resources(resources::Order::Cpu)),
             KeyCode::Char('s') => self.open_settings(),
             KeyCode::Char('x') => self.open_kill(snapshot, Stop::Graceful, at_ms),
             KeyCode::Char('X') => self.open_kill(snapshot, Stop::Forced, at_ms),
@@ -2286,15 +2298,23 @@ enum Owned<'a> {
     InParent,
 }
 
+/// The measurements and the process-owning rows they cover. A child
+/// with its own process counts on that host. One running in its parent
+/// adds neither a host nor a thread.
+#[derive(Clone, Copy, Default)]
+struct Host<'a> {
+    usage: Option<&'a ResourceUsage>,
+    first: Option<&'a Agent>,
+    threads: usize,
+}
+
 struct View<'a> {
     s: &'a Snapshot,
     rows: Vec<Row>,
     shown: Vec<Shown>,
     is_root: Vec<bool>,
     parent_owner: Vec<Option<ProcessKey>>,
-    // Process-owning rows, including children with their own process.
-    host_roots: HashMap<ProcessKey, usize>,
-    resources: HashMap<ProcessKey, &'a ResourceUsage>,
+    hosts: HashMap<ProcessKey, Host<'a>>,
     /// What each agent's SURFACE cell shows, by agent index.
     surface: Vec<Option<String>>,
     /// Ancestors kept in the tree only to show where a match belongs.
@@ -2326,13 +2346,17 @@ impl<'a> View<'a> {
         let parent_owner: Vec<Option<ProcessKey>> = (0..s.agents.len())
             .map(|i| parent_of(i).map(|p| s.agents[p].owner))
             .collect();
-        let mut host_roots = HashMap::new();
+        let mut hosts = HashMap::<ProcessKey, Host<'_>>::new();
+        for resource in &s.resources {
+            hosts.entry(resource.owner).or_default().usage = Some(resource);
+        }
         for (index, agent) in s.agents.iter().enumerate() {
             if parent_owner[index] != Some(agent.owner) {
-                *host_roots.entry(agent.owner).or_insert(0) += 1;
+                let host = hosts.entry(agent.owner).or_default();
+                host.first.get_or_insert(agent);
+                host.threads += 1;
             }
         }
-        let resources = s.resources.iter().map(|r| (r.owner, r)).collect();
         // A child repeats no surface: it shows one only when it differs
         // from its parent's.
         let surface: Vec<Option<String>> = (0..s.agents.len())
@@ -2449,7 +2473,10 @@ impl<'a> View<'a> {
                 .filter_map(|row| match row {
                     Row::Agent(a) => {
                         let owner = s.agents[a.index].owner;
-                        (host_roots.get(&owner).copied().unwrap_or(0) >= 2).then_some(owner)
+                        hosts
+                            .get(&owner)
+                            .is_some_and(|host| host.threads >= 2)
+                            .then_some(owner)
                     }
                     _ => None,
                 })
@@ -2479,8 +2506,7 @@ impl<'a> View<'a> {
             shown,
             is_root,
             parent_owner,
-            host_roots,
-            resources,
+            hosts,
             surface,
             parents_only,
             agent_rows,
@@ -2537,6 +2563,10 @@ impl<'a> View<'a> {
         self.rows.iter().filter(|row| row.is_group()).count()
     }
 
+    fn host(&self, key: ProcessKey) -> Host<'a> {
+        self.hosts.get(&key).copied().unwrap_or_default()
+    }
+
     /// How long the row has been in a state that STATE dates: a turn, a wait
     /// for you or a command. LAST ACTIVITY dates the others.
     fn state_age(&self, index: usize) -> Option<u64> {
@@ -2550,12 +2580,13 @@ impl<'a> View<'a> {
 
     fn owned(&self, index: usize) -> Owned<'a> {
         let agent = &self.s.agents[index];
+        let host = self.host(agent.owner);
         if self.parent_owner[index] == Some(agent.owner) {
             Owned::InParent
-        } else if self.host_roots.get(&agent.owner).copied().unwrap_or(0) >= 2 {
+        } else if host.threads >= 2 {
             Owned::Hosted(agent.owner)
         } else {
-            Owned::Own(self.resources.get(&agent.owner).copied())
+            Owned::Own(host.usage)
         }
     }
 
@@ -2957,7 +2988,9 @@ fn out_tokens(value: u64) -> String {
 fn bytes(value: u64) -> String {
     const MB: f64 = 1024.0 * 1024.0;
     let mb = value as f64 / MB;
-    if mb < 1.0 && value > 0 {
+    if (1..1024).contains(&value) {
+        "<1K".into()
+    } else if mb < 1.0 && value > 0 {
         format!("{}K", value / 1024)
     } else if mb < 1000.0 {
         format!("{mb:.0}M")
@@ -2968,7 +3001,11 @@ fn bytes(value: u64) -> String {
 
 fn percent(value: f32) -> String {
     let value = value.max(0.0);
-    if value < 100.0 {
+    if value == 0.0 {
+        "0.0".into()
+    } else if value < 0.05 {
+        "<0.1".into()
+    } else if value < 100.0 {
         format!("{value:.1}")
     } else {
         format!("{value:.0}")
@@ -2980,13 +3017,9 @@ fn cpu_text(cpu: Option<f32>) -> String {
     cpu.map_or_else(|| "—".into(), |cpu| format!("{}%", percent(cpu)))
 }
 
-/// The CPU of every hosting process together: unknown while any of them
-/// has no rate, since a sum without it would read as the whole.
-fn total_cpu(resources: &[ResourceUsage]) -> Option<f32> {
-    resources
-        .iter()
-        .map(|r| r.cpu_percent.map(|cpu| cpu.max(0.0)))
-        .sum()
+/// A missing rate makes the total unknown. A partial sum would read as the whole.
+fn total_cpu(rates: impl Iterator<Item = Option<f32>>) -> Option<f32> {
+    rates.map(|rate| rate.map(|cpu| cpu.max(0.0))).sum()
 }
 
 /// `claude-opus-5-5` → `opus-5.5`; dates drop, `[1m]` stays.
@@ -3263,6 +3296,10 @@ fn turn<B: Backend>(backend: &mut B, spinners: &mut [Spinner], at_ms: u64) -> Re
 fn sparkline(values: &[f32], width: usize, role: Role, t: Theme) -> Vec<Seg> {
     let values = &values[values.len().saturating_sub(width)..];
     let top = values.iter().copied().fold(25.0f32, f32::max);
+    scaled_sparkline(values, top, role, t)
+}
+
+fn scaled_sparkline(values: &[f32], top: f32, role: Role, t: Theme) -> Vec<Seg> {
     values
         .iter()
         .map(|&v| {
@@ -3628,7 +3665,7 @@ fn summary(
     }
     let mut resources: Vec<Stat> = Vec::new();
     if !s.resources.is_empty() {
-        let cpu = total_cpu(&s.resources);
+        let cpu = total_cpu(s.resources.iter().map(|r| r.cpu_percent));
         let mem = s
             .resources
             .iter()
@@ -3795,6 +3832,9 @@ fn draw_footer(
     const WITH_ROOM: u8 = 0;
     // (key, label, keep rank: lower drops first, u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
+    let mut resource_hint = None;
+    let mut timeline_hint = None;
+    let mut compact_panes = None;
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
     let mut message = state
@@ -3848,7 +3888,12 @@ fn draw_footer(
         if state.panel == Panel::Usage && ctx.live_usage.any() {
             keys.push(("u".into(), "refresh".into(), 2));
         }
-        keys.push(("?".into(), "help".into(), u8::MAX));
+        if let Panel::Resources(order) = state.panel {
+            keys.push(("Tab".into(), format!("by {}", order.other().label()), 7));
+            keys.push(("?".into(), "help".into(), 8));
+        } else {
+            keys.push(("?".into(), "help".into(), u8::MAX));
+        }
     } else {
         let any_rows = view.agent_rows > 0;
         keys.push(("q".into(), "quit".into(), u8::MAX));
@@ -3863,13 +3908,18 @@ fn draw_footer(
             keys.push(("Enter".into(), "open".into(), 2));
             keys.push(("x".into(), "kill".into(), 1));
         }
-        if !compact {
-            keys.push(("p e h c".into(), "panes".into(), 3));
+        if compact {
+            compact_panes = Some(keys.len());
         }
+        keys.push(("p e h c".into(), "panes".into(), 3));
         keys.push(("E".into(), "events".into(), 6));
-        // Not beside fewer keys than a taller window has: it would leave there.
-        if any_rows && !compact {
+        if any_rows {
+            timeline_hint = Some(keys.len());
             keys.push(("t".into(), "timeline".into(), WITH_ROOM));
+        }
+        if !s.resources.is_empty() || !s.helpers.is_empty() {
+            resource_hint = Some(keys.len());
+            keys.push(("R".into(), "resources".into(), WITH_ROOM));
         }
         if !s.account_usage.is_empty() || ctx.live_usage.any() {
             keys.push((
@@ -3922,19 +3972,22 @@ fn draw_footer(
     } else {
         right_short = right.clone();
     }
-    let margin = bar_margin(width, compact);
     // Space left of the keys, before the status and after it. Level 0 keeps
     // the bar's inset; 1 and then 2 (flush, as before the restyle) are the
     // last steps before anything is dropped.
+    let full_insets = |compact| {
+        let margin = bar_margin(width, compact);
+        (margin, 3, margin)
+    };
     let insets = |level: u8| match level {
-        0 => (margin, 3, margin),
-        1 => (margin, 2, 1),
+        0 => full_insets(compact),
+        1 => (bar_margin(width, compact), 2, 1),
         _ => (1, 2, 1),
     };
     // Key caps carry their own padding; ANSI and mono show bold keys instead,
     // and so does a truecolor footer that would otherwise lose a key.
-    let render_keys = |keys: &[(String, String, u8)], gap: usize, capped: bool, level: u8| {
-        let mut segs = vec![seg(" ".repeat(insets(level).0), Style::default())];
+    let render_keys = |keys: &[(String, String, u8)], gap: usize, capped: bool, left: usize| {
+        let mut segs = vec![seg(" ".repeat(left), Style::default())];
         for (index, (key, label, _)) in keys.iter().enumerate() {
             if index > 0 {
                 segs.push(seg(" ".repeat(gap), Style::default()));
@@ -3952,9 +4005,9 @@ fn draw_footer(
         // A message is never dropped. The other keys go first, then the
         // message is shortened to what the keys that always stay leave.
         let kept: Vec<_> = keys.iter().filter(|k| k.2 == u8::MAX).cloned().collect();
-        let (_, before, after) = insets(2);
+        let (left, before, after) = insets(2);
         let room =
-            width.saturating_sub(width_of(&render_keys(&kept, 2, false, 2)) + before + after);
+            width.saturating_sub(width_of(&render_keys(&kept, 2, false, left)) + before + after);
         right = vec![seg(truncate(text, room), t.s(*role))];
         right_short = right.clone();
     }
@@ -3964,15 +4017,14 @@ fn draw_footer(
         1 => right_short.clone(),
         _ => vec![],
     };
-    let fits = |keys: &[(String, String, u8)], gap, capped, choice, level| {
+    let fits_in = |keys: &[(String, String, u8)], gap, capped, choice, (left, before, after)| {
         let r = right_of(choice);
-        let (_, before, after) = insets(level);
         let status = if r.is_empty() {
             0
         } else {
             before + width_of(&r) + after
         };
-        width_of(&render_keys(keys, gap, capped, level)) + status <= width
+        width_of(&render_keys(keys, gap, capped, left)) + status <= width
     };
     // Spacing and the long status go first, with key caps and then with plain
     // bold keys, so the plain footer keeps every key the caps would lose.
@@ -3983,9 +4035,26 @@ fn draw_footer(
         &[false]
     };
     let spacing = [(3, 0, 0), (2, 0, 0), (2, 1, 0), (2, 1, 1), (2, 1, 2)];
-    if !fits(&keys, 2, caps[0], 0, 0) {
-        keys.retain(|(_, _, rank)| *rank != WITH_ROOM);
+    // Reserve room for the full dashboard before advertising R. Restoring
+    // caps, scan details or the pane keys must not crowd it out on resize.
+    if let Some(index) = resource_hint
+        && !fits_in(&keys, 3, caps[0], 0, full_insets(false))
+    {
+        keys.remove(index);
     }
+    // Remove optional keys in reverse insertion order. The timeline
+    // needs the full status but allows a two-cell gap between keys.
+    if let Some(index) = timeline_hint
+        && (compact || !fits_in(&keys, 2, caps[0], 0, full_insets(false)))
+    {
+        keys.remove(index);
+    }
+    if let Some(index) = compact_panes {
+        keys.remove(index);
+    }
+    let fits = |keys: &[(String, String, u8)], gap, capped, choice, level| {
+        fits_in(keys, gap, capped, choice, insets(level))
+    };
     let found = caps.iter().find_map(|&capped| {
         spacing
             .into_iter()
@@ -4034,7 +4103,7 @@ fn draw_footer(
         rect.x,
         rect.y,
         width.saturating_sub(rw),
-        render_keys(&keys, gap, capped, level),
+        render_keys(&keys, gap, capped, insets(level).0),
         Align::Left,
     );
     if rw > 0 {
@@ -4798,7 +4867,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         _ => &[],
     }) {
         has_cpu = true;
-        has_mem |= view.resources.contains_key(host);
+        has_mem |= view.host(*host).usage.is_some();
         pid_content = pid_content.max(host.pid.to_string().len());
     }
     let mut ctx_mode = if has_out {
@@ -5591,7 +5660,7 @@ fn host_line(
     let mut pieces: Vec<Placed> = Vec::new();
     let mut label = None;
     if let Some(host) = host {
-        let resource = view.resources.get(&host).copied();
+        let resource = view.host(host).usage;
         let mut column = |piece, col, segs| {
             if let Some((x, width)) = plan.span(col) {
                 pieces.push(Placed {
@@ -5634,7 +5703,7 @@ fn host_line(
         if pid.is_none() {
             segs.push(seg(format!(" {}", host.pid), t.s(Role::Faint)));
         }
-        let threads = view.host_roots.get(&host).copied().unwrap_or(0);
+        let threads = view.host(host).threads;
         let note = seg(
             format!(" · {}", plural(threads, "thread", "threads")),
             t.s(Role::Dim),
@@ -5955,13 +6024,17 @@ fn severity(fraction: f64) -> Role {
 /// A heavy-line meter: the filled part in its severity color on an empty
 /// track. Without color the empty cells use a thin line instead.
 fn meter(fraction: f64, cells: usize, t: Theme) -> Vec<Seg> {
+    meter_in(fraction, cells, severity(fraction), t)
+}
+
+fn meter_in(fraction: f64, cells: usize, fill: Role, t: Theme) -> Vec<Seg> {
     let fraction = fraction.clamp(0.0, 1.0);
     let mut filled = (fraction * cells as f64).round() as usize;
     if fraction > 0.0 {
         filled = filled.max(1);
     }
     vec![
-        seg("━".repeat(filled), t.s(severity(fraction))),
+        seg("━".repeat(filled), t.s(fill)),
         seg(empty_track(t).repeat(cells - filled), t.s(Role::Track)),
     ]
 }
@@ -6432,7 +6505,7 @@ fn detail_sections(view: &View<'_>, index: usize, ctx: &ViewContext, at_ms: u64)
         },
         Role::Text,
     ));
-    let threads = view.host_roots.get(&agent.owner).copied().unwrap_or(0);
+    let threads = view.host(agent.owner).threads;
     let pid = match view.owned(index) {
         Owned::Own(_) => agent.owner.pid.to_string(),
         Owned::Hosted(host) => format!(
@@ -6552,8 +6625,8 @@ fn detail_sections(view: &View<'_>, index: usize, ctx: &ViewContext, at_ms: u64)
         Owned::Own(None) => resources.push(field("cpu/mem", "— · not measured", Role::Shade)),
         Owned::Hosted(host) => {
             let numbers = view
-                .resources
-                .get(&host)
+                .host(host)
+                .usage
                 .map(|r| format!(" · {} · {}", cpu_text(r.cpu_percent), bytes(r.rss_bytes)))
                 .unwrap_or_default();
             resources.push(field(
@@ -6802,10 +6875,13 @@ impl DetailsCard {
     }
 }
 
+const PANEL_BORDER_AT: u16 = 24;
+const PANEL_MARGIN_AT: u16 = 40;
+
 /// The border, when it fits, and the space to wrap the content in.
 fn panel_rects(body: Rect) -> (Option<Rect>, Rect) {
-    if body.width >= 24 && body.height >= 5 {
-        let margin = u16::from(body.width >= 40);
+    if body.width >= PANEL_BORDER_AT && body.height >= 5 {
+        let margin = u16::from(body.width >= PANEL_MARGIN_AT);
         let outer = Rect::new(
             body.x + margin,
             body.y,
@@ -6824,11 +6900,83 @@ fn panel_rects(body: Rect) -> (Option<Rect>, Rect) {
     }
 }
 
+/// Give a table the same columns at every height. Add at most one cell
+/// of inset per extra column, so the frame never takes back space.
+fn panel_table_width(width: u16) -> u16 {
+    // Reserve the border and its padding before they appear. Likewise
+    // for the two outer margins, so each row stays clear of the border.
+    let frame = width.saturating_sub(PANEL_BORDER_AT - 4).min(4);
+    let margins = width.saturating_sub(PANEL_MARGIN_AT - 2).min(2);
+    width - frame - margins
+}
+
 /// A session name identifies the content. Other panels can drop their
 /// hints to make room for a page range.
 enum ScrollTitle {
     Details(Option<String>),
     WithHints(Vec<Seg>),
+}
+
+/// Frame a scrolling list. A column heading stays in place and the
+/// scroll range counts only data rows.
+fn scroll_area(
+    buf: &mut Buffer,
+    body: Rect,
+    title: ScrollTitle,
+    header: Option<Line<'_>>,
+    rows: usize,
+    scroll: &mut PanelScroll,
+    t: Theme,
+) -> (Rect, Window) {
+    let (outer, mut content) = panel_rects(body);
+    if let Some(header) = &header
+        && content.height > 1
+    {
+        content.width = panel_table_width(body.width);
+        content.x = body.x + (body.width - content.width).div_ceil(2);
+        put_line(buf, content.x, content.y, content.width as usize, header);
+        content.y += 1;
+        content.height -= 1;
+    }
+    let height = content.height as usize;
+    let win = scroll.window(rows, height);
+    let (mut title, hints) = match title {
+        ScrollTitle::Details(name) => (card_title(t, "DETAILS", name), false),
+        ScrollTitle::WithHints(title) => (title, true),
+    };
+    if let Some(outer) = outer {
+        let mut block = card_block(t, title, Role::Track);
+        if let Some(note) = scroll_note(&win, rows) {
+            block = block.title_bottom(bottom_note(t, note));
+        }
+        block.render(outer, buf);
+    } else {
+        let mut width = body.width as usize;
+        if win.end - win.start < rows {
+            let mut range = format!("{}–{}/{rows}", win.start + 1, win.end);
+            // In a borderless table, prefer the sort shortcut to the first
+            // row number. At the smallest size only one process fits.
+            if header.is_some()
+                && (win.start + 1 == win.end || width_of(&title) + tw(&range) >= width)
+            {
+                range = format!("{}/{rows}", win.end);
+            }
+            while hints && title.len() > 1 && width_of(&title) + tw(&range) >= width {
+                title.pop();
+            }
+            if width_of(&title) + tw(&range) >= width {
+                range = format!("{}/{}", win.end, rows);
+            }
+            let cells = tw(&range);
+            if cells < width {
+                width -= cells;
+                buf.set_string(body.x + width as u16, body.y, range, t.s(Role::Dim));
+                width -= 1;
+            }
+        }
+        put(buf, body.x, body.y, width, title, Align::Left);
+    }
+    (content, win)
 }
 
 fn draw_scroll_panel(
@@ -6839,13 +6987,7 @@ fn draw_scroll_panel(
     scroll: &mut PanelScroll,
     t: Theme,
 ) {
-    let (outer, content) = panel_rects(body);
-    let height = content.height as usize;
-    let win = scroll.window(lines.len(), height);
-    let (mut title, hints) = match title {
-        ScrollTitle::Details(name) => (card_title(t, "DETAILS", name), false),
-        ScrollTitle::WithHints(title) => (title, true),
-    };
+    let (content, win) = scroll_area(buf, body, title, None, lines.len(), scroll, t);
     for (row, line) in lines[win.start..win.end].iter().enumerate() {
         put_line(
             buf,
@@ -6854,31 +6996,6 @@ fn draw_scroll_panel(
             content.width as usize,
             line,
         );
-    }
-    if let Some(outer) = outer {
-        let mut block = card_block(t, title, Role::Track);
-        if let Some(note) = scroll_note(&win, lines.len()) {
-            block = block.title_bottom(bottom_note(t, note));
-        }
-        block.render(outer, buf);
-    } else {
-        let mut width = body.width as usize;
-        if win.end - win.start < lines.len() {
-            let mut range = format!("{}–{}/{}", win.start + 1, win.end, lines.len());
-            while hints && title.len() > 1 && width_of(&title) + tw(&range) >= width {
-                title.pop();
-            }
-            if width_of(&title) + tw(&range) >= width {
-                range = format!("{}/{}", win.end, lines.len());
-            }
-            let cells = tw(&range);
-            if cells < width {
-                width -= cells;
-                buf.set_string(body.x + width as u16, body.y, range, t.s(Role::Dim));
-                width -= 1;
-            }
-        }
-        put(buf, body.x, body.y, width, title, Align::Left);
     }
 }
 
@@ -7033,6 +7150,11 @@ fn draw_panel(
                 ScrollTitle::WithHints(title),
                 coverage_detail_lines(view.s, ctx, width),
             )
+        }
+        Panel::Resources(order) => {
+            let rows = view.s.resources.len() + view.s.helpers.len();
+            let rect = panel_area(buf, body, view, state, ctx, at_ms, compact, rows + 1);
+            return resources::draw(buf, rect, view, order, &mut state.panel_scroll, ctx);
         }
     };
     let rect = if state.panel == Panel::Details {
@@ -7203,6 +7325,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("/", "match words across name, project, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
+        Pair("R", "hosts and helpers by CPU. Tab for memory. R or Esc returns".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
         Pair("e", "show or hide EVENTS".into()),
         Pair("h", "show or hide HELPERS, the helper processes".into()),
@@ -7539,7 +7662,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     if snapshot.resources.is_empty() {
         let _ = writeln!(out, "resources: not measured");
     } else {
-        let cpu = total_cpu(&snapshot.resources);
+        let cpu = total_cpu(snapshot.resources.iter().map(|r| r.cpu_percent));
         let mem = snapshot
             .resources
             .iter()
@@ -7590,8 +7713,8 @@ pub fn format_once(snapshot: &Snapshot) -> String {
                 }
                 for host in &g.hosts {
                     let numbers = view
-                        .resources
-                        .get(host)
+                        .host(*host)
+                        .usage
                         .map(|r| {
                             format!(
                                 " · cpu {} · mem {}",
@@ -7603,11 +7726,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
                     title.push_str(&format!(
                         " · host {}{numbers} · {}",
                         host.pid,
-                        plural(
-                            view.host_roots.get(host).copied().unwrap_or(0),
-                            "thread",
-                            "threads"
-                        )
+                        plural(view.host(*host).threads, "thread", "threads")
                     ));
                 }
                 let _ = writeln!(out, "{title}");
@@ -8035,6 +8154,22 @@ pub mod export {
         snapshot
     }
 
+    pub(super) fn with_small_resources(mut snapshot: Snapshot) -> Snapshot {
+        for resource in &mut snapshot.resources {
+            // One process used 10 ms of CPU during a 30 s sample.
+            let active = resource.owner.pid == 41230;
+            let cpu = if active { 100.0 * 10.0 / 30_000.0 } else { 0.0 };
+            resource.cpu_percent = Some(cpu);
+            resource.cpu_history = vec![0.0, cpu];
+            resource.rss_bytes = if active { 512 } else { 0 };
+        }
+        for helper in &mut snapshot.helpers {
+            helper.cpu_percent = Some(0.0);
+            helper.rss_bytes = 0;
+        }
+        snapshot
+    }
+
     /// The standard review set, frozen at [`ttam_core::demo::FROZEN_NOW_MS`].
     pub fn scenarios() -> Vec<Scenario> {
         use KeyCode::*;
@@ -8354,6 +8489,38 @@ pub mod export {
                     .review(),
             );
         }
+        for (w, h) in [(20, 5), (40, 12), (60, 20), (100, 24), (160, 40)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-resources"), demo.clone(), w, h)
+                    .with(vec![Step::Key(Char('R'))])
+                    .review(),
+            );
+        }
+        out.push(
+            Scenario::new("dark-100x24-resources-mem", demo.clone(), 100, 24)
+                .with(vec![Step::Key(Char('R')), Step::Key(Tab)])
+                .review(),
+        );
+        out.push(
+            Scenario::new(
+                "dark-120x44-resources-small",
+                with_small_resources(demo.clone()),
+                120,
+                44,
+            )
+            .with(vec![Step::Key(Char('R'))])
+            .review(),
+        );
+        out.push(
+            Scenario::new(
+                "dark-80x24-resources-unknown",
+                without_cpu_rates(demo.clone()),
+                80,
+                24,
+            )
+            .with(vec![Step::Key(Char('R'))])
+            .review(),
+        );
         for (w, h) in [(100, 24), (40, 12)] {
             out.push(
                 Scenario::new(format!("dark-{w}x{h}-coverage"), demo.clone(), w, h)
@@ -10169,6 +10336,43 @@ mod tests {
         };
         assert_eq!(words(24), ["123", "work", "45", "wait", "12", "●"]);
         assert_eq!(words(20), ["123", "⠹45", "◆12", "●"]);
+    }
+
+    #[test]
+    fn resources_hint_stays_visible_as_the_dashboard_grows() {
+        let s = demo();
+        let view = View::build(&s, "", NOW);
+        for palette in [Palette::Dark, Palette::Mono] {
+            let context = ctx(palette, false);
+            let mut state = UiState::new();
+            for selected in [false, true] {
+                if selected {
+                    key(&mut state, &s, KeyCode::Down);
+                }
+                let mut visible = [false; 2];
+                for w in 40..=220 {
+                    for (i, compact) in [true, false].into_iter().enumerate() {
+                        let area = Rect::new(0, 0, w, 1);
+                        let mut buf = Buffer::empty(area);
+                        draw_footer(&mut buf, area, &view, &state, &context, compact);
+                        let footer = text(&buf).split_whitespace().collect::<Vec<_>>().join(" ");
+                        let shown = footer.contains("R resources");
+                        assert!(!visible[i] || shown, "lost hint at {w} columns: {footer}");
+                        if !compact {
+                            assert!(
+                                !visible[0] || shown,
+                                "lost hint on taller screen at {w}: {footer}"
+                            );
+                        }
+                        if shown {
+                            assert!(footer.contains("coverage gaps") && footer.contains("scan"));
+                        }
+                        visible[i] = shown;
+                    }
+                }
+                assert_eq!(visible, [true; 2]);
+            }
+        }
     }
 
     #[test]
@@ -13864,6 +14068,408 @@ mod tests {
 
     // ---- semantic invariants ----
 
+    fn resources_text(s: &Snapshot, state: &mut UiState, w: u16, h: u16) -> String {
+        let t = text(&render(s, state, w, h));
+        t.split_once("RESOURCES")
+            .unwrap_or_else(|| panic!("{t}"))
+            .1
+            .to_owned()
+    }
+
+    #[test]
+    fn resources_rank_each_process_once_and_keep_the_dashboard_selection() {
+        let mut s = demo();
+        s.helpers[0].cpu_percent = Some(125.0);
+        let mut state = UiState::new();
+        select(&mut state, &s, "Garden planner");
+        state.filter = "garden".into();
+        let original = text(&render(&s, &mut state, 120, 44));
+        key(&mut state, &s, KeyCode::Char('R'));
+        let panel = resources_text(&s, &mut state, 120, 44);
+        assert!(
+            panel.contains("10 hosts") && panel.contains("5 helpers"),
+            "{panel}"
+        );
+        assert_eq!(panel.matches("7700").count(), 1, "{panel}");
+        assert!(
+            panel
+                .lines()
+                .any(|l| l.contains("7700") && l.contains("3 threads") && l.contains("340M")),
+            "{panel}"
+        );
+        let at = |t: &str, pid: &str| {
+            t.find(pid)
+                .unwrap_or_else(|| panic!("missing {pid} in {t}"))
+        };
+        assert!(at(&panel, "7802") < at(&panel, "41230"), "{panel}");
+        assert!(
+            panel
+                .lines()
+                .any(|l| l.contains("7802") && l.contains("helper") && l.contains("125%")),
+            "{panel}"
+        );
+        assert!(
+            panel
+                .lines()
+                .any(|l| l.contains("41230") && l.contains("23.4%") && l.contains("40.0%")),
+            "{panel}"
+        );
+        key(&mut state, &s, KeyCode::Tab);
+        let mem = resources_text(&s, &mut state, 120, 44);
+        assert!(at(&mem, "41230") < at(&mem, "7802"), "{mem}");
+        assert_eq!(
+            key(&mut state, &s, KeyCode::Char('x')),
+            InputResult::Ignored
+        );
+        key(&mut state, &s, KeyCode::Char('R'));
+        assert_eq!(text(&render(&s, &mut state, 120, 44)), original);
+    }
+
+    #[test]
+    fn resources_keep_totals_in_snapshot_order_for_both_sorts() {
+        let mut s = demo();
+        for (i, host) in s.resources.iter_mut().enumerate() {
+            host.cpu_percent = Some([3.1, 3.1, 1.55].get(i).copied().unwrap_or(0.0));
+            host.rss_bytes = (i as u64 + 1) << 20;
+        }
+        for helper in &mut s.helpers {
+            helper.cpu_percent = Some(0.0);
+            helper.rss_bytes = 0;
+        }
+        // Adding these rates in reverse order would round 7.75 down to 7.7.
+        assert!(format_once(&s).contains("cpu 7.8% · mem 55M"));
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        for heading in ["CPU↓", "MEM↓", "CPU↓"] {
+            let panel = resources_text(&s, &mut state, 120, 44);
+            assert!(
+                panel.contains(heading) && panel.contains("CPU 7.8% · MEM 55M"),
+                "{panel}"
+            );
+            key(&mut state, &s, KeyCode::Tab);
+        }
+    }
+
+    #[test]
+    fn resources_show_the_share_next_to_the_ranked_metric() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        for (sort, value, share) in [("CPU↓", "23.4%", "61%"), ("MEM↓", "412M", "13%")] {
+            let panel = resources_text(&s, &mut state, 40, 12);
+            let tokens = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+            let header = panel.lines().find(|line| line.contains(sort)).unwrap();
+            let process = panel.lines().find(|line| line.contains("41230")).unwrap();
+            assert!(
+                tokens(header).contains(&format!("{sort} SHARE")),
+                "{header}"
+            );
+            assert!(
+                tokens(process).contains(&format!("{value} {share}")),
+                "{process}"
+            );
+            key(&mut state, &s, KeyCode::Tab);
+        }
+    }
+
+    #[test]
+    fn resources_leave_space_inside_the_frame_as_it_appears() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        for width in [24, 25, 26, 39, 40, 41] {
+            let panel = resources_text(&s, &mut state, width, 9);
+            let rows = panel.lines().filter(|l| l.trim().starts_with('│'));
+            assert_eq!(rows.clone().count(), 5);
+            for row in rows {
+                let row = row.trim();
+                assert!(
+                    row.starts_with("│ ") && row.ends_with(" │"),
+                    "{width}: {row}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn resources_keep_columns_as_the_table_widens() {
+        let mut wide = demo();
+        wide.helpers[0].owner.pid = 111_112;
+        for s in [&demo(), &wide] {
+            let mut state = UiState::new();
+            key(&mut state, s, KeyCode::Char('R'));
+            let names = [
+                "MEM",
+                "PID",
+                "SHARE",
+                "PEAK CPU",
+                "RECENT CPU",
+                "PROVIDER",
+                "PROCESS",
+                "CPU SHARE",
+            ];
+            let mut visible = HashSet::new();
+            let mut last_mem = 0;
+            for width in 20..=120 {
+                let panel = resources_text(s, &mut state, width, 12);
+                let heading = panel.lines().find(|line| line.contains("CPU↓")).unwrap();
+                let mem = tw(heading.split_once("MEM").unwrap().0);
+                assert!(mem >= last_mem, "MEM moved left at {width}: {heading}");
+                last_mem = mem;
+                for name in names {
+                    if heading.contains(name) {
+                        visible.insert(name);
+                    } else {
+                        assert!(
+                            !visible.contains(&name),
+                            "lost {name} at {width}: {heading}"
+                        );
+                    }
+                }
+            }
+            assert_eq!(visible.len(), names.len());
+        }
+    }
+
+    #[test]
+    fn resources_keep_counts_and_totals_across_the_border_transition() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        for height in [5, 6, 7] {
+            let counts = resources_text(&s, &mut state, 48, height);
+            assert!(
+                counts.contains("10 hosts") && counts.contains("5 helpers"),
+                "{counts}"
+            );
+            let totals = resources_text(&s, &mut state, 60, height);
+            assert!(
+                totals.contains("CPU 38.6%") && totals.contains("MEM 3.1G"),
+                "{totals}"
+            );
+        }
+        let wide = text(&render(&s, &mut state, 180, 44));
+        assert!(wide.lines().next().unwrap().contains("mem 2.5G"), "{wide}");
+        assert!(
+            wide.lines()
+                .any(|line| line.contains("10 hosts + 5 helpers") && line.contains("MEM 3.1G")),
+            "{wide}"
+        );
+    }
+
+    #[test]
+    fn resources_keep_totals_beside_a_three_digit_page() {
+        let s = overflow_at(NOW, 95);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        key(&mut state, &s, KeyCode::End);
+        for width in 65..=70 {
+            let panel = resources_text(&s, &mut state, width, 5);
+            let title = panel.lines().next().unwrap();
+            assert!(
+                title.contains("CPU ") && title.contains("MEM ") && title.contains("100/100"),
+                "{title}"
+            );
+        }
+    }
+
+    #[test]
+    fn resources_keep_columns_when_a_taller_window_adds_a_border() {
+        let mut s = demo();
+        s.resources[0].cpu_percent = Some(125.0);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        key(&mut state, &s, KeyCode::Tab);
+        for width in [24, 29, 34, 39, 40, 41, 46, 60, 75, 80, 90] {
+            let mut header = |height| {
+                resources_text(&s, &mut state, width, height)
+                    .lines()
+                    .find(|line| line.contains("MEM↓"))
+                    .unwrap()
+                    .trim_matches([' ', '│'])
+                    .to_owned()
+            };
+            assert_eq!(header(6), header(7), "{width} columns");
+        }
+    }
+
+    #[test]
+    fn resources_distinguish_a_trace_from_zero_in_totals_shares_and_peaks() {
+        let s = export::with_small_resources(demo());
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        let cpu = resources_text(&s, &mut state, 120, 44);
+        assert!(cpu.contains("CPU <0.1% · MEM <1K"), "{cpu}");
+        let host = cpu.lines().find(|line| line.contains("41230")).unwrap();
+        assert_eq!(host.matches("<0.1%").count(), 2, "{host}");
+        assert!(host.contains("100%") && host.contains("<1K"), "{host}");
+        let idle = cpu.lines().find(|line| line.contains("3812")).unwrap();
+        assert!(idle.contains("0.0%") && idle.contains("0M"), "{idle}");
+        let compact = resources_text(&s, &mut state, 20, 5);
+        assert!(
+            compact.contains("<0.1%") && compact.contains("<1K"),
+            "{compact}"
+        );
+        key(&mut state, &s, KeyCode::Tab);
+        let mem = resources_text(&s, &mut state, 120, 44);
+        assert!(
+            mem.lines().any(|line| line.contains("41230")
+                && line.contains("<1K")
+                && line.contains("100%")),
+            "{mem}"
+        );
+        let report = format_once(&s);
+        assert!(
+            report.contains("<0.1%") && report.contains("<1K"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn resources_keep_missing_cpu_distinct_from_zero_after_refresh() {
+        let mut s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        let before = resources_text(&s, &mut state, 100, 46);
+        assert!(before.find("41230").unwrap() < before.find("3812").unwrap());
+        assert!(
+            before.contains("CPU SHARE") && before.contains("CPU 38.6%"),
+            "{before}"
+        );
+        assert!(
+            before
+                .lines()
+                .any(|l| l.contains("41230") && l.contains("61%")),
+            "{before}"
+        );
+        s.resources[0].cpu_percent = None;
+        s.resources[0].cpu_history.clear();
+        state.reconcile(&s, NOW);
+        let after = resources_text(&s, &mut state, 100, 46);
+        assert!(after.contains("CPU —"), "{after}");
+        let columns = before
+            .lines()
+            .find(|line| line.contains("CPU SHARE"))
+            .unwrap();
+        assert!(after.lines().any(|line| line == columns), "{after}");
+        let first = resources_text(&export::without_cpu_rates(demo()), &mut state, 100, 46);
+        assert!(first.lines().any(|line| line == columns), "{first}");
+        assert!(
+            after.find("41230").unwrap() > after.find("3812").unwrap(),
+            "{after}"
+        );
+        assert!(
+            after
+                .lines()
+                .any(|l| l.contains("41230") && l.contains('—') && !l.contains("0.0%")),
+            "{after}"
+        );
+        assert!(
+            after
+                .lines()
+                .any(|l| l.contains("3812") && l.contains("0.0%") && l.contains('—')),
+            "{after}"
+        );
+        s.agents.clear();
+        s.resources.clear();
+        s.helpers.clear();
+        state.reconcile(&s, NOW);
+        let empty = resources_text(&s, &mut state, 60, 16);
+        assert!(empty.contains("No processes"), "{empty}");
+    }
+
+    #[test]
+    fn resources_share_counts_helpers_and_peak_uses_only_recent_known_rates() {
+        let mut s = demo();
+        s.resources[0].cpu_history.insert(0, 900.0);
+        for r in &mut s.resources {
+            r.cpu_percent = Some(0.0);
+        }
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        let idle = resources_text(&s, &mut state, 120, 44);
+        assert!(
+            idle.contains("CPU 0.0%")
+                && idle.contains("CPU SHARE")
+                && idle
+                    .lines()
+                    .any(|l| l.contains("41230") && l.contains('—') && !l.contains(" 0%")),
+            "{idle}"
+        );
+        assert!(!idle.contains("900%") && idle.contains("40.0%"), "{idle}");
+
+        s.resources[0].cpu_percent = Some(0.2);
+        s.helpers[0].cpu_percent = Some(125.0);
+        let busy = resources_text(&s, &mut state, 120, 44);
+        assert!(busy.contains("CPU 125%"), "{busy}");
+        assert!(
+            busy.lines()
+                .any(|l| l.contains("7802") && l.contains(">99%")),
+            "{busy}"
+        );
+        assert!(
+            busy.lines()
+                .any(|l| l.contains("41230") && l.contains("<1%")),
+            "{busy}"
+        );
+        key(&mut state, &s, KeyCode::Tab);
+        let mem = resources_text(&s, &mut state, 120, 44);
+        assert!(mem.contains("MEM SHARE"), "{mem}");
+        assert!(
+            mem.lines()
+                .any(|l| l.contains("41230") && l.contains("13%")),
+            "{mem}"
+        );
+    }
+
+    #[test]
+    fn resources_keep_headings_visible_and_sort_from_the_top() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        let panel = resources_text(&s, &mut state, 60, 9);
+        assert!(
+            panel.contains("CPU") && panel.contains("MEM") && panel.contains("41230"),
+            "{panel}"
+        );
+        key(&mut state, &s, KeyCode::End);
+        let bottom = resources_text(&s, &mut state, 60, 9);
+        assert!(
+            bottom.contains("CPU") && bottom.contains("MEM") && !bottom.contains("41230"),
+            "{bottom}"
+        );
+        key(&mut state, &s, KeyCode::Tab);
+        let top = resources_text(&s, &mut state, 60, 9);
+        assert!(top.contains("41230") && top.contains("412M"), "{top}");
+        key(&mut state, &s, KeyCode::Esc);
+        assert_eq!(state.panel, Panel::None);
+    }
+
+    #[test]
+    fn resources_page_over_processes_without_counting_the_header() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        let page = |state: &mut UiState, range: &str| {
+            let view = resources_text(&s, state, 40, 9);
+            assert!(view.contains(range) && view.contains("PROCESS"), "{view}");
+            view
+        };
+        let first = page(&mut state, "1–4 of 15");
+        key(&mut state, &s, KeyCode::PageDown);
+        let second = page(&mut state, "4–7 of 15");
+        assert!(first.contains("5520") && second.contains("5520"));
+        key(&mut state, &s, KeyCode::PageUp);
+        assert_eq!(page(&mut state, "1–4 of 15"), first);
+        key(&mut state, &s, KeyCode::End);
+        key(&mut state, &s, KeyCode::Tab);
+        let by_mem = page(&mut state, "1–4 of 15");
+        assert!(by_mem.contains("MEM↓"), "{by_mem}");
+        key(&mut state, &s, KeyCode::End);
+        let last = resources_text(&s, &mut state, 20, 5);
+        assert!(last.contains("Tab") && last.contains("15/15"), "{last}");
+    }
+
     #[test]
     fn shared_host_numbers_appear_once_and_totals_sum_owners() {
         let s = demo();
@@ -15217,7 +15823,10 @@ mod tests {
             assert!(shown.contains(state), "missing {state}");
         }
         assert!(s.agents.iter().any(|a| a.shared_with.is_some()));
-        assert_eq!(view.host_roots.values().filter(|&&n| n == 3).count(), 1);
+        assert_eq!(
+            view.hosts.values().filter(|host| host.threads == 3).count(),
+            1
+        );
         assert!(
             s.agents
                 .iter()
