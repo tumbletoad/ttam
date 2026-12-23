@@ -3005,13 +3005,9 @@ fn cpu_text(cpu: Option<f32>) -> String {
     cpu.map_or_else(|| "—".into(), |cpu| format!("{}%", percent(cpu)))
 }
 
-/// The CPU of every hosting process together: unknown while any of them
-/// has no rate, since a sum without it would read as the whole.
-fn total_cpu(resources: &[ResourceUsage]) -> Option<f32> {
-    resources
-        .iter()
-        .map(|r| r.cpu_percent.map(|cpu| cpu.max(0.0)))
-        .sum()
+/// A missing rate makes the total unknown. A partial sum would read as the whole.
+fn total_cpu(rates: impl Iterator<Item = Option<f32>>) -> Option<f32> {
+    rates.map(|rate| rate.map(|cpu| cpu.max(0.0))).sum()
 }
 
 /// `claude-opus-5-5` → `opus-5.5`; dates drop, `[1m]` stays.
@@ -3608,7 +3604,7 @@ fn summary(
     }
     let mut resources: Vec<Stat> = Vec::new();
     if !s.resources.is_empty() {
-        let cpu = total_cpu(&s.resources);
+        let cpu = total_cpu(s.resources.iter().map(|r| r.cpu_percent));
         let mem = s
             .resources
             .iter()
@@ -7488,7 +7484,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     if snapshot.resources.is_empty() {
         let _ = writeln!(out, "resources: not measured");
     } else {
-        let cpu = total_cpu(&snapshot.resources);
+        let cpu = total_cpu(snapshot.resources.iter().map(|r| r.cpu_percent));
         let mem = snapshot
             .resources
             .iter()

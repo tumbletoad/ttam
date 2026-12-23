@@ -150,18 +150,18 @@ Missing data is unavailable, never zero. A window past its reset no longer shows
 
 ### Resources
 
-Press `R` to see which processes are busiest. Tab switches between CPU and resident memory.
-The list includes every agent process and helper, even when AGENTS is filtered. A shared server
-appears once with its thread count. Press `R` or Esc to return to the same selection.
+Press `R` to see the busiest hosts and helpers, even when AGENTS is filtered. A host is a
+process running one or more agents. A shared server appears once with its thread count.
+Tab switches between CPU and resident memory. Press `R` or Esc to return to the same selection.
 
 SHARE shows how much each process contributes to the selected total, including helpers. The
-dashboard summary counts agent processes only. A dash in SHARE means the total is zero or a rate is
-missing. On narrow screens, `h` marks a helper.
+dashboard summary counts hosts only. A dash in SHARE means the total is zero or a rate is missing.
+On narrow screens, `h` marks a helper.
 
 CPU is a percentage of one core and can exceed 100%. A small positive rate that would round to
 zero reads `<0.1%`. RECENT CPU and PEAK CPU cover up to 12 known
 readings since the last collection gap. The charts share a scale, newest reading on the right.
-The history skips missing readings and is available for agent processes only.
+The history skips missing readings and is available for hosts only.
 
 ### Layout
 

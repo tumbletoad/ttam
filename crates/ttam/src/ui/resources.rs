@@ -110,7 +110,7 @@ impl Process<'_> {
     }
 }
 
-fn ranked<'a>(view: &View<'a>, order: Order) -> Vec<Process<'a>> {
+fn processes<'a>(view: &View<'a>) -> Vec<Process<'a>> {
     let hosts = view.s.resources.iter().map(|r| Process {
         key: r.owner,
         cpu: r.cpu_percent,
@@ -123,7 +123,10 @@ fn ranked<'a>(view: &View<'a>, order: Order) -> Vec<Process<'a>> {
         memory: h.rss_bytes,
         source: Source::Helper(h),
     });
-    let mut rows: Vec<_> = hosts.chain(helpers).collect();
+    hosts.chain(helpers).collect()
+}
+
+fn rank(rows: &mut [Process<'_>], order: Order) {
     // Known zero outranks a missing rate. Break ties deterministically
     // even when a new collection lists the processes in another order.
     rows.sort_unstable_by(|a, b| {
@@ -136,7 +139,6 @@ fn ranked<'a>(view: &View<'a>, order: Order) -> Vec<Process<'a>> {
             .then_with(|| cmp(order.other()))
             .then(a.key.cmp(&b.key))
     });
-    rows
 }
 
 #[derive(Clone, Copy)]
@@ -162,7 +164,6 @@ impl Table {
     fn new(rows: &[Process<'_>], order: Order, width: usize) -> Self {
         let total: Option<f64> = rows.iter().map(|p| order.amount(p)).sum();
         let total = total.filter(|&sum| sum > 0.0);
-        let gap = if width >= 55 { 2 } else { 1 };
         // A rate just below 100 can round to "100.0%", wider than "125%".
         let fastest = rows.iter().filter_map(|p| p.cpu).reduce(f32::max);
         let cpu = cpu_text(fastest)
@@ -192,26 +193,36 @@ impl Table {
             .copied()
             .reduce(f32::max);
 
-        // Reserve room to identify a process before adding more metrics.
-        let mut free = width.saturating_sub(cpu + memory + 2 * gap);
-        let name_min = if width < 46 { 10 } else { 17 };
-        let mut take = |cells| {
-            if free >= cells + gap + name_min {
-                free -= cells + gap;
-                cells
-            } else {
-                0
+        // Add columns in priority order, with one gap each. Skipping a
+        // wide column for a narrower one would drop the latter on resize.
+        let mut gaps = 2;
+        let mut free = width.saturating_sub(cpu + memory + gaps);
+        let mut fits = true;
+        let mut take = |cells, name_min| {
+            fits &= free >= cells + 1 + name_min;
+            if !fits {
+                return 0;
             }
+            free -= cells + 1;
+            gaps += 1;
+            cells
         };
-        let pid = take(pid);
+        let pid = take(pid, 10);
         // Keep the table still when one new process has no CPU rate yet.
-        let mut share = take(5);
+        let mut share = take(5, 10);
         let hosts = rows.iter().any(|row| matches!(row.source, Source::Host(_)));
-        let peak = if hosts { take(8) } else { 0 };
-        let recent = if hosts { take(READINGS) } else { 0 };
-        let app = take(app);
-        // Add bars only after every column fits, so they stay as the window grows.
-        if app > 0 && share > 0 && free >= name_min + 6 {
+        let peak = if hosts { take(8, 10) } else { 0 };
+        let name_min = 17;
+        let recent = if hosts { take(READINGS, name_min) } else { 0 };
+        let app = take(app, name_min);
+        // Only spend spare cells on wider gaps and then on bars.
+        let gap = if free >= name_min + gaps {
+            free -= gaps;
+            2
+        } else {
+            1
+        };
+        if app > 0 && gap == 2 && free >= name_min + 6 {
             let extra = (free - name_min).min(10);
             share += extra;
             free -= extra;
@@ -332,7 +343,7 @@ pub(super) fn draw(
     ctx: &ViewContext,
 ) {
     let t = ctx.theme;
-    let rows = ranked(view, order);
+    let mut rows = processes(view);
     let width = panel_rects(rect).1.width as usize;
     let s = view.s;
     if rows.is_empty() {
@@ -351,6 +362,8 @@ pub(super) fn draw(
         );
         return;
     }
+    // Sum hosts in snapshot order, then helpers. Ranking first could
+    // change the rounded total when switching between CPU and memory.
     let table = Table::new(&rows, order, width);
     let mut title = card_title(t, "RESOURCES", None);
     let counts = format!(
@@ -360,7 +373,7 @@ pub(super) fn draw(
     );
     if width >= 48 && width_of(&title) + tw(&counts) <= width {
         title.push(seg(counts, t.s(Role::Subtle)));
-        let total: Option<f32> = rows.iter().map(|p| p.cpu).sum();
+        let total = total_cpu(rows.iter().map(|p| p.cpu));
         let mem = rows
             .iter()
             .fold(0u64, |sum, p| sum.saturating_add(p.memory));
@@ -375,6 +388,7 @@ pub(super) fn draw(
         ));
         title.push(seg(format!(" {}", order.other().label()), t.s(Role::Dim)));
     }
+    rank(&mut rows, order);
     let (area, win) = scroll_area(
         buf,
         rect,
