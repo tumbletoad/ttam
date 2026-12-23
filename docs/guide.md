@@ -292,8 +292,9 @@ on CPU or MEM in its first line sorts it.
 
 Press `P` to see which project the last hour went to, across agent apps and accounts, even when
 AGENTS is filtered. Each line adds up the sessions of one folder: how long they worked and waited
-for you, and the tokens they wrote. A worktree counts for its repository. Tab sorts by tokens
-instead, and SHARE follows the column marked ↓. Press `P` or Esc to return.
+for you, and the tokens they wrote. A folder in a worktree counts for the same folder of its
+repository, and a folder below another one has its own line. Tab sorts by tokens instead, and SHARE
+follows the column marked ↓. Press `P` or Esc to return.
 
 AGENTS says what the project's agents do now, as in [resources](#resources). The times and tokens are
 those of the [timeline](#timeline): a session that has ended is no longer in them.

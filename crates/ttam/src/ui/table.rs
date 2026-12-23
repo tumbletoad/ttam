@@ -503,6 +503,9 @@ pub(super) fn draw_table(
             block = block.title_bottom(Line::from_iter(marks.chain([Span::raw(" ")])));
         }
     }
+    if state.on_dashboard() {
+        keys.push(("P", "projects".into()));
+    }
     noted(block, t, &keys, place.as_deref(), room, bordered).render(frame, buf);
 }
 

@@ -226,13 +226,17 @@ pub(super) fn axis(cells: usize) -> String {
     axis.chars().take(end).chain("now".chars()).collect()
 }
 
-/// A time in WORKED or WAITED. None at all beside a state not known is no
-/// zero.
-fn time_seg(ms: u64, unknown: bool, role: Role, t: Theme) -> Seg {
+/// The time in a state. None at all beside a state not known is no zero.
+fn known(ms: u64, unknown: bool) -> Option<u64> {
+    (ms > 0 || !unknown).then_some(ms)
+}
+
+/// A time in WORKED or WAITED.
+fn time_seg(ms: Option<u64>, role: Role, t: Theme) -> Seg {
     match ms {
-        0 if unknown => seg("?", t.s(Role::Shade)),
-        0 => seg("0", t.s(Role::Shade)),
-        ms => seg(age(ms), t.s(role)),
+        None => seg("?", t.s(Role::Shade)),
+        Some(0) => seg("0", t.s(Role::Shade)),
+        Some(ms) => seg(age(ms), t.s(role)),
     }
 }
 
@@ -277,8 +281,8 @@ pub(super) struct Timeline {
 /// What sessions did in the hour. What each wrote has its subagents' part.
 #[derive(Default)]
 pub(super) struct Together {
-    pub(super) worked: u64,
-    pub(super) waited: u64,
+    worked: u64,
+    waited: u64,
     /// Some of it is not known.
     unsure: bool,
     pub(super) wrote: Option<u64>,
@@ -304,6 +308,14 @@ impl Together {
         }
     }
 
+    pub(super) fn worked(&self) -> Option<u64> {
+        known(self.worked, self.unsure)
+    }
+
+    pub(super) fn waited(&self) -> Option<u64> {
+        known(self.waited, self.unsure)
+    }
+
     /// How much of the hour the tokens are counted in, if not all.
     pub(super) fn counted(&self) -> Option<String> {
         (self.wrote.is_some() && self.counted < HOUR_MS).then(|| age(self.counted))
@@ -312,8 +324,8 @@ impl Together {
     /// WORKED, WAITED and WROTE.
     pub(super) fn segs(&self, t: Theme) -> [Seg; 3] {
         [
-            time_seg(self.worked, self.unsure, Role::Green, t),
-            time_seg(self.waited, self.unsure, Role::Yellow, t),
+            time_seg(self.worked(), Role::Green, t),
+            time_seg(self.waited(), Role::Yellow, t),
             wrote_seg(self.wrote, t),
         ]
     }
@@ -350,8 +362,8 @@ impl Timeline {
             });
             let hour = Hour {
                 strip: marks.collect(),
-                worked: time_seg(work, unknown, Role::Green, t),
-                waited: time_seg(wait, unknown, Role::Yellow, t),
+                worked: time_seg(known(work, unknown), Role::Green, t),
+                waited: time_seg(known(wait, unknown), Role::Yellow, t),
                 wrote: wrote_seg(agent.usage.output_last_hour, t),
             };
             rows.insert(row.index, hour);

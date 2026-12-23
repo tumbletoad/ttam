@@ -1,6 +1,6 @@
 //! The project panel: what the sessions of each project did in the last hour,
-//! across agent apps and accounts. A worktree counts for its repository. Like
-//! the resource panel it leaves out the filter.
+//! across agent apps and accounts. Like the resource panel it leaves out the
+//! filter.
 
 use super::{
     ViewContext,
@@ -46,13 +46,13 @@ impl Order {
 
     fn amount(self, spent: &Together) -> Option<u64> {
         match self {
-            Self::Worked => Some(spent.worked),
+            Self::Worked => spent.worked(),
             Self::Wrote => spent.wrote,
         }
     }
 }
 
-/// The repository or folder of a session, whatever branch it is on.
+/// The folder of a session, in a worktree the same one of its repository.
 fn folder(agent: &Agent) -> Option<&str> {
     agent.worktree_of.as_deref().or(agent.project.as_deref())
 }
@@ -133,7 +133,9 @@ impl<'a> List<'a> {
         let room = width
             .min(usize::from(rect.width).saturating_sub(page.len() + 1))
             .saturating_sub(width_of(&title));
-        let sums = sums(rows.len(), all, room, t);
+        // How many the sessions without a folder belong to is not known.
+        let named = rows.iter().filter(|row| row.folder.is_some()).count();
+        let sums = sums(named, all, room, t);
         if sums.is_empty() {
             let tab = if width < 24 { " Tab" } else { " · Tab" };
             title.push(seg(tab, t.s(Role::Dim)));
@@ -161,7 +163,7 @@ fn rank(rows: &mut [Project<'_>], order: Order) {
         let cmp = |by: Order| by.amount(&b.spent).cmp(&by.amount(&a.spent));
         cmp(order)
             .then_with(|| cmp(order.other()))
-            .then_with(|| b.spent.waited.cmp(&a.spent.waited))
+            .then_with(|| b.spent.waited().cmp(&a.spent.waited()))
             .then_with(|| a.folder.cmp(&b.folder))
     });
 }
@@ -320,16 +322,17 @@ impl Table {
     }
 }
 
-/// What the heading adds: how many projects there are and what their sessions
+/// What the heading adds: how many projects have a name and what all sessions
 /// did together, as far as it fits.
-fn sums(rows: usize, all: &Together, room: usize, t: Theme) -> Vec<Seg> {
+fn sums(named: usize, all: &Together, room: usize, t: Theme) -> Vec<Seg> {
     let dim = |text: &str| seg(text, t.s(Role::Dim));
-    let count = seg(
-        format!(" · {}", plural(rows, "project", "projects")),
-        t.s(Role::Subtle),
-    );
+    let mut short = Vec::new();
+    if named > 0 {
+        let count = plural(named, "project", "projects");
+        short.push(seg(format!(" · {count}"), t.s(Role::Subtle)));
+    }
     let [worked, waited, wrote] = all.segs(t);
-    let short = vec![count, dim(" · worked "), worked, dim(" · waited "), waited];
+    short.extend([dim(" · worked "), worked, dim(" · waited "), waited]);
     let mut long = short.clone();
     long.extend([dim(" · wrote "), wrote]);
     long.extend(all.counted().map(|age| dim(&format!(" in {age}"))));

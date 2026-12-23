@@ -71,7 +71,7 @@ fn projects_add_up_sessions_of_every_app_and_worktrees_by_their_repository() {
     key(&mut state, &s, KeyCode::Char('P'));
     let shown = panel(&s, &mut state, 120, 44);
     assert!(
-        shown[0].starts_with("· 3 projects · worked 47m · waited 5m · wrote 16k in 23m"),
+        shown[0].starts_with("· 2 projects · worked 47m · waited 5m · wrote 16k in 23m"),
         "{shown:?}"
     );
     let rows = [
@@ -93,6 +93,38 @@ fn projects_add_up_sessions_of_every_app_and_worktrees_by_their_repository() {
     assert!(shown[4].contains("0 — — 0 ○ idle 1h"), "{shown:?}");
     key(&mut state, &s, KeyCode::Char('P'));
     assert_eq!(text(&render(&s, &mut state, 120, 44)), before);
+}
+
+/// An hour that TTAM knows nothing of is no idle one, and nobody knows whether
+/// sessions without a folder have the same project.
+#[test]
+fn projects_claim_nothing_of_what_is_not_known() {
+    use Activity::*;
+    let mut rows = [
+        ("ttam-ui", None, &[(Working, 20)][..], Some(1_000)),
+        ("API documentation", None, &[(Idle, 60)], Some(1_000)),
+    ];
+    let mut state = UiState::new();
+    key(&mut state, &demo(), KeyCode::Char('P'));
+    let shown = panel(&placed(&rows), &mut state, 120, 44);
+    assert!(shown[0].starts_with("· worked 20m"), "{shown:?}");
+    assert!(shown[2].ends_with("2 no folder recorded │"), "{shown:?}");
+    rows[0].1 = Some("/src/working");
+    rows[1].1 = Some("/src/idle");
+    let unknown = ("Garden planner", None, &[(Unknown, 60)][..], Some(9_000));
+    let s = placed(&[rows[0], rows[1], unknown]);
+    let shown = panel(&s, &mut state, 120, 44);
+    assert!(
+        shown[0].starts_with("· 2 projects · worked 20m"),
+        "{shown:?}"
+    );
+    for (row, starts) in shown[2..].iter().zip([
+        "│ 20m ━━━━━━━━━━ 100% 1.0k 0 ",
+        "│ 0 ━━━━━━━━━━ 0% 1.0k 0 ",
+        "│ ? — 9.0k ? ",
+    ]) {
+        assert!(row.starts_with(starts), "{shown:?}");
+    }
 }
 
 /// Agent apps spell the drive and the separators of one folder differently.
