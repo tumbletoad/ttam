@@ -52,6 +52,12 @@ const ACTIVITIES = new Set(["working", "waiting", "shell", "idle", "suspended", 
 /** An activity as a state. One this page does not know is unknown. @param {string} activity @returns {Shown} */
 export const stateOf = (activity) => (ACTIVITIES.has(activity) ? /** @type {Shown} */ (activity) : "unknown");
 
+/** Whether a time is known and long ago. @param {number | null} at @param {number} atMs @param {number} quietAfterMs */
+const isLongAgo = (at, atMs, quietAfterMs) => at !== null && atMs - at >= quietAfterMs;
+
+/** The newest record of an agent: what it did, or a model call or output that was counted. Null where what it did last is not known. @param {Agent} agent */
+const recordedAt = ({ last_activity_ms: last, usage }) => (last === null ? null : Math.max(last, usage.observed_at_ms ?? 0, usage.context_observed_at_ms ?? 0));
+
 /**
  * The state a row shows. An activity this page does not know is unknown, and
  * no rule of the terminal reads it: the quiet rule knows only the values the
@@ -64,7 +70,7 @@ export const stateOf = (activity) => (ACTIVITIES.has(activity) ? /** @type {Show
 export function shownOf(agent, atMs, quietAfterMs) {
   const { activity } = agent;
   if (!ACTIVITIES.has(activity)) return "unknown";
-  const silent = agent.last_activity_ms !== null && atMs - agent.last_activity_ms >= quietAfterMs;
+  const silent = isLongAgo(agent.last_activity_ms, atMs, quietAfterMs);
   // Display only: liveness and the counts of verified rows never change.
   if ((activity === "working" || activity === "unknown") && agent.liveness === "reported" && silent) return "quiet";
   return stateOf(activity);
@@ -238,6 +244,13 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs) {
     return parent === index ? undefined : parent;
   };
   const agentAt = (/** @type {number} */ index) => /** @type {Agent} */ (agents[index]);
+  // The agents of which something was recorded lately, or of one below them.
+  const heard = new Set();
+  agents.forEach((agent, index) => {
+    if (isLongAgo(recordedAt(agent), atMs, quietAfterMs)) return;
+    for (let i = /** @type {number | undefined} */ (index); i !== undefined && !heard.has(i); i = parentOf(i)) heard.add(i);
+  });
+  const silent = shown.map((shown, index) => shown === "working" && !heard.has(index));
   const isRoot = agents.map((_, index) => parentOf(index) === undefined);
   const parentOwner = agents.map((_, index) => {
     const parent = parentOf(index);
@@ -342,7 +355,7 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs) {
     }
   }
 
-  return { snapshot, providers, shown, isRoot, hostRoots, resources, surface, lines, alike, owned };
+  return { snapshot, providers, shown, silent, isRoot, hostRoots, resources, surface, lines, alike, owned };
 }
 
 /** The cells that a folder and a branch each have at least where PROJECT shows both (app.css). */
@@ -445,8 +458,8 @@ export function nameSegs(table, row) {
   return segs;
 }
 
-/** @param {number} ago */
-const lastAgeRole = (ago) => (ago < 10_000 ? "green" : ago < 300_000 ? "text" : "subtle");
+/** @param {number} ago @param {boolean} silent */
+const lastAgeRole = (ago, silent) => (silent ? "orange" : ago < 10_000 ? "green" : ago < 300_000 ? "text" : "subtle");
 /** CPU percentages under 1% recede. @param {number} cpu An f32. */
 const cpuRole = (cpu) => (cpu >= 1 ? "text" : "dim");
 
@@ -594,7 +607,7 @@ function cellOf(table, plan, row, column, at) {
       const segs =
         agent.last_activity_ms === null
           ? [seg("—".padStart(plan.lastAge), "shade")]
-          : [seg(age(at.atMs - agent.last_activity_ms).padStart(plan.lastAge), lastAgeRole(Math.max(at.atMs - agent.last_activity_ms, 0)))];
+          : [seg(age(at.atMs - agent.last_activity_ms).padStart(plan.lastAge), lastAgeRole(Math.max(at.atMs - agent.last_activity_ms, 0), table.silent[row.index] === true))];
       if (agent.last_tool === null) return left(segs);
       return { ...left([...segs, blank("  "), seg(toolLabel(agent.last_tool), shown === "working" ? "purple" : "subtle")]), short: segs };
     }
