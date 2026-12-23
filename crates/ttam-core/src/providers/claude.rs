@@ -33,10 +33,11 @@ const MAX_DEPTH: usize = 16;
 // A child's original header is separate from its recent activity sample.
 const RECENT_BYTES: usize = 48 * 1024;
 const STREAM_READ_BYTES: usize = 64 * 1024;
-/// Workflow journal `result` lines carry each member's structured result
-/// (observed up to 88 KiB on 2026-11-14), and a journal supports a claim only
-/// when every line was decoded.
-const MAX_JOURNAL_RECORD: usize = 1024 * 1024;
+/// The longest line that a stream keeps to decode. A call that writes a file
+/// carries all of it. Workflow journal `result` lines carry each member's
+/// structured result (observed up to 88 KiB on 2026-11-14), and a journal
+/// supports a claim only when every line was decoded.
+const MAX_LINE: usize = 1024 * 1024;
 /// A journal must be read to its end before it supports any claim, so it may
 /// read more per cycle than a transcript's recent sample.
 const JOURNAL_READ_BYTES: usize = 256 * 1024;
@@ -2942,6 +2943,11 @@ impl TimedRead {
     }
 }
 
+/// Whether a stream reads that much in order from its own share of a pass.
+fn fits(backlog: u64, budget: &Budget) -> bool {
+    backlog <= budget.remaining.max(MAX_RECORD + 1) as u64
+}
+
 struct HeaderReader<'a> {
     file: &'a mut File,
     budget: &'a mut TimedRead,
@@ -3376,7 +3382,9 @@ struct Stream {
     skipping: bool,
     tail: ConsumedTail,
     state: StreamData,
+    /// The newest calls by ID, and the sum of those before them.
     messages: HashMap<String, MessageUsage>,
+    forgotten: Counts,
     /// When the newest call or compaction so far was, or the newest record of
     /// the first reading. A call with a new ID that is no newer is a copy: a
     /// compaction writes calls again after its boundary, with their old times
@@ -3512,6 +3520,7 @@ impl Stream {
             tail: ConsumedTail::default(),
             state: StreamData::default(),
             messages: HashMap::new(),
+            forgotten: Counts::default(),
             newest_at: None,
             baseline_end: None,
             output_since_start: 0,
@@ -3604,6 +3613,7 @@ impl Stream {
         self.tail = ConsumedTail::default();
         self.state = StreamData::default();
         self.messages.clear();
+        self.forgotten = Counts::default();
         self.newest_at = None;
         self.baseline_end = None;
         self.message_order = 0;
@@ -3829,14 +3839,29 @@ impl Stream {
         }
         // The entire first observed file is baseline, even when a partial
         // record or bounded read postpones decoding it until another poll.
-        let baseline_end = *self.baseline_end.get_or_insert(meta.len());
+        let baseline_end = *self.baseline_end.get_or_insert_with(|| {
+            // The calls it holds count nothing. Where a reader had this file
+            // before, some of them can be new.
+            self.output_written.skip();
+            meta.len()
+        });
         if defer_activity {
             if self.offset < meta.len() {
                 warn(out, "child transcript activity deferred by the read budget");
             }
             return;
         }
+        let len = meta.len();
         if !matches!(self.kind, StreamKind::Journal) {
+            // A burst after the first reading is read in order, as far as the
+            // home's allowance goes: a large tool result must not hide the
+            // calls beside it.
+            if self.offset >= baseline_end && !fits(len - self.offset, budget) {
+                startup.history.spend(|read| {
+                    let until = Some(read.deadline);
+                    self.read_lines(&mut file, len, &mut read.remaining, until, out);
+                });
+            }
             // Original child identity has a separate streaming probe. Activity
             // and usage always start from the recent bounded observation range.
             // Records are complete up to here; a partial one starts here.
@@ -3845,64 +3870,12 @@ impl Stream {
             } else {
                 self.offset.saturating_sub(self.partial.len() as u64)
             };
-            if let Some(start) = self.jump_recent(&mut file, meta.len(), budget, out) {
+            if let Some(start) = self.jump_recent(&mut file, len, budget, out) {
+                self.output_written.skip();
                 self.skip_history(covers, start);
             }
         }
-        if file.seek(SeekFrom::Start(self.offset)).is_err() {
-            self.read_failed();
-            return;
-        }
-        let record_limit = match self.kind {
-            StreamKind::Journal => MAX_JOURNAL_RECORD,
-            _ => MAX_RECORD,
-        };
-        let mut buffer = [0_u8; 8192];
-        while budget.remaining > 0 && self.offset < meta.len() {
-            let take = buffer
-                .len()
-                .min(budget.remaining)
-                .min((meta.len() - self.offset) as usize);
-            let n = match file.read(&mut buffer[..take]) {
-                Ok(0) | Err(_) => {
-                    self.read_failed();
-                    warn(out, "stream read failed");
-                    break;
-                }
-                Ok(n) => n,
-            };
-            budget.remaining -= n;
-            let chunk_start = self.offset;
-            self.offset += n as u64;
-            for (index, &byte) in buffer[..n].iter().enumerate() {
-                if byte == b'\n' {
-                    if self.skipping && self.jump_skip {
-                        // The cut fell inside this record. Let the backwards
-                        // search read it whole instead of losing it.
-                        if self.bootstrap_from.is_some() {
-                            self.bootstrap_from = Some(chunk_start + index as u64 + 1);
-                        }
-                        self.jump_skip = false;
-                    } else if !self.skipping && !self.partial.is_empty() {
-                        let line = std::mem::take(&mut self.partial);
-                        let record_start = chunk_start + index as u64 - line.len() as u64;
-                        self.record(&line, record_start >= baseline_end, out);
-                    }
-                    self.partial.clear();
-                    self.skipping = false;
-                } else if !self.skipping {
-                    if self.partial.len() < record_limit {
-                        self.partial.push(byte);
-                    } else {
-                        self.partial.clear();
-                        self.skipping = true;
-                        self.state.invalid = true;
-                        warn(out, "oversized stream record skipped; coverage is partial");
-                    }
-                }
-            }
-            self.tail.extend(chunk_start, &buffer[..n]);
-        }
+        self.read_lines(&mut file, len, &mut budget.remaining, None, out);
         // The first reading reads only the end of a long file, so a copy can
         // be of a call that it did not read. All its records are older.
         if self.offset <= baseline_end {
@@ -3927,6 +3900,71 @@ impl Stream {
                 .spend(|budget| self.bootstrap_search(&mut file, from, budget, out))
         {
             self.bootstrap_from = None;
+        }
+    }
+
+    /// Takes in what follows the last byte read, up to `len`, as far as
+    /// `remaining` bytes and the time go.
+    fn read_lines(
+        &mut self,
+        file: &mut File,
+        len: u64,
+        remaining: &mut usize,
+        until: Option<Instant>,
+        out: &mut ProviderResult,
+    ) {
+        if file.seek(SeekFrom::Start(self.offset)).is_err() {
+            self.read_failed();
+            return;
+        }
+        let mut buffer = [0_u8; 8192];
+        let spent =
+            |remaining| remaining == 0 || until.is_some_and(|until| Instant::now() >= until);
+        while !spent(*remaining) && self.offset < len {
+            let take = buffer
+                .len()
+                .min(*remaining)
+                .min((len - self.offset) as usize);
+            let n = match file.read(&mut buffer[..take]) {
+                Ok(0) | Err(_) => {
+                    self.read_failed();
+                    warn(out, "stream read failed");
+                    break;
+                }
+                Ok(n) => n,
+            };
+            *remaining -= n;
+            let chunk_start = self.offset;
+            self.offset += n as u64;
+            for (index, &byte) in buffer[..n].iter().enumerate() {
+                if byte == b'\n' {
+                    if self.skipping && self.jump_skip {
+                        // The cut fell inside this record. Let the backwards
+                        // search read it whole instead of losing it.
+                        if self.bootstrap_from.is_some() {
+                            self.bootstrap_from = Some(chunk_start + index as u64 + 1);
+                        }
+                        self.jump_skip = false;
+                    } else if !self.skipping && !self.partial.is_empty() {
+                        let line = std::mem::take(&mut self.partial);
+                        let record_start = chunk_start + index as u64 - line.len() as u64;
+                        let is_new = self.baseline_end.is_some_and(|end| record_start >= end);
+                        self.record(&line, is_new, out);
+                    }
+                    self.partial.clear();
+                    self.skipping = false;
+                } else if !self.skipping {
+                    if self.partial.len() < MAX_LINE {
+                        self.partial.push(byte);
+                    } else {
+                        self.partial.clear();
+                        self.skipping = true;
+                        self.state.invalid = true;
+                        warn(out, "oversized stream record skipped; coverage is partial");
+                    }
+                }
+            }
+            self.tail.extend(chunk_start, &buffer[..n]);
         }
     }
 
@@ -4278,7 +4316,7 @@ impl Stream {
         // larger than the bootstrap tail, and tail validation may leave less
         // than one record's allowance this cycle. Preserve its partial bytes
         // across cycles instead of discarding it as an old-history backlog.
-        if len.saturating_sub(self.offset) <= budget.remaining.max(MAX_RECORD + 1) as u64 {
+        if fits(len.saturating_sub(self.offset), budget) {
             return None;
         }
         let span = budget.remaining.min(RECENT_BYTES) as u64;
@@ -4306,6 +4344,16 @@ impl Stream {
         );
         Some(start)
     }
+    /// Keeps only the sum of the oldest call. Records repeat a call at once,
+    /// or after a compaction, which makes it a copy.
+    fn forget_oldest(&mut self) {
+        let oldest = self.messages.iter().min_by_key(|(_, call)| call.order);
+        let oldest = oldest.map(|(id, _)| id.clone());
+        if let Some(call) = oldest.and_then(|id| self.messages.remove(&id)) {
+            self.forgotten.add(&call.counts);
+        }
+    }
+
     fn record(&mut self, line: &[u8], after_baseline: bool, out: &mut ProviderResult) {
         match self.kind {
             StreamKind::RootTranscript | StreamKind::Transcript => {
@@ -4360,12 +4408,7 @@ impl Stream {
                     return;
                 };
                 if self.messages.len() >= MAX_MESSAGES && !self.messages.contains_key(&id) {
-                    self.state.invalid = true;
-                    warn(
-                        out,
-                        "assistant message deduplication limit reached; additional usage omitted",
-                    );
-                    return;
+                    self.forget_oldest();
                 }
                 // Streaming may repeat one message ID (including all 16 content
                 // blocks). Each counter contributes its per-ID maximum once.
@@ -4437,7 +4480,7 @@ impl Stream {
             && !self.identity_unknown
             && self.identity_unknown_len != Some(self.previous_len);
         if !self.messages.is_empty() {
-            let mut sum = Counts::default();
+            let mut sum = self.forgotten.clone();
             for value in self.messages.values() {
                 sum.add(&value.counts);
             }
@@ -5661,7 +5704,7 @@ mod tests {
         );
         // A record over the journal limit still makes the journal unusable.
         let huge = json!({"type":"result","key":"v2:done","agentId":"done",
-            "result":"x".repeat(MAX_JOURNAL_RECORD)});
+            "result":"x".repeat(MAX_LINE)});
         f.unsummarized(
             "wf_big-001",
             &format!("{LAUNCHED}{}{huge}\n{}", started("done"), started("live")),
@@ -6356,6 +6399,16 @@ mod tests {
         }
     }
 
+    /// A pass in which the home's allowance is spent, so the stream skips to
+    /// the end of a burst, and the next, which searches what it skipped.
+    fn skip(stream: &mut Stream, path: &Path) {
+        for mut startup in [history_budget(0), roomy_startup()] {
+            let out = &mut ProviderResult::default();
+            stream.update_scoped(path, &mut small_share(), &mut startup, out);
+        }
+        assert!(stream.bootstrap_from.is_none(), "the search completed");
+    }
+
     #[test]
     fn a_skip_never_exports_readings_taken_before_it_while_its_search_waits() {
         // A stream that was never evicted, for members and roots alike: its
@@ -6438,8 +6491,7 @@ mod tests {
                     &path,
                     &with_effort(call(replayed_id, 2000, "older-model", 100), "low"),
                 );
-                stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-                assert!(stream.bootstrap_from.is_none(), "the search completed");
+                skip(&mut stream, &path);
                 let data = stream.data();
                 assert!(data.history_omitted);
                 assert_eq!(data.usage.context_tokens, Some(777), "{replayed_id}");
@@ -6485,8 +6537,7 @@ mod tests {
             assert_eq!(pending.model, None);
             assert_eq!(pending.effort, None);
             assert_eq!(pending.usage.context_tokens, None);
-            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-            assert!(stream.bootstrap_from.is_none(), "the search completed");
+            skip(&mut stream, &path);
             let done = stream.data();
             assert_eq!(done.model.as_deref(), Some("newest-model"));
             assert_eq!(done.usage.context_tokens, Some(1410));
@@ -6543,8 +6594,7 @@ mod tests {
                 record_start < floor && floor <= record_start + half as u64,
                 "layout"
             );
-            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-            assert!(stream.bootstrap_from.is_none(), "the search completed");
+            skip(&mut stream, &path);
             let data = stream.data();
             assert!(data.history_omitted);
             assert_eq!(data.usage.context_tokens, None);
@@ -6577,8 +6627,7 @@ mod tests {
             let mut burst: Vec<String> = (0..72).map(|i| filler(5000 + i, 60 * 1024)).collect();
             burst.push(call("olde", 2000, "older-model", 200));
             append(&path, &burst.concat());
-            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-            assert!(stream.bootstrap_from.is_none(), "the search completed");
+            skip(&mut stream, &path);
             let data = stream.data();
             assert!(data.history_omitted);
             assert_eq!(data.usage.context_tokens, None);
@@ -7645,14 +7694,104 @@ mod tests {
                 assert_eq!(said, (Some(tokens), Some(tokens)), "{}", burst.len());
             }
         }
-        // Nor where TTAM skipped the calls and reads on at the compaction.
-        let skipped = two("a", "b") + &filler(401 * 60_000, 40 * 1024).repeat(14);
-        let copies = boundary(402 * 60_000, 9_000) + &two("c", "d");
-        for (new, tokens) in [(String::new(), 0), (call_at("new", 403), 10)] {
-            let added = skipped.clone() + &copies + &new;
-            let said = wrote(&[first.clone(), (403, added)]);
-            assert_eq!(said, (Some(tokens), Some(tokens)));
+        // Nor where TTAM skips the calls, or the compaction's boundary.
+        let long = filler(401 * 60_000, 40 * 1024).repeat(2);
+        let boundary = boundary(402 * 60_000, 9_000);
+        for (read, skipped, counted) in [
+            (String::new(), two("a", "b") + &long + &boundary, 0),
+            (two("a", "b"), boundary + &long, 20),
+        ] {
+            for (new, tokens) in [(String::new(), 0), (call_at("new", 403), 10)] {
+                let tmp = tempfile::tempdir().unwrap();
+                let path = tmp.path().join("transcript.jsonl");
+                fs::write(&path, &first.1).unwrap();
+                let mut stream = Stream::new(StreamKind::RootTranscript);
+                for lines in [&read, ""] {
+                    let out = &mut ProviderResult::default();
+                    stream.update(&path, &mut Budget::default(), out);
+                    append(&path, lines);
+                }
+                stream.output_written = Written::default();
+                append(&path, &(skipped.clone() + &two("c", "d") + &new));
+                skip(&mut stream, &path);
+                let data = stream.data();
+                assert_eq!(data.usage.output_since_start, Some(counted + tokens));
+                // And nobody knows how much was in it.
+                let hour = data.output_written.unwrap().hour(403 * 60_000);
+                assert_eq!(hour, (tokens, Some(0)));
+            }
         }
+    }
+
+    /// Nor does anybody know what came before a stream that begins anew.
+    #[test]
+    fn a_transcript_read_anew_begins_the_hour_anew() {
+        let f = Fixture::new();
+        let path = transcript(&f, &[call_at("first", 398)]);
+        let mut collector = ClaudeCollector::new();
+        let mut row = crate::output::Output::default();
+        let mut pass = |collector: &mut ClaudeCollector, minute: u64, call| {
+            append(&path, &call_at(call, minute));
+            let result = f.collect(collector);
+            let at = minute * 60_000;
+            row.read(result.output_written.get(&result.agents[0].id), at);
+            let from = crate::output::hour_from([&row].into_iter(), at);
+            (row.hour(from.unwrap_or(0)).tokens, from)
+        };
+        assert_eq!(pass(&mut collector, 400, "a"), (0, None));
+        assert_eq!(pass(&mut collector, 401, "b"), (10, None));
+        collector.streams.clear();
+        let anew = Some(403 * 60_000);
+        assert_eq!(pass(&mut collector, 403, "c"), (0, anew));
+        assert_eq!(pass(&mut collector, 404, "d"), (10, anew));
+    }
+
+    /// However many calls a session makes while TTAM runs, each counts, and
+    /// once, also one that another began before its last record.
+    #[test]
+    fn a_call_counts_after_thousands_of_others() {
+        let calls = MAX_MESSAGES as u64 + 10;
+        let whole = |n: u64| call(&n.to_string(), 400 * 60_000 + n, "synthetic-model", 10);
+        let part = |n| whole(n).replace("\"output_tokens\":10", "\"output_tokens\":4");
+        let rest = (0..calls).map(|n| part(n + 1) + &whole(n));
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("transcript.jsonl");
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut update = |lines: String| {
+            append(&path, &lines);
+            let out = &mut ProviderResult::default();
+            stream.update(&path, &mut Budget::default(), out);
+            let usage = stream.data().usage;
+            (usage.output_since_start, usage.output_tokens)
+        };
+        fs::write(&path, "").unwrap();
+        assert_eq!(update(call_at("first", 398)), (Some(0), Some(10)));
+        let all = update(part(0) + &rest.collect::<String>());
+        let tokens = 10 * calls + 4;
+        assert_eq!(all, (Some(tokens), Some(10 + tokens)));
+        assert_eq!(stream.messages.len(), MAX_MESSAGES);
+    }
+
+    /// A tool can return more between two passes than a stream's share of
+    /// one, and a call can write as much.
+    #[test]
+    fn a_large_result_hides_no_call() {
+        let first = (399, call_at("first", 398));
+        let result = |kib: usize| filler(400 * 60_000, kib * 1024);
+        for between in [
+            result(80),
+            result(900),
+            // Longer than any line that TTAM keeps.
+            result(3000),
+            result(20).repeat(100),
+        ] {
+            let added = call_at("a", 400) + &between + &call_at("b", 401);
+            let said = wrote(&[first.clone(), (402, added)]);
+            assert_eq!(said, (Some(20), Some(20)), "{}", between.len());
+        }
+        let write = call_at("a", 400).replace("ignored", &"x".repeat(200 * 1024));
+        let said = wrote(&[first, (402, write + &call_at("b", 401))]);
+        assert_eq!(said, (Some(20), Some(20)));
     }
 
     /// Nor does a copy of a call that the first reading did not read, for the

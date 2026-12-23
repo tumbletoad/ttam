@@ -19,6 +19,18 @@ struct Gap {
     tokens: u64,
 }
 
+impl Gap {
+    /// All that was before a pass, when nobody knows what was written in it.
+    /// No hour begins before its end.
+    fn until(at_ms: u64) -> Self {
+        Self {
+            from_ms: 0,
+            to_ms: minute(at_ms),
+            tokens: 0,
+        }
+    }
+}
+
 /// Tokens by the minute in which they were written, and gaps that do not
 /// overlap, so an hour has few.
 #[derive(Clone, Debug, Default)]
@@ -43,11 +55,15 @@ impl Parts {
             }
             return;
         }
-        let mut gap = Gap {
+        self.join(Gap {
             from_ms,
             to_ms,
             tokens,
-        };
+        });
+    }
+
+    /// Make a gap one with those that it overlaps.
+    fn join(&mut self, mut gap: Gap) {
         self.gaps.retain(|known| {
             let apart = known.to_ms <= gap.from_ms || gap.to_ms <= known.from_ms;
             if !apart {
@@ -66,8 +82,11 @@ impl Parts {
         for (&at_ms, &tokens) in other.minutes.range(from_ms..) {
             self.add(at_ms, at_ms, tokens);
         }
-        for gap in other.gaps.iter().filter(|gap| gap.to_ms >= from_ms) {
-            self.add(gap.from_ms.max(from_ms), gap.to_ms, gap.tokens);
+        for &gap in other.gaps.iter().filter(|gap| gap.to_ms >= from_ms) {
+            self.join(Gap {
+                from_ms: gap.from_ms.max(from_ms),
+                ..gap
+            });
         }
     }
 }
@@ -79,6 +98,7 @@ impl Parts {
 pub(crate) struct Written {
     dated: Parts,
     undated: u64,
+    skipped: bool,
 }
 
 impl Written {
@@ -94,6 +114,11 @@ impl Written {
     /// the reader did not read.
     pub(crate) fn add_between(&mut self, from_ms: u64, to_ms: u64, tokens: u64) {
         self.dated.add(from_ms, to_ms, tokens);
+    }
+
+    /// Tell that there are records which the reader will not read.
+    pub(crate) fn skip(&mut self) {
+        self.skipped = true;
     }
 }
 
@@ -126,6 +151,9 @@ impl Output {
                 self.parts.extend(&written.dated, first_ms);
                 // A record without a time came between the two readings.
                 self.parts.add(read_ms, at_ms, written.undated);
+                if written.skipped {
+                    self.parts.join(Gap::until(at_ms));
+                }
             }
             self.read_ms = Some(at_ms);
             self.since_ms = earlier(self.since_ms, Some(at_ms));
@@ -182,7 +210,7 @@ impl Output {
 pub(crate) fn hour_from<'a>(rows: impl Iterator<Item = &'a Output>, at_ms: u64) -> Option<u64> {
     let mut all = Parts::default();
     for gap in rows.flat_map(|row| &row.parts.gaps) {
-        all.add(gap.from_ms, gap.to_ms, gap.tokens);
+        all.join(*gap);
     }
     let begun = all.gaps.iter().filter(|gap| is_over(gap.from_ms, at_ms));
     begun.map(|gap| gap.to_ms).max()
@@ -333,6 +361,43 @@ pub(crate) mod tests {
             assert_eq!(hour.since_ms, from_ms.or(Some(0)), "{passes:?}");
             assert_eq!(row.is_counted(), counted, "{passes:?}");
             assert!(!row.resumed().is_counted());
+        }
+    }
+
+    /// Nobody knows what a reader skipped, so no hour begins before the pass
+    /// that did, also not that of the row whose subagent it was.
+    #[test]
+    fn an_hour_begins_after_what_a_reader_skipped() {
+        let written = |minutes: &[u64], skips| {
+            let mut written = Written::default();
+            minutes.iter().for_each(|m| written.add(Some(m * MIN), 10));
+            if skips {
+                written.skip();
+            }
+            written
+        };
+        let mut row = Output::default();
+        let mut host = Output::default();
+        // Nothing before the first reading counts, skipped or not.
+        for (minute, minutes, skips, tokens, from) in [
+            (100, &[][..], true, 0, None),
+            (110, &[105], false, 10, None),
+            (120, &[106, 120], true, 10, Some(120)),
+            (130, &[125], false, 20, Some(120)),
+            (180, &[], false, 20, Some(120)),
+            (181, &[], false, 10, None),
+        ] {
+            row.read(Some(&written(minutes, skips)), minute * MIN);
+            host.read(Some(&Written::default()), minute * MIN);
+            let mut with = host.clone();
+            with.absorb(&row);
+            for row in [&row, &with] {
+                let from_ms = hour_from([row].into_iter(), minute * MIN);
+                assert_eq!(from_ms, from.map(|from: u64| from * MIN), "{minute}");
+                let hour = row.hour(from_ms.unwrap_or(0));
+                assert_eq!(hour.tokens, tokens, "{minute}");
+                assert_eq!(hour.since_ms, from_ms.or(Some(100 * MIN)), "{minute}");
+            }
         }
     }
 
