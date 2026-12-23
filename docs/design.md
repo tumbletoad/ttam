@@ -15,6 +15,7 @@ for account usage in [account usage](account-usage.md).
 - [T3 Code](#t3-code)
 - [Plan usage across providers](#plan-usage-across-providers)
 - [Platforms](#platforms)
+- [Git](#git)
 - [Provider databases](#provider-databases)
 - [Configuration](#configuration)
 - [Ending a session](#ending-a-session)
@@ -843,6 +844,14 @@ of those steps can pass before TTAM reads the token, over the life of a long ses
 then happen in the milliseconds between reading the token and the signal: the process exits and
 is reaped, and a new process takes the same PID just as the counter gives out that same version
 again. The kernel would take the new process for the old one.
+
+## Git
+
+Git 2.55.0 on Windows, 2026-12-23, in scratch repositories: `HEAD` holds `ref: refs/heads/<branch>`,
+or a commit's hash on no branch, which is also so in the middle of a rebase. In a worktree and in a
+submodule `.git` is a file, `gitdir: ` and the folder that has the `HEAD`: a full path for the
+worktree, one relative to the file for the submodule. A repository in the reftable format has
+`ref: refs/heads/.invalid` in `HEAD` whatever branch it is on.
 
 ## Provider databases
 

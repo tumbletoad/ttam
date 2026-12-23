@@ -16,5 +16,5 @@
  │ source    rollout turn events                          │ 
  │ last      3h57 ago · shell                             │ 
  │ model     gpt-6.1-sol                                  │ 
- ╰───────────────────────────────────────── 1–16 of 32 ↓ ─╯ 
+ ╰───────────────────────────────────────── 1–16 of 33 ↓ ─╯ 
    q  quit   ↑↓  scroll   Esc  back   ?  help     ◐ 2 gaps  
