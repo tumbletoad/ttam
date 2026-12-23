@@ -3769,6 +3769,7 @@ fn draw_footer(
     // (key, label, keep rank: lower drops first, u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
     let mut resource_hint = None;
+    let mut compact_panes = None;
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
     let mut message = state
@@ -3842,12 +3843,14 @@ fn draw_footer(
             keys.push(("Enter".into(), "open".into(), 2));
             keys.push(("x".into(), "kill".into(), 1));
         }
-        if !compact {
-            keys.push(("p e h c".into(), "panes".into(), 3));
+        if compact {
+            compact_panes = Some(keys.len());
         }
+        keys.push(("p e h c".into(), "panes".into(), 3));
         keys.push(("E".into(), "events".into(), 6));
         if !s.resources.is_empty() || !s.helpers.is_empty() {
             resource_hint = Some(keys.len());
+            keys.push(("R".into(), "resources".into(), 0));
         }
         if !s.account_usage.is_empty() || ctx.live_usage.any() {
             keys.push((
@@ -3900,19 +3903,22 @@ fn draw_footer(
     } else {
         right_short = right.clone();
     }
-    let margin = bar_margin(width, compact);
     // Space left of the keys, before the status and after it. Level 0 keeps
     // the bar's inset; 1 and then 2 (flush, as before the restyle) are the
     // last steps before anything is dropped.
+    let full_insets = |compact| {
+        let margin = bar_margin(width, compact);
+        (margin, 3, margin)
+    };
     let insets = |level: u8| match level {
-        0 => (margin, 3, margin),
-        1 => (margin, 2, 1),
+        0 => full_insets(compact),
+        1 => (bar_margin(width, compact), 2, 1),
         _ => (1, 2, 1),
     };
     // Key caps carry their own padding; ANSI and mono show bold keys instead,
     // and so does a truecolor footer that would otherwise lose a key.
-    let render_keys = |keys: &[(String, String, u8)], gap: usize, capped: bool, level: u8| {
-        let mut segs = vec![seg(" ".repeat(insets(level).0), Style::default())];
+    let render_keys = |keys: &[(String, String, u8)], gap: usize, capped: bool, left: usize| {
+        let mut segs = vec![seg(" ".repeat(left), Style::default())];
         for (index, (key, label, _)) in keys.iter().enumerate() {
             if index > 0 {
                 segs.push(seg(" ".repeat(gap), Style::default()));
@@ -3930,9 +3936,9 @@ fn draw_footer(
         // A message is never dropped. The other keys go first, then the
         // message is shortened to what the keys that always stay leave.
         let kept: Vec<_> = keys.iter().filter(|k| k.2 == u8::MAX).cloned().collect();
-        let (_, before, after) = insets(2);
+        let (left, before, after) = insets(2);
         let room =
-            width.saturating_sub(width_of(&render_keys(&kept, 2, false, 2)) + before + after);
+            width.saturating_sub(width_of(&render_keys(&kept, 2, false, left)) + before + after);
         right = vec![seg(truncate(text, room), t.s(*role))];
         right_short = right.clone();
     }
@@ -3942,15 +3948,14 @@ fn draw_footer(
         1 => right_short.clone(),
         _ => vec![],
     };
-    let fits = |keys: &[(String, String, u8)], gap, capped, choice, level| {
+    let fits_in = |keys: &[(String, String, u8)], gap, capped, choice, (left, before, after)| {
         let r = right_of(choice);
-        let (_, before, after) = insets(level);
         let status = if r.is_empty() {
             0
         } else {
             before + width_of(&r) + after
         };
-        width_of(&render_keys(keys, gap, capped, level)) + status <= width
+        width_of(&render_keys(keys, gap, capped, left)) + status <= width
     };
     // Spacing and the long status go first, with key caps and then with plain
     // bold keys, so the plain footer keeps every key the caps would lose.
@@ -3961,6 +3966,19 @@ fn draw_footer(
         &[false]
     };
     let spacing = [(3, 0, 0), (2, 0, 0), (2, 1, 0), (2, 1, 1), (2, 1, 2)];
+    // Reserve room for the full dashboard before advertising R. Restoring
+    // caps, scan details or the pane keys must not crowd it out on resize.
+    if let Some(index) = resource_hint
+        && !fits_in(&keys, 3, caps[0], 0, full_insets(false))
+    {
+        keys.remove(index);
+    }
+    if let Some(index) = compact_panes {
+        keys.remove(index);
+    }
+    let fits = |keys: &[(String, String, u8)], gap, capped, choice, level| {
+        fits_in(keys, gap, capped, choice, insets(level))
+    };
     let found = caps.iter().find_map(|&capped| {
         spacing
             .into_iter()
@@ -3999,16 +4017,6 @@ fn draw_footer(
             }
         }
     };
-    // Advertise the optional view only in spare space. Keep the same
-    // key caps, spacing and coverage message as the rest of the dashboard.
-    if found.is_some()
-        && let Some(index) = resource_hint
-    {
-        keys.insert(index, ("R".into(), "resources".into(), 0));
-        if !fits(&keys, gap, capped, choice, level) {
-            keys.remove(index);
-        }
-    }
     let mut r = right_of(choice);
     if !r.is_empty() {
         r.push(seg(" ".repeat(insets(level).2), Style::default()));
@@ -4019,7 +4027,7 @@ fn draw_footer(
         rect.x,
         rect.y,
         width.saturating_sub(rw),
-        render_keys(&keys, gap, capped, level),
+        render_keys(&keys, gap, capped, insets(level).0),
         Align::Left,
     );
     if rw > 0 {
