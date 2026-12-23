@@ -13612,6 +13612,75 @@ mod tests {
     }
 
     #[test]
+    fn events_show_individual_pauses_even_after_work_resumes() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('E'));
+        let events = text(&render(&s, &mut state, 100, 24));
+        assert!(events.contains("Tab pauses"), "{events}");
+        key(&mut state, &s, KeyCode::Tab);
+        let frame = text(&render(&s, &mut state, 100, 24));
+        let (_, pauses) = frame.split_once("PAUSES").expect(&frame);
+        let waits: Vec<_> = pauses.lines().filter(|l| l.contains("ttam-ui")).collect();
+        assert_eq!(waits.len(), 2, "{frame}");
+        for (wait, end) in waits.iter().zip(["26m", "47m"]) {
+            assert!(wait.contains("5m") && wait.contains(end), "{wait}");
+            assert!(wait.contains("waiting") && wait.contains("working"), "{wait}");
+        }
+        let stopped = pauses.lines().find(|l| l.contains("notes")).unwrap();
+        assert!(stopped.contains("1h") && stopped.contains("suspended"), "{stopped}");
+        let at = |name| pauses.find(name).unwrap();
+        assert!(at("notes") < at("dev-72") && at("dev-72") < at("ttam-ui"));
+        key(&mut state, &s, KeyCode::BackTab);
+        assert!(text(&render(&s, &mut state, 100, 24)).contains("newest first"));
+        key(&mut state, &s, KeyCode::Tab);
+        key(&mut state, &s, KeyCode::Char('E'));
+        assert_eq!(state.panel, Panel::None);
+    }
+
+    #[test]
+    fn pauses_stop_at_the_snapshot_and_do_not_join_across_unknowns() {
+        use ttam_core::model::Stretch;
+        let mut s = demo();
+        let agent = &mut s.agents[0];
+        agent.name = "boundary".into();
+        agent.activity = Activity::Waiting;
+        agent.timeline = [
+            (Activity::Waiting, 68 * 60_000),
+            (Activity::Unknown, 56 * 60_000),
+            (Activity::Waiting, 133_000),
+            (Activity::Working, 4_000),
+            (Activity::Suspended, 800),
+            (Activity::Waiting, 0),
+        ]
+        .map(|(activity, age)| Stretch {
+            activity,
+            since_ms: NOW - age,
+        })
+        .to_vec();
+        let mut state = UiState::new();
+        state.filter = "boundary".into();
+        key(&mut state, &s, KeyCode::Char('E'));
+        key(&mut state, &s, KeyCode::Tab);
+        let frame = text(&render_with(
+            &s,
+            &mut state,
+            &ctx(Palette::Mono, false),
+            100,
+            24,
+            NOW + 700_000,
+        ));
+        let (_, panel) = frame.split_once("PAUSES").expect(&frame);
+        let rows: Vec<_> = panel.lines().filter(|l| l.contains("boundary")).collect();
+        assert_eq!(rows.len(), 4, "{frame}");
+        for (row, duration) in rows.iter().zip(["4m", "2m09s", "<1s", "0s"]) {
+            assert!(row.contains(duration), "{frame}");
+        }
+        assert!(!rows[2].contains("open") && rows[3].contains("open"), "{frame}");
+        assert!(!panel.contains("sdk-docs") && !panel.contains("notes"), "{frame}");
+    }
+
+    #[test]
     fn paging_keeps_one_line_of_context_in_short_panels() {
         let s = demo();
         for open in [
