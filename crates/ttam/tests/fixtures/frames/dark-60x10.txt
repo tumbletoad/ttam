@@ -7,4 +7,4 @@
  ⠦ working     ttam-ui                     182k  18%     3s 
  … quiet       ├─ general-purpose · Ch…     41k   4%    18m 
  ⠼ working     └─ Explore · Audit rend…     64k   6%     1s 
- q quit  ↑↓ select  / filter  E events  ? help     ◐ 2 gaps 
+ q quit  ↑↓ select  w waiting  / filter  ? help    ◐ 2 gaps 

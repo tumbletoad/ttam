@@ -3481,6 +3481,7 @@ fn draw(
     state.none_waits.take_if(|until| {
         *until <= at_ms
             || elsewhere
+            || state.message.is_some()
             || state.usage_hint.is_some()
             || state.pane_hint.is_some()
             || view.waiting().next().is_some()
@@ -3903,6 +3904,9 @@ fn draw_footer(
     const WITH_ROOM: u8 = 0;
     // (key, label, keep rank: lower drops first, u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
+    let mut resource_hint = None;
+    let mut timeline_hint = None;
+    let mut compact_panes = None;
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
     // Its forms, the longest first.
@@ -4001,8 +4005,8 @@ fn draw_footer(
         if any_rows {
             keys.push(("↑↓".into(), "select".into(), 9));
         }
-        if view.waiting().next().is_some() && !compact {
-            keys.push(("w".into(), "waiting".into(), WITH_ROOM));
+        if view.waiting().next().is_some() {
+            keys.push(("w".into(), "waiting".into(), 8));
         }
         keys.push(("/".into(), "filter".into(), 8));
         if !state.filter.is_empty() || state.selected_id.is_some() {
@@ -4012,12 +4016,17 @@ fn draw_footer(
             keys.push(("Enter".into(), "open".into(), 2));
             keys.push(("x".into(), "kill".into(), 1));
         }
+        if compact {
+            compact_panes = Some(keys.len());
+        }
         keys.push(("p e h c".into(), "panes".into(), 3));
         keys.push(("E".into(), "events".into(), 6));
         if any_rows {
+            timeline_hint = Some(keys.len());
             keys.push(("t".into(), "timeline".into(), WITH_ROOM));
         }
         if !s.resources.is_empty() || !s.helpers.is_empty() {
+            resource_hint = Some(keys.len());
             keys.push(("R".into(), "resources".into(), WITH_ROOM));
         }
         if !s.account_usage.is_empty() || ctx.live_usage.any() {
@@ -4177,17 +4186,22 @@ fn draw_footer(
         &[false]
     };
     let spacing = [(3, 0, 0), (2, 0, 0), (2, 1, 0), (2, 1, 1), (2, 1, 2)];
-    // The keys that show only with room, the first to go first: `w` comes and
-    // goes with the waits and displaces none of the others. Each needs the
-    // full dashboard's keys and status, so that caps, scan details or the pane
-    // keys coming back on a resize never crowd it out.
-    for (hint, gap) in [("w", 3), ("R", 3), ("t", 2)] {
-        if !fits_in(&keys, gap, caps[0], 0, full_insets(false)) {
-            keys.retain(|(key, ..)| key != hint);
-        }
+    // Reserve room for the full dashboard before advertising R. Restoring
+    // caps, scan details or the pane keys must not crowd it out on resize.
+    if let Some(index) = resource_hint
+        && !fits_in(&keys, 3, caps[0], 0, full_insets(false))
+    {
+        keys.remove(index);
     }
-    if compact {
-        keys.retain(|(key, ..)| key != "t" && key != "p e h c");
+    // Remove optional keys in reverse insertion order. The timeline
+    // needs the full status but allows a two-cell gap between keys.
+    if let Some(index) = timeline_hint
+        && (compact || !fits_in(&keys, 2, caps[0], 0, full_insets(false)))
+    {
+        keys.remove(index);
+    }
+    if let Some(index) = compact_panes {
+        keys.remove(index);
     }
     let fits = |keys: &[(String, String, u8)], gap, capped, choice, level| {
         fits_in(keys, gap, capped, choice, insets(level))
@@ -9157,6 +9171,17 @@ mod tests {
         snapshot_at(NOW)
     }
 
+    /// The demo with no session that waits, so its footer does not name `w`.
+    fn demo_without_waits() -> Snapshot {
+        let mut s = demo();
+        for agent in &mut s.agents {
+            if agent.activity == Activity::Waiting {
+                agent.activity = Activity::Idle;
+            }
+        }
+        s
+    }
+
     /// The demo without its Antigravity sessions, account and home: for
     /// layouts whose sizes are set by the amount of Claude and Codex content.
     fn claude_and_codex() -> Snapshot {
@@ -10545,17 +10570,22 @@ mod tests {
 
     #[test]
     fn resources_hint_stays_visible_as_the_dashboard_grows() {
-        let s = demo();
-        let view = View::build(&s, "", NOW);
-        for palette in [Palette::Dark, Palette::Mono] {
+        let (waits, calm) = (demo(), demo_without_waits());
+        for (s, palette) in [
+            (&waits, Palette::Dark),
+            (&waits, Palette::Mono),
+            (&calm, Palette::Dark),
+            (&calm, Palette::Mono),
+        ] {
+            let view = View::build(s, "", NOW);
             let context = ctx(palette, false);
             let mut state = UiState::new();
             for selected in [false, true] {
                 if selected {
-                    key(&mut state, &s, KeyCode::Down);
+                    key(&mut state, s, KeyCode::Down);
                 }
                 let mut visible = [false; 2];
-                for w in 40..=220 {
+                for w in 40..=240 {
                     for (i, compact) in [true, false].into_iter().enumerate() {
                         let area = Rect::new(0, 0, w, 1);
                         let mut buf = Buffer::empty(area);
@@ -10582,7 +10612,7 @@ mod tests {
 
     #[test]
     fn footer_turns_plain_before_it_drops_a_key() {
-        let s = demo();
+        let s = demo_without_waits();
         let squeeze = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
         let all = "q quit ↑↓ select / filter p e h c panes E events u usage ? help ◐ 2 gaps";
         let with_settings = all.replace("? help", "s settings ? help");
@@ -11160,7 +11190,7 @@ mod tests {
 
     #[test]
     fn footer_keys_are_caps_in_truecolor_and_bold_otherwise() {
-        let s = demo();
+        let s = demo_without_waits();
         for palette in [Palette::Dark, Palette::Light, Palette::Ansi, Palette::Mono] {
             let theme = Theme::new(palette);
             let buf = render_with(&s, &mut UiState::new(), &ctx(palette, false), 120, 30, NOW);
@@ -11254,6 +11284,29 @@ mod tests {
         assert!(go(&mut state).contains("sdk-docs-6f"));
     }
 
+    /// While a session waits the footer names `w` in an ordinary window too:
+    /// the keys for panes and panels go first.
+    #[test]
+    fn the_footer_names_w_while_a_session_waits() {
+        let s = demo();
+        for (w, h, keys) in [
+            (60, 20, "/ filter ? help"),
+            (80, 24, "/ filter E events s settings ? help"),
+            (80, 12, "/ filter E events s settings ? help"),
+            (100, 24, "/ filter E events u usage s settings ? help"),
+            (
+                120,
+                30,
+                "/ filter p e h c panes E events u usage s settings ? help",
+            ),
+        ] {
+            let footer = lines(&render(&s, &mut UiState::new(), w, h)).pop().unwrap();
+            let words: Vec<&str> = footer.split_whitespace().collect();
+            let expected = format!("q quit ↑↓ select w waiting {keys} ◐ 2 gaps");
+            assert_eq!(words.join(" "), expected, "{w}x{h}");
+        }
+    }
+
     /// Where no session waits, `w` says so in what room there is, for as long
     /// as that is so and nothing else takes its place.
     #[test]
@@ -11324,6 +11377,9 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('w'));
         let line = footer(&mut state, &s, 100);
         assert!(line.ends_with("synthetic outcome"), "{line}");
+        // And the answer does not come late, once the outcome is gone.
+        state.message = None;
+        assert!(!footer(&mut state, &s, 100).contains("waiting"));
     }
 
     /// Between two seconds only the spinners move, so turning them gives the
