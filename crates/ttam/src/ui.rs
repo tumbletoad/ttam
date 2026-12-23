@@ -4952,7 +4952,7 @@ enum Shrink {
     ContextMeter,
     /// LAST ACTIVITY loses the tool.
     LastTool,
-    /// AGENT narrows down to 16 cells.
+    /// AGENT narrows down to 14 cells.
     AgentNarrow,
     /// STATE keeps its mark and loses the word and how long it has been so.
     StateWord,
@@ -5725,12 +5725,13 @@ fn draw_table(
     let mut room = room;
     if bordered && let Some(hour) = &plan.hour {
         // Of the legend and the keys, the last entry of the legend goes first,
-        // then R and U, the rest of the legend and `t`.
+        // then R, the rest of the legend, U and `t`.
         let beside = |shown: usize| {
             let keys = key_note(t, &keys[..shown], place.as_deref()).width();
             room.saturating_sub(keys + 2)
         };
-        let legend = hour.legend_line(beside(keys.len().min(1)), beside(keys.len()));
+        let before_r = keys.iter().take_while(|(key, _)| *key != "R").count();
+        let legend = hour.legend_line(beside(before_r), beside(keys.len()));
         if !legend.is_empty() {
             room = room.saturating_sub(width_of(&legend) + 2);
             let marks = legend.into_iter().map(|s| Span::styled(s.text, s.style));
@@ -10883,8 +10884,8 @@ mod tests {
     }
 
     /// At every size, with and without a border, and also where no session
-    /// matches. A window that grows loses neither key, except `R` to the
-    /// timeline's legend, and both to its totals on the one rule of a low
+    /// matches. A window that grows loses none of the keys, except `R` to the
+    /// timeline's legend, and all to its totals on the one rule of a low
     /// window.
     #[test]
     fn agents_names_its_readers_in_its_frame() {
@@ -10912,8 +10913,8 @@ mod tests {
                 " t timeline "
             };
             for h in [12, 13, 40] {
-                let mut named = [false; 2];
-                for w in (41..=200).step_by(3) {
+                let mut named = [false; 3];
+                for w in 41..=200 {
                     let all = lines(&render(s, &mut state, w, h));
                     let shown = [t, " R resources "].map(|key| all.iter().any(|l| l.contains(key)));
                     let case = format!("{filter:?} {timeline} {w}x{h}\n{}", all.join("\n"));
@@ -10922,6 +10923,8 @@ mod tests {
                     let usage = usage.map(|key| all.iter().any(|l| l.contains(key)));
                     assert!(usage != [true; 2], "{case}");
                     assert!(!shown[1] || usage != [false; 2], "{case}");
+                    let shown = [shown[0], shown[1], usage != [false; 2]];
+                    assert!(shown[2] || !named[2] || (timeline && h == 12), "{case}");
                     for (key, from) in from.into_iter().enumerate() {
                         let gives = timeline && (h == 12 || key == 1);
                         assert!(shown[key] || !named[key] || gives, "{case}");
