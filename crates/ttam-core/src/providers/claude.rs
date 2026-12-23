@@ -6881,6 +6881,65 @@ mod tests {
         }
     }
 
+    fn nested_pair(f: &Fixture, workflow: bool) -> [PathBuf; 2] {
+        let parent = if workflow {
+            let journal = started("child") + &started("nested");
+            f.unsummarized("run", &journal, &[("child", 1600, 1700)])
+                .with_file_name("agent-child.jsonl")
+        } else {
+            f.native("child", None, 1600, false);
+            f.native("nested", Some("child"), 1700, false);
+            f.session.join("subagents/agent-child.jsonl")
+        };
+        let nested = parent.with_file_name("agent-nested.jsonl");
+        if workflow {
+            let header = json!({"type":"user","sessionId":SESSION,"agentId":"nested",
+                                "parentAgentId":"child","timestamp":1700});
+            fs::write(&nested, format!("{header}\n")).unwrap();
+        }
+        [parent, nested]
+    }
+
+    #[test]
+    fn nested_child_keeps_its_output_while_its_parent_is_unreadable() {
+        for workflow in [false, true] {
+            let f = Fixture::new();
+            let [parent, nested] = nested_pair(&f, workflow);
+            let mut reader = ClaudeCollector::new();
+            let mut check = |expected| {
+                let pass = f.collect(&mut reader);
+                for id in ["child", "nested"] {
+                    let output = pass
+                        .agents
+                        .iter()
+                        .find(|a| a.child_id.as_deref() == Some(id))
+                        .map(|a| a.usage.output_since_start.unwrap());
+                    assert_eq!(output, expected, "{workflow} {id}");
+                }
+            };
+            for path in [&parent, &nested] {
+                append(path, &assistant("first", 100));
+            }
+            check(Some(0));
+            for path in [&parent, &nested] {
+                append(path, &assistant("second", 200));
+            }
+            check(Some(10));
+            let parked = parent.with_extension("parked");
+            fs::rename(&parent, &parked).unwrap();
+            append(&nested, &assistant("third", 300));
+            check(None);
+            check(None);
+            fs::rename(&parked, &parent).unwrap();
+            append(&parent, &assistant("third", 300));
+            check(Some(20));
+            for path in [&parent, &nested] {
+                append(path, &assistant("fourth", 400));
+            }
+            check(Some(30));
+        }
+    }
+
     #[test]
     fn interrupted_child_output_resumes_only_for_the_same_child_and_process() {
         for workflow in [false, true] {

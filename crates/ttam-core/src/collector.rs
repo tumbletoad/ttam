@@ -1977,6 +1977,66 @@ mod tests {
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
+    fn an_unreadable_child_holds_only_its_branch_of_the_event_history() {
+        use std::fs;
+
+        const S: &str = "11111111-1111-4111-8111-111111111111";
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "home");
+        let mut collector =
+            Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
+        let mut cli = FakeCli::start(Some(&home));
+        cli.1.started_at_ms = 1000;
+        cli.register(&home, S);
+        prompted(&home, S);
+        let dir = home.path.join("projects/-synthetic").join(S).join("subagents");
+        fs::create_dir_all(&dir).unwrap();
+        for (id, parent) in [("one", None), ("two", Some("one")), ("other", None)] {
+            let meta = serde_json::json!({"finished":false, "parentAgentId":parent});
+            let header = serde_json::json!({"type":"user","sessionId":S,
+                "agentId":id,"timestamp":1600,"parentAgentId":parent});
+            fs::write(dir.join(format!("agent-{id}.meta.json")), meta.to_string()).unwrap();
+            fs::write(dir.join(format!("agent-{id}.jsonl")), format!("{header}\n")).unwrap();
+        }
+        let first = pass(&mut collector, &[&cli]);
+        let id = |child: &str| {
+            first
+                .agents
+                .iter()
+                .find(|a| a.child_id.as_deref() == Some(child))
+                .unwrap()
+                .id
+                .as_str()
+        };
+        let path = dir.join("agent-one.jsonl");
+        let parked = dir.join("parked");
+        fs::rename(&path, &parked).unwrap();
+        fs::write(dir.join("agent-other.meta.json"), r#"{"finished":true}"#).unwrap();
+        for _ in 0..2 {
+            let held = pass(&mut collector, &[&cli]);
+            assert_eq!(held.agents.len(), 1);
+            assert_eq!(events_of(&held, id("other")), [EventKind::Ended]);
+            assert_eq!(events_of(&held, id("one")), []);
+            assert_eq!(events_of(&held, id("two")), []);
+        }
+        fs::rename(&parked, &path).unwrap();
+        let back = pass(&mut collector, &[&cli]);
+        assert_eq!(back.agents.len(), 3);
+        assert_eq!(events_of(&back, id("one")), []);
+        assert_eq!(events_of(&back, id("two")), []);
+
+        fs::rename(&path, &parked).unwrap();
+        pass(&mut collector, &[&cli]);
+        let changed = fs::read_to_string(parked).unwrap().replace("one", "new");
+        fs::write(path, changed).unwrap();
+        let gone = pass(&mut collector, &[&cli]);
+        assert_eq!(gone.agents.len(), 1);
+        assert_eq!(events_of(&gone, id("one")), [EventKind::Ended]);
+        assert_eq!(events_of(&gone, id("two")), [EventKind::Ended]);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
     fn an_incomplete_registration_pass_places_no_process_by_absence() {
         const S1: &str = "11111111-1111-4111-8111-111111111111";
         const S2: &str = "22222222-2222-4222-8222-222222222222";
