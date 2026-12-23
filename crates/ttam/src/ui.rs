@@ -3763,10 +3763,11 @@ fn draw_footer(
         .filter(|(_, until)| *until > view.at_ms)
         .map(|(text, _)| text)
         .or_else(|| state.pane_hint.as_ref().map(|(_, text, _)| text));
+    let overlay = state.help || state.panel != Panel::None;
     let save = if state.kill.is_some() || state.searching || (state.settings.open && !state.help) {
         None
     } else {
-        state.settings.dashboard_notice(view.at_ms)
+        state.settings.footer_notice(view.at_ms, !overlay)
     };
     let mut process = state
         .message
@@ -3912,17 +3913,33 @@ fn draw_footer(
             } else {
                 segs.push(seg(key.clone(), t.bold(Role::Bright)));
             }
-            segs.push(seg(format!(" {label}"), t.s(Role::Subtle)));
+            if !label.is_empty() {
+                segs.push(seg(format!(" {label}"), t.s(Role::Subtle)));
+            }
         }
         segs
     };
     if has_message {
-        // Keep process feedback intact before adding a save label. A routine
-        // hint can share the space only if the save stays identifiable.
+        // Keep process feedback intact before adding a save label. Give the
+        // full save result, including the way back, priority over routine hints.
         let kept: Vec<_> = keys.iter().filter(|k| k.2 == u8::MAX).cloned().collect();
         let (_, before, after) = insets(2);
-        let room =
+        let mut room =
             width.saturating_sub(width_of(&render_keys(&kept, 2, false, 2)) + before + after);
+        // Even a 20-column panel can keep both exit keys and a complete
+        // save label. A process warning or a pending quit still comes first.
+        if overlay
+            && process.is_none()
+            && !state.settings.quitting()
+            && let Some((_, _, label)) = &save
+            && room < tw(label)
+        {
+            keys = vec![
+                ("Esc".into(), String::new(), u8::MAX),
+                ("q".into(), String::new(), u8::MAX),
+            ];
+            room = tw(label);
+        }
         if let Some((text, role)) = process {
             right = vec![seg(truncate(&text, room), t.s(role))];
             if let Some((_, role, label)) = save
@@ -3931,11 +3948,15 @@ fn draw_footer(
                 right.push(seg(format!(" · {label}"), t.s(role)));
             }
         } else if let Some((text, role, label)) = save {
-            let extra =
-                hint.filter(|hint| !state.settings.quitting() && tw(label) + 3 + tw(hint) <= room);
-            let full = tw(&text) + extra.map_or(0, |hint| 3 + tw(hint)) <= room;
+            let spare = room.saturating_sub(tw(&text) + 3);
+            let full = tw(&text) <= room;
             right = vec![seg(if full { text } else { label.to_owned() }, t.s(role))];
-            if let Some(hint) = extra {
+            if let Some(hint) = hint
+                && !state.settings.quitting()
+                && let Some(hint) = [hint.as_str(), hint.split(" · ").next().unwrap_or_default()]
+                    .into_iter()
+                    .find(|part| tw(part) <= spare)
+            {
                 right.push(seg(format!(" · {hint}"), t.s(Role::Subtle)));
             }
         } else if let Some(hint) = hint {

@@ -571,7 +571,8 @@ Saving starts when you accept a change. While **Saving** shows you can browse se
 press Esc to return to the monitor. Wait for the save to finish before making another edit.
 Press `q` to quit after a successful save. Any other navigation resumes monitoring. Press `q`
 again or Ctrl+C to quit immediately and risk losing that change. A failed save keeps the draft.
-If you left the page, the monitor reports the failure until you press `s` to return.
+If you left the page, the monitor keeps the failure on the dashboard. Close Help or any
+open panel with Esc, then press `s` from the dashboard to see the error and retry.
 A failed save while quitting closes Help and any panel so you can see the error.
 
 TTAM checks each change with the rules it applies at start. The file is read

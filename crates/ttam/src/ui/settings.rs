@@ -563,14 +563,19 @@ impl SettingsPage {
         }
     }
 
-    pub(super) fn dashboard_notice(&self, at_ms: u64) -> Option<(String, Role, &'static str)> {
+    pub(super) fn footer_notice(
+        &self,
+        at_ms: u64,
+        can_open: bool,
+    ) -> Option<(String, Role, &'static str)> {
         if let Some(save) = &self.saving {
             return Some((save.notice(), Role::Yellow, "Saving"));
         }
         // A file error can contain a full path. Keep it on the page.
         let notice = self.status.as_ref()?;
         let (text, role) = match notice {
-            Notice::Error(_) => ("Not saved. Press s for details.".into(), Role::Red),
+            Notice::Error(_) if can_open => ("Not saved. Press s for details.".into(), Role::Red),
+            Notice::Error(_) => ("Not saved. See Settings for details.".into(), Role::Red),
             Notice::Unconfirmed => ("Save unconfirmed. Check the file.".into(), Role::Yellow),
             Notice::Saved(text) if at_ms < self.report_until => (text.clone(), Role::Green),
             _ => return None,
@@ -2318,6 +2323,7 @@ mod tests {
             vec![Down, Enter],
             vec![Char('?')],
             vec![Char('E'), Char('?')],
+            vec![Down, Enter, Char('?')],
         ] {
             let mut state = file_page(&tmp.path().join("config.toml"));
             select(&mut state, "interval_seconds");
@@ -2333,17 +2339,21 @@ mod tests {
                 .settings
                 .start_save(|_, _| Err(io::Error::other("private-dir")));
             assert_eq!(state.poll_save(0), InputResult::Changed);
-            let overlays = usize::from(state.panel != Panel::None) + usize::from(state.help);
-            for _ in 0..overlays {
-                let frame = render(&mut state, 100, 24);
-                let footer = frame.lines().last().unwrap();
-                assert!(
-                    footer.contains("Not saved") && !footer.contains("Press s"),
-                    "{footer}"
-                );
-                assert!(!frame.contains("private-dir"));
+            let frame = render(&mut state, 100, 24);
+            let footer = frame.lines().last().unwrap();
+            assert!(
+                footer.contains("Not saved") && !footer.contains("Press s"),
+                "{footer}"
+            );
+            assert!(!frame.contains("private-dir"));
+            if state.help {
                 assert_eq!(press(&mut state, Esc), InputResult::Changed);
             }
+            if state.panel != Panel::None {
+                assert_eq!(press(&mut state, Esc), InputResult::Changed);
+            }
+            // Closing both overlays before the next draw can also leave
+            // a note that the details pane did not fit.
             let frame = render(&mut state, 100, 24);
             assert!(frame.contains("Not saved. Press s"), "{frame}");
             assert_eq!(press(&mut state, Char('s')), InputResult::Changed);
