@@ -1022,21 +1022,25 @@ async function changed(tab, dir) {
     }
   }
   // A font that lacks the page's signs takes them from another one, where
-  // they are wider. Nothing else moves for it.
+  // they are wider. Nothing else moves for it, and each stands in its cells.
   await evaluate(tab, `document.getElementById("help-details").open = true`);
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     await resize(tab, width, height);
-    const [count, moved] = await evaluate(tab, `(() => {
+    const [count, moved, outside] = await evaluate(tab, `(() => {
       const [sheet] = document.styleSheets;
       const leaves = [...document.querySelectorAll("body *")].filter((e) => e.children.length === 0 && e.textContent.trim() !== "" && e.checkVisibility());
       const places = () => leaves.map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top + scrollY]; });
+      const drawn = leaves.filter((e) => e.matches(".drawn"));
+      const text = document.createRange();
+      const outside = drawn.filter((e) => (text.selectNodeContents(e), Math.abs(text.getBoundingClientRect().left - e.getBoundingClientRect().left) > 1));
       const before = places();
       const wider = sheet.insertRule(".drawn { letter-spacing: 0.5ch }", sheet.cssRules.length);
       const after = places();
       sheet.deleteRule(wider);
-      return [leaves.filter((e) => e.matches(".drawn")).length, leaves.filter((e, i) => after[i].some((at, n) => Math.abs(at - before[i][n]) > 1)).map((e) => e.textContent)];
+      return [drawn.length, leaves.filter((e, i) => after[i].some((at, n) => Math.abs(at - before[i][n]) > 1)).map((e) => e.textContent), outside.map((e) => e.textContent)];
     })()`);
     check(count > 100 && moved.length === 0, `${width}px: wider signs in ${count} drawn runs move nothing (${moved.length} moved: ${moved.slice(0, 5).join(" | ")})`);
+    check(outside.length === 0, `${width}px: each drawn run starts in its own cells (${outside.length} outside: ${outside.slice(0, 5).join(" | ")})`);
   }
   await evaluate(tab, `document.getElementById("help-details").open = false`);
   await press(tab, "R");

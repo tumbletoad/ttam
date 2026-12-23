@@ -35,6 +35,8 @@ body {
 .drawn {
   display: inline-block;
   vertical-align: top;
+  /* Its line's own indent moves the line already. */
+  text-indent: 0;
 }
 
 .drawn.bar,
