@@ -10,12 +10,6 @@ far as its sessions and limits can be observed truthfully. What TTAM does today 
 
 These wait for nothing.
 
-### Known defects
-
-- **Saving a setting freezes input while the save hangs.** Saving from the live view runs on the
-  input thread, so a save to a folder that hangs freezes input until it returns. The save moves to
-  a thread with a "saving" state.
-
 ### Actions on rows
 
 Rows will list the actions they allow in an additive `actions` field. Actions stay separate
