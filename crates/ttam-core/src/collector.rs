@@ -515,37 +515,41 @@ struct Parked {
 }
 
 impl Parked {
-    /// What a missing lead's last wait still proves. Only a fresh answer
-    /// renews the handoff. A gap in a related row can postpone an end,
-    /// but must never add a delegate to the visible helper.
-    fn stands(&mut self, waiting: Option<&Waiting>, paused: &Paused, at_ms: u64) -> bool {
+    /// Keep a previously verified delegate through a gap only if the
+    /// latest read still links it to this lead. A lead turn can overlap
+    /// that link. Each fresh read bounds this set by its own active links.
+    fn refresh_delegates(&mut self, waiting: Option<&Waiting>, paused: &Paused) {
         let last = &mut self.waiting;
-        if paused.unread.contains(&last.thread) {
+        if waiting == Some(last) {
+            return;
+        }
+        let held = paused.held_delegates.get(&last.thread);
+        last.delegates
+            .retain(|d| held.is_some_and(|links| links.contains(d)));
+        if let Some(waiting) = waiting {
+            last.host = waiting.host;
+            last.delegates.extend(waiting.delegates.iter().cloned());
+        }
+    }
+
+    fn stands(&mut self, waiting: Option<&Waiting>, paused: &Paused, at_ms: u64) -> bool {
+        // A hidden lead may already have returned, even on another host.
+        if paused.unread.contains(&self.waiting.thread) {
             return true;
         }
-        let runs = paused.hosts.contains(&last.host);
-        if let Some(waiting) = waiting {
-            if waiting != last {
-                last.host = waiting.host;
-                last.delegates.retain(|d| paused.unread.contains(d));
-                last.delegates.extend(waiting.delegates.iter().cloned());
-            }
-        } else if runs && paused.resuming.contains(&last.thread) {
-            if paused.fresh {
-                last.delegates.clear();
-            }
-        } else {
-            if paused.fresh {
-                last.delegates.retain(|d| paused.unread.contains(d));
-            }
-            return runs
-                && (!last.delegates.is_disjoint(&paused.unread)
-                    || at_ms.saturating_sub(self.confirmed_ms) < GRACE.as_millis() as u64);
+        if waiting.is_none() && !paused.hosts.contains(&self.waiting.host) {
+            return false;
         }
         if paused.fresh {
+            self.refresh_delegates(waiting, paused);
+        }
+        let active = waiting.is_some()
+            || paused.resuming.contains(&self.waiting.thread)
+            || !self.waiting.delegates.is_disjoint(&paused.unread);
+        if active && paused.fresh {
             self.confirmed_ms = at_ms;
         }
-        true
+        active || at_ms.saturating_sub(self.confirmed_ms) < GRACE.as_millis() as u64
     }
 }
 
@@ -3758,8 +3762,8 @@ mod tests {
             waiting: waits.then_some(waiting).into_iter().collect(),
             resuming: resumes.then_some(thread).into_iter().collect(),
             hosts: HashSet::from([T3_HOST]),
-            unread: HashSet::new(),
             fresh: true,
+            ..Paused::default()
         }
     }
 
@@ -3893,7 +3897,8 @@ mod tests {
         expected.sort_by(|a, b| a.1.cmp(&b.1));
         assert_eq!(events, expected);
 
-        // The delegate's collection is incomplete long past the handoff.
+        // The lead's own home is also unreadable. It could have returned
+        // elsewhere, even with no sign of the original host.
         let mut history = parked();
         let held = Held {
             homes: HashSet::from([delegate.home_id.clone()]),
@@ -4000,182 +4005,202 @@ mod tests {
             .collect()
     }
 
-    /// A lead whose process T3 Code ends while its delegate runs is a
-    /// helper of T3 Code, and comes back at its next turn, with no event
-    /// of its own, from T3 Code's state as its database says it.
-    #[test]
-    fn a_t3_code_thread_waits_as_a_helper_and_comes_back_without_events() {
-        use crate::providers::t3_code::tests::{database, process};
-        let home = tempfile::tempdir().unwrap();
-        let folder = home.path().join(".t3").join("userdata");
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = database(&folder);
-        let exe = "C:/Programs/T3 Code/T3 Code (Beta).exe";
-        let t3 = process(T3_HOST.pid, T3_HOST.started, None, exe);
-        let lead = t3_row("lead", "lead-session", 30, RowKind::Session);
-        let delegate = t3_row("delegate", "claude-session", 20, RowKind::Session);
-        let back = t3_row("lead again", "lead-session", 31, RowKind::Session);
-        let cli = |row: &Agent| process(row.owner.pid, row.owner.started, Some(10), "claude.exe");
-        let (mut t3_code, mut history) = (T3Code::default(), History::default());
-        let mut pass = |agents: &[Agent], at_ms| {
-            let processes: Vec<_> = std::iter::once(t3.clone())
-                .chain(agents.iter().map(cli))
-                .collect();
-            let (state, history) = (&mut t3_code, &mut history);
-            let helpers = t3_pass(
-                state,
-                history,
-                home.path(),
-                agents,
-                &processes,
-                &Held::default(),
-                at_ms,
-            );
-            (helpers, lifecycle(history))
-        };
-        let both = [lead, delegate.clone()];
-        assert_eq!(pass(&both, 1), (vec![], vec![]));
-        let waiting = vec!["T3 Code thread · waiting for 1 delegate".to_owned()];
-        assert_eq!(pass(std::slice::from_ref(&delegate), 2), (waiting, vec![]));
-        // The delegate finishes, and T3 Code starts the lead's next turn.
-        crate::providers::database::fixture(&path)
-            .execute_batch(
-                "UPDATE orchestration_v2_projection_subagents SET status = 'completed'
-                   WHERE subagent_id = 's1';
-                 UPDATE orchestration_v2_projection_runs SET status = 'completed'
-                   WHERE run_id = 'r1';
-                 INSERT INTO orchestration_v2_projection_runs VALUES ('r9', 'lead', 'queued');",
-            )
-            .unwrap();
-        let ended = vec![(EventKind::Ended, delegate.id.clone(), 3)];
-        assert_eq!(pass(&[], 3), (vec![], ended.clone()));
-        // Past the handoff: the lead's queued turn keeps it.
-        let late = 3 * GRACE.as_millis() as u64;
-        assert_eq!(pass(&[], late), (vec![], ended.clone()));
-        assert_eq!(pass(&[back], late + 1), (vec![], ended));
+    /// One T3 Code process, with a Claude CLI process for each visible
+    /// row and optionally another whose registration cannot be placed.
+    struct Handoff {
+        home: tempfile::TempDir,
+        db: std::path::PathBuf,
+        state: T3Code,
+        history: History,
     }
 
-    #[test]
-    fn a_held_process_hides_its_own_thread_but_not_an_unrelated_handoff() {
-        use crate::providers::t3_code::tests::{database, process};
-        let home = tempfile::tempdir().unwrap();
-        let folder = home.path().join(".t3/userdata");
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = database(&folder);
-        let lead = t3_row("lead", "lead-session", 30, RowKind::Session);
-        let delegate = t3_row("delegate", "claude-session", 20, RowKind::Session);
-        let other = t3_row("other", "other-session", 40, RowKind::Session);
-        let host = process(10, 1, None, "C:/Programs/T3 Code/T3 Code (Beta).exe");
-        let (mut t3, mut history) = (T3Code::default(), History::default());
-        let mut pass = |agents: &[Agent], unseen: Option<&Agent>, at_ms| {
+    impl Handoff {
+        fn new() -> Self {
+            let home = tempfile::tempdir().unwrap();
+            let folder = home.path().join(".t3/userdata");
+            std::fs::create_dir_all(&folder).unwrap();
+            Self {
+                db: crate::providers::t3_code::tests::database(&folder),
+                home,
+                state: T3Code::default(),
+                history: History::default(),
+            }
+        }
+
+        fn update(&self, sql: &str) {
+            crate::providers::database::fixture(&self.db)
+                .execute_batch(sql)
+                .unwrap();
+        }
+
+        fn pass(
+            &mut self,
+            visible: &[Agent],
+            unread: Option<&Agent>,
+            at_ms: u64,
+        ) -> (Vec<String>, Vec<(EventKind, String, u64)>) {
+            use crate::providers::t3_code::tests::process;
             let mut held = Held::default();
-            if let Some(row) = unseen {
+            if let Some(row) = unread {
                 held.processes.insert(row.owner);
                 held.read.insert(row.home_id.clone());
             }
-            let processes: Vec<_> =
-                std::iter::once(host.clone())
-                    .chain(agents.iter().chain(unseen).map(|row| {
-                        process(row.owner.pid, row.owner.started, Some(10), "claude.exe")
-                    }))
-                    .collect();
+            let host = process(
+                T3_HOST.pid,
+                T3_HOST.started,
+                None,
+                "C:/Programs/T3 Code/T3 Code (Beta).exe",
+            );
+            let processes: Vec<_> = std::iter::once(host)
+                .chain(visible.iter().chain(unread).map(|row| {
+                    process(
+                        row.owner.pid,
+                        row.owner.started,
+                        Some(T3_HOST.pid),
+                        "claude.exe",
+                    )
+                }))
+                .collect();
             let mut helpers = t3_pass(
-                &mut t3,
-                &mut history,
-                home.path(),
-                agents,
+                &mut self.state,
+                &mut self.history,
+                self.home.path(),
+                visible,
                 &processes,
                 &held,
                 at_ms,
             );
-            assert_eq!(lifecycle(&history), []);
-            helpers.retain(|label| label.contains("T3 Code thread"));
-            helpers
-        };
-        let all = [lead, delegate, other];
-        assert!(pass(&all, None, 1).is_empty());
-        // The lead might still have a row. Its delegate cannot make it a helper.
-        assert!(pass(&all[1..], Some(&all[0]), 2).is_empty());
-        // Now the lead is gone and only the unrelated process is uncertain.
-        assert_eq!(
-            pass(&all[1..2], Some(&all[2]), 3),
-            ["T3 Code thread · waiting for 1 delegate"]
-        );
-        // Lose only the delegate past the handoff. The lead neither
-        // counts as a helper without a verified delegate nor ends.
-        let late = 3 + GRACE.as_millis() as u64;
-        assert!(pass(&all[2..], Some(&all[1]), late).is_empty());
-        // A lead turn can come and go without a visible lead row. It
-        // does not finish the running delegate.
-        let sql = |statement| {
-            crate::providers::database::fixture(&path)
-                .execute_batch(statement)
-                .unwrap()
-        };
-        sql("INSERT INTO orchestration_v2_projection_runs VALUES ('r9', 'lead', 'queued')");
-        assert!(pass(&all[2..], Some(&all[1]), late + 1).is_empty());
-        sql("UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='r9'");
-        assert!(pass(&all[2..], Some(&all[1]), late * 2).is_empty());
-        assert!(pass(&all, None, late * 2 + 1).is_empty());
+            if unread.is_some() {
+                // A CLI process with no row can appear as a separate helper.
+                helpers.retain(|label| label.starts_with("T3 Code thread"));
+            }
+            (helpers, lifecycle(&self.history))
+        }
     }
 
+    /// The lead's next turn gives no lifecycle event, even when it stays
+    /// queued past the usual handoff time. The delegate still ends.
     #[test]
-    fn a_finished_handoff_ends_even_while_the_delegate_is_unreadable() {
-        use crate::providers::t3_code::tests::{database, process};
+    fn a_t3_code_thread_waits_as_a_helper_and_comes_back_without_events() {
+        let mut handoff = Handoff::new();
         let both = [
             t3_row("lead", "lead-session", 30, RowKind::Session),
             t3_row("delegate", "claude-session", 20, RowKind::Session),
         ];
-        let host = process(10, 1, None, "C:/Programs/T3 Code/T3 Code (Beta).exe");
-        let child = |index: usize| {
-            let key = both[index].owner;
-            process(key.pid, key.started, Some(10), "claude.exe")
-        };
-        let processes = [host, child(1), child(0)];
-        let held = Held {
-            processes: HashSet::from([both[1].owner]),
-            read: HashSet::from([both[1].home_id.clone()]),
-            ..Held::default()
-        };
+        let back = t3_row("lead again", "lead-session", 31, RowKind::Session);
+        assert_eq!(handoff.pass(&both, None, 1), (vec![], vec![]));
+        let waiting = vec!["T3 Code thread · waiting for 1 delegate".to_owned()];
+        assert_eq!(handoff.pass(&both[1..], None, 2), (waiting, vec![]));
+        handoff.update(
+            "UPDATE orchestration_v2_projection_subagents SET status = 'completed'
+               WHERE subagent_id = 's1';
+             UPDATE orchestration_v2_projection_runs SET status = 'completed'
+               WHERE run_id = 'r1';
+             INSERT INTO orchestration_v2_projection_runs VALUES ('r9', 'lead', 'queued');",
+        );
+        let ended = vec![(EventKind::Ended, both[1].id.clone(), 3)];
+        assert_eq!(handoff.pass(&[], None, 3), (vec![], ended.clone()));
+        let late = 3 * GRACE.as_millis() as u64;
+        assert_eq!(handoff.pass(&[], None, late), (vec![], ended.clone()));
+        assert_eq!(handoff.pass(&[back], None, late + 1), (vec![], ended));
+    }
+
+    #[test]
+    fn a_held_process_hides_its_own_thread_but_not_an_unrelated_handoff() {
+        let mut handoff = Handoff::new();
+        let all = [
+            t3_row("lead", "lead-session", 30, RowKind::Session),
+            t3_row("delegate", "claude-session", 20, RowKind::Session),
+            t3_row("other", "other-session", 40, RowKind::Session),
+        ];
+        let quiet = (vec![], vec![]);
+        assert_eq!(handoff.pass(&all, None, 1), quiet);
+        // The lead might still have a row. Its delegate cannot make it a helper.
+        assert_eq!(handoff.pass(&all[1..], Some(&all[0]), 2), quiet);
+        // Now the lead is gone and only the unrelated process is uncertain.
+        let waiting = vec!["T3 Code thread · waiting for 1 delegate".to_owned()];
+        assert_eq!(
+            handoff.pass(&all[1..2], Some(&all[2]), 3),
+            (waiting, vec![])
+        );
+        // A lead turn can come and go without a visible lead row. It
+        // does not finish the running delegate, even through a gap.
+        let late = 3 + GRACE.as_millis() as u64;
+        assert_eq!(handoff.pass(&all[2..], Some(&all[1]), late), quiet);
+        handoff
+            .update("INSERT INTO orchestration_v2_projection_runs VALUES ('r9', 'lead', 'queued')");
+        assert_eq!(handoff.pass(&all[2..], Some(&all[1]), late + 1), quiet);
+        handoff.update(
+            "UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='r9'",
+        );
+        assert_eq!(handoff.pass(&all[2..], Some(&all[1]), late * 2), quiet);
+        assert_eq!(handoff.pass(&all, None, late * 2 + 1), quiet);
+    }
+
+    #[test]
+    fn a_replaced_delegate_needs_a_row_to_establish_another_wait() {
+        let all = [
+            t3_row("lead", "lead-session", 30, RowKind::Session),
+            t3_row("first", "claude-session", 20, RowKind::Session),
+            t3_row("next", "replacement", 40, RowKind::Session),
+        ];
+        let mut handoff = Handoff::new();
+        let waiting = (
+            vec!["T3 Code thread · waiting for 1 delegate".to_owned()],
+            vec![],
+        );
+        assert_eq!(handoff.pass(&all, None, 1), (vec![], vec![]));
+        assert_eq!(handoff.pass(&all[1..], None, 2), waiting);
+        // The active session changes while the previous one is unreadable.
+        handoff.update(
+            "INSERT INTO orchestration_v2_projection_provider_threads
+               SELECT 'next', replace(payload_json, 'claude-session', 'replacement')
+                 FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id='p-claude';
+             UPDATE orchestration_v2_projection_threads SET active_provider_thread_id='next'
+               WHERE thread_id='claude'",
+        );
+        assert_eq!(handoff.pass(&all[2..], Some(&all[1]), 3), waiting);
+        // Switching back cannot reuse evidence from the first wait.
+        handoff.update(
+            "UPDATE orchestration_v2_projection_threads SET active_provider_thread_id='p-claude'
+               WHERE thread_id='claude'",
+        );
+        let end = 3 + GRACE.as_millis() as u64;
+        let ended = (EventKind::Ended, all[0].id.clone(), end);
+        assert_eq!(
+            handoff.pass(&all[2..], Some(&all[1]), end),
+            (vec![], vec![ended])
+        );
+    }
+
+    #[test]
+    fn a_finished_handoff_ends_even_while_the_delegate_is_unreadable() {
+        let both = [
+            t3_row("lead", "lead-session", 30, RowKind::Session),
+            t3_row("delegate", "claude-session", 20, RowKind::Session),
+        ];
         for finish in [
             "UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='r1'",
             "UPDATE orchestration_v2_projection_subagents SET status='completed' WHERE subagent_id='s1'",
             "UPDATE orchestration_v2_projection_threads SET archived_at='now' WHERE thread_id='lead'",
         ] {
-            let home = tempfile::tempdir().unwrap();
-            let folder = home.path().join(".t3/userdata");
-            std::fs::create_dir_all(&folder).unwrap();
-            let path = database(&folder);
-            let (mut t3, mut history) = (T3Code::default(), History::default());
-            let mut pass = |agents: &[Agent], held: &Held, at| {
-                let processes = if agents.len() == 2 {
-                    &processes[..]
-                } else {
-                    &processes[..2]
-                };
-                let mut helpers = t3_pass(
-                    &mut t3,
-                    &mut history,
-                    home.path(),
-                    agents,
-                    processes,
-                    held,
-                    at,
-                );
-                helpers.retain(|label| label.starts_with("T3 Code thread"));
-                (helpers, lifecycle(&history))
-            };
-            let none = Held::default();
-            assert_eq!(pass(&both, &none, 1), (vec![], vec![]));
-            let waiting = "T3 Code thread · waiting for 1 delegate".to_owned();
-            assert_eq!(pass(&both[1..], &none, 2), (vec![waiting], vec![]));
-            crate::providers::database::fixture(&path)
-                .execute_batch(finish)
-                .unwrap();
-            let end = 2 + GRACE.as_millis() as u64;
-            assert_eq!(pass(&[], &held, end - 1), (vec![], vec![]));
-            let ended = (EventKind::Ended, both[0].id.clone(), end);
-            assert_eq!(pass(&[], &held, end), (vec![], vec![ended]), "{finish}");
+            let mut handoff = Handoff::new();
+            assert_eq!(handoff.pass(&both, None, 1), (vec![], vec![]));
+            let waiting = vec!["T3 Code thread · waiting for 1 delegate".to_owned()];
+            assert_eq!(handoff.pass(&both[1..], None, 2), (waiting, vec![]));
+            // The last fresh read with the link still active starts the
+            // grace period, even when the delegate's row is missing.
+            let grace = GRACE.as_millis() as u64;
+            let gap = Some(&both[1]);
+            assert_eq!(handoff.pass(&[], gap, grace), (vec![], vec![]));
+            handoff.update(finish);
+            assert_eq!(handoff.pass(&[], gap, 2 * grace - 1), (vec![], vec![]));
+            let ended = (EventKind::Ended, both[0].id.clone(), 2 * grace);
+            assert_eq!(
+                handoff.pass(&[], gap, 2 * grace),
+                (vec![], vec![ended]),
+                "{finish}"
+            );
         }
     }
 

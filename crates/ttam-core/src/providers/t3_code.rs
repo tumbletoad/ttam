@@ -32,6 +32,9 @@ pub(crate) struct Paused {
     /// Sessions whose rows might be absent only because their homes
     /// could not be read or identified.
     pub unread: HashSet<Thread>,
+    /// Currently running links whose delegate has no row because of a
+    /// collection gap. They can sustain a previous wait, never show one.
+    pub held_delegates: HashMap<Thread, HashSet<Thread>>,
     /// The answer is this pass's own read, not the last one standing in for
     /// a read that failed: only a fresh answer renews a parked row.
     pub fresh: bool,
@@ -220,13 +223,19 @@ pub(crate) fn decide(
         .collect();
     let row = |(provider, id): &Thread| rows.get(&(*provider, id.as_str())).copied();
     let mut leads: HashMap<&Thread, HashMap<&Thread, ProcessKey>> = HashMap::new();
+    let mut held_delegates = HashMap::<Thread, HashSet<Thread>>::new();
     for turn in turns {
-        if let Some(lead) = &turn.lead
-            && let Some(owner) = row(&turn.thread)
-            && row(lead).is_none()
-            && !unread.contains(lead)
-        {
+        let Some(lead) = &turn.lead else { continue };
+        if row(lead).is_some() || unread.contains(lead) {
+            continue;
+        }
+        if let Some(owner) = row(&turn.thread) {
             leads.entry(lead).or_default().insert(&turn.thread, owner);
+        } else if unread.contains(&turn.thread) {
+            held_delegates
+                .entry(lead.clone())
+                .or_default()
+                .insert(turn.thread.clone());
         }
     }
     let mut unhosted = false;
@@ -254,6 +263,7 @@ pub(crate) fn decide(
         waiting,
         resuming,
         unread,
+        held_delegates,
         ..Paused::default()
     };
     (paused, unhosted)

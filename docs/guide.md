@@ -241,10 +241,13 @@ a thread with no row of its own ends. `explain` lists each waiting thread.
 T3 Code writes its state often, so a read can find it changing. Then the last answer stands for up
 to 30 seconds while the same T3 Code process runs, with a coverage note.
 
-If a previous row disappears because TTAM cannot read or identify its home, it counts neither
-as a waiting thread nor as a running delegate. A thread already waiting for it keeps its place
-in the event history while the host runs. Other threads can still wait for their own verified
-delegates.
+If TTAM cannot read or identify a row's home, that row counts neither as a waiting thread nor
+as a running delegate. Other threads can still wait for their own verified delegates.
+
+If a delegate goes missing this way, the thread already waiting for it keeps its place in the
+event history while its host runs. A fresh read must still show that delegate running for the
+same thread to extend the handoff. If the waiting thread's own home is unreadable, TTAM defers
+its end even if the host exits. The thread may already have returned on another host.
 
 Known limits:
 
