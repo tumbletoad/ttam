@@ -709,6 +709,14 @@ fn edges() -> Snapshot {
             }),
         ));
     }
+    for used in [545_000, 575_000, 999_999, 1_000_001] {
+        rows.push((
+            format!("edge-window-{used}"),
+            Box::new(move |a, _| {
+                a.usage.context_tokens = Some(used);
+            }),
+        ));
+    }
     rows_like("claude-dev-72", rows)
 }
 

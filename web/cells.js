@@ -259,6 +259,42 @@ export function tokens(value) {
   return `${fixed(value / 1e6, 0)}M`;
 }
 
+/** Whole-number digits with thousands separators from five digits. @param {string} digits */
+export function groupedDigits(digits) {
+  const long = digits.length > 4;
+  let grouped = "";
+  Array.from(digits).forEach((c, index) => {
+    if (long && index > 0 && (digits.length - index) % 3 === 0) grouped += ",";
+    grouped += c;
+  });
+  return grouped;
+}
+
+/** Context from two counts and a positive capacity, rounded once, ties to even.
+ * @param {number} used
+ * @param {number} capacity
+ * @param {"cell" | "details"} form
+ */
+export function contextText(used, capacity, form) {
+  const scaled = BigInt(used) * 100n;
+  const windowSize = BigInt(capacity);
+  const twice = 2n * (scaled % windowSize);
+  let percent = scaled / windowSize;
+  if (twice > windowSize || (twice === windowSize && percent % 2n === 1n)) percent += 1n;
+  let share = `${percent}%`;
+  if (percent === 0n && used > 0) share = "<1%";
+  if (percent === 100n && used < capacity) share = ">99%";
+  if (percent === 100n && used > capacity) share = form === "cell" ? ">1×" : ">100%";
+  if (form === "cell") return percent >= 1000n ? ">9×" : share;
+  let value = tokens(used);
+  let limit = tokens(capacity);
+  if (used !== capacity && value === limit) {
+    value = groupedDigits(String(used));
+    limit = groupedDigits(String(capacity));
+  }
+  return `${value} of ${limit} (${share})`;
+}
+
 /** @param {number} value */
 export const outTokens = (value) => (value >= 1_000_000 ? `+${fixed(value / 1e6, 1)}M` : `+${tokens(value)}`);
 

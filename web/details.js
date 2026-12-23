@@ -1,7 +1,7 @@
 // DETAILS of a chosen row as the terminal writes it (crates/ttam/src/ui.rs,
 // detail_sections): its identity, its activity, and its resources and usage,
 // each a list of labelled values in a role.
-import { age, bytes, clean, cpuText, fixed, outTokens, plural, seg, shortPath, surfaceText, takeWidth, tokens, toolLabel, trim, truncate, width } from "./cells.js";
+import { age, bytes, clean, contextText, cpuText, outTokens, plural, seg, shortPath, surfaceText, takeWidth, tokens, toolLabel, trim, truncate, width } from "./cells.js";
 import { SHOWN, stateText } from "./agents.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -87,7 +87,7 @@ export function detailSections(table, index, setup, atMs) {
   const used = usage.context_tokens;
   let context =
     used !== null && capacity !== null
-      ? `${tokens(used)} of ${tokens(capacity)} (${fixed((used * 100) / capacity, 0)}%)`
+      ? contextText(used, capacity, "details")
       : used !== null
         ? `${tokens(used)} · window unknown`
         : agent.shared_with !== null

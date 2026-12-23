@@ -3059,6 +3059,56 @@ fn tokens(value: u64) -> String {
     }
 }
 
+/// Whole-number digits with thousands separators from five digits.
+fn grouped_digits(digits: &str) -> String {
+    let mut grouped = String::new();
+    let long = digits.len() > 4;
+    for (index, c) in digits.chars().enumerate() {
+        if long && index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(c);
+    }
+    grouped
+}
+
+enum ContextForm {
+    Cell,
+    Details,
+    Report,
+}
+
+fn context_text(used: u64, capacity: u64, form: ContextForm) -> String {
+    // Round the ratio once, ties to even. For example, 109/200 * 100
+    // in floating point lies just above 54.5, while 109 * 100/200 is exact.
+    let scaled = u128::from(used) * 100;
+    let window = u128::from(capacity);
+    let whole = scaled / window;
+    let twice = 2 * (scaled % window);
+    let rounded = whole + u128::from(twice > window || (twice == window && whole % 2 == 1));
+    let cell = matches!(form, ContextForm::Cell);
+    let share = match rounded {
+        0 if used > 0 => "<1%".into(),
+        100 if used < capacity => ">99%".into(),
+        100 if used > capacity => if cell { ">1×" } else { ">100%" }.into(),
+        1000.. if cell => ">9×".into(),
+        percent => format!("{percent}%"),
+    };
+    if cell {
+        return share;
+    }
+    let (mut value, mut limit) = (tokens(used), tokens(capacity));
+    if used != capacity && value == limit {
+        value = grouped_digits(&used.to_string());
+        limit = grouped_digits(&capacity.to_string());
+    }
+    if matches!(form, ContextForm::Details) {
+        format!("{value} of {limit} ({share})")
+    } else {
+        format!("context {value}/{limit} {share}")
+    }
+}
+
 fn out_tokens(value: u64) -> String {
     if value >= 1_000_000 {
         format!("+{:.1}M", value as f64 / 1e6)
@@ -6296,17 +6346,12 @@ fn context_segs(agent: &Agent, mode: CtxMode, t: Theme) -> Vec<Seg> {
         usage.context_capacity.filter(|&c| c > 0),
     ) {
         (Some(used), Some(capacity)) => {
-            let fraction = used as f64 / capacity as f64;
             if mode.meter {
-                segs.extend(meter(fraction, 5, t));
+                segs.extend(meter(used as f64 / capacity as f64, 5, t));
                 segs.push(seg(" ", Style::default()));
             }
             segs.push(seg(format!("{:>5}", table_tokens(used)), t.s(Role::Text)));
-            let share = if fraction * 100.0 >= 999.5 {
-                ">9×".into()
-            } else {
-                format!("{:.0}%", fraction * 100.0)
-            };
+            let share = context_text(used, capacity, ContextForm::Cell);
             segs.push(seg(format!(" {share:>4}"), t.s(Role::Dim)));
         }
         (Some(used), None) => {
@@ -6894,12 +6939,7 @@ fn detail_sections(view: &View<'_>, index: usize, ctx: &ViewContext, at_ms: u64)
         usage.context_tokens,
         usage.context_capacity.filter(|&c| c > 0),
     ) {
-        (Some(used), Some(capacity)) => format!(
-            "{} of {} ({:.0}%)",
-            tokens(used),
-            tokens(capacity),
-            used as f64 * 100.0 / capacity as f64
-        ),
+        (Some(used), Some(capacity)) => context_text(used, capacity, ContextForm::Details),
         (Some(used), None) => format!("{} · window unknown", tokens(used)),
         (None, _) if agent.shared_with.is_some() => "accounted to the writing process".into(),
         (None, _) => "unknown".into(),
@@ -8110,12 +8150,7 @@ fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -
                 agent.usage.context_tokens,
                 agent.usage.context_capacity.filter(|&c| c > 0),
             ) {
-                (Some(used), Some(capacity)) => format!(
-                    "context {}/{} {:.0}%",
-                    tokens(used),
-                    tokens(capacity),
-                    used as f64 * 100.0 / capacity as f64
-                ),
+                (Some(used), Some(capacity)) => context_text(used, capacity, ContextForm::Report),
                 (Some(used), None) => format!("context {} of unknown window", tokens(used)),
                 (None, _) => "context —".into(),
             },
@@ -8584,6 +8619,36 @@ pub mod export {
                 Step::Key(Enter),
             ]),
         );
+        let mut windows = demo.clone();
+        for a in &mut windows.agents {
+            let used = match a.id.as_str() {
+                "claude-notes" => 1,
+                "claude-ttam-ui" => 999_999,
+                "claude-dev-72" => 1_000_001,
+                "claude-ttam-ui-explore" => 1_000_000,
+                "claude-ttam-ui-scout" => 109_000,
+                "claude-ttam-ui-general" => 575_000,
+                _ => continue,
+            };
+            a.usage.context_tokens = Some(used);
+        }
+        for (w, h) in [(60, 16), (100, 30), (180, 50)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-context"), windows.clone(), w, h).review(),
+            );
+        }
+        for (w, h, name) in [(60, 22, "ttam-ui"), (100, 36, "dev-72")] {
+            out.push(
+                Scenario::new(
+                    format!("dark-{w}x{h}-context-details"),
+                    windows.clone(),
+                    w,
+                    h,
+                )
+                .with(vec![Step::Select(name), Step::Key(Enter), Step::Key(End)])
+                .review(),
+            );
+        }
         // The last group, Antigravity's, where the narrow table has room.
         out.push(Scenario::new("dark-60x20-end", demo.clone(), 60, 20).with(vec![Step::Key(End)]));
         out.push(

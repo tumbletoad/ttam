@@ -96,6 +96,13 @@ is cut in its middle and keeps its ends, as in `~/Projects/…/docs/reference`.
 The latest observed model call's input, cache and output tokens, with the observation's age in
 DETAILS. A cumulative total is never shown as context.
 
+With a known window, `0%` means zero tokens and `100%` means exactly the window size.
+Near those points, `<1%` and `>99%` distinguish a partial window. Just over the window
+the table shows `>1×` and DETAILS shows `>100%`. In DETAILS and plain text, two different
+counts that would both read `200k` appear in full, for example `199,999 of 200,000`.
+The share compares the last observation to the window. It does not predict when the
+provider will compact the conversation.
+
 - **Claude Code.** After a compaction, Claude Code's own post-compaction count
   (`compactMetadata.postTokens`) is current until the next call. The window comes from the session's
   [status line export](account-usage.md#claude-codes-status-line-export), else from TTAM's table of
