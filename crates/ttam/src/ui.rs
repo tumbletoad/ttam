@@ -16186,6 +16186,28 @@ mod tests {
     }
 
     #[test]
+    fn a_session_that_names_itself_as_parent_is_still_a_root() {
+        let mut s = overflow_at(NOW, 2);
+        let roots = format_once(&s);
+        s.agents[0].parent_id = Some(s.agents[0].id.clone());
+        assert_eq!(format_once(&s), roots);
+    }
+
+    #[test]
+    fn filtering_a_child_shows_its_parent_only_in_the_same_home() {
+        let mut s = overflow_at(NOW, 2);
+        s.agents[1].parent_id = Some(s.agents[0].id.clone());
+        let mut state = UiState::new();
+        state.filter = "session-01".into();
+        let together = text(&render(&s, &mut state, 120, 24));
+        assert!(together.contains("session-00") && together.contains("└─ session-01"));
+
+        s.agents[1].home_id = "another-home".into();
+        let apart = text(&render(&s, &mut state, 120, 24));
+        assert!(apart.contains("session-01") && !apart.contains("session-00"));
+    }
+
+    #[test]
     fn deep_connectors_show_only_siblings_in_the_filtered_tree() {
         let mut s = overflow_at(NOW, 11);
         for i in 1..10 {
