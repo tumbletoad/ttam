@@ -117,6 +117,30 @@ test("a closed list has its sums and no lines to keep up", () => {
   assert.equal(resources(true)?.rows.length, 15);
 });
 
+test("a filter leaves its matches to choose, and TIMELINE and PAUSES say that they follow it", () => {
+  const held = (/** @type {object} */ change) => line({ captured_at_ms: START_MS }, (snapshot) => {
+    Object.assign(snapshot.agents.find((/** @type {any} */ agent) => agent.row_id === "claude-ttam-ui-explore"), { activity: "waiting", surface: "tui", ...change });
+  });
+  const shown = (/** @type {string} */ filter, change = {}) => present({ state: "live", line: held(change), setup: setup(), now_ms: START_MS }, UTC, NOTHING, false, { filter });
+  const titles = (/** @type {ReturnType<typeof present>} */ { timeline, pauses }) => [timeline, pauses].map((pane) => pane?.title.map(([text]) => text).join(""));
+  const all = shown(" ");
+  assert.deepEqual([all.ids.length, all.waiting.length, all.found], [17, 3, ""]);
+  assert.deepEqual(titles(all), ["TIMELINE · the last hour", "PAUSES · the last hour"]);
+  const waits = shown("claude waiting");
+  assert.deepEqual([waits.ids, waits.waiting, waits.found], [all.waiting, all.waiting, "3 of 17 + 1 parent"]);
+  assert.deepEqual(titles(waits), ["TIMELINE · the last hour · filtered", "PAUSES · the last hour · filtered"]);
+  // The word that SURFACE shows for the record's own.
+  assert.deepEqual(shown("explore cli").ids, ["claude-ttam-ui-explore"]);
+  // The parents of a match show where it belongs. They are not matches, also
+  // where one waits.
+  const child = shown("scout");
+  assert.deepEqual([child.ids, child.waiting, child.found], [["claude-ttam-ui-scout"], [], "1 of 17 + 2 parents"]);
+  assert.equal(child.pane?.rows.filter((row) => row.kind === "agent").length, 3);
+  assert.equal(shown("scout", { home_id: "another" }).found, "1 of 17", "a parent in another home");
+  // The rest of the page is about every session.
+  assert.deepEqual([child.bar, child.events, child.resources], [all.bar, all.events, all.resources]);
+});
+
 test("what the pass waits for shows in the status, also before a snapshot, and in the bar in place of the clock", () => {
   const waiting = { subject: "codex:spare", since_ms: START_MS - 12_400 };
   const before = present({ state: "connecting", line: null, setup: setup(), now_ms: START_MS, actions: false, waiting }, UTC);

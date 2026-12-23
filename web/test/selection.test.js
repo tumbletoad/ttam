@@ -2,7 +2,7 @@
 // over the agent rows, and an answer without a row lets it go.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NOTHING, PAGE, afterKey, afterPick, nextWaiting, settle, tabStop } from "../selection.js";
+import { NOTHING, PAGE, afterKey, afterPick, goOn, nextWaiting, settle, tabStop } from "../selection.js";
 
 const IDS = Array.from({ length: 14 }, (_, n) => `row-${n + 1}`);
 
@@ -56,16 +56,26 @@ test("a pointer chooses a row, and picking it again lets it go", () => {
   assert.deepEqual(afterPick(picked, "row-6"), { focus: "row-6", chosen: "row-6" });
 });
 
-test("a chosen row stays chosen across answers while it exists, and goes with it", () => {
+test("a chosen row stays chosen across answers while it is shown, and the keys find it again", () => {
   const chosen = { focus: "row-4", chosen: "row-4" };
   assert.equal(settle(chosen, IDS), chosen, "the same selection, so nothing renders again");
-  assert.deepEqual(
-    settle(
-      chosen,
-      IDS.filter((id) => id !== "row-4"),
-    ),
-    NOTHING,
-  );
+  const others = IDS.filter((id) => id !== "row-4");
+  const without = settle(chosen, others);
+  assert.deepEqual(without, { focus: "row-4", chosen: null });
+  assert.deepEqual([tabStop(without, others), tabStop(without, []), tabStop(without, IDS)], ["row-1", null, "row-4"]);
+  assert.equal(tabStop({ focus: "row-4", chosen: "row-6" }, others), "row-6");
+  assert.deepEqual(press({ focus: "gone", chosen: null }, "ArrowDown"), { focus: "row-1", chosen: null });
+});
+
+test("the keys go on at the next row down when theirs is gone, else at the next one up", () => {
+  const without = (/** @type {string[]} */ ...gone) => IDS.filter((id) => !gone.includes(id));
+  assert.equal(goOn("row-4", IDS, IDS), "row-4");
+  assert.equal(goOn("row-4", IDS, without("row-4")), "row-5");
+  assert.equal(goOn("row-4", IDS, without("row-4", "row-5", "row-6")), "row-7");
+  assert.equal(goOn("row-14", IDS, without("row-14", "row-13")), "row-12");
+  assert.equal(goOn("row-4", IDS, []), null);
+  assert.equal(goOn("row-4", [], IDS), "row-4", "a row that is back");
+  assert.equal(goOn("row-4", [], without("row-4")), "row-1");
 });
 
 test("Enter or Space on the chosen row lets it go, as a second click does, and on another row chooses that one", () => {
