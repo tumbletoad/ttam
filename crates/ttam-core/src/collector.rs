@@ -2372,15 +2372,16 @@ mod tests {
             let (mut collector, _) = wrote_in(temp.path(), service, wrote);
             let earlier = |row: AccountUsage| row.own(WindowKind::Session).unwrap().earlier;
             assert_eq!(earlier(pass(&mut collector, BASE, BASE)), None);
-            let file = temp
-                .path()
-                .join(".cache/ttam/claude-statusline/session.json");
-            let record = std::fs::read_to_string(&file).unwrap();
             let later = BASE + 20 * 60 * 1000;
-            let record = record
-                .replace(&BASE.to_string(), &later.to_string())
-                .replace("81", "90");
-            std::fs::write(&file, record).unwrap();
+            let write_later = |user: &std::path::Path| {
+                let file = user.join(".cache/ttam/claude-statusline/session.json");
+                let record = std::fs::read_to_string(&file).unwrap();
+                let record = record
+                    .replace(&BASE.to_string(), &later.to_string())
+                    .replace("81", "90");
+                std::fs::write(&file, record).unwrap();
+            };
+            write_later(temp.path());
             let before = EarlierShare {
                 used_percent: 81.0,
                 observed_at_ms: BASE,
@@ -2406,6 +2407,10 @@ mod tests {
                 "service {service}, {row:?}"
             );
             assert_eq!(session(&row), Some(81.0));
+            // Nor is one beside the next, which may be another account's.
+            write_later(temp.path());
+            let row = pass(&mut collector, later, later);
+            assert_eq!((session(&row), earlier(row)), (Some(90.0), None));
             // A sign-in that cannot be read keeps the reading shown, which is
             // then not live and says why.
             let temp = tempfile::tempdir().unwrap();

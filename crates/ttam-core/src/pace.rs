@@ -13,8 +13,8 @@ const KEPT_MS: u64 = 60 * MINUTE_MS;
 /// whole percents, and over less time a single one would make the rate.
 const APART_MS: u64 = 15 * MINUTE_MS;
 
-/// The readings of the last hour of every limit, for the accounts whose
-/// sign-in is known: without it the next reading may be another account's.
+/// The readings of the last hour of every limit, for the sign-ins that name
+/// their account: of another one the next reading may be another account's.
 #[derive(Default)]
 pub(crate) struct Paces(Vec<Limit>);
 
@@ -23,8 +23,14 @@ struct Limit {
     sign_in: Generation,
     /// Its first reading, which says what limit it is.
     window: UsageWindow,
-    /// Oldest first, with no reset of the usage between them.
-    readings: Vec<EarlierShare>,
+    /// Oldest first.
+    readings: Vec<Reading>,
+}
+
+struct Reading {
+    share: EarlierShare,
+    /// When its window ends, as far as it or the reading before it says.
+    ends_at_ms: Option<u64>,
 }
 
 impl Paces {
@@ -37,11 +43,13 @@ impl Paces {
                 .is_some_and(|age| age <= KEPT_MS)
         };
         self.0.retain_mut(|limit| {
-            limit.readings.retain(|r| kept(r.observed_at_ms));
+            limit.readings.retain(|r| kept(r.share.observed_at_ms));
             !limit.readings.is_empty()
         });
         for row in rows {
-            let Some(sign_in) = row.sign_in else { continue };
+            let Some(sign_in) = row.sign_in.filter(|s| s.is_one_account()) else {
+                continue;
+            };
             let current = row.windows.iter_mut();
             for window in current.filter(|w| kept(w.observed_at_ms)) {
                 let index = self.0.iter().position(|limit| {
@@ -67,36 +75,54 @@ impl Paces {
 
 impl Limit {
     fn take(&mut self, window: &UsageWindow) {
-        let (used, at) = (window.used_percent, window.observed_at_ms);
-        if let Some(last) = self.readings.last() {
-            if at <= last.observed_at_ms {
-                return;
-            }
-            // The usage was reset. By less than a point it was not: two
-            // sources round one share differently.
-            if used <= last.used_percent - 1.0 {
-                self.readings.clear();
-            }
+        let at = window.observed_at_ms;
+        let last = self.readings.last();
+        if last.is_some_and(|last| at <= last.share.observed_at_ms) {
+            return;
         }
+        // Before that end it is still the same window.
+        let known = last.and_then(|last| last.ends_at_ms.filter(|&end| end > at));
         // A status line can write every few seconds: one reading a minute
         // is kept, and the latest.
-        if let [.., before, last] = self.readings[..]
-            && last.observed_at_ms < before.observed_at_ms + MINUTE_MS
+        if let [.., before, last] = &self.readings[..]
+            && last.share.observed_at_ms < before.share.observed_at_ms + MINUTE_MS
         {
             self.readings.pop();
         }
-        self.readings.push(EarlierShare {
-            used_percent: used,
-            observed_at_ms: at,
+        self.readings.push(Reading {
+            share: EarlierShare {
+                used_percent: window.used_percent,
+                observed_at_ms: at,
+            },
+            ends_at_ms: window.resets_at_ms.or(known),
         });
     }
 
+    /// The oldest reading with no reset between it and `window`. Going back
+    /// from that, a reset shows in the first reading that is from before the
+    /// window began, is of a window that has ended, or has a point or more
+    /// used than a later one. Less than a point is none: two sources round
+    /// one share differently.
     fn before(&self, window: &UsageWindow) -> Option<EarlierShare> {
+        let at = window.observed_at_ms;
         let length = window.window_minutes.map(|m| m.saturating_mul(MINUTE_MS));
         let began = window.resets_at_ms.zip(length);
         let began = began.map_or(0, |(reset, length)| reset.saturating_sub(length));
-        let first = self.readings.iter().find(|r| r.observed_at_ms >= began)?;
-        (first.observed_at_ms + APART_MS <= window.observed_at_ms).then_some(*first)
+        let mut least = window.used_percent;
+        let earlier = self.readings.iter().rev();
+        earlier
+            .skip_while(|r| r.share.observed_at_ms >= at)
+            .take_while(|r| {
+                let used = r.share.used_percent;
+                let reset = r.share.observed_at_ms < began
+                    || r.ends_at_ms.is_some_and(|end| end <= at)
+                    || used >= least + 1.0;
+                least = least.min(used);
+                !reset
+            })
+            .last()
+            .map(|r| r.share)
+            .filter(|share| share.observed_at_ms + APART_MS <= at)
     }
 }
 
@@ -150,6 +176,54 @@ mod tests {
         // An older record shown again takes nothing back.
         assert_eq!(pass(20.0, 15, 70), None);
         assert_eq!(pass(31.0, 71, 71), Some((12.0, 14)));
+    }
+
+    /// A reading of `used` percent at `minute`, of a window that says
+    /// neither its length nor a reset but `resets`.
+    fn bare(used: f64, minute: u64, resets: Option<u64>) -> UsageWindow {
+        UsageWindow {
+            window_minutes: None,
+            resets_at_ms: resets.map(|minute| NOW + minute * MINUTE_MS),
+            ..five(used, minute)
+        }
+    }
+
+    #[test]
+    fn no_reset_lies_between_a_reading_and_the_one_beside_it() {
+        let last = |readings: &[(UsageWindow, u64)]| {
+            let mut paces = Paces::default();
+            let passes = readings.iter().cloned();
+            passes.fold(None, |_, (window, at)| beside(&mut paces, 1, window, at))
+        };
+        // A slow fall is one all the same: each lies within the point that
+        // rounding explains, and the first not.
+        let slow = |end| {
+            [
+                (five(31.0, 0), 0),
+                (five(30.3, 10), 10),
+                (five(end, 30), 30),
+            ]
+        };
+        assert_eq!(last(&slow(30.1)), Some((31.0, 0)));
+        assert_eq!(last(&slow(29.7)), Some((30.3, 10)));
+        // Also in a record older than what was read since.
+        let old = |used| {
+            [
+                (five(60.0, 0), 0),
+                (five(90.0, 40), 40),
+                (five(used, 25), 42),
+            ]
+        };
+        assert_eq!(last(&old(70.0)), Some((60.0, 0)));
+        assert_eq!(last(&old(12.0)), None);
+        // The window before ended, as it said itself or the reading before.
+        let ended = |end| [(bare(2.0, 0, Some(end)), 0), (bare(6.0, 35, None), 35)];
+        assert_eq!(last(&ended(36)), Some((2.0, 0)));
+        assert_eq!(last(&ended(35)), None);
+        let [first, now] = ended(10);
+        assert_eq!(last(&[first, (bare(3.0, 5, None), 5), now]), None);
+        let [first, _] = ended(10);
+        assert_eq!(last(&[first, (bare(6.0, 35, Some(280)), 35)]), None);
     }
 
     #[test]
@@ -206,7 +280,7 @@ mod tests {
         }
         let readings = &paces.0[0].readings;
         assert!((55..=62).contains(&readings.len()), "{}", readings.len());
-        assert_eq!(readings.last().unwrap().used_percent, 71.99);
+        assert_eq!(readings.last().unwrap().share.used_percent, 71.99);
         // An account that is gone is forgotten.
         paces.record(&mut [], NOW + 4 * KEPT_MS);
         assert!(paces.0.is_empty());

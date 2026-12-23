@@ -750,7 +750,7 @@ function detailsOf(account, providers, atMs) {
     if (shown.kind === "missing") text = "no reading";
     else if (shown.kind === "invalid") text = "unreadable percentage";
     else if (shown.kind === "reset") text = resetAt === null ? "reset since the reading · reset time unknown" : `window restarted at ${at}; the cached figure no longer applies`;
-    else if (window === null || shown.resetIn === null) text = `${fixed(shown.percent, 1)}% used · reset time unknown`;
+    else if (window === null || shown.resetIn === null) text = `${fixed(shown.percent, 1)}% used${window === null ? "" : recentUse(window)} · reset time unknown`;
     else {
       const passed = passedOf(window);
       const out = runsOut(entry, window, atMs);

@@ -888,7 +888,7 @@ fn account(
 /// limit read from a cache, other periods and odd lengths.
 fn usage_states() -> Snapshot {
     use ttam_core::demo::window;
-    use ttam_core::model::{Credits, ResetCredits, Resets};
+    use ttam_core::model::{Credits, EarlierShare, ResetCredits, Resets};
     const MIN: u64 = 60_000;
     const HOUR: u64 = 60 * MIN;
     let ago = |ms: u64| NOW - ms;
@@ -952,6 +952,10 @@ fn usage_states() -> Snapshot {
         ],
     );
     old.status.live = true;
+    old.windows[1].earlier = Some(EarlierShare {
+        used_percent: 60.0,
+        observed_at_ms: ago(50 * MIN),
+    });
     old.reset_credits = Some(ResetCredits {
         reading: Some(resets(0, None, 20 * MIN)),
         ..ResetCredits::default()

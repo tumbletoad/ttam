@@ -512,10 +512,10 @@ Without a length the kind comes from what the provider calls the window.
 | `earlier` | object or null | An earlier reading of the same window, with its own `used_percent` and `observed_at_ms` (see below). |
 
 - **`earlier`**: the oldest reading of the last hour that this TTAM took of the window, 15 minutes or
-  more before `observed_at_ms`, so the two say how fast the window fills now. null when it took none:
-  in one-shot output, in the first 15 minutes of a stream, after a reset of the usage and for a
-  sign-in TTAM cannot tell. Two sources can round one share differently, so its share can be up to
-  one point above the window's.
+  more before `observed_at_ms`, so the two say how fast the window fills now. null when it took none
+  such: in one-shot output, where a reset lies between them, and for a sign-in that names no account.
+  Two sources can round one share differently, so its share can be up to one point above the
+  window's.
 - **`limited`**: Codex marks a whole extra bucket, so each of its windows carries the mark. When
   the same provider record gives a reason for the account and the account-wide window it names,
   such as Claude's `weekly_limit` and its weekly window, the reason ends with that window.
