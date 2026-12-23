@@ -11349,12 +11349,13 @@ mod tests {
     }
 
     /// A wider window takes no usage from a group line and no label from a
-    /// shared host's. What a line shows is asked for.
+    /// shared host's, whose line gives way before the others do. What a line
+    /// shows is asked for.
     #[test]
     fn a_group_line_keeps_its_usage_in_a_wider_window() {
         let s = demo();
         for timeline in [false, true] {
-            let mut before = [false; 5];
+            let mut first = [None; 5];
             for width in 30..=130 {
                 let mut state = UiState::new();
                 state.timeline = timeline;
@@ -11370,14 +11371,13 @@ mod tests {
                     shows("codex-work", "71%"),
                     shows("codex-work", "host 7700"),
                 ];
-                let case = format!("{width} {timeline}\n{}", frame.join("\n"));
-                for (now, before) in now.iter().zip(before) {
-                    assert!(*now || !before, "{case}");
+                for (first, now) in first.iter_mut().zip(now) {
+                    *first = first.or(now.then_some(width));
+                    assert_eq!(now, first.is_some(), "{width}\n{}", frame.join("\n"));
                 }
-                assert_eq!(state.usage_drawn, now[..4].contains(&true), "{case}");
-                before = now;
+                assert_eq!(state.usage_drawn, now[..4].contains(&true), "{width}");
             }
-            assert_eq!(before, [true; 5]);
+            assert_eq!(first, [51, 51, 51, 53, 93].map(Some));
         }
     }
 
