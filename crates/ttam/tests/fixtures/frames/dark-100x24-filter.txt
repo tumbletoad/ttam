@@ -12,7 +12,7 @@
  │ ▍CODEX · codex-personal   1 session   ✗ week 100% 5d15h  ● 1m                                  │ 
  │ ◆ waiting 50m   Garden planner                ╌╌╌╌╌   80k    ?          50m  apply_patch       │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ EVENTS · 3 more · E ───────────────────────────────────────────────────────────────────────────╮ 
+ ╭ EVENTS · 5 more · E ───────────────────────────────────────────────────────────────────────────╮ 
  │   1s  ▲  Claude · haiku-5.5·low · scan fixtures started                                        │ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
  │   4m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                │ 
