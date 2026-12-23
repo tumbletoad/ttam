@@ -26,6 +26,7 @@ mod kill;
 mod lists;
 mod meaning;
 mod panes;
+mod projects;
 mod resources;
 mod usage;
 

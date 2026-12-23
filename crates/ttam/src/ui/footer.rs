@@ -115,8 +115,13 @@ pub(super) fn draw_footer(
         if state.panel == Panel::Usage && ctx.live_usage.any() {
             keys.push(("u".into(), "refresh".into(), 2));
         }
-        if let Panel::Resources(order) = state.panel {
-            keys.push(("Tab".into(), format!("by {}", order.other().label()), 7));
+        let other = match state.panel {
+            Panel::Resources(order) => Some(order.other().label()),
+            Panel::Projects(order) => Some(order.other().label()),
+            _ => None,
+        };
+        if let Some(other) = other {
+            keys.push(("Tab".into(), format!("by {other}"), 7));
             keys.push(("?".into(), "help".into(), 8));
         } else if picking {
             keys.push(("?".into(), "help".into(), 8));

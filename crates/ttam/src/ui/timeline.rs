@@ -267,26 +267,41 @@ pub(super) struct Timeline {
 
 /// What sessions did in the hour. What each wrote has its subagents' part.
 #[derive(Default)]
-struct Together {
-    worked: u64,
-    waited: u64,
+pub(super) struct Together {
+    pub(super) worked: u64,
+    pub(super) waited: u64,
     /// Some of it is not known.
     unsure: bool,
-    wrote: Option<u64>,
+    pub(super) wrote: Option<u64>,
+    /// How long ago the first of those tokens could count.
+    counted: u64,
 }
 
 impl Together {
-    fn add(&mut self, (work, wait, unknown): (u64, u64, bool), wrote: Option<u64>) {
-        self.worked += work;
-        self.waited += wait;
-        self.unsure |= unknown;
-        if let Some(tokens) = wrote {
+    /// Adds the session of this index, without its subagents' time.
+    pub(super) fn add(&mut self, view: &View<'_>, index: usize) {
+        let (agent, end) = (&view.s.agents[index], view.s.captured_at_ms);
+        self.add_hour(&hour(agent, view.shown[index], end), agent, end);
+    }
+
+    fn add_hour(&mut self, hour: &[(Shown, u64, u64)], agent: &Agent, end: u64) {
+        self.worked += time_in(hour, Shown::Working);
+        self.waited += time_in(hour, Shown::Waiting);
+        self.unsure |= time_in(hour, Shown::Unknown) > 0;
+        if let Some(tokens) = agent.usage.output_last_hour {
             self.wrote = Some(tokens.saturating_add(self.wrote.unwrap_or(0)));
+            let since = agent.usage.output_counted_since_ms.unwrap_or(end);
+            self.counted = self.counted.max(end.saturating_sub(since));
         }
     }
 
+    /// How much of the hour the tokens are counted in, if not all.
+    pub(super) fn counted(&self) -> Option<String> {
+        (self.wrote.is_some() && self.counted < HOUR_MS).then(|| age(self.counted))
+    }
+
     /// WORKED, WAITED and WROTE.
-    fn segs(&self, t: Theme) -> [Seg; 3] {
+    pub(super) fn segs(&self, t: Theme) -> [Seg; 3] {
         [
             time_seg(self.worked, self.unsure, Role::Green, t),
             time_seg(self.waited, self.unsure, Role::Yellow, t),
@@ -302,7 +317,7 @@ impl Timeline {
     pub(super) fn of(view: &View<'_>, cells: usize, t: Theme) -> Self {
         // What a pass read holds for that pass, however old it is by now.
         let end = view.s.captured_at_ms;
-        let (mut sessions, mut all, mut since) = (0, Together::default(), end);
+        let (mut sessions, mut all) = (0, Together::default());
         let mut groups: HashMap<&str, Together> = HashMap::new();
         let mut seen = Vec::new();
         let mut rows = HashMap::new();
@@ -315,12 +330,8 @@ impl Timeline {
             let unknown = time_in(&hour, Shown::Unknown) > 0;
             if row.depth == 0 && !view.parents_only.contains(&row.index) {
                 sessions += 1;
-                let wrote = agent.usage.output_last_hour;
                 for together in [&mut all, groups.entry(&agent.home_id).or_default()] {
-                    together.add((work, wait, unknown), wrote);
-                }
-                if wrote.is_some() {
-                    since = since.min(agent.usage.output_counted_since_ms.unwrap_or(end));
+                    together.add_hour(&hour, agent, end);
                 }
             }
             let strip = strip(&hour, end, cells);
@@ -364,11 +375,7 @@ impl Timeline {
             } else {
                 vec![]
             },
-            counted: all
-                .wrote
-                .map(|_| end - since)
-                .filter(|counted| *counted < HOUR_MS)
-                .map(age),
+            counted: all.counted(),
             legend,
             blank,
         }

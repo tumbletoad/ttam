@@ -224,6 +224,12 @@ pub(super) fn draw_panel(
             let rect = panel_area(buf, body, view, state, ctx, compact, rows + 1, false);
             return resources::draw(buf, rect, view, order, &mut state.panel_scroll, ctx);
         }
+        Panel::Projects(order) => {
+            let list = projects::List::of(view);
+            let lines = list.rows.len() + 1;
+            let rect = panel_area(buf, body, view, state, ctx, compact, lines, false);
+            return list.draw(buf, rect, view, order, &mut state.panel_scroll, ctx);
+        }
     };
     let rect = panel_area(buf, body, view, state, ctx, compact, lines.len(), false);
     draw_scroll_panel(buf, rect, title, &lines, &mut state.panel_scroll, t);

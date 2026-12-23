@@ -615,6 +615,18 @@ pub fn scenarios() -> Vec<Scenario> {
                 .review(),
         );
     }
+    for (w, h) in [(20, 5), (40, 12), (60, 20), (100, 24), (160, 40)] {
+        out.push(
+            Scenario::new(format!("dark-{w}x{h}-projects"), demo.clone(), w, h)
+                .with(vec![Step::Key(Char('P'))])
+                .review(),
+        );
+    }
+    out.push(
+        Scenario::new("dark-100x24-projects-wrote", demo.clone(), 100, 24)
+            .with(vec![Step::Key(Char('P')), Step::Key(Tab)])
+            .review(),
+    );
     out.push(
         Scenario::new("dark-100x24-resources-mem", demo.clone(), 100, 24)
             .with(vec![Step::Key(Char('R')), Step::Key(Tab)])

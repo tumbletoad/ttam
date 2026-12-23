@@ -8,7 +8,7 @@ use ttam_core::model::Helper;
 const READINGS: usize = 12;
 
 /// `◆ waiting 100d`.
-const AGENTS: usize = 14;
+pub(super) const AGENTS: usize = 14;
 
 /// Hosts whose agents have been idle for this long are added up in the title.
 const LONG_IDLE_MS: u64 = 3_600_000;
@@ -52,22 +52,29 @@ struct Process<'a> {
     cpu: Option<f32>,
     memory: u64,
     /// Nothing for a helper.
-    state: Option<HostState>,
+    state: Option<Joint>,
     source: Source<'a>,
 }
 
-/// What the agents that a process has now do together: one that waits for you
-/// comes first and then the busiest, so they are idle only where each is.
+/// What the agents of a process or a project do now together: one that waits
+/// for you comes first and then the busiest, so they are idle only where each is.
 #[derive(Clone, Copy)]
-struct HostState {
+pub(super) struct Joint {
     shown: Shown,
-    /// How long that has been so, where it is known. The process may have
-    /// been busy since, with an agent that it no longer has.
+    /// How long that has been so, where it is known. There may have been work
+    /// since, by an agent that is gone.
     lasted: Option<u64>,
 }
 
-impl HostState {
-    fn join(self, other: Self) -> Self {
+impl Joint {
+    pub(super) fn of(view: &View<'_>, index: usize) -> Self {
+        Self {
+            shown: view.shown[index],
+            lasted: lasted(view.s, &view.s.agents[index], view.at_ms),
+        }
+    }
+
+    pub(super) fn join(self, other: Self) -> Self {
         let busy = |state: Self| match state.shown {
             Shown::Idle => 0,
             Shown::Suspended => 1,
@@ -93,7 +100,7 @@ impl HostState {
     }
 
     /// As in STATE of the table, and how long idle ones have been so.
-    fn segs(self, t: Theme) -> Vec<Seg> {
+    pub(super) fn segs(self, t: Theme) -> Vec<Seg> {
         let style = t.s(self.shown.role());
         let word = self.shown.label();
         let dated = !matches!(self.shown, Shown::Quiet | Shown::Suspended);
@@ -177,10 +184,9 @@ impl Process<'_> {
 }
 
 fn processes<'a>(view: &View<'a>) -> Vec<Process<'a>> {
-    let mut states = HashMap::<ProcessKey, HostState>::new();
-    for (agent, &shown) in view.s.agents.iter().zip(&view.shown) {
-        let lasted = lasted(view.s, agent, view.at_ms);
-        let state = HostState { shown, lasted };
+    let mut states = HashMap::<ProcessKey, Joint>::new();
+    for (index, agent) in view.s.agents.iter().enumerate() {
+        let state = Joint::of(view, index);
         states
             .entry(agent.owner)
             .and_modify(|host| *host = host.join(state))
@@ -400,16 +406,7 @@ impl Table {
                 let (Some(amount), Some(total)) = (self.order.amount(p), self.total) else {
                     return vec![seg("—", t.s(Role::Shade))];
                 };
-                let fraction = amount / total;
-                let rounded = (fraction * 100.0).round() as u128;
-                let label = whole_percent(rounded, fraction > 0.0 && fraction < 1.0);
-                let mut share = if width > 5 {
-                    meter_in(fraction, width - 5, Role::Accent, t)
-                } else {
-                    Vec::new()
-                };
-                share.push(seg(format!(" {label:>4}"), t.s(Role::Text)));
-                return share;
+                return share(amount / total, width, t);
             }
             Column::Recent if !data.is_empty() => {
                 return scaled_sparkline(data, self.scale, tone, t);
@@ -428,6 +425,19 @@ impl Table {
     }
 }
 
+/// SHARE: a bar where there is room for one, and the percentage.
+pub(super) fn share(fraction: f64, width: usize, t: Theme) -> Vec<Seg> {
+    let rounded = (fraction * 100.0).round() as u128;
+    let label = whole_percent(rounded, fraction > 0.0 && fraction < 1.0);
+    let mut share = if width > 5 {
+        meter_in(fraction, width - 5, Role::Accent, t)
+    } else {
+        Vec::new()
+    };
+    share.push(seg(format!(" {label:>4}"), t.s(Role::Text)));
+    share
+}
+
 /// What the heading adds: how many processes there are, what they use
 /// together and the memory of hosts idle for long, as far as it fits.
 fn sums(rows: &[Process<'_>], s: &Snapshot, room: usize, t: Theme) -> Vec<Seg> {
@@ -443,7 +453,7 @@ fn sums(rows: &[Process<'_>], s: &Snapshot, room: usize, t: Theme) -> Vec<Seg> {
     let (mut mem, mut idle, mut idle_mem) = (0u64, 0, 0u64);
     for row in rows {
         mem = mem.saturating_add(row.memory);
-        if row.state.is_some_and(HostState::long_idle) {
+        if row.state.is_some_and(Joint::long_idle) {
             idle += 1;
             idle_mem = idle_mem.saturating_add(row.memory);
         }

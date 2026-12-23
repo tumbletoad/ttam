@@ -37,6 +37,39 @@ pub(super) fn with_ancestors(parents: &[Option<usize>], is: impl Fn(usize) -> bo
     marked
 }
 
+/// The parent under which each agent's row stands, which is in its own home.
+pub(super) fn parents_in_home(agents: &[Agent], parents: &[Option<usize>]) -> Vec<Option<usize>> {
+    let same = |(agent, parent): (&Agent, &Option<usize>)| {
+        parent.filter(|&p| agents[p].home_id == agent.home_id)
+    };
+    agents.iter().zip(parents).map(same).collect()
+}
+
+/// The agent at the top above each one.
+pub(super) fn roots(parents: &[Option<usize>]) -> Vec<usize> {
+    let mut roots: Vec<Option<usize>> = vec![None; parents.len()];
+    let mut path = Vec::new();
+    for index in 0..parents.len() {
+        let mut at = index;
+        let root = loop {
+            if let Some(root) = roots[at] {
+                break root;
+            }
+            // Its own until its top is known, which ends a cycle.
+            roots[at] = Some(at);
+            path.push(at);
+            match parents[at] {
+                Some(parent) => at = parent,
+                None => break at,
+            }
+        };
+        for index in path.drain(..) {
+            roots[index] = Some(root);
+        }
+    }
+    roots.into_iter().flatten().collect()
+}
+
 struct Node {
     parent: Option<usize>,
     children: Vec<usize>,
@@ -59,8 +92,9 @@ impl Tree {
         let mut nodes: Vec<_> = agents
             .iter()
             .enumerate()
-            .map(|(i, a)| Node {
-                parent: parents[i].filter(|&p| agents[p].home_id == a.home_id),
+            .zip(parents_in_home(agents, parents))
+            .map(|((i, a), parent)| Node {
+                parent,
                 children: Vec::new(),
                 pending: query.is_empty() || matches_filter(a, shown[i], query),
             })
@@ -178,4 +212,24 @@ pub(super) fn tree_prefix(row: &AgentRow) -> String {
         "└─ "
     });
     prefix
+}
+
+#[cfg(test)]
+mod tests {
+    use super::roots;
+
+    #[test]
+    fn each_agent_has_one_root_and_a_cycle_ends() {
+        let parents = [
+            None,
+            Some(0),
+            Some(1),
+            Some(4),
+            Some(3),
+            Some(4),
+            None,
+            Some(7),
+        ];
+        assert_eq!(roots(&parents), [0, 0, 0, 3, 3, 3, 6, 7]);
+    }
 }
