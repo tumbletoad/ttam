@@ -68,10 +68,12 @@ fn strip(hour: &[(Shown, u64, u64)], end: u64, cells: usize) -> Vec<Option<Shown
     let edge = |cell: usize| end.saturating_sub(HOUR_MS * (cells - cell) as u64 / cells as u64);
     let most = |cell| {
         let (begins, ends) = (edge(cell), edge(cell + 1));
+        let first = hour.partition_point(|(_, _, to)| *to <= begins);
+        let within = hour[first..].iter().take_while(|(_, from, _)| *from < ends);
         let mut spent = STATES.map(|state| (state, 0));
-        for &(shown, from, to) in hour {
+        for &(shown, from, to) in within {
             let state = spent.iter_mut().find(|(state, _)| *state == shown);
-            state.expect("every state").1 += to.min(ends).saturating_sub(from.max(begins));
+            state.expect("every state").1 += to.min(ends) - from.max(begins);
         }
         let some = spent.into_iter().filter(|(_, ms)| *ms > 0);
         some.max_by_key(|(_, ms)| *ms).map(|(state, _)| state)
