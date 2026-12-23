@@ -1351,7 +1351,7 @@
       "provider": "claude",
       "home_id": "claude-0a9f66380f8f74f2",
       "name": "Lint the workspace",
-      "project": "~/Projects/ttam",
+      "project": "~/Dev/tools",
       "worktree_of": null,
       "last_seen_ms": 1794384900000,
       "timeline": [

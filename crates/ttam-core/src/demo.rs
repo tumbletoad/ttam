@@ -1006,7 +1006,7 @@ fn set_history(s: &mut Snapshot, now: u64) {
             "Lint the workspace",
             Some("claude-sonnet-5-5"),
             Some("medium"),
-            Some(("~/Projects/ttam", &[(Working, 26), (Idle, 17)], 2_400)),
+            Some(("~/Dev/tools", &[(Working, 26), (Idle, 17)], 2_400)),
         ),
         (
             2 * HOUR + 18 * MIN,

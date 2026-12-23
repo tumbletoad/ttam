@@ -3612,7 +3612,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,
@@ -3641,7 +3641,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,
@@ -3671,7 +3671,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 0,
@@ -3773,7 +3773,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,
@@ -3875,7 +3875,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 4,
@@ -3927,7 +3927,7 @@
       ],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 4,
@@ -3980,7 +3980,7 @@
       ],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [
         {"at_ms":1794385620000,"effort":null,"kind":"started","label":"Review the cache eviction","message":"Observed Review the cache eviction","model":"gemini-4-flash","provider":"antigravity","row_id":"agy-atlas-reviewer"},
@@ -4050,7 +4050,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,
@@ -4098,7 +4098,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,
@@ -4163,7 +4163,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,
@@ -4204,7 +4204,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,
@@ -4235,7 +4235,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,
@@ -4274,7 +4274,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,
@@ -4323,7 +4323,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 4,
@@ -4388,7 +4388,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 4,
@@ -4451,7 +4451,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,
@@ -4487,7 +4487,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,
@@ -4523,7 +4523,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,
@@ -4572,7 +4572,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,
@@ -4620,7 +4620,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [
         {"at_ms":1794385795000,"effort":null,"kind":"state","label":"notes","message":"notes: suspended","model":null,"provider":"claude","row_id":null},
@@ -4676,7 +4676,7 @@
       "diagnostics": [],
       "ended_sessions": [
         {"home_id":"antigravity-6eac5ba6dc275c5f","last_seen_ms":1794385260000,"name":"Draft the tile format notes","output_counted_since_ms":1794382680000,"output_last_hour":3100,"project":"~/Projects/atlas","provider":"antigravity","row_id":"draft-the-tile-format-notes","timeline":[{"activity":"working","since_ms":1794382680000},{"activity":"idle","since_ms":1794383160000},{"activity":"working","since_ms":1794383940000},{"activity":"idle","since_ms":1794384360000}],"worktree_of":null},
-        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Projects/ttam","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
+        {"home_id":"claude-0a9f66380f8f74f2","last_seen_ms":1794384900000,"name":"Lint the workspace","output_counted_since_ms":1794384240000,"output_last_hour":2400,"project":"~/Dev/tools","provider":"claude","row_id":"lint-the-workspace","timeline":[{"activity":"working","since_ms":1794384240000},{"activity":"idle","since_ms":1794384780000}],"worktree_of":null}
       ],
       "events": [],
       "generation": 1834,

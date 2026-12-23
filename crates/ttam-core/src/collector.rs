@@ -4653,7 +4653,8 @@ mod tests {
 
     /// Where the records of one row do not say when it wrote something that
     /// is partly in the hour, the hour of every row begins after that, and
-    /// after what another row wrote at a time not known that overlaps it.
+    /// after what another row wrote at a time not known that overlaps it. A
+    /// session that ended has its part in it.
     #[test]
     fn the_hour_of_all_rows_begins_after_a_time_that_nobody_can_place() {
         use crate::kill::test_support::{NOW, row};
@@ -4669,8 +4670,14 @@ mod tests {
         let b = written.entry("b".into()).or_default();
         b.add_between(at(0), at(40), 50);
         let first = HashMap::from(["a", "b"].map(|id| (id.to_owned(), Written::default())));
-        for (minute, written) in [(0, &first), (50, &written), (70, &first)] {
-            let mut rows = ["a", "b"].map(|id| row(id, id, 30, None, RowKind::Session));
+        for (minute, written, open) in [
+            (0, &first, 2),
+            (50, &written, 2),
+            (70, &first, 2),
+            (71, &first, 1),
+        ] {
+            let mut rows =
+                ["a", "b"].map(|id| row(id, id, 30, None, RowKind::Session))[..open].to_vec();
             let (held, idle) = (Held::default(), Paused::default());
             history.observe(&rows, at(minute), false, &held, &idle);
             history.read_output(written, at(minute));
@@ -4681,11 +4688,14 @@ mod tests {
                     row.usage.output_counted_since_ms,
                 )
             };
-            told.push(rows.each_ref().map(hour));
+            told.push(rows.iter().map(hour).collect::<Vec<_>>());
         }
         let hour = |tokens, minute| (Some(tokens), Some(at(minute)));
         assert_eq!(told[1], [hour(16, 0), hour(50, 0)]);
         assert_eq!(told[2], [hour(4, 48), hour(0, 48)]);
+        assert_eq!(told[3], [hour(4, 48)]);
+        let b = history.ended[0].told(history.hour_from_ms);
+        assert_eq!((b.output_last_hour, b.output_counted_since_ms), hour(0, 48));
     }
 
     /// With the rows, the sessions that ended tell the whole hour. What one
@@ -4764,6 +4774,35 @@ mod tests {
         ] {
             assert_eq!(told[&minute], expected, "{minute}");
         }
+    }
+
+    #[test]
+    fn the_latest_hundred_sessions_that_ended_are_told() {
+        use crate::kill::test_support::{NOW, row};
+        let mut history = History::default();
+        let mut told = Vec::new();
+        for (pass, open) in [0..101, 1..101, 101..101].into_iter().enumerate() {
+            let mut snapshot = Snapshot::empty();
+            snapshot.captured_at_ms = NOW + pass as u64 * 1_000;
+            let session = |id: u32| {
+                let id = id.to_string();
+                let mut agent = row(&id, &id, 30, None, RowKind::Session);
+                agent.activity_since_ms = Some(NOW);
+                agent
+            };
+            snapshot.agents = open.map(session).collect();
+            history.record(
+                &mut snapshot,
+                &HashMap::new(),
+                false,
+                &Held::default(),
+                &Paused::default(),
+            );
+            let ids = snapshot.ended_sessions.into_iter().map(|past| past.row_id);
+            told.push(ids.collect::<HashSet<_>>());
+        }
+        assert_eq!(told[1], HashSet::from(["0".to_owned()]));
+        assert_eq!((told[2].len(), told[2].contains("0")), (100, false));
     }
 
     #[test]
