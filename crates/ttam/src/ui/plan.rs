@@ -1311,9 +1311,7 @@ pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<
                 }
                 text
             }
-            (WindowState::Used(pct, None), Some(w)) => {
-                format!("{pct:.1}% used{} · reset time unknown", recent_use(w))
-            }
+            (WindowState::Used(pct, None), _) => format!("{pct:.1}% used · reset time unknown"),
             _ => "—".to_owned(),
         };
         if let Some(window) = window {

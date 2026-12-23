@@ -2219,11 +2219,12 @@ mod tests {
             let account = user.join(".claude.json");
             let file = account_file(ACCOUNT, ORGANIZATION, false);
             let record = |name: &str, key: &str, at_ms: u64, share: u32| {
+                let resets_at = BASE / 1000 + 4 * 60 * 60;
                 let directory = user.join(".cache/ttam/claude-statusline");
                 std::fs::create_dir_all(&directory).unwrap();
                 std::fs::write(
                     directory.join(name),
-                    format!(r#"{{"session_id":"11111111-2222-4333-8444-555555555555","written_at":{at_ms},"rate_limits":{{"{key}":{{"used_percentage":{share}}}}}}}"#),
+                    format!(r#"{{"session_id":"11111111-2222-4333-8444-555555555555","written_at":{at_ms},"rate_limits":{{"{key}":{{"used_percentage":{share},"resets_at":{resets_at}}}}}}}"#),
                 )
                 .unwrap();
             };

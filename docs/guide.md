@@ -144,7 +144,7 @@ until after that time. A limit whose length or reset the provider does not say h
 The rate is the average since the window began. For a window of hours, such as the five-hour one, it
 is the rate of the last hour as soon as TTAM has readings 15 minutes apart, so the forecast follows
 what you do now. With two points or less used between them it shows no forecast, as half of that can
-be rounding. `U` says which of the two rates it is, and how much of each limit the last hour used
+be rounding. `U` says which of the two rates it is, and how much of a limit the last hour used
 (`40.0% used, +26.0% in 54m`). A reset of the usage within a window makes the average too low.
 
 The last line has a Claude account's usage resets (`resets 2 · 4d6h`), extra usage and credits. A

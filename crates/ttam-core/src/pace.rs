@@ -23,39 +23,32 @@ struct Limit {
     sign_in: Generation,
     /// Its first reading, which says what limit it is.
     window: UsageWindow,
-    /// Oldest first, also those that were shown later than a newer one.
+    /// In their own order, which is not always the one they were shown in.
     readings: Vec<Reading>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
 struct Reading {
-    share: EarlierShare,
-    /// Its window began then or later.
-    began_ms: u64,
-    /// Its window ends then or sooner.
-    ends_ms: u64,
+    at_ms: u64,
+    used_percent: f64,
+    resets_at_ms: Option<u64>,
 }
 
 impl Paces {
     /// Take the readings `rows` show at `at_ms`, and set beside each the
     /// oldest one of the same window that is old enough.
     pub(crate) fn record(&mut self, rows: &mut [AccountUsage], at_ms: u64) {
-        let oldest_ms = at_ms.saturating_sub(KEPT_MS);
+        let kept = at_ms.saturating_sub(KEPT_MS)..=at_ms;
         self.0.retain_mut(|limit| {
-            // The last one stays for as long as the end of its window
-            // matters: the next one may not say when that is.
-            let old = limit.readings.partition_point(|r| r.at() < oldest_ms);
-            let old = old.min(limit.readings.len() - 1);
-            limit.readings.drain(..old);
-            let first = limit.readings[0];
-            first.at() >= oldest_ms || (oldest_ms..u64::MAX).contains(&first.ends_ms)
+            limit.readings.retain(|r| kept.contains(&r.at_ms));
+            !limit.readings.is_empty()
         });
         for row in rows {
             let Some(sign_in) = row.sign_in.filter(|s| s.is_one_account()) else {
                 continue;
             };
-            let read = row.windows.iter_mut();
-            for window in read.filter(|w| w.observed_at_ms <= at_ms) {
+            let current = row.windows.iter_mut();
+            for window in current.filter(|w| kept.contains(&w.observed_at_ms)) {
                 let index = self.0.iter().position(|limit| {
                     limit.sign_in == sign_in
                         && limit.home_id == row.home_id
@@ -71,85 +64,48 @@ impl Paces {
                     self.0.len() - 1
                 });
                 self.0[index].take(window);
-                window.earlier = self.0[index].before(window, oldest_ms);
+                window.earlier = self.0[index].before(window);
             }
         }
-    }
-}
-
-impl Reading {
-    fn at(&self) -> u64 {
-        self.share.observed_at_ms
-    }
-
-    /// Whether `other` says the same, but for its time.
-    fn repeats(&self, other: &Self) -> bool {
-        let said = |r: &Self| (r.share.used_percent, r.began_ms, r.ends_ms);
-        said(self) == said(other)
     }
 }
 
 impl Limit {
-    /// Put the reading of `window` in its place, with what it and the one
-    /// before it say of when its window began and ends.
     fn take(&mut self, window: &UsageWindow) {
-        let at = window.observed_at_ms;
-        let share = EarlierShare {
+        let reading = Reading {
+            at_ms: window.observed_at_ms,
             used_percent: window.used_percent,
-            observed_at_ms: at,
+            resets_at_ms: window.resets_at_ms,
         };
-        if self.readings.iter().any(|r| r.share == share) {
-            return;
-        }
-        let length = window.window_minutes.map(|m| m.saturating_mul(MINUTE_MS));
-        let began = window.resets_at_ms.zip(length);
-        let began = began.map_or(0, |(reset, length)| reset.saturating_sub(length));
-        let mut reading = Reading {
-            share,
-            began_ms: began.min(at),
-            ends_ms: window.ends_by_ms().unwrap_or(u64::MAX),
-        };
-        let index = self.readings.partition_point(|r| r.at() <= at);
-        let before = self.readings[..index].last();
-        if let Some(before) = before.filter(|before| before.ends_ms > at) {
-            if window.resets_at_ms.is_none() {
-                reading.ends_ms = reading.ends_ms.min(before.ends_ms);
-            } else if reading.ends_ms > before.ends_ms.saturating_add(MINUTE_MS) {
-                // A later end is of a later window. Two sources can differ
-                // by some seconds in the end of one.
-                reading.began_ms = reading.began_ms.max(before.at() + 1);
-            }
-        }
-        self.readings.insert(index, reading);
-        // A status line can write the same every few seconds: of what is
-        // said again within a minute the first and the last reading stay.
-        if let [.., first, again, last] = &self.readings[..]
-            && again.at() < first.at() + MINUTE_MS
-            && again.repeats(first)
-            && again.repeats(last)
-        {
-            self.readings.remove(self.readings.len() - 2);
+        let index = self.readings.partition_point(|r| *r < reading);
+        if self.readings.get(index) != Some(&reading) {
+            self.readings.insert(index, reading);
         }
     }
 
-    /// The oldest reading since `oldest_ms` of the same window as `window`,
-    /// if it is old enough. Going back from that reading, the first of
-    /// another window is one from before a later one's window began, one
-    /// whose window has ended since, or one with a point or more used than a
-    /// later one. Less than a point is no reset: two sources round one share
-    /// differently.
-    fn before(&self, window: &UsageWindow, oldest_ms: u64) -> Option<EarlierShare> {
-        let at = window.observed_at_ms;
-        let (mut began, mut least) = (oldest_ms, window.used_percent);
-        let back = self.readings.iter().rev().skip_while(|r| r.at() > at);
+    /// The oldest reading of the same window as `window`, if it is old
+    /// enough. Going back from that one, a reading is of the same window
+    /// while each names the same reset and none has a point or more used
+    /// than a later one, since a provider can reset the usage within a
+    /// window. Two sources can differ by some seconds in the reset, and by
+    /// less than a point in the share, which they round.
+    fn before(&self, window: &UsageWindow) -> Option<EarlierShare> {
+        let (at, reset) = (window.observed_at_ms, window.resets_at_ms?);
+        let mut least = window.used_percent;
+        let back = self.readings.iter().rev().skip_while(|r| r.at_ms > at);
         let same_window = back.take_while(|r| {
-            let same = r.at() >= began && r.ends_ms > at && r.share.used_percent < least + 1.0;
-            began = began.max(r.began_ms);
-            least = least.min(r.share.used_percent);
-            same
+            let named = r
+                .resets_at_ms
+                .is_some_and(|other| other.abs_diff(reset) <= MINUTE_MS);
+            let fell = r.used_percent >= least + 1.0;
+            least = least.min(r.used_percent);
+            named && !fell
         });
         let first = same_window.last()?;
-        (first.at() + APART_MS <= at).then_some(first.share)
+        (first.at_ms + APART_MS <= at).then_some(EarlierShare {
+            used_percent: first.used_percent,
+            observed_at_ms: first.at_ms,
+        })
     }
 }
 
@@ -206,134 +162,93 @@ mod tests {
     }
 
     #[test]
-    fn no_reset_lies_between_a_reading_and_the_one_beside_it() {
-        // Each reading's share, second, reset and length in minutes, in the
-        // order they are shown, and what is set beside the last.
-        type Read = (f64, u64, Option<u64>, Option<u64>);
-        let beside_last = |readings: &[Read]| {
-            let (mut paces, mut latest, mut last) = (Paces::default(), 0, None);
-            for &(used, second, resets, window_minutes) in readings {
+    fn a_reading_and_the_one_beside_it_are_of_one_window() {
+        // The share, second and reset of the readings, in their own order,
+        // and what is set beside the last.
+        type Read = (f64, u64, Option<u64>);
+        let beside_last = |shown: &[&Read], last: &Read| {
+            let mut paces = Paces::default();
+            let latest = shown.iter().map(|read| read.1).max().unwrap();
+            let mut show = |&(used, second, resets): &Read, at: u64| {
                 let window = UsageWindow {
-                    resets_at_ms: resets.map(|minute| NOW + minute * MINUTE_MS),
-                    window_minutes,
+                    resets_at_ms: resets.map(|second| NOW + second * 1000),
                     observed_at_ms: NOW + second * 1000,
                     ..five(used, 0)
                 };
-                latest = latest.max(window.observed_at_ms);
                 let mut rows = [row(Some(1), vec![window])];
-                paces.record(&mut rows, latest);
-                last = rows[0].windows[0]
-                    .earlier
-                    .map(|earlier| earlier.used_percent);
+                paces.record(&mut rows, NOW + at * 1000);
+                rows[0].windows[0].earlier.map(|e| e.used_percent)
+            };
+            for read in shown {
+                show(read, latest);
             }
-            last
+            show(last, latest)
         };
         const M: u64 = 60;
-        let (r, l) = (Some(170), Some(300));
+        let r = Some(170 * M);
         for (readings, expected) in [
+            // Two sources differ a little in the reset.
+            (
+                [
+                    (10.0, 0, r),
+                    (30.0, 20 * M, Some(171 * M)),
+                    (40.0, 25 * M, r),
+                ],
+                Some(10.0),
+            ),
+            (
+                [
+                    (10.0, 0, r),
+                    (30.0, 20 * M, Some(172 * M)),
+                    (40.0, 25 * M, r),
+                ],
+                None,
+            ),
+            // The next window, in the last reading or before it.
+            (
+                [
+                    (10.0, 0, r),
+                    (30.0, 20 * M, r),
+                    (40.0, 25 * M, Some(310 * M)),
+                ],
+                None,
+            ),
+            // Without a reset nothing says that it is one window.
+            (
+                [(10.0, 0, None), (30.0, 20 * M, r), (40.0, 25 * M, r)],
+                None,
+            ),
+            (
+                [(10.0, 0, r), (30.0, 20 * M, None), (40.0, 25 * M, r)],
+                None,
+            ),
+            (
+                [(10.0, 0, r), (30.0, 20 * M, r), (40.0, 25 * M, None)],
+                None,
+            ),
+            (
+                [(10.0, 0, r), (40.0, 25 * M, None), (40.0, 25 * M, r)],
+                None,
+            ),
             // A slow fall is one all the same: each step lies within the
             // point that rounding explains, and the first reading not.
             (
-                &[(31.0, 0, r, l), (30.3, 10 * M, r, l), (30.1, 30 * M, r, l)][..],
+                [(31.0, 0, r), (30.3, 10 * M, r), (30.1, 30 * M, r)],
                 Some(31.0),
             ),
             (
-                &[(31.0, 0, r, l), (30.3, 10 * M, r, l), (29.7, 30 * M, r, l)],
+                [(31.0, 0, r), (30.3, 10 * M, r), (29.7, 30 * M, r)],
                 Some(30.3),
             ),
             // A peak of seconds.
-            (
-                &[
-                    (10.0, 0, r, l),
-                    (39.0, 1200, r, l),
-                    (39.5, 1220, r, l),
-                    (39.0, 1240, r, l),
-                ],
-                Some(10.0),
-            ),
-            (
-                &[
-                    (10.0, 0, r, l),
-                    (39.0, 1200, r, l),
-                    (41.0, 1220, r, l),
-                    (39.0, 1240, r, l),
-                ],
-                None,
-            ),
-            // A record that is shown after a newer one.
-            (
-                &[(60.0, 0, r, l), (90.0, 40 * M, r, l), (70.0, 25 * M, r, l)],
-                Some(60.0),
-            ),
-            (
-                &[(60.0, 0, r, l), (90.0, 40 * M, r, l), (12.0, 25 * M, r, l)],
-                None,
-            ),
-            (
-                &[
-                    (10.0, 0, r, l),
-                    (39.0, 1200, r, l),
-                    (50.0, 1100, r, l),
-                    (40.0, 1300, r, l),
-                ],
-                None,
-            ),
-            // The end a reading names, also for the next one that names none.
-            (
-                &[(2.0, 0, Some(36), None), (6.0, 35 * M, None, None)],
-                Some(2.0),
-            ),
-            (&[(2.0, 0, Some(35), None), (6.0, 35 * M, None, None)], None),
-            (
-                &[(2.0, 0, Some(10), None), (6.0, 35 * M, Some(280), None)],
-                None,
-            ),
-            (
-                &[
-                    (2.0, 0, Some(10), None),
-                    (3.0, 5 * M, None, None),
-                    (6.0, 35 * M, None, None),
-                ],
-                None,
-            ),
-            (
-                &[
-                    (2.0, 0, Some(70), None),
-                    (3.0, 65 * M, None, None),
-                    (6.0, 85 * M, None, None),
-                ],
-                None,
-            ),
-            // Its length says when it has ended at the latest.
-            (
-                &[(2.0, 0, None, Some(36)), (6.0, 35 * M, None, Some(36))],
-                Some(2.0),
-            ),
-            (
-                &[(2.0, 0, None, Some(35)), (6.0, 35 * M, None, Some(35))],
-                None,
-            ),
-            // The start that one between them tells, and a later end.
-            (
-                &[
-                    (10.0, 0, None, l),
-                    (30.0, 20 * M, Some(300), l),
-                    (40.0, 25 * M, None, l),
-                ],
-                Some(10.0),
-            ),
-            (
-                &[
-                    (10.0, 0, None, l),
-                    (30.0, 20 * M, Some(310), l),
-                    (40.0, 25 * M, None, l),
-                ],
-                None,
-            ),
-            (&[(10.0, 0, r, None), (30.0, 20 * M, r, None)], Some(10.0)),
-            (&[(10.0, 0, r, None), (30.0, 20 * M, Some(190), None)], None),
+            ([(10.0, 0, r), (39.5, 1220, r), (39.0, 1240, r)], Some(10.0)),
+            ([(10.0, 0, r), (41.0, 1220, r), (39.0, 1240, r)], None),
         ] {
-            assert_eq!(beside_last(readings), expected, "{readings:?}");
+            let [a, b, last] = &readings;
+            // A record can be shown after a newer one, and again.
+            for shown in [[a, b, last], [b, a, last], [last, b, a], [last, a, b]] {
+                assert_eq!(beside_last(&shown, last), expected, "{readings:?}");
+            }
         }
     }
 
@@ -381,19 +296,14 @@ mod tests {
     }
 
     #[test]
-    fn a_busy_status_line_leaves_a_reading_a_minute_and_each_change() {
+    fn readings_are_kept_for_an_hour() {
         let mut paces = Paces::default();
-        for second in 0..2 * 60 * 60 {
-            let at = NOW + second * 1000;
-            let mut window = five((second / 300) as f64, 0);
-            window.observed_at_ms = at;
-            paces.record(&mut [row(Some(1), vec![window])], at);
+        for minute in 0..180 {
+            beside(&mut paces, 1, five((minute / 3) as f64, minute), minute);
         }
-        let readings = &paces.0[0].readings;
-        assert!((55..=90).contains(&readings.len()), "{}", readings.len());
-        assert_eq!(readings.last().unwrap().share.used_percent, 23.0);
+        assert_eq!(paces.0[0].readings.len(), 61);
         // An account that is gone is forgotten.
-        paces.record(&mut [], NOW + 6 * KEPT_MS);
+        paces.record(&mut [], NOW + 240 * MINUTE_MS);
         assert!(paces.0.is_empty());
     }
 }

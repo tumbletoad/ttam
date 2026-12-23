@@ -11875,18 +11875,6 @@ mod tests {
             .find(|l| l.contains("40.0% used, +26.0% in 54m, 37% of"));
         let said = " · at its rate over 54m runs out in 2h04 (";
         assert!(line.is_some_and(|l| l.contains(said)), "{t}");
-        // The first also where no reset is known, and so no forecast.
-        let mut unknown = demo();
-        for account in &mut unknown.account_usage {
-            for window in &mut account.windows {
-                window.resets_at_ms = None;
-            }
-        }
-        let t = text(&render(&unknown, &mut state, 200, 60));
-        assert!(
-            t.contains("40.0% used, +26.0% in 54m · reset time unknown"),
-            "{t}"
-        );
         assert!(
             once.contains(", at its rate over 54m runs out in 2h04)"),
             "{once}"

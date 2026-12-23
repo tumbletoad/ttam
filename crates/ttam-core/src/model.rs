@@ -488,7 +488,8 @@ pub struct UsageWindow {
     pub observed_at_ms: u64,
     /// The oldest reading of the last hour that this TTAM took of the same
     /// window, 15 minutes or more before this one. `None` when it has none,
-    /// and in a reading that is not shown yet.
+    /// for a window that names no reset, and in a reading that is not shown
+    /// yet.
     pub earlier: Option<EarlierShare>,
 }
 
@@ -581,21 +582,17 @@ impl UsageWindow {
         same_scope(self.scope.as_deref(), other.scope.as_deref()) && self.period() == other.period()
     }
 
-    /// When the window has ended at the latest: at its reset, or without
-    /// one, its length after it was observed, since a window that shows
-    /// usage had begun by then. `None` without either.
-    pub(crate) fn ends_by_ms(&self) -> Option<u64> {
-        self.resets_at_ms.or_else(|| {
+    /// Whether the window has not ended by `at_ms`: its reset has not
+    /// passed, or without one, its length since it was observed, since a
+    /// window that shows usage had begun by then. Without either it has not.
+    pub fn current(&self, at_ms: u64) -> bool {
+        let end = self.resets_at_ms.or_else(|| {
             self.window_minutes.map(|minutes| {
                 self.observed_at_ms
                     .saturating_add(minutes.saturating_mul(60_000))
             })
-        })
-    }
-
-    /// Whether the window has not ended by `at_ms`, as far as it says.
-    pub fn current(&self, at_ms: u64) -> bool {
-        self.ends_by_ms().is_none_or(|end| at_ms < end)
+        });
+        end.is_none_or(|end| end > at_ms)
     }
 }
 

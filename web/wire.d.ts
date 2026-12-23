@@ -210,7 +210,7 @@ export type UsageWindow = {
   readonly limited: NullableString;
   /** When this window was read. Can be older than the account's observed_at_ms. */
   readonly observed_at_ms: SafeUInt;
-  /** The oldest reading of the last hour that this TTAM took of the same window, 15 minutes or more before observed_at_ms: how fast the window filled since then. null when it took none, as in one-shot output, after a reset of the usage and for a sign-in TTAM cannot tell. */
+  /** The oldest reading of the last hour that this TTAM took of the same window, 15 minutes or more before observed_at_ms: how fast the window filled since then. null when it took none, as in one-shot output, after a reset of the usage, for a window without resets_at_ms and for a sign-in TTAM cannot tell. */
   readonly earlier: EarlierShare | null;
 };
 

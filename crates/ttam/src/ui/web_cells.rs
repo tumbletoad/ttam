@@ -947,6 +947,10 @@ fn usage_states() -> Snapshot {
         vec![window(None, 12.0, 10_080, ahead(90 * HOUR), ago(10 * MIN))],
     );
     refreshing.status.refreshing = true;
+    refreshing.windows[0].earlier = Some(EarlierShare {
+        used_percent: 9.5,
+        observed_at_ms: ago(50 * MIN),
+    });
     let mut old = account(
         Provider::Claude,
         "claude-2",
@@ -957,10 +961,6 @@ fn usage_states() -> Snapshot {
         ],
     );
     old.status.live = true;
-    old.windows[1].earlier = Some(EarlierShare {
-        used_percent: 60.0,
-        observed_at_ms: ago(50 * MIN),
-    });
     old.reset_credits = Some(ResetCredits {
         reading: Some(resets(0, None, 20 * MIN)),
         ..ResetCredits::default()
