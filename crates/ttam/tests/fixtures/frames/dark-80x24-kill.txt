@@ -9,7 +9,7 @@
  │ … quie │                                                          │        │ 
  │ ⠼ work │ Agent      ttam-ui                                       │        │ 
  │ ⠏ work │ Provider   Claude                                        │        │ 
- │ ◆ wait │ Project    ~/Projects/ttam                               │ right… │ 
+ │ ◆ wait │ Project    ~/.t3/worktrees/ttam/t3-5e1f0c2d              │ right… │ 
  │ ◆ wait │ PID        41230, up 1h12                                │        │ 
  │ ▍CODEX │ Also ends  3 subagents                                   │ 00     │ 
  │ ? unkn │ Stop       SIGTERM (graceful)                            │        │ 

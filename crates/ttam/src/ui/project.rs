@@ -10,65 +10,118 @@ use std::{
 /// them for both in its [`columns::PROJECT_MAX`].
 const PART_MIN: usize = 9;
 
-/// The folders of the table's rows. What is shown of one never fits another
-/// one of them too.
+/// The folders of a table's rows, and the repositories of those that are
+/// worktrees. What is shown of one that PROJECT names never fits another one
+/// of those too. A worktree goes by its repository only where what is shown
+/// of its branch fits no other branch of that, and else by its own folder.
+/// Then what is shown of that fits none of all these folders, so the others
+/// need not differ from it.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Folders {
     /// Each by its path [`from_end`], so the one that ends most like it is
     /// beside it.
     all: BTreeMap<String, Folder>,
+    /// The [`paths`] and the branch of each row that has one.
+    rows: BTreeSet<([String; 2], String)>,
 }
 
 #[derive(Clone, Debug, Default)]
 struct Folder {
     /// Its path made [`plain`].
     path: String,
+    /// PROJECT names it, rather than the repository it is of.
+    named: bool,
     /// Those checked out there.
     branches: BTreeSet<String>,
 }
 
+/// What PROJECT names and the folder a session runs in, which are two for a
+/// worktree, each by its [`short_path`].
+pub(super) fn paths(agent: &Agent, ctx: &ViewContext) -> Option<[String; 2]> {
+    let own = agent.project.as_deref()?;
+    let named = project_of(agent)?;
+    Some([named, own].map(|path| short_path(path, ctx.home.as_deref(), usize::MAX)))
+}
+
 impl Folders {
-    /// Adds a folder by its [`short_path`].
-    pub(super) fn add(&mut self, path: &str, branch: Option<&str>) {
-        let folder = self.all.entry(from_end(path)).or_default();
-        folder.path = plain(path);
-        folder.branches.extend(branch.map(clean));
+    /// Adds the [`paths`] of a session.
+    pub(super) fn add(&mut self, agent: &Agent, ctx: &ViewContext) {
+        if let Some(paths) = paths(agent, ctx) {
+            self.put(paths, agent.branch.as_deref());
+        }
+    }
+
+    fn put(&mut self, paths: [String; 2], branch: Option<&str>) {
+        let branch = branch.map(clean);
+        for (path, named) in paths.iter().zip([true, false]) {
+            let folder = self.all.entry(from_end(path)).or_default();
+            folder.path = plain(path);
+            folder.named |= named;
+            folder.branches.extend(branch.clone());
+        }
+        self.rows.extend(branch.map(|branch| (paths, branch)));
+    }
+
+    /// What PROJECT says of a session, with the styles of its folder and its
+    /// branch.
+    pub(super) fn segs(
+        &self,
+        agent: &Agent,
+        width: usize,
+        ctx: &ViewContext,
+        [folder, branch]: [Style; 2],
+    ) -> Option<Vec<Seg>> {
+        let paths = paths(agent, ctx)?;
+        let paths = paths.each_ref().map(String::as_str);
+        let (path, on) = self.text(paths, agent.branch.as_deref(), width);
+        let mut segs = vec![seg(path, folder)];
+        if let Some(on) = on {
+            segs.extend([seg(" ", Style::default()), seg(on, branch)]);
+        }
+        Some(segs)
     }
 
     /// A folder and its branch in at most `width` cells with the space between
-    /// them. Where the whole path does not fit beside the branch, the folder
-    /// has its name there. Then neither gets less than half for the other: a
-    /// worktree's folder can have a long name. A branch that would leave the
-    /// folder too few cells to know it is only `…`.
-    pub(super) fn text(
+    /// them. Without room to tell both, the branch is only `…`. That tells no
+    /// worktree from another of its repository, so it goes by its own folder.
+    fn text(
         &self,
-        path: &str,
+        [named, own]: [&str; 2],
         branch: Option<&str>,
         width: usize,
     ) -> (String, Option<String>) {
         let Some(branch) = branch.map(clean) else {
-            return (self.alone(path, width), None);
+            return (self.alone(named, width), None);
         };
+        let folder = self.all.get(&from_end(named));
+        let several = folder.is_some_and(|folder| folder.branches.len() > 1);
+        let path = if several { own } else { named };
+        let mut both = [named, path].into_iter();
+        let both = both.find_map(|path| self.both(path, &branch, width));
+        both.unwrap_or_else(|| (self.alone(path, width.saturating_sub(2)), Some("…".into())))
+    }
+
+    /// A folder and its branch. Where the whole path does not fit beside the
+    /// branch, the folder has its name there. Then neither gets less than half
+    /// for the other: a worktree's folder can have a long name. Nothing where
+    /// either has too few cells to know it.
+    fn both(&self, path: &str, branch: &str, width: usize) -> Option<(String, Option<String>)> {
         let name = tw(self.name(path));
         let room = width.saturating_sub(1);
-        let cells = room.saturating_sub(name).max(room / 2);
-        if let Some(branch) = branch_text(&branch, cells) {
-            let room = room - tw(&branch);
-            if room >= name.min(PART_MIN)
-                && let Some(folder) = self.beside(path, room)
-            {
-                return (folder, Some(branch));
-            }
-        }
-        (self.alone(path, width.saturating_sub(2)), Some("…".into()))
+        let branch = self.branch(path, branch, room.saturating_sub(name).max(room / 2))?;
+        let room = room - tw(&branch);
+        let folder = self
+            .beside(path, room)
+            .filter(|_| room >= name.min(PART_MIN))?;
+        Some((folder, Some(branch)))
     }
 
     /// The fewest cells in which each branch reads as it does in `width`.
     pub(super) fn least(&self, width: usize) -> usize {
         let said = |width| {
-            let rows = self.all.values().flat_map(|folder| {
-                let branches = folder.branches.iter();
-                branches.map(|branch| self.text(&folder.path, Some(branch), width))
+            let rows = self.rows.iter().map(|(paths, branch)| {
+                let paths = paths.each_ref().map(String::as_str);
+                self.text(paths, Some(branch), width)
             });
             rows.collect::<Vec<_>>()
         };
@@ -96,9 +149,40 @@ impl Folders {
         if let Some(whole) = [path, name].into_iter().find(|text| tw(text) <= room) {
             return Some(whole.to_owned());
         }
-        let (end, _) = take_width_end(name, room.saturating_sub(1));
-        let mut cuts = [cut_middle(name, room), format!("…{end}")].into_iter();
-        cuts.find(|cut| !self.shared(path, cut))
+        cuts(name, room)
+            .into_iter()
+            .find(|cut| !self.shared(path, cut))
+    }
+
+    /// A folder's branch in at most `width` cells: whole, or its last part,
+    /// `…/fix-login`, or that cut at its end. Where another branch of the
+    /// folder reads so too, it is cut in its middle or at its start. Nothing
+    /// in too few cells to know it, or where each cut fits another branch.
+    fn branch(&self, path: &str, branch: &str, width: usize) -> Option<String> {
+        if tw(branch) <= width {
+            return Some(branch.to_owned());
+        }
+        let last = match branch.rsplit_once('/') {
+            Some((_, last)) => format!("…/{last}"),
+            None => branch.to_owned(),
+        };
+        if tw(&last) > width && width < PART_MIN {
+            return None;
+        }
+        let last = truncate(&last, width);
+        let folder = self.all.get(&from_end(path));
+        let shared = |cut: &str| {
+            let mut others = folder.iter().flat_map(|folder| &folder.branches);
+            others.any(|other| other != branch && reads_as(other, cut))
+        };
+        let [middle, start] = cuts(branch, width);
+        [last, middle, start].into_iter().find(|cut| !shared(cut))
+    }
+
+    /// Whether what is shown of the folder of this key must not fit another.
+    fn rivals(&self, key: &str) -> impl Fn(&(&String, &Folder)) -> bool + use<> {
+        let named = self.all.get(key).is_some_and(|folder| folder.named);
+        move |(_, other)| other.named || !named
     }
 
     /// The end of a path that no other folder has: its last part, or with
@@ -107,12 +191,11 @@ impl Folders {
         let path = path.trim_end_matches(['/', '\\']);
         let key = from_end(path);
         let own = Bound::Excluded(key.as_str());
-        let before = self
-            .all
-            .range::<str, _>((Bound::Unbounded, own))
-            .next_back();
-        let after = self.all.range::<str, _>((own, Bound::Unbounded)).next();
-        let shared = before.into_iter().chain(after).map(|(other, _)| {
+        let rival = self.rivals(&key);
+        let mut before = self.all.range::<str, _>((Bound::Unbounded, own));
+        let mut after = self.all.range::<str, _>((own, Bound::Unbounded));
+        let nearest = [before.rfind(&rival), after.find(&rival)];
+        let shared = nearest.iter().flatten().map(|(other, _)| {
             let parts = key.split_inclusive('/').zip(other.split_inclusive('/'));
             parts.take_while(|(one, two)| one == two).count()
         });
@@ -122,12 +205,13 @@ impl Folders {
     /// Whether the end of another folder's path reads as this `cut` too, with
     /// anything in the place of its `…`.
     fn shared(&self, path: &str, cut: &str) -> bool {
-        let (path, cut) = (plain(path), plain(cut));
+        let (key, cut) = (from_end(path), plain(cut));
         let Some((start, end)) = cut.split_once('…') else {
             return false;
         };
-        let others = self.all.values().map(|folder| &folder.path);
-        let others = others.filter(|other| **other != path);
+        let others = self.all.iter().filter(self.rivals(&key));
+        let others = others.filter(|(other, _)| **other != key);
+        let others = others.map(|(_, folder)| &folder.path);
         let mut others = others.filter_map(|other| other.strip_suffix(end));
         others.any(|other| {
             let mut parts = other.match_indices('/').map(|(at, _)| &other[at + 1..]);
@@ -144,9 +228,14 @@ fn ends(path: &str) -> impl Iterator<Item = &str> {
         .chain(std::iter::once(path))
 }
 
-/// A path by which two folders are compared: Windows takes both separators.
+/// A path by which two folders are compared: Windows takes both separators,
+/// and a drive in either case.
 fn plain(path: &str) -> String {
-    path.trim_end_matches(['/', '\\']).replace('\\', "/")
+    let mut path = path.trim_end_matches(['/', '\\']).replace('\\', "/");
+    if path.as_bytes().get(1) == Some(&b':') {
+        path[..1].make_ascii_uppercase();
+    }
+    path
 }
 
 /// The parts of a [`plain`] path from its last one on, each with a `/`.
@@ -155,20 +244,22 @@ fn from_end(path: &str) -> String {
     path.rsplit('/').flat_map(|part| [part, "/"]).collect()
 }
 
-/// A branch in at most `width` cells: whole, or its last part, `…/fix-login`,
-/// or that cut at its end. In too few cells to know it, nothing.
-fn branch_text(branch: &str, width: usize) -> Option<String> {
-    let last = match branch.rsplit_once('/') {
-        Some((_, last)) => format!("…/{last}"),
-        None => branch.to_owned(),
+/// A text too long for `width` cells, without its middle and without its
+/// start.
+fn cuts(text: &str, width: usize) -> [String; 2] {
+    let (end, _) = take_width_end(text, width.saturating_sub(1));
+    [cut_middle(text, width), format!("…{end}")]
+}
+
+/// Whether a text reads as this `cut` too, with anything in the place of its
+/// one or two `…`.
+fn reads_as(text: &str, cut: &str) -> bool {
+    let Some((start, rest)) = cut.split_once('…') else {
+        return false;
     };
-    if tw(branch) <= width {
-        Some(branch.to_owned())
-    } else if tw(&last) <= width || width >= PART_MIN {
-        Some(truncate(&last, width))
-    } else {
-        None
-    }
+    let (middle, end) = rest.rsplit_once('…').unwrap_or(("", rest));
+    let left = text.strip_prefix(start).and_then(|t| t.strip_suffix(end));
+    left.is_some_and(|left| left.contains(middle))
 }
 
 #[cfg(test)]
@@ -178,13 +269,13 @@ mod tests {
     fn folders(paths: &[&str]) -> Folders {
         let mut folders = Folders::default();
         for path in paths {
-            folders.add(path, None);
+            folders.put([path.to_string(), path.to_string()], None);
         }
         folders
     }
 
     fn said(folders: &Folders, path: &str, branch: &str, width: usize) -> String {
-        let (folder, branch) = folders.text(path, Some(branch), width);
+        let (folder, branch) = folders.text([path; 2], Some(branch), width);
         assert!(tw(&folder) + 1 + tw(branch.as_ref().unwrap()) <= width);
         format!("{folder} {}", branch.unwrap())
     }
@@ -220,6 +311,144 @@ mod tests {
             assert_eq!(said(&table, paths[index], branch, width), shown, "{width}");
         }
         assert_eq!(table.name("/"), "");
+    }
+
+    /// Worktrees of a repository are told apart by their branches alone.
+    #[test]
+    fn a_branch_keeps_what_tells_it_from_another_of_its_folder() {
+        for (branches, shown) in [
+            // Their last parts do.
+            (
+                ["feature/wide-layout", "fix/row-alignment"],
+                ["ttam …/wide-layout", "ttam …/row-alignme…"],
+            ),
+            // They are the same, or the same as far as they fit.
+            (
+                ["feature/login-page", "bugfix/login-page"],
+                ["ttam featur…in-page", "ttam bugfix…in-page"],
+            ),
+            (
+                ["worktree-bright-fox", "worktree-bright-owl"],
+                ["ttam worktr…ght-fox", "ttam worktr…ght-owl"],
+            ),
+            // Only what the cut would leave out differs.
+            (
+                [
+                    "fix/authentication-old-login-page",
+                    "fix/authentication-new-login-page",
+                ],
+                ["ttam …ld-login-page", "ttam …ew-login-page"],
+            ),
+        ] {
+            let mut table = Folders::default();
+            for branch in branches {
+                table.put(["~/Projects/ttam"; 2].map(str::to_owned), Some(branch));
+            }
+            let said = branches.map(|branch| said(&table, "~/Projects/ttam", branch, 19));
+            assert_eq!(said, shown);
+        }
+    }
+
+    /// A worktree has the name of its repository where its branch can be told
+    /// beside it, and else its own.
+    #[test]
+    fn no_two_worktrees_read_alike() {
+        let branches = [
+            "main",
+            "feature/web/checkout/validation",
+            "feature/web/checkout/summary",
+            "feature/api/checkout/validation",
+            "feature/api/checkout/summary",
+            "feature/login-page",
+            "bugfix/login-page",
+            "worktree-bright-running-fox",
+            "worktree-quiet-river",
+        ];
+        let sets = (0..1 << branches.len()).map(|set: usize| {
+            let some = branches.iter().enumerate();
+            some.filter(move |(n, _)| set >> n & 1 == 1)
+        });
+        let sets: Vec<Vec<_>> = sets.map(Iterator::collect).collect();
+        for (repository, others) in [
+            ("~/w/x", &[][..]),
+            ("~/Dev/service", &["~/jobs/service"]),
+            // What is cut from its name fits the folder in it too.
+            (
+                "~/Projects/storefront",
+                &["~/Projects/storefront/storefront"],
+            ),
+        ] {
+            let name = repository.rsplit('/').next().unwrap();
+            for own in [
+                "~/jobs/run@",
+                "~/.t3/worktrees/shop/t3-5e1f0c2d@",
+                "~/.codex/worktrees/a82@/$",
+            ] {
+                for set in sets.iter().filter(|set| (2..=3).contains(&set.len())) {
+                    let mut table = folders(others);
+                    let mut rows = Vec::new();
+                    for &(n, branch) in set {
+                        // The first is the main checkout.
+                        let own = match n {
+                            0 => repository.to_owned(),
+                            n => own.replace('@', &n.to_string()).replace('$', name),
+                        };
+                        table.put([repository.to_owned(), own.clone()], Some(branch));
+                        rows.push((own, *branch));
+                    }
+                    for width in 12..=60 {
+                        let said = rows.iter().map(|(own, branch)| {
+                            let said = table.text([repository, own], Some(branch), width);
+                            assert!(tw(&said.0) + 1 + tw(said.1.as_ref().unwrap()) <= width);
+                            said
+                        });
+                        let said: BTreeSet<_> = said.collect();
+                        assert_eq!(said.len(), rows.len(), "{width}: {said:#?}");
+                    }
+                }
+            }
+        }
+        let mut table = Folders::default();
+        let repository = "~/Projects/storefront";
+        let mut said = |own, branch, width| {
+            table.put([repository, own].map(str::to_owned), Some(branch));
+            table.text([repository, own], Some(branch), width).0
+        };
+        assert_eq!(said("~/jobs/a", "feature/web", 14), "…/storefront");
+        // Another one of the repository, whose branch does not fit either.
+        assert_eq!(said("~/jobs/b", "feature/api", 14), "b");
+        assert_eq!(said("~/jobs/b", "feature/api", 19), "storefront");
+    }
+
+    /// The own folder of a worktree does not count against the name of its
+    /// repository, also where both end alike. Another folder of that name
+    /// still does.
+    #[test]
+    fn a_worktrees_folder_takes_nothing_from_its_repository() {
+        for (repository, own, branch) in [
+            (
+                "~/Projects/ttam",
+                "~/.codex/worktrees/a823/ttam",
+                "feature/wide-layout",
+            ),
+            (
+                "~/Projects/ttam/crates/core",
+                "~/.t3/worktrees/ttam/t3-5e1f0c2d/crates/core",
+                "release/1.2",
+            ),
+        ] {
+            // The first one stands between the two by its end.
+            let namesake = repository.replace("Projects", "work");
+            for others in [&[][..], &[namesake.as_str()]] {
+                let [with, without] = [own, repository].map(|own| {
+                    let mut table = folders(others);
+                    table.put([repository, own].map(str::to_owned), Some(branch));
+                    let said = (12..=60).map(|n| table.text([repository, own], Some(branch), n));
+                    (said.collect::<Vec<_>>(), table.least(19))
+                });
+                assert_eq!(with, without);
+            }
+        }
     }
 
     /// Two folders of a table never read alike in the cells PROJECT has.
@@ -265,13 +494,11 @@ mod tests {
         ];
         let table = folders(&paths);
         assert_eq!(
-            paths.map(|path| table.text(path, None, 22).0),
+            paths.map(|path| table.text([path; 2], None, 22).0),
             ["clientA/api/service", "clientB/api/service"]
         );
-        // One folder that is written in two ways is one.
-        assert_eq!(
-            folders(&[r"C:\Dev\ops", "C:/Dev/ops/"]).name(r"C:\Dev\ops"),
-            "ops"
-        );
+        // One folder that is written in three ways is one.
+        let table = folders(&[r"C:\Dev\ops", "C:/Dev/ops/", r"c:\Dev\ops"]);
+        assert_eq!(table.name(r"C:\Dev\ops"), "ops");
     }
 }

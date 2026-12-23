@@ -542,6 +542,7 @@ fn session_agent(
         evidence: session.evidence.into(),
         project: None,
         branch: None,
+        worktree_of: None,
         surface: None,
         surface_source: None,
         model: None,

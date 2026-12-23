@@ -1,7 +1,7 @@
 //! Pauses in the last hour. A strip can hide a short pause and the
 //! WAITED total cannot distinguish one long wait from several short ones.
 
-use super::*;
+use super::{project::Folders, *};
 
 struct Pause {
     index: usize,
@@ -163,6 +163,7 @@ impl List {
             width,
             self.rows.iter().map(|row| &view.s.agents[row.index]),
             !filter.is_empty(),
+            ctx,
         );
         let mut headers = Vec::with_capacity(2);
         if self.has_summary() {
@@ -212,9 +213,9 @@ impl List {
     pub(super) fn whole(&self, view: &View<'_>, ctx: &ViewContext) -> Whole {
         const WIDTH: usize = 1_000;
         let agents = self.rows.iter().map(|row| &view.s.agents[row.index]);
-        let table = Table::new(WIDTH, agents, false);
+        let table = Table::new(WIDTH, agents, false, ctx);
         let cells = |row: &Pause| {
-            let cell = |&(field, width)| row.cell(field, width, view, ctx);
+            let cell = |&(field, width)| row.cell(field, width, &table.folders, view, ctx);
             table.columns.iter().map(cell).collect()
         };
         Whole {
@@ -237,7 +238,7 @@ pub(super) struct Whole {
     pub hints: Vec<Seg>,
     pub summary: Option<Line<'static>>,
     pub columns: Vec<(&'static str, Align)>,
-    pub rows: Vec<Vec<Seg>>,
+    pub rows: Vec<Vec<Vec<Seg>>>,
 }
 
 pub(super) enum Heading {
@@ -384,16 +385,24 @@ enum Field {
 
 struct Table {
     columns: Vec<(Field, usize)>,
+    folders: Folders,
     gap: usize,
     filtered: bool,
 }
 
 impl Table {
-    fn new<'a>(width: usize, agents: impl Iterator<Item = &'a Agent>, filtered: bool) -> Self {
+    fn new<'a>(
+        width: usize,
+        agents: impl Iterator<Item = &'a Agent>,
+        filtered: bool,
+        ctx: &ViewContext,
+    ) -> Self {
         // Keep duration, the state mark, end and name at 20 columns.
         // Add fields in order so none disappears as the window grows.
         let (mut app, mut pid) = (3, 0);
+        let mut folders = Folders::default();
         for agent in agents {
+            folders.add(agent, ctx);
             app = app.max(agent.provider.label().len());
             pid = pid.max(agent.owner.pid);
         }
@@ -440,6 +449,7 @@ impl Table {
         .collect();
         Self {
             columns,
+            folders,
             gap,
             filtered,
         }
@@ -471,22 +481,29 @@ impl Table {
             }
             let (label, align) = self.head(field, width);
             let value = match row {
-                Some(row) => row.cell(field, width, view, ctx),
-                None if matches!(field, Field::Time) => seg(label, t.bold(Role::Accent)),
-                None => seg(label, t.bold(Role::Subtle)),
+                Some(row) => row.cell(field, width, &self.folders, view, ctx),
+                None if matches!(field, Field::Time) => vec![seg(label, t.bold(Role::Accent))],
+                None => vec![seg(label, t.bold(Role::Subtle))],
             };
-            spans.extend(fit(vec![value], width, align));
+            spans.extend(fit(value, width, align));
         }
         Line::from(spans)
     }
 }
 
 impl Pause {
-    fn cell(&self, field: Field, width: usize, view: &View<'_>, ctx: &ViewContext) -> Seg {
+    fn cell(
+        &self,
+        field: Field,
+        width: usize,
+        folders: &Folders,
+        view: &View<'_>,
+        ctx: &ViewContext,
+    ) -> Vec<Seg> {
         let t = ctx.theme;
         let agent = &view.s.agents[self.index];
         let provider = t.provider_detail(agent.provider);
-        match field {
+        let cell = match field {
             Field::Time => seg(elapsed(self.duration, width), t.bold(self.kind.role())),
             Field::Kind if width == 1 => seg(self.kind.glyph(), t.s(self.kind.role())),
             Field::Kind => seg(
@@ -501,7 +518,7 @@ impl Pause {
                         _ => state_age(ago),
                     };
                     if gap {
-                        return seg(format!("{when}?"), t.s(Role::Dim));
+                        return vec![seg(format!("{when}?"), t.s(Role::Dim))];
                     }
                     let ago = if width >= 7 { " ago" } else { "" };
                     seg(format!("{when}{ago}"), t.s(Role::Subtle))
@@ -519,12 +536,13 @@ impl Pause {
             Field::App => seg(agent.provider.label(), t.s(provider)),
             Field::Host => seg(agent.owner.pid.to_string(), t.s(Role::Subtle)),
             Field::Project => {
-                let path = agent.project.as_ref().map_or_else(
-                    || "—".into(),
-                    |path| short_path(path, ctx.home.as_deref(), width),
-                );
-                seg(path, t.s(Role::Soft))
+                let styles = [Role::Soft, Role::Purple].map(|role| t.s(role));
+                match folders.segs(agent, width, ctx, styles) {
+                    Some(segs) => return segs,
+                    None => seg("—", t.s(Role::Soft)),
+                }
             }
-        }
+        };
+        vec![cell]
     }
 }
