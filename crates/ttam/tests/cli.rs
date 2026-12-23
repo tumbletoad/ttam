@@ -480,7 +480,7 @@ fn provider_options_name_the_provider_and_an_unknown_key_is_refused() {
 
 /// Raw mode leaves Ctrl+Break to Windows, which ends a program that does not
 /// handle it. The view runs in a console without a window, which a child of
-/// this test has to itself.
+/// this test has to itself, and it alone gets the key.
 #[cfg(windows)]
 #[test]
 fn ctrl_break_ends_the_view_and_gives_the_terminal_back() {
@@ -488,13 +488,19 @@ fn ctrl_break_ends_the_view_and_gives_the_terminal_back() {
     use std::os::windows::{io::AsRawHandle, process::CommandExt};
     use std::time::{Duration, Instant};
     use windows_sys::Win32::System::Console::{
-        CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, GetConsoleMode, GetConsoleScreenBufferInfo,
-        GetConsoleTitleW, SetConsoleCtrlHandler,
+        CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, GetConsoleMode, GetConsoleProcessList,
+        GetConsoleScreenBufferInfo, GetConsoleTitleW,
     };
+    use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 
     const OWN_CONSOLE: &str = "TTAM_TEST_OWN_CONSOLE";
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    if std::env::var_os(OWN_CONSOLE).is_none() {
+    // SAFETY: the list has room for the one entry it is said to have.
+    let sharing = unsafe { GetConsoleProcessList(&mut 0, 1) };
+    if sharing != 1 {
+        assert!(
+            std::env::var_os(OWN_CONSOLE).is_none(),
+            "{sharing} processes in what should be the test's own console"
+        );
         let child = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -530,15 +536,13 @@ fn ctrl_break_ends_the_view_and_gives_the_terminal_back() {
         let title = String::from_utf16_lossy(&title[..end]);
         (mode, buffer.dwSize.Y, title)
     };
-    unsafe extern "system" fn stay(_event: u32) -> i32 {
-        1
-    }
     let before = state();
     let tmp = tempfile::tempdir().unwrap();
     let mut view = ttam(tmp.path())
         .arg("--demo")
         .stdin(console("CONIN$"))
         .stdout(console("CONOUT$"))
+        .creation_flags(CREATE_NEW_PROCESS_GROUP)
         .spawn()
         .unwrap();
     let until = Instant::now() + Duration::from_secs(20);
@@ -549,11 +553,8 @@ fn ctrl_break_ends_the_view_and_gives_the_terminal_back() {
         std::thread::sleep(Duration::from_millis(10));
     }
     let during = state();
-    // SAFETY: `stay` is a function; the event reaches this console only.
-    unsafe {
-        SetConsoleCtrlHandler(Some(stay), 1);
-        GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0);
-    }
+    // SAFETY: the event reaches the view's own process group only.
+    let pressed = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, view.id()) };
     let ended = loop {
         match view.try_wait().unwrap() {
             None if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
@@ -565,6 +566,7 @@ fn ctrl_break_ends_the_view_and_gives_the_terminal_back() {
         }
     };
     assert!(drawn(&during), "before {before:?}, during {during:?}");
+    assert_ne!(pressed, 0, "the key was not sent");
     assert!(ended.is_some_and(|status| status.success()), "{ended:?}");
     assert_eq!(state(), before);
 }
