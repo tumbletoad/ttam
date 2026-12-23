@@ -306,6 +306,9 @@ follows the column marked ↓. Press `P` or Esc to return.
 AGENTS says what the project's agents do now, as in [resources](#resources). The times and tokens are
 those of the [timeline](#timeline): a session that has ended is no longer in them.
 
+On the browser page PROJECTS says what all sessions did together, and `P` opens the list. A click on
+WORKED or WROTE in its first line sorts it.
+
 ### Layout
 
 The session table always shows. Up to 40 columns or 12 lines it fills the window without a
@@ -898,9 +901,9 @@ serves the synthetic demo, whose page ends nothing.
 ### The page
 
 The page shows every pane, one under the other: PLAN, AGENTS, DETAILS while a session is chosen,
-EVENTS, TIMELINE, which opens to the last hour, PAUSES, which opens to each pause in it, RESOURCES,
-which opens to each host and helper, HELPERS and COVERAGE, and HELP, which opens to the page's keys
-and the live view's states and terms.
+EVENTS, TIMELINE, which opens to the last hour, PAUSES, which opens to each pause in it, PROJECTS,
+which opens to what each project did in it, RESOURCES, which opens to each host and helper, HELPERS
+and COVERAGE, and HELP, which opens to the page's keys and the live view's states and terms.
 `[panes]`, `[layout]` and the live view's keys do not change it. Each line says what the live view
 says; the browser sizes the panes, and a narrow table leaves columns out in the live view's order. A
 cut name, path or label shows in full when you point at it. A worktree goes by its own folder there

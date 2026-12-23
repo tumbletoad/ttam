@@ -123,7 +123,7 @@ class Element {
   }
 }
 
-const PLACES = ["barLeft", "barRight", "agents", "pane", "planPane", "plan", "detailsPane", "detailsTitle", "details", "eventsPane", "eventsTitle", "events", "timelinePane", "timelineTitle", "timeline", "timelineLegend", "pausesPane", "pausesTitle", "pausesHead", "pauses", "resourcesPane", "resourcesTitle", "resourcesHead", "resources", "helpersPane", "helpersTitle", "helpers", "coveragePane", "coverageTitle", "coverage", "helpPane", "helpTitle", "help"];
+const PLACES = ["barLeft", "barRight", "agents", "pane", "planPane", "plan", "detailsPane", "detailsTitle", "details", "eventsPane", "eventsTitle", "events", "timelinePane", "timelineTitle", "timeline", "timelineLegend", "pausesPane", "pausesTitle", "pausesHead", "pauses", "projectsPane", "projectsTitle", "projectsHead", "projects", "resourcesPane", "resourcesTitle", "resourcesHead", "resources", "helpersPane", "helpersTitle", "helpers", "coveragePane", "coverageTitle", "coverage", "helpPane", "helpTitle", "help"];
 
 /** A page of the demo, each snapshot changed by `change`. @param {(snapshot: any) => void} [change] */
 function page(change = () => {}) {
@@ -141,12 +141,12 @@ function page(change = () => {}) {
   const setup = readSetup(SETUP);
   assert.ok(setup.ok);
   /** @param {number} now @param {number} [generation] @param {import("../selection.js").Selection} [selection] @param {ReadonlySet<string>} [open] */
-  const show = (now, generation = 1, selection = NOTHING, open = new Set(), order = /** @type {import("../resources.js").Order} */ ("cpu")) => {
+  const show = (now, generation = 1, selection = NOTHING, open = new Set(), order = {}) => {
     const body = JSON.parse(snapshotBody({ captured_at_ms: START_MS, generation }));
     change(body.snapshot);
     const line = readSnapshotAnswer(JSON.stringify(body));
     assert.ok(line.ok);
-    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection, false, { timeline: true, pauses: true, resources: true, order }), selection, open);
+    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection, false, { timeline: true, pauses: true, resources: true, projects: true, order: { projects: "worked", resources: "cpu", ...order } }), selection, open);
   };
   const blank = () => dom.render(present({ state: "connecting", line: null, setup: setup.value, now_ms: START_MS }, () => 0), NOTHING);
   return { log, at: /** @type {Record<string, Element>} */ (at), show, blank, dom, setup: setup.value };
@@ -463,7 +463,7 @@ for (const at of CELLS.cases) {
     const draw = (/** @type {string} */ filter) => {
       const pane = agentsPane(snapshot.value, shown, at.now_ms, false, undefined, filter);
       const ids = pane.rows.flatMap((row) => (row.kind === "agent" && row.found ? [row.row_id] : []));
-      const text = { version: "", state: /** @type {const} */ ("live"), status: "", captured: "", bar: topBar(pane.table, shown, at.now_ms, () => 0), pane, plan: null, details: null, events: null, timeline: null, pauses: null, resources: null, helpers: null, coverage: null, ids, stale: false };
+      const text = { version: "", state: /** @type {const} */ ("live"), status: "", captured: "", bar: topBar(pane.table, shown, at.now_ms, () => 0), pane, plan: null, details: null, events: null, timeline: null, pauses: null, projects: null, resources: null, helpers: null, coverage: null, ids, stale: false };
       dom.render(text, NOTHING);
     };
     draw("");
@@ -721,6 +721,24 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   assert.deepEqual(at.pauses.children, [head, ...rows]);
 });
 
+test("PROJECTS sorts by either of its columns, and a folder's title says it whole", () => {
+  const { at, show } = page();
+  show(START_MS);
+  assert.deepEqual([at.projectsPane.hidden, at.projectsTitle.textContent], [false, "PROJECTS · the last hour"]);
+  assert.equal(at.projectsHead.textContent, "10 projects · worked 3h18 · waited 50m · wrote 35k");
+  const heads = () => at.projects.children[0]?.children.map((cell) => `${cell.textContent} ${cell.children[0]?.dataset["order"] ?? ""} ${cell.attributes["aria-sort"] ?? ""}`.trim());
+  const rest = ["WAITED", "AGENTS", "SESSIONS", "PROJECT"];
+  assert.deepEqual(heads(), ["WORKED↓ worked descending", "WORK SHARE", "WROTE wrote", ...rest]);
+  const folders = () => at.projects.children.slice(1).map((row) => row.children.at(-1));
+  const long = folders()[4];
+  assert.deepEqual([long?.textContent, long?.title, long?.attributes["scope"], long?.children[0]?.className], [...Array(2).fill("~/Dev/Bookstore/docs/sdk/reference"), "row", "path"]);
+  assert.equal(folders().at(-1)?.textContent, "~/notes");
+  show(START_MS, 2, NOTHING, new Set(), { projects: "wrote" });
+  assert.deepEqual(heads(), ["WORKED worked", "WROTE↓ wrote descending", "WROTE SHARE", ...rest]);
+  assert.equal(at.projects.children[0]?.children[2]?.children[0]?.textContent, "WROTE ", "what a narrow pane leaves out");
+  assert.equal(folders().at(-1)?.textContent, "~/Dev/release");
+});
+
 test("RESOURCES names its columns, says which one sorts it, and keeps the lines that say the same", () => {
   const { at, show } = page();
   show(START_MS);
@@ -742,7 +760,7 @@ test("RESOURCES names its columns, says which one sorts it, and keeps the lines 
   assert.deepEqual([widths(1), widths(3), widths(6)], [["6ch", "4ch", undefined], Array(12).fill("1ch"), ["1ch", undefined]]);
   show(START_MS, 2);
   assert.deepEqual([at.resources.children[0], at.resources.children[1]], [head, first]);
-  show(START_MS, 3, NOTHING, new Set(), "mem");
+  show(START_MS, 3, NOTHING, new Set(), { resources: "mem" });
   assert.deepEqual(heads(), [...plain(["CPU"]), ["MEM↓", "col", "descending"], ...plain(["MEM SHARE"]), ...rest]);
   assert.deepEqual(at.resources.children[2]?.children.slice(0, 3).map((cell) => cell.textContent), ["0.0%", "380M", "━━━━━━━━━━  12%"]);
 });

@@ -133,9 +133,7 @@ impl<'a> List<'a> {
         let room = width
             .min(usize::from(rect.width).saturating_sub(page.len() + 1))
             .saturating_sub(width_of(&title));
-        // How many the sessions without a folder belong to is not known.
-        let named = rows.iter().filter(|row| row.folder.is_some()).count();
-        let sums = sums(named, all, room, t);
+        let sums = sums(named(rows), all, room, t);
         if sums.is_empty() {
             let tab = if width < 24 { " Tab" } else { " · Tab" };
             title.push(seg(tab, t.s(Role::Dim)));
@@ -156,6 +154,12 @@ impl<'a> List<'a> {
             put_line(buf, area.x, area.y + row as u16, width, &line);
         }
     }
+}
+
+/// How many projects have a name: how many the sessions without a folder
+/// belong to is not known.
+fn named(rows: &[Project<'_>]) -> usize {
+    rows.iter().filter(|row| row.folder.is_some()).count()
 }
 
 fn rank(rows: &mut [Project<'_>], order: Order) {
@@ -319,6 +323,26 @@ impl Table {
             },
         };
         vec![value]
+    }
+}
+
+/// The title's additions, the columns and the cells, at a width where nothing
+/// is cut, for the browser page's test.
+#[cfg(test)]
+pub(super) fn whole(view: &View<'_>, order: Order, ctx: &ViewContext) -> resources::Whole {
+    const WIDTH: usize = 1_000;
+    let List { mut rows, all } = List::of(view);
+    rank(&mut rows, order);
+    let table = Table::new(&rows, &all, order, WIDTH, ctx);
+    let cells = |p: &Project<'_>| {
+        let cell = |&(col, width): &(Column, usize)| table.cell(p, col, width, ctx);
+        table.columns.iter().map(cell).collect()
+    };
+    let heading = |&(col, width): &(Column, usize)| table.heading(col, width, ctx.theme).text;
+    resources::Whole {
+        sums: sums(named(&rows), &all, WIDTH, ctx.theme),
+        columns: table.columns.iter().map(heading).collect(),
+        rows: rows.iter().map(cells).collect(),
     }
 }
 

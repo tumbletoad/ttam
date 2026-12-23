@@ -1,13 +1,14 @@
 // The page's panes against the terminal: for each case of cells.json PLAN's
-// blocks, DETAILS of every row, TIMELINE, PAUSES, RESOURCES, and EVENTS, HELPERS and COVERAGE,
-// as the terminal view writes them.
+// blocks, DETAILS of every row, TIMELINE, PAUSES, PROJECTS, RESOURCES, and EVENTS,
+// HELPERS and COVERAGE, as the terminal view writes them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentsPane } from "../agents.js";
 import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines } from "../cards.js";
 import { COLUMNS, pausesPane } from "../pauses.js";
 import { planPane } from "../plan.js";
-import { columnsOf, resourcesPane } from "../resources.js";
+import { projectsPane } from "../projects.js";
+import { resourcesPane } from "../resources.js";
 import { STRIPS, axis, timelinePane } from "../timeline.js";
 import { detailSections, detailsTitle } from "../details.js";
 import { CELLS, plain, setupOf, snapshotOf } from "./oracle.js";
@@ -94,13 +95,16 @@ for (const at of CELLS.cases) {
     assert.deepEqual((said?.rows ?? []).map(({ cells }) => cells.map(whole)), expected.rows);
   });
 
-  test(`RESOURCES says what the terminal's says: ${at.name}`, () => {
+  test(`PROJECTS and RESOURCES say what the terminal's say: ${at.name}`, () => {
     const { setup, pane } = paneOf(at);
     const text = (/** @type {readonly import("../cells.js").Seg[]} */ segs) => segs.map(([said]) => said).join("");
-    for (const order of /** @type {const} */ (["cpu", "mem"])) {
-      const expected = at.resources[order];
-      const said = resourcesPane(pane.table, setup.home, at.now_ms, order);
-      assert.deepEqual(resourcesPane(pane.table, setup.home, at.now_ms, order, false), said === null ? null : { ...said, rows: [] }, "closed it says all but the rows");
+    const lists = [
+      ...(/** @type {const} */ (["worked", "wrote"])).map((order) => ({ order, expected: at.projects[order], pane: (/** @type {boolean} */ open) => projectsPane(pane.table, setup.home, at.now_ms, order, open) })),
+      ...(/** @type {const} */ (["cpu", "mem"])).map((order) => ({ order, expected: at.resources[order], pane: (/** @type {boolean} */ open) => resourcesPane(pane.table, setup.home, at.now_ms, order, open) })),
+    ];
+    for (const { order, expected, pane } of lists) {
+      const said = pane(true);
+      assert.deepEqual(pane(false), said === null ? null : { ...said, rows: [] }, "closed it says all but the rows");
       if (said === null) {
         assert.deepEqual(expected.rows, []);
         continue;
@@ -108,8 +112,8 @@ for (const at of CELLS.cases) {
       // The terminal's title says it after a dot, and its first line the order.
       const [first, ...rest] = expected.sums;
       assert.deepEqual(said.head, [[first[0].slice(" · ".length), ...first.slice(1)], ...rest]);
-      assert.deepEqual(columnsOf(order).map(({ id, label }) => (id === order ? `${label}↓` : label)), expected.columns);
-      const state = columnsOf(order).findIndex(({ id }) => id === "agents");
+      assert.deepEqual(said.columns.map(({ id, label }) => (id === order ? `${label}↓` : label)), expected.columns);
+      const state = said.columns.findIndex(({ id }) => id === "agents");
       // The page has the mark of a state in a segment of its own.
       const whole = (/** @type {readonly import("../cells.js").Seg[]} */ segs, /** @type {number} */ index) =>
         index === state && segs[1] !== undefined ? [[text(segs), ...segs[1].slice(1)]] : plain(segs);

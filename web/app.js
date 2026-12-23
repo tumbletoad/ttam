@@ -46,6 +46,10 @@ const draw = createDom(document, {
   pausesTitle: element("pauses-heading"),
   pausesHead: element("pauses-head"),
   pauses: element("pauses"),
+  projectsPane: element("projects-pane"),
+  projectsTitle: element("projects-heading"),
+  projectsHead: element("projects-head"),
+  projects: element("projects"),
   resourcesPane: element("resources-pane"),
   resourcesTitle: element("resources-heading"),
   resourcesHead: element("resources-head"),
@@ -85,6 +89,7 @@ endCancel.textContent = end.LABELS.cancel;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 const hour = /** @type {HTMLDetailsElement} */ (element("timeline-details"));
 const pauses = /** @type {HTMLDetailsElement} */ (element("pauses-details"));
+const projects = /** @type {HTMLDetailsElement} */ (element("projects-details"));
 const uses = /** @type {HTMLDetailsElement} */ (element("resources-details"));
 const filter = /** @type {HTMLInputElement} */ (element("filter"));
 const filterFound = element("filter-found");
@@ -98,8 +103,8 @@ let selection = NOTHING;
 let ids = [];
 /** @type {readonly string[]} */
 let waiting = [];
-/** What RESOURCES is sorted by. @type {import("./resources.js").Order} */
-let order = "cpu";
+/** @type {import("./view.js").Orders} */
+let order = { projects: "worked", resources: "cpu" };
 /** The PLAN blocks open to their account's details, by their keys. @type {Set<string>} */
 const open = new Set();
 
@@ -109,7 +114,7 @@ function render() {
   // Only the last render's time stays measured, for a check to read.
   performance.clearMeasures("render");
   const began = performance.now();
-  const says = () => present(view, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open, resources: uses.open, order, filter: filter.value });
+  const says = () => present(view, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open, projects: projects.open, resources: uses.open, order, filter: filter.value });
   let text = says();
   const before = ids;
   ({ ids, waiting } = text);
@@ -138,7 +143,7 @@ function render() {
 }
 
 still.addEventListener("change", () => render());
-for (const pane of [hour, pauses, uses]) pane.addEventListener("toggle", () => render());
+for (const pane of [hour, pauses, projects, uses]) pane.addEventListener("toggle", () => render());
 
 /** The keys are on the sessions, of which none is shown: once one is, they are on it. */
 let noRow = false;
@@ -252,15 +257,19 @@ function opensOnKey(key, name) {
 opensOnKey("?", "help");
 opensOnKey("t", "timeline");
 opensOnKey("W", "pauses");
+opensOnKey("P", "projects");
 opensOnKey("R", "resources");
-element("resources").addEventListener("click", (event) => {
-  const chosen = event.target instanceof Element ? event.target.closest("[data-order]") : null;
-  if (!(chosen instanceof HTMLElement)) return;
-  order = chosen.dataset["order"] === "mem" ? "mem" : "cpu";
-  render();
-  // The line of its button is written anew.
-  /** @type {HTMLElement | null} */ (document.querySelector(`#resources [data-order="${order}"]`))?.focus();
-});
+for (const list of ["projects", "resources"]) {
+  element(list).addEventListener("click", (event) => {
+    const chosen = event.target instanceof Element ? event.target.closest("[data-order]") : null;
+    if (!(chosen instanceof HTMLElement)) return;
+    const by = chosen.dataset["order"];
+    order = { ...order, [list]: by };
+    render();
+    // The line of its button is written anew.
+    /** @type {HTMLElement | null} */ (document.querySelector(`#${list} [data-order="${by}"]`))?.focus();
+  });
+}
 
 /** Clears the filter. The keys go from it to the sessions, and from anywhere else nowhere. */
 function clearFilter() {

@@ -142,13 +142,35 @@ const timeSeg = (ms, unknown, role) => (ms === 0 ? seg(unknown ? "?" : "0", "sha
 /** Output tokens in WROTE, which are unknown where nothing counts them. @param {number | null} wrote */
 const wroteSeg = (wrote) => (wrote === null ? seg("—", "shade") : wrote === 0 ? seg("0", "shade") : seg(tokens(wrote), "text"));
 
-/** What sessions did in the hour. What each wrote has its subagents' part. @typedef {{ worked: number, waited: number, unsure: boolean, wrote: number | null }} Together */
+/**
+ * What sessions did in the hour. What each wrote has its subagents' part.
+ * @typedef {{ worked: number, waited: number, unsure: boolean, wrote: number | null, counted: number }} Together `counted`: how long ago the first of those tokens could count, in ms.
+ */
 
 /** @returns {Together} */
-const together = () => ({ worked: 0, waited: 0, unsure: false, wrote: null });
+export const together = () => ({ worked: 0, waited: 0, unsure: false, wrote: null, counted: 0 });
+
+/** Adds the hour of a session to each of `sums`, without its subagents' time. @param {readonly Together[]} sums @param {Table} table @param {number} index */
+export function addHour(sums, { snapshot, shown }, index) {
+  const agent = /** @type {Agent} */ (snapshot.agents[index]);
+  const end = snapshot.captured_at_ms;
+  const hour = hourOf(agent, shown[index], end);
+  const { output_last_hour: wrote, output_counted_since_ms: since } = agent.usage;
+  for (const sum of sums) {
+    sum.worked += timeIn(hour, "working");
+    sum.waited += timeIn(hour, "waiting");
+    sum.unsure ||= timeIn(hour, "unknown") > 0;
+    if (wrote === null) continue;
+    sum.wrote = (sum.wrote ?? 0) + wrote;
+    sum.counted = Math.max(sum.counted, end - (since ?? end));
+  }
+}
+
+/** How much of the hour the tokens are counted in, if not all. @param {Together} sum */
+export const countedIn = (sum) => (sum.wrote !== null && sum.counted < HOUR_MS ? age(sum.counted) : null);
 
 /** WORKED, WAITED and WROTE. @param {Together} sum */
-const totalsOf = (sum) => ({
+export const totalsOf = (sum) => ({
   worked: timeSeg(sum.worked, sum.unsure, "green"),
   waited: timeSeg(sum.waited, sum.unsure, "yellow"),
   wrote: wroteSeg(sum.wrote),
@@ -185,7 +207,6 @@ export function timelinePane(table, open = true) {
   // What a pass read holds for that pass, however old it is by now.
   const end = table.snapshot.captured_at_ms;
   let sessions = 0;
-  let since = end;
   const all = together();
   /** What the sessions of the group whose lines are read did. */
   let group = together();
@@ -209,14 +230,7 @@ export function timelinePane(table, open = true) {
     const unknown = timeIn(hour, "unknown") > 0;
     if (line.row.depth === 0 && !table.parentsOnly.has(line.row.index)) {
       sessions += 1;
-      const { output_last_hour: output, output_counted_since_ms: counted } = agent.usage;
-      for (const sum of [all, group]) {
-        sum.worked += work;
-        sum.waited += wait;
-        sum.unsure ||= unknown;
-        if (output !== null) sum.wrote = (sum.wrote ?? 0) + output;
-      }
-      if (output !== null) since = Math.min(since, counted ?? end);
+      addHour([all, group], table, line.row.index);
       if (groupLine !== undefined) Object.assign(groupLine, totalsOf(group));
     }
     const [long, full, short] = [STRIPS.long, STRIPS.full, STRIPS.short].map((cells) => stripOf(hour, end, cells));
@@ -236,6 +250,7 @@ export function timelinePane(table, open = true) {
   const legend = STATES.filter((shown) => seen.has(shown)).map((shown) => [seg(markOf(shown), SHOWN[shown].role, "drawn"), seg(` ${SHOWN[shown].label}`, "dim")]);
   if (seen.has(null)) legend.push([seg("blank: no history", "dim")]);
   const { worked, waited, wrote } = totalsOf(all);
+  const counted = countedIn(all);
   return {
     title,
     lines,
@@ -244,7 +259,7 @@ export function timelinePane(table, open = true) {
       [worked],
       [waited],
       // In how much of the hour, if not all, on a line of its own.
-      [wrote, ...(all.wrote !== null && end - since < HOUR_MS ? [seg(`\nin ${age(end - since)}`, "dim")] : [])],
+      [wrote, ...(counted === null ? [] : [seg(`\nin ${counted}`, "dim")])],
     ],
     legend,
   };
