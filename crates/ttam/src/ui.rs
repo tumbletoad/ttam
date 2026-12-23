@@ -617,32 +617,20 @@ fn event_loop(
             ctx.utc_offset_s = local_offset_seconds(wall);
             last_offset = wall;
         }
-        let drawn = dirty && last_frame.elapsed() >= FRAME_TIME;
-        if drawn {
-            terminal.draw(|frame| {
-                let area = frame.area();
-                draw(frame.buffer_mut(), area, &current, &mut state, &ctx, wall);
-            })?;
+        if dirty && last_frame.elapsed() >= FRAME_TIME {
+            draw_whole(terminal, &current, &mut state, &ctx, wall)?;
             options
                 .usage_drawn
                 .store(state.usage_drawn, Ordering::Release);
             dirty = false;
             last_frame = Instant::now();
-        }
-        // Also after a frame: ratatui leaves out a cell that is as in its last
-        // frame, and does not know that the spinner has turned since.
-        let spins = !state.spinners.is_empty();
-        if spins && (drawn || last_turn.elapsed() >= FRAME_TIME) {
+            last_turn = last_frame;
+        } else if last_turn.elapsed() >= FRAME_TIME {
             turn(terminal.backend_mut(), &mut state.spinners, wall)?;
             last_turn = Instant::now();
         }
-        let timeout = if dirty {
-            FRAME_TIME.saturating_sub(last_frame.elapsed())
-        } else if spins {
-            FRAME_TIME.saturating_sub(last_turn.elapsed())
-        } else {
-            FRAME_TIME
-        };
+        let last = if dirty { last_frame } else { last_turn };
+        let timeout = FRAME_TIME.saturating_sub(last.elapsed());
         if let Some(event) = input.next(timeout)? {
             match event {
                 Event::Key(key) => {
@@ -3227,9 +3215,29 @@ fn spinner(phase: u64, at_ms: u64) -> &'static str {
     SPINNER[((at_ms / 100).wrapping_add(phase) % SPINNER.len() as u64) as usize]
 }
 
+/// Draw the whole window. The spinners are written once more after it: ratatui
+/// leaves out a cell that is as in its last frame, and does not know that the
+/// spinner has turned since.
+fn draw_whole<B: Backend>(
+    terminal: &mut Terminal<B>,
+    snapshot: &Snapshot,
+    state: &mut UiState,
+    ctx: &ViewContext,
+    at_ms: u64,
+) -> Result<(), B::Error> {
+    terminal.draw(|frame| {
+        let area = frame.area();
+        draw(frame.buffer_mut(), area, snapshot, state, ctx, at_ms);
+    })?;
+    turn(terminal.backend_mut(), &mut state.spinners, at_ms)
+}
+
 /// Turn the spinners of the last frame. Nothing else in it moves within a
 /// second, so a session at work costs its one cell and not a whole frame.
 fn turn<B: Backend>(backend: &mut B, spinners: &mut [Spinner], at_ms: u64) -> Result<(), B::Error> {
+    if spinners.is_empty() {
+        return Ok(());
+    }
     for s in &mut *spinners {
         s.cell.set_symbol(spinner(s.phase, at_ms));
     }
@@ -10728,7 +10736,8 @@ mod tests {
 
     /// Between two seconds only the spinners move, so turning them gives the
     /// frame that drawing it all again would, also where a dialog or the help
-    /// covers rows.
+    /// covers rows. A whole draw then finds them turned: one that comes a full
+    /// turn after the last has each spinner as ratatui remembers it.
     #[test]
     fn turned_spinners_give_the_frame_of_a_whole_draw() {
         use ratatui::backend::TestBackend;
@@ -10747,18 +10756,17 @@ mod tests {
                     "help" => state.help = true,
                     _ => {}
                 }
-                let (at, later) = (NOW + 500, NOW + 800);
-                let before = render_with(&s, &mut state, &ctx, w, h, at);
-                let mut screen = TestBackend::new(w, h);
-                let cells = before.content.iter().enumerate().map(|(i, cell)| {
-                    let (x, y) = before.pos_of(i);
-                    (x, y, cell)
-                });
-                screen.draw(cells).unwrap();
-                turn(&mut screen, &mut state.spinners, later).unwrap();
+                let (first, later) = (NOW + 500, NOW + 800);
+                let again = first + SPINNER.len() as u64 * 100;
+                let mut screen = Terminal::new(TestBackend::new(w, h)).unwrap();
+                draw_whole(&mut screen, &s, &mut state, &ctx, first).unwrap();
+                turn(screen.backend_mut(), &mut state.spinners, later).unwrap();
                 let turned = state.spinners.len();
                 let whole = render_with(&s, &mut state, &ctx, w, h, later);
-                assert_eq!(screen.buffer(), &whole, "{w}x{h} {open}");
+                assert_eq!(screen.backend().buffer(), &whole, "{w}x{h} {open}");
+                draw_whole(&mut screen, &s, &mut state, &ctx, again).unwrap();
+                let whole = render_with(&s, &mut state, &ctx, w, h, again);
+                assert_eq!(screen.backend().buffer(), &whole, "{w}x{h} {open}, again");
                 match (w, open) {
                     (160, "" | "row") => assert_eq!(turned, 7),
                     (60, "row") => uncovered = turned,
