@@ -7,19 +7,97 @@ use super::*;
 struct Place {
     section: &'static str,
     label: Option<&'static str>,
+    occurrence: usize,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Reading {
-    first: Option<Place>,
-    /// Keep the original field across a shorter page or a missing field.
-    comparing: Option<Place>,
+    /// Keep the requested field across a shorter page or a missing field.
+    field: Option<Place>,
+    /// A wrapped line, or -1 on the blank before a section heading.
+    offset: isize,
 }
 
-impl Reading {
-    pub(super) fn switch(&mut self) {
-        self.comparing = self.comparing.or(self.first);
+struct Page {
+    lines: Vec<Line<'static>>,
+    fields: Vec<(Place, std::ops::Range<usize>)>,
+}
+
+impl Page {
+    fn new(view: &View<'_>, index: usize, ctx: &ViewContext, width: u16) -> Self {
+        let mut lines = Vec::new();
+        let mut fields = Vec::new();
+        for section in detail_sections(view, index, ctx, view.at_ms, None) {
+            if !lines.is_empty() {
+                lines.push(Line::default());
+            }
+            let heading = Place {
+                section: section.title,
+                label: None,
+                occurrence: 0,
+            };
+            let start = lines.len();
+            lines.push(Line::styled(section.title, ctx.theme.bold(Role::Subtle)));
+            fields.push((heading, start..lines.len()));
+            for (i, f) in section.fields.iter().enumerate() {
+                // In particular, RESOURCES AND USAGE may have several notes.
+                let occurrence = section.fields[..i]
+                    .iter()
+                    .filter(|p| p.label == f.label)
+                    .count();
+                let place = Place {
+                    label: Some(f.label),
+                    occurrence,
+                    ..heading
+                };
+                let start = lines.len();
+                lines.extend(wrapped_field(f, width as usize, ctx.theme));
+                fields.push((place, start..lines.len()));
+            }
+        }
+        Self { lines, fields }
     }
+
+    fn anchor(&self, reading: &Reading) -> Option<usize> {
+        let target = reading.field?;
+        if let Some((_, span)) = self.fields.iter().find(|(place, _)| *place == target) {
+            return Some(
+                span.start
+                    .saturating_add_signed(reading.offset)
+                    .min(span.end.saturating_sub(1)),
+            );
+        }
+        self.fields
+            .iter()
+            .find(|(place, _)| place.section == target.section)
+            .map(|(_, span)| span.start)
+    }
+
+    fn remember(&self, reading: &mut Reading, start: usize) {
+        if let Some((place, span)) = self.fields.iter().find(|(_, span)| span.end > start) {
+            reading.field = Some(*place);
+            reading.offset = start as isize - span.start as isize;
+        }
+    }
+}
+
+/// A scroll and a switch can arrive in one frame. Finish the scroll in
+/// the page it belonged to, using exactly the layout a draw would use.
+pub(super) fn switch(state: &mut UiState, view: &View<'_>, index: usize, ctx: &ViewContext) {
+    let scroll = &mut state.panel_scroll;
+    if !scroll.pending.is_empty()
+        && let Some(size) = state.visible.size
+    {
+        let content = panel_rects(panel_body(Rect::new(0, 0, size.width, size.height))).1;
+        let page = Page::new(view, index, ctx, content.width);
+        scroll.anchor = page.anchor(&state.details);
+        let win = scroll.window(page.lines.len(), content.height as usize);
+        page.remember(&mut state.details, win.start);
+    }
+    // A different session starts at the field's label, even if its value
+    // wraps differently. Page keys now use the new session's dimensions.
+    state.details.offset = 0;
+    *scroll = PanelScroll::default();
 }
 
 pub(super) struct Heading {
@@ -99,56 +177,21 @@ pub(super) fn draw(
         total: view.match_count(),
         filtered: !state.filter.trim().is_empty(),
     };
-    let t = ctx.theme;
     let content = panel_rects(body).1;
-    let mut lines = Vec::new();
-    let mut places = Vec::new();
-    for section in detail_sections(view, agent.index, ctx, view.at_ms, None) {
-        if !lines.is_empty() {
-            lines.push(Line::default());
-        }
-        let heading = Place {
-            section: section.title,
-            label: None,
-        };
-        places.push((lines.len(), heading));
-        lines.push(Line::styled(section.title, t.bold(Role::Subtle)));
-        for f in &section.fields {
-            places.push((
-                lines.len(),
-                Place {
-                    label: Some(f.label),
-                    ..heading
-                },
-            ));
-            lines.extend(wrapped_field(f, content.width as usize, t));
-        }
-    }
-
+    let page = Page::new(view, agent.index, ctx, content.width);
     let reading = &mut state.details;
     let scroll = &mut state.panel_scroll;
-    // Wrapping can change on each refresh. Keep the comparison in view
-    // until the reader scrolls, then page from the lines they last saw.
-    if let Some(place) = reading.comparing {
-        scroll.anchor = places
-            .iter()
-            .find(|(_, field)| *field == place)
-            .or_else(|| {
-                places
-                    .iter()
-                    .find(|(_, field)| field.section == place.section)
-            })
-            .map(|&(line, _)| line);
+    scroll.anchor = page.anchor(reading);
+    let moved = !scroll.pending.is_empty();
+    let win = draw_scroll_panel(
+        buf,
+        body,
+        ScrollTitle::Details(heading),
+        &page.lines,
+        scroll,
+        ctx.theme,
+    );
+    if moved {
+        page.remember(reading, win.start);
     }
-    if !scroll.pending.is_empty() {
-        reading.comparing = None;
-    }
-    let win = draw_scroll_panel(buf, body, ScrollTitle::Details(heading), &lines, scroll, t);
-    // At a section break the reader sees the next heading first.
-    let first = win.start + usize::from(lines[win.start].spans.is_empty());
-    reading.first = places
-        .iter()
-        .rev()
-        .find(|(line, _)| *line <= first)
-        .map(|&(_, field)| field);
 }

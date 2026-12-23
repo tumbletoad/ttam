@@ -629,7 +629,7 @@ fn event_loop(
         let timeout = FRAME_TIME.saturating_sub(last.elapsed());
         if let Some(event) = input.next(timeout)? {
             let keys = KeyContext {
-                live_usage: options.live_usage,
+                view: &ctx,
                 refresh: Some(&options.refresh_usage),
                 at_ms: now_ms(),
             };
@@ -1800,7 +1800,7 @@ enum InputResult {
 }
 
 struct KeyContext<'a> {
-    live_usage: LiveUsage,
+    view: &'a ViewContext,
     refresh: Option<&'a AtomicBool>,
     at_ms: u64,
 }
@@ -2024,17 +2024,17 @@ impl UiState {
         false
     }
 
-    fn step(&mut self, snapshot: &Snapshot, delta: isize, at_ms: u64) {
-        let view = View::build(snapshot, &self.filter, at_ms);
-        let ids: Vec<_> = view.selectable().collect();
+    fn step(&mut self, snapshot: &Snapshot, delta: isize, keys: &KeyContext<'_>) {
+        let view = View::build(snapshot, &self.filter, keys.at_ms);
+        let ids: Vec<_> = view.selectable_agents().collect();
         if ids.is_empty() {
             self.select(None);
             return;
         }
-        let current = self
-            .selected_id
-            .as_ref()
-            .and_then(|id| ids.iter().position(|&(_, candidate)| candidate == id));
+        let current = self.selected_id.as_ref().and_then(|id| {
+            ids.iter()
+                .position(|&(_, row)| &snapshot.agents[row.index].id == id)
+        });
         let next = match current {
             Some(index) => {
                 // Page distances count screen rows, including context parents
@@ -2059,12 +2059,14 @@ impl UiState {
                 .rposition(|(row, _)| *row < self.offset + self.viewport.max(1))
                 .unwrap_or(ids.len() - 1),
         };
-        let id = ids[next].1;
-        if self.selected_id.as_deref() != Some(id) {
-            if self.panel == Panel::Details {
-                self.details.switch();
+        let id = &snapshot.agents[ids[next].1.index].id;
+        if self.selected_id.as_ref() != Some(id) {
+            if self.panel == Panel::Details
+                && let Some(i) = current
+            {
+                details::switch(self, &view, ids[i].1.index, keys.view);
             }
-            self.select(Some(id.into()));
+            self.select(Some(id.clone()));
         }
     }
 
@@ -2143,7 +2145,7 @@ impl UiState {
     }
 
     fn request_refresh(&mut self, keys: &KeyContext<'_>) {
-        if keys.live_usage.any() {
+        if keys.view.live_usage.any() {
             if let Some(flag) = keys.refresh {
                 // Never block: the collector picks this up on its next pass.
                 flag.store(true, Ordering::Release);
@@ -2151,7 +2153,7 @@ impl UiState {
             self.usage_hint = Some(("◌ live usage refresh requested".into(), keys.at_ms + 5_000));
         } else {
             self.usage_hint = Some((
-                format!("live usage is off · {}", keys.live_usage.off_hint()),
+                format!("live usage is off · {}", keys.view.live_usage.off_hint()),
                 keys.at_ms + 8_000,
             ));
         }
@@ -2299,10 +2301,10 @@ impl UiState {
                 KeyCode::Backspace => {
                     self.filter.pop();
                 }
-                KeyCode::Up => self.step(snapshot, -1, at_ms),
-                KeyCode::Down => self.step(snapshot, 1, at_ms),
-                KeyCode::PageUp => self.step(snapshot, -self.page(), at_ms),
-                KeyCode::PageDown => self.step(snapshot, self.page(), at_ms),
+                KeyCode::Up => self.step(snapshot, -1, keys),
+                KeyCode::Down => self.step(snapshot, 1, keys),
+                KeyCode::PageUp => self.step(snapshot, -self.page(), keys),
+                KeyCode::PageDown => self.step(snapshot, self.page(), keys),
                 KeyCode::Home => self.jump(snapshot, false, at_ms),
                 KeyCode::End => self.jump(snapshot, true, at_ms),
                 KeyCode::Char(c)
@@ -2329,7 +2331,7 @@ impl UiState {
                     self.reconcile_selection(snapshot, at_ms);
                     if self.panel == Panel::Details {
                         let step = if key.code == KeyCode::Left { -1 } else { 1 };
-                        self.step(snapshot, step, at_ms);
+                        self.step(snapshot, step, keys);
                     }
                 }
                 KeyCode::Char('E') if matches!(self.panel, Panel::Events | Panel::Pauses) => {
@@ -2358,10 +2360,10 @@ impl UiState {
         }
         match key.code {
             KeyCode::Char('q') => return InputResult::Quit,
-            KeyCode::Up | KeyCode::Char('k') => self.step(snapshot, -1, at_ms),
-            KeyCode::Down | KeyCode::Char('j') => self.step(snapshot, 1, at_ms),
-            KeyCode::PageUp => self.step(snapshot, -self.page(), at_ms),
-            KeyCode::PageDown => self.step(snapshot, self.page(), at_ms),
+            KeyCode::Up | KeyCode::Char('k') => self.step(snapshot, -1, keys),
+            KeyCode::Down | KeyCode::Char('j') => self.step(snapshot, 1, keys),
+            KeyCode::PageUp => self.step(snapshot, -self.page(), keys),
+            KeyCode::PageDown => self.step(snapshot, self.page(), keys),
             KeyCode::Home => self.jump(snapshot, false, at_ms),
             KeyCode::End => self.jump(snapshot, true, at_ms),
             KeyCode::Char('w') => self.next_waiting(snapshot, at_ms),
@@ -3672,6 +3674,10 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 // Top-level drawing
 // ---------------------------------------------------------------------------
 
+fn panel_body(area: Rect) -> Rect {
+    Rect::new(area.x, area.y + 1, area.width, area.height - 2)
+}
+
 /// The single renderer behind the live view, exports and golden tests.
 fn draw(
     buf: &mut Buffer,
@@ -3722,7 +3728,7 @@ fn draw(
         state,
         compact,
     );
-    let body = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
+    let body = panel_body(area);
     let mut settings_action = None;
     if state.help {
         // A hidden panel must keep the last page the reader actually saw.
@@ -8268,12 +8274,18 @@ pub mod export {
         ctx: &mut ViewContext,
         refresh: &AtomicBool,
     ) {
+        // Live input follows a draw. A script may begin with several
+        // keys, so give those keys the initial window to page through.
+        let size = Size::new(scenario.width, scenario.height);
+        if !minimum(size) {
+            state.visible.size = Some(size);
+        }
         let mut auto = None;
         for step in &scenario.steps {
             match step {
                 Step::Key(code) => {
                     let keys = KeyContext {
-                        live_usage: scenario.live_usage,
+                        view: ctx,
                         refresh: Some(refresh),
                         at_ms: scenario.at_ms,
                     };
@@ -9453,7 +9465,7 @@ mod tests {
 
     fn key(state: &mut UiState, snapshot: &Snapshot, code: KeyCode) -> InputResult {
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: NOW,
         };
@@ -12163,6 +12175,87 @@ mod tests {
     }
 
     #[test]
+    fn details_scrolls_the_outgoing_session_even_when_keys_arrive_together() {
+        use export::Step::{Frame, Key};
+        let browse = |draw_between: bool| {
+            let mut s = export::Scenario::new("compare", demo(), 100, 12);
+            s.steps
+                .extend("/codex".chars().map(|ch| Key(KeyCode::Char(ch))));
+            s.steps
+                .extend([Key(KeyCode::Enter), Key(KeyCode::Home), Key(KeyCode::Enter)]);
+            if draw_between {
+                s.steps.push(Frame(100, 12));
+            }
+            s.steps.push(Key(KeyCode::PageDown));
+            if draw_between {
+                s.steps.push(Frame(100, 12));
+            }
+            s.steps.push(Key(KeyCode::Right));
+            export::render(&s)
+        };
+        let together = browse(false);
+        assert_eq!(together, browse(true));
+        let page = lines(&together);
+        assert!(page[1].contains("Debug Bluetooth pairing"));
+        assert!(page[2].contains("uptime"), "{}", page[2]);
+    }
+
+    #[test]
+    fn details_keeps_the_new_field_after_scrolling_and_resizing() {
+        let s = demo();
+        let mut state = UiState::new();
+        state.filter = "codex".into();
+        for code in [
+            KeyCode::Home,
+            KeyCode::Enter,
+            KeyCode::PageDown,
+            KeyCode::PageDown,
+            KeyCode::Right,
+            KeyCode::Down,
+        ] {
+            key(&mut state, &s, code);
+            render(&s, &mut state, 40, 8);
+        }
+        let top = |state: &mut UiState, w| lines(&render(&s, state, w, 8))[2].clone();
+        assert!(top(&mut state, 40).contains("surface"));
+        assert!(top(&mut state, 80).contains("surface"));
+        key(&mut state, &s, KeyCode::Right);
+        assert!(top(&mut state, 80).contains("surface"));
+    }
+
+    #[test]
+    fn details_tracks_a_wrapped_line_of_the_second_note() {
+        let mut s = overflow_at(NOW, 2);
+        for agent in &mut s.agents {
+            agent.notes = vec![
+                "first".into(),
+                "second note with many words of context".into(),
+                "third".into(),
+                "fourth".into(),
+                "fifth".into(),
+            ];
+        }
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Home);
+        key(&mut state, &s, KeyCode::Enter);
+        let top = |state: &mut UiState, w| lines(&render(&s, state, w, 7))[2].clone();
+        for _ in 0..80 {
+            if top(&mut state, 32).contains("second") {
+                break;
+            }
+            key(&mut state, &s, KeyCode::Down);
+        }
+        assert!(top(&mut state, 32).contains("second"));
+        key(&mut state, &s, KeyCode::Down);
+        let wrapped = top(&mut state, 32);
+        assert!(wrapped.contains("words"), "{wrapped}");
+        assert!(top(&mut state, 80).contains("second"));
+        assert_eq!(top(&mut state, 32), wrapped);
+        key(&mut state, &s, KeyCode::Right);
+        assert!(top(&mut state, 32).contains("second"));
+    }
+
+    #[test]
     fn details_script_shows_identity_activity_and_resources() {
         let s = demo();
         let mut state = UiState::new();
@@ -13489,7 +13582,7 @@ mod tests {
         let refresh = AtomicBool::new(false);
         let mut state = UiState::new();
         let live = KeyContext {
-            live_usage: all_live(),
+            view: &export::context(Palette::Dark, all_live()),
             refresh: Some(&refresh),
             at_ms: NOW,
         };
@@ -13525,7 +13618,7 @@ mod tests {
         let off = AtomicBool::new(false);
         let mut state = UiState::new();
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: Some(&off),
             at_ms: NOW,
         };
@@ -13561,7 +13654,7 @@ mod tests {
         let flag = AtomicBool::new(false);
         let mut state = UiState::new();
         let keys = KeyContext {
-            live_usage: all_live(),
+            view: &export::context(Palette::Dark, all_live()),
             refresh: Some(&flag),
             at_ms: NOW,
         };
@@ -13588,7 +13681,7 @@ mod tests {
             let flag = AtomicBool::new(false);
             let mut state = UiState::new();
             let keys = KeyContext {
-                live_usage: live,
+                view: &export::context(Palette::Dark, live),
                 refresh: Some(&flag),
                 at_ms: NOW,
             };
@@ -13605,7 +13698,7 @@ mod tests {
         let mut state = UiState::new();
         let ctx = export::context(Palette::Dark, codex_off);
         let keys = KeyContext {
-            live_usage: codex_off,
+            view: &export::context(Palette::Dark, codex_off),
             refresh: None,
             at_ms: NOW,
         };
@@ -13668,11 +13761,14 @@ mod tests {
         let flag = AtomicBool::new(false);
         let mut state = UiState::new();
         let keys = KeyContext {
-            live_usage: LiveUsage {
-                on: false,
-                off: PerProvider::from_fn(|_| Some(Off::Usage)),
-                ..LiveUsage::default()
-            },
+            view: &export::context(
+                Palette::Dark,
+                LiveUsage {
+                    on: false,
+                    off: PerProvider::from_fn(|_| Some(Off::Usage)),
+                    ..LiveUsage::default()
+                },
+            ),
             refresh: Some(&flag),
             at_ms: NOW,
         };
@@ -13856,7 +13952,7 @@ mod tests {
         assert_eq!(state.panel, Panel::None);
         // Some terminals send Shift+e as e with SHIFT.
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: NOW,
         };
@@ -13879,7 +13975,7 @@ mod tests {
             "{frame}"
         );
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: NOW,
         };
@@ -15527,7 +15623,7 @@ mod tests {
         let s = demo();
         let mut state = UiState::new();
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: NOW,
         };
@@ -17643,7 +17739,7 @@ mod tests {
 
     fn send_at(state: &mut UiState, s: &Snapshot, key: KeyEvent, at: Instant) -> InputResult {
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: NOW,
         };
@@ -17800,7 +17896,7 @@ mod tests {
         use ratatui::backend::TestBackend;
         let s = demo();
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: NOW,
         };

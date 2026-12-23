@@ -1555,7 +1555,7 @@ mod tests {
 
     fn press_at(state: &mut UiState, key: KeyEvent, read: Instant) -> InputResult {
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: ttam_core::demo::FROZEN_NOW_MS,
         };
@@ -1848,7 +1848,7 @@ mod tests {
         typed(&mut state, "x");
         assert_eq!(state.settings.edit, Edit::Path("~\\@x".into()));
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: ttam_core::demo::FROZEN_NOW_MS,
         };
