@@ -21,4 +21,4 @@
  │ ○ idle          Garden planner                      ╌╌╌╌╌   80k    ?          50m  apply_patch │ 
  │ ▍ANTIGRAVITY   2 sessions             week · Gemini  30% 6d     ● 0m                           │ 
  ╰───────────────────────────────────────────────────────────────────────────────── 1–18 of 21 ↓ ─╯ 
-  q quit  ↑↓ select  / filter  p e h c panes  E events  u usage  s settings  ? help       ◐ 2 gaps  
+  q quit  ↑↓ select  w waiting  / filter  E events  u usage  s settings  ? help           ◐ 2 gaps  
