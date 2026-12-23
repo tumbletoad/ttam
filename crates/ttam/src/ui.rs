@@ -44,6 +44,7 @@ use ttam_core::platform::Stop;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod blocks;
+mod pauses;
 mod plan;
 mod resources;
 mod settings;
@@ -1618,6 +1619,7 @@ enum Panel {
     None,
     Details,
     Events,
+    Pauses,
     Usage,
     Coverage,
     Resources(resources::Order),
@@ -2164,17 +2166,21 @@ impl UiState {
                 KeyCode::Char('q') => return InputResult::Quit,
                 KeyCode::Char('?') => self.open_help(),
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
-                KeyCode::Char('E') if self.panel == Panel::Events => self.panel = Panel::None,
+                KeyCode::Char('E') if matches!(self.panel, Panel::Events | Panel::Pauses) => {
+                    self.panel = Panel::None;
+                }
                 KeyCode::Char('U') if self.panel == Panel::Usage => self.panel = Panel::None,
                 KeyCode::Char('C') if self.panel == Panel::Coverage => self.panel = Panel::None,
                 KeyCode::Char('R') if matches!(self.panel, Panel::Resources(_)) => {
                     self.panel = Panel::None;
                 }
                 KeyCode::Tab | KeyCode::BackTab => {
-                    let Panel::Resources(order) = self.panel else {
-                        return InputResult::Ignored;
-                    };
-                    self.open_panel(Panel::Resources(order.other()));
+                    self.open_panel(match self.panel {
+                        Panel::Events => Panel::Pauses,
+                        Panel::Pauses => Panel::Events,
+                        Panel::Resources(order) => Panel::Resources(order.other()),
+                        _ => return InputResult::Ignored,
+                    });
                 }
                 KeyCode::Char('u') => self.request_refresh(keys),
                 code if self.panel_scroll.key(code) => {}
@@ -7313,13 +7319,14 @@ fn draw_panel(
         Panel::Events => {
             let count = view.s.events.len().min(EVENTS_MAX);
             (
-                ScrollTitle::WithHints(card_title(
-                    t,
-                    "EVENTS",
-                    Some(format!("{count} newest first · E closes")),
-                )),
+                pauses::events_title(body.width, count, t),
                 event_lines(view, at_ms, width, t, state.layout.spacing.into()),
             )
+        }
+        Panel::Pauses => {
+            let list = pauses::List::of(view);
+            let rect = panel_area(buf, body, view, state, ctx, at_ms, compact, list.height());
+            return list.draw(buf, rect, view, state, ctx);
         }
         Panel::Usage => {
             state.usage_drawn = true;
@@ -7521,7 +7528,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("h", "show or hide HELPERS, the helper processes".into()),
         Pair("c / C", "show or hide COVERAGE / read all notes, gaps first".into()),
         Pair("", "Toggles last for this session. [panes] and [layout] in the configuration file set the defaults, the order, which panes stay longest when space is short and the spacing. s edits them".into()),
-        Pair("E", "all events, newest first".into()),
+        Pair("E", "all events. Tab for waits and stops in the last hour".into()),
         Pair(
             "u",
             if ctx.live_usage.any() {
