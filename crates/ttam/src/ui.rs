@@ -13835,9 +13835,34 @@ mod tests {
         let s = demo();
         let mut state = UiState::new();
         key(&mut state, &s, KeyCode::Char('t'));
-        let frame = text(&render(&s, &mut state, 160, 12));
-        for hint in ["W pauses", "t hide timeline", "U usage", "R resources"] {
-            assert!(frame.contains(hint), "{hint}\n{frame}");
+        // The extra shortcut must not cost the session count or another key.
+        for width in [120, 160] {
+            let frame = text(&render(&s, &mut state, width, 12));
+            for hint in ["last hour", "t hide timeline", "U usage", "R resources"] {
+                assert!(frame.contains(hint), "{hint}\n{frame}");
+            }
+            if width == 160 {
+                assert!(frame.contains("W pauses"), "{frame}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_timeline_of_only_a_matching_child_still_offers_pauses() {
+        let s = demo();
+        let mut state = UiState::new();
+        state.filter = "scout".into();
+        key(&mut state, &s, KeyCode::Char('t'));
+        for height in [12, 24] {
+            let frame = text(&render(&s, &mut state, 160, height));
+            assert!(
+                frame.contains("scout") && frame.contains("WAITED"),
+                "{frame}"
+            );
+            assert!(
+                !frame.contains("last hour") && frame.contains("W pauses"),
+                "{frame}"
+            );
         }
     }
 
