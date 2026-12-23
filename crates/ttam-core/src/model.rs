@@ -239,6 +239,10 @@ pub struct Agent {
     pub shared_with: Option<ProcessKey>,
     pub activity: Activity,
     pub activity_source: String,
+    /// When the row's present state began: the provider's own record of it,
+    /// else the pass that saw it begin, else unknown.
+    #[serde(with = "crate::wire::safe_opt")]
+    pub activity_since_ms: Option<u64>,
     pub evidence: String,
     pub project: Option<String>,
     /// Where the session runs, for example `cli`, `t3-code` or `app-server`.

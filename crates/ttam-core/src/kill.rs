@@ -614,6 +614,7 @@ pub mod test_support {
             shared_with: None,
             activity: crate::model::Activity::Idle,
             activity_source: "synthetic".into(),
+            activity_since_ms: None,
             evidence: "synthetic".into(),
             project: Some("/synthetic/project".into()),
             surface: None,

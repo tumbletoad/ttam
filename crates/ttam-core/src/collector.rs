@@ -361,14 +361,7 @@ impl Collector {
         self.sign_ins
             .same_accounts(&homes, &mut looks, &mut snapshot.account_usage);
         snapshot.captured_at_ms = captured;
-        self.history.observe(
-            &snapshot.agents,
-            snapshot.captured_at_ms,
-            gap,
-            &held,
-            &paused,
-        );
-        snapshot.events = self.history.events();
+        self.history.record(&mut snapshot, gap, &held, &paused);
         snapshot.collection_ms = began.elapsed().as_millis() as u64;
         self.settling = settles(self.generation, gap, incomplete);
         self.finished = Some(Instant::now());
@@ -477,6 +470,10 @@ impl Held {
 struct Seen {
     name: String,
     activity: Activity,
+    /// When `activity` began, where the provider or a pass dated it.
+    since_ms: Option<u64>,
+    /// The last pass that read the row, which a held row outlives.
+    read_ms: u64,
     provider: Provider,
     model: Option<String>,
     effort: Option<String>,
@@ -587,6 +584,20 @@ impl History {
         snapshot.promptless = promptless;
     }
 
+    /// Take a complete pass into the history, and give it what the history
+    /// knows: its events, and when the state of each row began.
+    pub(crate) fn record(
+        &mut self,
+        snapshot: &mut Snapshot,
+        gap: bool,
+        held: &Held,
+        paused: &Paused,
+    ) {
+        self.observe(&snapshot.agents, snapshot.captured_at_ms, gap, held, paused);
+        self.date(&mut snapshot.agents);
+        snapshot.events = self.events();
+    }
+
     /// Compare the verified rows of a complete pass, observed at `at_ms`,
     /// with those kept, and keep them for the next. The first pass has none
     /// to compare with, and a pass after a gap records nothing either. The
@@ -611,6 +622,8 @@ impl History {
                 let seen = Seen {
                     name: a.name.clone(),
                     activity: a.activity,
+                    since_ms: a.activity_since_ms.filter(|&at| at <= at_ms),
+                    read_ms: at_ms,
                     provider: a.provider,
                     model: a.model.clone(),
                     effort: a.effort.clone(),
@@ -677,6 +690,26 @@ impl History {
             }
             true
         });
+        // A pass dates only a state it saw begin. One in a row that is not
+        // new, or that the last passes could not tell or read, may have
+        // begun long before. After the clock went back nothing is recent.
+        if let Some(previous) = previous.as_ref().filter(|_| !gap) {
+            let lately = |at: u64| {
+                let ago = at_ms.checked_sub(at);
+                ago.is_some_and(|ms| ms <= DEFAULT_GAP.as_millis() as u64)
+            };
+            for agent in agents {
+                let Some(seen) = current.get_mut(&agent.id) else {
+                    continue;
+                };
+                seen.since_ms = seen.since_ms.or_else(|| match previous.get(&agent.id) {
+                    Some(old) if old.activity == Activity::Unknown || !lately(old.read_ms) => None,
+                    Some(old) if old.activity == seen.activity => old.since_ms,
+                    Some(_) => Some(at_ms),
+                    None => agent.started_at_ms.is_some_and(lately).then_some(at_ms),
+                });
+            }
+        }
         // A row often has no model yet in the pass that first shows it.
         for event in self.events.iter_mut().filter(|e| e.model.is_none()) {
             if let Some(seen) = event.row_id.as_ref().and_then(|id| current.get(id))
@@ -721,6 +754,19 @@ impl History {
         }
         self.events.truncate(30);
         self.rows = Some(current);
+    }
+
+    /// Date the state of each row of the pass just observed. Nothing dates
+    /// an unknown one.
+    pub(crate) fn date(&self, agents: &mut [Agent]) {
+        for agent in agents {
+            agent.activity_since_ms = self
+                .rows
+                .as_ref()
+                .and_then(|rows| rows.get(&agent.id))
+                .filter(|_| agent.activity != Activity::Unknown)
+                .and_then(|seen| seen.since_ms);
+        }
     }
 
     pub(crate) fn events(&self) -> Vec<Event> {
@@ -3521,6 +3567,84 @@ mod tests {
             .map(|a| a.id.clone())
             .collect();
         assert_eq!(ended, expected);
+    }
+
+    /// A state is dated by its provider's record, else by the pass that saw
+    /// it begin.
+    #[test]
+    fn a_state_began_when_its_provider_says_or_a_pass_saw_it_begin() {
+        let none = (Held::default(), Paused::default());
+        let mut history = History::default();
+        let mut pass = |at_ms: u64, gap: bool, activity: Activity, recorded: Option<u64>| {
+            let mut rows = crate::demo::snapshot().agents;
+            rows.truncate(1);
+            rows[0].activity = activity;
+            rows[0].activity_since_ms = recorded;
+            history.observe(&rows, at_ms, gap, &none.0, &none.1);
+            history.date(&mut rows);
+            rows[0].activity_since_ms
+        };
+        use Activity::{Idle, Unknown, Waiting, Working};
+        assert_eq!(pass(100, false, Working, None), None, "already so");
+        assert_eq!(pass(200, false, Working, None), None);
+        assert_eq!(pass(300, false, Waiting, None), Some(300));
+        assert_eq!(pass(400, false, Waiting, None), Some(300));
+        assert_eq!(pass(500, false, Waiting, Some(290)), Some(290));
+        assert_eq!(pass(600, false, Waiting, None), Some(290));
+        assert_eq!(pass(700, false, Working, Some(650)), Some(650));
+        assert_eq!(pass(800, false, Working, Some(790)), Some(790), "anew");
+        assert_eq!(pass(900, false, Idle, Some(5_000)), Some(900), "to come");
+        assert_eq!(pass(1_000, false, Unknown, None), None);
+        assert_eq!(pass(1_100, false, Idle, None), None, "maybe before");
+        assert_eq!(pass(1_200, false, Working, None), Some(1_200));
+        assert_eq!(pass(90_000, true, Working, None), None, "after a gap");
+        assert_eq!(pass(90_100, false, Working, None), None);
+        assert_eq!(pass(90_200, false, Idle, None), Some(90_200));
+        assert_eq!(pass(80_000, false, Idle, None), None, "the clock went back");
+        assert_eq!(pass(80_100, false, Working, None), Some(80_100));
+    }
+
+    /// A row that appears is dated only when it is new, and one of a home
+    /// that could not be read only when that was short.
+    #[test]
+    fn a_state_that_may_have_begun_unseen_has_no_time() {
+        const NOW: u64 = 10_000_000;
+        let since = |started: Option<u64>| {
+            let mut history = History::default();
+            let none = (Held::default(), Paused::default());
+            history.observe(&[], NOW - 1_000, false, &none.0, &none.1);
+            let mut rows = crate::demo::snapshot().agents;
+            rows.truncate(1);
+            rows[0].activity_since_ms = None;
+            rows[0].started_at_ms = started;
+            history.observe(&rows, NOW, false, &none.0, &none.1);
+            history.date(&mut rows);
+            rows[0].activity_since_ms
+        };
+        assert_eq!(since(Some(NOW - 2_000)), Some(NOW));
+        assert_eq!(since(Some(NOW - 3_600_000)), None);
+        assert_eq!(since(Some(NOW + 500_000)), None, "by another clock");
+        assert_eq!(since(None), None);
+
+        let held_for = |ms: u64| {
+            let mut history = History::default();
+            let mut rows = crate::demo::snapshot().agents;
+            rows.truncate(1);
+            rows[0].activity_since_ms = None;
+            rows[0].activity = Activity::Idle;
+            let (mut held, paused) = (Held::default(), Paused::default());
+            history.observe(&rows, NOW, false, &held, &paused);
+            held.homes.insert(rows[0].home_id.clone());
+            for at_ms in (NOW..NOW + ms).step_by(10_000) {
+                history.observe(&[], at_ms, false, &held, &paused);
+            }
+            rows[0].activity = Activity::Working;
+            history.observe(&rows, NOW + ms, false, &Held::default(), &paused);
+            history.date(&mut rows);
+            rows[0].activity_since_ms
+        };
+        assert_eq!(held_for(20_000), Some(NOW + 20_000));
+        assert_eq!(held_for(3_600_000), None);
     }
 
     #[test]
