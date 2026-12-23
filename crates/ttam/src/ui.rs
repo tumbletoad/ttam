@@ -16336,7 +16336,9 @@ mod tests {
     /// A branch has only the cells that every other text leaves, at any width.
     #[test]
     fn a_branch_takes_no_cell_from_another_column() {
-        let s = ttam_core::demo::wide_at(NOW);
+        let mut s = ttam_core::demo::wide_at(NOW);
+        // Make MODEL compete with the branch for spare cells too.
+        s.agents[0].model = Some("local-reviewer-with-a-long-label".into());
         let mut without = s.clone();
         for agent in &mut without.agents {
             agent.branch = None;
