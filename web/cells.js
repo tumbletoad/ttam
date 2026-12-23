@@ -259,6 +259,35 @@ export function tokens(value) {
   return `${fixed(value / 1e6, 0)}M`;
 }
 
+/** Whole-number digits with thousands separators from five digits. @param {string} digits */
+export function groupedDigits(digits) {
+  const long = digits.length > 4;
+  let grouped = "";
+  Array.from(digits).forEach((c, index) => {
+    if (long && index > 0 && (digits.length - index) % 3 === 0) grouped += ",";
+    grouped += c;
+  });
+  return grouped;
+}
+
+/** Context from two counts and a positive capacity, rounded once, ties to even.
+ * @param {number} used
+ * @param {number} capacity
+ * @param {"cell" | "full"} form
+ */
+export function contextShare(used, capacity, form) {
+  const scaled = BigInt(used) * 100n;
+  const windowSize = BigInt(capacity);
+  const twice = 2n * (scaled % windowSize);
+  let percent = scaled / windowSize;
+  if (twice > windowSize || (twice === windowSize && percent % 2n === 1n)) percent += 1n;
+  if (percent === 0n && used > 0) return "<1%";
+  if (percent === 100n && used < capacity) return ">99%";
+  if (percent === 100n && used > capacity) return form === "cell" ? ">1×" : ">100%";
+  if (form === "cell" && percent >= 1000n) return ">9×";
+  return `${percent}%`;
+}
+
 /** @param {number} value */
 export const outTokens = (value) => (value >= 1_000_000 ? `+${fixed(value / 1e6, 1)}M` : `+${tokens(value)}`);
 
