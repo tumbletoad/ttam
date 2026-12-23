@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
+#[cfg(not(windows))]
 use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
 
 mod held;
@@ -136,14 +137,53 @@ fn cpu_rate(
     (Some(rate as f32), Some(now))
 }
 
-pub struct Platform {
-    system: Option<System>,
-    /// The creation token of the process each entry of `system` was made
-    /// for. sysinfo 0.40.1 on Windows keeps an entry when a new process
-    /// takes over its PID, with the earlier process's memory and without the
-    /// new one's executable.
+/// Every process a scan starts from, by PID.
+type Inventory = HashMap<u32, Listed>;
+
+/// A process as the system lists it, before anything about it is verified.
+#[derive(Debug)]
+struct Listed {
+    name: String,
+    /// The PID of its parent, if it names one.
+    parent: Option<u32>,
+    /// Windows gives these with the list itself.
     #[cfg(windows)]
-    entries: HashMap<sysinfo::Pid, u64>,
+    created: u64,
+    #[cfg(windows)]
+    rss_bytes: u64,
+}
+
+/// The processes the system lists now. This process is always among them, so
+/// a list without it could not be read.
+#[cfg(windows)]
+fn inventory() -> Inventory {
+    windows::processes().unwrap_or_default()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn inventory() -> Inventory {
+    let Ok(mut system) = System::new() else {
+        return Inventory::new();
+    };
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().without_tasks(),
+    );
+    let listed = |(pid, process): (&sysinfo::Pid, &sysinfo::Process)| {
+        let listed = Listed {
+            name: process.name().to_string_lossy().into_owned(),
+            parent: process.parent().map(|parent| parent.as_u32()),
+        };
+        (pid.as_u32(), listed)
+    };
+    system.processes().iter().map(listed).collect()
+}
+
+pub struct Platform {
+    /// The metrics of the candidates, which Windows gives with the list.
+    #[cfg(not(windows))]
+    system: Option<System>,
     /// The home of each provider process, once it resolved to a directory.
     homes: std::collections::HashMap<ProcessKey, Option<crate::model::ProcessHome>>,
     /// The provider processes whose environment carries
@@ -163,9 +203,8 @@ impl Default for Platform {
 impl Platform {
     pub fn new() -> Self {
         Self {
+            #[cfg(not(windows))]
             system: System::new().ok(),
-            #[cfg(windows)]
-            entries: HashMap::new(),
             homes: std::collections::HashMap::new(),
             usage_queries: std::collections::HashSet::new(),
             cpu: HashMap::new(),
@@ -221,9 +260,9 @@ impl Platform {
     }
 
     fn scan_now(&mut self) -> ProcessSnapshot {
-        let mut result = ProcessSnapshot::default();
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
+            let mut result = ProcessSnapshot::default();
             result.diagnostics.push(Diagnostic::warning(
                 "platform",
                 "Exact native process identity is unsupported on this operating system.",
@@ -231,51 +270,67 @@ impl Platform {
             result.missed = Missed::All;
             result
         }
-
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        {
-            // A fresh inventory each scan: sysinfo keeps a Windows entry's
-            // name when a new process takes over its PID.
-            let Ok(mut discovery) = System::new() else {
-                result.diagnostics.push(Diagnostic::warning(
-                    "processes",
-                    "The operating system process inventory could not be initialized.",
-                ));
-                result.missed = Missed::All;
-                return result;
-            };
-            // The metrics inventory reads candidates only. Native reads
-            // bracket its refresh for every emitted PID.
-            discovery.refresh_processes_specifics(
-                ProcessesToUpdate::All,
-                true,
-                ProcessRefreshKind::nothing().without_tasks(),
-            );
-            let processes = discovery.processes();
-            let listed = processes
-                .iter()
-                .map(|(pid, process)| (*pid, process.name().to_string_lossy().into_owned()))
-                .collect();
-            let parents = processes
-                .iter()
-                .filter_map(|(pid, process)| Some((*pid, process.parent()?)))
-                .collect();
-            self.scan_listed(listed, &parents)
-        }
+        self.scan_listed(&inventory())
     }
 
-    /// The snapshot of the inventory a scan took: every process's PID and
-    /// name, and the parent PID of those that name one.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    fn scan_listed(
+    /// The metrics inventory with the processes of `keys` read again. It
+    /// reads candidates only, and native reads bracket it for every emitted
+    /// PID.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn refreshed(
         &mut self,
-        listed: HashMap<sysinfo::Pid, String>,
-        parents: &HashMap<sysinfo::Pid, sysinfo::Pid>,
-    ) -> ProcessSnapshot {
+        keys: &[ProcessKey],
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<&System> {
+        let Some(system) = self.system.as_mut() else {
+            diagnostics.push(Diagnostic::warning(
+                "processes",
+                "The operating system process inventory could not be initialized.",
+            ));
+            return None;
+        };
+        let found = keys.iter().map(|key| sysinfo::Pid::from_u32(key.pid));
+        // Include previously tracked PIDs so sysinfo removes dead entries.
+        // Refreshing just the newly discovered subset would otherwise leave
+        // a historical process cache growing for the lifetime of the TUI.
+        let mut pids: Vec<_> = system.processes().keys().copied().collect();
+        pids.extend(found.clone());
+        pids.sort_unstable();
+        pids.dedup();
+        if pids.len() > MAX_PROCESSES {
+            let Ok(fresh) = System::new() else {
+                diagnostics.push(Diagnostic::warning(
+                    "processes",
+                    "Provider process inventory could not be reset.",
+                ));
+                return None;
+            };
+            *system = fresh;
+            pids = found.collect();
+            diagnostics.push(Diagnostic::info(
+                "processes",
+                "Provider process cache reached its safety limit and was reset.",
+            ));
+        }
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&pids),
+            true,
+            ProcessRefreshKind::nothing()
+                .without_tasks()
+                .with_memory()
+                .with_exe(UpdateKind::Always)
+                .with_cmd(UpdateKind::Always)
+                .with_cwd(UpdateKind::Always),
+        );
+        Some(system)
+    }
+
+    /// The snapshot of the inventory a scan took.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn scan_listed(&mut self, inventory: &Inventory) -> ProcessSnapshot {
         let mut result = ProcessSnapshot::default();
-        // A refresh that fails lists no process and says so in no other way,
-        // and this process is always among those a refresh lists.
-        if !listed.contains_key(&sysinfo::Pid::from_u32(std::process::id())) {
+        if !inventory.contains_key(&std::process::id()) {
             result.diagnostics.push(Diagnostic::warning(
                 "processes",
                 "The operating system process inventory could not be read, so any process may be missing from this pass.",
@@ -284,18 +339,10 @@ impl Platform {
             return result;
         }
         {
-            let Some(system) = self.system.as_mut() else {
-                result.diagnostics.push(Diagnostic::warning(
-                    "processes",
-                    "The operating system process inventory could not be initialized.",
-                ));
-                result.missed = Missed::All;
-                return result;
-            };
-            let shells = t3_code_shells(&listed, parents);
-            let mut pids: Vec<_> = listed
+            let shells = t3_code_shells(inventory);
+            let mut pids: Vec<_> = inventory
                 .iter()
-                .filter(|(pid, name)| {
+                .filter(|(pid, Listed { name, .. })| {
                     plausible_provider_name(name) || t3_code_name(name) || shells.contains(pid)
                 })
                 .map(|(pid, _)| *pid)
@@ -307,130 +354,56 @@ impl Platform {
                     "processes",
                     format!("Provider candidate inventory reached the {MAX_PROCESSES}-process safety limit."),
                 ));
-                missed.extend(pids.drain(MAX_PROCESSES..).map(|pid| pid.as_u32()));
+                missed.extend(pids.drain(MAX_PROCESSES..));
             }
 
             let mut inaccessible = 0;
             let before: Vec<_> = pids
                 .into_iter()
-                .filter_map(|pid| match creation_token(pid.as_u32()) {
-                    Ok(Some(started)) => Some((pid, started)),
+                .filter_map(|pid| match creation_token(pid) {
+                    Ok(Some(started)) => Some(ProcessKey { pid, started }),
                     Ok(None) => None,
                     Err(_) => {
                         inaccessible += 1;
-                        missed.insert(pid.as_u32());
+                        missed.insert(pid);
                         None
                     }
                 })
                 .collect();
-            // Include previously tracked PIDs so sysinfo removes dead entries.
-            // Refreshing just the newly discovered subset would otherwise leave
-            // a historical process cache growing for the lifetime of the TUI.
-            let mut refresh_pids: Vec<_> = system.processes().keys().copied().collect();
-            refresh_pids.extend(before.iter().map(|(pid, _)| *pid));
-            refresh_pids.sort_unstable();
-            refresh_pids.dedup();
-            let full = refresh_pids.len() > MAX_PROCESSES;
-            // sysinfo has no way to drop one entry. On Linux it replaces an
-            // entry whose start ticks differ itself.
-            #[cfg(windows)]
-            let reused = reused(&self.entries, &before);
             #[cfg(not(windows))]
-            let reused = false;
-            if full || reused {
-                let Ok(fresh_system) = System::new() else {
-                    result.diagnostics.push(Diagnostic::warning(
-                        "processes",
-                        "Provider process inventory could not be reset.",
-                    ));
-                    result.missed = Missed::All;
-                    return result;
-                };
-                *system = fresh_system;
-                #[cfg(windows)]
-                self.entries.clear();
-                refresh_pids = before.iter().map(|(pid, _)| *pid).collect();
-                if full {
-                    result.diagnostics.push(Diagnostic::info(
-                        "processes",
-                        "Provider process cache reached its safety limit and was reset.",
-                    ));
-                }
-            }
-            let refresh = ProcessRefreshKind::nothing()
-                .without_tasks()
-                .with_memory()
-                .with_exe(UpdateKind::Always);
-            // Windows reads arguments and working directories below, since
-            // sysinfo can keep an earlier process's for a reused PID.
-            #[cfg(not(windows))]
-            let refresh = refresh
-                .with_cmd(UpdateKind::Always)
-                .with_cwd(UpdateKind::Always);
-            system.refresh_processes_specifics(
-                ProcessesToUpdate::Some(&refresh_pids),
-                true,
-                refresh,
-            );
-            #[cfg(windows)]
-            {
-                self.entries.extend(before.iter().copied());
-                self.entries
-                    .retain(|pid, _| system.processes().contains_key(pid));
-            }
-
+            let Some(system) = self.refreshed(&before, &mut result.diagnostics) else {
+                result.missed = Missed::All;
+                return result;
+            };
             let mut missing_executable = 0;
             #[cfg(target_os = "linux")]
             let boot = linux::boot_clock();
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "macos")]
             let boot = None;
             let mut candidates = Vec::with_capacity(before.len());
-            for (pid, started) in before {
-                let Some(process) = system.process(pid) else {
-                    // Not refreshed: missed unless it exited.
-                    if !matches!(creation_token(pid.as_u32()), Ok(None)) {
-                        missed.insert(pid.as_u32());
+            for key in before {
+                #[cfg(windows)]
+                let read = inventory.get(&key.pid).and_then(|l| candidate(key, l));
+                #[cfg(not(windows))]
+                let read = system
+                    .process(sysinfo::Pid::from_u32(key.pid))
+                    .map(|process| candidate(key, process, boot));
+                let Some(mut info) = read else {
+                    // Missed unless it exited.
+                    if !matches!(creation_token(key.pid), Ok(None)) {
+                        missed.insert(key.pid);
                     }
                     continue;
-                };
-                let (started_at_ms, start_uncertainty_ms) =
-                    creation_window(started, boot, process.start_time());
-                let key = ProcessKey {
-                    pid: pid.as_u32(),
-                    started,
-                };
-                let parent_name = || {
-                    let parent = listed.get(&process.parent()?)?;
-                    Some(parent.chars().take(MAX_NAME_CHARS).collect())
-                };
-                let mut info = ProcessInfo {
-                    key,
-                    parent_pid: process.parent().map(|p| p.as_u32()),
-                    launcher: None,
-                    executable: process.exe().unwrap_or_else(|| Path::new("")).to_path_buf(),
-                    #[cfg(windows)]
-                    args: arguments_of(key, windows::arguments(key.pid)),
-                    #[cfg(not(windows))]
-                    args: kept_arguments(process.cmd().iter().map(|arg| arg.as_os_str())),
-                    #[cfg(windows)]
-                    cwd: of_process(key, windows::working_directory(key.pid)),
-                    #[cfg(not(windows))]
-                    cwd: process.cwd().map(Path::to_path_buf),
-                    started_at_ms,
-                    start_uncertainty_ms,
-                    cpu_percent: None,
-                    rss_bytes: process.memory(),
-                    suspended: matches!(
-                        process.status(),
-                        ProcessStatus::Stop | ProcessStatus::Tracing
-                    ),
-                    provider_home: None,
                 };
                 // Only an ACP session's surface names its launcher.
                 if matches!(
                     provider_for_process(&info),
                     Some(Provider::Antigravity | Provider::Grok)
                 ) {
+                    let parent_name = || {
+                        let parent = inventory.get(&info.parent_pid?)?;
+                        Some(parent.name.chars().take(MAX_NAME_CHARS).collect())
+                    };
                     info.launcher = launcher(key, info.parent_pid, parent_name);
                 }
                 // Read inside the identity bracket, as below. sysinfo drops
@@ -503,13 +476,53 @@ impl Platform {
     }
 }
 
-/// Whether a PID in `before`, with its creation token, is now held by
-/// another process than the one its entry in `entries` was made for.
+/// What a scan reads of the process `key`. `None` when another process held
+/// the PID while the system listed it: the name and the parent are not this
+/// one's then.
 #[cfg(windows)]
-fn reused(entries: &HashMap<sysinfo::Pid, u64>, before: &[(sysinfo::Pid, u64)]) -> bool {
-    before
-        .iter()
-        .any(|(pid, started)| entries.get(pid).is_some_and(|made_for| made_for != started))
+fn candidate(key: ProcessKey, listed: &Listed) -> Option<ProcessInfo> {
+    if listed.created != key.started {
+        return None;
+    }
+    let (started_at_ms, start_uncertainty_ms) = creation_window(key.started, None, 0);
+    Some(ProcessInfo {
+        key,
+        parent_pid: listed.parent,
+        launcher: None,
+        executable: of_process(key, windows::executable(key.pid)).unwrap_or_default(),
+        args: arguments_of(key, windows::arguments(key.pid)),
+        cwd: of_process(key, windows::working_directory(key.pid)),
+        started_at_ms,
+        start_uncertainty_ms,
+        cpu_percent: None,
+        rss_bytes: listed.rss_bytes,
+        suspended: false,
+        provider_home: None,
+    })
+}
+
+/// What a scan reads of the process `key`, whose metrics are `process`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn candidate(key: ProcessKey, process: &sysinfo::Process, boot: Option<(u64, u64)>) -> ProcessInfo {
+    let (started_at_ms, start_uncertainty_ms) =
+        creation_window(key.started, boot, process.start_time());
+    ProcessInfo {
+        key,
+        parent_pid: process.parent().map(|parent| parent.as_u32()),
+        launcher: None,
+        executable: process.exe().unwrap_or_else(|| Path::new("")).to_path_buf(),
+        args: kept_arguments(process.cmd().iter().map(|arg| arg.as_os_str())),
+        cwd: process.cwd().map(Path::to_path_buf),
+        started_at_ms,
+        start_uncertainty_ms,
+        cpu_percent: None,
+        rss_bytes: process.memory(),
+        suspended: matches!(
+            process.status(),
+            ProcessStatus::Stop | ProcessStatus::Tracing
+        ),
+        provider_home: None,
+    }
 }
 
 /// The executable name of the process that started `child`, where that is
@@ -866,24 +879,15 @@ pub fn monitor_lineage() -> Option<Vec<u32>> {
 }
 
 fn lineage_now() -> Option<Vec<u32>> {
-    let mut system = System::new().ok()?;
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing().without_tasks(),
-    );
+    let inventory = inventory();
     lineage_in(std::process::id(), |pid| {
-        system
-            .process(sysinfo::Pid::from_u32(pid))
-            .map(|process| process.parent().map(|parent| parent.as_u32()))
+        inventory.get(&pid).map(|listed| listed.parent)
     })
 }
 
 /// The lineage of `own` in an inventory in which `listed` gives a listed
 /// process's parent, if it names one, and `None` for a PID it does not
-/// list. A refresh that fails lists no process and says so in no other
-/// way, and `own` is always among those a refresh lists: an inventory
-/// without it is not read.
+/// list. An inventory without `own` could not be read.
 fn lineage_in(own: u32, listed: impl Fn(u32) -> Option<Option<u32>>) -> Option<Vec<u32>> {
     listed(own)?;
     let mut lineage = vec![own];
@@ -1077,18 +1081,15 @@ fn t3_code_name(name: &str) -> bool {
 /// reads it so that Codex's chain of parents reaches T3 Code. The parent PIDs
 /// are the inventory's, unverified: the chain is checked by creation times.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn t3_code_shells(
-    listed: &HashMap<sysinfo::Pid, String>,
-    parents: &HashMap<sysinfo::Pid, sysinfo::Pid>,
-) -> std::collections::HashSet<sysinfo::Pid> {
-    let named = |pid: &sysinfo::Pid, of: fn(&str) -> bool| listed.get(pid).is_some_and(|n| of(n));
-    listed
-        .iter()
-        .filter(|(_, name)| plausible_provider_name(name))
-        .filter_map(|(pid, _)| parents.get(pid))
-        .filter(|shell| named(shell, |n| n.eq_ignore_ascii_case("cmd.exe")))
-        .filter(|shell| parents.get(shell).is_some_and(|p| named(p, t3_code_name)))
-        .copied()
+fn t3_code_shells(inventory: &Inventory) -> std::collections::HashSet<u32> {
+    let parent = |listed: &Listed| Some((listed.parent?, inventory.get(&listed.parent?)?));
+    inventory
+        .values()
+        .filter(|listed| plausible_provider_name(&listed.name))
+        .filter_map(parent)
+        .filter(|(_, shell)| shell.name.eq_ignore_ascii_case("cmd.exe"))
+        .filter(|(_, shell)| parent(shell).is_some_and(|(_, host)| t3_code_name(&host.name)))
+        .map(|(pid, _)| pid)
         .collect()
 }
 
@@ -1098,7 +1099,7 @@ pub fn is_t3_code(process: &ProcessInfo) -> bool {
 }
 
 /// Claude Code's Windows self-update renames the running `claude.exe` to
-/// `claude.exe.old.<unix-ms>.<pid>`. The kernel image name that sysinfo reports
+/// `claude.exe.old.<unix-ms>.<pid>`. The kernel image name that the process list gives
 /// follows the rename, while the loader path still ends in `claude.exe`
 /// (observed 2026-11-13, Claude Code 2.1.322). The process is still a live CLI.
 fn renamed_claude_image(name: &str) -> bool {
@@ -1615,8 +1616,7 @@ impl PidDomain {
         {
             Self {
                 platform: "win32",
-                host: System::host_name()
-                    .ok()
+                host: host_name()
                     .map(|h| h.to_ascii_lowercase())
                     .filter(|h| !h.is_empty()),
                 namespace: None,
@@ -1714,6 +1714,18 @@ pub(crate) fn creation_token(pid: u32) -> std::io::Result<Option<u64>> {
 #[cfg(target_os = "macos")]
 pub(crate) fn creation_token(pid: u32) -> std::io::Result<Option<u64>> {
     macos::start(pid)
+}
+
+/// The name of this machine.
+pub fn host_name() -> Option<String> {
+    #[cfg(windows)]
+    {
+        windows::host_name()
+    }
+    #[cfg(not(windows))]
+    {
+        System::host_name().ok()
+    }
 }
 
 /// Whether this process runs elevated, or `None` when its token cannot say.
@@ -2197,39 +2209,25 @@ pub(crate) mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn the_shell_between_t3_code_and_a_candidate_is_read_and_no_other() {
-        let pid = sysinfo::Pid::from_u32;
-        let listed = HashMap::from(
-            [
-                (1, "T3 Code (Beta).exe"),
-                (2, "cmd.exe"),
-                (3, "node.exe"),
-                (4, "codex.exe"),
-                (5, "CMD.EXE"),
-                (6, "explorer.exe"),
-                (7, "cmd.exe"),
-                (8, "node.exe"),
-                (9, "cmd.exe"),
-            ]
-            .map(|(p, name)| (pid(p), name.to_owned())),
-        );
         // T3 Code > cmd > node > codex; T3 Code > CMD > the shell's own
         // child that is no candidate; explorer > cmd > node; T3 Code > cmd
         // with no child.
-        let parents = HashMap::from(
+        let inventory = Inventory::from(
             [
-                (2, 1),
-                (3, 2),
-                (4, 3),
-                (5, 1),
-                (6, 5),
-                (7, 6),
-                (8, 7),
-                (9, 1),
+                (1, None, "T3 Code (Beta).exe"),
+                (2, Some(1), "cmd.exe"),
+                (3, Some(2), "node.exe"),
+                (4, Some(3), "codex.exe"),
+                (5, Some(1), "CMD.EXE"),
+                (6, Some(5), "explorer.exe"),
+                (7, Some(6), "cmd.exe"),
+                (8, Some(7), "node.exe"),
+                (9, Some(1), "cmd.exe"),
             ]
-            .map(|(child, parent)| (pid(child), pid(parent))),
+            .map(|(pid, parent, name)| (pid, listed(name, parent, 0))),
         );
-        let shells = t3_code_shells(&listed, &parents);
-        assert_eq!(shells, std::collections::HashSet::from([pid(2)]));
+        let shells = t3_code_shells(&inventory);
+        assert_eq!(shells, std::collections::HashSet::from([2]));
     }
 
     #[test]
@@ -2699,9 +2697,8 @@ pub(crate) mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn an_inventory_that_lists_not_even_this_process_may_have_missed_any() {
-        // A refresh that fails lists no process.
         let mut platform = Platform::new();
-        let failed = platform.scan_listed(HashMap::new(), &HashMap::new());
+        let failed = platform.scan_listed(&Inventory::new());
         assert_eq!(failed.missed, Missed::All);
         assert!(failed.processes.is_empty());
         assert!(
@@ -2713,54 +2710,102 @@ pub(crate) mod tests {
             failed.diagnostics
         );
         // One that lists this process, and no candidate, misses none.
-        let own = sysinfo::Pid::from_u32(std::process::id());
-        let taken = platform.scan_listed(
-            HashMap::from([(own, "test-binary".to_owned())]),
-            &HashMap::new(),
-        );
+        let taken = platform.scan_listed(&listing([]));
         assert_eq!(taken.missed, Missed::Pids(Default::default()));
     }
 
+    /// A listed process. Only Windows' list gives its creation time.
+    fn listed(name: &str, parent: Option<u32>, _created: u64) -> Listed {
+        Listed {
+            name: name.into(),
+            parent,
+            #[cfg(windows)]
+            created: _created,
+            #[cfg(windows)]
+            rss_bytes: 0,
+        }
+    }
+
+    /// An inventory of this process and of `keys`, each named as a CLI.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn listing<const N: usize>(keys: [ProcessKey; N]) -> Inventory {
+        let own = (std::process::id(), listed("test-binary", None, 0));
+        let listed = keys.map(|key| (key.pid, listed("claude", None, key.started)));
+        listed.into_iter().chain([own]).collect()
+    }
+
+    /// The list gives a name and a parent for a PID, and another process may
+    /// hold the PID by the time the scan reads it.
     #[cfg(windows)]
     #[test]
-    fn an_entry_made_for_an_earlier_process_on_a_pid_is_not_used() {
+    fn a_process_that_took_a_listed_pid_over_is_missed_and_not_shown() {
         let sleepers = [Sleeper::start(), Sleeper::start()];
-        let keys = sleepers.each_ref().map(Sleeper::key);
-        let own = sysinfo::Pid::from_u32(std::process::id());
+        let [stays, earlier] = sleepers.each_ref().map(Sleeper::key);
+        let mut inventory = listing([stays, earlier]);
+        inventory.get_mut(&earlier.pid).unwrap().created -= 1;
+        let snapshot = Platform::new().scan_listed(&inventory);
+        let shown: Vec<_> = snapshot.processes.iter().map(|p| p.key).collect();
+        assert_eq!(shown, [stays]);
+        assert_eq!(snapshot.missed, Missed::Pids([earlier.pid].into()));
+    }
+
+    /// The parent and the creation time are read from fields that the headers
+    /// call reserved, so they are held to what the documented calls say of the
+    /// same process.
+    #[cfg(windows)]
+    #[test]
+    fn the_process_list_says_what_the_documented_calls_say() {
+        let sleeper = Sleeper::start();
+        let inventory = inventory();
+        let listed = &inventory[&sleeper.key().pid];
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(Some(listed.name.as_ref()), exe.file_name());
+        assert_eq!(listed.parent, Some(std::process::id()));
+        assert_eq!(listed.created, sleeper.key().started);
+        // The header names this field, so a size in the right unit will do.
+        let mib = listed.rss_bytes / (1024 * 1024);
+        assert!((1..1024).contains(&mib), "{mib} MiB");
+    }
+
+    /// A scan of every process, of which it looks at twelve: this test's own.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    #[ignore = "measures the scan of this machine's processes: run it on the release build"]
+    fn cost_of_a_scan() {
+        const RUNS: usize = 200;
+        let sleepers: [Sleeper; 12] = std::array::from_fn(|_| Sleeper::start());
+        let own = sleepers.each_ref().map(|sleeper| sleeper.key().pid);
         let mut platform = Platform::new();
-        let cpu = |platform: &mut Platform| {
-            let mut listed = HashMap::from([(own, "test-binary".to_owned())]);
-            for key in keys {
-                listed.insert(sysinfo::Pid::from_u32(key.pid), "claude".to_owned());
+        let mut scan = || {
+            let mut inventory = inventory();
+            let all = inventory.len();
+            inventory.retain(|pid, _| own.contains(pid) || *pid == std::process::id());
+            for pid in own {
+                inventory.get_mut(&pid).unwrap().name = "claude".into();
             }
-            std::thread::sleep(MIN_CPU_INTERVAL);
-            let snapshot = platform.scan_listed(listed, &HashMap::new());
-            keys.map(|key| {
-                let process = snapshot.processes.iter().find(|p| p.key == key);
-                process.expect("the scan lists both sleepers").cpu_percent
-            })
+            let seen = platform.scan_listed(&inventory);
+            assert_eq!(seen.processes.len(), own.len());
+            all
         };
-        assert_eq!(cpu(&mut platform), [None, None]);
-        // sysinfo cannot tell when it made an entry, so an entry for a
-        // process that is no candidate shows whether the inventory is the
-        // same one.
-        let inventory = platform.system.as_mut().unwrap();
-        inventory.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[own]),
-            true,
-            ProcessRefreshKind::nothing(),
+        let cpu_ms = || {
+            let (_, reading) = identity(std::process::id()).unwrap().unwrap();
+            reading.unwrap().cpu_ms
+        };
+        let all = scan();
+        let before = cpu_ms();
+        let mut times = [(); RUNS].map(|()| {
+            let start = Instant::now();
+            scan();
+            start.elapsed().as_secs_f64() * 1_000.0
+        });
+        let used = cpu_ms() - before;
+        times.sort_unstable_by(f64::total_cmp);
+        println!(
+            "{all} processes, {RUNS} scans: median {:.1} ms, 90th percentile {:.1} ms, CPU {:.1} ms a scan",
+            times[RUNS / 2],
+            times[RUNS * 9 / 10],
+            used as f64 / RUNS as f64,
         );
-        let kept = |platform: &Platform| platform.system.as_ref().unwrap().process(own).is_some();
-        assert!(cpu(&mut platform).iter().all(Option::is_some));
-        assert!(kept(&platform));
-        // sysinfo made the first sleeper's entry for an earlier process on
-        // its PID.
-        let first = sysinfo::Pid::from_u32(keys[0].pid);
-        platform.entries.insert(first, keys[0].started - 1);
-        let after = cpu(&mut platform);
-        assert!(!kept(&platform), "the scan used the earlier entry");
-        // CPU readings outlive the inventory.
-        assert!(after.iter().all(Option::is_some), "{after:?}");
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -2769,16 +2814,10 @@ pub(crate) mod tests {
         let idle = Sleeper::start();
         let busy = Sleeper::spinning();
         let keys = [busy.key(), idle.key()];
-        let mut listed = HashMap::from([(
-            sysinfo::Pid::from_u32(std::process::id()),
-            "test-binary".to_owned(),
-        )]);
-        for key in keys {
-            listed.insert(sysinfo::Pid::from_u32(key.pid), "claude".to_owned());
-        }
+        let inventory = listing(keys);
         let mut platform = Platform::new();
         let mut rates = || {
-            let snapshot = platform.scan_listed(listed.clone(), &HashMap::new());
+            let snapshot = platform.scan_listed(&inventory);
             keys.map(|key| {
                 let process = snapshot.processes.iter().find(|p| p.key == key);
                 process.expect("the scan lists both children").cpu_percent
@@ -3778,8 +3817,7 @@ pub(crate) mod tests {
     fn a_bad_cpu_reading_is_neither_shown_nor_measured_from() {
         let start = Instant::now();
         let reading = |cpu_ms, after_ms| cpu_reading(start, cpu_ms, after_ms);
-        // A lower counter, as sysinfo gives 0 for a failed
-        // `GetProcessTimes`: the good reading stays.
+        // A lower counter: the good reading stays.
         for bad in [reading(0, 1_000), reading(59_999, 1_000)] {
             let (rate, kept) = cpu_rate(reading(60_000, 0), bad);
             assert_eq!(rate, None);

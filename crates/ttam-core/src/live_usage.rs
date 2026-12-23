@@ -14731,6 +14731,8 @@ pub(crate) mod tests {
         /// another with the file's size and write time kept.
         const LENGTH: usize = 720;
         const SEEDS: u64 = 160;
+        /// Runs at a time: each waits for its worker much of the time.
+        const TOGETHER: u64 = 8;
         const STEPS: usize = 48;
         const CURSOR_VALID: u64 = 4_000_000_000;
         const GROK_SCOPE: &str = "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828";
@@ -15508,7 +15510,15 @@ events:
         fn random_sign_in_changes_never_leave_a_row_live_for_another_attempt_or_account() {
             let locks = locks_work();
             for route in Route::all() {
-                let live: usize = (1..=SEEDS).map(|seed| run(route, seed, locks)).sum();
+                let some = move |first| {
+                    let seeds = (first..=SEEDS).step_by(TOGETHER as usize);
+                    seeds.map(|seed| run(route, seed, locks)).sum::<usize>()
+                };
+                let live: usize = thread::scope(|scope| {
+                    let parts = (1..=TOGETHER).map(|first| scope.spawn(move || some(first)));
+                    let parts: Vec<_> = parts.collect();
+                    parts.into_iter().map(|part| part.join().unwrap()).sum()
+                });
                 assert!(live > 0, "{route:?}: no row was ever live");
             }
         }
