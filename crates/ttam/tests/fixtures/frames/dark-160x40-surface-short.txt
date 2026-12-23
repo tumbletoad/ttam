@@ -22,7 +22,7 @@
  │ … quiet                ├─ general-purpose ·…                         opus-5.5·high       ━━━━━   41k   4%          18m  Bash                               │ 
  │ ⠼ working 10m          └─ Explore · Audit r…                         opus-5.5·high       ━━━━━   64k   6% +3.1k     1s  Read                               │ 
  │ ⠏ working  4m             └─ scout · scan f…                         haiku-5.5·low       ━━━━━   18k   9% +900      1s  Grep                               │ 
- │ ◆ waiting 12m   SDK    sdk-docs-6f             ~/…/reference main    sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright…   ▁▂▂▂▂▁▂  2.1    290M │ 
+ │ ◆ waiting 12m   SDK    sdk-docs-6f             reference main        sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright…   ▁▂▂▂▂▁▂  2.1    290M │ 
  │ ◆ waiting 28m   CLI    dev-72                  ~/Dev                 opus-5.5·high       ↳ shared 3812               —                     ▁▁  0.1    210M │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00                       host 7700 · 3 threads     ▁▁▂▁▁  1.2    340M │ 
  │ ? unknown       exec   Old migration plan      api docs/openapi      gpt-6.1-sol·high              —                1d                ↳ 7700               │ 
@@ -31,7 +31,7 @@
  │ ⠦ working  5m          └─ explorer · Map en…                         gpt-6.1-sol·med     ━━━━━   33k   8%           4s  shell                              │ 
  │ ❯ shell    3m   exec   Release checklist       release release/1.4   gpt-6.1-sol·med     ━━━━━  372k  93%           1s  shell         ↳ 7700               │ 
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                                             │ 
- │ ○ idle          CLI    Garden planner          ~/…/garden main       gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  apply_patch       ▁▁▁  0.4    170M │ 
+ │ ○ idle          CLI    Garden planner          garden main           gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  apply_patch       ▁▁▁  0.4    170M │ 
  │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                                                             │ 
  │ ○ idle          CLI    Fix the flaky upload…   uploader …/flaky-u…   gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command      ▁▁▁▁  0.0    160M │ 
  │ ⠸ working  4m   exec   Port the tile cache…    atlas rust-tile-ca…   gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command    ▁▂▃▂▃▂  4.6    270M │ 

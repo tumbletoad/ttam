@@ -3364,9 +3364,9 @@ const BRANCH_MIN: usize = 9;
 const PROJECT_MAX: usize = 19;
 
 /// A folder and its branch in at most `width` cells with the space between
-/// them. The folder gives its parents up first, down to its `name`. Then
-/// neither gets less than half for the other: a worktree's folder can have a
-/// long name. A branch with too few cells to know it is not shown.
+/// them. Where the whole path does not fit, the folder has its `name` alone.
+/// Then neither gets less than half for the other: a worktree's folder can
+/// have a long name. A branch with too few cells to know it is not shown.
 fn project_text(path: &str, name: &str, branch: &str, width: usize) -> (String, String) {
     let room = width.saturating_sub(1);
     let cells = room.saturating_sub(tw(name)).max(room / 2);
@@ -3375,13 +3375,11 @@ fn project_text(path: &str, name: &str, branch: &str, width: usize) -> (String, 
     }
     let branch = branch_text(branch, cells);
     let room = room - tw(&branch);
-    let cut = cut_path(path, room);
-    // `~/…/` before the name.
-    let parents = room >= tw(name) + 4 && cut.ends_with(name);
-    match cut == path || parents {
-        true => (cut, branch),
-        false => (cut_middle(name, room), branch),
-    }
+    let folder = match tw(path) <= room {
+        true => path.to_owned(),
+        false => cut_middle(name, room),
+    };
+    (folder, branch)
 }
 
 /// A branch in at most `width` cells, or its last part, `…/fix-login`, cut at
@@ -16926,11 +16924,10 @@ mod tests {
         for (index, branch, width, shown) in [
             (0, "docs/openapi", 12, "~/Dev/api "),
             (0, "docs/openapi", 22, "~/Dev/api docs/openapi"),
-            (0, "docs/openapi", 21, "~/…/api docs/openapi"),
-            (0, "docs/openapi", 19, "api docs/openapi"),
+            (0, "docs/openapi", 21, "api docs/openapi"),
             (0, "docs/openapi", 15, "api …/openapi"),
             (2, "fix/pairing-timeout", 19, "firmware …/pairing…"),
-            (4, "main", 19, "~/Dev/…/docs main"),
+            (4, "main", 19, "docs main"),
             // Two folders with one name.
             (1, "main", 17, "app/web main"),
             (3, "main", 17, "shop/web main"),
