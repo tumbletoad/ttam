@@ -234,6 +234,9 @@ A home that is not `true` is not read in that pass.
 
 - While it is `null`, the rows last seen in it, and those of a process that such a home could also
   hold, are not in `agents` and get no `ended` event.
+- Even with `present` true, an incomplete Claude Code registration scan can leave a running
+  process's home uncertain. Its row also leaves `agents` without an `ended` event while its
+  last home remains present.
 - When it is read again, a row that is still there gets no second `started` event, and one that is
   gone gets its `ended` event then.
 - A pass that adds no events, as after a rest of more than a minute (see `events`), tells none of
@@ -281,9 +284,9 @@ conversation of its own.
 registration's status, the start or end of a Codex or Grok turn, or a Grok approval request or your
 answer to it. Without one it is the `captured_at_ms` of the collection in which TTAM saw that
 `activity` begin, and null where it can have begun unseen: in a row that was already there, after
-`unknown`, and after a minute in which TTAM made no collection or could not read the row's home. An
-`activity` that ends and begins again between two collections goes on without a break. It is null
-for `unknown`.
+`unknown`, and after a minute in which TTAM made no collection or could not read or identify the
+row's home. An `activity` that ends and begins again between two collections goes on without a
+break. It is null for `unknown`.
 
 **`timeline`** holds stretches of `activity` and `since_ms`. Each lasts until the next one begins,
 and the last one is the row's present `activity`. The first begins where TTAM first saw the row, or
