@@ -935,7 +935,18 @@ impl ClaudeCollector {
         self.active.retain(|_, seen| recent(*seen));
         self.prompt_scans.retain(|_, scan| recent(scan.seen));
         // `output_since_start` is per row, not per transcript stream.
-        let previous = self.row_output.remove(&home.path).unwrap_or_default();
+        let mut previous = self.row_output.remove(&home.path).unwrap_or_default();
+        // An unreadable child cannot publish a row. Its stream can carry
+        // the count through the gap, but only until it is reset or evicted.
+        for stream in self.streams.values_mut().filter(|s| s.generation == generation) {
+            if let Some((id, saved)) = &mut stream.output_row {
+                if stream.recheck {
+                    *saved = saved.or_else(|| previous.get(id).copied());
+                } else if let Some(row) = saved.take() {
+                    previous.entry(id.clone()).or_insert(row);
+                }
+            }
+        }
         let mut rows = HashMap::new();
         for agent in &mut out.agents {
             let before = previous.get(&agent.id).copied();
@@ -1202,7 +1213,7 @@ impl ClaudeCollector {
             && let Some(memo) = self.headers.remove(path)
             && stream.identity.is_none()
         {
-            stream.restore_header(memo, budget.remaining);
+            stream.restore_header(memo);
         }
         let allowance = budget.remaining.min(match kind {
             StreamKind::Journal => JOURNAL_READ_BYTES,
@@ -1222,6 +1233,14 @@ impl ClaudeCollector {
             self.headers.insert(path.to_owned(), memo);
         }
         stream.data()
+    }
+
+    fn child_row(&mut self, path: &Path, agent: &Agent) {
+        if let Some(stream) = self.streams.get_mut(path)
+            && stream.output_row.as_ref().is_none_or(|(id, _)| id != &agent.id)
+        {
+            stream.output_row = Some((agent.id.clone(), None));
+        }
     }
 
     /// One native child's unit of work within its share: its metadata
@@ -1327,6 +1346,7 @@ impl ClaudeCollector {
             started,
             "native child transcript identity and current-incarnation run start",
         );
+        self.child_row(&transcript, &agent);
         agent.agent_type = meta.agent_type;
         agent.name = meta
             .description
@@ -1845,13 +1865,8 @@ impl ClaudeCollector {
         {
             return None;
         }
-        let data = self.scan(
-            &dir.join(format!("agent-{id}.jsonl")),
-            StreamKind::Transcript,
-            generation,
-            budget,
-            out,
-        );
+        let transcript = dir.join(format!("agent-{id}.jsonl"));
+        let data = self.scan(&transcript, StreamKind::Transcript, generation, budget, out);
         let header = data.first_at.filter(|_| {
             data.session.as_deref() == Some(&root.session) && data.agent_id.as_deref() == Some(&id)
         });
@@ -1900,6 +1915,7 @@ impl ClaudeCollector {
                 UNSUMMARIZED_EVIDENCE
             },
         );
+        self.child_row(&transcript, &agent);
         agent.name = event
             .label
             .unwrap_or_else(|| format!("Workflow agent {id}"));
@@ -3200,6 +3216,14 @@ impl ConsumedTail {
         self.bytes.len() == len.min(Self::KEEP as u64) as usize && self.bytes.len() <= remaining
     }
 
+    fn matches(&self, file: &mut File) -> std::io::Result<bool> {
+        let mut check = [0; Self::KEEP];
+        let sample = &mut check[..self.bytes.len()];
+        file.seek(SeekFrom::Start(self.end - sample.len() as u64))?;
+        file.read_exact(sample)?;
+        Ok(sample == self.bytes)
+    }
+
     fn extend(&mut self, start: u64, chunk: &[u8]) {
         if self.end != start || chunk.len() >= Self::KEEP {
             self.bytes.clear();
@@ -3227,6 +3251,10 @@ struct Stream {
     messages: HashMap<String, MessageUsage>,
     baseline_end: Option<u64>,
     output_since_start: u64,
+    /// Withhold identity and activity until the original header and
+    /// consumed bytes both agree with this stream's last observation.
+    recheck: bool,
+    output_row: Option<(String, Option<RowOutput>)>,
     message_order: u64,
     identity_unknown_len: Option<u64>,
     /// The original header can never yield identity: 64 complete records
@@ -3353,6 +3381,8 @@ impl Stream {
             messages: HashMap::new(),
             baseline_end: None,
             output_since_start: 0,
+            recheck: false,
+            output_row: None,
             message_order: 0,
             identity_unknown_len: None,
             identity_unknown: false,
@@ -3371,6 +3401,9 @@ impl Stream {
     }
     /// This child transcript's header result; a deferred probe has none.
     fn header(&self, generation: u64) -> Option<HeaderMemo> {
+        if self.recheck {
+            return None;
+        }
         let outcome = if let Some(at) = self.state.first_at {
             HeaderOutcome::Found {
                 at,
@@ -3392,7 +3425,7 @@ impl Stream {
             seen: generation,
         })
     }
-    fn restore_header(&mut self, memo: HeaderMemo, remaining: usize) {
+    fn restore_header(&mut self, memo: HeaderMemo) {
         self.identity = Some(memo.file);
         self.previous_len = memo.len;
         self.modified = memo.modified;
@@ -3404,11 +3437,6 @@ impl Stream {
                 parent,
                 tail,
             } => {
-                // Without a checkable tail, use the independent header
-                // allowance. A child can have no share left for activity.
-                if !tail.can_check(memo.len, remaining) {
-                    return;
-                }
                 self.tail = tail;
                 self.state.first_at = Some(at);
                 self.state.session = session;
@@ -3423,6 +3451,10 @@ impl Stream {
     fn read_failed(&mut self) {
         // An interrupted rewrite can leave the file identity unchanged
         // and the new length larger. Recheck before admitting a child.
+        if self.state.first_at.is_some() {
+            self.recheck = true;
+            return;
+        }
         if matches!(self.kind, StreamKind::Transcript) && !self.identity_unknown {
             self.reset();
         }
@@ -3430,6 +3462,8 @@ impl Stream {
     }
 
     fn reset(&mut self) {
+        self.recheck = false;
+        self.output_row = None;
         self.offset = 0;
         self.partial.clear();
         self.skipping = false;
@@ -3578,39 +3612,73 @@ impl Stream {
             self.reset();
             warn(out, "stream shrank or was replaced; parser restarted");
         } else if self.state.first_at.is_some()
-            && meta.len() != self.previous_len
             && !self.tail.can_check(self.previous_len, budget.remaining)
         {
-            // Growth alone cannot establish that the old child is still
-            // writing. A tiny share may have sampled just the opening brace.
-            self.reset();
+            // A tiny share may have sampled just the opening brace. Verify
+            // the original record without advancing the activity baseline.
+            self.recheck = true;
         }
         self.identity = Some(identity);
         self.modified = modified;
         self.previous_len = meta.len();
         // Check the last consumed bytes as well as file identity. This catches
         // truncate/rewrite on the same inode without rescanning a whole file.
-        if !self.tail.bytes.is_empty() {
-            if budget.remaining < self.tail.bytes.len() {
+        let needed = self.tail.bytes.len();
+        let defer_activity = needed > budget.remaining;
+        if needed > 0 {
+            let checked = if !defer_activity {
+                budget.remaining -= needed;
+                self.tail.matches(&mut file)
+            } else if self.recheck {
+                // A child can have no activity share left. Its identity
+                // allowance can still verify the cursor and the header.
+                let Some(result) = startup.headers.spend(|read| {
+                    if read.exhausted() || read.remaining < needed {
+                        return None;
+                    }
+                    read.remaining -= needed;
+                    Some(self.tail.matches(&mut file))
+                }) else {
+                    warn(out, "child transcript check deferred by the identity budget");
+                    return;
+                };
+                result
+            } else {
                 return;
+            };
+            match checked {
+                Ok(true) => {}
+                Err(_) if matches!(self.kind, StreamKind::Transcript) => {
+                    self.read_failed();
+                    warn(out, "child transcript check failed; coverage is partial");
+                    return;
+                }
+                _ => {
+                    self.reset();
+                    warn(out, "stream consumed bytes changed; parser restarted");
+                }
             }
-            let mut check = vec![0; self.tail.bytes.len()];
-            let seek = file.seek(SeekFrom::Start(self.tail.end - check.len() as u64));
-            budget.remaining -= check.len();
-            if seek.is_err() || file.read_exact(&mut check).is_err() || check != self.tail.bytes {
-                self.reset();
-                warn(out, "stream consumed bytes changed; parser restarted");
+        }
+        if matches!(self.kind, StreamKind::Transcript)
+            && (self.state.first_at.is_none() || self.recheck)
+        {
+            startup
+                .headers
+                .spend(|budget| self.probe_identity(&mut file, meta.len(), budget, out));
+            if self.recheck {
+                return;
             }
         }
         // The entire first observed file is baseline, even when a partial
         // record or bounded read postpones decoding it until another poll.
         let baseline_end = *self.baseline_end.get_or_insert(meta.len());
-        if !matches!(self.kind, StreamKind::Journal) {
-            if matches!(self.kind, StreamKind::Transcript) && self.state.first_at.is_none() {
-                startup
-                    .headers
-                    .spend(|budget| self.probe_identity(&mut file, meta.len(), budget, out));
+        if defer_activity {
+            if self.offset < meta.len() {
+                warn(out, "child transcript activity deferred by the read budget");
             }
+            return;
+        }
+        if !matches!(self.kind, StreamKind::Journal) {
             // Original child identity has a separate streaming probe. Activity
             // and usage always start from the recent bounded observation range.
             // Records are complete up to here; a partial one starts here.
@@ -3973,6 +4041,16 @@ impl Stream {
         let deferred = reader.get_ref().deferred;
         drop(reader);
         if let Some((at, session, agent, parent)) = found {
+            if self.recheck
+                && (self.state.first_at != Some(at)
+                    || self.state.session != session
+                    || self.state.agent_id != agent
+                    || self.state.parent_agent_id != parent)
+            {
+                self.reset();
+                warn(out, "child transcript identity changed; parser restarted");
+            }
+            self.recheck = false;
             self.state.first_at = Some(at);
             self.state.session = session;
             self.state.agent_id = agent;
@@ -3982,6 +4060,9 @@ impl Stream {
             // tax, also not while the file grows. Smaller deferred probes
             // retry on a later cycle.
             if read >= STARTUP_BYTES {
+                if self.recheck {
+                    self.reset();
+                }
                 self.identity_unknown = true;
             }
             warn(out, DEFERRED);
@@ -3992,6 +4073,9 @@ impl Stream {
         } else {
             // 64 complete records without identity stay so; a short or
             // partly written header is probed again once the file grows.
+            if self.recheck {
+                self.reset();
+            }
             if complete_records >= HEADER_RECORDS {
                 self.identity_unknown = true;
             } else {
@@ -4176,6 +4260,9 @@ impl Stream {
         }
     }
     fn data(&self) -> StreamData {
+        if self.recheck {
+            return StreamData::default();
+        }
         let mut data = self.state.clone();
         if !self.messages.is_empty() {
             let mut sum = Counts::default();
