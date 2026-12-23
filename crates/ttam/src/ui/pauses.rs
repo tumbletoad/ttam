@@ -389,7 +389,9 @@ impl Table {
         let now = take(10, 14).saturating_sub(1);
         let app = take(app + 1, 16).saturating_sub(1);
         let host = take(pid.to_string().len().max(8) + 1, 16).saturating_sub(1);
-        let mut project = take(15, 18).saturating_sub(1);
+        // In fewer cells two worktrees of a repository could read alike.
+        let least = folders.least(columns::PROJECT_MAX).max(14);
+        let mut project = take(least + 1, 18).saturating_sub(1);
         let gap = if project > 0 && free >= 18 + 7 {
             free -= 7;
             2

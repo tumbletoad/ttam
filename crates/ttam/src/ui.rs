@@ -16867,6 +16867,36 @@ mod tests {
                 assert!(told, "{line}");
             }
         }
+        // So it has in PAUSES, wherever that says the project.
+        for name in ["portal", "storefront"] {
+            let mut s = s.clone();
+            for agent in &mut s.agents {
+                agent.timeline.clear();
+                if ["ttam-ui", "API documentation"].contains(&agent.name.as_str()) {
+                    agent.worktree_of = Some(format!("~/Projects/{name}"));
+                    agent.timeline = vec![ttam_core::model::Stretch {
+                        activity: Activity::Waiting,
+                        since_ms: NOW - 60_000,
+                    }];
+                }
+            }
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char('W'));
+            let mut told = 0;
+            for width in 80..=170 {
+                let drawn = lines(&render(&s, &mut state, width, 32));
+                let at = drawn.iter().position(|line| line.contains("TIME↓"));
+                let list = &drawn[at.unwrap()..];
+                let Some((before, _)) = list[0].split_once("PROJECT") else {
+                    continue;
+                };
+                let before = before.chars().count();
+                let project = |line: &String| line.chars().skip(before).collect::<String>();
+                assert_ne!(project(&list[1]), project(&list[2]), "{width}");
+                told += 1;
+            }
+            assert!(told > 60, "{told}");
+        }
         // On no branch nothing else tells it from the repository's own folder.
         s.agents[0].branch = None;
         let line = row(&s);
