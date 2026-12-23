@@ -54,7 +54,9 @@ alone, because not every terminal there can bring back the one from before.
 - **Working** does not prove that tokens are being generated, nor rule out a hung tool.
 - **Reported** children are in-process subagents that Claude's lifecycle files report under a
   verified parent. They stay visible, in a softer style, but do not count as verified, since
-  their own liveness cannot be proven.
+  their own liveness cannot be proven. When the first scan finds more child records than it
+  can read, TTAM tries recent ones first. A file's age alone never puts a child in AGENTS.
+  If COVERAGE reports a partial scan, the live view can find more children on later passes.
 - **Unknown** means the source cannot safely establish the answer. COVERAGE and `ttam explain`
   say why: missing permissions, an unsupported format, a truncated read or another limit.
 

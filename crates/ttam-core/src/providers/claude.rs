@@ -14,7 +14,7 @@ use serde::{
     Deserialize,
     de::{IgnoredAny, SeqAccess, Visitor},
 };
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata};
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -79,7 +79,7 @@ const MTIME_SLACK_MS: u64 = 2_000;
 /// instant may belong to a process that exited in the same second.
 const START_UNCERTAIN: &str = "child run started within the uncertainty of the live parent process's start time (about one second on Linux); a same-second restart cannot be ruled out, so liveness is unknown";
 const NOT_READ_BUDGET: &str = "not read: collection read budget exhausted this cycle";
-const NOT_READ_FILES: &str = "not read: per-cycle metadata file limit (128) reached";
+const NOT_READ_FILES: &str = "not read: metadata file allowance spent (128 shared per cycle)";
 /// Claude Code 2.1.323 (observed 2026-11-14) writes a workflow run's summary
 /// only when the run ends, so a running run has only its journal and member
 /// files. Journal records carry no timestamps.
@@ -284,7 +284,7 @@ enum HeaderOutcome {
 /// One child directory's discovery state.
 #[derive(Default)]
 struct Listing {
-    /// Sorted entry names of the last directory read, at most `MAX_LISTING`.
+    /// Sorted candidate names from the last read of at most `MAX_LISTING` entries.
     names: Vec<OsString>,
     /// The directory's mtime at that read.
     stamp: Option<std::time::SystemTime>,
@@ -294,6 +294,36 @@ struct Listing {
     /// The last entry selected in the current pass; `None` at a pass start.
     after: Option<OsString>,
     seen: u64,
+}
+
+/// A child directory's snapshot, pending its share of this pass.
+struct ChildDirectory<'a> {
+    path: &'a Path,
+    state: Listing,
+    fresh: bool,
+}
+
+impl ChildDirectory<'_> {
+    fn start(&self) -> usize {
+        self.state.after.as_ref().map_or(0, |after| {
+            self.state.names.partition_point(|name| name <= after)
+        })
+    }
+
+    fn remaining(&self) -> usize {
+        self.state.names.len() - self.start()
+    }
+}
+
+fn native_id(name: &OsStr) -> Option<&str> {
+    name.to_str()?
+        .strip_prefix("agent-")?
+        .strip_suffix(".meta.json")
+        .filter(|id| safe_id(id))
+}
+
+fn run_name(name: &OsStr) -> bool {
+    name.to_str().is_some_and(safe_id)
 }
 
 /// One row's share of a transcript stream's output count. Streams follow the
@@ -777,19 +807,18 @@ impl ClaudeCollector {
                 out.agents.push(agent);
                 continue;
             }
-            // Shared readers consume no transcript allowance. Split the read
-            // budget fairly between conversations that will actually scan.
-            let allowance = budget.remaining / (writer_count - writer_index);
+            // Share bytes and metadata reads between writers. A session with
+            // hundreds of finished children must leave reads for the others.
+            let writers_left = writer_count - writer_index;
+            let allowance = budget.remaining / writers_left;
+            let files = budget.files_left / writers_left;
             // Directory entries are shared the same way: a fair share of what
             // is left, as an upper bound on the shared entry counter.
-            let entry_cap = budget.entries
-                + MAX_ENTRIES.saturating_sub(budget.entries) / (writer_count - writer_index);
+            let entry_cap =
+                budget.entries + MAX_ENTRIES.saturating_sub(budget.entries) / writers_left;
             writer_index += 1;
-            let mut root_budget = Budget {
-                remaining: allowance,
-                entries: budget.entries,
-                metadata: budget.metadata,
-            };
+            let mut root_budget = budget.part(allowance);
+            root_budget.files_left = files;
             let cwd = root
                 .registration
                 .as_ref()
@@ -965,7 +994,7 @@ impl ClaudeCollector {
             }
             budget.remaining -= allowance - root_budget.remaining;
             budget.entries = root_budget.entries;
-            budget.metadata = root_budget.metadata;
+            budget.files_left -= files - root_budget.files_left;
         }
         // This home's streams that this cycle did not use are dropped.
         // Other homes' streams were used by their own collections.
@@ -1004,36 +1033,40 @@ impl ClaudeCollector {
         out
     }
 
-    /// One cycle's window of a child directory. Entries come from a sorted
+    /// Load a bounded directory snapshot. Entries come from a sorted
     /// snapshot of the directory, and a name cursor carries each pass across
     /// cycles, so resuming never re-reads the directory prefix.
     ///
     /// The directory is read again only when it has no snapshot, its mtime
     /// changed, or a pass starts, and only when a whole `MAX_LISTING` read
     /// still fits `MAX_TRAVERSE` this cycle; otherwise the previous snapshot
-    /// serves. The window selects at most `share` entries of the shared
-    /// allowance, and always at least `MIN_LISTING_STEP`. Returns the window
-    /// and whether it covered the whole, freshly read directory.
-    fn listing(
+    /// serves. Charge every entry to traversal before filtering by name.
+    /// The two directories share their selection allowance once we know
+    /// how much each of them can use.
+    fn listing<'a>(
         &mut self,
-        path: &Path,
-        share: usize,
-        budget: &mut Budget,
+        path: &'a Path,
+        eligible: fn(&OsStr) -> bool,
         out: &mut ProviderResult,
-    ) -> (Vec<PathBuf>, bool) {
+    ) -> ChildDirectory<'a> {
+        let empty = |fresh| ChildDirectory {
+            path,
+            state: Listing::default(),
+            fresh,
+        };
         let stamp = match fs::symlink_metadata(path) {
             Ok(meta) if meta.is_dir() => meta.modified().ok(),
             Ok(_) => {
                 self.listings.remove(path);
-                return (vec![], true);
+                return empty(true);
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.listings.remove(path);
-                return (vec![], true);
+                return empty(true);
             }
             Err(_) => {
                 warn(out, "metadata directory is unreadable; coverage is partial");
-                return (vec![], false);
+                return empty(false);
             }
         };
         let mut state = self.listings.remove(path).unwrap_or_default();
@@ -1053,8 +1086,11 @@ impl ClaudeCollector {
                     for item in items {
                         match item {
                             Ok(item) => {
-                                if item.file_type().is_ok_and(|t| !t.is_symlink()) {
-                                    names.push(item.file_name());
+                                let name = item.file_name();
+                                if eligible(&name)
+                                    && item.file_type().is_ok_and(|t| !t.is_symlink())
+                                {
+                                    names.push(name);
                                 }
                             }
                             Err(_) => warn(out, "directory entry unreadable; coverage is partial"),
@@ -1080,18 +1116,28 @@ impl ClaudeCollector {
                 "directory snapshot deferred by the per-cycle traversal limit; coverage is partial",
             );
         }
+        ChildDirectory { path, state, fresh }
+    }
+
+    fn window(
+        &mut self,
+        directory: ChildDirectory<'_>,
+        share: usize,
+        budget: &mut Budget,
+        out: &mut ProviderResult,
+    ) -> (Vec<PathBuf>, bool) {
+        let start = directory.start();
+        let ChildDirectory {
+            path,
+            mut state,
+            fresh,
+        } = directory;
         if !state.loaded {
-            // Waits for traversal capacity in a later cycle.
-            self.listings.insert(path.to_owned(), state);
-            return (vec![], false);
+            return (vec![], fresh);
         }
         let allowed = share
             .min(MAX_ENTRIES.saturating_sub(budget.entries))
             .max(MIN_LISTING_STEP);
-        let start = state
-            .after
-            .as_ref()
-            .map_or(0, |after| state.names.partition_point(|n| n <= after));
         let end = (start + allowed).min(state.names.len());
         let window: Vec<PathBuf> = state.names[start..end]
             .iter()
@@ -1238,11 +1284,7 @@ impl ClaudeCollector {
             StreamKind::Journal => JOURNAL_READ_BYTES,
             _ => STREAM_READ_BYTES,
         });
-        let mut stream_budget = Budget {
-            remaining: allowance,
-            entries: budget.entries,
-            metadata: budget.metadata,
-        };
+        let mut stream_budget = budget.part(allowance);
         stream.update_scoped(path, &mut stream_budget, &mut self.startup, out);
         budget.remaining -= allowance - stream_budget.remaining;
         if matches!(kind, StreamKind::Transcript)
@@ -1361,6 +1403,9 @@ impl ClaudeCollector {
                 Err(reason) => {
                     if tracked {
                         self.track(path, out);
+                    } else if matches!(reason, NOT_READ_BUDGET | NOT_READ_FILES) {
+                        // Keep explain's limited space for individual decisions.
+                        return NativeOutcome::Deferred(reason);
                     }
                     out.verdict(child(
                         VerdictStatus::Unknown,
@@ -1391,7 +1436,7 @@ impl ClaudeCollector {
         let transcript = path.with_file_name(format!("agent-{id}.jsonl"));
         let data = self.scan(&transcript, StreamKind::Transcript, generation, budget, out);
         // The first identity-bearing transcript record is the run-start
-        // evidence. A metadata mtime is deliberately never consulted.
+        // evidence. The metadata mtime only affects read order.
         let Some(started) = data.first_at.filter(|_| {
             data.session.as_deref() == Some(&root.session) && data.agent_id.as_deref() == Some(id)
         }) else {
@@ -1465,8 +1510,8 @@ impl ClaudeCollector {
     }
 
     /// One root's children. Both child directories are listed within the
-    /// root's entry allowance, native children first with at most half of
-    /// it. Each native child and each workflow run is then one unit of work,
+    /// root's entry allowance, half reserved for each while both need it.
+    /// Each native child and each workflow run is then one unit of work,
     /// classified with file-status calls and the parse cache only. Units that
     /// may be live go first, with at most half of the bytes while units that
     /// need a first metadata read wait; those then get what is left. Units
@@ -1486,11 +1531,16 @@ impl ClaudeCollector {
         let subagents = session_dir.join("subagents");
         let runs_dir = subagents.join("workflows");
         let summaries_dir = session_dir.join("workflows");
-        let share = entry_cap.saturating_sub(budget.entries) / 2;
-        let (listed, natives_complete) = self.listing(&subagents, share, budget, out);
+        let files = self.listing(&subagents, |name| native_id(name).is_some(), out);
+        let directories = self.listing(&runs_dir, run_name, out);
+        let available = entry_cap.saturating_sub(budget.entries);
+        // Keep half for workflows while they need it. Otherwise a directory
+        // full of native children can use the space they would leave idle.
+        let share = (available / 2).max(available.saturating_sub(directories.remaining()));
+        let (listed, natives_complete) = self.window(files, share, budget, out);
         let natives = self.discovery_order(&subagents, listed);
         let share = entry_cap.saturating_sub(budget.entries);
-        let (listed, runs_complete) = self.listing(&runs_dir, share, budget, out);
+        let (listed, runs_complete) = self.window(directories, share, budget, out);
         let runs = self.discovery_order(&runs_dir, listed);
         if !natives_complete {
             warn(
@@ -1522,21 +1572,11 @@ impl ClaudeCollector {
         let mut tally = Tally::default();
         let (mut live, mut unread) = (Vec::new(), Vec::new());
         for path in natives {
-            let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let Some(id) = file_name
-                .strip_prefix("agent-")
-                .and_then(|s| s.strip_suffix(".meta.json"))
-                .map(str::to_owned)
-            else {
+            let Some(id) = path.file_name().and_then(native_id).map(str::to_owned) else {
                 continue;
             };
             // Tracked again only while the child may be live.
             let tracked = self.active.remove(&path).is_some();
-            if !safe_id(&id) {
-                continue;
-            }
             let stamp = file_stamp(&path);
             let meta = match self.cached(&path, stamp) {
                 Some(Parsed::Terminal) => {
@@ -1640,23 +1680,44 @@ impl ClaudeCollector {
             }
         }
         let live_bytes = (!unread.is_empty()).then_some(budget.remaining / 2);
-        for (mut units, cap) in [(live, live_bytes), (unread, None)] {
+        for (mut units, cap, needs_metadata) in [(live, live_bytes, false), (unread, None, true)] {
             if units.is_empty() {
                 continue;
             }
             let start = (self.turn % units.len() as u64) as usize;
             units.rotate_left(start);
+            // A cold pass has no cache of finished children. When the metadata
+            // cap binds, try recent files first, never using a time to admit
+            // a row. Later passes rotate even if those files keep changing.
+            if needs_metadata && self.turn == 1 && units.len() > budget.files_left {
+                units.sort_by_key(|unit| {
+                    let stamp = match unit {
+                        Unit::Native(n) => n.stamp,
+                        Unit::Run(r) => r.stamp,
+                    };
+                    std::cmp::Reverse(stamp.map(|(_, modified)| modified))
+                });
+            }
             let bytes = cap.unwrap_or(budget.remaining);
             let mut group = budget.part(bytes);
             let mut left = units.len();
             for unit in units {
-                let given = group.remaining / left;
+                // A first read cannot use slots beyond the file limit.
+                let readers = if needs_metadata {
+                    left.min(group.files_left).max(1)
+                } else {
+                    left
+                };
+                let given = group.remaining / readers;
                 let mut share = group.part(given);
                 left -= 1;
                 match unit {
                     Unit::Native(unit) => {
                         match self.native_child(home, root, unit, &mut share, out) {
                             NativeOutcome::Finished => tally.native_finished += 1,
+                            NativeOutcome::Deferred(reason) => {
+                                *tally.native_deferred.entry(reason).or_default() += 1;
+                            }
                             NativeOutcome::Child(candidate) => candidates.push(*candidate),
                             NativeOutcome::Waiting => {}
                         }
@@ -1669,19 +1730,27 @@ impl ClaudeCollector {
             }
             budget.settle(bytes, group);
         }
-        if tally.native_finished > 0 {
+        let mut native = |status, reason: String| {
             out.verdict(
-                Verdict::new(
-                    Provider::Claude,
-                    "native children",
-                    VerdictStatus::Rejected,
-                    format!(
-                        "{} finished native child runs are history, not live agents",
-                        tally.native_finished
-                    ),
-                )
-                .process(root.process.key)
-                .session(root.session.clone()),
+                Verdict::new(Provider::Claude, "native children", status, reason)
+                    .process(root.process.key)
+                    .session(root.session.clone()),
+            );
+        };
+        if tally.native_finished > 0 {
+            native(
+                VerdictStatus::Rejected,
+                format!(
+                    "{} finished native child runs are history, not live agents",
+                    tally.native_finished
+                ),
+            );
+        }
+        for (reason, count) in tally.native_deferred {
+            let noun = if count == 1 { "record" } else { "records" };
+            native(
+                VerdictStatus::Unknown,
+                format!("{count} native child {noun} {reason}"),
             );
         }
         let mut aggregate = |count: usize, status: VerdictStatus, reason: String| {
@@ -2090,6 +2159,7 @@ fn hold_interrupted_children(
 /// What one native child's unit of work found.
 enum NativeOutcome {
     Finished,
+    Deferred(&'static str),
     Child(Box<Candidate>),
     /// Not shown this cycle: unreadable, rejected or unverified.
     Waiting,
@@ -2131,6 +2201,7 @@ struct RunUnit {
 #[derive(Default)]
 struct Tally {
     native_finished: usize,
+    native_deferred: BTreeMap<&'static str, usize>,
     finished: usize,
     earlier_summaries: usize,
     deferred: usize,
@@ -2897,7 +2968,7 @@ type Projects = (Vec<PathBuf>, bool);
 struct Budget {
     remaining: usize,
     entries: usize,
-    metadata: usize,
+    files_left: usize,
 }
 
 impl Budget {
@@ -2907,14 +2978,14 @@ impl Budget {
         Budget {
             remaining: bytes.min(self.remaining),
             entries: self.entries,
-            metadata: self.metadata,
+            files_left: self.files_left,
         }
     }
     /// Takes back a part that was given `given` bytes.
     fn settle(&mut self, given: usize, part: Budget) {
         self.remaining -= given.min(self.remaining) - part.remaining.min(given);
         self.entries = part.entries;
-        self.metadata = part.metadata;
+        self.files_left = part.files_left;
     }
 }
 
@@ -2999,7 +3070,7 @@ impl Default for Budget {
         Self {
             remaining: CYCLE_BYTES,
             entries: 0,
-            metadata: 0,
+            files_left: MAX_FILES,
         }
     }
 }
@@ -3171,7 +3242,7 @@ fn metadata_bytes(
         warn(out, diagnostic);
         Err(reason)
     };
-    if budget.metadata >= MAX_FILES {
+    if budget.files_left == 0 {
         return fail(
             out,
             "metadata file limit reached; coverage is partial",
@@ -3207,7 +3278,7 @@ fn metadata_bytes(
     // more. Read exactly the length seen before reading (at most 64 KiB,
     // within the budget), then check the length again: a file that changed
     // meanwhile is reported, never read past its first length.
-    budget.metadata += 1;
+    budget.files_left -= 1;
     let mut bytes = Vec::with_capacity(len as usize);
     let result = file.by_ref().take(len).read_to_end(&mut bytes);
     budget.remaining = budget.remaining.saturating_sub(bytes.len());
@@ -5656,12 +5727,118 @@ mod tests {
     }
 
     #[test]
-    fn native_history_cannot_starve_workflow_discovery() {
-        // Native children are listed first. 300 finished ones (metadata and
-        // transcript each) exceed the whole entry allowance on their own.
-        // The workflow listing must still get entries.
+    fn cold_discovery_tries_recent_children_but_checks_their_start() {
         let f = Fixture::new();
+        let dir = f.session.join("subagents");
+        let stamp = |id: &str, seconds| {
+            fs::File::options()
+                .write(true)
+                .open(dir.join(format!("agent-{id}.meta.json")))
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
+        };
         for n in 0..300 {
+            let id = format!("done-{n:03}");
+            f.native(&id, None, 1500, true);
+            stamp(&id, 1_700_000_000);
+        }
+        for (id, start, modified) in [
+            ("z-old", 1600, 1_700_000_000),
+            ("z-recent", 1900, 1_700_000_060),
+            ("z-stale", 500, 1_700_000_120),
+        ] {
+            f.native(id, None, start, false);
+            if id == "z-recent" {
+                fs::write(
+                    dir.join("agent-z-recent.meta.json"),
+                    json!({"finished":false, "description":"x".repeat(3000)}).to_string(),
+                )
+                .unwrap();
+            }
+            stamp(id, modified);
+        }
+        let mut collector = ClaudeCollector::new();
+        for pass in 1..=4 {
+            let result = f.collect(&mut collector);
+            let visible = |id: &str| {
+                result
+                    .agents
+                    .iter()
+                    .any(|a| a.child_id.as_deref() == Some(id))
+            };
+            assert!(visible("z-recent"), "missing recent child on pass {pass}");
+            assert!(
+                !visible("z-stale"),
+                "the newest file describes a previous run"
+            );
+            if pass == 1 {
+                assert!(result.verdicts.iter().any(|v| {
+                    v.status == VerdictStatus::Unknown
+                        && v.reason.contains("started before the live parent")
+                        && v.details.iter().any(|d| d == "child z-stale")
+                }));
+                let deferred: Vec<_> = result
+                    .verdicts
+                    .iter()
+                    .filter(|v| v.reason.contains(NOT_READ_FILES))
+                    .collect();
+                assert_eq!(deferred.len(), 1);
+                assert_eq!(deferred[0].status, VerdictStatus::Unknown);
+                assert!(deferred[0].reason.starts_with("175 native child records"));
+            }
+            if pass == 4 {
+                assert!(
+                    visible("z-old"),
+                    "later passes still reach old, current children"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn child_metadata_reads_leave_room_for_other_sessions() {
+        let f = Fixture::new();
+        f.native("current", None, 2000, false);
+        // This conversation is scanned first on the cold pass. It could
+        // spend the whole metadata allowance on terminal children.
+        const BUSY: &str = "22222222-2222-4333-8444-555555555555";
+        let dir = f.project.join(BUSY).join("subagents");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(f.project.join(format!("{BUSY}.jsonl")), "").unwrap();
+        for n in 0..MAX_FILES {
+            fs::write(
+                dir.join(format!("agent-{n:03}.meta.json")),
+                r#"{"finished":true}"#,
+            )
+            .unwrap();
+        }
+        let mut busy = f.process.clone();
+        busy.key.pid += 1;
+        busy.key.started += 1;
+        busy.args[1] = BUSY.into();
+        let mut collector = ClaudeCollector::new();
+        let result = collector.collect(&f.home, &[f.process.clone(), busy]);
+        assert!(
+            result
+                .agents
+                .iter()
+                .any(|a| a.child_id.as_deref() == Some("current"))
+        );
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("metadata file limit"))
+        );
+    }
+
+    #[test]
+    fn native_history_cannot_starve_workflow_discovery() {
+        // Even counting just the metadata files, native children alone
+        // exceed the whole entry allowance. Workflows still need a turn.
+        let f = Fixture::new();
+        for n in 0..MAX_ENTRIES {
             f.native(&format!("done{n:03}"), None, 1500, true);
         }
         // Sorts after every finished child (NTFS lists by name).
@@ -5867,15 +6044,19 @@ mod tests {
         let spent = || Budget {
             remaining: 0,
             entries: MAX_ENTRIES,
-            metadata: 0,
+            files_left: MAX_FILES,
         };
-        let (first, complete) = collector.listing(&dir, 0, &mut spent(), &mut out);
+        let list = |collector: &mut ClaudeCollector, path: &Path, out: &mut ProviderResult| {
+            let directory = collector.listing(path, run_name, out);
+            collector.window(directory, 0, &mut spent(), out)
+        };
+        let (first, complete) = list(&mut collector, &dir, &mut out);
         assert_eq!(first.len(), MIN_LISTING_STEP);
         assert!(!complete);
         assert_eq!(collector.traversed, 100);
         let mut seen = first;
         for _ in 0..6 {
-            seen.extend(collector.listing(&dir, 0, &mut spent(), &mut out).0);
+            seen.extend(list(&mut collector, &dir, &mut out).0);
         }
         assert_eq!(
             collector.traversed, 100,
@@ -5887,17 +6068,17 @@ mod tests {
             "one pass selects every entry once, in order"
         );
         // The next pass starts from a fresh snapshot.
-        collector.listing(&dir, 0, &mut spent(), &mut out);
+        list(&mut collector, &dir, &mut out);
         assert_eq!(collector.traversed, 200);
         // A full snapshot must fit the per-cycle traversal limit; otherwise
         // the previous snapshot serves and a new directory waits.
         collector.traversed = MAX_TRAVERSE - MAX_LISTING + 1;
-        let (window, _) = collector.listing(&dir, 0, &mut spent(), &mut out);
+        let (window, _) = list(&mut collector, &dir, &mut out);
         assert_eq!(window.len(), MIN_LISTING_STEP);
         let other = tmp.path().join("other");
         fs::create_dir_all(&other).unwrap();
         fs::write(other.join("x"), "").unwrap();
-        let (waiting, complete) = collector.listing(&other, 0, &mut spent(), &mut out);
+        let (waiting, complete) = list(&mut collector, &other, &mut out);
         assert!(waiting.is_empty() && !complete);
         assert_eq!(collector.traversed, MAX_TRAVERSE - MAX_LISTING + 1);
         assert!(
@@ -5906,7 +6087,7 @@ mod tests {
                 .any(|d| d.message.contains("per-cycle traversal limit"))
         );
         collector.traversed = 0;
-        let (later, complete) = collector.listing(&other, 0, &mut spent(), &mut out);
+        let (later, complete) = list(&mut collector, &other, &mut out);
         assert_eq!(later.len(), 1);
         assert!(complete);
     }
@@ -6214,7 +6395,7 @@ mod tests {
         Budget {
             remaining: 64 * 1024,
             entries: 0,
-            metadata: 0,
+            files_left: MAX_FILES,
         }
     }
 
@@ -7034,7 +7215,7 @@ mod tests {
         let mut budget = Budget {
             remaining: 0,
             entries: MAX_ENTRIES - 2,
-            metadata: 0,
+            files_left: MAX_FILES,
         };
         let mut out = ProviderResult::default();
         assert_eq!(listing(tmp.path(), &mut budget, &mut out).0.len(), 2);
