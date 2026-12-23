@@ -618,6 +618,7 @@ pub mod test_support {
             timeline: Vec::new(),
             evidence: "synthetic".into(),
             project: Some("/synthetic/project".into()),
+            branch: None,
             surface: None,
             surface_source: None,
             model: None,

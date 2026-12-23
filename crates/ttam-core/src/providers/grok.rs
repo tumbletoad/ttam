@@ -541,6 +541,7 @@ fn session_agent(
         timeline: Vec::new(),
         evidence: session.evidence.into(),
         project: None,
+        branch: None,
         surface: None,
         surface_source: None,
         model: None,
