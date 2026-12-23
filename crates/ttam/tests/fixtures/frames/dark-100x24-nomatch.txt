@@ -3,22 +3,22 @@
  │ ▍Claude Code  Max 20x                    ● 0m │ ▍codex-work  Business           ○ cached 3h00  │ 
  │   5h                    ━━━━━│━━━━   6% 2h26  │   5h                    ━━━━━━━━━━    – reset  │ 
  │   week                  ━━━━━━│━━━  36% 2d18h │   week      out in 1d1h ━━━━│━━━━━  71% 4d     │ 
- │   week · Fable          ━━━━━━│━━━  58% 2d18h │                                                │ 
- │   resets 2 · 4d6h   extra 12%                 │                                                │ 
- │ ▍codex-personal  Plus                    ● 1m │ ▍Antigravity                             ● 0m  │ 
- │   5h                    ╌╌╌╌╌╌╌╌╌╌    —       │   5h · Gemini     ~2h04 ━━━│━━━━━━  40% 3h10   │ 
- │ ✗ week                  ━━━━━━━━━━ 100% 5d15h │   5h · Claude           ━━━━━━━━━━   0%        │ 
- │   credits 1,200                               │   week · Gemini   ~2d7h ━│━━━━━━━━  30% 6d     │ 
- │                                               │   week · Claude         ━━━━━━━━━━   0%        │ 
- │                                               │   week · Argon          ━━━━━━━━━━   0%        │ 
+ │   week · Fable          ━━━━━━│━━━  58% 2d18h │ ▍Antigravity                             ● 0m  │ 
+ │   resets 2 · 4d6h   extra 12%                 │   5h · Gemini     ~2h04 ━━━│━━━━━━  40% 3h10   │ 
+ │ ▍codex-personal  Plus                    ● 1m │   5h · Claude           ━━━━━━━━━━   0%        │ 
+ │   5h                    ╌╌╌╌╌╌╌╌╌╌    —       │   week · Gemini   ~2d7h ━│━━━━━━━━  30% 6d     │ 
+ │ ✗ week                  ━━━━━━━━━━ 100% 5d15h │   week · Claude         ━━━━━━━━━━   0%        │ 
+ │   credits 1,200                               │   week · Argon          ━━━━━━━━━━   0%        │ 
  ╰───────────────────────────────────────────────┴──────────────────────────────── U all details ─╯ 
  ╭ filter "zz" · 0 of 17 · Esc clears ────────────────────────────────────────────────────────────╮ 
  │ STATE           AGENT                                                                          │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ No sessions match "zz". Esc clears the filter.                                                 │ 
  ╰────────────────────────────────────────────────────────────────────────────────── R resources ─╯ 
- ╭ EVENTS · 20 more ──────────────────────────────────────────────────────────────────────────────╮ 
+ ╭ EVENTS · 18 more ──────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                        │ 
+ │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                       │ 
+ │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                   │ 
  ╰───────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
    q  quit   /  filter   Esc  clear   p e h c  panes   E  events   s  settings   ?  help   C 2 gaps 
