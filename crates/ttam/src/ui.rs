@@ -10071,9 +10071,14 @@ mod tests {
     #[test]
     fn a_states_time_takes_no_column_away() {
         let s = demo();
+        let mut no_tools = s.clone();
+        for agent in &mut no_tools.agents {
+            agent.last_tool = None;
+        }
         let c = ctx(Palette::Dark, false);
-        for filter in ["", "codex", "ttam-ui", "antigravity"] {
-            let view = View::build(&s, filter, NOW);
+        let filters = ["", "codex", "ttam-ui", "antigravity"].map(|filter| (&s, filter));
+        for (s, filter) in filters.into_iter().chain([(&no_tools, "")]) {
+            let view = View::build(s, filter, NOW);
             let mut narrower = plan_columns(&view, &c, 60, 1);
             let mut came = 0;
             for inner in 61..=330 {
