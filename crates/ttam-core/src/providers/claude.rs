@@ -745,14 +745,26 @@ impl ClaudeCollector {
             let start = (self.turn % roots.len() as u64) as usize;
             roots.rotate_left(start);
         }
-        let writer_count = writers.len();
-        let mut writer_index = 0;
-        let mut unresolved = Vec::new();
-        // The home's project folders, listed once for every root that needs
-        // them.
+        // Discover the work before reserving any reads. A writer with no
+        // children or only cached metadata needs no share of the file limit.
         let mut projects = None;
+        let mut pending = Vec::with_capacity(roots.len());
+        let mut writers_left = writers.len();
         for ((session, _), mut root) in roots {
             root.session = session;
+            let plan = (writers[&root.session].0 == root.process.key).then(|| {
+                let entry_cap =
+                    budget.entries + MAX_ENTRIES.saturating_sub(budget.entries) / writers_left;
+                writers_left -= 1;
+                self.plan_writer(home, &root, entry_cap, &mut projects, &mut budget, &mut out)
+            });
+            pending.push((root, plan));
+        }
+        let plans = pending.iter_mut().filter_map(|(_, plan)| plan.as_mut());
+        WriterPlan::share_reads(plans, &mut budget);
+        let mut writers_left = writers.len();
+        let mut unresolved = Vec::new();
+        for (root, plan) in pending {
             let mut agent = root_agent(home, &root, self.now);
             let root_id = agent.id.clone();
             let measured = statusline
@@ -781,7 +793,7 @@ impl ClaudeCollector {
                 Some(registration) => turn_shown(registration, keeps_transcript),
                 None => Err("registration: none found"),
             };
-            if writer != root.process.key {
+            let Some(plan) = plan else {
                 agent.prompt = match registration {
                     Ok(()) => Prompt::Seen,
                     Err(registration) => Prompt::NotSeen(vec![
@@ -806,33 +818,12 @@ impl ClaudeCollector {
                 )));
                 out.agents.push(agent);
                 continue;
-            }
-            // Share bytes and metadata reads between writers. A session with
-            // hundreds of finished children must leave reads for the others.
-            let writers_left = writer_count - writer_index;
+            };
             let allowance = budget.remaining / writers_left;
-            let files = budget.files_left / writers_left;
-            // Directory entries are shared the same way: a fair share of what
-            // is left, as an upper bound on the shared entry counter.
-            let entry_cap =
-                budget.entries + MAX_ENTRIES.saturating_sub(budget.entries) / writers_left;
-            writer_index += 1;
+            writers_left -= 1;
             let mut root_budget = budget.part(allowance);
-            root_budget.files_left = files;
-            let cwd = root
-                .registration
-                .as_ref()
-                .and_then(|r| r.cwd.as_deref())
-                .map(PathBuf::from)
-                .or_else(|| root.process.cwd.clone());
-            let transcript = locate_transcript(
-                &home.path,
-                &root.session,
-                cwd.as_deref(),
-                &mut projects,
-                &mut root_budget,
-                &mut out,
-            );
+            root_budget.files_left += plan.reads;
+            let transcript = plan.transcript;
             let mut candidates = Vec::new();
             // Read after child discovery and the row's own read, which need
             // the bytes more.
@@ -860,25 +851,14 @@ impl ClaudeCollector {
                 // root logs, while reserving a fair recent root observation.
                 let root_log_reserve = (root_budget.remaining / 3).min(RECENT_BYTES);
                 root_budget.remaining -= root_log_reserve;
-                if let Some(project) = path.parent() {
-                    let session_dir = project.join(&root.session);
-                    if root.process.started_at_ms == 0 {
-                        warn(
-                            &mut out,
-                            "parent process start timestamp is unknown; child incarnation coverage unavailable",
-                        );
-                    } else {
-                        self.children(
-                            home,
-                            &root,
-                            &session_dir,
-                            entry_cap,
-                            &mut root_budget,
-                            &mut out,
-                            &mut candidates,
-                        );
-                    }
-                }
+                self.children(
+                    home,
+                    &root,
+                    plan.children,
+                    &mut root_budget,
+                    &mut out,
+                    &mut candidates,
+                );
                 root_budget.remaining += root_log_reserve;
                 let data = self.scan(
                     path,
@@ -992,9 +972,7 @@ impl ClaudeCollector {
                     );
                 }
             }
-            budget.remaining -= allowance - root_budget.remaining;
-            budget.entries = root_budget.entries;
-            budget.files_left -= files - root_budget.files_left;
+            budget.settle(allowance, root_budget);
         }
         // This home's streams that this cycle did not use are dropped.
         // Other homes' streams were used by their own collections.
@@ -1509,25 +1487,52 @@ impl ClaudeCollector {
         }))
     }
 
-    /// One root's children. Both child directories are listed within the
-    /// root's entry allowance, half reserved for each while both need it.
-    /// Each native child and each workflow run is then one unit of work,
-    /// classified with file-status calls and the parse cache only. Units that
-    /// may be live go first, with at most half of the bytes while units that
-    /// need a first metadata read wait; those then get what is left. Units
-    /// share their group's bytes equally, starting at another unit every
-    /// cycle so that none always comes last for stream slots and reads.
-    #[allow(clippy::too_many_arguments)]
-    fn children(
+    fn plan_writer(
         &mut self,
         home: &Home,
+        root: &Root,
+        entry_cap: usize,
+        projects: &mut Option<Projects>,
+        budget: &mut Budget,
+        out: &mut ProviderResult,
+    ) -> WriterPlan {
+        let cwd = root
+            .registration
+            .as_ref()
+            .and_then(|r| r.cwd.as_deref())
+            .map(Path::new)
+            .or(root.process.cwd.as_deref());
+        let transcript = locate_transcript(&home.path, &root.session, cwd, projects, budget, out);
+        let mut children = Children::default();
+        if let Some(project) = transcript.as_deref().and_then(Path::parent) {
+            if root.process.started_at_ms == 0 {
+                warn(
+                    out,
+                    "parent process start timestamp is unknown; child incarnation coverage unavailable",
+                );
+            } else {
+                let session_dir = project.join(&root.session);
+                children = self.discover(root, &session_dir, entry_cap, budget, out);
+            }
+        }
+        let reads = children.unread.len() + children.live.iter().filter(|u| u.needs_read()).count();
+        WriterPlan {
+            transcript,
+            children,
+            reads,
+        }
+    }
+
+    /// One unit per native child and workflow run, classified with file
+    /// status and the parse cache only. The two directories share entry slots.
+    fn discover(
+        &mut self,
         root: &Root,
         session_dir: &Path,
         entry_cap: usize,
         budget: &mut Budget,
         out: &mut ProviderResult,
-        candidates: &mut Vec<Candidate>,
-    ) {
+    ) -> Children {
         let subagents = session_dir.join("subagents");
         let runs_dir = subagents.join("workflows");
         let summaries_dir = session_dir.join("workflows");
@@ -1679,6 +1684,29 @@ impl ClaudeCollector {
                 }
             }
         }
+        Children {
+            live,
+            unread,
+            tally,
+        }
+    }
+
+    /// Check possibly live children first, reserving half the bytes when
+    /// other children await a first read. Each group rotates between scans.
+    fn children(
+        &mut self,
+        home: &Home,
+        root: &Root,
+        children: Children,
+        budget: &mut Budget,
+        out: &mut ProviderResult,
+        candidates: &mut Vec<Candidate>,
+    ) {
+        let Children {
+            live,
+            unread,
+            mut tally,
+        } = children;
         let live_bytes = (!unread.is_empty()).then_some(budget.remaining / 2);
         for (mut units, cap, needs_metadata) in [(live, live_bytes, false), (unread, None, true)] {
             if units.is_empty() {
@@ -1690,13 +1718,7 @@ impl ClaudeCollector {
             // cap binds, try recent files first, never using a time to admit
             // a row. Later passes rotate even if those files keep changing.
             if needs_metadata && self.turn == 1 && units.len() > budget.files_left {
-                units.sort_by_key(|unit| {
-                    let stamp = match unit {
-                        Unit::Native(n) => n.stamp,
-                        Unit::Run(r) => r.stamp,
-                    };
-                    std::cmp::Reverse(stamp.map(|(_, modified)| modified))
-                });
+                units.sort_by_key(|unit| std::cmp::Reverse(unit.stamp().map(|(_, time)| time)));
             }
             let bytes = cap.unwrap_or(budget.remaining);
             let mut group = budget.part(bytes);
@@ -1708,7 +1730,14 @@ impl ClaudeCollector {
                 } else {
                     left
                 };
-                let given = group.remaining / readers;
+                // Metadata is indivisible. Pay for it before sharing the rest,
+                // so moving an entry to the front cannot shrink its allowance
+                // below its own size. The read checks the actual length again.
+                let metadata = unit
+                    .stamp()
+                    .filter(|(len, _)| unit.needs_read() && *len <= MAX_RECORD as u64)
+                    .map_or(0, |(len, _)| group.remaining.min(len as usize));
+                let given = metadata + (group.remaining - metadata) / readers;
                 let mut share = group.part(given);
                 left -= 1;
                 match unit {
@@ -2165,10 +2194,54 @@ enum NativeOutcome {
     Waiting,
 }
 
+struct WriterPlan {
+    transcript: Option<PathBuf>,
+    children: Children,
+    reads: usize,
+}
+
+impl WriterPlan {
+    /// Reserve each writer's share in order of increasing demand. A small
+    /// request leaves all its unused slots for the larger ones, even if it
+    /// comes last in the scan. Reads refused before opening also carry over.
+    fn share_reads<'a>(plans: impl Iterator<Item = &'a mut Self>, budget: &mut Budget) {
+        let mut plans: Vec<_> = plans.collect();
+        plans.sort_by_key(|plan| plan.reads);
+        let count = plans.len();
+        for (i, plan) in plans.into_iter().enumerate() {
+            plan.reads = plan.reads.min(budget.files_left / (count - i));
+            budget.files_left -= plan.reads;
+        }
+    }
+}
+
+#[derive(Default)]
+struct Children {
+    live: Vec<Unit>,
+    unread: Vec<Unit>,
+    tally: Tally,
+}
+
 /// A child directory entry's unit of work for this cycle.
 enum Unit {
     Native(NativeUnit),
     Run(RunUnit),
+}
+
+impl Unit {
+    fn stamp(&self) -> Option<Stamp> {
+        match self {
+            Self::Native(n) => n.stamp,
+            Self::Run(r) => r.stamp,
+        }
+    }
+
+    fn needs_read(&self) -> bool {
+        match self {
+            Self::Native(n) => n.meta.is_none(),
+            Self::Run(r) => r.has_summary && r.parsed.is_none(),
+        }
+    }
 }
 
 /// One native child as classified for this cycle.
@@ -4892,6 +4965,31 @@ mod tests {
             .unwrap();
             fs::write(dir.join(format!("agent-{id}.jsonl")), format!("{}\n", json!({"type":"user","sessionId":SESSION,"agentId":id,"parentAgentId":parent,"timestamp":start,"message":{"content":"synthetic ignored text"}}))).unwrap();
         }
+        fn date_metadata(&self, id: &str, seconds: u64) {
+            fs::File::options()
+                .write(true)
+                .open(self.session.join(format!("subagents/agent-{id}.meta.json")))
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
+        }
+        fn other_writer(&self, session: &str, offset: u32, finished: usize) -> ProcessInfo {
+            let dir = self.project.join(session).join("subagents");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(self.project.join(format!("{session}.jsonl")), "").unwrap();
+            for n in 0..finished {
+                fs::write(
+                    dir.join(format!("agent-{n:03}.meta.json")),
+                    r#"{"finished":true}"#,
+                )
+                .unwrap();
+            }
+            let mut other = self.process.clone();
+            other.key.pid += offset;
+            other.key.started += u64::from(offset);
+            other.args[1] = session.into();
+            other
+        }
         fn workflow(&self, status: &str, journal: &str) -> PathBuf {
             let dir = self.session.join("workflows");
             fs::create_dir_all(&dir).unwrap();
@@ -5730,18 +5828,10 @@ mod tests {
     fn cold_discovery_tries_recent_children_but_checks_their_start() {
         let f = Fixture::new();
         let dir = f.session.join("subagents");
-        let stamp = |id: &str, seconds| {
-            fs::File::options()
-                .write(true)
-                .open(dir.join(format!("agent-{id}.meta.json")))
-                .unwrap()
-                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
-                .unwrap();
-        };
         for n in 0..300 {
             let id = format!("done-{n:03}");
             f.native(&id, None, 1500, true);
-            stamp(&id, 1_700_000_000);
+            f.date_metadata(&id, 1_700_000_000);
         }
         for (id, start, modified) in [
             ("z-old", 1600, 1_700_000_000),
@@ -5756,7 +5846,7 @@ mod tests {
                 )
                 .unwrap();
             }
-            stamp(id, modified);
+            f.date_metadata(id, modified);
         }
         let mut collector = ClaudeCollector::new();
         for pass in 1..=4 {
@@ -5797,26 +5887,104 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_child_can_still_read_its_whole_metadata() {
+        let f = Fixture::new();
+        let dir = f.session.join("subagents");
+        let same = 1_700_000_000;
+        for n in 0..=MAX_FILES {
+            let id = format!("k{n:03}");
+            f.native(&id, None, 2000, n != 100);
+            if n == 100 {
+                fs::write(
+                    dir.join("agent-k100.meta.json"),
+                    json!({"finished":false, "description":"x".repeat(3900)}).to_string(),
+                )
+                .unwrap();
+            }
+            f.date_metadata(&id, same);
+        }
+        for time in [same, same + 1] {
+            f.date_metadata("k100", time);
+            let result = f.collect(&mut ClaudeCollector::new());
+            assert!(
+                result
+                    .agents
+                    .iter()
+                    .any(|a| a.child_id.as_deref() == Some("k100"))
+            );
+        }
+    }
+
+    #[test]
+    fn newer_metadata_that_keeps_changing_cannot_starve_older_children() {
+        let f = Fixture::new();
+        let dir = f.session.join("subagents");
+        f.native("z-old", None, 2000, false);
+        f.date_metadata("z-old", 1_700_000_000);
+        let mut collector = ClaudeCollector::new();
+        for pass in 1..=2 {
+            for n in 0..MAX_FILES {
+                let id = format!("k{n:03}");
+                fs::write(
+                    dir.join(format!("agent-{id}.meta.json")),
+                    r#"{"finished":true}"#,
+                )
+                .unwrap();
+                f.date_metadata(&id, 1_700_000_000 + 10 * pass);
+            }
+            let result = f.collect(&mut collector);
+            let visible = result
+                .agents
+                .iter()
+                .any(|a| a.child_id.as_deref() == Some("z-old"));
+            assert_eq!(visible, pass == 2);
+        }
+    }
+
+    #[test]
+    fn a_writer_without_children_reserves_no_metadata_reads() {
+        let f = Fixture::new();
+        for n in 0..MAX_FILES {
+            let id = format!("k{n:03}");
+            f.native(&id, None, 2000, n != 21);
+            f.date_metadata(&id, 1_700_000_005);
+        }
+        // The current child is the oldest. All the files fit in one pass.
+        f.date_metadata("k021", 1_700_000_000);
+        let idle = f.other_writer("00000000-2222-4333-8444-555555555555", 1, 0);
+        let mut processes = vec![f.process.clone(), idle];
+        let visible = |result: &ProviderResult| {
+            result
+                .agents
+                .iter()
+                .any(|a| a.child_id.as_deref() == Some("k021"))
+        };
+        let result = ClaudeCollector::new().collect(&f.home, &processes);
+        assert!(visible(&result));
+        assert!(
+            !result
+                .verdicts
+                .iter()
+                .any(|v| v.reason.contains(NOT_READ_FILES))
+        );
+        // Two busy writers now have 64 reads each. The new one goes first.
+        // With 50 more recent siblings, the current child still fits.
+        processes.push(f.other_writer("01000000-2222-4333-8444-555555555555", 2, MAX_FILES));
+        for n in 51..MAX_FILES {
+            f.date_metadata(&format!("k{n:03}"), 1_699_999_995);
+        }
+        assert!(visible(
+            &ClaudeCollector::new().collect(&f.home, &processes)
+        ));
+    }
+
+    #[test]
     fn child_metadata_reads_leave_room_for_other_sessions() {
         let f = Fixture::new();
         f.native("current", None, 2000, false);
         // This conversation is scanned first on the cold pass. It could
         // spend the whole metadata allowance on terminal children.
-        const BUSY: &str = "22222222-2222-4333-8444-555555555555";
-        let dir = f.project.join(BUSY).join("subagents");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(f.project.join(format!("{BUSY}.jsonl")), "").unwrap();
-        for n in 0..MAX_FILES {
-            fs::write(
-                dir.join(format!("agent-{n:03}.meta.json")),
-                r#"{"finished":true}"#,
-            )
-            .unwrap();
-        }
-        let mut busy = f.process.clone();
-        busy.key.pid += 1;
-        busy.key.started += 1;
-        busy.args[1] = BUSY.into();
+        let busy = f.other_writer("22222222-2222-4333-8444-555555555555", 1, MAX_FILES);
         let mut collector = ClaudeCollector::new();
         let result = collector.collect(&f.home, &[f.process.clone(), busy]);
         assert!(
