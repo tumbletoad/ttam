@@ -7463,6 +7463,80 @@ mod tests {
     }
 
     #[test]
+    fn a_live_registration_precedes_unreadable_history_in_the_read_budget() {
+        let f = Fixture::new();
+        const RESUMED: &str = "22222222-2222-4222-8222-222222222222";
+        register(
+            &f,
+            json!({"pid":55, "procStart":"900", "sessionId":RESUMED}),
+        );
+        for n in 0..MAX_FILES {
+            fs::write(f.home.path.join(format!("sessions/0{n}.json")), "{").unwrap();
+        }
+        let mut collector = ClaudeCollector::new();
+        for _ in 0..2 {
+            let result =
+                collector.collect_with(&f.home, std::slice::from_ref(&f.process), &[], 2_000);
+            let sessions: Vec<_> = result
+                .agents
+                .iter()
+                .map(|agent| agent.conversation.session_id.as_str())
+                .collect();
+            assert_eq!(sessions, [RESUMED]);
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("metadata is incomplete"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_live_registration_outside_the_listing_still_needs_its_creation_identity() {
+        let mut f = Fixture::new();
+        let dir = f.home.path.join("sessions");
+        fs::create_dir(&dir).unwrap();
+        for n in 0..MAX_ENTRIES + 2 {
+            let pid = 10_000 + n;
+            fs::write(
+                dir.join(format!("{pid}.json")),
+                json!({"pid":pid,"procStart":"900","sessionId":SESSION}).to_string(),
+            )
+            .unwrap();
+        }
+        // Pick a name beyond the prefix on this filesystem, without relying
+        // on creation order or changing the directory after the listing.
+        let path = fs::read_dir(&dir)
+            .unwrap()
+            .nth(MAX_ENTRIES)
+            .unwrap()
+            .unwrap()
+            .path();
+        f.process.key.pid = path.file_stem().unwrap().to_str().unwrap().parse().unwrap();
+        let mut collector = ClaudeCollector::new();
+        let mut collect = |f: &Fixture| {
+            collector.collect_with(&f.home, std::slice::from_ref(&f.process), &[], 2_000)
+        };
+        let result = collect(&f);
+        assert_eq!(result.agents.len(), 1);
+        assert_eq!(result.agents[0].owner, f.process.key);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("directory entry limit"))
+        );
+        // The name is a read priority, never evidence. The incomplete
+        // directory also cannot justify using the startup arguments.
+        f.process.key.started += 1;
+        assert!(collect(&f).agents.is_empty());
+        f.process.key.started -= 1;
+        fs::remove_file(path).unwrap();
+        assert!(collect(&f).agents.is_empty());
+    }
+
+    #[test]
     fn a_session_whose_environment_names_its_home_keeps_progressing_beside_many_unplaced() {
         let f = Fixture::new();
         let copy = Home {
