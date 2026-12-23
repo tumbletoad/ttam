@@ -486,7 +486,7 @@ fn ctrl_break_ends_the_view_and_gives_the_terminal_back() {
     use std::time::{Duration, Instant};
     use windows_sys::Win32::System::Console::{
         CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, GetConsoleMode, GetConsoleScreenBufferInfo,
-        SetConsoleCtrlHandler,
+        GetConsoleTitleW, SetConsoleCtrlHandler,
     };
 
     const OWN_CONSOLE: &str = "TTAM_TEST_OWN_CONSOLE";
@@ -510,18 +510,22 @@ fn ctrl_break_ends_the_view_and_gives_the_terminal_back() {
     }
 
     let console = |name: &str| File::options().read(true).write(true).open(name).unwrap();
-    // The input mode, which raw mode changes, and the height of the screen
-    // buffer, which the alternate screen changes.
+    // The input mode, which raw mode changes, the height of the screen
+    // buffer, which the alternate screen changes, and the title.
     let state = || {
         let (keys, screen) = (console("CONIN$"), console("CONOUT$"));
         let (mut mode, mut buffer) = Default::default();
-        // SAFETY: the handles are open, and each structure is writable.
+        let mut title = [0; 1024];
+        // SAFETY: the handles are open, and all three are writable.
         let read = unsafe {
             GetConsoleMode(keys.as_raw_handle(), &mut mode) != 0
                 && GetConsoleScreenBufferInfo(screen.as_raw_handle(), &mut buffer) != 0
+                && GetConsoleTitleW(title.as_mut_ptr(), title.len() as u32) != 0
         };
         assert!(read, "{}", std::io::Error::last_os_error());
-        (mode, buffer.dwSize.Y)
+        let end = title.iter().position(|&unit| unit == 0).unwrap();
+        let title = String::from_utf16_lossy(&title[..end]);
+        (mode, buffer.dwSize.Y, title)
     };
     unsafe extern "system" fn stay(_event: u32) -> i32 {
         1
@@ -535,8 +539,10 @@ fn ctrl_break_ends_the_view_and_gives_the_terminal_back() {
         .spawn()
         .unwrap();
     let until = Instant::now() + Duration::from_secs(20);
-    let drawn = |now: (u32, i16)| now.0 != before.0 && now.1 != before.1;
-    while !drawn(state()) && Instant::now() < until {
+    let drawn = |(mode, height, title): &(u32, i16, String)| {
+        *mode != before.0 && *height != before.1 && *title != before.2
+    };
+    while !drawn(&state()) && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));
     }
     let during = state();
@@ -555,7 +561,7 @@ fn ctrl_break_ends_the_view_and_gives_the_terminal_back() {
             ended => break ended,
         }
     };
-    assert!(drawn(during), "before {before:?}, during {during:?}");
+    assert!(drawn(&during), "before {before:?}, during {during:?}");
     assert!(ended.is_some_and(|status| status.success()), "{ended:?}");
     assert_eq!(state(), before);
 }
