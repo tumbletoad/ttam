@@ -1511,16 +1511,19 @@ async function hiddenBehind({ cdp, one }, targetId) {
 }
 
 /**
- * Shows the first page again, and whether it then takes a pass newer than its
- * last and is live. A status alone can be the one it had.
+ * Shows the first page again, and whether it is live with a pass newer than
+ * its last within LIVE_MS. A status alone can be the one it had.
  * @param {Session} session
  */
 async function shownAgain({ cdp, one }) {
   const last = one.generations.at(-1) ?? 0;
   await cdp.send("Target.activateTarget", { targetId: one.targetId });
-  const newer = () => (one.generations.at(-1) ?? 0) > last;
-  for (let waited = 0; !newer() && waited < LIVE_MS; waited += 50) await sleep(50);
-  return newer() && (await waitStatus(one, ["live"], LIVE_MS)) !== null;
+  const began = performance.now();
+  while (performance.now() - began <= LIVE_MS) {
+    if ((one.generations.at(-1) ?? 0) > last && (await statusOf(one).catch(() => null)) === "live") return true;
+    await sleep(50);
+  }
+  return false;
 }
 
 async function main() {
