@@ -32,10 +32,10 @@ const HELPERS: &str = "TTAM_TEST_HELPERS";
 /// The ttam command line a parent runs, as JSON.
 const COMMAND: &str = "TTAM_TEST_COMMAND";
 
-/// How long ttam may take to end after its parent was killed. The target is
-/// a second; this bound leaves room for a loaded machine, and each case
-/// prints what it took.
-const KILLED_BOUND: Duration = Duration::from_secs(10);
+/// How long ttam may take to end after its input closed, also because its
+/// parent was killed. The target is a second; this bound leaves room for a
+/// loaded machine, and each case that kills a parent prints what it took.
+const ENDED_BOUND: Duration = Duration::from_secs(10);
 /// A parent that stops reading is noticed when the output fills: at the
 /// latest after the 10 second stall.
 const STOPPED_BOUND: Duration = Duration::from_secs(40);
@@ -273,7 +273,7 @@ impl Case {
         let bound = match self.end {
             End::Killed => {
                 let _ = parent.child.kill();
-                KILLED_BOUND
+                ENDED_BOUND
             }
             End::StopsReading => {
                 parent.command("stop-reading");
@@ -351,8 +351,19 @@ fn asked(
     // The grace the in-flight cases give a query to show up.
     std::thread::sleep(Duration::from_millis(500));
     let started = std::fs::read_dir(&helpers).unwrap().count();
+    let ended = Watch::new(core.id()).unwrap();
     drop(input);
+    let late = !ended.gone_within(ENDED_BOUND);
+    if late {
+        let _ = core.kill();
+    }
     let status = core.wait().unwrap();
+    if late {
+        let bound = ENDED_BOUND.as_secs();
+        return Err(format!(
+            "ttam-core still runs {bound} s after its input closed"
+        ));
+    }
     if answers.len() != gets + 1 {
         return Err(format!("{} lines for {gets} requests", answers.len()));
     }
@@ -549,7 +560,8 @@ fn helpers_started(dir: &Path) -> Result<Vec<Watch>, String> {
 /// The parent: runs the ttam command line of [`COMMAND`] with three pipes,
 /// reports its PID, each line it writes and its exit, and takes commands on
 /// standard input: `send LINE` and `stop-reading`, after which it reads
-/// nothing more and sends a `get` every millisecond.
+/// nothing more and asks 10,000 times at once: no pipe holds the answers, so
+/// the output is full at any speed of the machine.
 fn parent() {
     let command: Vec<String> = serde_json::from_str(&std::env::var(COMMAND).unwrap()).unwrap();
     let mut ttam = Command::new(&command[0])
@@ -604,16 +616,10 @@ fn parent() {
             stop_reading.store(true, Ordering::SeqCst);
             let input = input.clone();
             std::thread::spawn(move || {
-                for id in 1_000.. {
-                    let mut input = input.lock().unwrap();
-                    let sent = writeln!(input, r#"{{"id":{id},"type":"get"}}"#)
-                        .and_then(|()| input.flush());
-                    drop(input);
-                    if sent.is_err() {
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(1));
-                }
+                let asks: String = (1_000..11_000)
+                    .map(|id| format!("{{\"id\":{id},\"type\":\"get\"}}\n"))
+                    .collect();
+                let _ = input.lock().unwrap().write_all(asks.as_bytes());
             });
             say("stopped".into());
         }
@@ -642,7 +648,6 @@ lines.on('line', (line) => {
   say(`line ${value.type} ${value.id} ${ms}`);
 });
 ttam.on('exit', (code) => say('exit ' + code));
-let id = 1000;
 readline.createInterface({ input: process.stdin }).on('line', (command) => {
   if (command.startsWith('send ')) {
     ttam.stdin.write(command.slice(5) + '\n');
@@ -650,7 +655,9 @@ readline.createInterface({ input: process.stdin }).on('line', (command) => {
   } else if (command === 'stop-reading') {
     lines.pause();
     ttam.stdout.pause();
-    setInterval(() => ttam.stdin.write(`{"id":${id++},"type":"get"}\n`), 1);
+    let asks = '';
+    for (let id = 1000; id < 11000; id += 1) asks += `{"id":${id},"type":"get"}\n`;
+    ttam.stdin.write(asks);
     say('stopped');
   }
 });
