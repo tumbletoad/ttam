@@ -16,5 +16,5 @@
  │ ○ idle        Fix the flaky uploa…     58k    ?     6m │ 
  │ ⠸ working     Port the tile cache…     96k    ?    12s │ 
  │›⠧ working     └─ Reviewer · Revie…     32k    ?     2s │ 
- ╰───────────────────────────────────────── 9–21 of 21 ↑ ─╯ 
+ ╰────────────── t timeline · R resources · 9–21 of 21 ↑ ─╯ 
  q quit  ? help  DETAILS does not fit at this height · Ent… 
