@@ -22,6 +22,20 @@ const STATES = ["working", "waiting", "shell", "idle", "suspended", "quiet", "un
 const markOf = (shown) => (shown === "working" ? "▆" : shown === "idle" ? "▁" : shown === "suspended" ? "║" : SHOWN[shown].glyph);
 
 /**
+ * The states of an agent's hour before `end`, each since `since` and up to
+ * the activity `next`, which the last one has none of.
+ * @param {Agent} agent @param {number} end
+ */
+export function stretchesOf(agent, end) {
+  return agent.timeline.flatMap(({ activity, since_ms: since }, index) => {
+    const next = agent.timeline[index + 1];
+    const from = Math.max(since, end - HOUR_MS);
+    const to = Math.min(next?.since_ms ?? end, end);
+    return from < to || (next === undefined && from === to) ? [{ shown: stateOf(activity), since, from, to, next: next?.activity ?? null }] : [];
+  });
+}
+
+/**
  * The states of an agent's hour before `end`. One that the table shows quiet
  * is so from its last sign of life on.
  * @param {Agent} agent
@@ -30,13 +44,8 @@ const markOf = (shown) => (shown === "working" ? "▆" : shown === "idle" ? "▁
  * @returns {Stretch[]}
  */
 function hourOf(agent, now, end) {
-  const start = end - HOUR_MS;
   /** @type {Stretch[]} */
-  const hour = agent.timeline.map((stretch, index) => ({
-    shown: stateOf(stretch.activity),
-    from: Math.max(stretch.since_ms, start),
-    to: Math.min(agent.timeline[index + 1]?.since_ms ?? end, end),
-  }));
+  const hour = stretchesOf(agent, end);
   const last = hour.at(-1);
   if (last !== undefined && now === "quiet") {
     const silent = Math.min(Math.max(agent.last_activity_ms ?? last.from, last.from), last.to);
