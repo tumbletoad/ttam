@@ -514,16 +514,14 @@ struct Wait {
 }
 
 impl Wait {
-    /// The wait that `agent` is in at `at_ms`, after `old`, and whether it is
-    /// another one. The provider's dates tell two questions apart that no pass
-    /// saw anything between.
-    fn after(old: Option<Self>, agent: &Agent, at_ms: u64) -> (Option<Self>, bool) {
-        match agent.activity {
+    /// Compare only provider dates, before the pass supplies a missing one.
+    fn after(old: Option<Self>, seen: &Seen) -> (Option<Self>, bool) {
+        match seen.activity {
             Activity::Waiting => {}
             Activity::Suspended | Activity::Unknown => return (old, false),
             _ => return (None, false),
         }
-        let since_ms = agent.activity_since_ms.filter(|&at| at <= at_ms);
+        let since_ms = seen.since_ms;
         let Some(old) = old else {
             return (Some(Self { since_ms }), true);
         };
@@ -538,33 +536,55 @@ const TIMELINE_MS: u64 = 60 * 60 * 1000;
 /// At most this many stretches of a row are kept and sent.
 const STRETCHES_MAX: usize = 100;
 
+/// What happened between the previous scan of a row and this one.
+#[derive(Clone, Copy)]
+enum Between {
+    Observed,
+    Gap,
+    Questions { read_ms: u64, next_ms: u64 },
+}
+
 /// What a row did up to the pass at `at_ms`, which read it as `seen`, after
 /// `old` of an earlier pass. What a pass read stays as it was read, whatever
 /// date a provider gives later: that can be the start of a turn that stopped
 /// or waited since, or of one whose process was gone for a while. Such a date
-/// only places the present state in time that no pass read. The rest of that
-/// time is unknown where it was too long, which `unread` says.
-fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, unread: bool) -> Vec<Stretch> {
+/// only places the present state in time that no pass read.
+fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, between: Between) -> Vec<Stretch> {
     let mut timeline = old.map_or_else(Vec::new, |old| old.timeline.clone());
     // The clock can have gone back.
     timeline.retain(|stretch| stretch.since_ms <= at_ms);
-    let read_ms = old.map(|old| old.read_ms.min(at_ms));
-    if let Some(read_ms) = read_ms.filter(|_| unread) {
-        begin(&mut timeline, Activity::Unknown, read_ms);
-    }
-    // A row's first state can have begun before the first pass that read it,
-    // though not before its agent started.
-    let first = match timeline.as_slice() {
-        [] => true,
-        [only] => only.activity == seen.activity,
-        _ => false,
-    };
     let started_ms = seen.started_ms.filter(|&at| at <= at_ms).unwrap_or(0);
-    let since_ms = seen
-        .since_ms
-        .map(|at| at.max(started_ms))
-        .filter(|&at| first || read_ms.is_none_or(|read_ms| at > read_ms));
-    begin(&mut timeline, seen.activity, since_ms.unwrap_or(at_ms));
+    if let Between::Questions { read_ms, next_ms } = between {
+        // If the first question appeared at the scan itself, keep that
+        // observed millisecond. Adjacent questions leave no unknown time.
+        let next_ms = next_ms.max(started_ms);
+        let point = timeline.last().is_some_and(|s| s.since_ms == read_ms);
+        let end_ms = read_ms + u64::from(point);
+        if end_ms < next_ms {
+            begin(&mut timeline, Activity::Unknown, end_ms);
+        }
+        timeline.push(Stretch {
+            activity: Activity::Waiting,
+            since_ms: next_ms,
+        });
+    } else {
+        let read_ms = old.map(|old| old.read_ms.min(at_ms));
+        if let Some(read_ms) = read_ms.filter(|_| matches!(between, Between::Gap)) {
+            begin(&mut timeline, Activity::Unknown, read_ms);
+        }
+        // A row's first state can have begun before the first pass that read
+        // it, though not before its agent started.
+        let first = match timeline.as_slice() {
+            [] => true,
+            [only] => only.activity == seen.activity,
+            _ => false,
+        };
+        let since_ms = seen
+            .since_ms
+            .map(|at| at.max(started_ms))
+            .filter(|&at| first || read_ms.is_none_or(|read_ms| at > read_ms));
+        begin(&mut timeline, seen.activity, since_ms.unwrap_or(at_ms));
+    }
     let start = at_ms.saturating_sub(TIMELINE_MS);
     let over = timeline
         .iter()
@@ -579,10 +599,9 @@ fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, unread: bool) -> Vec<St
 
 /// Let `timeline` go on with `activity` from `since_ms`.
 fn begin(timeline: &mut Vec<Stretch>, activity: Activity, since_ms: u64) {
-    while timeline
-        .last()
-        .is_some_and(|last| last.since_ms >= since_ms)
-    {
+    while timeline.last().is_some_and(|last| {
+        last.since_ms > since_ms || (last.since_ms == since_ms && last.activity != activity)
+    }) {
         timeline.pop();
     }
     if timeline.last().is_none_or(|last| last.activity != activity) {
@@ -643,6 +662,22 @@ fn within(most: u64, then: u64, at_ms: u64) -> bool {
 }
 
 impl Seen {
+    /// A pass dates only a state it saw begin. A row that is not new,
+    /// or that the last passes could not read, may have had it long before.
+    fn observed_since(&self, old: Option<&Self>) -> Option<u64> {
+        match old {
+            Some(old) if old.activity == Activity::Unknown || !old.read_lately(self.read_ms) => {
+                None
+            }
+            Some(old) if old.activity == self.activity => old.since_ms,
+            Some(_) => Some(self.read_ms),
+            None => self
+                .started_ms
+                .is_some_and(|then| within(LATELY_MS, then, self.read_ms))
+                .then_some(self.read_ms),
+        }
+    }
+
     /// Whether the time since a pass read the row is no gap in what is known
     /// of it.
     fn read_lately(&self, at_ms: u64) -> bool {
@@ -903,51 +938,6 @@ impl History {
             ended.push((id.clone(), parked.seen.clone()));
             false
         });
-        // A pass dates only a state it saw begin. One in a row that is not
-        // new, or that the last passes could not tell or read, may have
-        // begun long before.
-        if let Some(previous) = previous.as_ref().filter(|_| !gap) {
-            for agent in agents {
-                let Some(seen) = current.get_mut(&agent.id) else {
-                    continue;
-                };
-                seen.since_ms = seen.since_ms.or_else(|| match previous.get(&agent.id) {
-                    Some(old) if old.activity == Activity::Unknown || !old.read_lately(at_ms) => {
-                        None
-                    }
-                    Some(old) if old.activity == seen.activity => old.since_ms,
-                    Some(_) => Some(at_ms),
-                    None => agent
-                        .started_at_ms
-                        .is_some_and(|then| within(LATELY_MS, then, at_ms))
-                        .then_some(at_ms),
-                });
-            }
-        }
-        let parked = |seen: &Seen| seen.thread.as_ref().and_then(|t| resumed.get(t));
-        for (id, seen) in &mut current {
-            let old = previous.as_ref().and_then(|rows| rows.get(id));
-            // A thread that comes back goes on with its hour, and without a
-            // process it had no state that a pass could read.
-            let unread = gap || old.is_none_or(|old| !old.read_lately(at_ms));
-            seen.output = match (old, parked(seen)) {
-                (Some(old), _) => old.output.clone(),
-                (None, Some(parked)) => parked.output.resumed(),
-                (None, None) => Output::default(),
-            };
-            let old = old.or(parked(seen));
-            seen.timeline = timeline(old, seen, at_ms, unread);
-        }
-        for agent in agents {
-            let Some(seen) = current.get_mut(&agent.id) else {
-                continue;
-            };
-            let old = previous.as_ref().and_then(|rows| rows.get(&agent.id));
-            let old = old.or(parked(seen)).and_then(|old| old.wait);
-            let (wait, another) = Wait::after(old, agent, at_ms);
-            seen.wait = wait;
-            self.waits_begun += u64::from(another && previous.is_some());
-        }
         // A row often has no model yet in the pass that first shows it.
         for event in self.events.iter_mut().filter(|e| e.model.is_none()) {
             if let Some(seen) = event.row_id.as_ref().and_then(|id| current.get(id))
@@ -957,11 +947,45 @@ impl History {
                 event.effort.clone_from(&seen.effort);
             }
         }
-        if let Some(previous) = previous.as_ref().filter(|_| !gap) {
-            for (id, seen) in &current {
-                let kind = match previous.get(id) {
-                    None if parked(seen).is_some() => continue,
+        let compare = previous.is_some() && !gap;
+        for (id, seen) in &mut current {
+            let old = previous.as_ref().and_then(|rows| rows.get(id));
+            let parked = seen.thread.as_ref().and_then(|t| resumed.get(t));
+            let prior = old.or(parked);
+            let (wait, another) = Wait::after(prior.and_then(|row| row.wait), seen);
+            seen.wait = wait;
+            self.waits_begun += u64::from(another && previous.is_some());
+
+            // Between two dated questions we know when the second began,
+            // but not when the first ended. Keep what the last pass saw.
+            let between = match (old, seen.since_ms) {
+                (Some(last), Some(at))
+                    if another && last.activity == Activity::Waiting && at > last.read_ms =>
+                {
+                    Between::Questions {
+                        read_ms: last.read_ms,
+                        next_ms: at,
+                    }
+                }
+                (Some(last), _) if !gap && last.read_lately(at_ms) => Between::Observed,
+                // A thread that comes back goes on with its hour, but without
+                // a process it had no state that a pass could read.
+                _ => Between::Gap,
+            };
+            if compare && seen.since_ms.is_none() {
+                seen.since_ms = seen.observed_since(old);
+            }
+            seen.timeline = timeline(prior, seen, at_ms, between);
+            seen.output = match (old, parked) {
+                (Some(old), _) => old.output.clone(),
+                (None, Some(parked)) => parked.output.resumed(),
+                (None, None) => Output::default(),
+            };
+            if compare {
+                let kind = match old {
+                    None if parked.is_some() => continue,
                     None => EventKind::Started,
+                    Some(_) if matches!(between, Between::Questions { .. }) => EventKind::State,
                     Some(old)
                         if old.activity != seen.activity
                             && matches!(seen.activity, Activity::Waiting | Activity::Suspended) =>
@@ -972,6 +996,8 @@ impl History {
                 };
                 self.events.push_front(seen.event(id, kind, at_ms));
             }
+        }
+        if let Some(previous) = previous.as_ref().filter(|_| !gap) {
             let gone = previous
                 .iter()
                 .filter(|(id, seen)| {
@@ -4075,18 +4101,116 @@ mod tests {
 
     /// The first row of the demo after passes that read it as each of
     /// `passes`: when, after a gap or not, its activity and its record of it.
-    fn timeline_of(passes: &[(u64, bool, Activity, Option<u64>)]) -> Vec<(Activity, u64)> {
+    fn after_passes(passes: &[(u64, bool, Activity, Option<u64>)]) -> Snapshot {
         let mut history = History::default();
-        let mut rows = crate::demo::snapshot().agents;
-        rows.truncate(1);
+        let mut snapshot = Snapshot::empty();
+        snapshot
+            .agents
+            .push(crate::demo::snapshot().agents.remove(0));
         for &(at_ms, gap, activity, recorded) in passes {
-            rows[0].activity = activity;
-            rows[0].activity_since_ms = recorded;
-            history.observe(&rows, at_ms, gap, &Held::default(), &Paused::default());
-            history.date(&mut rows);
+            snapshot.captured_at_ms = at_ms;
+            snapshot.agents[0].activity = activity;
+            snapshot.agents[0].activity_since_ms = recorded;
+            history.record(
+                &mut snapshot,
+                &HashMap::new(),
+                gap,
+                &Held::default(),
+                &Paused::default(),
+            );
         }
-        let stretches = rows[0].timeline.iter();
+        snapshot
+    }
+
+    fn stretches(snapshot: &Snapshot) -> Vec<(Activity, u64)> {
+        let stretches = snapshot.agents[0].timeline.iter();
         stretches.map(|s| (s.activity, s.since_ms)).collect()
+    }
+
+    fn timeline_of(passes: &[(u64, bool, Activity, Option<u64>)]) -> Vec<(Activity, u64)> {
+        stretches(&after_passes(passes))
+    }
+
+    #[test]
+    fn two_questions_on_successive_passes_are_two_waits() {
+        use Activity::{Idle, Unknown, Waiting, Working};
+        let snapshot = after_passes(&[
+            (100, false, Idle, Some(10)),
+            (200, false, Waiting, Some(150)),
+            (300, false, Waiting, None),
+            (400, false, Waiting, Some(350)),
+            (500, false, Waiting, Some(350)),
+            (600, false, Working, Some(520)),
+        ]);
+        assert_eq!(
+            stretches(&snapshot),
+            [
+                (Idle, 10),
+                (Waiting, 150),
+                (Unknown, 300),
+                (Waiting, 350),
+                (Working, 520),
+            ]
+        );
+        let events: Vec<_> = snapshot.events.iter().map(|e| (e.kind, e.at_ms)).collect();
+        assert_eq!(events, [(EventKind::State, 400), (EventKind::State, 200)]);
+        assert_eq!(snapshot.waits_begun, 2);
+    }
+
+    #[test]
+    fn a_question_seen_for_one_instant_stays_in_the_history() {
+        use Activity::{Unknown, Waiting, Working};
+        for date in [Some(90), Some(200)] {
+            // The first date can be even earlier than the scan that saw
+            // work. Only the scan at 200 can attest to the first question.
+            let first = [(100, false, Working, Some(50)), (200, false, Waiting, date)];
+            for next in [201, 202, 250] {
+                let mut passes = first.to_vec();
+                passes.extend([
+                    (next, false, Waiting, Some(next)),
+                    (next, false, Waiting, Some(next)),
+                    (400, false, Working, Some(350)),
+                ]);
+                let snapshot = after_passes(&passes);
+                let mut expected = vec![(Working, 50), (Waiting, 200)];
+                if next > 201 {
+                    expected.push((Unknown, 201));
+                }
+                expected.extend([(Waiting, next), (Working, 350)]);
+                assert_eq!(stretches(&snapshot), expected);
+                assert_eq!(snapshot.waits_begun, 2);
+                assert_eq!(snapshot.events.len(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_question_dated_between_scans_splits_a_wait() {
+        use Activity::{Unknown, Waiting};
+        for date in [None, Some(30), Some(50), Some(80), Some(100), Some(201)] {
+            let passes = [(100, false, Waiting, Some(50)), (200, false, Waiting, date)];
+            let snapshot = after_passes(&passes);
+            let start = date.unwrap_or(50).min(50);
+            assert_eq!(stretches(&snapshot), [(Waiting, start)], "{date:?}");
+            assert!(snapshot.events.is_empty(), "{date:?}");
+        }
+        // Without a date for the first question, do not assume there were two.
+        let passes = [
+            (100, false, Waiting, None),
+            (200, false, Waiting, Some(150)),
+        ];
+        let undated = after_passes(&passes);
+        assert_eq!(stretches(&undated), [(Waiting, 100)]);
+        assert!(undated.events.is_empty());
+
+        let passes = [
+            (100, false, Waiting, Some(50)),
+            (200, false, Waiting, Some(200)),
+        ];
+        assert_eq!(
+            timeline_of(&passes),
+            [(Waiting, 50), (Unknown, 100), (Waiting, 200)]
+        );
     }
 
     #[test]
