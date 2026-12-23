@@ -2031,6 +2031,8 @@ impl UiState {
         } else {
             self.usage_hint = None;
             self.pane_hint = None;
+            // An earlier key may still wait for the next frame to give its note.
+            self.fit_check = None;
             self.none_waits = Some(at_ms + 5_000);
         }
     }
@@ -11422,6 +11424,17 @@ mod tests {
             state.usage_hint = None;
             state.pane_hint = None;
             assert!(!footer(&mut state, &s, 100).contains("waiting"), "{press}");
+        }
+        // An earlier key that no frame was drawn for yet has no say either:
+        // the first selection and a pane turned on, where neither fits.
+        for earlier in [KeyCode::Down, KeyCode::Char('c')] {
+            for (width, height) in [(100, 24), (100, 12)] {
+                let mut state = UiState::new();
+                key(&mut state, &s, earlier);
+                key(&mut state, &s, KeyCode::Char('w'));
+                let footer = lines(&render(&s, &mut state, width, height)).pop().unwrap();
+                assert!(footer.contains("shown waiting"), "{earlier:?}: {footer}");
+            }
         }
         // The outcome of a process action stays.
         state.message = Some(("synthetic outcome".into(), NOW + 1_000, Role::Yellow));
