@@ -1369,8 +1369,14 @@ struct SettingLines {
     starts: Vec<usize>,
 }
 
-/// The full-body settings page.
-pub(super) fn draw_settings(buf: &mut Buffer, body: Rect, state: &mut UiState, ctx: &ViewContext) {
+/// At five rows a wrapped value can use both content lines. Return the
+/// primary action for the footer when there is no hint line left.
+pub(super) fn draw_settings(
+    buf: &mut Buffer,
+    body: Rect,
+    state: &mut UiState,
+    ctx: &ViewContext,
+) -> Option<String> {
     let t = ctx.theme;
     let page = &mut state.settings;
     let (outer, content) = panel_rects(body);
@@ -1403,7 +1409,8 @@ pub(super) fn draw_settings(buf: &mut Buffer, body: Rect, state: &mut UiState, c
         }
     }
     let mut rule = true;
-    let mut hints = hint_lines(&page.hints(), width, t, 2);
+    let actions = page.hints();
+    let mut hints = hint_lines(&actions, width, t, 2);
     let SettingLines {
         lines,
         focus,
@@ -1467,6 +1474,7 @@ pub(super) fn draw_settings(buf: &mut Buffer, body: Rect, state: &mut UiState, c
         )));
     }
     bottom_lines.extend(status);
+    let needs_action = hints.is_empty() && !page.saving();
     bottom_lines.extend(hints);
     let bottom = bottom_lines.len();
     let list_h = height.saturating_sub(top.len() + bottom);
@@ -1515,6 +1523,13 @@ pub(super) fn draw_settings(buf: &mut Buffer, body: Rect, state: &mut UiState, c
     } else {
         put(buf, body.x, body.y, width, title, Align::Left);
     }
+    needs_action.then(|| match DEFS[page.selected].kind {
+        _ if page.broken.is_some() => "fix the file".into(),
+        _ if page.editing() => "Enter accept".into(),
+        Kind::ReadOnly => "edit in file".into(),
+        Kind::Choice(_) => "Enter next".into(),
+        _ => format!("{} {}", actions[0].0, actions[0].1),
+    })
 }
 
 #[cfg(test)]

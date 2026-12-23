@@ -3370,6 +3370,7 @@ fn draw(
         (compact, state.layout.spacing.into()),
     );
     let body = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
+    let mut settings_action = None;
     if state.help {
         // A hidden panel must keep the last page the reader actually saw.
         draw_help(buf, body, state, ctx);
@@ -3381,7 +3382,7 @@ fn draw(
         }
         state.placed = None;
         if state.settings.open {
-            settings::draw_settings(buf, body, state, ctx);
+            settings_action = settings::draw_settings(buf, body, state, ctx);
         } else if state.panel != Panel::None {
             draw_panel(buf, body, &view, state, ctx, at_ms, compact);
         } else if compact {
@@ -3418,6 +3419,7 @@ fn draw(
         state,
         ctx,
         compact,
+        settings_action,
     );
     if let Some((rect, lines)) = kill {
         draw_kill(buf, area, rect, &lines, ctx);
@@ -3810,6 +3812,7 @@ fn draw_footer(
     state: &UiState,
     ctx: &ViewContext,
     compact: bool,
+    settings_action: Option<String>,
 ) {
     let t = ctx.theme;
     let s = view.s;
@@ -3821,11 +3824,15 @@ fn draw_footer(
     let mut keys: Vec<(String, String, u8)> = Vec::new();
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
-    let hint = state
-        .usage_hint
+    let hint = settings_action
         .as_ref()
-        .filter(|(_, until)| *until > view.at_ms)
-        .map(|(text, _)| text)
+        .or_else(|| {
+            state
+                .usage_hint
+                .as_ref()
+                .filter(|(_, until)| *until > view.at_ms)
+                .map(|(text, _)| text)
+        })
         .or_else(|| state.pane_hint.as_ref().map(|(_, text, _)| text));
     let overlay = state.help || state.panel != Panel::None;
     let save = if state.kill.is_some() || state.searching || (state.settings.open && !state.help) {
@@ -3850,6 +3857,11 @@ fn draw_footer(
         keys.push(("↑↓".into(), "scroll".into(), 5));
         keys.push(("any key".into(), "close".into(), u8::MAX));
         keys.push(("q".into(), "quit".into(), u8::MAX));
+    } else if settings_action.is_some() && process.is_none() {
+        keys.push(("Esc".into(), String::new(), u8::MAX));
+        if !state.settings.typing() {
+            keys.push(("q".into(), "quit".into(), 9));
+        }
     } else if state.settings.open {
         let editing = state.settings.editing();
         if !state.settings.typing() {
@@ -3862,7 +3874,7 @@ fn draw_footer(
             keys.push(("Esc".into(), "cancel".into(), u8::MAX));
         } else {
             keys.push(("s Esc".into(), "close".into(), u8::MAX));
-            keys.push(("?".into(), "help".into(), u8::MAX));
+            keys.push(("?".into(), "help".into(), 9));
         }
     } else if state.searching {
         let query = format!("{}▏", clean(&state.filter));
