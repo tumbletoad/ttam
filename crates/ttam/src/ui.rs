@@ -16527,6 +16527,7 @@ mod tests {
     }
 
     /// Beside short paths PROJECT has the cells its branches use, and no more.
+    /// It gives them back before it leaves.
     #[test]
     fn short_paths_leave_room_for_their_branches() {
         let c = ctx(Palette::Dark, false);
@@ -16542,9 +16543,13 @@ mod tests {
                 agent.branch = Some(branch.into());
             }
             let view = View::build(&s, "", NOW);
-            let plans = (60..=330).map(|inner| plan_columns(&view, &c, inner, 1));
-            let mut plans = plans.skip_while(|plan| plan.width(Col::Surface) == 0);
-            assert_eq!(plans.next().unwrap().width(Col::Project), cells, "{branch}");
+            let least = |col| {
+                let mut plans = (0..=330).map(|inner| plan_columns(&view, &c, inner, 1));
+                let plan = plans.find(|plan| plan.width(col) > 0).unwrap();
+                plan.width(Col::Project)
+            };
+            let has = [Col::Project, Col::Surface].map(least);
+            assert_eq!(has, [7, cells], "{branch}");
         }
     }
 

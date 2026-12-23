@@ -1,7 +1,10 @@
 //! What PROJECT says: a session's folder, and beside it the Git branch.
 
 use super::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Bound,
+};
 
 /// The cells for a folder's name or a branch that is not whole. PROJECT has
 /// them for both in its [`columns::PROJECT_MAX`].
@@ -11,23 +14,25 @@ const PART_MIN: usize = 9;
 /// one of them too.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Folders {
-    /// Each with the branches checked out there.
-    all: BTreeMap<String, BTreeSet<String>>,
-    /// How many of them end in these last parts of a path.
-    ends: HashMap<String, usize>,
+    /// Each by its path [`from_end`], so the one that ends most like it is
+    /// beside it.
+    all: BTreeMap<String, Folder>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Folder {
+    /// Its path made [`plain`].
+    path: String,
+    /// Those checked out there.
+    branches: BTreeSet<String>,
 }
 
 impl Folders {
     /// Adds a folder by its [`short_path`].
     pub(super) fn add(&mut self, path: &str, branch: Option<&str>) {
-        let path = plain(path);
-        if !self.all.contains_key(&path) {
-            for end in ends(&path) {
-                *self.ends.entry(end.to_owned()).or_default() += 1;
-            }
-        }
-        let branches = self.all.entry(path).or_default();
-        branches.extend(branch.map(clean));
+        let folder = self.all.entry(from_end(path)).or_default();
+        folder.path = plain(path);
+        folder.branches.extend(branch.map(clean));
     }
 
     /// A folder and its branch in at most `width` cells with the space between
@@ -61,10 +66,9 @@ impl Folders {
     /// The fewest cells in which each branch reads as it does in `width`.
     pub(super) fn least(&self, width: usize) -> usize {
         let said = |width| {
-            let rows = self.all.iter().flat_map(|(path, branches)| {
-                branches
-                    .iter()
-                    .map(move |branch| self.text(path, Some(branch), width))
+            let rows = self.all.values().flat_map(|folder| {
+                let branches = folder.branches.iter();
+                branches.map(|branch| self.text(&folder.path, Some(branch), width))
             });
             rows.collect::<Vec<_>>()
         };
@@ -101,8 +105,18 @@ impl Folders {
     /// parents where two have the same.
     fn name<'a>(&self, path: &'a str) -> &'a str {
         let path = path.trim_end_matches(['/', '\\']);
-        let shared = |end: &&str| self.ends.get(&plain(end)).is_some_and(|count| *count > 1);
-        ends(path).find(|end| !shared(end)).unwrap_or(path)
+        let key = from_end(path);
+        let own = Bound::Excluded(key.as_str());
+        let before = self
+            .all
+            .range::<str, _>((Bound::Unbounded, own))
+            .next_back();
+        let after = self.all.range::<str, _>((own, Bound::Unbounded)).next();
+        let shared = before.into_iter().chain(after).map(|(other, _)| {
+            let parts = key.split_inclusive('/').zip(other.split_inclusive('/'));
+            parts.take_while(|(one, two)| one == two).count()
+        });
+        ends(path).nth(shared.max().unwrap_or(0)).unwrap_or(path)
     }
 
     /// Whether the end of another folder's path reads as this `cut` too, with
@@ -112,7 +126,8 @@ impl Folders {
         let Some((start, end)) = cut.split_once('…') else {
             return false;
         };
-        let others = self.all.keys().filter(|other| **other != path);
+        let others = self.all.values().map(|folder| &folder.path);
+        let others = others.filter(|other| **other != path);
         let mut others = others.filter_map(|other| other.strip_suffix(end));
         others.any(|other| {
             let mut parts = other.match_indices('/').map(|(at, _)| &other[at + 1..]);
@@ -132,6 +147,12 @@ fn ends(path: &str) -> impl Iterator<Item = &str> {
 /// A path by which two folders are compared: Windows takes both separators.
 fn plain(path: &str) -> String {
     path.trim_end_matches(['/', '\\']).replace('\\', "/")
+}
+
+/// The parts of a [`plain`] path from its last one on, each with a `/`.
+fn from_end(path: &str) -> String {
+    let path = plain(path);
+    path.rsplit('/').flat_map(|part| [part, "/"]).collect()
 }
 
 /// A branch in at most `width` cells: whole, or its last part, `…/fix-login`,
@@ -192,6 +213,9 @@ mod tests {
             // Neither takes more than half from the other.
             (5, "fix/pairing", 19, "proj…1416 …/pairing"),
             (5, "main", 19, "projec…e-c1416 main"),
+            (5, "main", 14, "proj…1416 main"),
+            // In fewer cells nobody knows it.
+            (5, "main", 13, "~/w/p…c1416 …"),
         ] {
             assert_eq!(said(&table, paths[index], branch, width), shown, "{width}");
         }
