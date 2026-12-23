@@ -1,4 +1,4 @@
-//! PLAN as blocks: one per account, in columns and bands. A block's head
+//! PLAN as blocks: one per account, stacked in columns. A block's head
 //! names the account and says its state; a line per limit has the same
 //! slots in every block, so the meters stand under each other.
 
@@ -9,6 +9,7 @@ use super::plan::{
     window_lag, window_state, windows_of,
 };
 use super::*;
+use std::cmp::Reverse;
 use ttam_core::model::HomeInfo;
 
 /// The cells of a limit line beside its label: mark 2, then 1, meter 10,
@@ -208,11 +209,15 @@ impl Block {
         self.limits.iter().map(|l| tw(&l.label)).max().unwrap_or(0)
     }
 
-    pub(super) fn height(&self, width: usize) -> usize {
+    /// The rows of all but the reason.
+    fn fixed_height(&self) -> usize {
         1 + self.limits.len()
             + usize::from(self.own.is_some())
             + usize::from(!self.extras.is_empty())
-            + self.reason_rows(width).len()
+    }
+
+    pub(super) fn height(&self, width: usize) -> usize {
+        self.fixed_height() + self.reason_rows(width).len()
     }
 
     /// The reason wrapped at spaces to rows of `width` cells, its last row
@@ -458,10 +463,33 @@ fn widest(blocks: &[Block]) -> usize {
     (longest + 1 + OUT).max(SLOT) + LINE
 }
 
+/// Which blocks each column has, from top to bottom: the tallest first, each
+/// to the column that is the shortest so far, so that the pane takes few rows.
+/// Within a column, and from each column's first to the next one's, the blocks
+/// keep their order.
+fn stacks(heights: &[usize], columns: usize) -> Vec<Vec<usize>> {
+    let mut tallest: Vec<usize> = (0..heights.len()).collect();
+    tallest.sort_by_key(|&block| Reverse(heights[block]));
+    let mut stacks = vec![(0, Vec::new()); columns];
+    for block in tallest {
+        if let Some((height, blocks)) = stacks.iter_mut().min_by_key(|(height, _)| *height) {
+            *height += heights[block];
+            blocks.push(block);
+        }
+    }
+    let mut stacks: Vec<_> = stacks.into_iter().map(|(_, blocks)| blocks).collect();
+    for blocks in &mut stacks {
+        blocks.sort_unstable();
+    }
+    stacks.sort_unstable();
+    stacks
+}
+
 /// The blocks of a pane and where they stand.
 pub(super) struct PlanPane {
     pub(super) blocks: Vec<Block>,
-    pub(super) columns: usize,
+    /// The blocks of each column, from top to bottom.
+    columns: Vec<Vec<usize>>,
     /// Every block's width.
     pub(super) width: usize,
 }
@@ -473,101 +501,79 @@ impl PlanPane {
         let blocks: Vec<Block> = accounts.iter().map(|a| Block::of(a, at_ms, t)).collect();
         let columns = columns(blocks.len(), inner, natural(&blocks));
         let share = inner.saturating_sub(GAP * (columns - 1)) / columns;
+        // Without the reasons: one that comes and goes moves no block to
+        // another column.
+        let heights: Vec<usize> = blocks.iter().map(Block::fixed_height).collect();
         Self {
-            columns,
+            columns: stacks(&heights, columns),
             width: share.min(widest(&blocks)),
             blocks,
         }
     }
 
-    /// Each band's height: its tallest block.
-    pub(super) fn bands(&self) -> Vec<usize> {
-        self.blocks
-            .chunks(self.columns)
-            .map(|band| band.iter().map(|b| b.height(self.width)).max().unwrap_or(0))
-            .collect()
-    }
-
-    /// The pane's height in rows, with its borders, and the rules between
-    /// bands while `rules`.
+    /// The pane's height in rows, with its borders, and with the rules between
+    /// the blocks of a column while `rules`.
     pub(super) fn height(&self, rules: bool) -> usize {
-        let bands = self.bands();
-        2 + bands.iter().sum::<usize>()
-            + if rules {
-                bands.len().saturating_sub(1)
-            } else {
-                0
-            }
+        let column = |blocks: &Vec<usize>| {
+            let rows = blocks.iter().map(|&b| self.blocks[b].height(self.width));
+            rows.sum::<usize>() + usize::from(rules) * blocks.len().saturating_sub(1)
+        };
+        2 + self.columns.iter().map(column).max().unwrap_or(0)
     }
 
-    /// Draw the pane in `rect`, with the rules between bands while `rules`.
-    /// A rule between columns stands only between two blocks.
-    /// `more` goes on the lower border.
+    /// Draw the pane in `rect`, with a rule between two columns and, while
+    /// `rules`, between two blocks of one. `more` goes on the lower border.
     pub(super) fn draw(&self, buf: &mut Buffer, rect: Rect, rules: bool, more: Line<'_>, t: Theme) {
         let inner = card_inner(rect);
         card_block(t, card_title(t, "PLAN", None), Role::Track)
             .title_bottom(more)
             .render(rect, buf);
         let step = self.width + GAP;
-        let bottom = inner.y + inner.height;
-        // Each band's first row, height and number of blocks.
-        let mut bands = Vec::new();
-        let mut y = inner.y;
-        for (band, height) in self.blocks.chunks(self.columns).zip(self.bands()) {
-            if y > inner.y && rules {
-                y += 1;
-            }
-            for (index, block) in band.iter().enumerate() {
-                let x = inner.x + (index * step) as u16;
-                for (row, line) in block.lines(self.width, t).into_iter().enumerate() {
-                    let at = y + row as u16;
-                    if at < bottom {
-                        put(buf, x, at, self.width, line, Align::Left);
-                    }
-                }
-            }
-            bands.push((y, height as u16, band.len()));
-            y += height as u16;
-        }
+        let [bottom, right] = [
+            inner.y + inner.height,
+            rect.x + rect.width.saturating_sub(1),
+        ];
         let style = t.s(Role::Track);
-        let mut set = |x: u16, y: u16, symbol: &str| {
-            if x < rect.x + rect.width && y < rect.y + rect.height {
-                buf[(x, y)].set_symbol(symbol).set_style(style);
-            }
+        // The rule before column `c`, in the middle of the gap, or the border.
+        let edge = |c: usize| match c {
+            0 => rect.x,
+            c if c < self.columns.len() => inner.x + (c * step - 2) as u16,
+            _ => right,
         };
-        // The rule before column `c`, in the middle of the gap.
-        let rule = |c: usize| inner.x + (c * step - 2) as u16;
-        let right = rect.x + rect.width.saturating_sub(1);
-        for (index, &(top, height, count)) in bands.iter().enumerate() {
-            for c in 1..count {
-                if index == 0 {
-                    set(rule(c), rect.y, "┬");
-                }
-                for y in top..(top + height).min(bottom) {
-                    set(rule(c), y, "│");
-                }
+        for x in (1..self.columns.len()).map(edge).filter(|&x| x < right) {
+            buf[(x, rect.y)].set_symbol("┬").set_style(style);
+            for y in inner.y..bottom {
+                buf[(x, y)].set_symbol("│").set_style(style);
             }
-            let y = top + height;
-            if let Some(&(_, _, below)) = bands.get(index + 1)
-                && rules
-                && y < bottom
-            {
-                set(rect.x, y, "├");
-                for x in rect.x + 1..right {
-                    set(x, y, "─");
-                }
-                set(right, y, "┤");
-                for c in 1..count {
-                    set(rule(c), y, if c < below { "┼" } else { "┴" });
-                }
+            // Not over the note.
+            if buf[(x, bottom)].symbol() == "─" {
+                buf[(x, bottom)].set_symbol("┴").set_style(style);
             }
         }
-        if let Some(&(_, _, count)) = bands.last() {
-            let y = rect.y + rect.height.saturating_sub(1);
-            for x in (1..count).map(rule) {
-                // Not over the note.
-                if x < right && buf[(x, y)].symbol() == "─" {
-                    buf[(x, y)].set_symbol("┴").set_style(style);
+        for (c, blocks) in self.columns.iter().enumerate() {
+            let x = inner.x + (c * step) as u16;
+            let mut y = inner.y;
+            for (nth, &block) in blocks.iter().enumerate() {
+                if nth > 0 && rules && y < bottom {
+                    let (from, to) = (edge(c), edge(c + 1));
+                    // The rule of the column before can end here too.
+                    let joint = if buf[(from, y)].symbol() == "┤" {
+                        "┼"
+                    } else {
+                        "├"
+                    };
+                    buf[(from, y)].set_symbol(joint).set_style(style);
+                    for x in from + 1..to {
+                        buf[(x, y)].set_symbol("─").set_style(style);
+                    }
+                    buf[(to, y)].set_symbol("┤").set_style(style);
+                    y += 1;
+                }
+                for line in self.blocks[block].lines(self.width, t) {
+                    if y < bottom {
+                        put(buf, x, y, self.width, line, Align::Left);
+                    }
+                    y += 1;
                 }
             }
         }
@@ -630,6 +636,38 @@ mod tests {
     }
 
     #[test]
+    fn the_blocks_stack_in_few_rows_and_keep_their_order() {
+        // The demo's four accounts in three columns and in two.
+        assert_eq!(stacks(&[5, 3, 4, 6], 3), [vec![0], vec![1, 2], vec![3]]);
+        assert_eq!(stacks(&[5, 3, 4, 6], 2), [[0, 2], [1, 3]]);
+        assert_eq!(stacks(&[4; 5], 3), [vec![0, 3], vec![1, 4], vec![2]]);
+        // Never more rows than with the blocks side by side in listed order.
+        for count in 1..=6 {
+            for code in 0..5_usize.pow(count) {
+                let heights: Vec<usize> =
+                    (0..count).map(|n| 2 + code / 5_usize.pow(n) % 5).collect();
+                for columns in 1..=heights.len().min(4) {
+                    let stacks = stacks(&heights, columns);
+                    let mut all: Vec<usize> = stacks.concat();
+                    all.sort_unstable();
+                    assert!(
+                        all.into_iter().eq(0..heights.len()),
+                        "{heights:?}: {stacks:?}"
+                    );
+                    assert!(stacks.iter().all(|s| s.is_sorted()) && stacks.is_sorted());
+                    let rows =
+                        |stack: &Vec<usize>| stack.iter().map(|&b| heights[b]).sum::<usize>();
+                    let bands = heights
+                        .chunks(columns)
+                        .map(|band| band.iter().max().unwrap());
+                    let rows = stacks.iter().map(rows).max().unwrap();
+                    assert!(rows <= bands.sum(), "{heights:?} in {columns}: {stacks:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn blocks_take_their_share_up_to_their_widest_and_no_line_is_wider() {
         for s in [snapshot_at(NOW), with_providers_at(NOW)] {
             let accounts = accounts(&s.account_usage, &s.homes);
@@ -639,7 +677,7 @@ mod tests {
                 let area = Rect::new(0, 0, terminal as u16 - 2, pane.height(true) as u16);
                 let mut buf = Buffer::empty(area);
                 pane.draw(&mut buf, area, true, Line::default(), t());
-                let (columns, width) = (pane.columns, pane.width);
+                let (columns, width) = (pane.columns.len(), pane.width);
                 let widest = widest(&pane.blocks);
                 let used = columns * width + GAP * (columns - 1);
                 // At their widest, or sharing the width with less than a
@@ -647,17 +685,19 @@ mod tests {
                 assert!(used <= inner, "{terminal}");
                 assert!(width == widest || inner - used < columns, "{terminal}");
                 assert!(width <= widest, "{terminal}");
-                // A rule between columns stands only between two blocks.
-                let mut y = 1;
-                for (band, height) in pane.blocks.chunks(columns).zip(pane.bands()) {
-                    for row in y..y + height {
-                        let rules = (3..area.width - 1)
-                            .map(|x| &buf[(x, row as u16)])
-                            .filter(|c| c.symbol() == "│" && Some(c.fg) == t().color(Role::Track))
-                            .count();
-                        assert_eq!(rules, band.len() - 1, "{terminal}: row {row}");
-                    }
-                    y += height + 1;
+                // Each account's head stands once, under its column's others.
+                for (c, blocks) in pane.columns.iter().enumerate() {
+                    let x = (2 + c * (width + GAP)) as u16;
+                    let heads: Vec<String> = (1..area.height - 1)
+                        .filter(|&y| buf[(x, y)].symbol() == "▍")
+                        .map(|y| (x + 1..x + 5).map(|x| buf[(x, y)].symbol()).collect())
+                        .collect();
+                    let names = blocks
+                        .iter()
+                        .map(|&b| words(&pane.blocks[b].head(width, t())));
+                    let names: Vec<String> =
+                        names.map(|n| n.chars().skip(1).take(4).collect()).collect();
+                    assert_eq!(heads, names, "{terminal}: column {c}");
                 }
                 for block in &pane.blocks {
                     for line in block.lines(width, t()) {

@@ -4718,7 +4718,7 @@ fn draw_dashboard(
     let a = body.height;
     let accounts = accounts(&s.account_usage, &s.homes);
     let plan = blocks::PlanPane::of(&accounts, w.saturating_sub(4) as usize, at_ms, t);
-    let plan_rules = plan.bands().len().saturating_sub(1) as u16;
+    let plan_rules = (plan.height(true) - plan.height(false)) as u16;
     let has_rows = view.agent_rows > 0;
     let table_nat = if has_rows {
         4 + view.rows.len() as u16
@@ -4812,7 +4812,7 @@ fn draw_dashboard(
     }
     let mut spare = a.saturating_sub(used);
     // What is left goes to decoration and then to more of the same panes:
-    // the rules between PLAN's bands, a line under the summary bar and the
+    // the rules between PLAN's blocks, a line under the summary bar and the
     // gaps between the table's groups, then more events.
     let rules = sizes[Pane::Plan as usize].is_some() && plan_rules <= spare;
     if rules {
@@ -11015,7 +11015,7 @@ mod tests {
 
     #[test]
     fn events_show_fewer_events_before_they_are_dropped() {
-        // Three Claude homes and a Codex home make PLAN two bands tall.
+        // Three Claude homes and a Codex home make PLAN two blocks tall.
         let mut s = demo();
         let claude = s.account_usage[0].clone();
         let codex = s.account_usage[2].clone();
@@ -11274,7 +11274,7 @@ mod tests {
         assert!(agy.contains("week · Gemini  30%"), "{agy}");
     }
 
-    /// PLAN gives up the rules between its bands before it goes, and the
+    /// PLAN gives up the rules between its blocks before it goes, and the
     /// group lines carry the usage with it and without it.
     #[test]
     fn plan_gives_up_its_band_rules_first_and_then_its_place() {
@@ -12441,9 +12441,9 @@ mod tests {
         key(&mut state, &s, KeyCode::Esc);
         assert_eq!(state.panel, Panel::None);
         assert!(state.selected_id.is_some(), "closing keeps the selection");
-        // At 160x55 EVENTS outranks DETAILS, so the card is clipped. With
+        // At 160x51 EVENTS outranks DETAILS, so the card is clipped. With
         // EVENTS hidden it fits whole under the table.
-        let t = text(&render(&s, &mut state, 160, 55));
+        let t = text(&render(&s, &mut state, 160, 51));
         assert!(
             t.contains("DETAILS · Debug Bluetooth pairing")
                 && t.contains("Enter: full view ↓")
@@ -12451,7 +12451,7 @@ mod tests {
             "{t}"
         );
         key(&mut state, &s, KeyCode::Char('e'));
-        let t = text(&render(&s, &mut state, 160, 55));
+        let t = text(&render(&s, &mut state, 160, 51));
         assert!(
             t.contains("DETAILS · Debug Bluetooth pairing")
                 && !t.contains("Enter: full view ↓")
@@ -12769,7 +12769,7 @@ mod tests {
         head.into_iter().map(|s| s.text).collect()
     }
 
-    /// PLAN alone at width `w`, with the rules between its bands.
+    /// PLAN alone at width `w`, with the rules between its blocks.
     fn plan_buffer(s: &Snapshot, w: u16) -> Buffer {
         let accounts = accounts(&s.account_usage, &s.homes);
         let t = Theme::new(Palette::Dark);
@@ -15002,7 +15002,7 @@ mod tests {
                         .iter()
                         .filter(|row| row.chars().all(|c| c == ' ' || c == '│'))
                         .count();
-                    // The rules between PLAN's bands are decoration: their
+                    // The rules between PLAN's blocks are decoration: their
                     // rows are free for content too.
                     let rules = rows
                         .iter()
@@ -15011,7 +15011,7 @@ mod tests {
                     let free = blank + rules;
                     let placed = state.placed.expect("a dashboard");
                     let card = |lines: usize, max: usize| lines.min(max) + usize::from(lines > max);
-                    // PLAN without the rules between its bands.
+                    // PLAN without the rules between its blocks.
                     let accounts = accounts(&s.account_usage, &s.homes);
                     let theme = Theme::new(Palette::Dark);
                     let inner = usize::from(w).saturating_sub(6);
@@ -16508,7 +16508,9 @@ mod tests {
             };
             let mut state = UiState::new();
             select(&mut state, &s, "Garden planner");
-            for (width, height) in [(114, 20), (118, 33), (120, 33)] {
+            // Without PLAN and with it.
+            for (width, height, plan) in [(114, 20, false), (118, 31, true), (120, 31, true)] {
+                state.shown.plan = plan;
                 let frame = text(&render(&s, &mut state, width, height));
                 assert!(!frame.contains("window    "), "{frame}");
                 let context = frame
@@ -16717,11 +16719,11 @@ mod tests {
         s.agents[1].parent_id = Some(s.agents[0].id.clone());
         let mut state = UiState::new();
         state.filter = "session-01".into();
-        let together = text(&render(&s, &mut state, 120, 24));
+        let together = session_rows(&render(&s, &mut state, 120, 24)).join("\n");
         assert!(together.contains("session-00") && together.contains("└─ session-01"));
 
         s.agents[1].home_id = "another-home".into();
-        let apart = text(&render(&s, &mut state, 120, 24));
+        let apart = session_rows(&render(&s, &mut state, 120, 24)).join("\n");
         assert!(apart.contains("session-01") && !apart.contains("session-00"));
     }
 
