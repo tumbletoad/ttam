@@ -2797,47 +2797,73 @@ impl Budget {
     }
 }
 
+/// Recovering context from older transcript records must not prevent
+/// verification of another session's children. Each allowance covers
+/// all streams in the home for this pass.
+#[derive(Default)]
 struct StartupBudget {
-    remaining: usize,
-    deadline: Instant,
+    headers: Allowance,
+    history: Allowance,
 }
-impl Default for StartupBudget {
+
+struct Allowance {
+    remaining: usize,
+    time: Duration,
+}
+
+impl Default for Allowance {
     fn default() -> Self {
         Self {
             remaining: STARTUP_BYTES,
-            deadline: Instant::now() + STARTUP_TIME,
+            time: STARTUP_TIME,
         }
     }
 }
-#[derive(Clone, Copy)]
-enum HeaderStop {
-    Bytes,
-    Deadline,
+
+impl Allowance {
+    /// Charge only the time spent on this kind of read, including decoding.
+    /// Two deadlines set at the start of the pass would expire together.
+    fn spend<T>(&mut self, work: impl FnOnce(&mut TimedRead) -> T) -> T {
+        let start = Instant::now();
+        let mut read = TimedRead {
+            remaining: self.remaining,
+            deadline: start + self.time,
+        };
+        let result = work(&mut read);
+        self.time = self.time.saturating_sub(start.elapsed());
+        self.remaining = read.remaining;
+        result
+    }
 }
+
+struct TimedRead {
+    remaining: usize,
+    deadline: Instant,
+}
+
+impl TimedRead {
+    fn exhausted(&self) -> bool {
+        self.remaining == 0 || Instant::now() >= self.deadline
+    }
+}
+
 struct HeaderReader<'a> {
     file: &'a mut File,
-    startup: &'a mut StartupBudget,
+    budget: &'a mut TimedRead,
     bytes: usize,
-    stop: Option<HeaderStop>,
+    deferred: bool,
 }
 impl Read for HeaderReader<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        let stop = if self.startup.remaining == 0 {
-            Some(HeaderStop::Bytes)
-        } else if Instant::now() >= self.startup.deadline {
-            Some(HeaderStop::Deadline)
-        } else {
-            None
-        };
-        if let Some(stop) = stop {
-            self.stop = Some(stop);
+        if self.budget.exhausted() {
+            self.deferred = true;
             return Err(std::io::Error::other(
                 "bounded Claude identity probe deferred",
             ));
         }
-        let take = buffer.len().min(self.startup.remaining);
+        let take = buffer.len().min(self.budget.remaining);
         let bytes = self.file.read(&mut buffer[..take])?;
-        self.startup.remaining -= bytes;
+        self.budget.remaining -= bytes;
         self.bytes += bytes;
         Ok(bytes)
     }
@@ -3177,7 +3203,7 @@ struct Stream {
     message_order: u64,
     identity_unknown_len: Option<u64>,
     /// The original header can never yield identity: 64 complete records
-    /// without it, or more than the whole startup allowance. Appends do not
+    /// without it, or more than the whole header allowance. Appends do not
     /// change that, so the file is not probed again until it is replaced.
     identity_unknown: bool,
     /// Newest compaction boundary in the observed range.
@@ -3509,7 +3535,9 @@ impl Stream {
         let baseline_end = *self.baseline_end.get_or_insert(meta.len());
         if !matches!(self.kind, StreamKind::Journal) {
             if matches!(self.kind, StreamKind::Transcript) && self.state.first_at.is_none() {
-                self.probe_identity(&mut file, meta.len(), startup, out);
+                startup
+                    .headers
+                    .spend(|budget| self.probe_identity(&mut file, meta.len(), budget, out));
             }
             // Original child identity has a separate streaming probe. Activity
             // and usage always start from the recent bounded observation range.
@@ -3604,7 +3632,9 @@ impl Stream {
             // attachments) are not current context.
             let need_context = !self.sample_context || self.current_context().is_none();
             if need_context || !self.model_current() {
-                if self.bootstrap_search(&mut file, from, need_context, startup, out) {
+                if startup.history.spend(|budget| {
+                    self.bootstrap_search(&mut file, from, need_context, budget, out)
+                }) {
                     self.bootstrap_from = None;
                 }
             } else {
@@ -3621,14 +3651,14 @@ impl Stream {
     /// search for context ends at the first compaction boundary, because
     /// everything before a boundary is older than it; the search for a model
     /// ends at one newer than the marked model. What it finds counts only
-    /// once it completes. Returns false when deferred by the shared startup
+    /// once it completes. Returns false when deferred by the shared history
     /// budget, so the next cycle can retry from the start.
     fn bootstrap_search(
         &mut self,
         file: &mut File,
         before: u64,
         need_context: bool,
-        startup: &mut StartupBudget,
+        budget: &mut TimedRead,
         out: &mut ProviderResult,
     ) -> bool {
         let floor = before.saturating_sub(BOOTSTRAP_SEARCH_BYTES);
@@ -3647,10 +3677,10 @@ impl Stream {
         let mut buffer = vec![0_u8; BOOTSTRAP_CHUNK];
         let mut read_error = false;
         while end > floor && (!found_context || need_model) {
-            if startup.remaining == 0 || Instant::now() >= startup.deadline {
+            if budget.exhausted() {
                 warn(
                     out,
-                    "bootstrap context search deferred by the 16 MiB/100 ms startup budget; context may stay unknown until the next call",
+                    "bootstrap context search deferred by the 16 MiB/100 ms history budget. Context or model may remain unknown",
                 );
                 // What it found is dropped: an unfinished search exports
                 // nothing.
@@ -3658,7 +3688,7 @@ impl Stream {
             }
             let take = ((end - floor) as usize)
                 .min(BOOTSTRAP_CHUNK)
-                .min(startup.remaining);
+                .min(budget.remaining);
             let start = end - take as u64;
             if file.seek(SeekFrom::Start(start)).is_err()
                 || file.read_exact(&mut buffer[..take]).is_err()
@@ -3666,7 +3696,7 @@ impl Stream {
                 read_error = true;
                 break;
             }
-            startup.remaining -= take;
+            budget.remaining -= take;
             let mut data = Vec::with_capacity(take + carry.len());
             data.extend_from_slice(&buffer[..take]);
             data.extend_from_slice(&carry);
@@ -3815,17 +3845,15 @@ impl Stream {
         &mut self,
         file: &mut File,
         len: u64,
-        startup: &mut StartupBudget,
+        budget: &mut TimedRead,
         out: &mut ProviderResult,
     ) {
+        const DEFERRED: &str = "child original-header probe deferred by the 16 MiB/100 ms identity budget. Identity remains unknown";
         if self.identity_unknown || self.identity_unknown_len == Some(len) {
             return;
         }
-        if startup.remaining == 0 || Instant::now() >= startup.deadline {
-            warn(
-                out,
-                "child original-header probe deferred by 16 MiB/100 ms startup budget; identity remains unknown",
-            );
+        if budget.exhausted() {
+            warn(out, DEFERRED);
             return;
         }
         if file.seek(SeekFrom::Start(0)).is_err() {
@@ -3835,9 +3863,9 @@ impl Stream {
             8192,
             HeaderReader {
                 file,
-                startup,
+                budget,
                 bytes: 0,
-                stop: None,
+                deferred: false,
             },
         );
         let mut found = None;
@@ -3875,24 +3903,21 @@ impl Stream {
             }
         }
         let read = reader.get_ref().bytes;
-        let stop = reader.get_ref().stop;
+        let deferred = reader.get_ref().deferred;
         drop(reader);
         if let Some((at, session, agent, parent)) = found {
             self.state.first_at = Some(at);
             self.state.session = session;
             self.state.agent_id = agent;
             self.state.parent_agent_id = parent;
-        } else if stop.is_some() {
+        } else if deferred {
             // A single >16 MiB original header cannot become a permanent I/O
             // tax, also not while the file grows. Smaller deferred probes
             // retry on a later cycle.
             if read >= STARTUP_BYTES {
                 self.identity_unknown = true;
             }
-            warn(
-                out,
-                "child original-header probe deferred by 16 MiB/100 ms startup budget; identity remains unknown",
-            );
+            warn(out, DEFERRED);
         } else {
             // 64 complete records without identity stay so; a short or
             // partly written header is probed again once the file grows.
@@ -5790,10 +5815,7 @@ mod tests {
         let mut collector = observed_then_evicted(&path, &assistant("first", 100));
         append(&path, &boundary(3000, 777));
         append(&path, &filler(3100, 96 * 1024));
-        collector.startup = StartupBudget {
-            remaining: 0,
-            deadline: Instant::now() + BYTE_TEST_DEADLINE,
-        };
+        collector.startup = history_budget(0);
         let deferred = collector.scan(
             &path,
             StreamKind::Transcript,
@@ -5856,10 +5878,7 @@ mod tests {
         );
         assert_eq!(data.usage.context_tokens, Some(380));
         assert_eq!(data.model.as_deref(), Some("synthetic-model"));
-        assert_eq!(
-            collector.startup.remaining, STARTUP_BYTES,
-            "nothing searched"
-        );
+        assert_eq!(collector.startup.bytes_read(), 0, "nothing searched");
     }
 
     #[test]
@@ -5879,12 +5898,8 @@ mod tests {
         append(&path, &assistant("later", 300));
         append(&path, &filler(3100, 96 * 1024));
         let mut out = ProviderResult::default();
-        let exhausted = || StartupBudget {
-            remaining: 0,
-            deadline: Instant::now() + BYTE_TEST_DEADLINE,
-        };
         for generation in [2, 3] {
-            collector.startup = exhausted();
+            collector.startup = history_budget(0);
             let deferred = collector.scan(
                 &path,
                 StreamKind::Transcript,
@@ -5982,10 +5997,15 @@ mod tests {
         }
     }
 
-    fn exhausted_startup() -> StartupBudget {
-        StartupBudget {
-            remaining: 0,
-            deadline: Instant::now() + BYTE_TEST_DEADLINE,
+    fn history_budget(bytes: usize) -> StartupBudget {
+        let mut budget = roomy_startup();
+        budget.history.remaining = bytes;
+        budget
+    }
+
+    impl StartupBudget {
+        fn bytes_read(&self) -> usize {
+            (STARTUP_BYTES - self.headers.remaining) + (STARTUP_BYTES - self.history.remaining)
         }
     }
 
@@ -6008,12 +6028,7 @@ mod tests {
             assert_eq!(stream.data().usage.context_tokens, Some(101));
             append(&path, &boundary(3000, 777));
             append(&path, &filler(3100, 96 * 1024));
-            stream.update_scoped(
-                &path,
-                &mut small_share(),
-                &mut exhausted_startup(),
-                &mut out,
-            );
+            stream.update_scoped(&path, &mut small_share(), &mut history_budget(0), &mut out);
             let pending = stream.data();
             assert!(pending.history_omitted);
             assert_eq!(pending.usage.context_tokens, None);
@@ -6030,13 +6045,11 @@ mod tests {
         }
     }
 
-    /// Enough startup allowance and time for a whole 4 MiB search, also on a
-    /// loaded machine.
     fn roomy_startup() -> StartupBudget {
-        StartupBudget {
-            remaining: STARTUP_BYTES,
-            deadline: Instant::now() + BYTE_TEST_DEADLINE,
-        }
+        let mut budget = StartupBudget::default();
+        budget.headers.time = BYTE_TEST_DEADLINE;
+        budget.history.time = BYTE_TEST_DEADLINE;
+        budget
     }
 
     #[test]
@@ -6117,13 +6130,10 @@ mod tests {
             append(&path, &burst.concat());
             // Enough for the two chunks that reach the replayed call, not
             // for the newest one.
-            let mut short = StartupBudget {
-                remaining: 160 * 1024,
-                deadline: Instant::now() + BYTE_TEST_DEADLINE,
-            };
+            let mut short = history_budget(160 * 1024);
             stream.update_scoped(&path, &mut small_share(), &mut short, &mut out);
             assert!(stream.bootstrap_from.is_some(), "the search was deferred");
-            assert_eq!(short.remaining, 0);
+            assert_eq!(short.history.remaining, 0);
             let pending = stream.data();
             assert_eq!(pending.model, None);
             assert_eq!(pending.effort, None);
@@ -6496,12 +6506,8 @@ mod tests {
         .unwrap();
         let mut collector = ClaudeCollector::new();
         let mut out = ProviderResult::default();
-        let fresh = || StartupBudget {
-            remaining: STARTUP_BYTES,
-            deadline: Instant::now() + BYTE_TEST_DEADLINE,
-        };
         for path in [&never, &known] {
-            collector.startup = fresh();
+            collector.startup = roomy_startup();
             collector.scan(
                 path,
                 StreamKind::Transcript,
@@ -6510,14 +6516,14 @@ mod tests {
                 &mut out,
             );
             assert!(
-                collector.startup.remaining < STARTUP_BYTES,
+                collector.startup.headers.remaining < STARTUP_BYTES,
                 "first probe reads"
             );
         }
         // Eviction drops the streams but not what their headers showed.
         collector.streams.clear();
         for (path, identity) in [(&never, None), (&known, Some(2000))] {
-            collector.startup = fresh();
+            collector.startup = roomy_startup();
             let data = collector.scan(
                 path,
                 StreamKind::Transcript,
@@ -6525,10 +6531,7 @@ mod tests {
                 &mut Budget::default(),
                 &mut out,
             );
-            assert_eq!(
-                collector.startup.remaining, STARTUP_BYTES,
-                "no second probe"
-            );
+            assert_eq!(collector.startup.bytes_read(), 0, "no second probe");
             assert_eq!(data.first_at, identity);
         }
         // With every slot used this cycle, a read without a kept stream
@@ -6549,7 +6552,7 @@ mod tests {
             &mut out,
         );
         assert_eq!(data.first_at, Some(2000));
-        collector.startup = fresh();
+        collector.startup = roomy_startup();
         let data = collector.scan(
             &never,
             StreamKind::Transcript,
@@ -6559,13 +6562,14 @@ mod tests {
         );
         assert_eq!(data.first_at, None);
         assert_eq!(
-            collector.startup.remaining, STARTUP_BYTES,
+            collector.startup.bytes_read(),
+            0,
             "no probe without a kept stream either"
         );
         // A replaced (shrunk) file is probed again.
         collector.streams.clear();
         fs::write(&never, "").unwrap();
-        collector.startup = fresh();
+        collector.startup = roomy_startup();
         collector.scan(
             &never,
             StreamKind::Transcript,
@@ -6609,25 +6613,6 @@ mod tests {
         let other = f.project.join("other.jsonl");
         fs::write(&other, filler(2100, 60 * 1024).repeat(2)).unwrap();
         let journal = f.workflow("running", &started("child"));
-        let mut collector = ClaudeCollector::new();
-        collector.startup = StartupBudget {
-            remaining: 8192,
-            deadline: Instant::now() + BYTE_TEST_DEADLINE,
-        };
-        let mut out = ProviderResult::default();
-        collector.scan(
-            &other,
-            StreamKind::RootTranscript,
-            1,
-            &mut small_share(),
-            &mut out,
-        );
-        assert!(
-            out.diagnostics
-                .iter()
-                .any(|d| d.message.contains("bootstrap context search deferred"))
-        );
-
         let root = Root {
             process: f.process.clone(),
             registration: None,
@@ -6635,22 +6620,41 @@ mod tests {
             session: SESSION.into(),
             evidence: "synthetic".into(),
         };
-        let member = collector.member(
-            &f.home,
-            &root,
-            "run-one",
-            journal.parent().unwrap(),
-            None,
-            "child".into(),
-            StartEvent {
-                label: None,
-                at: None,
-            },
-            1,
-            &mut small_share(),
-            &mut out,
-        );
-        assert!(member.is_some(), "{:?}", out.diagnostics);
+        let mut expired = roomy_startup();
+        expired.history.time = Duration::ZERO;
+        for startup in [history_budget(8192), expired] {
+            let mut collector = ClaudeCollector::new();
+            collector.startup = startup;
+            let mut out = ProviderResult::default();
+            collector.scan(
+                &other,
+                StreamKind::RootTranscript,
+                1,
+                &mut small_share(),
+                &mut out,
+            );
+            assert!(
+                out.diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("bootstrap context search deferred"))
+            );
+            let member = collector.member(
+                &f.home,
+                &root,
+                "run-one",
+                journal.parent().unwrap(),
+                None,
+                "child".into(),
+                StartEvent {
+                    label: None,
+                    at: None,
+                },
+                1,
+                &mut small_share(),
+                &mut out,
+            );
+            assert!(member.is_some(), "{:?}", out.diagnostics);
+        }
     }
 
     #[test]
@@ -7342,7 +7346,7 @@ mod tests {
                     || d.message.contains("metadata omitted"))
         );
         assert!(
-            STARTUP_BYTES - collector.startup.remaining < 1024,
+            collector.startup.bytes_read() < 1024,
             "only small child identity headers use startup reads"
         );
     }
@@ -7354,10 +7358,7 @@ mod tests {
         huge_first_record(&path, 17 * 512 * 1024, "huge-child", 2000);
         let mut stream = Stream::new(StreamKind::Transcript);
         let mut out = ProviderResult::default();
-        let mut startup = StartupBudget {
-            remaining: STARTUP_BYTES,
-            deadline: Instant::now() + BYTE_TEST_DEADLINE,
-        };
+        let mut startup = roomy_startup();
         let mut budget = Budget::default();
         let began = Instant::now();
         stream.update_scoped(&path, &mut budget, &mut startup, &mut out);
@@ -7365,7 +7366,7 @@ mod tests {
         assert_eq!(stream.state.agent_id.as_deref(), Some("huge-child"));
         assert_eq!(stream.state.first_at, Some(2000));
         assert_eq!(stream.data().usage.input_tokens, Some(75));
-        assert!(STARTUP_BYTES - startup.remaining < 9 * 1024 * 1024);
+        assert!(startup.bytes_read() < 9 * 1024 * 1024);
         assert!(CYCLE_BYTES - budget.remaining <= RECENT_BYTES);
         assert!(stream.partial.is_empty());
         assert!(stream.partial.capacity() <= MAX_RECORD);
@@ -7374,13 +7375,14 @@ mod tests {
         let mut next_startup = StartupBudget::default();
         stream.update_scoped(&path, &mut Budget::default(), &mut next_startup, &mut out);
         assert_eq!(
-            next_startup.remaining, STARTUP_BYTES,
+            next_startup.bytes_read(),
+            0,
             "successful header identity is cached"
         );
         eprintln!(
             "8.5 MiB selective child probe: {:?}, startup bytes={}, steady bytes={}",
             began.elapsed(),
-            STARTUP_BYTES - startup.remaining,
+            startup.bytes_read(),
             CYCLE_BYTES - budget.remaining
         );
     }
@@ -7398,22 +7400,20 @@ mod tests {
         .unwrap();
         let mut stream = Stream::new(StreamKind::Transcript);
         let mut out = ProviderResult::default();
-        let mut startup = StartupBudget {
-            remaining: STARTUP_BYTES,
-            deadline: Instant::now() + BYTE_TEST_DEADLINE,
-        };
+        let mut startup = roomy_startup();
         stream.update_scoped(&path, &mut Budget::default(), &mut startup, &mut out);
-        assert_eq!(startup.remaining, 0);
+        assert_eq!(startup.headers.remaining, 0);
         assert_eq!(stream.state.first_at, None);
         assert_eq!(stream.data().usage.input_tokens, Some(75));
         let mut next_startup = StartupBudget::default();
         stream.update_scoped(&path, &mut Budget::default(), &mut next_startup, &mut out);
         assert_eq!(
-            next_startup.remaining, STARTUP_BYTES,
+            next_startup.bytes_read(),
+            0,
             "unchanged over-limit headers cache unknown"
         );
         // Appends cannot shrink the original header: a growing child is not
-        // probed again, so it cannot spend every cycle's startup allowance.
+        // probed again, so it cannot spend every cycle's header allowance.
         writeln!(
             fs::OpenOptions::new().append(true).open(&path).unwrap(),
             "{}",
@@ -7422,14 +7422,12 @@ mod tests {
         .unwrap();
         let mut grown = StartupBudget::default();
         stream.update_scoped(&path, &mut Budget::default(), &mut grown, &mut out);
-        assert_eq!(grown.remaining, STARTUP_BYTES, "growing over-limit header");
+        assert_eq!(grown.bytes_read(), 0, "growing over-limit header");
         let mut deferred = Stream::new(StreamKind::Transcript);
-        let mut expired = StartupBudget {
-            remaining: STARTUP_BYTES,
-            deadline: Instant::now(),
-        };
+        let mut expired = roomy_startup();
+        expired.headers.time = Duration::ZERO;
         deferred.update_scoped(&path, &mut Budget::default(), &mut expired, &mut out);
-        assert_eq!(expired.remaining, STARTUP_BYTES);
+        assert_eq!(expired.bytes_read(), 0);
         assert_eq!(deferred.state.first_at, None);
         assert_eq!(deferred.data().usage.input_tokens, Some(75));
     }
@@ -7446,29 +7444,24 @@ mod tests {
         let mut second = Stream::new(StreamKind::Transcript);
         let mut out = ProviderResult::default();
         let mut budget = Budget::default();
-        let mut startup = StartupBudget {
-            remaining: STARTUP_BYTES,
-            deadline: Instant::now() + BYTE_TEST_DEADLINE,
-        };
+        let mut startup = roomy_startup();
         first.update_scoped(&a, &mut budget, &mut startup, &mut out);
         second.update_scoped(&b, &mut budget, &mut startup, &mut out);
         assert_eq!(first.state.first_at, Some(2000));
         assert_eq!(second.state.first_at, None);
         assert_eq!(
-            startup.remaining, 0,
-            "all child streams share one 16 MiB startup allowance"
+            startup.headers.remaining, 0,
+            "all child streams share one 16 MiB header allowance"
         );
         assert!(CYCLE_BYTES - budget.remaining <= 2 * RECENT_BYTES);
-        let mut next = StartupBudget {
-            remaining: STARTUP_BYTES,
-            deadline: Instant::now() + BYTE_TEST_DEADLINE,
-        };
+        let mut next = roomy_startup();
         second.update_scoped(&b, &mut Budget::default(), &mut next, &mut out);
         assert_eq!(second.state.first_at, Some(2000));
-        let remaining = next.remaining;
+        let read = next.bytes_read();
         first.update_scoped(&a, &mut Budget::default(), &mut next, &mut out);
         assert_eq!(
-            next.remaining, remaining,
+            next.bytes_read(),
+            read,
             "the successful first child stays cached"
         );
     }
@@ -8498,10 +8491,6 @@ mod tests {
         let mut records = vec![call("far", 1000, "claude-opus-5-5", 5)];
         records.extend((0..180).map(|i| filler(2000 + i, 24 * 1024)));
         fs::write(&path, records.concat()).unwrap();
-        let generous = || StartupBudget {
-            remaining: STARTUP_BYTES,
-            deadline: Instant::now() + Duration::from_secs(30),
-        };
         let stream_budget = || Budget {
             remaining: STREAM_READ_BYTES,
             ..Budget::default()
@@ -8509,12 +8498,10 @@ mod tests {
         // Expired deadline: deferred, nothing read, retried next cycle.
         let mut stream = Stream::new(StreamKind::RootTranscript);
         let mut out = ProviderResult::default();
-        let mut expired = StartupBudget {
-            remaining: STARTUP_BYTES,
-            deadline: Instant::now(),
-        };
+        let mut expired = roomy_startup();
+        expired.history.time = Duration::ZERO;
         stream.update_scoped(&path, &mut stream_budget(), &mut expired, &mut out);
-        assert_eq!(expired.remaining, STARTUP_BYTES);
+        assert_eq!(expired.bytes_read(), 0);
         assert!(stream.bootstrap_from.is_some());
         assert!(
             out.diagnostics
@@ -8522,9 +8509,9 @@ mod tests {
                 .any(|d| d.message.contains("deferred"))
         );
         // Next cycle: searches at most 4 MiB; the far call stays unknown.
-        let mut startup = generous();
+        let mut startup = roomy_startup();
         stream.update_scoped(&path, &mut stream_budget(), &mut startup, &mut out);
-        let read = STARTUP_BYTES - startup.remaining;
+        let read = startup.bytes_read();
         assert!(read as u64 <= BOOTSTRAP_SEARCH_BYTES, "{read}");
         assert!(read > 4 * 1024 * 1024 - BOOTSTRAP_CHUNK, "{read}");
         assert_eq!(stream.bootstrap_from, None);
@@ -8535,9 +8522,9 @@ mod tests {
                 .any(|d| d.message.contains("bounded 4 MiB bootstrap search"))
         );
         // Unchanged file: no further startup reads.
-        let mut again = generous();
+        let mut again = roomy_startup();
         stream.update_scoped(&path, &mut stream_budget(), &mut again, &mut out);
-        assert_eq!(again.remaining, STARTUP_BYTES);
+        assert_eq!(again.bytes_read(), 0);
     }
 
     #[test]

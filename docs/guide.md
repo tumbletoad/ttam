@@ -97,7 +97,8 @@ DETAILS. A cumulative total is never shown as context.
   (`compactMetadata.postTokens`) is current until the next call. The window comes from the session's
   [status line export](account-usage.md#claude-codes-status-line-export), else from TTAM's table of
   documented models (`crates/ttam-core/src/claude_models.rs`, which knows the `[1m]` suffix). A
-  model the table does not list leaves the window unknown.
+  model the table does not list leaves the window unknown. Searching older records for the model
+  and context has its own read limit, separate from checking the identities of child agents.
 - **Codex.** Context and window come from the rollout's newest token count measured at or after
   the latest turn start, so a new turn shows unknown context until its first model call ends.
 - **Antigravity.** The newest model call's input and cache-read tokens. No source records a

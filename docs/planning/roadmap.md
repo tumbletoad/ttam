@@ -56,8 +56,6 @@ program before it is claimed.
 
 ### Known collection gaps
 
-- A cold one-shot can spend the shared 100 ms identity-probe budget on root bootstrap searches and
-  omit workflow members, with diagnostics. A separate budget for bootstrap searches would fix it.
 - In a session with hundreds of child files not read yet, a cold one-shot can omit a child that
   the live view shows some cycles later.
 - After a compaction, a cold start whose re-appended history fills the 48 KiB recent sample can
