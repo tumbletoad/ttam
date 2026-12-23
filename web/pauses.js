@@ -72,8 +72,9 @@ function endSeg({ waits, to, gap }, end) {
 }
 
 /**
- * PAUSES of the rows of AGENTS, or null while there is none. `head` says how
- * long anyone waited, also while the list is closed and has no rows.
+ * PAUSES of the rows of AGENTS, or null while there is none. `head` sums them
+ * up, also while the list is closed and has no rows. It is a line that wraps,
+ * so it has what the terminal's title adds.
  * @param {Table} table
  * @param {{ home: string | null, quiet_after_ms: number }} setup
  * @param {boolean} [open]
@@ -85,15 +86,15 @@ export function pausesPane(table, setup, open = true) {
   // What a pass read holds for that pass, however old it is by now.
   const end = snapshot.captured_at_ms;
   const pauses = pausesOf(table, end);
-  const title = cardTitle("PAUSES", "last hour");
+  const title = cardTitle("PAUSES", "the last hour");
   if (pauses.length === 0) return { title, head: [seg("No pauses recorded", "dim")], rows: [] };
   const waits = pauses.filter(({ waits }) => waits).length;
   const stops = pauses.length - waits;
   const counts = [waits > 0 ? plural(waits, "wait", "waits") : "", stops > 0 ? plural(stops, "stop", "stops") : ""].filter((count) => count !== "");
-  if (pauses.some(({ gap }) => gap)) title.push(seg(" · ? gap", "dim"));
-  title.push(seg(` · ${counts.join(", ")}`, "subtle"), seg(" · longest first", "dim"));
   const { any, together } = waitedOf(pauses, end);
-  const head = waits === 0 ? [seg("each stop, and when it ended", "dim")] : [seg("any session waiting ", "dim"), seg(lasted(any), "yellow"), seg(" · two or more at once ", "dim"), seg(lasted(together), "yellow")];
+  const head = waits === 0 ? [] : [seg("any session waiting ", "dim"), seg(lasted(any), "yellow"), seg(" · two or more at once ", "dim"), seg(lasted(together), "yellow"), seg(" · ", "dim")];
+  head.push(seg(counts.join(", "), "subtle"));
+  if (pauses.some(({ gap }) => gap)) head.push(seg(" · ? gap", "dim"));
   if (!open) return { title, head, rows: [] };
   const rows = pauses.map((pause) => {
     const agent = /** @type {Agent} */ (snapshot.agents[pause.index]);

@@ -81,8 +81,12 @@ for (const at of CELLS.cases) {
     const said = pausesPane(pane.table, setup);
     const shut = pausesPane(pane.table, setup, false);
     assert.deepEqual(shut, said === null ? null : { ...said, rows: [] }, "closed it says all but the rows");
-    assert.deepEqual(plain(said?.title.slice(2) ?? []), expected.hints);
-    if (expected.summary !== null) assert.deepEqual(said?.head, expected.summary);
+    // Its line has the times and what the terminal's title adds, but the order.
+    const hints = expected.hints.map((/** @type {string[]} */ [text]) => (text ?? "").replace(" · ", ""));
+    const [counts, gap] = [hints.at(-2), hints.length > 2 ? hints[0] : null];
+    const times = (expected.summary ?? []).map((/** @type {string[]} */ [text]) => text).join("");
+    const line = (said?.head ?? []).map(([text]) => text).join("");
+    assert.equal(line, said === null ? "" : [times, counts ?? "No pauses recorded", gap].filter((part) => part).join(" · "));
     // The page has the mark of a state in a segment of its own.
     const whole = (/** @type {readonly import("../cells.js").Seg[]} */ segs) => [segs.map(([text]) => text).join(""), ...segs[0]?.slice(1).filter((part) => part !== "drawn") ?? []];
     assert.deepEqual((said?.rows ?? []).map(({ cells }) => cells.map(whole)), expected.rows);

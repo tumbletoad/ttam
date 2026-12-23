@@ -634,8 +634,8 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   const { at, show } = page();
   show(START_MS);
   assert.equal(at.pausesPane.hidden, false);
-  assert.equal(at.pausesTitle.textContent, "PAUSES · last hour · 4 waits, 1 stop · longest first");
-  assert.equal(at.pausesHead.textContent, "any session waiting 36m · two or more at once 14m");
+  assert.equal(at.pausesTitle.textContent, "PAUSES · the last hour");
+  assert.equal(at.pausesHead.textContent, "any session waiting 36m · two or more at once 14m · 4 waits, 1 stop");
   const [head, ...rows] = at.pauses.children;
   assert.deepEqual(
     head?.children.map((cell) => [cell.textContent, cell.attributes["scope"]]),
