@@ -7588,8 +7588,11 @@ mod tests {
             let ten = (Some(10), Some(10));
             let once = [first.clone(), (402, new.clone() + &compacted)];
             assert_eq!(wrote(&once), ten, "{calls} {name}");
-            let twice = [first, (400, new.clone()), (402, compacted)];
+            let twice = [first.clone(), (400, new.clone()), (402, compacted)];
             assert_eq!(wrote(&twice), ten, "{calls} {name}");
+            // No call came before it that TTAM read.
+            let alone = [first, (402, boundary(401 * 60_000, 9_000) + &old(name))];
+            assert_eq!(wrote(&alone), (Some(0), Some(0)), "{calls} {name}");
         }
     }
 

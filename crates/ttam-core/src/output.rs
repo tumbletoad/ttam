@@ -336,6 +336,19 @@ pub(crate) mod tests {
         }
     }
 
+    /// What a row wrote before the first reading is not told, however late a
+    /// pass reads it.
+    #[test]
+    fn a_record_from_before_the_first_reading_counts_nothing() {
+        let mut row = Output::default();
+        row.read(Some(&Written::default()), 100 * MIN);
+        let mut written = Written::default();
+        written.add(Some(99 * MIN), 1_000);
+        written.add(Some(100 * MIN), 10);
+        row.read(Some(&written), 101 * MIN);
+        assert_eq!(row.hour(0).tokens, 10);
+    }
+
     /// The order of the records does not matter: a compaction writes old ones
     /// again after the newest.
     #[test]
