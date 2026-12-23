@@ -329,7 +329,12 @@ export function createDom(doc, at) {
         make: () => {
           const cell = cellAt(value.segs, column, value.align, index);
           if (value.short !== undefined) forms(cell, value.segs, value.short);
-          if (column === "project") cell.replaceChildren(holding("span", "path", value.segs.slice(0, 1)), holding("span", "branch", value.segs.slice(1)));
+          if (column === "project") {
+            const [path, ...branch] = value.segs;
+            const parts = [holding("span", "path", path === undefined ? [] : [path])];
+            if (branch.length > 0) parts.push(holding("span", "branch", branch));
+            cell.replaceChildren(...parts);
+          }
           // AGENT's title is the name without its tree connectors.
           if (CUT.has(column)) cell.title = textOf(column === "agent" ? value.segs.slice(1) : value.segs).trim();
           return cell;

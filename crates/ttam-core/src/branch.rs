@@ -3,25 +3,43 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    io::Read as _,
+    fs,
+    io::{ErrorKind, Read as _},
     path::Path,
     sync::mpsc::{Receiver, Sender, channel},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use crate::{account_usage::open_regular, model::Agent};
+use crate::{
+    account_usage::open_regular,
+    model::{Agent, now_ms},
+};
 
 /// How old an answer grows before the folders are read again.
-const FRESH: Duration = Duration::from_secs(10);
+const FRESH_MS: u64 = 10_000;
 /// How old an answer grows before it is shown no more.
-const STALE: Duration = Duration::from_secs(30);
+const STALE_MS: u64 = 30_000;
 /// How long a pass waits for an answer. Local folders take far less.
 pub(crate) const WAIT: Duration = Duration::from_millis(200);
 /// Longer than a path or the name of a branch.
 const LINE_MAX: u64 = 8 * 1024;
 
 /// The branch of each folder, or none.
-type Found = HashMap<String, Option<String>>;
+#[derive(Default)]
+struct Found {
+    /// When the reader began with the first of them.
+    read_ms: u64,
+    branches: HashMap<String, Option<String>>,
+}
+
+impl Found {
+    /// By the wall clock, which also counts the time a machine sleeps. After
+    /// it went back nothing is that new.
+    fn is_newer_than(&self, most_ms: u64) -> bool {
+        let age = now_ms().checked_sub(self.read_ms);
+        age.is_some_and(|age| age < most_ms)
+    }
+}
 
 /// Reads the folders on a thread of its own. They can be anywhere, also on a
 /// drive that does not answer, and then only that thread waits for it.
@@ -31,7 +49,6 @@ pub(crate) struct Branches {
     /// Whether the reader still has to answer.
     asked: bool,
     found: Found,
-    found_at: Option<Instant>,
 }
 
 impl Branches {
@@ -41,19 +58,20 @@ impl Branches {
         let folders = agents.iter().filter_map(|agent| agent.project.as_ref());
         let folders: BTreeSet<_> = folders.collect();
         self.take(Duration::ZERO);
-        let old = |age| self.found_at.is_none_or(|at| at.elapsed() >= age);
-        let new = folders.iter().any(|f| !self.found.contains_key(*f));
-        if (new || old(FRESH)) && !self.asked && !folders.is_empty() {
+        let known = |folder: &&String| self.found.branches.contains_key(*folder);
+        let fresh = self.found.is_newer_than(FRESH_MS) && folders.iter().all(known);
+        if !fresh && !self.asked && !folders.is_empty() {
             self.reader = self.reader.take().or_else(reader);
             let folders = folders.into_iter().cloned().collect();
             let asks = self.reader.as_ref().map(|(ask, _)| ask.send(folders));
             self.asked = matches!(asks, Some(Ok(())));
             self.take(wait);
         }
-        let old = self.found_at.is_none_or(|at| at.elapsed() >= STALE);
+        let shown = self.found.is_newer_than(STALE_MS);
         for agent in agents {
-            let folder = agent.project.as_ref().filter(|_| !old);
-            agent.branch = folder.and_then(|f| self.found.get(f)).cloned().flatten();
+            let folder = agent.project.as_ref().filter(|_| shown);
+            let branch = folder.and_then(|folder| self.found.branches.get(folder));
+            agent.branch = branch.cloned().flatten();
         }
     }
 
@@ -64,7 +82,6 @@ impl Branches {
         {
             self.asked = false;
             self.found = found;
-            self.found_at = Some(Instant::now());
         }
     }
 }
@@ -74,11 +91,13 @@ fn reader() -> Option<(Sender<Vec<String>>, Receiver<Found>)> {
     let (answer, answers) = channel();
     let read = move || {
         for folders in asked {
-            let found = folders.into_iter().map(|folder| {
+            let read_ms = now_ms();
+            let branches = folders.into_iter().map(|folder| {
                 let branch = branch_of(Path::new(&folder));
                 (folder, branch)
             });
-            if answer.send(found.collect()).is_err() {
+            let branches = branches.collect();
+            if answer.send(Found { read_ms, branches }).is_err() {
                 break;
             }
         }
@@ -88,15 +107,28 @@ fn reader() -> Option<(Sender<Vec<String>>, Receiver<Found>)> {
 }
 
 /// The branch checked out in `folder`, where Git itself looks for it. `None`
-/// outside a repository, on no branch, and where the repository keeps its
-/// refs in another format and has `.invalid` stand in for the name.
+/// outside a repository, on no branch, where the folder is gone or cannot be
+/// looked at, and where the repository keeps its refs in another format and
+/// has `.invalid` stand in for the name.
 fn branch_of(folder: &Path) -> Option<String> {
-    let mut folders = folder.ancestors().filter(|folder| folder.is_absolute());
-    let top = folders.find(|folder| folder.join(".git").exists())?;
+    // Git goes up from where a link leads to. A folder that is gone, as a
+    // worktree that was moved, says nothing of the repository around it.
+    let folder = folder.is_absolute().then(|| fs::canonicalize(folder));
+    let folder = folder?.ok()?;
+    let mut looks = folder
+        .ancestors()
+        .map(|top| (top, fs::metadata(top.join(".git"))));
+    let (top, git) = looks.find(|(_, git)| {
+        let missing = git.as_ref().err().map(std::io::Error::kind);
+        missing != Some(ErrorKind::NotFound)
+    })?;
+    let is_folder = git.ok()?.is_dir();
     let mut git = top.join(".git");
-    if !git.is_dir() {
+    if !is_folder {
         // In a worktree or a submodule it is a file that names the folder.
-        git = top.join(first_line(&git)?.strip_prefix("gitdir: ")?);
+        let line = first_line(&git)?;
+        let named = line.strip_prefix("gitdir: ")?;
+        git = top.join(Some(named).filter(|named| !named.is_empty())?);
     }
     let head = first_line(&git.join("HEAD"))?;
     let name = head.strip_prefix("ref: refs/heads/")?;
@@ -115,7 +147,6 @@ fn first_line(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
     fn write(path: &Path, text: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -129,9 +160,10 @@ mod tests {
         let head = main.join(".git/HEAD");
         write(&head, "ref: refs/heads/feature/tiles\n");
         fs::create_dir_all(main.join("src/deep")).unwrap();
-        for folder in [main.clone(), main.join("src/deep"), main.join("gone")] {
+        for folder in [main.clone(), main.join("src/deep")] {
             assert_eq!(branch_of(&folder).as_deref(), Some("feature/tiles"));
         }
+        assert_eq!(branch_of(&main.join("gone")), None);
 
         // A worktree names its folder in full, a submodule from its own.
         let tree = temp.path().join("tree");
@@ -145,6 +177,19 @@ mod tests {
         write(&main.join(".git/modules/part/HEAD"), "ref: refs/heads/v2\n");
         write(&main.join("part/.git"), "gitdir: ../.git/modules/part\n");
         assert_eq!(branch_of(&main.join("part")).as_deref(), Some("v2"));
+
+        // A link belongs to the repository it leads to.
+        #[cfg(unix)]
+        {
+            let link = main.join("link");
+            std::os::unix::fs::symlink(&tree, &link).unwrap();
+            assert_eq!(branch_of(&link).as_deref(), Some("fix"));
+        }
+        // Not the repository around it.
+        let broken = main.join("broken");
+        write(&broken.join(".git"), "gitdir: \n");
+        write(&broken.join("HEAD"), "ref: refs/heads/of-a-file\n");
+        assert_eq!(branch_of(&broken), None);
 
         // On no branch, in another format, and in a broken repository.
         for text in [
@@ -192,11 +237,21 @@ mod tests {
         }
         // It was asked once.
         assert_eq!(asked.try_iter().count(), 1);
-        let found = [("/synthetic/slow".to_owned(), Some("main".to_owned()))];
-        answer.send(found.into()).unwrap();
+        let found = |age_ms| Found {
+            read_ms: now_ms() - age_ms,
+            branches: [("/synthetic/slow".into(), Some("main".into()))].into(),
+        };
+        answer.send(found(0)).unwrap();
         let shown = set(&mut branches, &[folder], Duration::ZERO);
         assert_eq!(shown, [Some("main".into())]);
         assert_eq!(asked.try_iter().count(), 0);
+        // An answer is as old as what it read, however late it is taken.
+        for (age_ms, shown) in [(15_000, Some("main".into())), (STALE_MS, None)] {
+            branches.asked = true;
+            answer.send(found(age_ms)).unwrap();
+            assert_eq!(set(&mut branches, &[folder], Duration::ZERO), [shown]);
+            assert_eq!(asked.try_iter().count(), 1, "it is asked again");
+        }
     }
 
     #[test]

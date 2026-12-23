@@ -693,6 +693,7 @@ function longest(s) {
   for (const agent of s.agents) {
     agent.name = long("A session someone named at great length, ", 240);
     agent.project = `/home/demo/${long("a-directory-with-a-long-name/", 220)}end`;
+    if (agent.branch !== null) agent.branch = long("a-branch-with-a-long-name/", 120);
     agent.model = long("a-model-with-a-very-long-identifier-", 120);
     agent.effort = long("effort", 40);
     if (agent.surface !== null) agent.surface = long("a-surface-name-", 60);
@@ -773,6 +774,17 @@ const AGENTS_ROOM = `(() => {
   return short.length === 0 ? "ok" : short.slice(0, 4).join(" | ");
 })()`;
 
+/** Of each branch in AGENTS whether it follows its path within the cell, with room for a mark at least, and whether the path is whole. */
+const BRANCHES = `(() => {
+  const mark = 3 * ${CELL};
+  return [...document.querySelectorAll("#agents .branch")].filter((e) => e.checkVisibility()).map((e) => {
+    const path = e.previousElementSibling;
+    const [cell, before, own] = [e.parentElement, path, e].map((box) => box.getBoundingClientRect());
+    const placed = own.width >= mark - 0.5 && before.right <= own.left + 0.5 && own.right <= cell.right + 0.5 && Math.abs(before.top - own.top) < 1;
+    return { placed, whole: path.scrollWidth <= path.clientWidth };
+  });
+})()`;
+
 /** PLAN at a desktop's and a phone's width; the page with the longest values, an unusable sign-in, the wrapped bar, a reordered refresh, and TIMELINE and HELPERS on a phone; shots with `dir`. */
 async function changed(tab, dir) {
   for (const [width, height] of [
@@ -805,6 +817,9 @@ async function changed(tab, dir) {
         if (width < 600) await capture(tab, join(dir, `web-dark-${width}x${height}-long-page.png`), true);
       }
     }
+    await resize(tab, 1920, 1080);
+    const marks = await evaluate(tab, BRANCHES);
+    check(marks.length > 0 && marks.every((b) => b.placed && !b.whole), `1920px with the longest values: a path that is cut leaves its branch a mark (${marks.length})`);
   });
 
   const unusable = (/** @type {any} */ s) => {
@@ -836,12 +851,8 @@ async function changed(tab, dir) {
   check(["agents", "working", "subagents", "status"].every((key) => phone.split(" ").includes(key)) && !phone.includes("host") && (await evaluate(tab, lines)) <= 3, `390px: the bar keeps the counts and the clock on at most three lines (${await evaluate(tab, lines)}: ${phone})`);
   await resize(tab, 1920, 1080);
   note(`1920px: the bar on ${await evaluate(tab, lines)} line(s): ${await evaluate(tab, items)}`);
-  const branches = await evaluate(tab, `[...document.querySelectorAll("#agents .branch")].filter((e) => e.textContent !== "" && e.checkVisibility()).map((e) => {
-    const path = e.previousElementSibling;
-    const [cell, before, own] = [e.parentElement, path, e].map((box) => box.getBoundingClientRect());
-    return path.scrollWidth <= path.clientWidth && before.right <= own.left + 0.5 && own.right <= cell.right + 0.5 && Math.abs(before.top - own.top) < 1;
-  })`);
-  check(branches.length > 0 && branches.every(Boolean), `1920px: each branch follows its whole path within the cell (${branches.length})`);
+  const branches = await evaluate(tab, BRANCHES);
+  check(branches.length > 0 && branches.every((b) => b.placed && b.whole), `1920px: each branch follows its whole path within the cell (${branches.length})`);
 
   // The keyboard's focus on a row that the next refresh moves to the top.
   await resize(tab, 1440, 900);
