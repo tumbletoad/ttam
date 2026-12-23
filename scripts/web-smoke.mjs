@@ -698,6 +698,7 @@ function longest(s) {
   for (const agent of s.agents) {
     agent.name = long("A session someone named at great length, ", 240);
     agent.project = `/home/demo/${long("a-directory-with-a-long-name/", 220)}end`;
+    if (agent.worktree_of !== null) agent.worktree_of = agent.project;
     if (agent.branch !== null) agent.branch = long("a-branch-with-a-long-name/", 120);
     agent.model = long("a-model-with-a-very-long-identifier-", 120);
     agent.effort = long("effort", 40);
@@ -840,6 +841,16 @@ async function changed(tab, dir) {
     await resize(tab, 1920, 1080);
     const marks = await evaluate(tab, BRANCHES);
     check(marks.length > 0 && marks.every((b) => b.wrong === "" && !b.whole), `1920px with the longest values: a path and its branch have half of their cell each (${marks.length}${wrong(marks)})`);
+    // By 9 cells of each agents.js tells whether two sessions can look the same.
+    await press(tab, "W");
+    for (const [id, cells] of [["agents", 200], ["pauses", 150]]) {
+      await resize(tab, 1920, 1080);
+      const spare = await evaluate(tab, `document.getElementById("${id}").getBoundingClientRect().width - ${cells} * ${CELL}`);
+      await resize(tab, 1920 - Math.floor(spare), 1080);
+      const rooms = await evaluate(tab, `[...document.querySelectorAll("#${id} .c-project:not(.whole) > *")].filter((e) => e.checkVisibility() && e.parentElement.querySelector(".branch")).map((e) => e.getBoundingClientRect().width / ${CELL})`);
+      check(rooms.length > 0 && Math.min(...rooms) >= 10, `${id} at ${cells} cells: a cut path and a cut branch have 9 cells and their … (${Math.min(...rooms).toFixed(1)})`);
+    }
+    await press(tab, "W");
   });
 
   const unusable = (/** @type {any} */ s) => {
@@ -875,8 +886,14 @@ async function changed(tab, dir) {
   const whole = branches.filter((b) => b.whole).length;
   check(whole > 0 && branches.every((b) => b.wrong === ""), `1920px: each branch follows its path within the cell (${whole} of ${branches.length} whole${wrong(branches)})`);
 
+  const project = `[...document.querySelectorAll('[data-row-id="claude-ttam-ui"] .c-project > *')].filter((e) => e.checkVisibility()).map((e) => e.textContent.trim()).join(" ")`;
+  const wideProject = await evaluate(tab, project);
+  check(wideProject === "~/Projects/ttam feature/wide-layout", `1920px: a worktree goes by its repository and branch (${wideProject})`);
+
   // The keyboard's focus on a row that the next refresh moves to the top.
   await resize(tab, 1440, 900);
+  const ownProject = await evaluate(tab, project);
+  check(ownProject.includes("/worktrees/") && !ownProject.includes(" "), `1440px: without room for its branch, by its own folder (${ownProject})`);
   const moved = "claude-notes";
   await evaluate(tab, `document.querySelector('[data-row-id="${moved}"]').focus()`);
   const order = `[...document.querySelectorAll("#agents [data-row-id]")].map((row) => row.dataset.rowId).join(" ")`;

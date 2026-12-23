@@ -1,7 +1,7 @@
 //! The resource panel ranks processes, including helpers. It uses the
 //! unfiltered snapshot, just as the summary above the table does.
 
-use super::*;
+use super::{project::Folders, *};
 use ttam_core::model::Helper;
 
 const READINGS: usize = 12;
@@ -48,6 +48,14 @@ struct Process<'a> {
 }
 
 impl Process<'_> {
+    /// The one agent a host runs.
+    fn agent(&self) -> Option<&Agent> {
+        match self.source {
+            Source::Host(host) if host.threads <= 1 => host.first,
+            _ => None,
+        }
+    }
+
     fn provider(&self) -> Option<Provider> {
         match self.source {
             Source::Host(host) => host.first.map(|agent| agent.provider),
@@ -62,7 +70,7 @@ impl Process<'_> {
         &r.cpu_history[r.cpu_history.len().saturating_sub(READINGS)..]
     }
 
-    fn name(&self, width: usize, ctx: &ViewContext) -> Vec<Seg> {
+    fn name(&self, width: usize, table: &Table, ctx: &ViewContext) -> Vec<Seg> {
         let t = ctx.theme;
         match self.source {
             Source::Host(host) => {
@@ -83,11 +91,12 @@ impl Process<'_> {
                     name.push(seg(format!(" · {surface}"), t.s(Role::Dim)));
                 }
                 let room = width.saturating_sub(width_of(&name) + 3);
+                let styles = [Role::Subtle, Role::Purple].map(|role| t.s(role));
                 if room >= 12
-                    && let Some(project) = &agent.project
+                    && let Some(project) = table.folders.segs(agent, room, ctx, styles)
                 {
-                    let path = short_path(project, ctx.home.as_deref(), room);
-                    name.push(seg(format!(" · {path}"), t.s(Role::Subtle)));
+                    name.push(seg(" · ", t.s(Role::Subtle)));
+                    name.extend(project);
                 }
                 name
             }
@@ -158,10 +167,11 @@ struct Table {
     scale: f32,
     gap: usize,
     columns: Vec<(Column, usize)>,
+    folders: Folders,
 }
 
 impl Table {
-    fn new(rows: &[Process<'_>], order: Order, width: usize) -> Self {
+    fn new(rows: &[Process<'_>], order: Order, width: usize, ctx: &ViewContext) -> Self {
         let total: Option<f64> = rows.iter().map(|p| order.amount(p)).sum();
         let total = total.filter(|&sum| sum > 0.0);
         // A rate just below 100 can round to "100.0%", wider than "125%".
@@ -244,12 +254,17 @@ impl Table {
             columns.swap(1, 2);
         }
         let columns = columns.into_iter().filter(|(_, n)| *n > 0).collect();
+        let mut folders = Folders::default();
+        for agent in rows.iter().filter_map(Process::agent) {
+            folders.add(agent, ctx);
+        }
         Self {
             order,
             total,
             scale: high.unwrap_or_default().max(25.0),
             gap,
             columns,
+            folders,
         }
     }
 
@@ -330,7 +345,7 @@ impl Table {
             ),
             Column::Pid => seg(p.key.pid.to_string(), t.s(Role::Subtle)),
             Column::App => seg(p.provider().map_or("—", Provider::label), t.s(tone)),
-            Column::Name => return p.name(width, ctx),
+            Column::Name => return p.name(width, self, ctx),
         };
         vec![value]
     }
@@ -366,7 +381,7 @@ pub(super) fn draw(
     }
     // Sum hosts in snapshot order, then helpers. Ranking first could
     // change the rounded total when switching between CPU and memory.
-    let table = Table::new(&rows, order, width);
+    let table = Table::new(&rows, order, width, ctx);
     let mut title = card_title(t, "RESOURCES", None);
     let hosts = plural(s.resources.len(), "host", "hosts");
     let helpers = plural(s.helpers.len(), "helper", "helpers");

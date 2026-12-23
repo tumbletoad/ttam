@@ -61,9 +61,7 @@ for (const at of CELLS.cases) {
     const said = timelinePane(paneOf(at).pane.table);
     for (const form of /** @type {const} */ (["long", "full", "short"])) {
       const cells = STRIPS[form];
-      const rows = (said?.lines ?? []).flatMap(({ strip, worked, waited, wrote }) =>
-        strip === null || worked === undefined || waited === undefined || wrote === undefined ? [] : [[plain(strip[form]), ...plain([worked, waited, wrote])]],
-      );
+      const rows = (said?.lines ?? []).map(({ strip, worked, waited, wrote }) => [strip && plain(strip[form]), ...plain([worked, waited, wrote])]);
       const expected = at.timeline[form];
       assert.equal(axis(cells), expected.axis);
       assert.deepEqual(rows, expected.rows);
@@ -90,7 +88,8 @@ for (const at of CELLS.cases) {
     const line = (said?.head ?? []).map(([text]) => text).join("");
     assert.equal(line, said === null ? "" : [times, counts ?? "No pauses recorded", gap].filter((part) => part).join(" · "));
     // The page has the mark of a state in a segment of its own.
-    const whole = (/** @type {readonly import("../cells.js").Seg[]} */ segs) => [segs.map(([text]) => text).join(""), ...segs[0]?.slice(1).filter((part) => part !== "drawn") ?? []];
+    const kind = COLUMNS.findIndex(({ id }) => id === "kind");
+    const whole = (/** @type {readonly import("../cells.js").Seg[]} */ segs, /** @type {number} */ index) => (index === kind ? [[segs.map(([text]) => text).join(""), ...segs[0]?.slice(1).filter((part) => part !== "drawn") ?? []]] : plain(segs));
     assert.deepEqual((said?.rows ?? []).map(({ cells }) => cells.map(whole)), expected.rows);
   });
 

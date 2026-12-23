@@ -71,6 +71,7 @@ export function detailSections(table, index, setup, atMs) {
   activity.push(["effort", agent.effort === null ? "—" : clean(agent.effort), "text"]);
   activity.push(["project", agent.project === null ? "—" : shortPath(agent.project, setup.home), "subtle"]);
   if (agent.branch !== null) activity.push(["branch", clean(agent.branch), "purple"]);
+  if (agent.worktree_of !== null) activity.push(["worktree", `of ${shortPath(agent.worktree_of, setup.home)}`, "subtle"]);
   const parent = agent.parent_row_id === null ? undefined : snapshot.agents.find((a) => a.row_id === agent.parent_row_id);
   if (parent !== undefined) activity.push(["parent", clean(parent.name), "text"]);
 

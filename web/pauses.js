@@ -2,9 +2,9 @@
 // in the last hour that a row of AGENTS waited for you or was stopped, the
 // longest first, and how long anyone waited. app.css says which columns a
 // narrow pane leaves out.
-import { SHOWN, providerOf, providerRole, shortAge, shownOf, stateOf } from "./agents.js";
+import { SHOWN, projectOf, providerOf, providerRole, shortAge, shownOf, stateOf } from "./agents.js";
 import { cardTitle } from "./cards.js";
-import { clean, plural, seg, shortPath, trim } from "./cells.js";
+import { clean, plural, seg, trim } from "./cells.js";
 import { stretchesOf } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -78,7 +78,7 @@ function endSeg({ waits, to, gap }, end) {
  * @param {Table} table
  * @param {{ home: string | null, quiet_after_ms: number }} setup
  * @param {boolean} [open]
- * @returns {{ title: Seg[], head: Seg[], rows: { key: string, cells: Seg[][] }[] } | null}
+ * @returns {{ title: Seg[], head: Seg[], rows: { key: string, cells: Seg[][], own?: import("./agents.js").Own | undefined }[] } | null}
  */
 export function pausesPane(table, setup, open = true) {
   const { snapshot } = table;
@@ -100,6 +100,7 @@ export function pausesPane(table, setup, open = true) {
     const agent = /** @type {Agent} */ (snapshot.agents[pause.index]);
     const { glyph, label, role } = SHOWN[pause.waits ? "waiting" : "suspended"];
     const now = SHOWN[shownOf(agent, end, setup.quiet_after_ms)];
+    const { segs: project, own } = agent.project === null ? { segs: [seg("—", "soft")] } : projectOf(table, agent, agent.project, setup.home);
     const cells = {
       time: [seg(lasted(Math.min(pause.to, end) - pause.from), role, "bold")],
       kind: [seg(glyph, role, "drawn"), seg(` ${label}`, role)],
@@ -108,9 +109,9 @@ export function pausesPane(table, setup, open = true) {
       now: [seg(now.label, now.role)],
       app: [seg(providerOf(table.providers, agent.provider).label, providerRole(agent.provider))],
       host: [seg(String(agent.owner.pid), "subtle")],
-      project: [seg(agent.project === null ? "—" : shortPath(agent.project, setup.home), "soft")],
+      project,
     };
-    return { key: pause.key, cells: COLUMNS.map(({ id }) => cells[id]) };
+    return { key: pause.key, cells: COLUMNS.map(({ id }) => cells[id]), own };
   });
   return { title, head, rows };
 }

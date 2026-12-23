@@ -158,6 +158,8 @@ pub(super) struct Hour {
 pub(super) struct Timeline {
     /// By agent index.
     pub(super) rows: HashMap<usize, Hour>,
+    /// WORKED, WAITED and WROTE of each group's sessions together, by home.
+    pub(super) groups: HashMap<String, [Seg; 3]>,
     /// How many sessions there are, how long they worked and waited together,
     /// without their subagents, and what they wrote. Empty where a filter
     /// matches no session.
@@ -170,12 +172,45 @@ pub(super) struct Timeline {
     blank: bool,
 }
 
+/// What sessions did in the hour. What each wrote has its subagents' part.
+#[derive(Default)]
+struct Together {
+    worked: u64,
+    waited: u64,
+    /// Some of it is not known.
+    unsure: bool,
+    wrote: Option<u64>,
+}
+
+impl Together {
+    fn add(&mut self, (work, wait, unknown): (u64, u64, bool), wrote: Option<u64>) {
+        self.worked += work;
+        self.waited += wait;
+        self.unsure |= unknown;
+        if let Some(tokens) = wrote {
+            self.wrote = Some(tokens.saturating_add(self.wrote.unwrap_or(0)));
+        }
+    }
+
+    /// WORKED, WAITED and WROTE.
+    fn segs(&self, t: Theme) -> [Seg; 3] {
+        [
+            time_seg(self.worked, self.unsure, Role::Green, t),
+            time_seg(self.waited, self.unsure, Role::Yellow, t),
+            wrote_seg(self.wrote, t),
+        ]
+    }
+}
+
 impl Timeline {
+    /// The columns after the strip.
+    pub(super) const TOTALS: [Col; 3] = [Col::Worked, Col::Waited, Col::Wrote];
+
     pub(super) fn of(view: &View<'_>, cells: usize, t: Theme) -> Self {
         // What a pass read holds for that pass, however old it is by now.
         let end = view.s.captured_at_ms;
-        let (mut sessions, mut worked, mut waited, mut unsure) = (0, 0, 0, false);
-        let (mut wrote, mut since) = (None, end);
+        let (mut sessions, mut all, mut since) = (0, Together::default(), end);
+        let mut groups: HashMap<&str, Together> = HashMap::new();
         let mut seen = Vec::new();
         let mut rows = HashMap::new();
         for row in &view.rows {
@@ -187,11 +222,11 @@ impl Timeline {
             let unknown = time_in(&hour, Shown::Unknown) > 0;
             if row.depth == 0 && !view.parents_only.contains(&row.index) {
                 sessions += 1;
-                worked += work;
-                waited += wait;
-                unsure |= unknown;
-                if let Some(tokens) = agent.usage.output_last_hour {
-                    wrote = Some(tokens.saturating_add(wrote.unwrap_or(0)));
+                let wrote = agent.usage.output_last_hour;
+                for together in [&mut all, groups.entry(&agent.home_id).or_default()] {
+                    together.add((work, wait, unknown), wrote);
+                }
+                if wrote.is_some() {
                     since = since.min(agent.usage.output_counted_since_ms.unwrap_or(end));
                 }
             }
@@ -224,17 +259,20 @@ impl Timeline {
         }
         Self {
             rows,
+            groups: groups
+                .into_iter()
+                .map(|(home, together)| (home.to_owned(), together.segs(t)))
+                .collect(),
             total: if sessions > 0 {
-                vec![
-                    seg(plural(sessions, "session", "sessions"), t.s(Role::Subtle)),
-                    time_seg(worked, unsure, Role::Green, t),
-                    time_seg(waited, unsure, Role::Yellow, t),
-                    wrote_seg(wrote, t),
-                ]
+                let sessions = plural(sessions, "session", "sessions");
+                let mut total = vec![seg(sessions, t.s(Role::Subtle))];
+                total.extend(all.segs(t));
+                total
             } else {
                 vec![]
             },
-            counted: wrote
+            counted: all
+                .wrote
                 .map(|_| end - since)
                 .filter(|counted| *counted < HOUR_MS)
                 .map(age),
@@ -612,6 +650,28 @@ mod tests {
         usage.output_last_hour = Some(0);
         usage.output_counted_since_ms = Some(NOW - 60 * MIN);
         assert_eq!(wrote(&s).0, " · wrote 12k");
+    }
+
+    /// A group's line adds up its sessions, each with its subagents' part
+    /// once, and with a filter those that match.
+    #[test]
+    fn a_group_line_adds_up_its_sessions() {
+        let s = snapshot_at(NOW);
+        let end = |filter: &str, what: &str| {
+            let mut state = UiState::new();
+            state.filter = filter.into();
+            let lines = drawn(&s, &mut state, 200, 40);
+            let line = lines[1..].iter().find(|line| line.contains(what)).unwrap();
+            let line = line.trim_end_matches([' ', '│']);
+            let cells: Vec<&str> = line.split_whitespace().collect();
+            cells[cells.len() - 3..].join(" ")
+        };
+        assert_eq!(end("", "▍CLAUDE"), "1h10 50m 19k");
+        assert_eq!(end("", "-work"), "43m ? 8.7k");
+        assert_eq!(end("ttam-ui", "▍CLAUDE"), "46m 10m 16k");
+        assert_eq!(end("ttam-ui", "ttam-ui"), "46m 10m 16k");
+        // Its subagent matches and it does not, so nothing is added up.
+        assert_eq!(end("Audit renderer", "▍CLAUDE"), "2d17h ● 0m");
     }
 
     #[test]

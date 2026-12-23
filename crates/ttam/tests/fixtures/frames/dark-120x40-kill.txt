@@ -17,7 +17,7 @@
  │ ────────────────────────── │                                                          │ ────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions  │ Agent      ttam-ui                                       │                            │ 
  │ ○ idle          dev-72     │ Provider   Claude                                        │           12h  Bash        │ 
- │ ‖ suspended     notes      │ Project    ~/Projects/ttam                               │          2h00  Write       │ 
+ │ ‖ suspended     notes      │ Project    ~/.t3/worktrees/ttam/t3-5e1f0c2d              │          2h00  Write       │ 
  │›⠦ working 26m   ttam-ui    │ PID        41230, up 1h12                                │  +12k      3s  Edit        │ 
  │ … quiet         ├─ general │ Also ends  3 subagents                                   │           18m  Bash        │ 
  │ ⠼ working 10m   └─ Explore │ Stop       SIGKILL (forced)                              │  +3.1k     1s  Read        │ 
