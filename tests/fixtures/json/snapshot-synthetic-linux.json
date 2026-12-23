@@ -853,6 +853,7 @@
         "live": true,
         "refreshing": false,
         "limited": null,
+        "limit_from_window": false,
         "credits": null,
         "error": null,
         "retry_at_ms": null,
@@ -876,6 +877,7 @@
         "live": false,
         "refreshing": false,
         "limited": null,
+        "limit_from_window": false,
         "credits": null,
         "error": null,
         "retry_at_ms": null,
@@ -920,6 +922,7 @@
         "live": true,
         "refreshing": false,
         "limited": "weekly",
+        "limit_from_window": true,
         "credits": {
           "has_credits": true,
           "unlimited": false,
