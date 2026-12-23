@@ -6,6 +6,7 @@
 //! words apart lets the layout change without touching them.
 
 use super::*;
+use ttam_core::model::SHARE_ERROR;
 
 /// An account's name: the product for the default home, and the home's
 /// label for any other, after the provider unless the label begins with it
@@ -676,7 +677,7 @@ pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -
         Some(earlier) => (
             window.used_percent - earlier.used_percent,
             window.observed_at_ms.saturating_sub(earlier.observed_at_ms),
-            2.0,
+            2.0 + SHARE_ERROR,
         ),
         None => (window.used_percent, used_for, 0.0),
     };

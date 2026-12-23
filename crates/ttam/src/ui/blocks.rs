@@ -983,6 +983,11 @@ mod tests {
         }
         // Two points can be half rounding, however little is left.
         assert_eq!(used(300, 200, 96.0, 94.0), None);
+        // As the shares left 0.048 and 0.028 come out.
+        let (before, now) = ((1.0 - 0.048) * 100.0, (1.0 - 0.028) * 100.0);
+        assert!(now - before > 2.0);
+        assert_eq!(used(300, 200, now, before), None);
+        assert_eq!(used(300, 200, now, before - 0.1).as_deref(), Some("53m"));
         assert_eq!(used(300, 200, 97.0, 94.0).as_deref(), Some("40m"));
         // Still not in its first tenth, or when it runs out in its last one.
         assert_eq!(used(300, 271, 40.0, 0.0), None);

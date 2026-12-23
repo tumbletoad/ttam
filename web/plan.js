@@ -421,6 +421,9 @@ function wholeShare(share) {
   return percent === "0" ? "under 1%" : percent === "100" ? "over 99%" : `${percent}%`;
 }
 
+/** What floating point can add to the difference of two shares (crates/ttam-core/src/model.rs, SHARE_ERROR). */
+const SHARE_ERROR = 1e-6;
+
 /**
  * When a window runs out at its rate, where that is well before its reset
  * and no limit stops its use until later, and the time the rate was taken
@@ -439,7 +442,7 @@ function runsOut(entry, window, atMs) {
   const gained = used - (earlier?.used_percent ?? 0);
   const at = window.observed_at_ms + Math.round(((over ?? usedFor) * (100 - used)) / gained);
   // Half of two points more in the last hour can be rounding.
-  if (usedFor < tenth || gained <= (earlier === null ? 0 : 2) || at <= atMs || at >= reset - tenth) return null;
+  if (usedFor < tenth || gained <= (earlier === null ? 0 : 2 + SHARE_ERROR) || at <= atMs || at >= reset - tenth) return null;
   const scope = scopeOf(window);
   const stops = (/** @type {UsageWindow} */ w) =>
     (scopeOf(w) === null || sameScope(scopeOf(w), scope)) && spent(w, atMs) && (w.resets_at_ms === null || w.resets_at_ms > at);

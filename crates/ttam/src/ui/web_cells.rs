@@ -911,10 +911,12 @@ fn usage_states() -> Snapshot {
             ),
         ],
     );
-    // Two points in 15 minutes give no forecast.
+    // Two points in 15 minutes give no forecast, also as floating point has
+    // them.
+    lagging.windows[3].used_percent = (1.0 - 0.028) * 100.0;
     lagging.windows[3].earlier = Some(EarlierShare {
-        used_percent: 97.0,
-        observed_at_ms: ago(15 * MIN),
+        used_percent: (1.0 - 0.048) * 100.0,
+        observed_at_ms: ago(15 * MIN + 2_000),
     });
     lagging.plan = Some("max".into());
     lagging.status.live = true;

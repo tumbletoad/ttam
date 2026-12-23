@@ -2,7 +2,7 @@
 //! say how fast one fills now and not only since its window began.
 
 use crate::{
-    model::{AccountUsage, EarlierShare, UsageWindow},
+    model::{AccountUsage, EarlierShare, SHARE_ERROR, UsageWindow},
     sign_in::Generation,
 };
 use std::ops::Range;
@@ -32,6 +32,7 @@ struct Limit {
 struct Reading {
     at_ms: u64,
     used_percent: f64,
+    window_minutes: Option<u64>,
     /// The window it names: from the reset less the length, or from 0 where
     /// it names no length, to the reset. Without a reset it is empty.
     window: Range<u64>,
@@ -75,11 +76,11 @@ impl Paces {
 impl Limit {
     /// Keep the reading in `window`, and give the oldest one of the same
     /// window, if it is old enough. Going back from the one given, a reading
-    /// is of the same window while each names that window and lies in it, and
-    /// none has a point or more used than a later one, since a provider can
-    /// reset the usage within a window. Two sources can differ by some
-    /// seconds in the reset, and by less than a point in the share, which
-    /// they round.
+    /// is of the same window while each names that length and that reset, lies
+    /// both in the window it names and in the one given, and none has a point
+    /// or more used than a later one, since a provider can reset the usage
+    /// within a window. Two sources can differ by some seconds in the reset,
+    /// and by less than a point in the share, which they round.
     fn take(&mut self, window: &UsageWindow) -> Option<EarlierShare> {
         let at = window.observed_at_ms;
         let reset = window.resets_at_ms.unwrap_or(0);
@@ -88,6 +89,7 @@ impl Limit {
         let reading = Reading {
             at_ms: at,
             used_percent: window.used_percent,
+            window_minutes: window.window_minutes,
             window: named.clone(),
         };
         let index = self.readings.partition_point(|r| r.at_ms < at);
@@ -98,10 +100,11 @@ impl Limit {
         let mut least = window.used_percent;
         let back = self.readings[..=index].iter().rev();
         let same_window = back.take_while(|r| {
-            let same = named.contains(&r.at_ms)
-                && r.window.start.abs_diff(named.start) <= MINUTE_MS
+            let same = r.window_minutes == window.window_minutes
                 && r.window.end.abs_diff(named.end) <= MINUTE_MS
-                && r.used_percent < least + 1.0;
+                && r.window.contains(&r.at_ms)
+                && named.contains(&r.at_ms)
+                && r.used_percent < least + 1.0 - SHARE_ERROR;
             least = least.min(r.used_percent);
             same
         });
@@ -187,6 +190,7 @@ mod tests {
             shown.iter().map(show).last().unwrap()
         };
         const M: u64 = 60;
+        let left = |share: f64| (1.0 - share) * 100.0;
         let (r, l) = (Some(170 * M), Some(300));
         for (readings, expected) in [
             // Two sources differ a little in the reset.
@@ -257,6 +261,14 @@ mod tests {
                 ],
                 None,
             ),
+            (
+                [
+                    (10.0, 0, r, Some(299)),
+                    (30.0, 20 * M, r, l),
+                    (40.0, 25 * M, r, l),
+                ],
+                None,
+            ),
             // Before the window it names, or after it.
             (
                 [
@@ -271,6 +283,15 @@ mod tests {
                     (10.0, 0, r, Some(160)),
                     (30.0, 10 * M, r, Some(160)),
                     (40.0, 25 * M, r, Some(160)),
+                ],
+                Some(30.0),
+            ),
+            // Before its own window and in the one of the last reading.
+            (
+                [
+                    (10.0, 9 * M + 30, Some(170 * M), Some(160)),
+                    (30.0, 10 * M, Some(169 * M), Some(160)),
+                    (40.0, 25 * M, Some(169 * M), Some(160)),
                 ],
                 Some(30.0),
             ),
@@ -291,6 +312,24 @@ mod tests {
             (
                 [(31.0, 0, r, l), (30.3, 10 * M, r, l), (29.7, 30 * M, r, l)],
                 Some(30.3),
+            ),
+            // A fall of just a point, and of just less, from the shares left
+            // that a provider gives.
+            (
+                [
+                    (left(0.9), 0, r, l),
+                    (left(0.34), 15 * M, r, l),
+                    (left(0.35), 30 * M, r, l),
+                ],
+                None,
+            ),
+            (
+                [
+                    (left(0.9), 0, r, l),
+                    (left(0.34), 15 * M, r, l),
+                    (left(0.3499), 30 * M, r, l),
+                ],
+                Some(left(0.9)),
             ),
             // A peak of seconds.
             (

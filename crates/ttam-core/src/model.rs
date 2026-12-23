@@ -493,6 +493,10 @@ pub struct UsageWindow {
     pub earlier: Option<EarlierShare>,
 }
 
+/// What floating point can add to the difference of two shares, in percent:
+/// a provider's 0.048 and 0.028 left are 95.19999999999999% and 97.2% used.
+pub const SHARE_ERROR: f64 = 1e-6;
+
 /// How much of a window was used when it was read before.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct EarlierShare {
