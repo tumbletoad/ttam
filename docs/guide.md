@@ -26,6 +26,10 @@ that wait for their delegates. COVERAGE lists what TTAM could not read or check.
 gaps even when the pane is hidden. Press `C` to read every note in full, with gaps first. The list
 updates with each collection. Use the arrow keys to scroll and `C` or Esc to return.
 
+The top bar marks old counts with `stale` once the last scan is more than three collection
+intervals and more than three seconds old. In very little space it can use `!` instead.
+If a [read stalls](#a-home-that-does-not-answer), `◌` and the wait replace the clock or `stale`.
+
 On Windows the terminal's title counts who waits for you and who works, as the top bar does, so a
 tab or the task bar says it too: `2 waiting · 7 working · TTAM`. While a collection is late the
 title begins with `stale` and counts from the latest snapshot. The title from before comes back when
@@ -242,7 +246,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first. Tab for [waits and stops](#timeline) in the last hour |
 | `R` | processes by CPU or memory, Tab to switch |
-| `C` | all coverage notes, gaps first |
+| `C` | the current stalled read, if any, then all coverage notes, gaps first |
 | `U` | usage details |
 | `t` | show or hide the [timeline](#timeline): what each session did in the last hour |
 | `u` | refresh live account usage now |
@@ -569,7 +573,9 @@ that blocks, holds up the collection pass that makes it and every home after it.
 interrupt it, so it says what it waits for:
 
 - After 5 seconds the live view's top bar and the browser page show `waiting 12 s for
-  codex:spare`, the seconds counting up. `ttam query` and `ttam stream` write one `waiting` line
+  codex:spare`, the seconds counting up. In a narrow terminal this can shrink to `◌ 12s · C`.
+  Press `C` on the dashboard for the stalled read, even during the first scan.
+  `ttam query` and `ttam stream` write one `waiting` line
   (see the [JSON reference](json-schema.md#lines-ttam-query-and-ttam-stream)). The view keeps its
   last snapshot, and input and quit keep working.
 - A one-shot command (`--once`, `--json`, `doctor`, `explain`, `usage`, `kill`) gives up after 30

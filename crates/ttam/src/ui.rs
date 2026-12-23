@@ -2085,6 +2085,14 @@ impl UiState {
         }
     }
 
+    fn dashboard_keys(&self) -> bool {
+        self.panel == Panel::None
+            && !self.help
+            && !self.settings.open
+            && !self.searching
+            && self.kill.is_none()
+    }
+
     fn open_help(&mut self) {
         self.help = true;
         self.help_scroll = PanelScroll::default();
@@ -2919,10 +2927,14 @@ fn truncate(text: &str, width: usize) -> String {
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {
+    wrap_words(text.split_whitespace(), width)
+}
+
+fn wrap_words<'a>(words: impl Iterator<Item = &'a str>, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut lines = Vec::new();
     let mut line = String::new();
-    for word in text.split_whitespace() {
+    for word in words {
         let mut word = word.to_owned();
         loop {
             let need = tw(&word) + usize::from(!line.is_empty());
@@ -3609,14 +3621,10 @@ fn draw(
     state.pane_hint.take_if(|(pane, _, until)| {
         *until <= at_ms || state.placed.is_none_or(|placed| placed[*pane as usize])
     });
-    let elsewhere = state.help
-        || state.searching
-        || state.settings.open
-        || state.panel != Panel::None
-        || state.kill.is_some();
+    let dashboard = state.dashboard_keys();
     state.none_waits.take_if(|until| {
         *until <= at_ms
-            || elsewhere
+            || !dashboard
             || state.message.is_some()
             || state.usage_hint.is_some()
             || state.pane_hint.is_some()
@@ -3760,19 +3768,18 @@ fn draw_summary(
     if width_of(&l) + gap + width_of(&r) > width
         && let Some((inset, counts)) = l.split_first_mut()
     {
-        // After the labels shrink to glyphs, trade the insets for a
-        // warning before losing any digits from a long count.
-        let margin = bar_margin(width, compact);
-        let spare = width.saturating_sub(width_of(counts) + gap);
-        let padding = (2 * margin).min(spare.saturating_sub(7));
-        let dashboard = state.panel == Panel::None
-            && !state.help
-            && !state.settings.open
-            && !state.searching
-            && state.kill.is_none();
-        if let Some(status) = short_status(view, ctx, spare - padding, dashboard) {
+        // Lay out the warning before the margins. An extra row can
+        // widen both margins and must not hide a name that already fit.
+        let left = width_of(counts) + if counts.is_empty() { 0 } else { gap };
+        let spare = width.saturating_sub(left);
+        if let Some(status) = short_status(view, ctx, spare, state.dashboard_keys()) {
+            let padding =
+                (2 * bar_margin(width, compact)).min(spare.saturating_sub(tw(&status.text)));
             inset.text = " ".repeat(padding / 2);
-            r = vec![status, seg(" ".repeat(padding.div_ceil(2)), Style::default())];
+            r = vec![
+                status,
+                seg(" ".repeat(padding.div_ceil(2)), Style::default()),
+            ];
         }
     }
     let rw = width_of(&r).min(width);
@@ -3998,7 +4005,7 @@ fn summary(
             segs
         }
     };
-    let render = |level: usize, shortened: usize| {
+    let render = |level: usize, shortened: usize, inset: usize| {
         let dropped = |key: &str| SUMMARY_DROPS[..level].contains(&key);
         // Extra spacing keeps the wide gap until the tight one.
         let gap = if dropped("tight") {
@@ -4022,7 +4029,7 @@ fn summary(
             segs
         };
         let mark = !dropped("mark");
-        let mut l = vec![seg(" ".repeat(margin), Style::default())];
+        let mut l = vec![seg(" ".repeat(inset), Style::default())];
         if mark {
             l.push(seg("◆", t.s(Role::Accent)));
         }
@@ -4070,15 +4077,20 @@ fn summary(
             0
         };
         r.extend(status(mode));
-        r.push(seg(" ".repeat(margin), Style::default()));
+        r.push(seg(" ".repeat(inset), Style::default()));
         (l, r, gap)
     };
     let mut level = 0;
     let mut shortened = 0;
     loop {
-        let (l, r, gap) = render(level, shortened);
-        if width_of(&l) + gap + width_of(&r) <= width {
+        let (l, r, gap) = render(level, shortened, margin);
+        let needed = width_of(&l) + gap + width_of(&r);
+        if needed <= width {
             return (l, r, gap);
+        }
+        // Keep the compact bar's warning and labels when cards appear.
+        if (stalled.is_some() || stale) && margin == 2 && needed <= width + 2 {
+            return render(level, shortened, 1);
         }
         match SUMMARY_DROPS.get(level) {
             Some(&"short") if shortened < counts.len() => shortened += 1,
@@ -7631,7 +7643,8 @@ fn coverage_detail_lines(view: &View<'_>, ctx: &ViewContext, width: usize) -> Ve
     let s = view.s;
     let mut lines = Vec::new();
     if let Some(stall) = &ctx.waiting {
-        for part in wrap(&waiting(stall, view.at_ms), width) {
+        // A filename can contain consecutive spaces.
+        for part in wrap_words(waiting(stall, view.at_ms).split(' '), width) {
             lines.push(Line::styled(part, t.bold(Role::Yellow)));
         }
         if s.generation == 0 || s.diagnostics.is_empty() {
@@ -9114,6 +9127,30 @@ pub mod export {
             scenario.waiting = Some(ttam_core::watch::Stall::told(subject, now));
             scenario
         };
+        let mut late = Scenario::new("mono-20x5-stale", demo.clone(), 20, 5).palette(Palette::Mono);
+        late.at_ms = now + 9_000;
+        out.push(late);
+        out.push(
+            waiting("mono-20x5-waiting", demo.clone(), 20, 5, "codex:spare").palette(Palette::Mono),
+        );
+        let subject = "the folder /srv/work/données/a  b/.codex";
+        out.push(waiting("dark-45x18-waiting", demo.clone(), 45, 18, subject).review());
+        out.push(
+            waiting("dark-45x18-waiting-coverage", demo.clone(), 45, 18, subject)
+                .with(vec![Step::Key(Char('C'))])
+                .review(),
+        );
+        out.push(
+            waiting("mono-26x8-first-read", first.clone(), 26, 8, subject)
+                .palette(Palette::Mono)
+                .with(vec![Step::Key(Char('C'))])
+                .review(),
+        );
+        out.push(
+            waiting("mono-19x4-waiting", demo.clone(), 19, 4, "codex:spare")
+                .palette(Palette::Mono)
+                .review(),
+        );
         out.push(waiting(
             "dark-120x30-waiting",
             demo.clone(),
@@ -15067,6 +15104,50 @@ mod tests {
             key(&mut state, s, KeyCode::Home);
             let fresh = render_with(s, &mut state, &ctx(Palette::Mono, false), 20, 8, NOW);
             assert!(!text(&fresh).contains("saved sign-in"));
+        }
+    }
+
+    #[test]
+    fn coverage_distinguishes_the_current_read_from_past_gaps() {
+        let s = demo();
+        let mut state = UiState::new();
+        let mut context = ctx(Palette::Dark, false);
+        let subject = "the folder /work/a  b/.codex";
+        context.waiting = Some(ttam_core::watch::Stall::told(subject, NOW));
+        key(&mut state, &s, KeyCode::Char('C'));
+        let frame = render_with(&s, &mut state, &context, 60, 16, NOW + 12_000);
+        let panel = text(&frame);
+        let (current, notes) = panel.split_once("Last scan").unwrap();
+        assert!(
+            current.contains("waiting 12 s for the folder /work/a  b/.codex"),
+            "{panel}"
+        );
+        assert!(notes.contains("◐ gap"), "{panel}");
+    }
+
+    #[test]
+    fn a_taller_window_keeps_the_stalled_source_before_widening_the_margins() {
+        let subject = "a".repeat(60);
+        let mut context = ctx(Palette::Mono, false);
+        context.waiting = Some(ttam_core::watch::Stall::told(&subject, NOW));
+        let s = Snapshot::empty();
+        for height in [12, 13] {
+            let buf = render_with(&s, &mut UiState::new(), &context, 69, height, NOW + 12_000);
+            assert!(lines(&buf)[0].contains(&subject));
+        }
+    }
+
+    #[test]
+    fn the_smallest_view_still_warns_about_last_scan_counts() {
+        let s = demo();
+        let context = ctx(Palette::Mono, false);
+        for (w, h) in [(12, 4), (19, 10), (80, 4), (1, 1)] {
+            let buf = render_with(&s, &mut UiState::new(), &context, w, h, NOW + 9_000);
+            let top = lines(&buf).remove(0);
+            assert!(
+                top.contains(if w == 1 { "!" } else { "stale" }),
+                "{w}: {top}"
+            );
         }
     }
 
