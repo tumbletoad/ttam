@@ -45,6 +45,7 @@ use ttam_core::platform::Stop;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod blocks;
+mod columns;
 mod pauses;
 mod plan;
 mod resources;
@@ -54,6 +55,9 @@ mod timeline;
 mod title;
 #[cfg(test)]
 mod web_cells;
+#[cfg(test)]
+use columns::COLUMN_ORDER;
+use columns::{Col, ColumnPlan, CtxMode, StateMode, ctx_width, plan_columns};
 pub use plan::format_usage;
 use plan::{Form, GroupUsage, accounts, source_name, usage_detail_lines};
 use settings::SettingsPage;
@@ -3073,10 +3077,13 @@ fn state_age(ms: u64) -> String {
     }
 }
 
-/// The cells of a column of ages: its widest age, and at least 4, so that
-/// the column only widens for an age over a day.
+/// Only ages over a day need a wider column.
+const AGE_MIN: usize = 4;
+
 fn age_cells(ages: impl IntoIterator<Item = u64>) -> usize {
-    ages.into_iter().map(|ms| tw(&age(ms))).fold(4, usize::max)
+    ages.into_iter()
+        .map(|ms| tw(&age(ms)))
+        .fold(AGE_MIN, usize::max)
 }
 
 /// Token counts: `900 3.1k 64k 1.25M`.
@@ -4996,432 +5003,6 @@ fn card_inner(rect: Rect) -> Rect {
 // ---------------------------------------------------------------------------
 // Session table
 // ---------------------------------------------------------------------------
-
-/// Session table columns, in display order. Whatever the width, visible
-/// columns always keep this order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Col {
-    State,
-    Surface,
-    Agent,
-    Project,
-    Model,
-    Context,
-    Last,
-    Up,
-    Cpu,
-    Mem,
-    Pid,
-    /// The strip of the timeline, which with its totals stands after the
-    /// table's own columns.
-    Hour,
-    Worked,
-    Waited,
-    Wrote,
-}
-
-const COLUMN_ORDER: [Col; 11] = [
-    Col::State,
-    Col::Surface,
-    Col::Agent,
-    Col::Project,
-    Col::Model,
-    Col::Context,
-    Col::Last,
-    Col::Up,
-    Col::Cpu,
-    Col::Mem,
-    Col::Pid,
-];
-
-/// One way the session table gives up width.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shrink {
-    Drop(Col),
-    /// CONTEXT loses its output delta.
-    ContextDelta,
-    /// CONTEXT loses its meter.
-    ContextMeter,
-    /// LAST ACTIVITY loses the tool.
-    LastTool,
-    /// AGENT narrows down to 14 cells.
-    AgentNarrow,
-    /// STATE keeps its mark and loses the word and how long it has been so.
-    StateWord,
-}
-
-/// How the session table gives up width, first step first, until the rest
-/// fits. STATE and AGENT always stay.
-const SHRINK_ORDER: [Shrink; 14] = [
-    Shrink::Drop(Col::Pid),
-    Shrink::Drop(Col::Up),
-    Shrink::Drop(Col::Mem),
-    // SURFACE goes before PROJECT and long before AGENT is narrowed: DETAILS
-    // still names the surface.
-    Shrink::Drop(Col::Surface),
-    Shrink::Drop(Col::Project),
-    Shrink::Drop(Col::Cpu),
-    Shrink::Drop(Col::Model),
-    Shrink::ContextDelta,
-    Shrink::ContextMeter,
-    Shrink::LastTool,
-    Shrink::AgentNarrow,
-    Shrink::Drop(Col::Context),
-    Shrink::StateWord,
-    Shrink::Drop(Col::Last),
-];
-
-/// The columns in the order the table drops them, first dropped first.
-const DROP_ORDER: [Col; 9] = {
-    let mut order = [Col::State; 9];
-    let (mut step, mut n) = (0, 0);
-    while step < SHRINK_ORDER.len() {
-        if let Shrink::Drop(col) = SHRINK_ORDER[step] {
-            order[n] = col;
-            n += 1;
-        }
-        step += 1;
-    }
-    assert!(n == order.len(), "nine columns drop");
-    order
-};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum StateMode {
-    /// The mark, the word and its [`state_age`] in this many cells, kept
-    /// also while no row has one: a lone session's turns move no column.
-    Age(usize),
-    Mark,
-}
-
-impl StateMode {
-    fn width(self) -> usize {
-        match self {
-            // The mark, and the longest word that has an age beside it.
-            Self::Age(cells) => 2 + 7 + 1 + cells,
-            Self::Mark => 1,
-        }
-    }
-
-    /// The cells of its time, beside what the longest word alone takes.
-    fn time(self) -> usize {
-        self.width().saturating_sub(tw("‖ suspended"))
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct CtxMode {
-    meter: bool,
-    delta: bool,
-}
-
-#[derive(Clone, Debug)]
-struct ColumnPlan {
-    cols: Vec<(Col, usize)>,
-    state: StateMode,
-    ctx: CtxMode,
-    tool: bool,
-    /// The cells of LAST's age.
-    last_age: usize,
-    /// The cells that PROJECT keeps in every wider window, where a column that
-    /// joins can take some back. A branch counts on no others, so it never
-    /// leaves as the window grows.
-    project_kept: usize,
-    /// Cells between two columns: [`GAP`] plus the layout's spacing.
-    gap: usize,
-    hour: Option<timeline::Timeline>,
-}
-
-impl ColumnPlan {
-    fn width(&self, col: Col) -> usize {
-        self.cols
-            .iter()
-            .find(|(c, _)| *c == col)
-            .map_or(0, |(_, w)| *w)
-    }
-
-    /// Where a visible column starts and how wide it is.
-    fn span(&self, col: Col) -> Option<(usize, usize)> {
-        let mut x = 0;
-        for (index, &(c, w)) in self.cols.iter().enumerate() {
-            if index > 0 {
-                x += self.gap;
-            }
-            if c == col {
-                return Some((x, w));
-            }
-            x += w;
-        }
-        None
-    }
-
-    /// The cell just past the last column.
-    fn end(&self) -> usize {
-        let cells: usize = self.cols.iter().map(|&(_, w)| w).sum();
-        cells + self.gap * self.cols.len().saturating_sub(1)
-    }
-}
-
-/// Spare cells for AGENT and PROJECT, three parts to two and the odd one to
-/// AGENT, each up to what it still needs. What one does not need goes to the
-/// other.
-fn share_names(spare: usize, agent_need: usize, project_need: usize) -> (usize, usize) {
-    if agent_need + project_need <= spare {
-        return (agent_need, project_need);
-    }
-    let agent = (spare * 3).div_ceil(5).min(agent_need);
-    let project = (spare - agent).min(project_need);
-    ((spare - project).min(agent_need), project)
-}
-
-fn ctx_width(mode: CtxMode) -> usize {
-    10 + 6 * (usize::from(mode.meter) + usize::from(mode.delta))
-}
-
-/// The table's columns at `inner` cells with `spacing` extra cells per gap.
-/// The table gives up width by [`SHRINK_ORDER`] until the rest fits at its
-/// natural widths. Spare cells then go to AGENT and PROJECT, three parts to
-/// two, up to their longest value, and then to the tool and the model, so
-/// nothing is cut while cells are left over.
-fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize) -> ColumnPlan {
-    let s = view.s;
-    let gap = GAP + spacing;
-    let agents: Vec<&AgentRow> = view
-        .rows
-        .iter()
-        .filter_map(|row| match row {
-            Row::Agent(a) => Some(a),
-            _ => None,
-        })
-        .collect();
-    let mut has_last = false;
-    let mut last_ages = Vec::new();
-    let mut state_ages = Vec::new();
-    let mut up_ages = Vec::new();
-    let mut tool_content = 0;
-    let mut has_ctx = false;
-    let mut ctx_mode = CtxMode::default();
-    let mut model_content = 0;
-    let mut has_cpu = false;
-    let mut project_content = 0;
-    let mut branch_content = 0;
-    let mut has_mem = false;
-    let mut pid_content = 0;
-    let mut agent_content = 0;
-    let mut surface_content = 0;
-    for row in &agents {
-        let agent = &s.agents[row.index];
-        has_last |= agent.last_activity_ms.is_some() || agent.last_tool.is_some();
-        last_ages.extend(
-            agent
-                .last_activity_ms
-                .map(|at| view.at_ms.saturating_sub(at)),
-        );
-        state_ages.extend(view.state_age(row.index));
-        up_ages.extend(agent.started_at_ms.map(|at| view.at_ms.saturating_sub(at)));
-        if let Some(tool) = &agent.last_tool {
-            tool_content = tool_content.max(tw(&tool_label(tool)));
-        }
-        let context = agent.usage.context_tokens.is_some();
-        let output = agent.usage.output_since_start.is_some_and(|n| n > 0);
-        has_ctx |= context || output || agent.shared_with.is_some();
-        // A delta alone fits beside the dash for an unknown context.
-        ctx_mode.delta |= context && output;
-        ctx_mode.meter |= context && agent.usage.context_capacity.is_some_and(|c| c > 0);
-        if let Some(model) = &agent.model {
-            model_content = model_content.max(tw(&model_text(agent, model)));
-        }
-        match view.owned(row.index) {
-            Owned::Own(resource) => {
-                has_cpu |= resource.is_some();
-                has_mem |= resource.is_some();
-                pid_content = pid_content.max(agent.owner.pid.to_string().len());
-            }
-            Owned::Hosted(_) => has_cpu = true,
-            Owned::InParent => {}
-        }
-        if row.depth == 0
-            && let Some(project) = &agent.project
-        {
-            let path = tw(&short_path(project, ctx.home.as_deref(), usize::MAX));
-            project_content = project_content.max(path);
-            if let Some(branch) = &agent.branch {
-                branch_content = branch_content.max(path + 1 + tw(&clean(branch)));
-            }
-        }
-        if let Some(surface) = &view.surface[row.index] {
-            surface_content = surface_content.max(tw(surface));
-        }
-        agent_content =
-            agent_content.max(tw(&tree_prefix(row)) + tw(&agent_name_text(agent, row.depth)));
-    }
-    // Shared hosts draw their CPU, memory and PID in the same columns, on
-    // the group's header line and on their own host lines.
-    for host in view.rows.iter().flat_map(|row| match row {
-        Row::Group(g) => g.hosts.as_slice(),
-        _ => &[],
-    }) {
-        has_cpu = true;
-        has_mem |= view.host(*host).usage.is_some();
-        pid_content = pid_content.max(host.pid.to_string().len());
-    }
-    let mut tool = tool_content > 0;
-    let tool_natural = tool_content.clamp(4, 11);
-    let ages = state_ages.into_iter().map(|ms| tw(&state_age(ms)));
-    let mut state = StateMode::Age(ages.fold(3, usize::max));
-    let mut agent_w = 22usize;
-    let project_natural = project_content.clamp(7, 19);
-    let model_natural = model_content.clamp(5, 17);
-    // Columns that go whole at their natural width, in drop order. CONTEXT
-    // and LAST narrow first, so they keep their own flags.
-    let natural = |col: Col| match col {
-        Col::Pid => (pid_content > 0).then(|| pid_content.max(3)),
-        Col::Up => (!up_ages.is_empty()).then(|| age_cells(up_ages.iter().copied())),
-        Col::Mem => has_mem.then_some(5),
-        // As wide as its longest value, and at least its short header.
-        Col::Surface => (surface_content > 0).then(|| surface_content.max(4)),
-        Col::Project => (project_content > 0).then_some(project_natural),
-        Col::Cpu => has_cpu.then_some(12),
-        Col::Model => (model_content > 0).then_some(model_natural),
-        Col::State | Col::Agent | Col::Context | Col::Last => None,
-        Col::Hour | Col::Worked | Col::Waited | Col::Wrote => None,
-    };
-    let mut optional: Vec<(Col, usize)> = DROP_ORDER
-        .into_iter()
-        .filter_map(|col| natural(col).map(|w| (col, w)))
-        .collect();
-    let mut keep_context = has_ctx;
-    let mut keep_last = has_last;
-    let last_age = age_cells(last_ages);
-    let last_width = |tool: bool, tool_w: usize| last_age + if tool { 2 + tool_w } else { 0 };
-    let total = |optional: &[(Col, usize)],
-                 agent_w: usize,
-                 state: StateMode,
-                 keep_last: bool,
-                 tool: bool,
-                 keep_context: bool,
-                 ctx_mode: CtxMode| {
-        let mut widths = vec![state.width() - state.time(), agent_w];
-        if keep_last {
-            widths.push(last_width(tool, tool_natural));
-        }
-        if keep_context {
-            widths.push(ctx_width(ctx_mode));
-        }
-        widths.extend(optional.iter().map(|(_, w)| *w));
-        widths.iter().sum::<usize>() + gap * (widths.len() - 1)
-    };
-    // Names matter more than PIDs and uptime: those two only stay while the
-    // AGENT column can also have a comfortable width.
-    let agent_pref = agent_content.clamp(22, 28);
-    let effective = |optional: &[(Col, usize)], agent_w: usize| {
-        if optional
-            .iter()
-            .any(|(c, _)| matches!(c, Col::Pid | Col::Up))
-        {
-            agent_w.max(agent_pref)
-        } else {
-            agent_w
-        }
-    };
-    let columns = optional.len();
-    let mut steps = SHRINK_ORDER.into_iter();
-    loop {
-        let need = total(
-            &optional,
-            effective(&optional, agent_w),
-            state,
-            keep_last,
-            tool,
-            keep_context,
-            ctx_mode,
-        );
-        if need <= inner {
-            // STATE's time is no part of the need: it costs no column its
-            // place, and the names give what the window has no cells for.
-            agent_w = effective(&optional, agent_w) - (need + state.time()).saturating_sub(inner);
-            break;
-        }
-        match steps.next() {
-            Some(Shrink::Drop(Col::Context)) => keep_context = false,
-            Some(Shrink::Drop(Col::Last)) => keep_last = false,
-            Some(Shrink::Drop(col)) => optional.retain(|&(c, _)| c != col),
-            Some(Shrink::ContextDelta) => ctx_mode.delta = false,
-            Some(Shrink::ContextMeter) => ctx_mode.meter = false,
-            Some(Shrink::LastTool) if keep_last => tool = false,
-            Some(Shrink::AgentNarrow) => agent_w = agent_w.saturating_sub(need - inner).max(16),
-            Some(Shrink::StateWord) => state = StateMode::Mark,
-            Some(Shrink::LastTool) => {}
-            None => {
-                agent_w = inner.saturating_sub(need - agent_w).max(1);
-                break;
-            }
-        }
-    }
-    let need = total(
-        &optional,
-        agent_w,
-        state,
-        keep_last,
-        tool,
-        keep_context,
-        ctx_mode,
-    );
-    let mut spare = inner.saturating_sub(need + state.time());
-    let grow = |current: &mut usize, max: usize, spare: &mut usize| {
-        let add = max.saturating_sub(*current).min(*spare);
-        *current += add;
-        *spare -= add;
-    };
-    // Names and paths first, up to the longest one shown, then the tool, the
-    // model and the branches.
-    let project = optional.iter().position(|(c, _)| *c == Col::Project);
-    let project_need = project.map_or(0, |i| project_content.saturating_sub(optional[i].1));
-    let (agent_add, project_add) =
-        share_names(spare, agent_content.saturating_sub(agent_w), project_need);
-    agent_w += agent_add;
-    if let Some(i) = project {
-        optional[i].1 += project_add;
-    }
-    spare -= agent_add + project_add;
-    let mut tool_w = tool_natural;
-    if keep_last && tool {
-        grow(&mut tool_w, tool_content, &mut spare);
-    }
-    if let Some((_, w)) = optional.iter_mut().find(|(c, _)| *c == Col::Model) {
-        grow(w, model_content, &mut spare);
-    }
-    if let Some(i) = project {
-        grow(&mut optional[i].1, branch_content, &mut spare);
-    }
-    let project_kept = project.map_or(0, |i| match optional.len() == columns {
-        true => optional[i].1,
-        false => project_natural,
-    });
-    let mut kept = optional;
-    kept.push((Col::State, state.width()));
-    kept.push((Col::Agent, agent_w));
-    if keep_last {
-        kept.push((Col::Last, last_width(tool, tool_w)));
-    }
-    if keep_context {
-        kept.push((Col::Context, ctx_width(ctx_mode)));
-    }
-    let cols = COLUMN_ORDER
-        .iter()
-        .filter_map(|&col| kept.iter().find(|(c, _)| *c == col).copied())
-        .collect();
-    ColumnPlan {
-        cols,
-        state,
-        ctx: ctx_mode,
-        tool,
-        last_age,
-        project_kept,
-        gap,
-        hour: None,
-    }
-}
 
 fn model_text(agent: &Agent, model: &str) -> String {
     match agent.effort.as_deref().filter(|e| !e.trim().is_empty()) {
@@ -10643,58 +10224,43 @@ mod tests {
             for spacing in 0..=2 {
                 let plan_at =
                     |inner| plan_columns(&view, &ctx(Palette::Dark, false), inner, spacing);
-                let has = |plan: &ColumnPlan, col| plan.cols.iter().any(|(c, _)| *c == col);
-                // Each step the terminal takes as the table narrows, told
-                // apart by what it changes. AGENT narrows by degrees.
-                let took = |before: &ColumnPlan, after: &ColumnPlan, step: Shrink| match step {
-                    Shrink::Drop(col) => has(before, col) && !has(after, col),
-                    Shrink::ContextDelta => before.ctx.delta && !after.ctx.delta,
-                    Shrink::ContextMeter => before.ctx.meter && !after.ctx.meter,
-                    Shrink::LastTool => before.tool && !after.tool,
-                    Shrink::StateWord => {
-                        before.state != StateMode::Mark && after.state == StateMode::Mark
-                    }
-                    Shrink::AgentNarrow => false,
+                // The visible parts in the order they can give way.
+                // A narrower table can only remove a prefix of this list.
+                let visible = |plan: &ColumnPlan| {
+                    let has = |col| plan.width(col) > 0;
+                    [
+                        ("PID", has(Col::Pid)),
+                        ("UP", has(Col::Up)),
+                        ("MEM", has(Col::Mem)),
+                        ("SURFACE", has(Col::Surface)),
+                        ("PROJECT", has(Col::Project)),
+                        ("CPU", has(Col::Cpu)),
+                        ("MODEL", has(Col::Model)),
+                        ("output delta", plan.ctx.delta),
+                        ("context meter", plan.ctx.meter),
+                        ("last tool", plan.tool),
+                        ("CONTEXT", has(Col::Context)),
+                        ("state word", plan.state != StateMode::Mark),
+                        ("LAST", has(Col::Last)),
+                    ]
+                    .into_iter()
+                    .filter_map(|(part, shown)| shown.then_some(part))
+                    .collect::<Vec<_>>()
                 };
-                let widest = plan_at(400);
-                let mut taken = Vec::new();
-                let mut before = widest.clone();
+                let mut before = visible(&plan_at(400));
                 for inner in (0..400).rev() {
-                    let after = plan_at(inner);
+                    let plan = plan_at(inner);
                     for col in [Col::State, Col::Agent] {
-                        assert!(has(&after, col), "{col:?} at {inner}");
+                        assert!(plan.width(col) > 0, "{col:?} at {inner}");
                     }
-                    for col in COLUMN_ORDER {
-                        assert!(
-                            has(&before, col) || !has(&after, col),
-                            "{col:?} back at {inner}"
-                        );
-                    }
-                    taken.extend(
-                        SHRINK_ORDER
-                            .into_iter()
-                            .filter(|&s| took(&before, &after, s)),
+                    let after = visible(&plan);
+                    assert!(
+                        before.ends_with(&after),
+                        "width {inner}, spacing {spacing}: {before:?} -> {after:?}"
                     );
                     before = after;
                 }
-                let narrowest = plan_at(0);
-                let expected: Vec<Shrink> = SHRINK_ORDER
-                    .into_iter()
-                    .filter(|&s| took(&widest, &narrowest, s))
-                    .collect();
-                assert_eq!(taken, expected, "spacing {spacing}");
-                let dropped: Vec<Col> = DROP_ORDER
-                    .into_iter()
-                    .filter(|&col| has(&widest, col))
-                    .collect();
-                let seen: Vec<Col> = taken
-                    .iter()
-                    .filter_map(|s| match s {
-                        Shrink::Drop(col) => Some(*col),
-                        _ => None,
-                    })
-                    .collect();
-                assert_eq!(seen, dropped, "spacing {spacing}");
+                assert!(before.is_empty(), "spacing {spacing}: {before:?}");
             }
         }
     }
@@ -16766,11 +16332,6 @@ mod tests {
 
     #[test]
     fn spare_width_goes_to_names_and_paths_up_to_their_longest_value() {
-        assert_eq!(share_names(10, 20, 20), (6, 4));
-        assert_eq!(share_names(10, 2, 20), (2, 8));
-        assert_eq!(share_names(10, 20, 1), (9, 1));
-        assert_eq!(share_names(30, 10, 5), (10, 5));
-        assert_eq!(share_names(0, 10, 5), (0, 0));
         let s = ttam_core::demo::wide_at(NOW);
         let c = ctx(Palette::Dark, false);
         let view = View::build(&s, "", NOW);
@@ -16841,7 +16402,9 @@ mod tests {
     /// A branch has only the cells that every other text leaves, at any width.
     #[test]
     fn a_branch_takes_no_cell_from_another_column() {
-        let s = ttam_core::demo::wide_at(NOW);
+        let mut s = ttam_core::demo::wide_at(NOW);
+        // Make MODEL compete with the branch for spare cells too.
+        s.agents[0].model = Some("local-reviewer-with-a-long-label".into());
         let mut without = s.clone();
         for agent in &mut without.agents {
             agent.branch = None;
