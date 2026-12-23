@@ -513,8 +513,8 @@ Without a length the kind comes from what the provider calls the window.
 
 - **`earlier`**: the oldest reading of the last hour that this TTAM took of the window, 15 minutes or
   more before `observed_at_ms`, so the two say how fast the window fills now. null when it took none
-  such: in one-shot output, after a reset, and for a sign-in that names no account. Only the reset
-  that a reading names says which window it is of, so a window without `resets_at_ms` has none.
+  such: in one-shot output, after a reset, and for a sign-in that names no account. Two readings are
+  of one window when both name the same reset and length, so without `resets_at_ms` there is none.
   Two sources can round one share differently, so its share can be up to one point above the
   window's.
 - **`limited`**: Codex marks a whole extra bucket, so each of its windows carries the mark. When
