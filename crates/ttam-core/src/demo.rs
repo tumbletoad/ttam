@@ -559,8 +559,8 @@ fn demo_evidence(row: &Row) -> &'static str {
 }
 
 /// The terminal demo's pass after `last`, at `now`: the fixture made again
-/// at `now`, so that every age it shows stays as the demo intends, as each
-/// pass of `ttam web --demo` does.
+/// at `now`, so that each pass begins with the ages that the demo intends, as
+/// each pass of `ttam web --demo` does.
 pub fn next_at(last: &Snapshot, now: u64) -> Snapshot {
     let mut snapshot = snapshot_at(now);
     snapshot.generation = last.generation + 1;
@@ -657,6 +657,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             activity: row.activity,
             activity_source: row.activity_source.into(),
             activity_since_ms: row.since.map(ago),
+            timeline: Vec::new(),
             evidence: demo_evidence(row).into(),
             project: Some(row.project.into()),
             surface: row.surface.map(str::to_owned),
@@ -910,16 +911,18 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             sign_in: None,
         },
     ];
-    set_events(&mut s, now);
+    set_history(&mut s, now);
     s
 }
 
-/// The events of a TTAM that has run for five hours: each row that began
-/// since, each wait and stop, and three sessions that ended.
-fn set_events(s: &mut Snapshot, now: u64) {
+/// What a TTAM that has run for five hours knows of the past: the last hour of
+/// each row, and as events each row that began since, each wait and stop in
+/// those hours, and three sessions that ended.
+fn set_history(s: &mut Snapshot, now: u64) {
     let opened = now.saturating_sub(5 * HOUR);
     s.events.clear();
-    for agent in &s.agents {
+    for agent in &mut s.agents {
+        agent.timeline = last_hour(agent, now);
         let mut push = |at_ms, kind, message| {
             s.events.push(Event {
                 at_ms,
@@ -936,11 +939,11 @@ fn set_events(s: &mut Snapshot, now: u64) {
         if let Some(at) = agent.started_at_ms.filter(|&at| at >= opened) {
             push(at, EventKind::Started, format!("Observed {name}"));
         }
-        if let (Activity::Waiting | Activity::Suspended, Some(at)) =
-            (agent.activity, agent.activity_since_ms)
-        {
-            let state = agent.activity.label();
-            push(at, EventKind::State, format!("{name}: {state}"));
+        for Stretch { activity, since_ms } in &agent.timeline {
+            if matches!(activity, Activity::Waiting | Activity::Suspended) {
+                let state = activity.label();
+                push(*since_ms, EventKind::State, format!("{name}: {state}"));
+            }
         }
     }
     for (age, provider, name, model, effort) in [
@@ -1120,6 +1123,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         activity: Activity::Unknown,
         activity_source: crate::providers::cursor::TURN_STATE.into(),
         activity_since_ms: None,
+        timeline: Vec::new(),
         evidence: "open chat store and exact process start identity (synthetic)".into(),
         project: Some("~/Dev/billing".into()),
         surface: Some("cli".into()),
@@ -1218,6 +1222,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         activity: Activity::Working,
         activity_source: "events.jsonl: a turn is under way".into(),
         activity_since_ms: Some(ago(2 * MIN)),
+        timeline: Vec::new(),
         evidence: "open session events file and exact process start identity (synthetic)".into(),
         project: Some("~/Dev/atlas".into()),
         surface: Some("cli".into()),
@@ -1250,7 +1255,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
     s.owners
         .insert(tui, crate::model::OwnerProcess::cli(Provider::Grok));
     s.homes.push(grok);
-    set_events(&mut s, now);
+    set_history(&mut s, now);
     s
 }
 
@@ -1455,6 +1460,7 @@ pub fn wide_at(now: u64) -> Snapshot {
         ),
     ] {
         let mut agent = template.clone();
+        agent.timeline.clear();
         agent.id = id.into();
         agent.name = name.into();
         agent.project = Some(project.into());
@@ -1486,7 +1492,7 @@ pub fn wide_at(now: u64) -> Snapshot {
     {
         credits.balance = Some("53137.25257".into());
     }
-    set_events(&mut s, now);
+    set_history(&mut s, now);
     s
 }
 
@@ -1578,7 +1584,37 @@ pub fn overflow_at(now: u64, count: usize) -> Snapshot {
             cpu_history: vec![0.1, 0.2],
         })
         .collect();
+    set_history(&mut s, now);
     s
+}
+
+/// What a row did before its present state: turns, with an idle time between
+/// them or, where the provider records it, a wait for an answer. The demo's
+/// TTAM has run for hours, so it goes back an hour or to the row's start.
+fn last_hour(agent: &Agent, now: u64) -> Vec<Stretch> {
+    use Activity::{Idle, Waiting, Working};
+    let first = agent
+        .started_at_ms
+        .unwrap_or(0)
+        .max(now.saturating_sub(HOUR));
+    let mut since_ms = agent.activity_since_ms.unwrap_or(first);
+    let mut activity = agent.activity;
+    let mut stretches = vec![Stretch { activity, since_ms }];
+    let waits = matches!(agent.provider, Provider::Claude | Provider::Grok);
+    let mut dice = fnv(&agent.id);
+    while since_ms > first {
+        dice = fnv(&dice.to_string());
+        let (before, minutes) = match activity {
+            Working if waits && dice.is_multiple_of(3) => (Waiting, 1 + dice / 3 % 5),
+            Working => (Idle, 1 + dice / 3 % 7),
+            _ => (Working, 3 + dice / 3 % 11),
+        };
+        activity = before;
+        since_ms = since_ms.saturating_sub(minutes * MIN).max(first);
+        stretches.push(Stretch { activity, since_ms });
+    }
+    stretches.reverse();
+    stretches
 }
 
 fn fnv(text: &str) -> u64 {

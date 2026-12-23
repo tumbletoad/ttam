@@ -1,5 +1,5 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
- ╭ EVENTS · 20 newest first · E closes ───────────────────╮ 
+ ╭ EVENTS · 22 newest first · E closes ───────────────────╮ 
  │   3m  ▲  Antigravity · Review the cache eviction star… │ 
  │   4m  ▲  Claude · scan fixtures started                │ 
  │   5m  ▲  Codex · Map endpoints started                 │ 
@@ -11,10 +11,10 @@
  │  25m  ▲  Claude · Check resize behaviour started       │ 
  │  28m  ◆  Claude · dev-72 waiting                       │ 
  │  30m  ▲  Claude · dev-72 started                       │ 
+ │  31m  ◆  Claude · ttam-ui waiting                      │ 
  │  45m  ▲  Claude · sdk-docs-6f started                  │ 
+ │  52m  ◆  Claude · ttam-ui waiting                      │ 
  │ 1h12  ▲  Claude · ttam-ui started                      │ 
  │ 1h20  ▲  Codex · Garden planner started                │ 
- │ 1h30  ▲  Codex · API documentation started             │ 
- │ 2h00  ‖  Claude · notes suspended                      │ 
- ╰───────────────────────────────────────── 1–16 of 20 ↓ ─╯ 
+ ╰───────────────────────────────────────── 1–16 of 22 ↓ ─╯ 
    q  quit   ↑↓  scroll   Esc  back   ?  help     ◐ 2 gaps  

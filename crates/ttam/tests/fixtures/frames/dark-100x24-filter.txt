@@ -12,7 +12,7 @@
  │ ▍CODEX · codex-personal   1 session   ✗ week 100% 5d15h  ● 1m                                  │ 
  │ ○ idle          Garden planner                ╌╌╌╌╌   80k    ?          50m  apply_patch       │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ EVENTS · 13 more · E ──────────────────────────────────────────────────────────────────────────╮ 
+ ╭ EVENTS · 15 more · E ──────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                        │ 
  │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                       │ 

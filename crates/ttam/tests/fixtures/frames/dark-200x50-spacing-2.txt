@@ -36,7 +36,7 @@
  │ ⠸ working  4m    T3 Code       Port the tile cache to Rust     ~/Projects/atlas        gemini-4-pro         ╌╌╌╌╌   96k    ? +4.3k     12s  run_command        —     ▁▂▃▂▃▂  4.6     270M     8810 │ 
  │ ⠧ working  3m                  └─ Reviewer · Review the ca…                            gemini-4-flash       ╌╌╌╌╌   32k    ? +1.2k      2s  run_command       3m                                   │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ EVENTS · 11 more · E ──────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ HELPERS · not counted as agents ────────────────────────────────────────────╮ 
+ ╭ EVENTS · 13 more · E ──────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ HELPERS · not counted as agents ────────────────────────────────────────────╮ 
  │   3m   ▲   Antigravity · gemini-4-flash · Review the cache eviction started                                        │ │ ■ Codex app server           VS Code · no loaded threads      260M     7802 │ 
  │   4m   ▲   Claude · haiku-5.5·low · scan fixtures started                                                          │ │ ■ Codex daemon supervisor                                      24M     7690 │ 
  │   5m   ▲   Codex · gpt-6.1-sol·med · Map endpoints started                                                         │ │ ■ Codex node launcher                                          52M     7740 │ 
@@ -47,4 +47,4 @@
  │  15m   ▼   Claude · sonnet-5.5·med · Lint the workspace ended                                                      │ │                                                                             │ 
  │  25m   ▲   Claude · opus-5.5·high · Check resize behaviour started                                                 │ │                                                                             │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit    ↑↓  select    /  filter    p e h c  panes    E  events    u  usage    s  settings    ?  help                                                              ◐ 2 coverage gaps · scan 38 ms  
+   q  quit    ↑↓  select    /  filter    p e h c  panes    E  events    t  timeline    u  usage    s  settings    ?  help                                               ◐ 2 coverage gaps · scan 38 ms  

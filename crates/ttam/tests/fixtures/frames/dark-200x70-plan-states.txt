@@ -52,7 +52,7 @@
  │ ⠸ working  4m   T3 Code      Port the tile cache to Rust          ~/Projects/atlas           gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command       —    ▁▂▃▂▃▂  4.6    270M    8810 │ 
  │ ⠧ working  3m                └─ Reviewer · Review the cache ev…                              gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command      3m                                │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ EVENTS · 7 more · E ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ ╭ EVENTS · 9 more · E ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                                                                                                          │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                                                                                                            │ 
  │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                                                                                                                           │ 
@@ -64,7 +64,7 @@
  │  25m  ▲  Claude · opus-5.5·high · Check resize behaviour started                                                                                                                                   │ 
  │  28m  ◆  Claude · opus-5.5·high · dev-72 waiting                                                                                                                                                   │ 
  │  30m  ▲  Claude · opus-5.5·high · dev-72 started                                                                                                                                                   │ 
+ │  31m  ◆  Claude · opus-5.5·high · ttam-ui waiting                                                                                                                                                  │ 
  │  45m  ▲  Claude · sonnet-5.5·med · sdk-docs-6f started                                                                                                                                             │ 
- │ 1h12  ▲  Claude · opus-5.5·high · ttam-ui started                                                                                                                                                  │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit    ↑↓  select    /  filter    p e h c  panes    E  events    u  usage    s  settings    ?  help                                                              ◐ 2 coverage gaps · scan 38 ms  
+   q  quit    ↑↓  select    /  filter    p e h c  panes    E  events    t  timeline    u  usage    s  settings    ?  help                                               ◐ 2 coverage gaps · scan 38 ms  

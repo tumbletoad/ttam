@@ -157,6 +157,23 @@ reading. With neither a reset time nor a length, TTAM keeps the limit until the 
 
 Missing data is unavailable, never zero.
 
+### Timeline
+
+`t` adds the last hour to the session table: for each row a strip of equal parts, each with the
+state that took most of it, and beside it how long the row worked and how long it waited for you.
+Codex and Antigravity record no wait, so theirs counts as work. The table leaves out columns to make
+room, as in a narrower window, and a second `t` brings them back. The line above the table adds up
+the sessions, without their subagents, and with a filter only those that match. On the browser page
+`t` opens the same as a pane.
+
+A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
+stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
+session that ends takes its row along. A state shorter than the pace of the collections can be
+missed, and a row keeps its last 100 changes. `?` in the strip, which counts in no total, is a state
+TTAM does not know, the time in which a T3 Code thread that waits for its delegates has no process,
+or more than a minute in which TTAM could not read the row. With `--interval 60` that includes a
+collection that takes longer than ten seconds.
+
 ### Layout
 
 The session table always shows. Up to 40 columns or 12 lines it fills the window without a
@@ -177,6 +194,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `E` | all events, newest first |
 | `C` | all coverage notes, gaps first |
 | `U` | usage details |
+| `t` | show or hide the [timeline](#timeline): what each session did in the last hour |
 | `u` | refresh live account usage now |
 | `s` | the [settings page](#settings-page) |
 | `x` / `X` | end the selected session's process / force it |
@@ -681,12 +699,12 @@ serves the synthetic demo, whose page ends nothing.
 ### The page
 
 The page shows every pane, one under the other: PLAN, AGENTS, DETAILS while a session is chosen,
-EVENTS, HELPERS and COVERAGE, and HELP, which opens to the page's keys and the live view's states
-and terms. `[panes]`, `[layout]` and the live view's keys do not change it. Each line says what the
-live view says; the browser sizes the panes, and a narrow table leaves columns out in the live
-view's order. A cut name, path or label shows in full when you point at it. When a limit would run
-out goes under its label where the live view shortens it or leaves it out. The page is dark or light
-as the browser asks.
+EVENTS, TIMELINE, which opens to the last hour, HELPERS and COVERAGE, and HELP, which opens to the
+page's keys and the live view's states and terms. `[panes]`, `[layout]` and the live view's keys do not change it. Each line says
+what the live view says; the browser sizes the panes, and a narrow table leaves columns out in the
+live view's order. A cut name, path or label shows in full when you point at it. When a limit would
+run out goes under its label where the live view shortens it or leaves it out. The page is dark or
+light as the browser asks.
 
 A click or tap on a PLAN block, or Enter or Space on its head, opens it to what the live view's
 `U` panel says of that account and of live usage, and closes it again. A group line of the session

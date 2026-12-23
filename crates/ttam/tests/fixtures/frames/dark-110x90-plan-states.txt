@@ -64,7 +64,7 @@
  │ ⠸ working  4m   Port the tile cache to…   gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command │ 
  │ ⠧ working  3m   └─ Reviewer · Review t…   gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command │ 
  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ EVENTS ──────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ ╭ EVENTS · 1 more · E ─────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                  │ 
  │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                                 │ 
@@ -76,7 +76,9 @@
  │  25m  ▲  Claude · opus-5.5·high · Check resize behaviour started                                         │ 
  │  28m  ◆  Claude · opus-5.5·high · dev-72 waiting                                                         │ 
  │  30m  ▲  Claude · opus-5.5·high · dev-72 started                                                         │ 
+ │  31m  ◆  Claude · opus-5.5·high · ttam-ui waiting                                                        │ 
  │  45m  ▲  Claude · sonnet-5.5·med · sdk-docs-6f started                                                   │ 
+ │  52m  ◆  Claude · opus-5.5·high · ttam-ui waiting                                                        │ 
  │ 1h12  ▲  Claude · opus-5.5·high · ttam-ui started                                                        │ 
  │ 1h20  ▲  Codex · gpt-6.1·med · Garden planner started                                                    │ 
  │ 1h30  ▲  Codex · gpt-6.1-sol·high · API documentation started                                            │ 
@@ -84,7 +86,5 @@
  │ 2h18  ▼  Codex · gpt-6.1-sol·high · Nightly import ended                                                 │ 
  │ 2h30  ▲  Claude · haiku-5.5·low · notes started                                                          │ 
  │ 2h40  ▲  Antigravity · gemini-4-pro · Fix the flaky upload test started                                  │ 
- │ 4h10  ▲  Codex · gpt-6.1-sol·xhigh · Debug Bluetooth pairing started                                     │ 
- │                                                                                                          │ 
  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit   ↑↓  select   /  filter   p e h c  panes   E  events   u  usage   s  settings   ?  help  ◐ 2 gaps 

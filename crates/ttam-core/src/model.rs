@@ -243,6 +243,9 @@ pub struct Agent {
     /// else the pass that saw it begin, else unknown.
     #[serde(with = "crate::wire::safe_opt")]
     pub activity_since_ms: Option<u64>,
+    /// What the row did in the last hour, oldest first. It starts where TTAM
+    /// first saw the row, or where the state it then had began.
+    pub timeline: Vec<Stretch>,
     pub evidence: String,
     pub project: Option<String>,
     /// Where the session runs, for example `cli`, `t3-code` or `app-server`.
@@ -267,6 +270,14 @@ pub struct Agent {
     /// helper. Internal: never part of the JSON output.
     #[serde(skip)]
     pub prompt: Prompt,
+}
+
+/// A time that a row spent in one state, until the next one begins or now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Stretch {
+    pub activity: Activity,
+    #[serde(with = "crate::wire::safe")]
+    pub since_ms: u64,
 }
 
 /// What a live session's files showed of a first prompt. Other programs

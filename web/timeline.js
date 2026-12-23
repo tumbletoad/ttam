@@ -1,0 +1,157 @@
+// TIMELINE as the terminal writes it (crates/ttam/src/ui/timeline.rs): what
+// each row of AGENTS did in the last hour, as a strip of cells, with the
+// time it worked and the time it waited. app.css shows the strip that fits the
+// pane.
+import { SHOWN, groupTitle, nameSegs, providerOf, stateOf } from "./agents.js";
+import { age, blank, plural, seg } from "./cells.js";
+import { cardTitle } from "./cards.js";
+
+/** @typedef {import("./cells.js").Seg} Seg */
+/** @typedef {import("./wire.js").Agent} Agent */
+/** @typedef {import("./agents.js").Shown} Shown */
+/** @typedef {import("./agents.js").Table} Table */
+/** @typedef {{ shown: Shown, from: number, to: number }} Stretch */
+
+const HOUR_MS = 60 * 60 * 1000;
+/** The cells of each strip, the longest first. */
+export const STRIPS = { long: 100, full: 60, short: 20 };
+
+/** Each state in the order the legend names them. @type {readonly Shown[]} */
+const STATES = ["working", "waiting", "shell", "idle", "suspended", "quiet", "unknown"];
+/** Marks that fill a strip's cells: work is a bar, and an idle time the ground it stands on. @param {Shown} shown */
+const markOf = (shown) => (shown === "working" ? "▆" : shown === "idle" ? "▁" : shown === "suspended" ? "║" : SHOWN[shown].glyph);
+
+/**
+ * The states of an agent's hour before `end`. One that the table shows quiet
+ * is so from its last sign of life on.
+ * @param {Agent} agent
+ * @param {Shown | undefined} now What the table shows.
+ * @param {number} end
+ * @returns {Stretch[]}
+ */
+function hourOf(agent, now, end) {
+  const start = end - HOUR_MS;
+  /** @type {Stretch[]} */
+  const hour = agent.timeline.map((stretch, index) => ({
+    shown: stateOf(stretch.activity),
+    from: Math.max(stretch.since_ms, start),
+    to: Math.min(agent.timeline[index + 1]?.since_ms ?? end, end),
+  }));
+  const last = hour.at(-1);
+  if (last !== undefined && now === "quiet") {
+    const silent = Math.min(Math.max(agent.last_activity_ms ?? last.from, last.from), last.to);
+    hour.splice(-1, 1, { ...last, to: silent }, { shown: "quiet", from: silent, to: last.to });
+  }
+  return hour.filter(({ from, to }) => from < to);
+}
+
+/** @param {readonly Stretch[]} hour @param {Shown} shown @param {number} [from] @param {number} [to] */
+const timeIn = (hour, shown, from = 0, to = Infinity) =>
+  hour.reduce((ms, stretch) => (stretch.shown === shown ? ms + Math.max(Math.min(stretch.to, to) - Math.max(stretch.from, from), 0) : ms), 0);
+
+/**
+ * The state that took most of each of `cells` equal parts of the hour before
+ * `end`, and null where TTAM knows of nothing.
+ * @param {readonly Stretch[]} hour @param {number} end @param {number} cells
+ */
+function stripOf(hour, end, cells) {
+  const part = HOUR_MS / cells;
+  return Array.from({ length: cells }, (_, cell) => {
+    const from = end - HOUR_MS + cell * part;
+    /** @type {Shown | null} */
+    let most = null;
+    let spent = 0;
+    for (const shown of STATES) {
+      const ms = timeIn(hour, shown, from, from + part);
+      if (ms > 0 && ms >= spent) [most, spent] = [shown, ms];
+    }
+    return most;
+  });
+}
+
+/** A strip's cells as segments, one for each run of a state. @param {readonly (Shown | null)[]} strip */
+function marks(strip) {
+  /** @type {Seg[]} */
+  const segs = [];
+  for (let at = 0; at < strip.length; ) {
+    const shown = strip[at] ?? null;
+    let end = at + 1;
+    while (end < strip.length && (strip[end] ?? null) === shown) end += 1;
+    segs.push(shown === null ? blank(" ".repeat(end - at)) : seg(markOf(shown).repeat(end - at), SHOWN[shown].role, "drawn"));
+    at = end;
+  }
+  return segs;
+}
+
+/** A time in WORKED or WAITED. None at all beside a state not known is no zero. @param {number} ms @param {boolean} unknown @param {string} role */
+const timeSeg = (ms, unknown, role) => (ms === 0 ? seg(unknown ? "?" : "0", "shade") : seg(age(ms), role));
+
+/** How many minutes ago each quarter or half of a strip begins, and `now` at its end. @param {number} cells */
+export function axis(cells) {
+  const labels = cells >= 40 ? ["60m", "45m", "30m", "15m"] : ["60m", "30m"];
+  return `${labels.map((label) => label.padEnd(cells / labels.length)).join("").slice(0, cells - 3)}now`;
+}
+
+/**
+ * @typedef {object} Line
+ * @property {string} key
+ * @property {Seg[]} name
+ * @property {{ long: Seg[], full: Seg[], short: Seg[], spoken: string } | null} strip Null on a group's line.
+ * @property {Seg} [worked]
+ * @property {Seg} [waited]
+ */
+
+/**
+ * TIMELINE of the rows of AGENTS, or null while there is none. A pane that
+ * shows only its title has no lines.
+ * @param {Table} table @param {boolean} [open]
+ */
+export function timelinePane(table, open = true) {
+  const title = cardTitle("TIMELINE", "the last hour");
+  if (table.snapshot.agents.length === 0) return null;
+  if (!open) return { title, lines: [], total: [], legend: [] };
+  // What a pass read holds for that pass, however old it is by now.
+  const end = table.snapshot.captured_at_ms;
+  let [sessions, worked, waited, unsure] = [0, 0, 0, false];
+  /** @type {Set<Shown | null>} */
+  const seen = new Set();
+  /** @type {Line[]} */
+  const lines = [];
+  for (const line of table.lines) {
+    if (line.kind === "host") continue;
+    if (line.kind === "group") {
+      lines.push({ key: `group ${line.home}`, name: groupTitle(providerOf(table.providers, line.provider), line.profile), strip: null });
+      continue;
+    }
+    const agent = /** @type {Agent} */ (table.snapshot.agents[line.row.index]);
+    const hour = hourOf(agent, table.shown[line.row.index], end);
+    const [work, wait] = [timeIn(hour, "working"), timeIn(hour, "waiting")];
+    const unknown = timeIn(hour, "unknown") > 0;
+    if (line.row.depth === 0) {
+      sessions += 1;
+      worked += work;
+      waited += wait;
+      unsure ||= unknown;
+    }
+    const [long, full, short] = [STRIPS.long, STRIPS.full, STRIPS.short].map((cells) => stripOf(hour, end, cells));
+    // Which of the three shows is for app.css to say.
+    for (const shown of [long, full, short].flatMap((strip) => strip ?? [])) seen.add(shown);
+    const spoken = STATES.map((shown) => ({ shown, ms: timeIn(hour, shown) })).filter(({ ms }) => ms > 0);
+    lines.push({
+      key: `agent ${agent.row_id}`,
+      name: nameSegs(table, line.row),
+      strip: { long: marks(long ?? []), full: marks(full ?? []), short: marks(short ?? []), spoken: spoken.map(({ shown, ms }) => `${SHOWN[shown].label} ${age(ms)}`).join(", ") },
+      worked: timeSeg(work, unknown, "green"),
+      waited: timeSeg(wait, unknown, "yellow"),
+    });
+  }
+  /** @type {Seg[][]} */
+  const legend = STATES.filter((shown) => seen.has(shown)).map((shown) => [seg(markOf(shown), SHOWN[shown].role, "drawn"), seg(` ${SHOWN[shown].label}`, "dim")]);
+  if (seen.has(null)) legend.push([seg("blank: no history", "dim")]);
+  return {
+    title,
+    lines,
+    total: [seg(plural(sessions, "session", "sessions"), "subtle"), timeSeg(worked, unsure, "green"), timeSeg(waited, unsure, "yellow")],
+    legend,
+  };
+}
