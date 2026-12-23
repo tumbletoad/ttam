@@ -735,8 +735,8 @@ file descriptor for its path, device and inode in one answer (`proc_pidfdinfo` w
 the user's own processes only: each gives `EPERM` for another user's process, root's `launchd`
 among them (2026-12-07).
 
-sysinfo 0.40.1 lists no process when it cannot read the process table, and says so in no other way,
-so an inventory that does not list TTAM's own process failed.
+On Linux and macOS sysinfo 0.40.1 lists no process when it cannot read the process table, and says
+so in no other way, so an inventory that does not list TTAM's own process failed.
 
 ### The macOS keychain
 
@@ -802,19 +802,19 @@ with spawned test processes on Windows and Linux (WSL):
 - sysinfo 0.40.1 drops empty arguments on Linux and keeps an earlier list when a read gives none, so
   TTAM reads an agy, a native codex or a Cursor CLI process's arguments itself from
   `/proc/<pid>/cmdline`, and takes them only when a second read gives the same list.
-- On Windows sysinfo 0.40.1 updates its entry for a PID without comparing the creation time, and
-  keeps the earlier command line once it has dropped its handle to the process (read in its
-  source). So TTAM reads the command line (`ProcessCommandLineInformation`) and the working
-  directory itself through the handle on which it reads the process's creation time.
+- On Windows TTAM takes the process list from `NtQuerySystemInformation` with
+  `SystemProcessInformation`, which gives each process's name, parent PID, creation time and working
+  set. The headers call the parent and the creation time reserved; a test holds them to the
+  documented calls. Windows 11 build 26300 leaves 368 bytes that no header describes between the
+  threads of each entry and its name (2026-12-23), so spare room in an entry says nothing about the
+  list. sysinfo 0.40.1 takes a Toolhelp snapshot of every process for each refresh, also
+  for a few PIDs (read in its source), and one snapshot costs more than this list.
 - sysinfo 0.40.1 on macOS names a process after the file name of the path it was started by,
   from `KERN_PROCARGS2`: `claude` for Claude Code's launcher link, `codex`, `T3 Code (Beta)`. The
   kernel's 16-byte name plays no part. It drops empty arguments there too, so TTAM reads the
   arguments of the same processes as on Linux itself.
 - macOS counts CPU time in Mach absolute time units: 125/3 ns each on Apple silicon
   (`mach_timebase_info`).
-- TTAM takes no CPU figure from sysinfo 0.40.1. Its first rate for a new entry on Windows is the
-  process's CPU time since it started over the system's since boot, and it keeps a counter of 0
-  when `GetProcessTimes` fails (read in its source).
 
 ### Ending a process
 
