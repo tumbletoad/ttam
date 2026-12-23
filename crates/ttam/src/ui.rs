@@ -632,7 +632,7 @@ fn event_loop(
         // Also after a frame: ratatui leaves out a cell that is as in its last
         // frame, and does not know that the spinner has turned since.
         let spins = !state.spinners.is_empty();
-        if drawn || spins && last_turn.elapsed() >= FRAME_TIME {
+        if spins && (drawn || last_turn.elapsed() >= FRAME_TIME) {
             turn(terminal.backend_mut(), &mut state.spinners, wall)?;
             last_turn = Instant::now();
         }
@@ -10676,13 +10676,14 @@ mod tests {
         let s = demo();
         let ctx = ctx(Palette::Dark, false);
         for (w, h) in [(160, 40), (60, 20), (40, 16), (24, 6)] {
+            let mut uncovered = 0;
             for open in ["", "row", "kill", "help"] {
-                let mut state = UiState::new();
+                let mut state = kill_state(&s, "ttam-ui");
                 match open {
-                    "row" => select(&mut state, &s, "ttam-ui"),
+                    "" => state = UiState::new(),
                     "kill" => {
-                        select(&mut state, &s, "ttam-ui");
                         key(&mut state, &s, KeyCode::Char('x'));
+                        assert!(state.kill.is_some());
                     }
                     "help" => state.help = true,
                     _ => {}
@@ -10701,6 +10702,8 @@ mod tests {
                 assert_eq!(screen.buffer(), &whole, "{w}x{h} {open}");
                 match (w, open) {
                     (160, "" | "row") => assert_eq!(turned, 7),
+                    (60, "row") => uncovered = turned,
+                    (60, "kill") => assert!((1..uncovered).contains(&turned)),
                     (_, "help") => assert_eq!(turned, 0, "{w}x{h} {open}"),
                     _ => {}
                 }
