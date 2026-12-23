@@ -15091,6 +15091,68 @@ mod tests {
     }
 
     #[test]
+    fn context_shares_agree_at_half_points_and_only_read_empty_or_full_when_exact() {
+        let mut s = demo();
+        s.agents.retain(|a| a.name == "Garden planner");
+        for (used, table, full) in [
+            (109_000, "54%", "54%"),
+            (115_000, "58%", "58%"),
+            (0, "0%", "0%"),
+            (1, "<1%", "<1%"),
+            (1_000, "<1%", "<1%"),
+            (1_001, "1%", "1%"),
+            (198_999, "99%", "99%"),
+            (199_000, ">99%", ">99%"),
+            (199_999, ">99%", ">99%"),
+            (200_000, "100%", "100%"),
+            (200_001, ">1×", ">100%"),
+            (201_000, ">1×", ">100%"),
+            (201_001, "101%", "101%"),
+            (2_000_000, ">9×", "1000%"),
+        ] {
+            s.agents[0].usage = Usage {
+                context_tokens: Some(used),
+                context_capacity: Some(200_000),
+                output_since_start: Some(725),
+                ..Usage::default()
+            };
+            let mut state = UiState::new();
+            let frame = text(&render(&s, &mut state, 160, 40));
+            let row = frame.lines().find(|line| line.contains("Garden")).unwrap();
+            assert!(row.contains(&format!(" {table} +725")), "{used}: {row}");
+            select(&mut state, &s, "Garden planner");
+            key(&mut state, &s, KeyCode::Enter);
+            let details = text(&render(&s, &mut state, 120, 40));
+            assert!(details.contains(&format!("({full})")), "{used}: {details}");
+            let once = format_once(&s);
+            assert!(
+                once.contains(&format!(" {full} · +725 out")),
+                "{used}: {once}"
+            );
+        }
+    }
+
+    #[test]
+    fn context_counts_that_look_equal_after_abbreviation_are_distinguished() {
+        let mut s = demo();
+        s.agents.retain(|a| a.name == "Garden planner");
+        for (used, label) in [(199_999, "199,999"), (200_001, "200,001")] {
+            s.agents[0].usage.context_tokens = Some(used);
+            s.agents[0].usage.context_capacity = Some(200_000);
+            let mut state = UiState::new();
+            select(&mut state, &s, "Garden planner");
+            key(&mut state, &s, KeyCode::Enter);
+            let details = text(&render(&s, &mut state, 120, 40));
+            assert!(
+                details.contains(&format!("{label} of 200,000")),
+                "{details}"
+            );
+            let once = format_once(&s);
+            assert!(once.contains(&format!("context {label}/200,000")), "{once}");
+        }
+    }
+
+    #[test]
     fn context_percent_needs_an_authoritative_window() {
         let mut s = demo();
         let index = s.agents.iter().position(|a| a.name == "notes").unwrap();
