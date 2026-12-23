@@ -26,5 +26,5 @@
  │ window    unknown · no measured or documented capacity, so no %                                │ 
  │ output    +2.6k since TTAM started                                                             │ 
  │ note      Synthetic demo row.                                                                  │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╰ ← session 15 of 17 → ──────────────────────────────────────────────────────────────────────────╯ 
    q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  

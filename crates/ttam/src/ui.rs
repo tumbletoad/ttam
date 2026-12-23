@@ -46,6 +46,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod blocks;
 mod columns;
+mod details;
 mod pauses;
 mod plan;
 mod project;
@@ -630,7 +631,7 @@ fn event_loop(
         let timeout = FRAME_TIME.saturating_sub(last.elapsed());
         if let Some(event) = input.next(timeout)? {
             let keys = KeyContext {
-                live_usage: options.live_usage,
+                view: &ctx,
                 refresh: Some(&options.refresh_usage),
                 at_ms: now_ms(),
             };
@@ -1642,7 +1643,8 @@ enum Scroll {
 
 #[derive(Debug, Default)]
 struct PanelScroll {
-    shown: Option<Window>,
+    start: usize,
+    lines_shown: Option<usize>,
     pending: Vec<Scroll>,
 }
 
@@ -1668,14 +1670,17 @@ impl PanelScroll {
         true
     }
 
-    // Keep one line in common across a resize. Page Down starts with
-    // the last line the reader saw. Page Up ends with the first.
-    fn window(&mut self, total: usize, height: usize) -> Window {
+    /// Whether a key picked a new position. Home and End do so even
+    /// when the reader is already at that edge of the page.
+    fn advance(&mut self, total: usize, height: usize) -> bool {
         let last = total.saturating_sub(height);
-        let mut start = self.shown.map_or(0, |w| w.start);
-        let mut previous = self.shown.map_or(height, |w| w.end - w.start);
+        // Keep one line in common across a resize. Page Down starts with
+        // the last line the reader saw. Page Up ends with the first.
+        let mut previous = self.lines_shown.unwrap_or(height);
+        let mut chosen = false;
         for step in self.pending.drain(..) {
-            start = match step {
+            let start = self.start;
+            self.start = match step {
                 Scroll::Home => 0,
                 Scroll::End => last,
                 Scroll::Up => start.saturating_sub(1),
@@ -1684,16 +1689,23 @@ impl PanelScroll {
                 Scroll::PageDown => start + page_step(previous),
             }
             .min(last);
+            chosen |= self.start != start || matches!(step, Scroll::Home | Scroll::End);
             previous = height;
         }
-        let start = start.min(last);
-        let window = Window {
+        self.start = self.start.min(last);
+        chosen
+    }
+
+    fn window(&mut self, total: usize, height: usize) -> Window {
+        self.advance(total, height);
+        let start = self.start;
+        let end = (start + height).min(total);
+        self.lines_shown = Some(end - start);
+        Window {
             sticky: None,
             start,
-            end: (start + height).min(total),
-        };
-        self.shown = Some(window);
-        window
+            end,
+        }
     }
 }
 
@@ -1726,6 +1738,7 @@ struct UiState {
     help_scroll: PanelScroll,
     panel: Panel,
     panel_scroll: PanelScroll,
+    details: details::Reading,
     other_events_page: PanelScroll,
     /// Whether the table shows what its rows did in the last hour.
     timeline: bool,
@@ -1795,7 +1808,7 @@ enum InputResult {
 }
 
 struct KeyContext<'a> {
-    live_usage: LiveUsage,
+    view: &'a ViewContext,
     refresh: Option<&'a AtomicBool>,
     at_ms: u64,
 }
@@ -2019,17 +2032,17 @@ impl UiState {
         false
     }
 
-    fn step(&mut self, snapshot: &Snapshot, delta: isize, at_ms: u64) {
-        let view = View::build(snapshot, &self.filter, at_ms);
-        let ids: Vec<_> = view.selectable().collect();
+    fn step(&mut self, snapshot: &Snapshot, delta: isize, keys: &KeyContext<'_>) {
+        let view = View::build(snapshot, &self.filter, keys.at_ms);
+        let ids: Vec<_> = view.selectable_agents().collect();
         if ids.is_empty() {
             self.select(None);
             return;
         }
-        let current = self
-            .selected_id
-            .as_ref()
-            .and_then(|id| ids.iter().position(|&(_, candidate)| candidate == id));
+        let current = self.selected_id.as_ref().and_then(|id| {
+            ids.iter()
+                .position(|&(_, row)| &snapshot.agents[row.index].id == id)
+        });
         let next = match current {
             Some(index) => {
                 // Page distances count screen rows, including context parents
@@ -2054,7 +2067,15 @@ impl UiState {
                 .rposition(|(row, _)| *row < self.offset + self.viewport.max(1))
                 .unwrap_or(ids.len() - 1),
         };
-        self.select(Some(ids[next].1.into()));
+        let id = &snapshot.agents[ids[next].1.index].id;
+        if self.selected_id.as_ref() != Some(id) {
+            if self.panel == Panel::Details
+                && let Some(i) = current
+            {
+                details::switch(self, &view, ids[i].1.index, keys.view);
+            }
+            self.select(Some(id.clone()));
+        }
     }
 
     fn jump(&mut self, snapshot: &Snapshot, last: bool, at_ms: u64) {
@@ -2118,6 +2139,7 @@ impl UiState {
     }
 
     fn open_panel(&mut self, panel: Panel) {
+        self.details = details::Reading::default();
         if matches!(
             (self.panel, panel),
             (Panel::Events, Panel::Pauses) | (Panel::Pauses, Panel::Events)
@@ -2131,7 +2153,7 @@ impl UiState {
     }
 
     fn request_refresh(&mut self, keys: &KeyContext<'_>) {
-        if keys.live_usage.any() {
+        if keys.view.live_usage.any() {
             if let Some(flag) = keys.refresh {
                 // Never block: the collector picks this up on its next pass.
                 flag.store(true, Ordering::Release);
@@ -2139,7 +2161,7 @@ impl UiState {
             self.usage_hint = Some(("◌ live usage refresh requested".into(), keys.at_ms + 5_000));
         } else {
             self.usage_hint = Some((
-                format!("live usage is off · {}", keys.live_usage.off_hint()),
+                format!("live usage is off · {}", keys.view.live_usage.off_hint()),
                 keys.at_ms + 8_000,
             ));
         }
@@ -2219,7 +2241,8 @@ impl UiState {
                 | KeyCode::PageDown
                 | KeyCode::Home
                 | KeyCode::End
-        ) || (!self.searching && matches!(key.code, KeyCode::Char('j' | 'k' | 'w')))
+        ) || (self.panel == Panel::Details && matches!(key.code, KeyCode::Left | KeyCode::Right))
+            || (!self.searching && matches!(key.code, KeyCode::Char('j' | 'k' | 'w')))
             // A held Backspace erases in the settings editors.
             || (key.code == KeyCode::Backspace && self.settings.open && self.settings.editing());
         // Windows reports releases; repeats only make sense for movement.
@@ -2286,10 +2309,10 @@ impl UiState {
                 KeyCode::Backspace => {
                     self.filter.pop();
                 }
-                KeyCode::Up => self.step(snapshot, -1, at_ms),
-                KeyCode::Down => self.step(snapshot, 1, at_ms),
-                KeyCode::PageUp => self.step(snapshot, -self.page(), at_ms),
-                KeyCode::PageDown => self.step(snapshot, self.page(), at_ms),
+                KeyCode::Up => self.step(snapshot, -1, keys),
+                KeyCode::Down => self.step(snapshot, 1, keys),
+                KeyCode::PageUp => self.step(snapshot, -self.page(), keys),
+                KeyCode::PageDown => self.step(snapshot, self.page(), keys),
                 KeyCode::Home => self.jump(snapshot, false, at_ms),
                 KeyCode::End => self.jump(snapshot, true, at_ms),
                 KeyCode::Char(c)
@@ -2311,6 +2334,14 @@ impl UiState {
                 KeyCode::Char('q') => return InputResult::Quit,
                 KeyCode::Char('?') => self.open_help(),
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
+                KeyCode::Left | KeyCode::Right if self.panel == Panel::Details => {
+                    // A time-dependent filter can lose its selection between frames.
+                    self.reconcile_selection(snapshot, at_ms);
+                    if self.panel == Panel::Details {
+                        let step = if key.code == KeyCode::Left { -1 } else { 1 };
+                        self.step(snapshot, step, keys);
+                    }
+                }
                 KeyCode::Char('E') if matches!(self.panel, Panel::Events | Panel::Pauses) => {
                     self.panel = Panel::None;
                 }
@@ -2330,17 +2361,21 @@ impl UiState {
                     });
                 }
                 KeyCode::Char('u') => self.request_refresh(keys),
-                code if self.panel_scroll.key(code) => {}
+                code if self.panel_scroll.key(code) => {
+                    if self.panel == Panel::Details {
+                        self.details.queued_at = self.visible.size;
+                    }
+                }
                 _ => return InputResult::Ignored,
             }
             return InputResult::Changed;
         }
         match key.code {
             KeyCode::Char('q') => return InputResult::Quit,
-            KeyCode::Up | KeyCode::Char('k') => self.step(snapshot, -1, at_ms),
-            KeyCode::Down | KeyCode::Char('j') => self.step(snapshot, 1, at_ms),
-            KeyCode::PageUp => self.step(snapshot, -self.page(), at_ms),
-            KeyCode::PageDown => self.step(snapshot, self.page(), at_ms),
+            KeyCode::Up | KeyCode::Char('k') => self.step(snapshot, -1, keys),
+            KeyCode::Down | KeyCode::Char('j') => self.step(snapshot, 1, keys),
+            KeyCode::PageUp => self.step(snapshot, -self.page(), keys),
+            KeyCode::PageDown => self.step(snapshot, self.page(), keys),
             KeyCode::Home => self.jump(snapshot, false, at_ms),
             KeyCode::End => self.jump(snapshot, true, at_ms),
             KeyCode::Char('w') => self.next_waiting(snapshot, at_ms),
@@ -2640,30 +2675,37 @@ impl<'a> View<'a> {
 
     /// Only direct matches are selectable. A visible ancestor may own
     /// other work and can be selected again after clearing the filter.
-    fn selectable(&self) -> impl DoubleEndedIterator<Item = (usize, &'a str)> {
+    fn selectable_agents(&self) -> impl DoubleEndedIterator<Item = (usize, &AgentRow)> {
         self.rows
             .iter()
             .enumerate()
             .filter_map(|(pos, row)| match row {
-                Row::Agent(a) if !self.parents_only.contains(&a.index) => {
-                    Some((pos, self.s.agents[a.index].id.as_str()))
-                }
+                Row::Agent(a) if !self.parents_only.contains(&a.index) => Some((pos, a)),
                 _ => None,
             })
     }
 
+    fn selectable(&self) -> impl DoubleEndedIterator<Item = (usize, &'a str)> {
+        self.selectable_agents()
+            .map(|(pos, a)| (pos, self.s.agents[a.index].id.as_str()))
+    }
+
+    fn match_count(&self) -> usize {
+        self.agent_rows - self.parents_only.len()
+    }
+
     /// The selectable rows shown waiting, in the table's order.
     fn waiting(&self) -> impl Iterator<Item = (usize, &'a str)> {
-        self.selectable().filter(|&(row, _)| {
-            matches!(&self.rows[row], Row::Agent(a) if self.shown[a.index] == Shown::Waiting)
-        })
+        self.selectable_agents()
+            .filter(|(_, a)| self.shown[a.index] == Shown::Waiting)
+            .map(|(pos, a)| (pos, self.s.agents[a.index].id.as_str()))
     }
 
     // Abbreviate the count first. A shorter prefix can buy a little
     // more room for the parent count before we have to drop it.
     fn filter_count(&self, preferred: usize, available: usize) -> String {
         let parents = self.parents_only.len();
-        let hits = self.agent_rows - parents;
+        let hits = self.match_count();
         let total = self.s.agents.len();
         let extra = if parents > 0 {
             format!(" + {}", plural(parents, "parent", "parents"))
@@ -3502,6 +3544,10 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 // Top-level drawing
 // ---------------------------------------------------------------------------
 
+fn panel_body(area: Rect) -> Rect {
+    Rect::new(area.x, area.y + 1, area.width, area.height - 2)
+}
+
 /// The single renderer behind the live view, exports and golden tests.
 fn draw(
     buf: &mut Buffer,
@@ -3552,7 +3598,7 @@ fn draw(
         state,
         compact,
     );
-    let body = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
+    let body = panel_body(area);
     let mut settings_action = None;
     if state.help {
         // A hidden panel must keep the last page the reader actually saw.
@@ -6995,7 +7041,7 @@ fn panel_table_width(width: u16) -> u16 {
 /// A session name identifies the content. Other panels can drop their
 /// hints to make room for a page range.
 enum ScrollTitle {
-    Details(Option<String>),
+    Details(details::Heading),
     WithHints(Vec<Seg>),
     History(pauses::Heading),
 }
@@ -7029,26 +7075,25 @@ fn scroll_area(
     let note = outer.and_then(|_| scroll_note(&win, rows).map(|note| bottom_note(t, note)));
     let range = (outer.is_none() && win.end - win.start < rows)
         .then(|| format!("{}–{}/{rows}", win.start + 1, win.end));
-    let mut bottom = None;
-    let (mut title, hints) = match title {
-        ScrollTitle::Details(name) => (card_title(t, "DETAILS", name), false),
-        ScrollTitle::WithHints(title) => (title, true),
+    let width = usize::from(panel_table_width(body.width));
+    let below = outer.map(|_| (width + 2).saturating_sub(note.as_ref().map_or(0, Line::width)));
+    let room = range.as_ref().map_or(width, |range| {
+        let cells = if !headers.is_empty() {
+            format!("{}/{rows}", win.end).len()
+        } else {
+            tw(range)
+        };
+        usize::from(body.width).saturating_sub(cells + 1)
+    });
+    let (mut title, hints, bottom) = match title {
+        ScrollTitle::Details(heading) => {
+            let (title, arrows) = heading.fit(t, body.width, rows, outer.is_some());
+            (title, false, arrows)
+        }
+        ScrollTitle::WithHints(title) => (title, true, None),
         ScrollTitle::History(heading) => {
-            let width = usize::from(panel_table_width(body.width));
-            let below = outer.map_or(0, |_| {
-                (width + 2).saturating_sub(note.as_ref().map_or(0, Line::width))
-            });
-            let room = range.as_ref().map_or(width, |range| {
-                let cells = if !headers.is_empty() {
-                    format!("{}/{rows}", win.end).len()
-                } else {
-                    tw(range)
-                };
-                usize::from(body.width).saturating_sub(cells + 1)
-            });
-            let (title, switch) = heading.fit(room, below, t);
-            bottom = switch;
-            (title, true)
+            let (title, switch) = heading.fit(room, below.unwrap_or(0), t);
+            (title, true, switch)
         }
     };
     if let Some(outer) = outer {
@@ -7106,41 +7151,6 @@ fn draw_scroll_panel(
             line,
         );
     }
-}
-
-fn details_full_lines(
-    view: &View<'_>,
-    state: &UiState,
-    ctx: &ViewContext,
-    at_ms: u64,
-    width: usize,
-) -> Vec<Line<'static>> {
-    let t = ctx.theme;
-    let selected = state
-        .selected_id
-        .as_ref()
-        .and_then(|id| view.s.agents.iter().position(|a| &a.id == id));
-    // The view closes when its session goes, so this is a moment's gap.
-    let Some(index) = selected else {
-        return Vec::new();
-    };
-    let mut lines = Vec::new();
-    for (n, section) in detail_sections(view, index, ctx, at_ms, None)
-        .iter()
-        .enumerate()
-    {
-        if n > 0 {
-            lines.push(Line::default());
-        }
-        lines.push(Line::from(vec![Span::styled(
-            section.title,
-            t.bold(Role::Subtle),
-        )]));
-        for f in &section.fields {
-            lines.extend(wrapped_field(f, width, t));
-        }
-    }
-    lines
 }
 
 /// Share the screen if the table can keep six rows or show all its rows.
@@ -7225,17 +7235,7 @@ fn draw_panel(
     let t = ctx.theme;
     let (title, lines) = match state.panel {
         Panel::None => return,
-        Panel::Details => {
-            let name = state
-                .selected_id
-                .as_ref()
-                .and_then(|id| view.s.agents.iter().find(|a| &a.id == id))
-                .map(|agent| truncate(&clean(&agent.name), 40));
-            (
-                ScrollTitle::Details(name),
-                details_full_lines(view, state, ctx, at_ms, width),
-            )
-        }
+        Panel::Details => return details::draw(buf, body, view, state, ctx),
         Panel::Events => {
             let count = view.s.events.len().min(EVENTS_MAX);
             (
@@ -7282,11 +7282,7 @@ fn draw_panel(
             return resources::draw(buf, rect, view, order, &mut state.panel_scroll, ctx);
         }
     };
-    let rect = if state.panel == Panel::Details {
-        body
-    } else {
-        panel_area(buf, body, view, state, ctx, compact, lines.len(), false)
-    };
+    let rect = panel_area(buf, body, view, state, ctx, compact, lines.len(), false);
     draw_scroll_panel(buf, rect, title, &lines, &mut state.panel_scroll, t);
 }
 
@@ -7466,6 +7462,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("/", "match words across name, project, branch, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
+        Pair("← →", "in full DETAILS, compare the previous or next matching session".into()),
         Pair("R", "hosts and helpers by CPU. Tab for memory. R or Esc returns".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
         Pair("e", "show or hide EVENTS".into()),
@@ -8148,12 +8145,18 @@ pub mod export {
         ctx: &mut ViewContext,
         refresh: &AtomicBool,
     ) {
+        // Live input follows a draw. A script may begin with several
+        // keys, so give those keys the initial window to page through.
+        let size = Size::new(scenario.width, scenario.height);
+        if !minimum(size) {
+            state.visible.size = Some(size);
+        }
         let mut auto = None;
         for step in &scenario.steps {
             match step {
                 Step::Key(code) => {
                     let keys = KeyContext {
-                        live_usage: scenario.live_usage,
+                        view: ctx,
                         refresh: Some(refresh),
                         at_ms: scenario.at_ms,
                     };
@@ -9333,7 +9336,7 @@ mod tests {
 
     fn key(state: &mut UiState, snapshot: &Snapshot, code: KeyCode) -> InputResult {
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: NOW,
         };
@@ -11733,13 +11736,18 @@ mod tests {
         );
     }
 
-    #[test]
-    fn paging_a_filtered_tree_shows_every_matching_child_in_both_directions() {
+    fn matching_children() -> Snapshot {
         let mut s = overflow_at(NOW, 24);
         for (i, [parent, child]) in s.agents.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             child.parent_id = Some(parent.id.clone());
             child.name = format!("hit-{i:02}");
         }
+        s
+    }
+
+    #[test]
+    fn paging_a_filtered_tree_shows_every_matching_child_in_both_directions() {
+        let s = matching_children();
         for (width, height) in [(40, 12), (60, 18), (100, 24)] {
             for (start, page, last) in [
                 (KeyCode::Home, KeyCode::PageDown, 23),
@@ -11963,6 +11971,292 @@ mod tests {
         assert!(state.filter.is_empty());
         let t = text(&render(&s, &mut state, 100, 24));
         assert!(t.contains("ttam-ui"), "{t}");
+    }
+
+    #[test]
+    fn details_browses_the_matching_sessions_in_table_order() {
+        let s = matching_children();
+        let mut state = UiState::new();
+        for ch in "/hit-".chars() {
+            key(&mut state, &s, KeyCode::Char(ch));
+        }
+        for code in [KeyCode::Enter, KeyCode::Home, KeyCode::Enter, KeyCode::Left] {
+            key(&mut state, &s, code);
+        }
+        for i in 0..12 {
+            let frame = lines(&render(&s, &mut state, 60, 12));
+            assert!(frame[1].contains(&format!("DETAILS · hit-{i:02}")));
+            let hint = &frame[10];
+            assert!(hint.contains(&format!("match {} of 12", i + 1)), "{hint}");
+            assert_eq!(hint.contains('←'), i > 0);
+            assert_eq!(hint.contains('→'), i < 11);
+            let narrow = lines(&render(&s, &mut state, 24, 7));
+            assert_eq!(narrow[5].contains('←'), i > 0);
+            assert_eq!(narrow[5].contains('→'), i < 11);
+            key(&mut state, &s, KeyCode::Right);
+        }
+        // No wrap at the end. Esc returns to the last row seen in DETAILS.
+        key(&mut state, &s, KeyCode::Left);
+        key(&mut state, &s, KeyCode::Esc);
+        let frame = render(&s, &mut state, 60, 12);
+        assert!(selected_line(&frame).unwrap().contains("hit-10"));
+        assert_eq!(state.filter, "hit-");
+    }
+
+    #[test]
+    fn details_compares_the_same_field_across_wraps_and_missing_values() {
+        let mut s = overflow_at(NOW, 3);
+        s.agents[0].branch = Some("feature/first".into());
+        s.agents[1].branch = None;
+        s.agents[2].branch = Some("feature/last".into());
+        for session in &mut s.agents {
+            session.project = Some("demo".into());
+        }
+        s.agents[2].evidence = "many words ".repeat(20);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Home);
+        key(&mut state, &s, KeyCode::Enter);
+        let top = |state: &mut UiState| lines(&render(&s, state, 48, 8))[2].clone();
+        for _ in 0..60 {
+            if top(&mut state).contains("branch") {
+                break;
+            }
+            key(&mut state, &s, KeyCode::Down);
+        }
+        assert!(top(&mut state).contains("feature/first"));
+        for (code, expected) in [
+            (KeyCode::Right, "ACTIVITY"),
+            (KeyCode::Right, "feature/last"),
+            (KeyCode::Up, "project"),
+            (KeyCode::Left, "project"),
+            (KeyCode::Home, "IDENTITY"),
+            (KeyCode::Left, "IDENTITY"),
+        ] {
+            key(&mut state, &s, code);
+            let line = top(&mut state);
+            assert!(line.contains(expected), "{code:?} {line}");
+            if expected == "feature/last" {
+                // Reflow while comparing, then resume scrolling at this field.
+                for w in [28, 80] {
+                    let frame = lines(&render(&s, &mut state, w, 8));
+                    assert!(frame[2].contains("branch"), "{}", frame[2]);
+                }
+            }
+        }
+        key(&mut state, &s, KeyCode::End);
+        assert!(!top(&mut state).contains("IDENTITY"));
+        key(&mut state, &s, KeyCode::Esc);
+        key(&mut state, &s, KeyCode::Enter);
+        assert!(top(&mut state).contains("IDENTITY"));
+    }
+
+    #[test]
+    fn details_offers_only_available_moves_and_drops_a_lost_match() {
+        let mut s = overflow_at(NOW, 3);
+        let mut state = UiState::new();
+        state.filter = "session-00".into();
+        key(&mut state, &s, KeyCode::Home);
+        key(&mut state, &s, KeyCode::Enter);
+        let one = lines(&render(&s, &mut state, 80, 8));
+        assert!(!one[6].contains("match") && !one[6].contains('→'));
+
+        // More sessions now match, then the current one leaves the list.
+        for agent in &mut s.agents {
+            agent.project = Some("session-00".into());
+        }
+        // The blank just before ACTIVITY belongs to that heading.
+        for _ in 0..40 {
+            if lines(&render(&s, &mut state, 80, 8))[3].contains("ACTIVITY") {
+                break;
+            }
+            key(&mut state, &s, KeyCode::Down);
+        }
+        let right = |kind| event(KeyCode::Right, KeyModifiers::NONE, kind);
+        send(&mut state, &s, right(KeyEventKind::Repeat));
+        send(&mut state, &s, right(KeyEventKind::Release));
+        let next = lines(&render(&s, &mut state, 80, 8));
+        assert!(next[1].contains("session-01") && next[2].contains("ACTIVITY"));
+        s.agents[1].project = None;
+        key(&mut state, &s, KeyCode::Right);
+        assert!(state.selected_id.is_none());
+        assert_eq!(state.panel, Panel::None);
+    }
+
+    #[test]
+    fn details_hint_keeps_its_place_as_the_line_range_grows() {
+        let mut state = UiState::new();
+        let s = overflow_at(NOW, 17);
+        state.select(Some(s.agents[2].id.clone()));
+        key(&mut state, &s, KeyCode::Enter);
+        for w in [24, 25, 27, 38, 39, 40, 42, 44] {
+            let hint = |state: &mut UiState, h| {
+                let frame = lines(&render(&s, state, w, h));
+                let line = &frame[usize::from(h) - 2];
+                let (_, rest) = line.split_once('←').expect(line);
+                rest.split_once('→').expect(line).0.to_owned()
+            };
+            assert_eq!(hint(&mut state, 12), hint(&mut state, 24), "{w}");
+            for h in [24, 12] {
+                render(&s, &mut state, w, h);
+                key(&mut state, &s, KeyCode::End);
+                let bottom = lines(&render(&s, &mut state, w, h));
+                let line = &bottom[usize::from(h) - 2];
+                let (_, rest) = line.split_once('→').expect(line);
+                assert!(rest.contains(" ─") && rest.contains(" ↑ "), "{line}");
+            }
+            key(&mut state, &s, KeyCode::Home);
+        }
+    }
+
+    #[test]
+    fn details_resolves_end_in_the_window_where_it_was_pressed() {
+        let s = overflow_at(NOW, 2);
+        let shrink = |draw_between| {
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Home);
+            key(&mut state, &s, KeyCode::Enter);
+            render(&s, &mut state, 24, 24);
+            key(&mut state, &s, KeyCode::End);
+            if draw_between {
+                render(&s, &mut state, 24, 24);
+            }
+            state.resized();
+            render(&s, &mut state, 24, 12)
+        };
+        assert_eq!(shrink(false), shrink(true));
+    }
+
+    #[test]
+    fn details_scrolls_the_outgoing_session_even_when_keys_arrive_together() {
+        use export::Step::{Frame, Key};
+        let browse = |draw_between: bool, resize: bool| {
+            let mut s = export::Scenario::new("compare", demo(), 100, 12);
+            s.steps
+                .extend("/codex".chars().map(|ch| Key(KeyCode::Char(ch))));
+            s.steps
+                .extend([Key(KeyCode::Enter), Key(KeyCode::Home), Key(KeyCode::Enter)]);
+            if draw_between {
+                s.steps.push(Frame(100, 12));
+            }
+            s.steps.push(Key(KeyCode::PageDown));
+            if draw_between {
+                s.steps.push(Frame(100, 12));
+            }
+            if resize {
+                s.steps.push(Frame(40, 12));
+            }
+            s.steps.push(Key(KeyCode::Right));
+            export::render(&s)
+        };
+        let together = browse(false, false);
+        assert_eq!(together, browse(true, false));
+        assert_eq!(together, browse(false, true));
+        assert_eq!(together, browse(true, true));
+        let page = lines(&together);
+        assert!(page[1].contains("Debug Bluetooth pairing"));
+        assert!(page[2].contains("uptime"), "{}", page[2]);
+    }
+
+    #[test]
+    fn details_keeps_the_compared_field_when_a_shorter_page_cannot_move() {
+        use KeyCode::*;
+        use export::Step::{Frame, Key};
+        let compare = |steps: &[export::Step]| {
+            let mut s = export::Scenario::new("compare", demo(), 40, 8);
+            s.steps.extend("/codex".chars().map(|ch| Key(Char(ch))));
+            s.steps.extend([
+                Key(Enter),
+                Key(Home),
+                Key(Enter),
+                Key(End),
+                Key(Right),
+                Frame(40, 8),
+            ]);
+            s.steps.extend_from_slice(steps);
+            s.steps.push(Key(Left));
+            export::render(&s)
+        };
+        let original = compare(&[]);
+        assert_eq!(compare(&[Key(Down)]), original);
+        assert_eq!(compare(&[Key(PageDown), Frame(40, 8)]), original);
+        // Moving away and back picks the shorter page's last field, as does End.
+        let last = compare(&[Key(End)]);
+        assert_ne!(last, original);
+        assert_eq!(compare(&[Key(Up), Key(Down)]), last);
+    }
+
+    #[test]
+    fn details_keeps_the_blank_before_a_heading_until_the_next_session() {
+        let s = overflow_at(NOW, 2);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Home);
+        key(&mut state, &s, KeyCode::Enter);
+        for _ in 0..40 {
+            let page = render(&s, &mut state, 48, 8);
+            if lines(&page)[3].contains("ACTIVITY") {
+                assert_eq!(render(&s, &mut state, 48, 8), page);
+                key(&mut state, &s, KeyCode::Right);
+                assert!(lines(&render(&s, &mut state, 48, 8))[2].contains("ACTIVITY"));
+                return;
+            }
+            key(&mut state, &s, KeyCode::Down);
+        }
+        panic!("no separator above ACTIVITY");
+    }
+
+    #[test]
+    fn details_keeps_the_new_field_after_scrolling_and_resizing() {
+        let s = demo();
+        let mut state = UiState::new();
+        state.filter = "codex".into();
+        for code in [
+            KeyCode::Home,
+            KeyCode::Enter,
+            KeyCode::PageDown,
+            KeyCode::PageDown,
+            KeyCode::Right,
+            KeyCode::Down,
+        ] {
+            key(&mut state, &s, code);
+            render(&s, &mut state, 40, 8);
+        }
+        let top = |state: &mut UiState, w| lines(&render(&s, state, w, 8))[2].clone();
+        assert!(top(&mut state, 40).contains("surface"));
+        assert!(top(&mut state, 80).contains("surface"));
+        key(&mut state, &s, KeyCode::Right);
+        assert!(top(&mut state, 80).contains("surface"));
+    }
+
+    #[test]
+    fn details_tracks_a_wrapped_line_of_the_second_note() {
+        let mut s = overflow_at(NOW, 2);
+        for agent in &mut s.agents {
+            agent.notes = vec![
+                "first".into(),
+                "second note with many words of context".into(),
+                "third".into(),
+                "fourth".into(),
+                "fifth".into(),
+            ];
+        }
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Home);
+        key(&mut state, &s, KeyCode::Enter);
+        let top = |state: &mut UiState, w| lines(&render(&s, state, w, 7))[2].clone();
+        for _ in 0..80 {
+            if top(&mut state, 32).contains("second") {
+                break;
+            }
+            key(&mut state, &s, KeyCode::Down);
+        }
+        assert!(top(&mut state, 32).contains("second"));
+        key(&mut state, &s, KeyCode::Down);
+        let wrapped = top(&mut state, 32);
+        assert!(wrapped.contains("words"), "{wrapped}");
+        assert!(top(&mut state, 80).contains("second"));
+        assert_eq!(top(&mut state, 32), wrapped);
+        key(&mut state, &s, KeyCode::Right);
+        assert!(top(&mut state, 32).contains("second"));
     }
 
     #[test]
@@ -13292,7 +13586,7 @@ mod tests {
         let refresh = AtomicBool::new(false);
         let mut state = UiState::new();
         let live = KeyContext {
-            live_usage: all_live(),
+            view: &export::context(Palette::Dark, all_live()),
             refresh: Some(&refresh),
             at_ms: NOW,
         };
@@ -13328,7 +13622,7 @@ mod tests {
         let off = AtomicBool::new(false);
         let mut state = UiState::new();
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: Some(&off),
             at_ms: NOW,
         };
@@ -13364,7 +13658,7 @@ mod tests {
         let flag = AtomicBool::new(false);
         let mut state = UiState::new();
         let keys = KeyContext {
-            live_usage: all_live(),
+            view: &export::context(Palette::Dark, all_live()),
             refresh: Some(&flag),
             at_ms: NOW,
         };
@@ -13391,7 +13685,7 @@ mod tests {
             let flag = AtomicBool::new(false);
             let mut state = UiState::new();
             let keys = KeyContext {
-                live_usage: live,
+                view: &export::context(Palette::Dark, live),
                 refresh: Some(&flag),
                 at_ms: NOW,
             };
@@ -13408,7 +13702,7 @@ mod tests {
         let mut state = UiState::new();
         let ctx = export::context(Palette::Dark, codex_off);
         let keys = KeyContext {
-            live_usage: codex_off,
+            view: &export::context(Palette::Dark, codex_off),
             refresh: None,
             at_ms: NOW,
         };
@@ -13471,11 +13765,14 @@ mod tests {
         let flag = AtomicBool::new(false);
         let mut state = UiState::new();
         let keys = KeyContext {
-            live_usage: LiveUsage {
-                on: false,
-                off: PerProvider::from_fn(|_| Some(Off::Usage)),
-                ..LiveUsage::default()
-            },
+            view: &export::context(
+                Palette::Dark,
+                LiveUsage {
+                    on: false,
+                    off: PerProvider::from_fn(|_| Some(Off::Usage)),
+                    ..LiveUsage::default()
+                },
+            ),
             refresh: Some(&flag),
             at_ms: NOW,
         };
@@ -13659,7 +13956,7 @@ mod tests {
         assert_eq!(state.panel, Panel::None);
         // Some terminals send Shift+e as e with SHIFT.
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: NOW,
         };
@@ -13682,7 +13979,7 @@ mod tests {
             "{frame}"
         );
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: NOW,
         };
@@ -15330,7 +15627,7 @@ mod tests {
         let s = demo();
         let mut state = UiState::new();
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: NOW,
         };
@@ -17478,7 +17775,7 @@ mod tests {
 
     fn send_at(state: &mut UiState, s: &Snapshot, key: KeyEvent, at: Instant) -> InputResult {
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: NOW,
         };
@@ -17635,7 +17932,7 @@ mod tests {
         use ratatui::backend::TestBackend;
         let s = demo();
         let keys = KeyContext {
-            live_usage: LiveUsage::default(),
+            view: &export::context(Palette::Dark, LiveUsage::default()),
             refresh: None,
             at_ms: NOW,
         };
