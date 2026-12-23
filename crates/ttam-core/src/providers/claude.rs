@@ -1701,9 +1701,9 @@ impl ClaudeCollector {
         }
     }
 
-    /// Finished records take no share of a log read. Once a reader qualifies,
-    /// keep half the batch's initial bytes for logs. Scan them before trying
-    /// more metadata so the next batch can use every byte they leave behind.
+    /// Once a log needs reading, save room for one full read of the largest
+    /// kind in this batch, up to half its initial bytes. Finished records take
+    /// no share. The next batch can use every byte the logs leave behind.
     fn readers(
         &mut self,
         root: &Root,
@@ -1712,7 +1712,8 @@ impl ClaudeCollector {
         tally: &mut Tally,
         out: &mut ProviderResult,
     ) -> Vec<Reader> {
-        let reserve = budget.remaining / 2;
+        let limit = budget.remaining / 2;
+        let mut reserve = 0;
         let mut readers = Vec::new();
         while let Some(unit) = units.next_if(|unit| {
             readers.is_empty() || unit.read_len() <= budget.remaining.saturating_sub(reserve)
@@ -1722,6 +1723,7 @@ impl ClaudeCollector {
                 Unit::Run(run) => self.run_metadata(root, run, budget, tally, out),
             };
             if let Some(reader) = reader {
+                reserve = limit.min(reserve.max(reader.limit()));
                 readers.push(reader);
             }
         }
@@ -1768,11 +1770,12 @@ impl ClaudeCollector {
                 if self.turn == 1 && readers.len() > 1 {
                     readers.sort_by_cached_key(Reader::opening_bytes);
                 }
-                // Leave one share for the next batch of metadata.
+                // While metadata reads remain, leave half for the next batch.
                 let more = group.files_left > 0 && units.peek().is_some();
-                let count = readers.len() + usize::from(more);
+                let reserve = if more { group.remaining / 2 } else { 0 };
+                let count = readers.len();
                 for (index, reader) in readers.into_iter().enumerate() {
-                    let given = group.remaining / (count - index);
+                    let given = (group.remaining - reserve) / (count - index);
                     let mut share = group.part(given);
                     match reader {
                         Reader::Native(child) => {
@@ -2243,14 +2246,21 @@ enum Reader {
 }
 
 impl Reader {
+    fn limit(&self) -> usize {
+        match self {
+            Self::Native(_) => STREAM_READ_BYTES,
+            Self::Run(_) => JOURNAL_READ_BYTES,
+        }
+    }
+
     /// Scheduling only. The scan opens and checks the file itself. A
     /// workflow's open members are known only after reading its journal.
     fn opening_bytes(&self) -> u64 {
-        let (path, limit) = match self {
-            Self::Native(child) => (child.transcript(), STREAM_READ_BYTES),
-            Self::Run(run) => (run.dir.join("journal.jsonl"), JOURNAL_READ_BYTES),
+        let path = match self {
+            Self::Native(child) => child.transcript(),
+            Self::Run(run) => run.dir.join("journal.jsonl"),
         };
-        fs::symlink_metadata(path).map_or(0, |m| m.len().min(limit as u64))
+        fs::symlink_metadata(path).map_or(0, |m| m.len().min(self.limit() as u64))
     }
 }
 
@@ -3741,6 +3751,8 @@ struct Marks {
 /// search completes.
 #[derive(Default)]
 struct Staged {
+    /// Time of the last record if the child's opening sample cut it.
+    last_at: Option<u64>,
     /// Newest context reading by timestamp, then file order.
     context: Option<(Key, Reading)>,
     /// Newest model reading by timestamp, then file order.
@@ -4363,7 +4375,22 @@ impl Stream {
                 if line.is_empty() || line.len() > MAX_RECORD {
                     continue;
                 }
-                if let Some(record) = TranscriptRecord::bootstrap(line, boundary_only) {
+                // A child's first share can end without a single complete
+                // record. The search already has the line the sample cut.
+                // Recover its date only if it ended the opening transcript.
+                let record = if matches!(self.kind, StreamKind::Transcript)
+                    && self.baseline_end == Some(before)
+                    && line_start + line.len() as u64 + 1 == before
+                {
+                    let record = serde_json::from_slice::<TranscriptRecord>(line).ok();
+                    staged.last_at = record
+                        .as_ref()
+                        .and_then(|r| r.timestamp.as_ref()?.timestamp());
+                    record
+                } else {
+                    TranscriptRecord::bootstrap(line, boundary_only)
+                };
+                if let Some(record) = record {
                     self.bootstrap_record(
                         record,
                         seq,
@@ -4383,6 +4410,8 @@ impl Stream {
             }
             end = start;
         }
+        self.state.last_at = self.state.last_at.max(staged.last_at);
+        self.newest_at = self.newest_at.max(staged.last_at);
         if let Some((_, reading)) = staged.context {
             self.offer_context(reading);
         }
@@ -6086,6 +6115,59 @@ mod tests {
                 .iter()
                 .any(|a| a.kind == RowKind::WorkflowAgent)
         );
+    }
+
+    #[test]
+    fn busy_children_share_the_first_pass_with_later_metadata() {
+        let now = 1_700_000_000_000;
+        for (writers, total, active, padding, records, size) in [
+            // Long logs compete with the metadata of the last child.
+            (2, 13, &[0, 5, 9][..], 12_000, 30, 4_000),
+            // Two records fit together if the next large metadata read waits.
+            (4, 4, &[1][..], 20_000, 1, 16_000),
+        ] {
+            let f = Fixture::new();
+            // The busy session is the first writer on this pass.
+            let mut processes = vec![f.process.clone()];
+            for i in 1..writers {
+                let prefix = if i == 1 { 0 } else { i };
+                let key = format!("{prefix}0000000-2222-4333-8444-555555555555");
+                processes.push(f.other_writer(&key, i, 0));
+            }
+            let dir = f.session.join("subagents");
+            for i in 0..total {
+                let id = format!("k{i:04}");
+                let finished = !active.contains(&i);
+                f.native(&id, None, now - 20 * 60_000, finished);
+                fs::write(
+                    dir.join(format!("agent-{id}.meta.json")),
+                    json!({"finished":finished,"padding":"x".repeat(padding)}).to_string(),
+                )
+                .unwrap();
+                if !finished {
+                    let mut file = fs::OpenOptions::new()
+                        .append(true)
+                        .open(dir.join(format!("agent-{id}.jsonl")))
+                        .unwrap();
+                    let line = json!({"type":"user","sessionId":SESSION,"agentId":id,
+                        "timestamp":now-1000,"message":{"content":"x".repeat(size)}});
+                    for _ in 0..records {
+                        writeln!(file, "{line}").unwrap();
+                    }
+                }
+            }
+            let result = ClaudeCollector::new().collect_with(&f.home, &processes, &[], now);
+            let children: Vec<_> = result
+                .agents
+                .iter()
+                .filter(|a| a.child_id.is_some())
+                .collect();
+            assert_eq!(children.len(), active.len());
+            for child in children {
+                assert_eq!(child.last_activity_ms, Some(now - 1000));
+                assert_eq!(child.activity, Activity::Working);
+            }
+        }
     }
 
     #[test]
@@ -8743,6 +8825,29 @@ mod tests {
         assert!(writer_rank(&older) < writer_rank(&newer));
         older.registration.as_mut().unwrap().started_at = Some(Scalar::Number(4000));
         assert!(writer_rank(&older) > writer_rank(&newer));
+    }
+
+    #[test]
+    fn a_small_first_read_inside_the_last_record_recovers_its_date() {
+        let f = Fixture::new();
+        f.native("small", None, 2000, false);
+        let path = f.session.join("subagents/agent-small.jsonl");
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        write!(file, "{}{}", filler(3000, 70_000), filler(6000, 4000)).unwrap();
+        drop(file);
+        let mut stream = Stream::new(StreamKind::Transcript);
+        let mut out = ProviderResult::default();
+        let mut startup = roomy_startup();
+        startup.history.remaining = 0;
+        let mut budget = Budget {
+            remaining: 512,
+            ..Budget::default()
+        };
+        stream.update_scoped(&path, &mut budget, &mut startup, &mut out);
+        assert_ne!(stream.data().last_at, Some(6000));
+        stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+        assert_eq!(stream.data().last_at, Some(6000));
+        assert_eq!(stream.data().first_at, Some(2000));
     }
 
     #[test]
