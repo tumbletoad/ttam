@@ -7092,7 +7092,7 @@ const TERMS: [(&str, &str); 11] = [
     ),
     (
         "last hour",
-        "in the timeline ▆ is working, ▁ idle and ║ suspended, and the other marks are STATE's. It is blank where TTAM has no history of the row, and ? where TTAM does not know. TTAM keeps it in memory, so it begins anew with TTAM",
+        "in the timeline ▆ is working, ▁ idle and ║ suspended, and the other marks are STATE's. Codex and Antigravity record no wait for an approval, so theirs counts as work. A strip is blank where TTAM has no history of the row, and ? where TTAM does not know. TTAM keeps it in memory, so it begins anew with TTAM",
     ),
 ];
 
