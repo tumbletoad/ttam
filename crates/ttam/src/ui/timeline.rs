@@ -7,8 +7,8 @@ use super::*;
 const HOUR_MS: u64 = 60 * 60 * 1000;
 /// The shortest strip beside the totals, and the longest without them.
 const SHORT: usize = 12;
-/// The shortest strip beside WROTE: three minutes to a cell.
-const SHORT_BY_WROTE: usize = 20;
+/// The shortest strip beside WROTE: that of a window of 80 columns.
+const SHORT_BY_WROTE: usize = 18;
 /// The shortest strip, in a window of the smallest size.
 const SHORTEST: usize = 6;
 /// WORKED and WAITED.

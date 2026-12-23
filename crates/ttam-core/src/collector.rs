@@ -4293,20 +4293,20 @@ mod tests {
         // A row whose own count no pass has read yet has theirs, and goes on
         // from there.
         let unread = |b| vec![("a", None, None), ("b", Some("a"), Some(b))];
-        let a = |output| ("a", None, output);
+        let alone = |output| vec![("a", None, output)];
         for (passes, expected) in [
             (vec![], (None, None)),
             (vec![(1, unread(570))], (Some(70), Some(0))),
             (
-                vec![(1, unread(570)), (2, vec![a(None)])],
+                vec![(1, unread(570)), (2, alone(None))],
                 (Some(70), Some(0)),
             ),
             (
                 vec![
                     (1, unread(570)),
-                    (2, vec![a(None)]),
-                    (3, vec![a(Some(900))]),
-                    (4, vec![a(Some(905))]),
+                    (2, alone(None)),
+                    (3, alone(Some(900))),
+                    (4, alone(Some(905))),
                 ],
                 (Some(75), Some(0)),
             ),
