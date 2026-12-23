@@ -1546,6 +1546,7 @@ pub(super) fn draw_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::help::help_lines;
     use KeyCode::*;
     use std::fs;
 

@@ -6,7 +6,11 @@
 //! forms. The page's tests format the same snapshots and must write the same
 //! text in the same roles. Refresh with `TTAM_BLESS=1 cargo test web_cells`.
 
+use super::cards::{coverage_items, helper_segs};
 use super::plan::{Account, credit_balance};
+use super::summary::summary;
+use super::table::{Piece, cell, column_header, group_heading, host_line};
+use super::text::gw;
 use super::*;
 use serde_json::{Value, json};
 use ttam_core::demo::{FROZEN_NOW_MS as NOW, HOME, snapshot_at, wide_at};
@@ -97,7 +101,7 @@ struct Case {
     waiting: Option<(&'static str, u64)>,
 }
 
-/// The cells of one case, as `ui.rs` draws them. A row in `unfamiliar` has an
+/// The cells of one case, as the terminal view draws them. A row in `unfamiliar` has an
 /// activity the terminal cannot hold, which the contract reads as unknown.
 fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> Value {
     let ctx = ViewContext {
