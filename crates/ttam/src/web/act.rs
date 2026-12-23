@@ -246,13 +246,7 @@ impl Desk {
         let now = self
             .resolve(&fresh, &ticket.target.row_id)
             .map_err(|_| Refusal::Changed)?;
-        // The start time only dates the uptime, which moves anyway; the
-        // process's identity is compared whole.
-        let undated = |target: &Target| Target {
-            started_at_ms: None,
-            ..target.clone()
-        };
-        if undated(&now) != undated(&ticket.target) {
+        if !confirm::same_offer(&ticket.target, &now) {
             return Err(Refusal::Changed);
         }
         self.live(&ticket)?;
@@ -971,6 +965,9 @@ mod tests {
     #[test]
     fn a_fresh_pass_on_which_the_row_is_gone_or_refused_refuses() {
         changed(sessions(&["b"]), false);
+        let mut partial = sessions(&["a"]);
+        partial.unchecked_owners.insert(key(100));
+        changed(partial, false);
         let mut unchecked = sessions(&["a"]);
         unchecked.unchecked_parents.insert("a".into());
         changed(unchecked, false);

@@ -100,7 +100,7 @@ impl CodexCollector {
         };
         let live: HashMap<_, _> = processes.iter().map(|p| (p.key, p)).collect();
         let mut selected = Vec::new();
-        let mut ids = HashSet::new();
+        let mut selected_owners = HashMap::new();
         // Ownership discovery is separately bounded. Still cap our own input and output.
         for owner in owners.iter().take(MAX_HOME_ENTRIES) {
             if !valid_session_id(&owner.session_id) {
@@ -124,7 +124,7 @@ impl CodexCollector {
                 ));
                 continue;
             }
-            if !ids.insert(owner.session_id.clone()) {
+            if selected_owners.contains_key(owner.session_id.as_str()) {
                 diagnostics.info(
                     "duplicate-owner",
                     "Multiple ownership observations for a Codex session were deduplicated.",
@@ -148,20 +148,32 @@ impl CodexCollector {
                 ));
                 break;
             }
+            selected_owners.insert(owner.session_id.as_str(), owner.owner);
             selected.push(owner);
         }
-        if owners.len() > MAX_HOME_ENTRIES {
+        // A second observation of the same (thread, process) is harmless.
+        // A thread omitted at either cap, or shown through another process,
+        // would be missing from the count used to decide whether to end it.
+        let unchecked_owners = if owners.len() > MAX_HOME_ENTRIES {
             diagnostics.warn(
                 "owner-cap",
                 "Codex ownership input exceeded the bounded discovery limit.",
             );
-        }
+            crate::platform::codex_candidates(processes).collect()
+        } else {
+            owners
+                .iter()
+                .filter(|o| selected_owners.get(o.session_id.as_str()) != Some(&o.owner))
+                .map(|o| o.owner)
+                .collect()
+        };
         if selected.is_empty() {
             self.output.remove(&home.path);
             self.rollouts.remove(&home.path);
             return ProviderResult {
                 diagnostics: diagnostics.items,
                 verdicts,
+                unchecked_owners,
                 ..ProviderResult::default()
             };
         }
@@ -451,6 +463,7 @@ impl CodexCollector {
             verdicts,
             unobserved_parents,
             unchecked_parents,
+            unchecked_owners,
             // Every bounded read stops at the deadline, inside an owner's
             // reads too, and the clock only moves on: a pass that met it
             // anywhere ends past it.
@@ -482,6 +495,7 @@ impl crate::providers::Sessions for CodexCollector {
                     return None;
                 }
                 let mut result = self.collect(home, processes, &ownership.owners);
+                result.unchecked_owners.extend(ownership.unchecked_owners);
                 result.diagnostics.splice(0..0, ownership.diagnostics);
                 Some(result)
             }) else {
@@ -2363,22 +2377,154 @@ mod tests {
         assert!(refused_as_unchecked(&kill_check(result)));
     }
 
-    /// The kill check of a result's only row, after the collector's handling
-    /// of a Codex result. The row's process is labelled as the Codex CLI.
-    fn kill_check(result: ProviderResult) -> Result<crate::kill::Target, crate::kill::Refusal> {
-        assert_eq!(result.agents.len(), 1);
-        let row = result.agents[0].id.clone();
+    /// Apply the collector's handling of a Codex result, treating the test
+    /// processes as CLI instances.
+    fn cli_snapshot(result: ProviderResult) -> crate::model::Snapshot {
         let mut snapshot = crate::model::Snapshot::empty();
-        snapshot.agents = result.agents;
+        crate::collector::absorb(&mut snapshot, &mut Vec::new(), "synthetic".into(), result);
+        for agent in &snapshot.agents {
+            snapshot.owners.insert(
+                agent.owner,
+                crate::model::OwnerProcess::cli(Provider::Codex),
+            );
+        }
         snapshot
-            .unobserved_parents
-            .extend(result.unobserved_parents);
-        snapshot.unchecked_parents.extend(result.unchecked_parents);
-        let owner = snapshot.agents[0].owner;
-        snapshot
-            .owners
-            .insert(owner, crate::model::OwnerProcess::cli(Provider::Codex));
-        crate::kill::check_row(&snapshot, &row, &[])
+    }
+
+    fn kill_check(result: ProviderResult) -> Result<crate::kill::Target, crate::kill::Refusal> {
+        let snapshot = cli_snapshot(result);
+        assert_eq!(snapshot.agents.len(), 1);
+        crate::kill::check_row(&snapshot, &snapshot.agents[0].id, &[])
+    }
+
+    fn check_session(
+        snapshot: &crate::model::Snapshot,
+        session_id: &str,
+    ) -> Result<crate::kill::Target, crate::kill::Refusal> {
+        let row = snapshot
+            .agents
+            .iter()
+            .find(|a| a.conversation.session_id == session_id)
+            .unwrap();
+        crate::kill::check_row(snapshot, &row.id, &[])
+    }
+
+    #[test]
+    fn an_omitted_session_keeps_only_its_process_from_being_ended() {
+        let fixture = Fixture::new();
+        fixture.thread(ROOT);
+        fixture.thread("other");
+        let mut other = process();
+        other.key.pid += 1;
+        let mut filler = process();
+        filler.key.pid += 2;
+        let mut owners = vec![fixture.owner(ROOT), fixture.owner("other")];
+        owners[1].owner = other.key;
+        owners.extend((2..MAX_SESSIONS).map(|n| SessionOwner {
+            owner: filler.key,
+            ..fixture.owner(&format!("filler-{n}"))
+        }));
+        owners.push(fixture.owner(CHILD));
+        let offered = kill_check(fixture.collect(&[ROOT])).unwrap();
+        let result = CodexCollector::new().collect(
+            &fixture.home,
+            &[fixture.process.clone(), other, filler],
+            &owners,
+        );
+        let snapshot = cli_snapshot(result);
+        assert_eq!(snapshot.agents.len(), MAX_SESSIONS);
+        assert!(check_session(&snapshot, "other").is_ok());
+        assert!(matches!(
+            crate::kill::check_row(&snapshot, &offered.row_id, &[]),
+            Err(crate::kill::Refusal::Unverified(why, _)) if why.contains("ownership")
+        ));
+        assert!(crate::kill::still_stands(&offered, &snapshot, &[]).is_err());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn an_unreadable_home_vetoes_an_otherwise_single_session() {
+        let mut fixture = Fixture::new();
+        fixture.thread(ROOT);
+        let locks = fixture.home.path.join("thread-writer-locks");
+        fs::create_dir(&locks).unwrap();
+        let file = locks.join(format!("{ROOT}.lock"));
+        fs::write(&file, "").unwrap();
+        let holder = crate::platform::tests::Holder::start(&[&file]);
+        fixture.process.key = holder.key();
+        fixture.process.executable = "codex".into();
+        // A bad path forces the native scan to fail after home discovery,
+        // without relying on filesystem permissions or a scheduling race.
+        let unreadable = Home {
+            path: fixture.home.path.join("unreadable\0"),
+            ..fixture.home.clone()
+        };
+        let homes = crate::homes::PassHomes {
+            read: vec![fixture.home.clone(), unreadable],
+            ..Default::default()
+        };
+        let mut results = crate::providers::Sessions::collect(
+            &mut CodexCollector::new(),
+            &homes,
+            std::slice::from_mut(&mut fixture.process),
+            &Default::default(),
+            &AtomicBool::new(false),
+        );
+        let (home, gap) = results.pop().unwrap();
+        assert!(gap.agents.is_empty());
+        let mut snapshot = cli_snapshot(results.pop().unwrap().1);
+        let offered = check_session(&snapshot, ROOT).unwrap();
+        crate::collector::absorb(&mut snapshot, &mut Vec::new(), home, gap);
+        assert!(matches!(
+            crate::kill::check_row(&snapshot, &offered.row_id, &[]),
+            Err(crate::kill::Refusal::Unverified(why, _)) if why.contains("ownership")
+        ));
+    }
+
+    #[test]
+    fn beyond_the_owner_input_cap_only_codex_processes_are_uncertain() {
+        let mut fixture = Fixture::new();
+        fixture.thread(ROOT);
+        fixture.process.executable = "codex".into();
+        let mut other = process();
+        other.executable = "claude".into();
+        other.key.pid += 1;
+        let mut owners = vec![fixture.owner(ROOT); MAX_HOME_ENTRIES];
+        owners.push(fixture.owner(CHILD));
+        let result = CodexCollector::new().collect(
+            &fixture.home,
+            &[fixture.process.clone(), other],
+            &owners,
+        );
+        assert_eq!(result.unchecked_owners, [fixture.process.key].into());
+    }
+
+    #[test]
+    fn repeated_ownership_is_safe_only_for_the_same_process() {
+        let fixture = Fixture::new();
+        fixture.thread(ROOT);
+        fixture.thread(CHILD);
+        assert!(kill_check(fixture.collect(&[ROOT, ROOT])).is_ok());
+        let mut other = process();
+        other.key.pid += 1;
+        let mut owners = [
+            fixture.owner(ROOT),
+            fixture.owner(ROOT),
+            fixture.owner(CHILD),
+        ];
+        owners[1].owner = other.key;
+        owners[2].owner = other.key;
+        let result = CodexCollector::new().collect(
+            &fixture.home,
+            &[fixture.process.clone(), other],
+            &owners,
+        );
+        let snapshot = cli_snapshot(result);
+        assert!(check_session(&snapshot, ROOT).is_ok());
+        assert!(matches!(
+            check_session(&snapshot, CHILD),
+            Err(crate::kill::Refusal::Unverified(why, _)) if why.contains("ownership")
+        ));
     }
 
     fn refused_as_unchecked(check: &Result<crate::kill::Target, crate::kill::Refusal>) -> bool {
