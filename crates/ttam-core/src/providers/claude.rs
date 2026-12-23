@@ -3158,16 +3158,21 @@ struct ConsumedTail {
 }
 
 impl ConsumedTail {
+    const KEEP: usize = 128;
+
+    fn can_check(&self, len: u64, remaining: usize) -> bool {
+        self.bytes.len() == len.min(Self::KEEP as u64) as usize && self.bytes.len() <= remaining
+    }
+
     fn extend(&mut self, start: u64, chunk: &[u8]) {
-        const KEEP: usize = 128;
-        if self.end != start || chunk.len() >= KEEP {
+        if self.end != start || chunk.len() >= Self::KEEP {
             self.bytes.clear();
         }
         self.end = start + chunk.len() as u64;
         self.bytes
-            .extend_from_slice(&chunk[chunk.len().saturating_sub(KEEP)..]);
-        if self.bytes.len() > KEEP {
-            self.bytes.drain(..self.bytes.len() - KEEP);
+            .extend_from_slice(&chunk[chunk.len().saturating_sub(Self::KEEP)..]);
+        if self.bytes.len() > Self::KEEP {
+            self.bytes.drain(..self.bytes.len() - Self::KEEP);
         }
     }
 }
@@ -3365,7 +3370,7 @@ impl Stream {
             } => {
                 // Without a checkable tail, use the independent header
                 // allowance. A child can have no share left for activity.
-                if tail.bytes.is_empty() || remaining < tail.bytes.len() {
+                if !tail.can_check(memo.len, remaining) {
                     return;
                 }
                 self.tail = tail;
@@ -3536,6 +3541,13 @@ impl Stream {
         if replaced {
             self.reset();
             warn(out, "stream shrank or was replaced; parser restarted");
+        } else if self.state.first_at.is_some()
+            && meta.len() != self.previous_len
+            && !self.tail.can_check(self.previous_len, budget.remaining)
+        {
+            // Growth alone cannot establish that the old child is still
+            // writing. A tiny share may have sampled just the opening brace.
+            self.reset();
         }
         self.identity = Some(identity);
         self.modified = modified;
@@ -6712,34 +6724,54 @@ mod tests {
 
     #[test]
     fn a_changed_original_record_is_checked_even_after_stream_eviction() {
-        for (grew, remaining) in [(false, CYCLE_BYTES), (true, CYCLE_BYTES), (true, 0)] {
-            let tmp = tempfile::tempdir().unwrap();
-            let path = tmp.path().join("child.jsonl");
-            let mut reader = observed_then_evicted(&path, "");
-            let observed = fs::metadata(&path).unwrap().modified().unwrap();
-            let mut new = header_line().replace("child", "other");
-            if grew {
-                new.push_str(&filler(2300, 128));
+        for evict in [false, true] {
+            for (grew, first, next) in [
+                (false, CYCLE_BYTES, CYCLE_BYTES),
+                (true, CYCLE_BYTES, CYCLE_BYTES),
+                (true, CYCLE_BYTES, 0),
+                (true, 1, CYCLE_BYTES),
+            ] {
+                let tmp = tempfile::tempdir().unwrap();
+                let path = tmp.path().join("child.jsonl");
+                let scan = |reader: &mut ClaudeCollector, generation, remaining| {
+                    reader.scan(
+                        &path,
+                        StreamKind::Transcript,
+                        generation,
+                        &mut Budget {
+                            remaining,
+                            ..Budget::default()
+                        },
+                        &mut ProviderResult::default(),
+                    )
+                };
+                let mut reader = ClaudeCollector::new();
+                fs::write(&path, header_line()).unwrap();
+                assert_eq!(
+                    scan(&mut reader, 1, first).agent_id.as_deref(),
+                    Some("child")
+                );
+                if evict {
+                    reader.streams.clear();
+                }
+                let observed = fs::metadata(&path).unwrap().modified().unwrap();
+                let mut new = header_line().replace("child", "other");
+                if grew {
+                    new.push_str(&filler(2300, 128));
+                }
+                fs::write(&path, new).unwrap();
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(observed)
+                    .unwrap();
+                assert_eq!(
+                    scan(&mut reader, 2, next).agent_id.as_deref(),
+                    Some("other"),
+                    "evict={evict} grew={grew} first={first} next={next}"
+                );
             }
-            fs::write(&path, new).unwrap();
-            fs::OpenOptions::new()
-                .write(true)
-                .open(&path)
-                .unwrap()
-                .set_modified(observed)
-                .unwrap();
-
-            let data = reader.scan(
-                &path,
-                StreamKind::Transcript,
-                2,
-                &mut Budget {
-                    remaining,
-                    ..Budget::default()
-                },
-                &mut ProviderResult::default(),
-            );
-            assert_eq!(data.agent_id.as_deref(), Some("other"), "grew = {grew}");
         }
     }
 
