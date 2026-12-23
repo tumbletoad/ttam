@@ -37,4 +37,4 @@
  │ ⠸ working  4m   T3 Code      Port the tile cache to…   ~/Projects/atlas      gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command    ▁▂▃▂▃▂  4.6 │ 
  │ ⠧ working  3m                └─ Reviewer · Review t…                         gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command                │ 
  ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources ─╯ 
-   q  quit    ↑↓  select    w  waiting    /  filter    p e h c  panes    E  events    u  usage    s  settings    ?  help        C 2 coverage gaps · scan 38 ms  
+   q  quit    ↑↓  select    w  waiting    /  filter    p e h c  panes    E  events    s  settings    ?  help                    C 2 coverage gaps · scan 38 ms  

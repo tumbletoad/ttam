@@ -4048,17 +4048,8 @@ fn draw_footer(
             keys.push(("p e h c".into(), "panes".into(), 3));
         }
         keys.push(("E".into(), "events".into(), 6));
-        if !s.account_usage.is_empty() || ctx.live_usage.any() {
-            keys.push((
-                "u".into(),
-                if ctx.live_usage.any() {
-                    "refresh usage"
-                } else {
-                    "usage"
-                }
-                .into(),
-                4,
-            ));
+        if ctx.live_usage.any() {
+            keys.push(("u".into(), "refresh usage".into(), 4));
         }
         keys.push(("s".into(), "settings".into(), 5));
         let help_rank = if save.is_some() { 10 } else { u8::MAX };
@@ -4840,15 +4831,13 @@ enum Shrink {
     LastTool,
     /// AGENT narrows down to 16 cells.
     AgentNarrow,
-    /// STATE loses how long it has been so.
-    StateAge,
-    /// STATE keeps its mark and loses the word.
+    /// STATE keeps its mark and loses the word and how long it has been so.
     StateWord,
 }
 
 /// How the session table gives up width, first step first, until the rest
 /// fits. STATE and AGENT always stay.
-const SHRINK_ORDER: [Shrink; 15] = [
+const SHRINK_ORDER: [Shrink; 14] = [
     Shrink::Drop(Col::Pid),
     Shrink::Drop(Col::Up),
     Shrink::Drop(Col::Mem),
@@ -4858,7 +4847,6 @@ const SHRINK_ORDER: [Shrink; 15] = [
     Shrink::Drop(Col::Project),
     Shrink::Drop(Col::Cpu),
     Shrink::Drop(Col::Model),
-    Shrink::StateAge,
     Shrink::ContextDelta,
     Shrink::ContextMeter,
     Shrink::LastTool,
@@ -4888,7 +4876,6 @@ enum StateMode {
     /// The mark, the word and its [`state_age`] in this many cells, kept
     /// also while no row has one: a lone session's turns move no column.
     Age(usize),
-    Word,
     Mark,
 }
 
@@ -4897,17 +4884,13 @@ impl StateMode {
         match self {
             // The mark, and the longest word that has an age beside it.
             Self::Age(cells) => 2 + 7 + 1 + cells,
-            Self::Word => 11,
             Self::Mark => 1,
         }
     }
 
-    /// The cells of its time, beside what the word alone takes.
+    /// The cells of its time, beside what the longest word alone takes.
     fn time(self) -> usize {
-        match self {
-            Self::Age(_) => self.width() - Self::Word.width(),
-            Self::Word | Self::Mark => 0,
-        }
+        self.width().saturating_sub(tw("‖ suspended"))
     }
 }
 
@@ -5143,9 +5126,8 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
             Some(Shrink::ContextMeter) => ctx_mode.meter = false,
             Some(Shrink::LastTool) if keep_last => tool = false,
             Some(Shrink::AgentNarrow) => agent_w = agent_w.saturating_sub(need - inner).max(16),
-            Some(Shrink::StateAge) if matches!(state, StateMode::Age(_)) => state = StateMode::Word,
             Some(Shrink::StateWord) => state = StateMode::Mark,
-            Some(Shrink::StateAge | Shrink::LastTool) => {}
+            Some(Shrink::LastTool) => {}
             None => {
                 agent_w = inner.saturating_sub(need - agent_w).max(1);
                 break;
@@ -5383,6 +5365,13 @@ fn draw_table(
         let hides = if state.timeline { "hide " } else { "" };
         keys.push(("t", format!("{hides}timeline")));
     }
+    // PLAN names this one in its own frame.
+    let plan_shown = state
+        .placed
+        .is_some_and(|placed| placed[Pane::Plan as usize]);
+    if !plan_shown && (!s.account_usage.is_empty() || ctx.live_usage.any()) {
+        keys.push(("U", "usage".into()));
+    }
     if !s.resources.is_empty() || !s.helpers.is_empty() {
         keys.push(("R", "resources".into()));
     }
@@ -5518,7 +5507,11 @@ fn draw_table(
         view,
         |g, form| group_heading(g, form.sessions, form.subagents, t),
         |g, left| title_room(view, g, left, &plan, width, t),
-        width,
+        // Beside none of its values, a host's label says least.
+        (
+            width,
+            HOST_COLUMNS.iter().all(|&col| plan.span(col).is_none()),
+        ),
         at_ms,
         t,
     );
@@ -5591,7 +5584,7 @@ fn draw_table(
     let mut room = room;
     if bordered && let Some(hour) = &plan.hour {
         // Of the legend and the keys, the last entry of the legend goes first,
-        // then R, the rest of the legend and `t`.
+        // then R and U, the rest of the legend and `t`.
         let beside = |shown: usize| {
             let keys = key_note(t, &keys[..shown], place.as_deref()).width();
             room.saturating_sub(keys + 2)
@@ -5664,13 +5657,14 @@ fn group_heading(group: &GroupRow, sessions: bool, subagents: bool, t: Theme) ->
 /// where it ends within its `room`; a shared host narrows that room below
 /// `width`. Try to keep labels and session counts whole. Where an account
 /// warning competes with a shared host, try shorter headings first. If host
-/// lines still cannot fit, keep their headings and fit usage on the other
-/// lines. Only a visible account warning justifies narrowing the gaps.
+/// lines still cannot fit, `labels_go` takes their labels, and without it
+/// they keep their headings while usage is fitted on the other lines. Only a
+/// visible account warning justifies narrowing the gaps.
 fn group_lefts<'v>(
     view: &'v View<'_>,
     heading: impl Fn(&GroupRow, &Form) -> Vec<Seg>,
     room: impl Fn(&GroupRow, &[Seg]) -> usize,
-    width: usize,
+    (width, labels_go): (usize, bool),
     at_ms: u64,
     t: Theme,
 ) -> HashMap<&'v str, (Vec<Seg>, bool)> {
@@ -5737,7 +5731,10 @@ fn group_lefts<'v>(
         let mut shows_account_limit = false;
         for ((group, mut left), usage) in groups.iter().zip(headings).zip(&usages) {
             if let Some(usage) = usage {
-                let room = room(group, &left);
+                let room = match hosts_go && labels_go {
+                    true => width,
+                    false => room(group, &left),
+                };
                 let segs = usage.segs(*form, t, room.saturating_sub(start));
                 if start + width_of(&segs) <= room {
                     shows_account_limit |= usage.account_limited();
@@ -5758,7 +5755,8 @@ fn group_lefts<'v>(
     };
     let laid = widest.and_then(|_| {
         // An account warning can cost more or less space than the period it
-        // precedes. Try shorter headings before losing a shared host's usage.
+        // precedes. Try shorter headings before a shared host's line loses
+        // anything.
         let all = if has_account_limit {
             &forms[..]
         } else {
@@ -5801,7 +5799,7 @@ fn title_room(
 /// first of those columns, with the PID after `host` when the PID column is
 /// not shown. The thread count goes first when `left` needs the room.
 /// Without any of those columns `host PID · 3 threads` ends at the table's
-/// last column, where the title leaves room for it.
+/// last column, where the title and the usage leave room for it.
 fn draw_host_line(
     buf: &mut Buffer,
     (x, y, width): (u16, u16, usize),
@@ -5824,6 +5822,9 @@ fn draw_host_line(
         );
     }
 }
+
+/// The columns in which a shared host's line has the host's own values.
+const HOST_COLUMNS: [Col; 3] = [Col::Cpu, Col::Mem, Col::Pid];
 
 /// What a part of a group's header line or a shared host's line holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -6024,17 +6025,13 @@ fn state_segs(view: &View<'_>, index: usize, mode: StateMode, t: Theme, at_ms: u
         style
     };
     let mut segs = vec![seg(glyph, glyph_style)];
-    if mode != StateMode::Mark {
-        segs.push(seg(format!(" {}", shown.label()), style));
-    }
-    if let StateMode::Age(cells) = mode
-        && let Some(ms) = view.state_age(index)
-    {
-        let word = tw(shown.label());
-        segs.push(seg(
-            format!("{:>1$}", state_age(ms), 8 - word + cells),
-            style,
-        ));
+    if let StateMode::Age(cells) = mode {
+        let word = shown.label();
+        segs.push(seg(format!(" {word}"), style));
+        if let Some(ms) = view.state_age(index) {
+            let cells = 8 - tw(word) + cells;
+            segs.push(seg(format!("{:>1$}", state_age(ms), cells), style));
+        }
     }
     segs
 }
@@ -10222,10 +10219,6 @@ mod tests {
                     Shrink::ContextDelta => before.ctx.delta && !after.ctx.delta,
                     Shrink::ContextMeter => before.ctx.meter && !after.ctx.meter,
                     Shrink::LastTool => before.tool && !after.tool,
-                    Shrink::StateAge => {
-                        matches!(before.state, StateMode::Age(_))
-                            && !matches!(after.state, StateMode::Age(_))
-                    }
                     Shrink::StateWord => {
                         before.state != StateMode::Mark && after.state == StateMode::Mark
                     }
@@ -10623,7 +10616,7 @@ mod tests {
         for (s, filter, timeline, from) in [
             // The columns from which a border names `t` and `R`.
             (&s, "", false, [41, 60]),
-            (&s, "", true, [41, 130]),
+            (&s, "", true, [41, 140]),
             (&s, "zz", false, [usize::MAX, 41]),
             (&helpers, "", false, [usize::MAX, 41]),
             (&plain, "", false, [41, usize::MAX]),
@@ -10642,6 +10635,11 @@ mod tests {
                     let all = lines(&render(s, &mut state, w, h));
                     let shown = [t, " R resources "].map(|key| all.iter().any(|l| l.contains(key)));
                     let case = format!("{filter:?} {timeline} {w}x{h}\n{}", all.join("\n"));
+                    // The way to all usage is before R, or in PLAN's frame.
+                    let usage = [" U usage ", " U all details "];
+                    let usage = usage.map(|key| all.iter().any(|l| l.contains(key)));
+                    assert!(usage != [true; 2], "{case}");
+                    assert!(!shown[1] || usage != [false; 2], "{case}");
                     for (key, from) in from.into_iter().enumerate() {
                         let gives = timeline && (h == 12 || key == 1);
                         assert!(shown[key] || !named[key] || gives, "{case}");
@@ -10689,21 +10687,16 @@ mod tests {
     fn footer_turns_plain_before_it_drops_a_key() {
         let s = demo_without_waits();
         let squeeze = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
-        let all = "q quit ↑↓ select / filter p e h c panes E events u usage ? help C 2 gaps";
+        let all = "q quit ↑↓ select / filter p e h c panes E events ? help C 2 gaps";
         let with_settings = all.replace("? help", "s settings ? help");
         // Plain bold keys keep every key that caps would lose. The pane keys
         // go first, the settings key stays down to 80 columns.
         for (w, h, expected) in [
-            (100, 24, with_settings.as_str()),
-            (
-                90,
-                24,
-                "q quit ↑↓ select / filter E events u usage s settings ? help C 2 gaps",
-            ),
+            (90, 24, with_settings.as_str()),
             (
                 80,
                 24,
-                "q quit ↑↓ select / filter E events u usage s settings ? help C 2 gaps",
+                "q quit ↑↓ select / filter E events s settings ? help C 2 gaps",
             ),
             (60, 20, "q quit ↑↓ select / filter E events ? help C 2 gaps"),
             (40, 12, "q quit ↑↓ select ? help C 2 gaps"),
@@ -10722,11 +10715,11 @@ mod tests {
         // has to go anyway. The way to all events stays longer than the pane
         // keys.
         for (w, h, expected) in [
-            (120, 30, with_settings.as_str()),
+            (100, 24, with_settings.as_str()),
             (
-                92,
+                83,
                 24,
-                "q quit ↑↓ select / filter E events u usage s settings ? help C 2 gaps",
+                "q quit ↑↓ select / filter E events s settings ? help C 2 gaps",
             ),
         ] {
             let buf = render(&s, &mut UiState::new(), w, h);
@@ -10737,7 +10730,7 @@ mod tests {
                 "{w}x{h}: inset {footer}"
             );
         }
-        for (w, h) in [(120, 30), (92, 24), (24, 8), (20, 5)] {
+        for (w, h) in [(120, 30), (83, 24), (24, 8), (20, 5)] {
             let buf = render(&s, &mut UiState::new(), w, h);
             let footer = lines(&buf).pop().unwrap();
             let key = cell_at(&buf, &footer, "q");
@@ -11064,20 +11057,17 @@ mod tests {
         seen.sort_unstable();
         assert_eq!(seen, [0, 1, 2, 3, 4, 5, 6, 7]);
         // At 60 columns, where PLAN has no room, every group line on
-        // screen shows its usage but the shared host's, which keeps its
-        // whole heading.
+        // screen shows its usage, also a shared host's.
         let frame = lines(&render(&demo(), &mut UiState::new(), 60, 20));
         let groups: Vec<&String> = frame.iter().filter(|l| l.contains('▍')).collect();
         assert!(groups.len() > 1, "{}", frame.join("\n"));
         for line in groups {
-            let host = line.contains("codex-work");
-            assert_eq!(line.contains('%'), !host, "{}", frame.join("\n"));
-            assert!(!host || line.contains("4 sessions · 1 subagent"), "{line}");
+            assert!(line.contains('%'), "{}", frame.join("\n"));
         }
     }
 
-    /// A shared host's label keeps its place: the usage stands beside it
-    /// where it fits, and the line shows none where it does not.
+    /// The usage stands beside a shared host's label, which keeps its place
+    /// or goes.
     #[test]
     fn a_shared_host_keeps_its_label_beside_the_usage() {
         let s = demo();
@@ -11101,12 +11091,12 @@ mod tests {
                 .map(|x| without[..x].chars().count()),
             "{with}\n{without}"
         );
-        // Where the usage does not fit beside the label with whole labels
-        // and session counts, that line goes without, and the others keep
-        // their labels whole and their resets.
+        // Where it does not fit beside the usage with whole labels and
+        // session counts, and the table has none of the host's columns, the
+        // label goes, and every line keeps its reset.
         let host = group_line(&s, 90, "CODEX · codex-work");
         assert!(
-            host.ends_with("host 7700 · 3 threads") && !host.contains('%'),
+            host.contains("week  71% 4d") && !host.contains("host"),
             "{host}"
         );
         let agy = group_line(&s, 90, "ANTIGRAVITY");
@@ -11471,12 +11461,8 @@ mod tests {
             (68, 20, "/ filter E events ? help"),
             (80, 24, "/ filter E events s settings ? help"),
             (80, 12, "/ filter E events s settings ? help"),
-            (100, 24, "/ filter E events u usage s settings ? help"),
-            (
-                120,
-                30,
-                "/ filter p e h c panes E events u usage s settings ? help",
-            ),
+            (100, 24, "/ filter p e h c panes E events s settings ? help"),
+            (120, 30, "/ filter p e h c panes E events s settings ? help"),
         ] {
             let footer = lines(&render(&s, &mut UiState::new(), w, h)).pop().unwrap();
             let words: Vec<&str> = footer.split_whitespace().collect();
@@ -15883,11 +15869,10 @@ mod tests {
                 .iter()
                 .position(|l| l.contains("▍CODEX · codex-work"))
                 .unwrap();
-            assert!(
-                all[at].contains("host 7700 · 3 threads"),
-                "{w}x{h}: {}",
-                all[at]
-            );
+            let line = &all[at];
+            assert!(line.contains("71%"), "{w}x{h}: {line}");
+            let host = line.contains("host 7700 · 3 threads");
+            assert_eq!(host, w > 80, "{w}x{h}: {line}");
             assert!(
                 all[at + 1].contains("host 7900 · 2 threads"),
                 "{w}x{h}: {}",
@@ -16258,7 +16243,7 @@ mod tests {
         let after = View::build(&s, "", NOW).selected_row(chosen.as_ref());
         assert_eq!(state.selected_id, chosen);
         assert_ne!(before, after, "the groups moved");
-        assert!(t.contains("›○ idle        Garden planner"), "{t}");
+        assert!(t.contains("›○ idle          Garden planner"), "{t}");
     }
 
     #[test]

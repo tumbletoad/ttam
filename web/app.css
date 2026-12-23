@@ -431,20 +431,20 @@ main {
   }
 }
 
+/* Without the host's columns its label gives way to the usage. */
 @container agents (width < 100ch) {
   .c-model,
   .c-cpu {
     display: none;
   }
+
+  .c-title .usage {
+    flex-basis: auto;
+  }
 }
 
 @container agents (width < 64ch) {
-  .c-state {
-    min-width: 0;
-  }
-
-  .full,
-  .c-state > :nth-child(3) {
+  .full {
     display: none;
   }
 
@@ -461,6 +461,14 @@ main {
 
 @container agents (width < 36ch) {
   .c-last {
+    display: none;
+  }
+
+  .c-state {
+    min-width: 0;
+  }
+
+  .c-state > :nth-child(3) {
     display: none;
   }
 

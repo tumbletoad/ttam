@@ -33,8 +33,8 @@ TTAM is an early alpha (0.x): see [Versioning](#versioning).
  │ ❯ shell    3m   Release checklist                   ━━━━━  372k  93%           1s  shell       │
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m                           │
  │ ○ idle          Garden planner                      ╌╌╌╌╌   80k    ?          50m  apply_patch │
- ╰───────────────────────────────────────────────────────────────────── t timeline · R resources ─╯
-  q quit  ↑↓ select  / filter  p e h c panes  E events  u usage  s settings  ? help       C 2 gaps
+ ╰─────────────────────────────────────────────────────────── t timeline · U usage · R resources ─╯
+  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  s settings  ? help     C 2 gaps
 ```
 
 A wider terminal adds the PLAN pane with each account's limits, and the SURFACE, PROJECT, MODEL,
