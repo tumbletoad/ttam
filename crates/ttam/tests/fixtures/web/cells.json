@@ -76,6 +76,12 @@
       "interval_ms": 1000,
       "name": "demo",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "rows": [[["1h","purple","bold"],["‖ suspended","purple"],["open","purple","bold"],["notes","text"],["suspended","purple"],["Claude","provider-claude"],["5120","subtle"],["~/notes","soft"]],[["28m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["dev-72","text"],["waiting","yellow"],["Claude","provider-claude"],["6001","subtle"],["~/Dev","soft"]],[["12m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["sdk-docs-6f","text"],["waiting","yellow"],["Claude","provider-claude"],["5520","subtle"],["~/Dev/Bookstore/docs/sdk/reference","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["26m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["47m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]]],
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+      },
       "plan_blocks": [
         {"asking":false,"details":[[null,[["Claude Code","bright"],["  Max 20x","subtle"]]],["status",[["●","green"],[" live","green"]]],["5h",[["6.0% used, 51% of the time passed · resets in 2h26 (2026-11-11 10:56 UTC)","text"]]],["week",[["36.0% used, 61% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC)","text"]]],[null,[["Fable","subtle"]]],["  week",[["58.0% used, 61% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC)","text"]]],["read",[["2s ago (2026-11-11 08:29 UTC)","subtle"]]],["source",[["live Claude usage service","subtle"]]],["resets",[["2 available · next expires in 4d6h (2026-11-15 14:30 UTC) · read 40s ago","subtle"]]],["extra",[["12%","subtle"]]]],"extras":[[["resets ","dim"],["2","green"],[" · 4d6h","dim"]],[["extra ","dim"],["12%","green"]]],"lines":[{"figure":[[" "],["━","green"],["━━━━","track"],["│","text"],["━━━━","track"],[" "],["  6%","text"],[" "],["2h26 ","dim"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━","green"],["━━","track"],["│","text"],["━━━","track"],[" "],[" 36%","text"],[" "],["2d18h","dim"]],"label":"week","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━━━","green"],["","track"],["│","text"],["━━━","track"],[" "],[" 58%","text"],[" "],["2d18h","dim"]],"label":"week · Fable","mark":[["  "]],"out":null}],"names":["Claude Code"],"own":null,"plan":"Max 20x","provider":"claude","reason":null,"state":[["●","green"],[" 0m","dim"]]},
         {"asking":false,"details":[[null,[["codex-work","bright"],["  Business","subtle"]]],["status",[["○","dim"],[" cached","dim"],[" 3h00","dim"]]],["5h",[["window restarted at 2026-11-11 08:10 UTC · the cached figure no longer applies","text"]]],["week",[["71.0% used, 41% of the time passed · resets in 4d (2026-11-15 08:30 UTC) · at its average rate runs out in 1d1h (2026-11-12 09:40 UTC)","text"]]],["read",[["3h00 ago (2026-11-11 05:30 UTC)","subtle"]]],["source",[["cached Codex rollout rate_limits","subtle"]]],["note",[["Cached observation; current limits may differ.","dim"]]]],"extras":[],"lines":[{"figure":[[" "],["━━━━━━━━━━","track"],[" "],["   –","shade"],[" "],["reset","shade"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━","yellow"],["│","text"],["━━","yellow"],["━━━","track"],[" "],[" 71%","text"],[" "],["4d   ","dim"]],"label":"week","mark":[["  "]],"out":"1d1h"}],"names":["codex-work"],"own":null,"plan":"Business","provider":"codex","reason":null,"state":[["○","dim"],[" cached","dim"],[" 3h00","dim"]]},
@@ -192,6 +198,12 @@
       "interval_ms": 1000,
       "name": "demo, 16 minutes later",
       "now_ms": 1794386760000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "rows": [[["1h","purple","bold"],["‖ suspended","purple"],["open","purple","bold"],["notes","text"],["suspended","purple"],["Claude","provider-claude"],["5120","subtle"],["~/notes","soft"]],[["28m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["dev-72","text"],["waiting","yellow"],["Claude","provider-claude"],["6001","subtle"],["~/Dev","soft"]],[["12m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["sdk-docs-6f","text"],["waiting","yellow"],["Claude","provider-claude"],["5520","subtle"],["~/Dev/Bookstore/docs/sdk/reference","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["26m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["47m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]]],
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+      },
       "plan_blocks": [
         {"asking":false,"details":[[null,[["Claude Code","bright"],["  Max 20x","subtle"]]],["status",[["●","green"],[" live","green"]]],["5h",[["6.0% used, 51% of the time passed · resets in 2h10 (2026-11-11 10:56 UTC)","text"]]],["week",[["36.0% used, 61% of the time passed · resets in 2d17h (2026-11-14 02:30 UTC)","text"]]],[null,[["Fable","subtle"]]],["  week",[["58.0% used, 61% of the time passed · resets in 2d17h (2026-11-14 02:30 UTC)","text"]]],["read",[["16m ago (2026-11-11 08:29 UTC)","subtle"]]],["source",[["live Claude usage service","subtle"]]],["resets",[["2 available · next expires in 4d5h (2026-11-15 14:30 UTC) · read 16m ago","subtle"]]],["extra",[["12%","subtle"]]]],"extras":[[["resets ","dim"],["2","green"],[" · 4d5h","dim"]],[["extra ","dim"],["12%","green"]]],"lines":[{"figure":[[" "],["━","green"],["━━━━","track"],["│","text"],["━━━━","track"],[" "],["  6%","text"],[" "],["2h10 ","dim"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━","green"],["━━","track"],["│","text"],["━━━","track"],[" "],[" 36%","text"],[" "],["2d17h","dim"]],"label":"week","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━━━","green"],["","track"],["│","text"],["━━━","track"],[" "],[" 58%","text"],[" "],["2d17h","dim"]],"label":"week · Fable","mark":[["  "]],"out":null}],"names":["Claude Code"],"own":null,"plan":"Max 20x","provider":"claude","reason":null,"state":[["●","green"],[" 16m","dim"]]},
         {"asking":false,"details":[[null,[["codex-work","bright"],["  Business","subtle"]]],["status",[["○","dim"],[" cached","dim"],[" 3h16","dim"]]],["5h",[["window restarted at 2026-11-11 08:10 UTC · the cached figure no longer applies","text"]]],["week",[["71.0% used, 41% of the time passed · resets in 3d23h (2026-11-15 08:30 UTC) · at its average rate runs out in 1d (2026-11-12 09:40 UTC)","text"]]],["read",[["3h16 ago (2026-11-11 05:30 UTC)","subtle"]]],["source",[["cached Codex rollout rate_limits","subtle"]]],["note",[["Cached observation; current limits may differ.","dim"]]]],"extras":[],"lines":[{"figure":[[" "],["━━━━━━━━━━","track"],[" "],["   –","shade"],[" "],["reset","shade"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━","yellow"],["│","text"],["━━","yellow"],["━━━","track"],[" "],[" 71%","text"],[" "],["3d23h","dim"]],"label":"week","mark":[["  "]],"out":"1d"}],"names":["codex-work"],"own":null,"plan":"Business","provider":"codex","reason":null,"state":[["○","dim"],[" cached","dim"],[" 3h16","dim"]]},
@@ -307,6 +319,12 @@
       "interval_ms": 1000,
       "name": "wide",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "rows": [[["1h","purple","bold"],["‖ suspended","purple"],["open","purple","bold"],["notes","text"],["suspended","purple"],["Claude","provider-claude"],["5120","subtle"],["~/notes","soft"]],[["28m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["dev-72","text"],["waiting","yellow"],["Claude","provider-claude"],["6001","subtle"],["~/Dev","soft"]],[["12m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["sdk-docs-6f","text"],["waiting","yellow"],["Claude","provider-claude"],["5520","subtle"],["~/Dev/Bookstore/docs/sdk/reference","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["26m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam/.worktrees/feature-wide-layout-0a1b2c3d-4e5f6a7b8c9d0e1f","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["47m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam/.worktrees/feature-wide-layout-0a1b2c3d-4e5f6a7b8c9d0e1f","soft"]]],
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [
@@ -416,6 +434,12 @@
       "interval_ms": 1000,
       "name": "unknowns, an hour east of UTC",
       "now_ms": 1794385801500,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "rows": [[["1h","purple","bold"],["‖ suspended","purple"],["open","purple","bold"],["notes","text"],["suspended","purple"],["Claude","provider-claude"],["5120","subtle"],["~/notes","soft"]],[["28m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["dev-72","text"],["waiting","yellow"],["Claude","provider-claude"],["6001","subtle"],["~/Dev","soft"]],[["12m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["sdk-docs-6f","text"],["waiting","yellow"],["Claude","provider-claude"],["5520","subtle"],["~/Dev/Bookstore/docs/sdk/reference","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["26m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["47m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]]],
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [
@@ -492,6 +516,12 @@
       "interval_ms": 1000,
       "name": "bare",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [
@@ -536,6 +566,12 @@
       "interval_ms": 1000,
       "name": "empty",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [],
@@ -575,6 +611,12 @@
       "interval_ms": 1000,
       "name": "collecting",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [],
@@ -664,6 +706,12 @@
       "interval_ms": 1000,
       "name": "waiting",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "rows": [[["1h","purple","bold"],["‖ suspended","purple"],["open","purple","bold"],["notes","text"],["suspended","purple"],["Claude","provider-claude"],["5120","subtle"],["~/notes","soft"]],[["28m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["dev-72","text"],["waiting","yellow"],["Claude","provider-claude"],["6001","subtle"],["~/Dev","soft"]],[["12m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["sdk-docs-6f","text"],["waiting","yellow"],["Claude","provider-claude"],["5520","subtle"],["~/Dev/Bookstore/docs/sdk/reference","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["26m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["47m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]]],
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+      },
       "plan_blocks": [
         {"asking":false,"details":[[null,[["Claude Code","bright"],["  Max 20x","subtle"]]],["status",[["●","green"],[" live","green"]]],["5h",[["6.0% used, 51% of the time passed · resets in 2h26 (2026-11-11 10:56 UTC)","text"]]],["week",[["36.0% used, 61% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC)","text"]]],[null,[["Fable","subtle"]]],["  week",[["58.0% used, 61% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC)","text"]]],["read",[["2s ago (2026-11-11 08:29 UTC)","subtle"]]],["source",[["live Claude usage service","subtle"]]],["resets",[["2 available · next expires in 4d6h (2026-11-15 14:30 UTC) · read 40s ago","subtle"]]],["extra",[["12%","subtle"]]]],"extras":[[["resets ","dim"],["2","green"],[" · 4d6h","dim"]],[["extra ","dim"],["12%","green"]]],"lines":[{"figure":[[" "],["━","green"],["━━━━","track"],["│","text"],["━━━━","track"],[" "],["  6%","text"],[" "],["2h26 ","dim"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━","green"],["━━","track"],["│","text"],["━━━","track"],[" "],[" 36%","text"],[" "],["2d18h","dim"]],"label":"week","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━━━","green"],["","track"],["│","text"],["━━━","track"],[" "],[" 58%","text"],[" "],["2d18h","dim"]],"label":"week · Fable","mark":[["  "]],"out":null}],"names":["Claude Code"],"own":null,"plan":"Max 20x","provider":"claude","reason":null,"state":[["●","green"],[" 0m","dim"]]},
         {"asking":false,"details":[[null,[["codex-work","bright"],["  Business","subtle"]]],["status",[["○","dim"],[" cached","dim"],[" 3h00","dim"]]],["5h",[["window restarted at 2026-11-11 08:10 UTC · the cached figure no longer applies","text"]]],["week",[["71.0% used, 41% of the time passed · resets in 4d (2026-11-15 08:30 UTC) · at its average rate runs out in 1d1h (2026-11-12 09:40 UTC)","text"]]],["read",[["3h00 ago (2026-11-11 05:30 UTC)","subtle"]]],["source",[["cached Codex rollout rate_limits","subtle"]]],["note",[["Cached observation; current limits may differ.","dim"]]]],"extras":[],"lines":[{"figure":[[" "],["━━━━━━━━━━","track"],[" "],["   –","shade"],[" "],["reset","shade"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━","yellow"],["│","text"],["━━","yellow"],["━━━","track"],[" "],[" 71%","text"],[" "],["4d   ","dim"]],"label":"week","mark":[["  "]],"out":"1d1h"}],"names":["codex-work"],"own":null,"plan":"Business","provider":"codex","reason":null,"state":[["○","dim"],[" cached","dim"],[" 3h00","dim"]]},
@@ -733,6 +781,12 @@
       "interval_ms": 1000,
       "name": "collecting, waiting",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [],
@@ -902,6 +956,12 @@
       "interval_ms": 1000,
       "name": "edges",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [
@@ -1020,6 +1080,12 @@
       "interval_ms": 1000,
       "name": "two homes",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [
@@ -1087,6 +1153,12 @@
       "interval_ms": 1000,
       "name": "two homes one label",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [
@@ -1182,6 +1254,12 @@
       "interval_ms": 1000,
       "name": "one label",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "rows": [[["1h","purple","bold"],["‖ suspended","purple"],["open","purple","bold"],["notes","text"],["suspended","purple"],["Claude","provider-claude"],["5120","subtle"],["~/notes","soft"]],[["28m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["dev-72","text"],["waiting","yellow"],["Claude","provider-claude"],["6001","subtle"],["~/Dev","soft"]],[["12m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["sdk-docs-6f","text"],["waiting","yellow"],["Claude","provider-claude"],["5520","subtle"],["~/Dev/Bookstore/docs/sdk/reference","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["26m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["47m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]]],
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [
@@ -1260,6 +1338,12 @@
       "interval_ms": 1000,
       "name": "shared without a window",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [[" · 1 wait","subtle"],[" · longest first","dim"]],
+        "rows": [[["28m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["dev-72","text"],["waiting","yellow"],["Claude","provider-claude"],["6001","subtle"],["~/Dev","soft"]]],
+        "summary": [["any session waiting ","dim"],["28m","yellow"],[" · two or more at once ","dim"],["0s","yellow"]]
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [
@@ -1308,6 +1392,12 @@
       "interval_ms": 1000,
       "name": "lone",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [
@@ -1356,6 +1446,12 @@
       "interval_ms": 1000,
       "name": "output only",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [
@@ -1413,6 +1509,12 @@
       "interval_ms": 1000,
       "name": "output without capacity",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [[" · 1 wait","subtle"],[" · longest first","dim"]],
+        "rows": [[["28m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["dev-72","text"],["waiting","yellow"],["Claude","provider-claude"],["6001","subtle"],["~/Dev","soft"]]],
+        "summary": [["any session waiting ","dim"],["28m","yellow"],[" · two or more at once ","dim"],["0s","yellow"]]
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [
@@ -1469,6 +1571,12 @@
       "interval_ms": 1000,
       "name": "cli row",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [
@@ -1560,6 +1668,12 @@
       "interval_ms": 1000,
       "name": "more providers",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [[" · 4 waits, 1 stop","subtle"],[" · longest first","dim"]],
+        "rows": [[["1h","purple","bold"],["‖ suspended","purple"],["open","purple","bold"],["notes","text"],["suspended","purple"],["Claude","provider-claude"],["5120","subtle"],["~/notes","soft"]],[["28m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["dev-72","text"],["waiting","yellow"],["Claude","provider-claude"],["6001","subtle"],["~/Dev","soft"]],[["12m","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["sdk-docs-6f","text"],["waiting","yellow"],["Claude","provider-claude"],["5520","subtle"],["~/Dev/Bookstore/docs/sdk/reference","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["26m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["47m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]]],
+        "summary": [["any session waiting ","dim"],["36m","yellow"],[" · two or more at once ","dim"],["14m","yellow"]]
+      },
       "plan_blocks": [],
       "quiet_after_ms": 900000,
       "rows": [
@@ -1601,6 +1715,85 @@
     },
     {
       "bar": {
+        "left": [["◆","accent"],["Agent Monitor","bright","bold"],["agents ","dim"],["4","bright","bold"],["working ","dim"],["3","green","bold"],["waiting ","dim"],["1","yellow","bold"],["idle ","dim"],["1","bright"],["suspended ","dim"],["1","purple"],["quiet ","dim"],["1","orange"],["subagents ","dim"],["3","bright"],["│","track"],["cpu ","dim"],["38.6%","text"],["mem ","dim"],["2.5G","text"],["load ","dim"],["1.34 2.31 6.54","text"]],
+        "right": [["demo-host","dim"],["●","green"],[" 08:30:00","bright","bold"]]
+      },
+      "cards": {
+        "coverage": [[["○ ","dim"],["exits are detected at the next collection (every 1 s)","subtle"]]],
+        "coverage_title": [["COVERAGE","subtle","bold"]],
+        "events": [],
+        "events_title": [["EVENTS","subtle","bold"]],
+        "helpers": [],
+        "helpers_title": [["HELPERS","subtle","bold"],[" · not counted as agents","dim"]],
+        "no_events": ["No starts or exits since TTAM opened.","shade"]
+      },
+      "columns": [
+        {"align":"left","id":"state"},
+        {"align":"left","id":"surface"},
+        {"align":"left","id":"agent"},
+        {"align":"left","id":"project"},
+        {"align":"left","id":"model"},
+        {"align":"left","id":"context"},
+        {"align":"left","id":"last"},
+        {"align":"right","id":"up"},
+        {"align":"left","id":"cpu"},
+        {"align":"right","id":"mem"},
+        {"align":"right","id":"pid"}
+      ],
+      "compact": [
+        ["claude-dev-72",{"context":{"align":"left","segs":[[" 646k","text"],["  65%","dim"]]},"last":{"align":"left","segs":[[" 12h","subtle"]]}}],
+        ["claude-notes",{"context":{"align":"left","segs":[["  12k","text"],["   6%","dim"]]},"last":{"align":"left","segs":[["2h00","subtle"]]}}],
+        ["claude-ttam-ui",{"context":{"align":"left","segs":[[" 182k","text"],["  18%","dim"]]},"last":{"align":"left","segs":[["  3s","green"]]}}],
+        ["claude-ttam-ui-general",{"context":{"align":"left","segs":[["  41k","text"],["   4%","dim"]]},"last":{"align":"left","segs":[[" 18m","subtle"]]}}],
+        ["claude-ttam-ui-explore",{"context":{"align":"left","segs":[["  64k","text"],["   6%","dim"]]},"last":{"align":"left","segs":[["  1s","green"]]}}],
+        ["claude-ttam-ui-scout",{"context":{"align":"left","segs":[["  18k","text"],["   9%","dim"]]},"last":{"align":"left","segs":[["  1s","green"]]}}],
+        ["claude-sdk-docs",{"context":{"align":"left","segs":[[" 185k","text"],["  18%","dim"]]},"last":{"align":"left","segs":[[" 12m","subtle"]]}}]
+      ],
+      "details": [
+        {"row_id":"claude-dev-72","sections":[{"fields":[["liveness","verified · exact live process identity","text"],["pid","3812","text"],["session","67b98246…","text"],["version","2.1.311","text"],["surface","CLI · Claude session registration entrypoint \"cli\"","text"],["uptime","1d12h","text"],["evidence","exact process start identity and session registration (synthetic)","subtle"]],"title":"IDENTITY"},{"fields":[["state","idle for 12h","dim"],["source","persisted session registration status","subtle"],["last","12h ago · Bash","text"],["model","claude-opus-5-5","accent"],["effort","high","text"],["project","~/Dev","subtle"]],"title":"ACTIVITY"},{"fields":[["cpu/mem","0.0% · 380M","text"],["context","646k of 1.00M (65%) · newest assistant call in the transcript · 12h ago","text"],["window","1.00M · documented model table: claude-opus-5-5 (2026-11)","text"],["output","—","shade"],["usage","transcript per-message deduplicated request totals","dim"],["note","Registration status is older than 5 minutes; it is not generation telemetry.","subtle"],["note","Synthetic demo row.","subtle"]],"title":"RESOURCES AND USAGE"}],"title":[["DETAILS","subtle","bold"],[" · dev-72","dim"]]},
+        {"row_id":"claude-notes","sections":[{"fields":[["liveness","verified · exact live process identity","text"],["pid","5120","text"],["session","d520a43b…","text"],["version","2.1.311","text"],["surface","CLI · Claude session registration entrypoint \"cli\"","text"],["uptime","2h30","text"],["evidence","exact process start identity and session registration (synthetic)","subtle"]],"title":"IDENTITY"},{"fields":[["state","suspended for 2h00","purple"],["source","process stopped (SIGSTOP)","subtle"],["last","2h00 ago · Write","text"],["model","claude-haiku-5-5","accent"],["effort","low","text"],["project","~/notes","subtle"]],"title":"ACTIVITY"},{"fields":[["cpu/mem","0.0% · 150M","text"],["context","12k of 200k (6%) · newest assistant call in the transcript · 2h00 ago","text"],["window","200k · statusline cache context_window_size for this session","text"],["output","—","shade"],["usage","transcript per-message deduplicated request totals","dim"],["note","Synthetic demo row.","subtle"]],"title":"RESOURCES AND USAGE"}],"title":[["DETAILS","subtle","bold"],[" · notes","dim"]]},
+        {"row_id":"claude-ttam-ui","sections":[{"fields":[["liveness","verified · exact live process identity","text"],["pid","41230","text"],["session","c8236dc5…","text"],["version","2.1.311","text"],["surface","T3 Code · Claude session registration entrypoint \"t3-code\"","text"],["uptime","1h12","text"],["evidence","exact process start identity and session registration (synthetic)","subtle"]],"title":"IDENTITY"},{"fields":[["state","working for 26m","green"],["source","persisted session registration status","subtle"],["last","3s ago · Edit","text"],["model","claude-opus-5-5","accent"],["effort","high","text"],["project","~/notes","subtle"],["branch","feature/wide-layout","purple"]],"title":"ACTIVITY"},{"fields":[["cpu/mem","23.4% · 412M","text"],["context","182k of 1.00M (18%) · newest assistant call in the transcript · 3s ago","text"],["window","1.00M · statusline cache context_window_size for this session","text"],["output","+12k since TTAM started","green"],["usage","transcript per-message deduplicated request totals","dim"],["note","Synthetic demo row.","subtle"]],"title":"RESOURCES AND USAGE"}],"title":[["DETAILS","subtle","bold"],[" · ttam-ui","dim"]]},
+        {"row_id":"claude-ttam-ui-general","sections":[{"fields":[["type","general-purpose","text"],["liveness","reported by the provider · parent process verified","text"],["pid","41230 · inside the parent process","text"],["session","c8236dc5…","text"],["version","2.1.311","text"],["surface","—","text"],["uptime","25m","text"],["evidence","provider subagent metadata under a verified parent (synthetic)","subtle"]],"title":"IDENTITY"},{"fields":[["state","quiet · reported working with no activity for 15 min","orange"],["source","provider-reported subagent transcript","subtle"],["last","18m ago · Bash","text"],["model","claude-opus-5-5","accent"],["effort","high","text"],["project","~/Projects/ttam","subtle"],["branch","feature/wide-layout","purple"],["parent","ttam-ui","text"]],"title":"ACTIVITY"},{"fields":[["cpu/mem","counted on the parent process","subtle"],["context","41k of 1.00M (4%) · newest assistant call in the transcript · 18m ago","text"],["window","1.00M · documented model table: claude-opus-5-5 (2026-11)","text"],["output","—","shade"],["usage","transcript per-message deduplicated request totals","dim"],["note","Native completion flag absent; the provider still lists this run.","subtle"],["note","Synthetic demo row.","subtle"]],"title":"RESOURCES AND USAGE"}],"title":[["DETAILS","subtle","bold"],[" · Check resize behaviour","dim"]]},
+        {"row_id":"claude-ttam-ui-explore","sections":[{"fields":[["type","Explore","text"],["liveness","reported by the provider · parent process verified","text"],["pid","41230 · inside the parent process","text"],["session","c8236dc5…","text"],["version","2.1.311","text"],["surface","—","text"],["uptime","10m","text"],["evidence","provider subagent metadata under a verified parent (synthetic)","subtle"]],"title":"IDENTITY"},{"fields":[["state","working for 10m","green"],["source","provider-reported subagent transcript","subtle"],["last","1s ago · Read","text"],["model","claude-opus-5-5","accent"],["effort","high","text"],["project","—","subtle"],["branch","feature/wide-layout","purple"],["parent","ttam-ui","text"]],"title":"ACTIVITY"},{"fields":[["cpu/mem","counted on the parent process","subtle"],["context","64k of 1.00M (6%) · newest assistant call in the transcript · 1s ago","text"],["window","1.00M · documented model table: claude-opus-5-5 (2026-11)","text"],["output","+3.1k since TTAM started","green"],["usage","transcript per-message deduplicated request totals","dim"],["note","Synthetic demo row.","subtle"]],"title":"RESOURCES AND USAGE"}],"title":[["DETAILS","subtle","bold"],[" · Audit renderer parity","dim"]]},
+        {"row_id":"claude-ttam-ui-scout","sections":[{"fields":[["type","scout","text"],["liveness","reported by the provider · parent process verified","text"],["pid","41230 · inside the parent process","text"],["session","c8236dc5…","text"],["version","2.1.311","text"],["surface","—","text"],["uptime","4m","text"],["evidence","provider subagent metadata under a verified parent (synthetic)","subtle"]],"title":"IDENTITY"},{"fields":[["state","working for 4m","green"],["source","provider-reported subagent transcript","subtle"],["last","1s ago · Grep","text"],["model","claude-haiku-5-5","accent"],["effort","low","text"],["project","~/Projects/ttam","subtle"],["branch","feature/wide-layout","purple"],["parent","Audit renderer parity","text"]],"title":"ACTIVITY"},{"fields":[["cpu/mem","counted on the parent process","subtle"],["context","18k of 200k (9%) · newest assistant call in the transcript · 1s ago","text"],["window","200k · statusline cache context_window_size for this session","text"],["output","+900 since TTAM started","green"],["usage","transcript per-message deduplicated request totals","dim"],["note","Synthetic demo row.","subtle"]],"title":"RESOURCES AND USAGE"}],"title":[["DETAILS","subtle","bold"],[" · scan fixtures","dim"]]},
+        {"row_id":"claude-sdk-docs","sections":[{"fields":[["liveness","verified · exact live process identity","text"],["pid","5520","text"],["session","2a6d97f6…","text"],["version","2.1.311","text"],["surface","SDK · Claude session registration entrypoint \"sdk-ts\"","text"],["uptime","45m","text"],["evidence","exact process start identity and session registration (synthetic)","subtle"]],"title":"IDENTITY"},{"fields":[["state","waiting for 12m","yellow"],["source","persisted session registration status","subtle"],["last","12m ago · playwright·browser_snapshot","text"],["model","claude-sonnet-5-5","accent"],["effort","medium","text"],["project","~/Dev/Bookstore/docs/sdk/reference","subtle"],["branch","main","purple"]],"title":"ACTIVITY"},{"fields":[["cpu/mem","2.1% · 290M","text"],["context","185k of 1.00M (18%) · newest assistant call in the transcript · 12m ago","text"],["window","1.00M · statusline cache context_window_size for this session","text"],["output","+2.2k since TTAM started","green"],["usage","transcript per-message deduplicated request totals","dim"],["note","Synthetic demo row.","subtle"]],"title":"RESOURCES AND USAGE"}],"title":[["DETAILS","subtle","bold"],[" · sdk-docs-6f","dim"]]}
+      ],
+      "empty": null,
+      "group_usages": [],
+      "home": "/home/demo",
+      "interval_ms": 1000,
+      "name": "pauses",
+      "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [[" · ? gap","dim"],[" · 8 waits, 2 stops","subtle"],[" · longest first","dim"]],
+        "rows": [[["1h","purple","bold"],["‖ suspended","purple"],["open","purple","bold"],["↳ Audit renderer parity","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["—","soft"]],[["10m","yellow","bold"],["◆ waiting","yellow"],["50m?","dim"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/notes","soft"]],[["5m","purple","bold"],["‖ suspended","purple"],["1m ago","subtle"],["↳ Check resize behaviour","text"],["quiet","orange"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["6m ago","subtle"],["↳ Check resize behaviour","text"],["quiet","orange"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["6m?","dim"],["notes","text"],["suspended","purple"],["Claude","provider-claude"],["5120","subtle"],["~/notes","soft"]],[["5m","yellow","bold"],["◆ waiting","yellow"],["10m ago","subtle"],["ttam-ui","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/notes","soft"]],[["1m01s","yellow","bold"],["◆ waiting","yellow"],["12m ago","subtle"],["↳ scan fixtures","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]],[["<1s","yellow","bold"],["◆ waiting","yellow"],["<1s ago","subtle"],["↳ scan fixtures","text"],["working","green"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]],[["<1s","yellow","bold"],["◆ waiting","yellow"],["59m ago","subtle"],["↳ Check resize behaviour","text"],["quiet","orange"],["Claude","provider-claude"],["41230","subtle"],["~/Projects/ttam","soft"]],[["0s","yellow","bold"],["◆ waiting","yellow"],["open","yellow","bold"],["dev-72","text"],["idle","dim"],["Claude","provider-claude"],["3812","subtle"],["~/Dev","soft"]]],
+        "summary": [["any session waiting ","dim"],["18m20s","yellow"],[" · two or more at once ","dim"],["6m01s","yellow"]]
+      },
+      "plan_blocks": [],
+      "quiet_after_ms": 900000,
+      "rows": [
+        {"kind":"group","provider":"claude","title":[["▍","provider-claude"],["CLAUDE CODE","provider-claude","bold"],["   "],["4 sessions","dim"],[" · ","dim"],["3 subagents","dim"]]},
+        {"cells":{"agent":{"align":"left","segs":[["","track"],["dev-72","bright","bold"]]},"context":{"align":"left","segs":[["━━━","yellow"],["━━","track"],[" "],[" 646k","text"],["  65%","dim"]]},"cpu":{"align":"right","segs":[["▁","track"],["▁","track"],["▁","track"],["▁","track"],["▁","track"],["▁","track"],["▁","track"],["  0.0","dim"]]},"last":{"align":"left","segs":[[" 12h","subtle"],["  "],["Bash","subtle"]]},"mem":{"align":"right","segs":[["380M","soft"]]},"model":{"align":"left","segs":[["opus-5.5","accent"],["·","dim"],["high","accent"]]},"pid":{"align":"right","segs":[["3812","faint"]]},"project":{"align":"left","segs":[["~/Dev","soft"]]},"state":{"align":"left","segs":[["○","dim"],[" idle","dim"]]},"surface":{"align":"left","segs":[["CLI","subtle"]]},"up":{"align":"right","segs":[["1d12h","subtle"]]}},"kind":"agent","row_id":"claude-dev-72"},
+        {"cells":{"agent":{"align":"left","segs":[["","track"],["notes","dim"]]},"context":{"align":"left","segs":[["━","green"],["━━━━","track"],[" "],["  12k","text"],["   6%","dim"]]},"cpu":{"align":"right","segs":[["    "],["▁","track"],["▁","track"],["▁","track"],["  0.0","dim"]]},"last":{"align":"left","segs":[["2h00","subtle"],["  "],["Write","subtle"]]},"mem":{"align":"right","segs":[["150M","soft"]]},"model":{"align":"left","segs":[["haiku-5.5","dim"],["·","dim"],["low","dim"]]},"pid":{"align":"right","segs":[["5120","faint"]]},"project":{"align":"left","segs":[["~/notes","dim"]]},"state":{"align":"left","segs":[["‖","purple"],[" suspended","purple"]]},"surface":{"align":"left","segs":[["CLI","dim"]]},"up":{"align":"right","segs":[["2h30","subtle"]]}},"kind":"agent","row_id":"claude-notes"},
+        {"cells":{"agent":{"align":"left","segs":[["","track"],["ttam-ui","bright","bold"]]},"context":{"align":"left","segs":[["━","green"],["━━━━","track"],[" "],[" 182k","text"],["  18%","dim"],[" +12k","green"]]},"cpu":{"align":"right","segs":[["▄","provider-claude"],["▆","provider-claude"],["█","provider-claude"],["▆","provider-claude"],["▅","provider-claude"],["▄","provider-claude"],["▅","provider-claude"],[" 23.4","text"]]},"last":{"align":"left","segs":[["  3s","green"],["  "],["Edit","purple"]]},"mem":{"align":"right","segs":[["412M","soft"]]},"model":{"align":"left","segs":[["opus-5.5","accent"],["·","dim"],["high","accent"]]},"pid":{"align":"right","segs":[["41230","faint"]]},"project":{"align":"left","segs":[["~/notes","soft"],[" "],["feature/wide-layout","purple"]]},"state":{"align":"left","segs":[["⠦","green"],[" working","green"],[" 26m","green"]]},"surface":{"align":"left","segs":[["T3 Code","subtle"]]},"up":{"align":"right","segs":[["1h12","subtle"]]}},"kind":"agent","row_id":"claude-ttam-ui"},
+        {"cells":{"agent":{"align":"left","segs":[["├─ ","track"],["general-purpose","provider-claude"],[" · ","dim"],["Check resize behaviour","text"]]},"context":{"align":"left","segs":[["━","green"],["━━━━","track"],[" "],["  41k","text"],["   4%","dim"]]},"cpu":{"align":"left","segs":[]},"last":{"align":"left","segs":[[" 18m","subtle"],["  "],["Bash","subtle"]]},"mem":{"align":"right","segs":[]},"model":{"align":"left","segs":[["opus-5.5","accent"],["·","dim"],["high","accent"]]},"pid":{"align":"right","segs":[]},"project":{"align":"left","segs":[]},"state":{"align":"left","segs":[["…","orange","soft"],[" quiet","orange","italic","soft"]]},"surface":{"align":"left","segs":[]},"up":{"align":"right","segs":[["25m","subtle"]]}},"kind":"agent","row_id":"claude-ttam-ui-general"},
+        {"cells":{"agent":{"align":"left","segs":[["└─ ","track"],["Explore","provider-claude"],[" · ","dim"],["Audit renderer parity","text"]]},"context":{"align":"left","segs":[["━","green"],["━━━━","track"],[" "],["  64k","text"],["   6%","dim"],[" +3.1k","green"]]},"cpu":{"align":"left","segs":[]},"last":{"align":"left","segs":[["  1s","green"],["  "],["Read","purple"]]},"mem":{"align":"right","segs":[]},"model":{"align":"left","segs":[["opus-5.5","accent"],["·","dim"],["high","accent"]]},"pid":{"align":"right","segs":[]},"project":{"align":"left","segs":[]},"state":{"align":"left","segs":[["⠼","green","soft"],[" working","green","italic","soft"],[" 10m","green","italic","soft"]]},"surface":{"align":"left","segs":[]},"up":{"align":"right","segs":[["10m","subtle"]]}},"kind":"agent","row_id":"claude-ttam-ui-explore"},
+        {"cells":{"agent":{"align":"left","segs":[["   └─ ","track"],["scout","provider-claude"],[" · ","dim"],["scan fixtures","text"]]},"context":{"align":"left","segs":[["━","green"],["━━━━","track"],[" "],["  18k","text"],["   9%","dim"],[" +900","green"]]},"cpu":{"align":"left","segs":[]},"last":{"align":"left","segs":[["  1s","green"],["  "],["Grep","purple"]]},"mem":{"align":"right","segs":[]},"model":{"align":"left","segs":[["haiku-5.5","accent"],["·","dim"],["low","accent"]]},"pid":{"align":"right","segs":[]},"project":{"align":"left","segs":[]},"state":{"align":"left","segs":[["⠏","green","soft"],[" working","green","italic","soft"],["  4m","green","italic","soft"]]},"surface":{"align":"left","segs":[]},"up":{"align":"right","segs":[["4m","subtle"]]}},"kind":"agent","row_id":"claude-ttam-ui-scout"},
+        {"cells":{"agent":{"align":"left","segs":[["","track"],["sdk-docs-6f","bright","bold"]]},"context":{"align":"left","segs":[["━","green"],["━━━━","track"],[" "],[" 185k","text"],["  18%","dim"],[" +2.2k","green"]]},"cpu":{"align":"right","segs":[["▁","track"],["▂","provider-claude"],["▂","provider-claude"],["▂","provider-claude"],["▂","provider-claude"],["▁","track"],["▂","provider-claude"],["  2.1","text"]]},"last":{"align":"left","segs":[[" 12m","subtle"],["  "],["playwright·browser_snapshot","subtle"]]},"mem":{"align":"right","segs":[["290M","soft"]]},"model":{"align":"left","segs":[["sonnet-5.5","accent"],["·","dim"],["med","accent"]]},"pid":{"align":"right","segs":[["5520","faint"]]},"project":{"align":"left","segs":[["~/Dev/Bookstore/docs/sdk/reference","soft"],[" "],["main","purple"]]},"state":{"align":"left","segs":[["◆","yellow"],[" waiting","yellow"],[" 12m","yellow"]]},"surface":{"align":"left","segs":[["SDK","subtle"]]},"up":{"align":"right","segs":[["45m","subtle"]]}},"kind":"agent","row_id":"claude-sdk-docs"}
+      ],
+      "snapshot": "pauses",
+      "stale_after_ms": 3000,
+      "timeline": {
+        "full": {"axis":"60m            45m            30m            15m         now","legend":[[["▆","green"],[" working","dim"]],[["◆","yellow"],[" waiting","dim"]],[["▁","dim"],[" idle","dim"]],[["║","purple"],[" suspended","dim"]],[["…","orange"],[" quiet","dim"]],[["?","shade"],[" unknown","dim"]],[["blank: no history","dim"]]],"rows":[[[["                                                           "],["▆","green"]],["1m","green"],["0","shade"]],[[["                                                "],["◆◆◆◆◆","yellow"],["???????","shade"]],["?","shade"],["5m","yellow"]],[[["◆◆◆◆◆◆◆◆◆◆","yellow"],["???????????????????????????????????","shade"],["◆◆◆◆◆","yellow"],["▆▆▆▆▆▆▆▆▆▆","green"]],["10m","green"],["15m","yellow"]],[[["▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁","dim"],["◆◆◆◆◆","yellow"],["║║║║║","purple"],["……","orange"]],["0","shade"],["5m","yellow"]],[[["║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║","purple"]],["0","shade"],["0","shade"]],[[["                                              "],["◆◆","yellow"],["▆▆▆▆▆▆▆▆▆▆▆▆","green"]],["12m","green"],["1m","yellow"]],[[["▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆","green"]],["1h00","green"],["0","shade"]]],"total":[["4 sessions","subtle"],["1h11","green"],["20m","yellow"]]},
+        "long": {"axis":"60m                      45m                      30m                      15m                   now","legend":[[["▆","green"],[" working","dim"]],[["◆","yellow"],[" waiting","dim"]],[["▁","dim"],[" idle","dim"]],[["║","purple"],[" suspended","dim"]],[["…","orange"],[" quiet","dim"]],[["?","shade"],[" unknown","dim"]],[["blank: no history","dim"]]],"rows":[[[["                                                                                                  "],["▆▆","green"]],["1m","green"],["0","shade"]],[[["                                                                                "],["◆◆◆◆◆◆◆◆◆","yellow"],["???????????","shade"]],["?","shade"],["5m","yellow"]],[[["◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆","yellow"],["??????????????????????????????????????????????????????????","shade"],["◆◆◆◆◆◆◆◆","yellow"],["▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆","green"]],["10m","green"],["15m","yellow"]],[[["▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁","dim"],["◆◆◆◆◆◆◆◆","yellow"],["║║║║║║║║","purple"],["………","orange"]],["0","shade"],["5m","yellow"]],[[["║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║║","purple"]],["0","shade"],["0","shade"]],[[["                                                                             "],["◆◆","yellow"],["▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆","green"]],["12m","green"],["1m","yellow"]],[[["▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆","green"]],["1h00","green"],["0","shade"]]],"total":[["4 sessions","subtle"],["1h11","green"],["20m","yellow"]]},
+        "short": {"axis":"60m       30m    now","legend":[[["▆","green"],[" working","dim"]],[["◆","yellow"],[" waiting","dim"]],[["▁","dim"],[" idle","dim"]],[["║","purple"],[" suspended","dim"]],[["…","orange"],[" quiet","dim"]],[["?","shade"],[" unknown","dim"]],[["blank: no history","dim"]]],"rows":[[[["                   "],["▆","green"]],["1m","green"],["0","shade"]],[[["                "],["◆◆","yellow"],["??","shade"]],["?","shade"],["5m","yellow"]],[[["◆◆◆","yellow"],["????????????","shade"],["◆◆","yellow"],["▆▆▆","green"]],["10m","green"],["15m","yellow"]],[[["▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁","dim"],["◆◆","yellow"],["║","purple"],["…","orange"]],["0","shade"],["5m","yellow"]],[[["║║║║║║║║║║║║║║║║║║║║","purple"]],["0","shade"],["0","shade"]],[[["               "],["◆","yellow"],["▆▆▆▆","green"]],["12m","green"],["1m","yellow"]],[[["▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆","green"]],["1h00","green"],["0","shade"]]],"total":[["4 sessions","subtle"],["1h11","green"],["20m","yellow"]]}
+      },
+      "utc_offset_s": 0,
+      "waiting": null
+    },
+    {
+      "bar": {
         "left": [["◆","accent"],["Agent Monitor","bright","bold"],["agents ","dim"],["0","bright","bold"],["working ","dim"],["0","bright"],["idle ","dim"],["0","bright"],["subagents ","dim"],["0","bright"],["│","track"],["load ","dim"],["1.34 2.31 6.54","text"]],
         "right": [["demo-host","dim"],["●","green"],[" 08:30:00","bright","bold"]]
       },
@@ -1635,6 +1828,12 @@
       "interval_ms": 1000,
       "name": "providers",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [
         {"asking":false,"details":[[null,[["Claude Code","bright"],["  Max 20x","subtle"]]],["status",[["●","green"],[" live","green"]]],["5h",[["6.0% used, 51% of the time passed · resets in 2h26 (2026-11-11 10:56 UTC)","text"]]],["week",[["36.0% used, 61% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC)","text"]]],[null,[["Fable","subtle"]]],["  week",[["58.0% used, 61% of the time passed · resets in 2d18h (2026-11-14 02:30 UTC)","text"]]],["read",[["2s ago (2026-11-11 08:29 UTC)","subtle"]]],["source",[["live Claude usage service","subtle"]]],["resets",[["2 available · next expires in 4d6h (2026-11-15 14:30 UTC) · read 40s ago","subtle"]]],["extra",[["12%","subtle"]]]],"extras":[[["resets ","dim"],["2","green"],[" · 4d6h","dim"]],[["extra ","dim"],["12%","green"]]],"lines":[{"figure":[[" "],["━","green"],["━━━━","track"],["│","text"],["━━━━","track"],[" "],["  6%","text"],[" "],["2h26 ","dim"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━","green"],["━━","track"],["│","text"],["━━━","track"],[" "],[" 36%","text"],[" "],["2d18h","dim"]],"label":"week","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━━━","green"],["","track"],["│","text"],["━━━","track"],[" "],[" 58%","text"],[" "],["2d18h","dim"]],"label":"week · Fable","mark":[["  "]],"out":null}],"names":["Claude Code"],"own":null,"plan":"Max 20x","provider":"claude","reason":null,"state":[["●","green"],[" 0m","dim"]]},
         {"asking":false,"details":[[null,[["codex-work","bright"],["  Business","subtle"]]],["status",[["○","dim"],[" cached","dim"],[" 3h00","dim"]]],["5h",[["window restarted at 2026-11-11 08:10 UTC · the cached figure no longer applies","text"]]],["week",[["71.0% used, 41% of the time passed · resets in 4d (2026-11-15 08:30 UTC) · at its average rate runs out in 1d1h (2026-11-12 09:40 UTC)","text"]]],["read",[["3h00 ago (2026-11-11 05:30 UTC)","subtle"]]],["source",[["cached Codex rollout rate_limits","subtle"]]],["note",[["Cached observation; current limits may differ.","dim"]]]],"extras":[],"lines":[{"figure":[[" "],["━━━━━━━━━━","track"],[" "],["   –","shade"],[" "],["reset","shade"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━","yellow"],["│","text"],["━━","yellow"],["━━━","track"],[" "],[" 71%","text"],[" "],["4d   ","dim"]],"label":"week","mark":[["  "]],"out":"1d1h"}],"names":["codex-work"],"own":null,"plan":"Business","provider":"codex","reason":null,"state":[["○","dim"],[" cached","dim"],[" 3h00","dim"]]},
@@ -1694,6 +1893,12 @@
       "interval_ms": 1000,
       "name": "usage states",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [
         {"asking":false,"details":[[null,[["Claude Code","bright"],["  Max","subtle"]]],["status",[["●","green"],[" live","green"]]],["5h",[["40.0% used, under 0.1% in 30m, 60% of the time passed · resets in 2h00 (2026-11-11 10:30 UTC)","text"]]],["week",[["20.0% used, 70% of the time passed · resets in 2d2h (2026-11-13 10:30 UTC)","text"]]],[null,[["Fable","subtle"]]],["  week",[["30.0% used, 68% of the time passed · resets in 2d2h (2026-11-13 10:30 UTC) · read 3h00 ago (2026-11-11 05:30 UTC), before the account's reading","text"]]],[null,[["Haiku with a long family name","subtle"]]],["  5h",[["97.2% used, +2.0% in 15m, 80% of the time passed · resets in 1h00 (2026-11-11 09:30 UTC)","text"]]],["read",[["2s ago (2026-11-11 08:29 UTC)","subtle"]]],["source",[["invented","subtle"]]],["resets",[["12 available · next expires in 9d23h (2026-11-21 08:00 UTC) · read 1h00 ago · refresh failed: the usage service answered 500","subtle"]]]],"extras":[[["resets ","dim"],["12","dim"],[" · 9d23h","dim"]]],"lines":[{"figure":[[" "],["━━━━","green"],["━","track"],["│","text"],["━━━━","track"],[" "],[" 40%","text"],[" "],["2h00 ","dim"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━━━━","red"],["│","text"],["━━","red"],["","track"],[" "],[" 97%","text"],[" "],["1h00 ","dim"]],"label":"5h · Haiku","mark":[["  "]],"out":null},{"figure":[[" "],["━━","green"],["━━━━━","track"],["│","text"],["━━","track"],[" "],[" 20%","text"],[" "],["2d2h ","dim"]],"label":"week","mark":[["  "]],"out":null},{"figure":[[" "],["━━━","green"],["━━━","track"],["│","text"],["━━━","track"],[" "],[" 30%","text"],[" "],["2d2h ","dim"]],"label":"week · Fable","mark":[["○ ","dim"]],"out":null}],"names":["Claude Code"],"own":null,"plan":"Max","provider":"claude","reason":null,"state":[["●","green"],[" 0m","dim"]]},
         {"asking":false,"details":[[null,[["codex-error","bright"],["  Pro Lite","subtle"]]],["status",[["!","yellow"],[" refused","yellow"],[" · cached 3h00","dim"]]],["error",[["the usage endpoint answered 503 TTAM may ask again from 2026-11-11 08:32 UTC, in 2m.","yellow"]]],["5h",[["30.0% used, 20% of the time passed · resets in 1h00 (2026-11-11 09:30 UTC)","text"]]],["week",[["50.0% used, 57% of the time passed · resets in 2d22h (2026-11-14 06:30 UTC)","text"]]],["read",[["3h00 ago (2026-11-11 05:30 UTC)","subtle"]]],["source",[["invented","subtle"]]]],"extras":[],"lines":[{"figure":[[" "],["━━","green"],["│","text"],["","green"],["━━━━━━━","track"],[" "],[" 30%","text"],[" "],["1h00 ","dim"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━━","green"],["","track"],["│","text"],["━━━━","track"],[" "],[" 50%","text"],[" "],["2d22h","dim"]],"label":"week","mark":[["  "]],"out":null}],"names":["codex-error"],"own":null,"plan":"Pro Lite","provider":"codex","reason":null,"state":[["!","yellow"],[" refused","yellow"],[" · cached 3h00","dim"]]},
@@ -1780,6 +1985,12 @@
       "interval_ms": 1000,
       "name": "resolved",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [
         {"asking":false,"details":[[null,[["Claude Code","bright"],["  —","subtle"]]],["status",[["●","green"],[" live","green"]]],["5h",[["40.0% used, 60% of the time passed · resets in 2h00 (2026-11-11 10:30 UTC)","text"]]],["week",[["no reading","text"]]],[null,[["Fable","subtle"]]],["  week",[["30.0% used, 70% of the time passed · resets in 2d2h (2026-11-13 10:30 UTC)","text"]]],[null,[["Haiku","subtle"]]],["  week",[["50.0% used, 70% of the time passed · resets in 2d2h (2026-11-13 10:30 UTC) · read 5m ago (2026-11-11 08:24 UTC), before the account's reading","text"]]],[null,[["Tools","subtle"]]],["  5h",[["reset since the reading · reset time unknown · read 6h00 ago (2026-11-11 02:30 UTC), before the account's reading","text"]]],["read",[["2s ago (2026-11-11 08:29 UTC)","subtle"]]],["source",[["invented","subtle"]]]],"extras":[],"lines":[{"figure":[[" "],["━━━━","green"],["━","track"],["│","text"],["━━━━","track"],[" "],[" 40%","text"],[" "],["2h00 ","dim"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━━━━━━━","track"],[" "],["   –","shade"],[" "],["reset","shade"]],"label":"5h · Tools","mark":[["  "]],"out":null},{"figure":[[" "],["╌╌╌╌╌╌╌╌╌╌","track"],[" "],["   —","shade"],[" "],["     "]],"label":"week","mark":[["  "]],"out":null},{"figure":[[" "],["━━━","green"],["━━━━","track"],["│","text"],["━━","track"],[" "],[" 30%","text"],[" "],["2d2h ","dim"]],"label":"week · Fable","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━━","green"],["━━","track"],["│","text"],["━━","track"],[" "],[" 50%","text"],[" "],["2d2h ","dim"]],"label":"week · Haiku","mark":[["○ ","dim"]],"out":null}],"names":["Claude Code"],"own":null,"plan":null,"provider":"claude","reason":null,"state":[["●","green"],[" 0m","dim"]]},
         {"asking":false,"details":[[null,[["Codex · partial","bright"],["  —","subtle"]]],["status",[["○","dim"],[" cached","dim"],[" 1m","dim"]]],["5h",[["<0.1% used · reset time unknown","text"]]],["week",[[">99.9% used, 70% of the time passed · resets in 2d2h (2026-11-13 10:30 UTC)","text"]]],["read",[["1m ago (2026-11-11 08:29 UTC)","subtle"]]],["source",[["invented","subtle"]]]],"extras":[],"lines":[{"figure":[[" "],["━","green"],["━━━━━━━━━","track"],[" "],[" <1%","text"],[" "],["     ","dim"]],"label":"5h","mark":[["  "]],"out":null},{"figure":[[" "],["━━━━━━━","red"],["│","text"],["━━","red"],["","track"],[" "],[">99%","text"],[" "],["2d2h ","dim"]],"label":"week","mark":[["  "]],"out":null}],"names":["Codex · partial"],"own":null,"plan":null,"provider":"codex","reason":null,"state":[["○","dim"],[" cached","dim"],[" 1m","dim"]]},
@@ -1857,6 +2068,12 @@
       "interval_ms": 1000,
       "name": "every provider",
       "now_ms": 1794385800000,
+      "pauses": {
+        "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
+        "hints": [],
+        "rows": [],
+        "summary": null
+      },
       "plan_blocks": [
         {"asking":false,"details":[[null,[["Claude Code","bright"],["  —","subtle"]]],["status",[["—","shade"],[" not read","shade"]]],["5h",[["no reading","text"]]],["week",[["no reading","text"]]],["source",[["invented","subtle"]]]],"extras":[],"lines":[],"names":["Claude Code"],"own":null,"plan":null,"provider":"claude","reason":null,"state":[["—","shade"],[" not read","shade"]]},
         {"asking":false,"details":[[null,[["Codex","bright"],["  —","subtle"]]],["status",[["—","shade"],[" not read","shade"]]],["5h",[["no reading","text"]]],["week",[["no reading","text"]]],["source",[["invented","subtle"]]]],"extras":[],"lines":[],"names":["Codex"],"own":null,"plan":null,"provider":"codex","reason":null,"state":[["—","shade"],[" not read","shade"]]},
@@ -3168,6 +3385,49 @@
       "resources": [
         {"cpu_history":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"cpu_percent":0.0,"owner":{"pid":3812,"started":"10812"},"rss_bytes":398458880},
         {"cpu_history":[0.0,0.1],"cpu_percent":0.1,"owner":{"pid":6001,"started":"13001"},"rss_bytes":220200960}
+      ],
+      "schema_version": 8
+    },
+    "pauses": {
+      "account_usage": [],
+      "agents": [
+        {"activity":"working","activity_since_ms":1794384240000,"activity_source":"persisted session registration status","agent_type":null,"branch":"feature/wide-layout","child_id":null,"conversation":{"home_id":"claude-0a9f66380f8f74f2","provider":"claude","session_id":"c8236dc5b8ad-demo-4c1e-9a7b-60534be7e98c"},"effort":"high","evidence":"exact process start identity and session registration (synthetic)","home_id":"claude-0a9f66380f8f74f2","kind":"session","last_activity_ms":1794385797000,"last_tool":"Edit","liveness":"confirmed","model":"claude-opus-5-5","name":"ttam-ui","notes":["Synthetic demo row."],"owner":{"pid":41230,"started":"48230"},"parent_row_id":null,"profile":"claude","project":"/home/demo/notes","provider":"claude","row_id":"claude-ttam-ui","shared_with":null,"started_at_ms":1794381480000,"surface":"t3-code","surface_source":"Claude session registration entrypoint \"t3-code\"","timeline":[{"activity":"waiting","since_ms":1794381800000},{"activity":"unknown","since_ms":1794382800000},{"activity":"waiting","since_ms":1794384900000},{"activity":"working","since_ms":1794385200000}],"usage":{"cache_read_tokens":null,"cache_write_tokens":null,"context_capacity":1000000,"context_capacity_source":"statusline cache context_window_size for this session","context_observed_at_ms":1794385797000,"context_source":"newest assistant call in the transcript","context_tokens":182400,"input_tokens":null,"observed_at_ms":null,"output_since_start":12400,"output_tokens":null,"source":"transcript per-message deduplicated request totals","stored_total_tokens":null},"version":"2.1.311"},
+        {"activity":"working","activity_since_ms":1794385200000,"activity_source":"provider-reported subagent transcript","agent_type":"Explore","branch":"feature/wide-layout","child_id":"a0000e0a3dcc1daef","conversation":{"home_id":"claude-0a9f66380f8f74f2","provider":"claude","session_id":"c8236dc5b8ad-demo-4c1e-9a7b-60534be7e98c"},"effort":"high","evidence":"provider subagent metadata under a verified parent (synthetic)","home_id":"claude-0a9f66380f8f74f2","kind":"subagent","last_activity_ms":1794385799000,"last_tool":"Read","liveness":"reported","model":"claude-opus-5-5","name":"Audit renderer parity","notes":["Synthetic demo row."],"owner":{"pid":41230,"started":"48230"},"parent_row_id":"claude-ttam-ui","profile":"claude","project":null,"provider":"claude","row_id":"claude-ttam-ui-explore","shared_with":null,"started_at_ms":1794385200000,"surface":null,"surface_source":null,"timeline":[{"activity":"suspended","since_ms":1794380800000}],"usage":{"cache_read_tokens":null,"cache_write_tokens":null,"context_capacity":1000000,"context_capacity_source":"documented model table: claude-opus-5-5 (2026-11)","context_observed_at_ms":1794385799000,"context_source":"newest assistant call in the transcript","context_tokens":64000,"input_tokens":null,"observed_at_ms":null,"output_since_start":3100,"output_tokens":null,"source":"transcript per-message deduplicated request totals","stored_total_tokens":null},"version":"2.1.311"},
+        {"activity":"working","activity_since_ms":1794385560000,"activity_source":"provider-reported subagent transcript","agent_type":"scout","branch":"feature/wide-layout","child_id":"a00003eb7c34ea1e2","conversation":{"home_id":"claude-0a9f66380f8f74f2","provider":"claude","session_id":"c8236dc5b8ad-demo-4c1e-9a7b-60534be7e98c"},"effort":"low","evidence":"provider subagent metadata under a verified parent (synthetic)","home_id":"claude-0a9f66380f8f74f2","kind":"subagent","last_activity_ms":1794385799000,"last_tool":"Grep","liveness":"reported","model":"claude-haiku-5-5","name":"scan fixtures","notes":["Synthetic demo row."],"owner":{"pid":41230,"started":"48230"},"parent_row_id":"claude-ttam-ui-explore","profile":"claude","project":"~/Projects/ttam","provider":"claude","row_id":"claude-ttam-ui-scout","shared_with":null,"started_at_ms":1794385560000,"surface":null,"surface_source":null,"timeline":[{"activity":"waiting","since_ms":1794385000000},{"activity":"working","since_ms":1794385061000},{"activity":"waiting","since_ms":1794385798800},{"activity":"working","since_ms":1794385799300}],"usage":{"cache_read_tokens":null,"cache_write_tokens":null,"context_capacity":200000,"context_capacity_source":"statusline cache context_window_size for this session","context_observed_at_ms":1794385799000,"context_source":"newest assistant call in the transcript","context_tokens":18200,"input_tokens":null,"observed_at_ms":null,"output_since_start":900,"output_tokens":null,"source":"transcript per-message deduplicated request totals","stored_total_tokens":null},"version":"2.1.311"},
+        {"activity":"working","activity_since_ms":1794384300000,"activity_source":"provider-reported subagent transcript","agent_type":"general-purpose","branch":"feature/wide-layout","child_id":"a0000a3482957b408","conversation":{"home_id":"claude-0a9f66380f8f74f2","provider":"claude","session_id":"c8236dc5b8ad-demo-4c1e-9a7b-60534be7e98c"},"effort":"high","evidence":"provider subagent metadata under a verified parent (synthetic)","home_id":"claude-0a9f66380f8f74f2","kind":"subagent","last_activity_ms":1794384720000,"last_tool":"Bash","liveness":"reported","model":"claude-opus-5-5","name":"Check resize behaviour","notes":["Native completion flag absent; the provider still lists this run.","Synthetic demo row."],"owner":{"pid":41230,"started":"48230"},"parent_row_id":"claude-ttam-ui","profile":"claude","project":"~/Projects/ttam","provider":"claude","row_id":"claude-ttam-ui-general","shared_with":null,"started_at_ms":1794384300000,"surface":null,"surface_source":null,"timeline":[{"activity":"waiting","since_ms":1794382199500},{"activity":"idle","since_ms":1794382200500},{"activity":"waiting","since_ms":1794385100000},{"activity":"suspended","since_ms":1794385400000},{"activity":"idle","since_ms":1794385700000}],"usage":{"cache_read_tokens":null,"cache_write_tokens":null,"context_capacity":1000000,"context_capacity_source":"documented model table: claude-opus-5-5 (2026-11)","context_observed_at_ms":1794384720000,"context_source":"newest assistant call in the transcript","context_tokens":41000,"input_tokens":null,"observed_at_ms":null,"output_since_start":null,"output_tokens":null,"source":"transcript per-message deduplicated request totals","stored_total_tokens":null},"version":"2.1.311"},
+        {"activity":"idle","activity_since_ms":1794342600000,"activity_source":"persisted session registration status","agent_type":null,"branch":null,"child_id":null,"conversation":{"home_id":"claude-0a9f66380f8f74f2","provider":"claude","session_id":"67b982463f2d-demo-4c1e-9a7b-309192b2a10a"},"effort":"high","evidence":"exact process start identity and session registration (synthetic)","home_id":"claude-0a9f66380f8f74f2","kind":"session","last_activity_ms":1794342600000,"last_tool":"Bash","liveness":"confirmed","model":"claude-opus-5-5","name":"dev-72","notes":["Registration status is older than 5 minutes; it is not generation telemetry.","Synthetic demo row."],"owner":{"pid":3812,"started":"10812"},"parent_row_id":null,"profile":"claude","project":"~/Dev","provider":"claude","row_id":"claude-dev-72","shared_with":null,"started_at_ms":1794256200000,"surface":"cli","surface_source":"Claude session registration entrypoint \"cli\"","timeline":[{"activity":"working","since_ms":1794385740000},{"activity":"waiting","since_ms":1794385800000}],"usage":{"cache_read_tokens":null,"cache_write_tokens":null,"context_capacity":1000000,"context_capacity_source":"documented model table: claude-opus-5-5 (2026-11)","context_observed_at_ms":1794342600000,"context_source":"newest assistant call in the transcript","context_tokens":646000,"input_tokens":null,"observed_at_ms":null,"output_since_start":null,"output_tokens":null,"source":"transcript per-message deduplicated request totals","stored_total_tokens":null},"version":"2.1.311"},
+        {"activity":"waiting","activity_since_ms":1794385080000,"activity_source":"persisted session registration status","agent_type":null,"branch":"main","child_id":null,"conversation":{"home_id":"claude-0a9f66380f8f74f2","provider":"claude","session_id":"2a6d97f649ae-demo-4c1e-9a7b-586544afe7ec"},"effort":"medium","evidence":"exact process start identity and session registration (synthetic)","home_id":"claude-0a9f66380f8f74f2","kind":"session","last_activity_ms":1794385080000,"last_tool":"mcp__playwright__browser_snapshot","liveness":"confirmed","model":"claude-sonnet-5-5","name":"sdk-docs-6f","notes":["Synthetic demo row."],"owner":{"pid":5520,"started":"12520"},"parent_row_id":null,"profile":"claude","project":"~/Dev/Bookstore/docs/sdk/reference","provider":"claude","row_id":"claude-sdk-docs","shared_with":null,"started_at_ms":1794383100000,"surface":"sdk-ts","surface_source":"Claude session registration entrypoint \"sdk-ts\"","timeline":[{"activity":"waiting","since_ms":1794382200000},{"activity":"working","since_ms":1794382200000}],"usage":{"cache_read_tokens":null,"cache_write_tokens":null,"context_capacity":1000000,"context_capacity_source":"statusline cache context_window_size for this session","context_observed_at_ms":1794385080000,"context_source":"newest assistant call in the transcript","context_tokens":185000,"input_tokens":null,"observed_at_ms":null,"output_since_start":2200,"output_tokens":null,"source":"transcript per-message deduplicated request totals","stored_total_tokens":null},"version":"2.1.311"},
+        {"activity":"suspended","activity_since_ms":1794378600000,"activity_source":"process stopped (SIGSTOP)","agent_type":null,"branch":null,"child_id":null,"conversation":{"home_id":"claude-0a9f66380f8f74f2","provider":"claude","session_id":"d520a43ba8db-demo-4c1e-9a7b-6c71b95bdbaa"},"effort":"low","evidence":"exact process start identity and session registration (synthetic)","home_id":"claude-0a9f66380f8f74f2","kind":"session","last_activity_ms":1794378600000,"last_tool":"Write","liveness":"confirmed","model":"claude-haiku-5-5","name":"notes","notes":["Synthetic demo row."],"owner":{"pid":5120,"started":"12120"},"parent_row_id":null,"profile":"claude","project":"~/notes","provider":"claude","row_id":"claude-notes","shared_with":null,"started_at_ms":1794376800000,"surface":"cli","surface_source":"Claude session registration entrypoint \"cli\"","timeline":[{"activity":"waiting","since_ms":1794385100000},{"activity":"unknown","since_ms":1794385400000}],"usage":{"cache_read_tokens":null,"cache_write_tokens":null,"context_capacity":200000,"context_capacity_source":"statusline cache context_window_size for this session","context_observed_at_ms":1794378600000,"context_source":"newest assistant call in the transcript","context_tokens":12000,"input_tokens":null,"observed_at_ms":null,"output_since_start":null,"output_tokens":null,"source":"transcript per-message deduplicated request totals","stored_total_tokens":null},"version":"2.1.311"}
+      ],
+      "captured_at_ms": 1794385800000,
+      "collection_ms": 38,
+      "diagnostics": [],
+      "events": [],
+      "generation": 1834,
+      "helpers": [],
+      "homes": [
+        {"id":"claude-0a9f66380f8f74f2","label":"claude","path":"/home/demo/.claude","present":true,"provider":"claude"},
+        {"id":"codex-927ea2de9834d4ce","label":"codex-work","path":"/home/demo/.codex-work","present":true,"provider":"codex"},
+        {"id":"codex-83b24455d2733963","label":"codex-personal","path":"/home/demo/.codex-personal","present":true,"provider":"codex"},
+        {"id":"antigravity-6eac5ba6dc275c5f","label":"antigravity-cli","path":"/home/demo/.gemini/antigravity-cli","present":true,"provider":"antigravity"}
+      ],
+      "host": "demo-host",
+      "load_average": [
+        1.34,
+        2.31,
+        6.54
+      ],
+      "resources": [
+        {"cpu_history":[3.0,8.0,12.0,30.0,22.0,18.0,26.0,40.0,31.0,24.0,19.0,23.4],"cpu_percent":23.4,"owner":{"pid":41230,"started":"48230"},"rss_bytes":432013312},
+        {"cpu_history":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"cpu_percent":0.0,"owner":{"pid":3812,"started":"10812"},"rss_bytes":398458880},
+        {"cpu_history":[1.0,4.0,2.0,2.0,3.0,1.0,2.1],"cpu_percent":2.1,"owner":{"pid":5520,"started":"12520"},"rss_bytes":304087040},
+        {"cpu_history":[0.4,0.0,0.0],"cpu_percent":0.0,"owner":{"pid":5120,"started":"12120"},"rss_bytes":157286400},
+        {"cpu_history":[0.0,0.1],"cpu_percent":0.1,"owner":{"pid":6001,"started":"13001"},"rss_bytes":220200960},
+        {"cpu_history":[0.0,1.0,0.4],"cpu_percent":0.4,"owner":{"pid":9001,"started":"16001"},"rss_bytes":178257920},
+        {"cpu_history":[2.0,5.0,9.0,4.0,7.0,8.0,6.8],"cpu_percent":6.8,"owner":{"pid":7801,"started":"14801"},"rss_bytes":230686720},
+        {"cpu_history":[0.8,1.5,3.9,1.1,1.2],"cpu_percent":1.2,"owner":{"pid":7700,"started":"14700"},"rss_bytes":356515840},
+        {"cpu_history":[0.3,0.0,0.0,0.0],"cpu_percent":0.0,"owner":{"pid":8420,"started":"15420"},"rss_bytes":167772160},
+        {"cpu_history":[1.2,3.4,5.8,4.1,6.2,4.6],"cpu_percent":4.6,"owner":{"pid":8810,"started":"15810"},"rss_bytes":283115520}
       ],
       "schema_version": 8
     },

@@ -708,6 +708,94 @@ summary:focus-visible {
   }
 }
 
+/* A pause a line. Its name and its project share what the other columns
+   leave, and the browser cuts them. */
+#pauses-pane {
+  scroll-margin-block-start: 1lh;
+  container: pauses / inline-size;
+}
+
+#pauses {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+#pauses .cell {
+  padding: 0 0 0 2ch;
+  font-weight: normal;
+  text-align: start;
+}
+
+#pauses .a-right {
+  text-align: end;
+}
+
+#pauses .p-time {
+  width: 6ch;
+  padding: 0;
+}
+
+#pauses .p-kind {
+  width: 14ch;
+}
+
+#pauses .p-end {
+  width: 9ch;
+}
+
+#pauses .p-now {
+  width: 11ch;
+}
+
+#pauses .p-app {
+  width: 13ch;
+}
+
+#pauses .p-host {
+  width: 12ch;
+}
+
+/* As in the terminal, the project goes first and then the column before it,
+   so that the name keeps 16 cells, and the word beside the mark goes last. */
+@container pauses (width < 104ch) {
+  #pauses .p-project {
+    display: none;
+  }
+}
+
+@container pauses (width < 84ch) {
+  #pauses .p-host {
+    display: none;
+  }
+}
+
+@container pauses (width < 72ch) {
+  #pauses .p-app {
+    display: none;
+  }
+}
+
+@container pauses (width < 59ch) {
+  #pauses .p-now {
+    display: none;
+  }
+}
+
+@container pauses (width < 47ch) {
+  #pauses .p-kind {
+    width: 4ch;
+  }
+
+  #pauses :is(td.p-kind > :nth-child(2), th.p-kind > *) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 /* The label takes at most 26 cells and half the card, as in the terminal;
    the detail takes the rest, and the browser cuts either. */
 #helpers {

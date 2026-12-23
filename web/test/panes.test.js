@@ -1,10 +1,11 @@
 // The page's panes against the terminal: for each case of cells.json PLAN's
-// blocks, DETAILS of every row, TIMELINE, and EVENTS, HELPERS and COVERAGE,
+// blocks, DETAILS of every row, TIMELINE, PAUSES, and EVENTS, HELPERS and COVERAGE,
 // as crates/ttam/src/ui.rs writes them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentsPane } from "../agents.js";
 import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines } from "../cards.js";
+import { COLUMNS, pausesPane } from "../pauses.js";
 import { planPane } from "../plan.js";
 import { STRIPS, axis, timelinePane } from "../timeline.js";
 import { detailSections, detailsTitle } from "../details.js";
@@ -71,6 +72,20 @@ for (const at of CELLS.cases) {
       const missing = said === null ? [] : expected.legend.filter((/** @type {any} */ item) => !said.legend.some((own) => JSON.stringify(plain(own)) === JSON.stringify(item)));
       assert.deepEqual(missing, []);
     }
+  });
+
+  test(`PAUSES says what the terminal's says: ${at.name}`, () => {
+    const { setup, pane } = paneOf(at);
+    const expected = at.pauses;
+    assert.deepEqual(COLUMNS.map(({ label, align }) => [label, align]), expected.columns);
+    const said = pausesPane(pane.table, setup);
+    const shut = pausesPane(pane.table, setup, false);
+    assert.deepEqual(shut, said === null ? null : { ...said, rows: [] }, "closed it says all but the rows");
+    assert.deepEqual(plain(said?.title.slice(2) ?? []), expected.hints);
+    if (expected.summary !== null) assert.deepEqual(said?.head, expected.summary);
+    // The page has the mark of a state in a segment of its own.
+    const whole = (/** @type {readonly import("../cells.js").Seg[]} */ segs) => [segs.map(([text]) => text).join(""), ...segs[0]?.slice(1).filter((part) => part !== "drawn") ?? []];
+    assert.deepEqual((said?.rows ?? []).map(({ cells }) => cells.map(whole)), expected.rows);
   });
 
   test(`EVENTS, HELPERS and COVERAGE say what the terminal's cards say: ${at.name}`, () => {

@@ -1,6 +1,6 @@
 //! The web page's oracle: what the terminal view writes in the top bar, in
 //! every cell of the agents table, in PLAN's blocks, and in DETAILS, TIMELINE,
-//! EVENTS, HELPERS and COVERAGE, and around its confirmation to end a session, for
+//! PAUSES, EVENTS, HELPERS and COVERAGE, and around its confirmation to end a session, for
 //! the demo and for invented variants, drawn by the terminal's own functions
 //! at a width where nothing is cut, and CONTEXT and LAST in their narrowest
 //! forms. The page's tests format the same snapshots and must write the same
@@ -213,6 +213,7 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
             "full": timeline_value(&view, 60, t),
             "short": timeline_value(&view, 20, t),
         },
+        "pauses": pauses_value(&view, &ctx),
         "cards": cards_value(snapshot, &ctx, case.at_ms),
     })
 }
@@ -333,6 +334,68 @@ fn timeline_value(view: &View<'_>, cells: usize, t: Theme) -> Value {
         "total": segs_value(&timeline.total, t),
         "legend": timeline.legend.iter().map(|item| segs_value(item, t)).collect::<Vec<_>>(),
     })
+}
+
+/// PAUSES: what its title adds, how long anyone waited, and the list.
+fn pauses_value(view: &View<'_>, ctx: &ViewContext) -> Value {
+    let t = ctx.theme;
+    let whole = pauses::List::of(view).whole(view, ctx);
+    let summary = whole.summary.map(|line| {
+        let segs = line.spans.iter().map(|s| seg(s.content.clone(), s.style));
+        segs_value(&segs.collect::<Vec<_>>(), t)
+    });
+    let columns = whole.columns.iter();
+    json!({
+        "hints": segs_value(&whole.hints, t),
+        "summary": summary,
+        "columns": columns.map(|(label, align)| json!([label, align_id(*align)])).collect::<Vec<_>>(),
+        "rows": whole.rows.iter().map(|row| segs_value(row, t)).collect::<Vec<_>>(),
+    })
+}
+
+/// Pauses of every kind: open and over, before the hour and at the scan, one
+/// that a gap ended, shorter than a second, and several at once.
+fn paused() -> Snapshot {
+    use Activity::{Idle, Suspended, Unknown, Waiting, Working};
+    use ttam_core::model::Stretch;
+    let mut s = snapshot_at(NOW);
+    // Milliseconds before the scan.
+    let states: &[&[(u64, Activity)]] = &[
+        &[
+            (4_000_000, Waiting),
+            (3_000_000, Unknown),
+            (900_000, Waiting),
+            (600_000, Working),
+        ],
+        &[(5_000_000, Suspended)],
+        &[
+            (800_000, Waiting),
+            (739_000, Working),
+            (1_200, Waiting),
+            (700, Working),
+        ],
+        &[
+            (3_600_500, Waiting),
+            (3_599_500, Idle),
+            (700_000, Waiting),
+            (400_000, Suspended),
+            (100_000, Idle),
+        ],
+        &[(60_000, Working), (0, Waiting)],
+        &[(3_600_000, Waiting), (3_600_000, Working)],
+        &[(700_000, Waiting), (400_000, Unknown)],
+    ];
+    s.agents.truncate(states.len());
+    for (agent, states) in s.agents.iter_mut().zip(states) {
+        let stretch = |&(ago, activity)| Stretch {
+            activity,
+            since_ms: NOW - ago,
+        };
+        agent.timeline = states.iter().map(stretch).collect();
+    }
+    s.agents[0].project = Some(format!("{HOME}/notes"));
+    s.agents[1].project = None;
+    s
 }
 
 /// EVENTS, HELPERS and COVERAGE as the terminal writes each line before it
@@ -1438,6 +1501,7 @@ fn snapshots() -> Vec<(&'static str, Snapshot)> {
         ("cli row", cli_row()),
         // A Cursor CLI session among the other providers' rows.
         ("more providers", ttam_core::demo::with_providers_at(NOW)),
+        ("pauses", paused()),
     ];
     for (_, s) in &mut named {
         s.helpers.clear();
@@ -1506,6 +1570,7 @@ fn cases() -> Vec<Case> {
         case("output without capacity", "output without capacity", NOW, 0),
         case("cli row", "cli row", NOW, 0),
         case("more providers", "more providers", NOW, 0),
+        case("pauses", "pauses", NOW, 0),
         case("providers", "providers", NOW, 0),
         case("usage states", "usage states", NOW, 0),
         case("resolved", "resolved", NOW, 0),
