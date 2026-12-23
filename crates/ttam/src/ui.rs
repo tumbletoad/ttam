@@ -17033,6 +17033,13 @@ mod tests {
                 "{named}"
             );
         }
+        assert!(format_once(&s).contains(" · ~/Projects/ttam · branch feature/wide-layout"));
+        key(&mut state, &s, KeyCode::Char('R'));
+        let busiest = resources_text(&s, &mut state, 200, 40);
+        assert!(
+            busiest.contains(" · ~/Projects/ttam feature/wide-layout "),
+            "{busiest}"
+        );
         // Beside another worktree of the repository each has its branch.
         let other = s.agents.iter_mut().find(|a| a.name == "API documentation");
         let other = other.unwrap();
@@ -17047,40 +17054,76 @@ mod tests {
                 assert!(told, "{line}");
             }
         }
-        // So it has in PAUSES, wherever that says the project.
-        for name in ["portal", "storefront"] {
-            let mut s = s.clone();
-            for agent in &mut s.agents {
-                agent.timeline.clear();
-                if ["ttam-ui", "API documentation"].contains(&agent.name.as_str()) {
-                    agent.worktree_of = Some(format!("~/Projects/{name}"));
-                    agent.timeline = vec![ttam_core::model::Stretch {
-                        activity: Activity::Waiting,
-                        since_ms: NOW - 60_000,
-                    }];
-                }
-            }
-            let mut state = UiState::new();
-            key(&mut state, &s, KeyCode::Char('W'));
-            let mut told = 0;
-            for width in 80..=170 {
-                let drawn = lines(&render(&s, &mut state, width, 32));
-                let at = drawn.iter().position(|line| line.contains("TIME↓"));
-                let list = &drawn[at.unwrap()..];
-                let Some((before, _)) = list[0].split_once("PROJECT") else {
-                    continue;
-                };
-                let before = before.chars().count();
-                let project = |line: &String| line.chars().skip(before).collect::<String>();
-                assert_ne!(project(&list[1]), project(&list[2]), "{width}");
-                told += 1;
-            }
-            assert!(told > 60, "{told}");
-        }
         // On no branch nothing else tells it from the repository's own folder.
         s.agents[0].branch = None;
         let line = row(&s);
         assert!(line.contains(&format!(" {folder} ")), "{line}");
+    }
+
+    /// Only its branch tells a worktree from another of its repository. So a
+    /// view has PROJECT where it has the cells for that, or not at all.
+    #[test]
+    fn worktrees_of_a_repository_read_apart_at_every_width() {
+        for (repository, branches) in [
+            (
+                "~/Dev/service",
+                ["worktree-bright-running-fox", "worktree-quiet-river"],
+            ),
+            (
+                "~/Projects/storefront",
+                ["feature/login-page", "bugfix/login-page"],
+            ),
+        ] {
+            let mut s = demo();
+            s.agents
+                .retain(|a| ["ttam-ui", "API documentation"].contains(&a.name.as_str()));
+            for (agent, branch) in s.agents.iter_mut().zip(branches) {
+                agent.name = "agent".into();
+                agent.surface = None;
+                agent.worktree_of = Some(repository.into());
+                agent.branch = Some(branch.into());
+                agent.timeline = vec![ttam_core::model::Stretch {
+                    activity: Activity::Waiting,
+                    since_ms: NOW - 60_000,
+                }];
+            }
+            assert_eq!(s.agents.len(), 2);
+            for (open, heading, column, next) in [
+                (None, "STATE  ", "PROJECT", Some("MODEL")),
+                (Some('W'), "TIME↓", "PROJECT", None),
+                (Some('R'), "CPU↓", "PROCESS", None),
+            ] {
+                let mut state = UiState::new();
+                if let Some(open) = open {
+                    key(&mut state, &s, KeyCode::Char(open));
+                }
+                let mut told = 0;
+                for width in 85..=175 {
+                    let drawn = lines(&render(&s, &mut state, width, 40));
+                    let list = drawn.iter().skip_while(|line| !line.contains(heading));
+                    let list: Vec<_> = list.collect();
+                    let Some((before, _)) = list.first().and_then(|line| line.split_once(column))
+                    else {
+                        continue;
+                    };
+                    let from = before.chars().count();
+                    let to = next.and_then(|next| list[0].split_once(next));
+                    let to = to.map_or(usize::MAX, |(before, _)| before.chars().count());
+                    let said =
+                        |line: &str| -> String { line.chars().take(to).skip(from).collect() };
+                    let name = repository.rsplit('/').next().unwrap();
+                    let rows = list.iter().map(|line| said(line));
+                    let rows: Vec<_> = rows.filter(|said| said.contains(name)).collect();
+                    if rows.is_empty() {
+                        continue;
+                    }
+                    assert_eq!(rows.len(), 2, "{width}: {rows:#?}");
+                    assert_ne!(rows[0], rows[1], "{width}");
+                    told += 1;
+                }
+                assert!(told > 20, "{open:?}: {told}");
+            }
+        }
     }
 
     /// The column just after the first occurrence of `needle` in `line`.

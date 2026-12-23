@@ -1,6 +1,9 @@
 //! Column widths and placement for the AGENTS table.
 
-use super::{project::Folders, *};
+use super::{
+    project::{Folders, project_path},
+    *,
+};
 
 const AGENT_BASE: usize = 22;
 /// The most cells PROJECT has before it shares what the table has to spare.
@@ -45,7 +48,8 @@ pub(super) const COLUMN_ORDER: [Col; 11] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shrink {
     Drop(Col),
-    /// PROJECT loses the room it has beside short paths for their branches.
+    /// PROJECT loses the room it has beside short paths for their branches,
+    /// but not where those are all that tells two rows apart.
     Branches,
     /// CONTEXT loses its output delta.
     ContextDelta,
@@ -159,7 +163,9 @@ impl ColumnPlan {
                         self.resize(Col::Agent, AGENT_BASE);
                     }
                 }
-                Shrink::Branches => self.resize(Col::Project, content.paths()),
+                Shrink::Branches => {
+                    self.resize(Col::Project, content.folders.room(content.paths()));
+                }
                 Shrink::ContextDelta => {
                     self.ctx.delta = false;
                     self.resize(Col::Context, ctx_width(self.ctx));
@@ -317,9 +323,8 @@ impl Content {
             self.surface = self.surface.max(tw(surface));
         }
         if row.depth == 0
-            && let Some(project) = project_of(agent)
+            && let Some(path) = project_path(agent, ctx)
         {
-            let path = short_path(project, ctx.home.as_deref(), usize::MAX);
             let cells = tw(&path);
             self.project = self.project.max(cells);
             if let Some(branch) = &agent.branch {
