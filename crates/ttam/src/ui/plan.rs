@@ -322,21 +322,8 @@ pub(super) fn credit_balance(text: &str) -> String {
         .position(|&b| b != b'0')
         .unwrap_or(whole.len() - 1);
     let whole = String::from_utf8(whole[first..].to_vec()).unwrap_or_default();
-    credit_digits(!negative || whole == "0", &whole)
-}
-
-/// Whole-number digits with thousands separators from five digits, and a
-/// minus sign unless `positive`.
-fn credit_digits(positive: bool, digits: &str) -> String {
-    let mut grouped = String::new();
-    let long = digits.len() > 4;
-    for (index, c) in digits.chars().enumerate() {
-        if long && index > 0 && (digits.len() - index).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(c);
-    }
-    if positive {
+    let grouped = grouped_digits(&whole);
+    if !negative || whole == "0" {
         grouped
     } else {
         format!("-{grouped}")

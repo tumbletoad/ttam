@@ -1,7 +1,7 @@
 // DETAILS of a chosen row as the terminal writes it (crates/ttam/src/ui.rs,
 // detail_sections): its identity, its activity, and its resources and usage,
 // each a list of labelled values in a role.
-import { age, bytes, clean, cpuText, fixed, outTokens, plural, seg, shortPath, surfaceText, takeWidth, tokens, toolLabel, trim, truncate, width } from "./cells.js";
+import { age, bytes, clean, contextShare, cpuText, groupedDigits, outTokens, plural, seg, shortPath, surfaceText, takeWidth, tokens, toolLabel, trim, truncate, width } from "./cells.js";
 import { SHOWN, stateText } from "./agents.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -85,18 +85,21 @@ export function detailSections(table, index, setup, atMs) {
   const { usage } = agent;
   const capacity = usage.context_capacity !== null && usage.context_capacity > 0 ? usage.context_capacity : null;
   const used = usage.context_tokens;
-  let context =
-    used !== null && capacity !== null
-      ? `${tokens(used)} of ${tokens(capacity)} (${fixed((used * 100) / capacity, 0)}%)`
-      : used !== null
-        ? `${tokens(used)} · window unknown`
-        : agent.shared_with !== null
-          ? "accounted to the writing process"
-          : "unknown";
+  let limit = capacity === null ? null : tokens(capacity);
+  let context;
+  if (used !== null && capacity !== null) {
+    let value = tokens(used);
+    if (used !== capacity && value === limit) {
+      value = groupedDigits(String(used));
+      limit = groupedDigits(String(capacity));
+    }
+    context = `${value} of ${limit} (${contextShare(used, capacity, "full")})`;
+  } else if (used !== null) context = `${tokens(used)} · window unknown`;
+  else context = agent.shared_with !== null ? "accounted to the writing process" : "unknown";
   if (usage.context_source !== null) context += ` · ${clean(usage.context_source)}`;
   if (usage.context_observed_at_ms !== null) context += ` · ${ago(usage.context_observed_at_ms)}`;
   resources.push(["context", context, "text"]);
-  if (capacity !== null) resources.push(["window", `${tokens(capacity)} · ${usage.context_capacity_source === null ? "source not recorded" : clean(usage.context_capacity_source)}`, "text"]);
+  if (limit !== null) resources.push(["window", `${limit} · ${usage.context_capacity_source === null ? "source not recorded" : clean(usage.context_capacity_source)}`, "text"]);
   else if (used !== null) resources.push(["window", "unknown · no measured or documented capacity, so no %", "subtle"]);
   resources.push(usage.output_since_start === null ? ["output", "—", "shade"] : ["output", `${outTokens(usage.output_since_start)} since TTAM started`, "green"]);
   if (usage.stored_total_tokens !== null) resources.push(["stored", `${tokens(usage.stored_total_tokens)} tokens · historical total, not context`, "subtle"]);
