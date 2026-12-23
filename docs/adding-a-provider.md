@@ -102,16 +102,17 @@ For a request with the home's saved sign-in, as for Grok:
   `Origin`, the request through `http.rs`'s `Client`, the answer read into `UsageWindow`s, and the
   provider's `Words` for each failure.
 - **The arms to fill:** in `live_usage.rs`, `Reader` with `Reader::of`, `Reader::ask` (which
-  reads the sign-in and asks), `Reader::words`, the test transport in `Reader::through`, and
-  `source_name`; its order of routes in `route::next` (`live_usage/route.rs`) and the kinds of
-  route that ask it in `LiveQuery::asks` (`settings.rs`); `saved` and `read_bound` in
-  `sign_in.rs` (the check at each pass that notices another account); and `Words::of` in
-  `token_usage.rs`.
+  reads the sign-in and asks), `Reader::words` and the test transport in `Reader::through`; in its
+  modules, `source_name` (`live_usage/attempt.rs`) and the order of routes in `route::next`
+  (`live_usage/route.rs`); the kinds of route that ask it in `LiveQuery::asks` (`settings.rs`);
+  `saved` and `read_bound` in `sign_in.rs` (the check at each pass that notices another account);
+  and `Words::of` in `token_usage.rs`.
 
 For a provider whose own program answers, as for Claude Code and Codex, `Spec.executable` names
-it and `live_usage.rs` gets an `Executable` and its exchange. The program runs in a private
-process that never sends a prompt, and its process carries TTAM's mark (`TTAM_USAGE_QUERY=1`) so
-that it is never taken for a session.
+it, `live_usage/program.rs` gets an `Executable` and how it is found and started, and
+`live_usage/exchange.rs` what is said to it and how its answer is read. The program runs in a
+private process that never sends a prompt, and its process carries TTAM's mark
+(`TTAM_USAGE_QUERY=1`) so that it is never taken for a session.
 
 For a usage cache the provider writes, `reader` in `account_usage.rs` reads it passively. Either
 way `empty` there names the source of an entry with no reading, as Grok's
