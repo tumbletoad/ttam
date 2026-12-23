@@ -11,6 +11,7 @@ const KEYS = [
   ["↑ ↓", "go to the next or the previous session"],
   ["PgUp PgDn", `go ${PAGE} sessions up or down`],
   ["Home End", "go to the first or the last session"],
+  ["w", "go to the next session shown waiting, with its DETAILS; after the last one comes the first"],
   ["Enter Space", "show or hide DETAILS of the session, as a click on its row does"],
   ["t", "show or hide TIMELINE: what each session did in the last hour"],
   ["Esc", "hide DETAILS, or TIMELINE or this help while you read it"],

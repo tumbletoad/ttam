@@ -15,6 +15,6 @@
  │              the list scrolls with it                  │ 
  │ PgUp PgDn    move one page                             │ 
  │ Home End     first or last session                     │ 
- │ /            match words across name, project, model,  │ 
- ╰──────────────────────────────────────── 1–16 of 117 ↓ ─╯ 
+ │ w            next session shown waiting, and after the │ 
+ ╰──────────────────────────────────────── 1–16 of 119 ↓ ─╯ 
    ↑↓  scroll   any key  close   q  quit          ◐ 2 gaps  

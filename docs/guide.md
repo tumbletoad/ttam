@@ -203,6 +203,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | Key | Action |
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
+| `w` | select the next session shown waiting |
 | `Enter` | full details of the selected session |
 | `/` | filter sessions by one or more words |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
@@ -484,6 +485,9 @@ TTAM finds them without configuration:
 
 Provider specifics:
 
+- **Claude Code** writes `sessions/<pid>.json`. In a crowded folder TTAM checks these files
+  first for running processes whose environment identifies the home. The registration still has
+  to match the process ID and start time. An incomplete scan cannot rule out another home.
 - **Antigravity** has no variable that selects a home. The `agy` CLI always uses the default home.
   A host that runs `agy acp --gemini-dir <profile> --app-data-dir <dir>`, as T3 Code does, gives
   it the home `<dir>` beneath `<profile>`, a relative `<profile>` being in the process's home.
@@ -761,10 +765,11 @@ table carries its account's main limit and state where the line has room for it 
 has none, and PLAN above shows it.
 
 Choose a session with the pointer, or with the arrow keys, PgUp, PgDn, Home and End and then Enter
-or Space, to see its DETAILS; Escape hides them. A pass runs only while a visible page asks for
-one, at `--interval`: a hidden or closed tab asks nothing, and open pages share each pass. Ending a
-session is the page's one action: it cannot change a setting or refresh usage. After Ctrl-C an open
-page says it cannot reach `ttam web` and keeps its last rows, dated.
+or Space, to see its DETAILS; `w` chooses the next one shown waiting, and Escape hides DETAILS.
+A pass runs only while a visible page asks for one, at `--interval`: a hidden or closed tab asks
+nothing, and open pages share each pass. Ending a session is the page's one action: it cannot change
+a setting or refresh usage. After Ctrl-C an open page says it cannot reach `ttam web` and keeps its
+last rows, dated.
 
 ### The link and its token
 

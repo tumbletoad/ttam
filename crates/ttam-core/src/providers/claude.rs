@@ -13,7 +13,8 @@ use serde::{
     Deserialize,
     de::{IgnoredAny, SeqAccess, Visitor},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -166,8 +167,8 @@ pub enum Unplaced {
 struct Pass {
     budget: Budget,
     out: ProviderResult,
-    /// Registrations by subject, in name order.
-    read: Vec<(String, Registration)>,
+    /// Registrations in native filename order.
+    read: Vec<(OsString, Registration)>,
     /// Whether `read` is every registration of the home: the listing was
     /// whole and each file could be read. An incomplete pass proves nothing
     /// by absence, so placement and the startup-argument fallback consult it.
@@ -264,14 +265,14 @@ enum HeaderOutcome {
 #[derive(Default)]
 struct Listing {
     /// Sorted entry names of the last directory read, at most `MAX_LISTING`.
-    names: Vec<std::ffi::OsString>,
+    names: Vec<OsString>,
     /// The directory's mtime at that read.
     stamp: Option<std::time::SystemTime>,
     loaded: bool,
     /// The directory had more than `MAX_LISTING` entries at that read.
     overflow: bool,
     /// The last entry selected in the current pass; `None` at a pass start.
-    after: Option<std::ffi::OsString>,
+    after: Option<OsString>,
     seen: u64,
 }
 
@@ -321,34 +322,23 @@ impl ClaudeCollector {
     }
 
     /// The registration pass of `home` for this cycle: its `sessions/`
-    /// registrations, read within the home's allowance in name order, an
-    /// unchanged one reused without a read. Its collection continues with
-    /// the same allowance. Run for every home before [`Self::place`].
-    pub fn read_registrations(&mut self, home: &Home) {
-        let pass = self.registration_pass(home);
+    /// registrations within the home's allowance, reusing unchanged files.
+    /// Collection continues with the same allowance. Run for every home
+    /// before [`Self::place`].
+    pub fn read_registrations(&mut self, home: &Home, processes: &[ProcessInfo]) {
+        let pass = self.registration_pass(home, processes);
         self.passes.insert(home.path.clone(), pass);
     }
 
-    fn registration_pass(&mut self, home: &Home) -> Pass {
+    fn registration_pass(&mut self, home: &Home, processes: &[ProcessInfo]) -> Pass {
         let mut pass = Pass::default();
         let mut cache = self
             .registration_cache
             .remove(&home.path)
             .unwrap_or_default();
         let mut kept = HashMap::new();
-        let (paths, complete) =
-            listing(&home.path.join("sessions"), &mut pass.budget, &mut pass.out);
-        pass.complete = complete;
-        for path in paths {
-            if path.extension().and_then(|s| s.to_str()) != Some("json") {
-                continue;
-            }
-            let subject = format!(
-                "registration {}",
-                path.file_name()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            );
+        for path in registration_paths(home, processes, &mut pass) {
+            let name = path.file_name().unwrap_or_default().to_owned();
             let stamp = file_stamp(&path);
             let reg = match cache.remove(&path) {
                 Some((old, reg)) if Some(old) == stamp => reg,
@@ -358,7 +348,7 @@ impl ClaudeCollector {
                         pass.complete = false;
                         pass.out.verdict(Verdict::new(
                             Provider::Claude,
-                            subject,
+                            registration_subject(&name),
                             VerdictStatus::Unknown,
                             format!("registration not usable: {reason}"),
                         ));
@@ -369,8 +359,10 @@ impl ClaudeCollector {
             if let Some(stamp) = stamp {
                 kept.insert(path, (stamp, reg.clone()));
             }
-            pass.read.push((subject, reg));
+            pass.read.push((name, reg));
         }
+        // Read priority must not change the order of the evidence.
+        pass.read.sort_by(|a, b| a.0.cmp(&b.0));
         self.registration_cache.insert(home.path.clone(), kept);
         pass
     }
@@ -509,7 +501,7 @@ impl ClaudeCollector {
         // reconciled; a home collected on its own reads it now.
         let pass = match self.passes.remove(&home.path) {
             Some(pass) => pass,
-            None => self.registration_pass(home),
+            None => self.registration_pass(home, processes),
         };
         let Pass {
             mut budget,
@@ -520,7 +512,7 @@ impl ClaudeCollector {
         let mut roots: HashMap<(String, ProcessKey), Root> = HashMap::new();
         let mut rejected: HashMap<u32, String> = HashMap::new();
         let by_pid: HashMap<_, _> = processes.iter().map(|p| (p.key.pid, p)).collect();
-        for (subject, reg) in read {
+        for (name, reg) in read {
             let process = by_pid.get(&reg.pid).copied();
             match match_registration(&reg, process, &self.domain) {
                 // The collector records the one decision on such a process.
@@ -530,7 +522,7 @@ impl ClaudeCollector {
                 Ok(p) if p.provider_home.is_some() && !uses_home(p, home) => {
                     let mut verdict = Verdict::new(
                         Provider::Claude,
-                        subject,
+                        registration_subject(&name),
                         VerdictStatus::Rejected,
                         "registration names a process that belongs to another home",
                     )
@@ -554,6 +546,7 @@ impl ClaudeCollector {
                     );
                 }
                 Err(mismatch) => {
+                    let subject = registration_subject(&name);
                     if let Some(message) = mismatch.diagnostic() {
                         warn(&mut out, message);
                     }
@@ -2432,7 +2425,7 @@ impl crate::providers::Sessions for ClaudeCollector {
             crate::watch::Subject::Home(Provider::Claude, &home.label)
         }
         for home in &homes.read {
-            crate::watch::reading(subject(home), || self.read_registrations(home));
+            crate::watch::reading(subject(home), || self.read_registrations(home, processes));
         }
         self.place(homes, processes);
         homes
@@ -2858,6 +2851,49 @@ fn warn(out: &mut ProviderResult, message: &str) {
     if out.diagnostics.len() < 64 && !out.diagnostics.iter().any(|d| d.message == message) {
         out.diagnostics.push(Diagnostic::warning("claude", message));
     }
+}
+
+fn registration_subject(name: &OsStr) -> String {
+    format!("registration {}", name.to_string_lossy())
+}
+
+/// Claude writes `sessions/<pid>.json`. Use that name only to schedule reads:
+/// the contents still have to match the live process and its creation time.
+fn registration_paths(home: &Home, processes: &[ProcessInfo], pass: &mut Pass) -> Vec<PathBuf> {
+    let dir = home.path.join("sessions");
+    let (mut paths, complete) = listing(&dir, &mut pass.budget, &mut pass.out);
+    pass.complete = complete;
+    paths.retain(|path| path.extension().is_some_and(|ext| ext == "json"));
+    let limited = pass.budget.entries == MAX_ENTRIES;
+    // No scheduling work when even the largest records would all fit.
+    if !limited && paths.len() <= MAX_FILES.min(CYCLE_BYTES / MAX_RECORD) {
+        return paths;
+    }
+    // Keep the first names independently of process enumeration order.
+    let mut wanted = BTreeSet::new();
+    for p in processes {
+        if p.key.started != 0 && coding_cli(p) && uses_home(p, home) {
+            wanted.insert(dir.join(format!("{}.json", p.key.pid)));
+            if wanted.len() > MAX_FILES {
+                wanted.pop_last();
+            }
+        }
+    }
+    let (mut first, rest): (Vec<_>, Vec<_>) =
+        paths.into_iter().partition(|path| wanted.remove(path));
+    if limited {
+        // Look up at most MAX_FILES exact names outside the prefix, without
+        // extending the listing or treating it as proof of absence.
+        first.extend(
+            wanted
+                .into_iter()
+                .filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.is_file())),
+        );
+        first.sort_unstable();
+    }
+    first.extend(rest);
+    first.truncate(MAX_ENTRIES);
+    first
 }
 
 /// A directory's entries in name order, and whether that is all of them: not
@@ -7463,6 +7499,117 @@ mod tests {
     }
 
     #[test]
+    fn a_live_registration_survives_a_cold_scan_with_a_full_byte_budget_of_bad_records() {
+        let f = Fixture::new();
+        const RESUMED: &str = "22222222-2222-4222-8222-222222222222";
+        register(
+            &f,
+            json!({"pid":55, "procStart":"900", "sessionId":RESUMED}),
+        );
+        let malformed = vec![b'{'; MAX_RECORD];
+        for n in 0..CYCLE_BYTES / MAX_RECORD {
+            fs::write(f.home.path.join(format!("sessions/0{n}.json")), &malformed).unwrap();
+        }
+
+        let result = ClaudeCollector::new().collect_with(
+            &f.home,
+            std::slice::from_ref(&f.process),
+            &[],
+            2_000,
+        );
+        assert_eq!(result.agents.len(), 1);
+        assert_eq!(result.agents[0].conversation.session_id, RESUMED);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("collection budget exhausted"))
+        );
+    }
+
+    #[test]
+    fn a_live_registration_precedes_unreadable_history_in_the_read_budget() {
+        let f = Fixture::new();
+        const RESUMED: &str = "22222222-2222-4222-8222-222222222222";
+        register(
+            &f,
+            json!({"pid":55, "procStart":"900", "sessionId":RESUMED}),
+        );
+        for n in 0..MAX_FILES {
+            fs::write(f.home.path.join(format!("sessions/0{n}.json")), "{").unwrap();
+        }
+        // More live processes than the lookup limit. The directory cannot
+        // be scanned completely in either process enumeration order.
+        let mut processes = vec![f.process.clone()];
+        for n in 0..MAX_FILES {
+            let mut other = f.process.clone();
+            other.key.pid = 60_000 + n as u32;
+            other.args.clear();
+            processes.push(other);
+        }
+        for _ in 0..2 {
+            let result = ClaudeCollector::new().collect_with(&f.home, &processes, &[], 2_000);
+            let sessions: Vec<_> = result
+                .agents
+                .iter()
+                .map(|agent| agent.conversation.session_id.as_str())
+                .collect();
+            assert_eq!(sessions, [RESUMED]);
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("metadata is incomplete"))
+            );
+            processes.reverse();
+        }
+    }
+
+    #[test]
+    fn a_live_registration_outside_the_listing_still_needs_its_creation_identity() {
+        let mut f = Fixture::new();
+        let dir = f.home.path.join("sessions");
+        fs::create_dir(&dir).unwrap();
+        for n in 0..MAX_ENTRIES + 2 {
+            let pid = 10_000 + n;
+            fs::write(
+                dir.join(format!("{pid}.json")),
+                json!({"pid":pid,"procStart":"900","sessionId":SESSION}).to_string(),
+            )
+            .unwrap();
+        }
+        // Pick a name beyond the prefix on this filesystem, without relying
+        // on creation order or changing the directory after the listing.
+        let path = fs::read_dir(&dir)
+            .unwrap()
+            .nth(MAX_ENTRIES)
+            .unwrap()
+            .unwrap()
+            .path();
+        f.process.key.pid = path.file_stem().unwrap().to_str().unwrap().parse().unwrap();
+        let mut collector = ClaudeCollector::new();
+        let mut collect = |f: &Fixture| {
+            collector.collect_with(&f.home, std::slice::from_ref(&f.process), &[], 2_000)
+        };
+        let result = collect(&f);
+        assert_eq!(result.agents.len(), 1);
+        assert_eq!(result.agents[0].owner, f.process.key);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("directory entry limit"))
+        );
+        // The name is a read priority, never evidence. The incomplete
+        // directory also cannot justify using the startup arguments.
+        f.process.key.started += 1;
+        assert!(collect(&f).agents.is_empty());
+        f.process.key.started -= 1;
+        fs::remove_file(path).unwrap();
+        assert!(collect(&f).agents.is_empty());
+    }
+
+    #[test]
     fn a_session_whose_environment_names_its_home_keeps_progressing_beside_many_unplaced() {
         let f = Fixture::new();
         let copy = Home {
@@ -7505,7 +7652,7 @@ mod tests {
         for _ in 0..4 {
             let mut cycle = processes.clone();
             for home in &homes {
-                collector.read_registrations(home);
+                collector.read_registrations(home, &cycle);
             }
             let pass = crate::homes::PassHomes {
                 read: homes.to_vec(),
@@ -7531,12 +7678,9 @@ mod tests {
             }
             cycles.push((shown, unknown, limited, unplaced.len()));
         }
-        // The first cycle's allowance reads the registrations that sort
-        // first: the named session is not read yet, so it is unknown, with
-        // the limit as a coverage note. Unchanged, those registrations cost
-        // nothing after that, so it is read in the second cycle and stays
-        // shown.
-        assert_eq!(cycles[0], (false, true, true, MAX_FILES));
+        // The known home gets its registration even in the limited first
+        // pass. Unchanged files cost no reads on the following passes.
+        assert_eq!(cycles[0], (true, false, true, MAX_FILES));
         assert_eq!(cycles[1..], [(true, false, false, MAX_FILES); 3]);
     }
 
@@ -7570,7 +7714,7 @@ mod tests {
         let place = |f: &Fixture| {
             let mut collector = ClaudeCollector::new();
             let mut processes = [f.process.clone()];
-            collector.read_registrations(&f.home);
+            collector.read_registrations(&f.home, &processes);
             let pass = crate::homes::PassHomes {
                 read: vec![f.home.clone()],
                 unknown: Vec::new(),

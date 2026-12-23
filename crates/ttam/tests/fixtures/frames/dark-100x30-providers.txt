@@ -27,4 +27,4 @@
  │ ? unknown       Tidy the billing exports            ━━━━━   41k  16%            —              │ 
  │ ▍GROK   1 session                              week  22% 5d     ● 0m                           │ 
  ╰───────────────────────────────────────────────────────────────────────────────── 1–24 of 25 ↓ ─╯ 
-  q quit  ↑↓ select  / filter  p e h c panes  E events  u usage  s settings  ? help       ◐ 2 gaps  
+  q quit  ↑↓ select  w waiting  / filter  E events  u usage  s settings  ? help           ◐ 2 gaps  
