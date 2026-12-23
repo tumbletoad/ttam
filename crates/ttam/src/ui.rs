@@ -630,7 +630,7 @@ fn event_loop(
                 Event::Key(key) => {
                     // The resize notification can still be behind this key.
                     if key.kind != KeyEventKind::Release {
-                        state.check_size(terminal.size()?);
+                        dirty |= state.check_size(terminal.size()?);
                     }
                     let keys = KeyContext {
                         live_usage: options.live_usage,
@@ -1753,9 +1753,11 @@ struct UiState {
     settings: SettingsPage,
     /// The kill confirmation (`x`), while it is open.
     kill: Option<KillDialog>,
-    /// The window can shrink between a frame and the next key.
-    minimum: bool,
-    kill_shown: Option<KillFrame>,
+    /// None invalidates the terminal's previous frame, even when a window
+    /// has already grown back to the same size.
+    frame_size: Option<Size>,
+    controls: Option<Exposure>,
+    kill_shown: Option<Exposure>,
     /// A confirmed kill, for the event loop to run off the UI thread.
     kill_request: Option<KillDialog>,
     /// A started kill has not reported its result yet.
@@ -1773,11 +1775,9 @@ struct UiState {
     graceful: bool,
 }
 
-/// A complete confirmation. Time spent writing it does not count towards
-/// the dwell, and a different window must show it afresh.
-#[derive(Debug)]
-struct KillFrame {
-    size: Size,
+/// Present only while visible. The first completed write starts the clock.
+#[derive(Debug, Default)]
+struct Exposure {
     since: Option<Instant>,
 }
 
@@ -1820,6 +1820,7 @@ impl UiState {
         Self {
             shown: layout.panes,
             layout,
+            controls: Some(Exposure::default()),
             graceful: ttam_core::platform::GRACEFUL_STOP,
             ..Self::default()
         }
@@ -2143,20 +2144,27 @@ impl UiState {
     }
 
     fn resized(&mut self, size: Size) {
-        // Even a return to the same size may have hidden the dialog.
+        self.frame_size = None;
         self.kill_shown = None;
-        self.check_size(size);
+        if minimum(size) {
+            self.controls = None;
+        }
     }
 
-    fn check_size(&mut self, size: Size) {
-        self.kill_shown.take_if(|frame| frame.size != size);
-        // Only a new frame can make the hidden controls usable again.
-        self.minimum |= minimum(size);
+    fn check_size(&mut self, size: Size) -> bool {
+        if self.frame_size == Some(size) {
+            return false;
+        }
+        self.resized(size);
+        true
     }
 
     fn presented(&mut self, at: Instant) {
-        if let Some(frame) = &mut self.kill_shown {
-            frame.since.get_or_insert(at);
+        for shown in [&mut self.controls, &mut self.kill_shown]
+            .into_iter()
+            .flatten()
+        {
+            shown.since.get_or_insert(at);
         }
     }
 
@@ -2203,7 +2211,12 @@ impl UiState {
             return InputResult::Quit;
         }
         let quit = key.code == KeyCode::Char('q') && !self.taking_text();
-        if self.minimum && !quit && key.code != KeyCode::Esc {
+        // A key read under the summary may arrive after the next draw.
+        let hidden = self
+            .controls
+            .as_ref()
+            .is_none_or(|shown| shown.since.is_some_and(|at| received < at));
+        if hidden && !quit && key.code != KeyCode::Esc {
             return InputResult::Ignored;
         }
         if quit && let Some(result) = self.settings.quit_during_save() {
@@ -3541,6 +3554,11 @@ fn draw_whole<B: Backend>(
     ctx: &ViewContext,
     at_ms: u64,
 ) -> Result<(), B::Error> {
+    if state.frame_size.is_none() {
+        // Autoresize compares only the final dimensions. A shrink and
+        // restore between draws can still erase unchanged cells.
+        terminal.resize(terminal.size()?.into())?;
+    }
     terminal.draw(|frame| {
         let area = frame.area();
         draw(frame.buffer_mut(), area, snapshot, state, ctx, at_ms);
@@ -3619,9 +3637,14 @@ fn draw(
     at_ms: u64,
 ) {
     // Set again below only when this frame shows the whole kill dialog.
-    let kill_shown = state.kill_shown.take();
-    let size = Size::new(area.width, area.height);
-    state.minimum = minimum(size);
+    let size = area.as_size();
+    let same_size = state.frame_size.replace(size) == Some(size);
+    let kill_shown = state.kill_shown.take().filter(|_| same_size);
+    if minimum(size) {
+        state.controls = None;
+    } else {
+        state.controls.get_or_insert_default();
+    }
     // Before the first collection no frame can show what it brings, so the
     // first pass asks as if its usage were shown.
     state.usage_drawn = snapshot.generation == 0;
@@ -3642,7 +3665,7 @@ fn draw(
     }
     let view = View::build(snapshot, &state.filter, at_ms);
     // Below five lines no table row fits under the bars and the header.
-    if state.minimum {
+    if state.controls.is_none() {
         draw_minimum(buf, area, &view, ctx, state);
         return;
     }
@@ -3706,11 +3729,7 @@ fn draw(
         .as_ref()
         .and_then(|dialog| kill_layout(area, dialog, state.demo, state.graceful, ctx, at_ms));
     if kill.is_some() {
-        state.kill_shown = Some(
-            kill_shown
-                .filter(|frame| frame.size == size)
-                .unwrap_or(KillFrame { size, since: None }),
-        );
+        state.kill_shown = Some(kill_shown.unwrap_or_default());
     }
     draw_footer(
         buf,
@@ -3783,7 +3802,7 @@ fn draw_minimum(buf: &mut Buffer, area: Rect, view: &View<'_>, ctx: &ViewContext
         let more = if state.settings.saving() {
             " · saving"
         } else {
-            " · resize to 20×5"
+            " · needs 20×5"
         };
         if used + tw(more) <= width {
             hint.push(seg(more, ctx.theme.s(Role::Dim)));
@@ -15052,6 +15071,31 @@ mod tests {
     }
 
     #[test]
+    fn a_key_read_under_the_summary_cannot_edit_the_restored_filter() {
+        let s = demo();
+        let mut state = UiState::new();
+        for c in "/api".chars() {
+            key(&mut state, &s, KeyCode::Char(c));
+        }
+        render(&s, &mut state, 80, 24);
+        render(&s, &mut state, 19, 4);
+        // The outstanding read completes while the window is small. The
+        // next draw finishes before the input loop drains the key.
+        let read = Instant::now();
+        let restored = read + Duration::from_secs(1);
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        let ctx = ctx(Palette::Dark, false);
+        draw(&mut buf, area, &s, &mut state, &ctx, NOW);
+        state.presented(restored);
+        let q = press(KeyCode::Char('q'));
+        assert_eq!(send_at(&mut state, &s, q, read), InputResult::Ignored);
+        assert_eq!(state.filter, "api");
+        assert_eq!(send_at(&mut state, &s, q, restored), InputResult::Changed);
+        assert_eq!(state.filter, "apiq");
+    }
+
+    #[test]
     fn the_smallest_view_still_warns_about_last_scan_counts() {
         let s = demo();
         let context = ctx(Palette::Mono, false);
@@ -17389,22 +17433,46 @@ mod tests {
         let s = demo();
         let y = press(KeyCode::Char('y'));
         for stop in ['x', 'X'] {
-            for signal in [true, false] {
+            for signal in [None, Some(Size::new(30, 6)), Some(Size::new(80, 24))] {
                 let mut state = kill_state(&s, "Garden planner");
                 key(&mut state, &s, KeyCode::Char(stop));
                 render(&s, &mut state, 80, 24);
                 let ready = shown_since(&state) + crate::confirm::DWELL;
-                let small = Size::new(30, 6);
-                if signal {
-                    state.resized(small);
-                    state.resized(Size::new(80, 24));
+                if let Some(size) = signal {
+                    // The only notification may report the restored size.
+                    state.resized(size);
                 } else {
                     // The key got ahead of the terminal's resize event.
-                    state.check_size(small);
+                    state.check_size(Size::new(30, 6));
                 }
                 send_at(&mut state, &s, y, ready);
                 assert!(state.kill_request.is_none() && state.kill.is_none());
             }
+        }
+    }
+
+    #[test]
+    fn a_shrink_and_restore_between_draws_repaints_the_confirmation() {
+        use ratatui::backend::TestBackend;
+        let s = demo();
+        let ctx = ctx(Palette::Dark, false);
+        for stop in ['x', 'X'] {
+            let mut state = kill_state(&s, "Garden planner");
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            key(&mut state, &s, KeyCode::Char(stop));
+            draw_whole(&mut terminal, &s, &mut state, &ctx, NOW).unwrap();
+            let original = text(terminal.backend().buffer());
+            assert!(original.contains("Garden planner") && original.contains("9001"));
+
+            terminal.backend_mut().resize(19, 4);
+            state.resized(Size::new(19, 4));
+            terminal.backend_mut().resize(80, 24);
+            state.resized(Size::new(80, 24));
+            draw_whole(&mut terminal, &s, &mut state, &ctx, NOW).unwrap();
+            assert_eq!(text(terminal.backend().buffer()), original);
+            let ready = shown_since(&state) + crate::confirm::DWELL;
+            send_at(&mut state, &s, press(KeyCode::Char('y')), ready);
+            assert!(state.kill_request.is_some());
         }
     }
 
