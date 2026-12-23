@@ -28,10 +28,10 @@ updates with each collection. Use the arrow keys to scroll and `C` or Esc to ret
 
 On Windows the terminal's title counts who waits for you and who works, as the top bar does, so a
 tab or the task bar says it too: `2 waiting · 7 working · TTAM`. While a collection is late the
-title begins with `stale`: the counts are the last ones. The title from before comes back when TTAM
-ends. After a forced kill or Ctrl+Break, or in a tab whose SSH connection to a Windows machine was
-lost, the last count stays until the shell or you set another title. On Linux and macOS TTAM leaves
-the title alone, because not every terminal there can bring back the one from before.
+title begins with `stale` and counts from the latest snapshot. The title from before comes back when
+TTAM ends. After a forced kill or Ctrl+Break, or in a tab whose SSH connection to a Windows machine
+was lost, the last count stays until the shell or you set another title. On Linux and macOS TTAM
+leaves the title alone, because not every terminal there can bring back the one from before.
 
 ### States
 
