@@ -13809,6 +13809,33 @@ mod tests {
     }
 
     #[test]
+    fn filtered_pauses_keep_tab_at_the_last_row_of_a_long_list() {
+        let mut s = ttam_core::demo::overflow_at(NOW, 20);
+        for agent in &mut s.agents {
+            agent.activity = Activity::Working;
+            agent.timeline = (0..100)
+                .map(|n| ttam_core::model::Stretch {
+                    activity: if n % 2 == 0 {
+                        Activity::Waiting
+                    } else {
+                        Activity::Working
+                    },
+                    since_ms: NOW - (99 - n) * 500,
+                })
+                .collect();
+        }
+        let mut state = UiState::new();
+        state.filter = "session".into();
+        for code in [KeyCode::Char('E'), KeyCode::Tab, KeyCode::End] {
+            key(&mut state, &s, code);
+        }
+        let frame = text(&render(&s, &mut state, 20, 5));
+        for label in ["PAUSES", "MATCHES", "Tab", "1000/1000"] {
+            assert!(frame.contains(label), "{frame}");
+        }
+    }
+
+    #[test]
     fn events_keep_the_switch_clear_of_counts_and_page_ranges() {
         let s = demo();
         let mut state = UiState::new();

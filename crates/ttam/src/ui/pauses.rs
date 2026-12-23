@@ -94,7 +94,11 @@ impl List {
             return;
         }
         let width = panel_table_width(rect.width) as usize;
-        let table = Table::new(width, self.rows.iter().map(|row| &view.s.agents[row.index]));
+        let table = Table::new(
+            width,
+            self.rows.iter().map(|row| &view.s.agents[row.index]),
+            !filter.is_empty(),
+        );
         let (area, win) = scroll_area(
             buf,
             rect,
@@ -119,25 +123,23 @@ impl List {
             let page = format!(" {count}/{count}");
             room = room.min(usize::from(rect.width).saturating_sub(page.len()));
         }
-        let short = if filter.is_empty() {
-            "PAUSES 1h Tab"
-        } else {
-            "PAUSES 1h /... Tab"
-        };
+        let query = (!filter.is_empty() && room >= tw("PAUSES /… Tab")).then(|| clean(filter));
+        // Keep enough of a shortened term to show both ends.
+        let reserve = query.as_deref().map_or(0, |q| " /".len() + tw(q).min(3));
         let name = if room >= 34 && filter.is_empty() {
             "PAUSES · last hour"
-        } else if room >= short.len() {
+        } else if room >= "PAUSES 1h Tab".len() + reserve {
             "PAUSES 1h"
         } else {
             "PAUSES"
         };
         let mut label = card_title(t, name, None);
-        if !filter.is_empty() {
+        if let Some(query) = query {
             let spare = room.saturating_sub(width_of(&label) + tw(tab_key(room)));
             let cue = if spare >= tw(" · filtered") {
                 " · filtered".to_owned()
             } else {
-                let query = cut_middle(&clean(filter), spare.saturating_sub(2));
+                let query = cut_middle(&query, spare.saturating_sub(2));
                 format!(" /{query}")
             };
             label.push(seg(cue, t.s(Role::Subtle)));
@@ -262,10 +264,11 @@ enum Field {
 struct Table {
     columns: Vec<(Field, usize)>,
     gap: usize,
+    filtered: bool,
 }
 
 impl Table {
-    fn new<'a>(width: usize, agents: impl Iterator<Item = &'a Agent>) -> Self {
+    fn new<'a>(width: usize, agents: impl Iterator<Item = &'a Agent>, filtered: bool) -> Self {
         // Keep duration, the state mark, end and name at 20 columns.
         // Add fields in order so none disappears as the window grows.
         let (mut app, mut pid) = (3, 0);
@@ -314,7 +317,11 @@ impl Table {
         .into_iter()
         .filter(|(_, cells)| *cells > 0)
         .collect();
-        Self { columns, gap }
+        Self {
+            columns,
+            gap,
+            filtered,
+        }
     }
 
     fn line(&self, row: Option<&Pause>, view: &View<'_>, ctx: &ViewContext) -> Line<'static> {
@@ -328,6 +335,9 @@ impl Table {
                 Field::Time => ("TIME↓", Align::Right),
                 Field::Kind => (if width == 1 { "" } else { "PAUSE" }, Align::Left),
                 Field::End => ("END", Align::Right),
+                // At the last page of a long list the range and Tab can
+                // take every spare cell of the title. The column has seven.
+                Field::Agent if self.filtered => ("MATCHES", Align::Left),
                 Field::Agent => ("AGENT", Align::Left),
                 Field::Now => ("AT SCAN", Align::Left),
                 Field::App => ("APP", Align::Left),
