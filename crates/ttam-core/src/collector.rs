@@ -3913,14 +3913,14 @@ mod tests {
         home: &std::path::Path,
         agents: &[Agent],
         processes: &[ProcessInfo],
+        held: &Held,
         at_ms: u64,
     ) -> Vec<String> {
-        let held = Held::default();
         let paused = t3_code.paused(
             Some(home),
             agents,
             history.parks(),
-            history.holds_hosted(&held),
+            history.holds_hosted(held),
             processes,
             &mut Vec::new(),
         );
@@ -3935,7 +3935,7 @@ mod tests {
             &mut HashMap::new(),
             false,
         );
-        history.observe(agents, at_ms, false, &held, &paused);
+        history.observe(agents, at_ms, false, held, &paused);
         let helpers = snapshot.helpers.into_iter();
         helpers
             .map(|h| format!("{} · {}", h.label, h.detail.unwrap_or_default()))
@@ -3964,7 +3964,15 @@ mod tests {
                 .chain(agents.iter().map(cli))
                 .collect();
             let (state, history) = (&mut t3_code, &mut history);
-            let helpers = t3_pass(state, history, home.path(), agents, &processes, at_ms);
+            let helpers = t3_pass(
+                state,
+                history,
+                home.path(),
+                agents,
+                &processes,
+                &Held::default(),
+                at_ms,
+            );
             (helpers, lifecycle(history))
         };
         let both = [lead, delegate.clone()];
@@ -3987,6 +3995,55 @@ mod tests {
         let late = 3 * GRACE.as_millis() as u64;
         assert_eq!(pass(&[], late), (vec![], ended.clone()));
         assert_eq!(pass(&[back], late + 1), (vec![], ended));
+    }
+
+    #[test]
+    fn a_held_process_hides_its_own_thread_but_not_an_unrelated_handoff() {
+        use crate::providers::t3_code::tests::{database, process};
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join(".t3/userdata");
+        std::fs::create_dir_all(&folder).unwrap();
+        database(&folder);
+        let lead = t3_row("lead", "lead-session", 30, RowKind::Session);
+        let delegate = t3_row("delegate", "claude-session", 20, RowKind::Session);
+        let other = t3_row("other", "other-session", 40, RowKind::Session);
+        let host = process(10, 1, None, "C:/Programs/T3 Code/T3 Code (Beta).exe");
+        let (mut t3, mut history) = (T3Code::default(), History::default());
+        let mut pass = |agents: &[Agent], unseen: Option<&Agent>, at_ms| {
+            let mut held = Held::default();
+            if let Some(row) = unseen {
+                held.processes.insert(row.owner);
+                held.read.insert(row.home_id.clone());
+            }
+            let processes: Vec<_> =
+                std::iter::once(host.clone())
+                    .chain(agents.iter().chain(unseen).map(|row| {
+                        process(row.owner.pid, row.owner.started, Some(10), "claude.exe")
+                    }))
+                    .collect();
+            let mut helpers = t3_pass(
+                &mut t3,
+                &mut history,
+                home.path(),
+                agents,
+                &processes,
+                &held,
+                at_ms,
+            );
+            assert_eq!(lifecycle(&history), []);
+            helpers.retain(|label| label.contains("T3 Code thread"));
+            helpers
+        };
+        let all = [lead, delegate, other];
+        assert!(pass(&all, None, 1).is_empty());
+        // The lead might still have a row. Its delegate cannot make it a helper.
+        assert!(pass(&all[1..], Some(&all[0]), 2).is_empty());
+        // Now the lead is gone and only the unrelated process is uncertain.
+        assert_eq!(
+            pass(&all[1..2], Some(&all[2]), 3),
+            ["T3 Code thread · waiting for 1 delegate"]
+        );
+        assert!(pass(&all, None, 4).is_empty());
     }
 
     /// The threads a T3 Code process hosts are one helper of it, with its
