@@ -10,12 +10,6 @@ far as its sessions and limits can be observed truthfully. What TTAM does today 
 
 These wait for nothing.
 
-### Known defects
-
-- **Events from a row that was unreadable for one pass.** A registration that cannot be read for
-  one pass gives `ended` and then a second `started`. A row whose evidence is missing should be
-  held, not ended.
-
 ### Actions on rows
 
 Rows will list the actions they allow in an additive `actions` field. Actions stay separate
