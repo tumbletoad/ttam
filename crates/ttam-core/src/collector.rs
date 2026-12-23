@@ -540,14 +540,15 @@ impl Parked {
         if waiting.is_none() && !paused.hosts.contains(&self.waiting.host) {
             return false;
         }
+        let mut active = waiting.is_some() || paused.resuming.contains(&self.waiting.thread);
         if paused.fresh {
             self.refresh_delegates(waiting, paused);
-        }
-        let active = waiting.is_some()
-            || paused.resuming.contains(&self.waiting.thread)
-            || !self.waiting.delegates.is_disjoint(&paused.unread);
-        if active && paused.fresh {
-            self.confirmed_ms = at_ms;
+            // Only a fresh read checks the remembered links. An unread
+            // delegate by itself says nothing about the lead's current turn.
+            active |= !self.waiting.delegates.is_empty();
+            if active {
+                self.confirmed_ms = at_ms;
+            }
         }
         active || at_ms.saturating_sub(self.confirmed_ms) < GRACE.as_millis() as u64
     }
