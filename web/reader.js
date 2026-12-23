@@ -17,7 +17,6 @@ import { documents, refs } from "./wire-schema.js";
  * @property {readonly (string | number | boolean | null)[]} [enum]
  * @property {Readonly<Record<string, SchemaNode>>} [properties]
  * @property {readonly string[]} [required]
- * @property {SchemaNode} [additionalProperties]
  * @property {SchemaNode} [items]
  * @property {number} [minItems]
  * @property {number} [maxItems]
@@ -277,24 +276,13 @@ function object(node, value, path) {
   for (const name of node.required ?? []) {
     if (!Object.hasOwn(value, name)) return fail(path, `missing field ${name}`);
   }
-  const properties = node.properties ?? {};
-  const extra = node.additionalProperties;
-  // Keys of a map come from the server, so "__proto__" must stay a key.
   /** @type {Record<string, unknown>} */
-  const copy = extra === undefined ? {} : Object.create(null);
-  for (const [key, sub] of Object.entries(properties)) {
+  const copy = {};
+  for (const [key, sub] of Object.entries(node.properties ?? {})) {
     if (!Object.hasOwn(value, key)) continue;
     const result = check(sub, value[key], `${path}.${key}`);
     if (!result.ok) return result;
     copy[key] = result.value;
-  }
-  if (extra !== undefined) {
-    for (const [key, item] of Object.entries(value)) {
-      if (Object.hasOwn(properties, key)) continue;
-      const result = check(extra, item, `${path}[${JSON.stringify(key)}]`);
-      if (!result.ok) return result;
-      copy[key] = result.value;
-    }
   }
   return { ok: true, value: copy };
 }

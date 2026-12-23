@@ -2,8 +2,8 @@
 //! snapshot, as `Setup` in web/api.schema.json says.
 
 use crate::config::Config;
+use crate::ui::{Legend, LiveUsage};
 use serde::Serialize;
-use serde::ser::{SerializeMap, Serializer};
 use ttam_core::machine::lines::{BUILD, Hello};
 use ttam_core::model::Provider;
 
@@ -16,32 +16,13 @@ struct Setup<'a> {
     quiet_after_ms: u64,
     /// The user home, which the terminal view shortens paths by.
     home: Option<String>,
-    live_usage: LiveUsage,
+    /// Whether the collector asks for account usage, in words.
+    live_usage: String,
+    legend: Legend,
     providers: Vec<ProviderInfo>,
     /// Whether this system can stop a process gracefully, so the page can
     /// offer a forced stop beside it.
     graceful: bool,
-}
-
-struct LiveUsage(crate::ui::LiveUsage);
-
-impl Serialize for LiveUsage {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct Enabled<'a>(&'a crate::ui::LiveUsage);
-        impl Serialize for Enabled<'_> {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let mut map = serializer.serialize_map(Some(Provider::COUNT))?;
-                for provider in Provider::ALL {
-                    map.serialize_entry(provider.id(), &self.0.off[provider].is_none())?;
-                }
-                map.end()
-            }
-        }
-        let mut map = serializer.serialize_map(Some(2))?;
-        map.serialize_entry("on", &self.0.on)?;
-        map.serialize_entry("enabled", &Enabled(&self.0))?;
-        map.end()
-    }
 }
 
 #[derive(Serialize)]
@@ -76,7 +57,8 @@ fn answer_of(config: &Config, demo: bool, graceful: bool, build: Option<&str>) -
         stale_after_ms: crate::ui::stale_after(config.settings.interval),
         quiet_after_ms: crate::ui::QUIET_AFTER_MS,
         home,
-        live_usage: LiveUsage(crate::ui::LiveUsage::of(config)),
+        live_usage: LiveUsage::of(config, demo).page_text(),
+        legend: Legend::new(),
         providers: Provider::ALL
             .into_iter()
             .map(|provider| {
@@ -164,18 +146,14 @@ mod tests {
         assert_eq!(value["quiet_after_ms"], 900_000);
         let hello: Value = serde_json::from_str(&ttam_core::machine::lines::hello()).unwrap();
         assert_eq!(value["hello"], hello, "the hello of `ttam query`");
-        assert_eq!(value["live_usage"]["on"], false);
-        // One entry per provider, so a new provider reaches the page without
-        // a change here. The parsed switches come sorted by name.
-        let ids: Vec<&str> = Provider::ALL.iter().map(|p| p.id()).collect();
-        let enabled = value["live_usage"]["enabled"].as_object().unwrap();
-        let mut sorted = ids.clone();
-        sorted.sort_unstable();
+        assert_eq!(value["live_usage"], "off: the demo has no account to ask");
         assert_eq!(
-            enabled.keys().map(String::as_str).collect::<Vec<_>>(),
-            sorted
+            value["legend"]["states"][1],
+            json!({"mark": "◆", "word": "waiting", "role": "yellow", "text": "waiting for you (approval or input)"})
         );
-        assert!(enabled.values().all(|on| on == &json!(true)));
+        // One entry per provider, so a new provider reaches the page without
+        // a change here.
+        let ids: Vec<&str> = Provider::ALL.iter().map(|p| p.id()).collect();
         let providers = value["providers"].as_array().unwrap();
         let listed: Vec<&str> = providers
             .iter()
@@ -217,16 +195,18 @@ mod tests {
             value["home"].as_str(),
             home.as_ref().and_then(|home| home.to_str())
         );
-        assert_eq!(value["live_usage"]["on"], true);
-        assert_eq!(value["live_usage"]["enabled"]["codex"], false);
-        assert_eq!(value["live_usage"]["enabled"]["claude"], true);
+        assert_eq!(
+            value["live_usage"],
+            "on: private Claude, Antigravity, Cursor and Grok account queries (no model calls); Codex is off: usage = false in [codex]"
+        );
         let slow = setup(&config(Duration::from_secs(5), true, true), false);
         assert_eq!(slow["stale_after_ms"], 15_000);
         // Codex is asked by its program alone.
         let mut programs = config(Duration::from_secs(1), true, true);
         programs.settings.no_programs();
         let value = setup(&programs, false);
-        assert_eq!(value["live_usage"]["enabled"]["codex"], false);
-        assert_eq!(value["live_usage"]["enabled"]["claude"], true);
+        let live = value["live_usage"].as_str().unwrap();
+        assert!(live.starts_with("on: private Claude, "), "{live}");
+        assert!(live.contains("; Codex is off: "), "{live}");
     }
 }
