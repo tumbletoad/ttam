@@ -527,6 +527,8 @@ fn run() -> Result<()> {
     ] {
         signal_hook::flag::register(signal, stop.clone())?;
     }
+    #[cfg(windows)]
+    stop_at_ctrl_break(&stop);
     let worker = if cli.demo {
         let shared = shared.clone();
         let stop = stop.clone();
@@ -558,6 +560,29 @@ fn run() -> Result<()> {
     };
     let outcome = panic::catch_unwind(AssertUnwindSafe(|| ui::run(shared, stop.clone(), options)));
     finish(outcome, worker, &stop)
+}
+
+/// Let Ctrl+Break set `stop`, as the signals do on Linux and macOS. Windows
+/// takes it for itself in raw mode too, and ends the process there and then.
+/// It still does so for a second one, when the view does not react.
+#[cfg(windows)]
+fn stop_at_ctrl_break(stop: &Arc<AtomicBool>) {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, SetConsoleCtrlHandler};
+
+    static STOP: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+    /// Whether it takes the event from Windows.
+    unsafe extern "system" fn handler(event: u32) -> i32 {
+        let first = || {
+            STOP.get()
+                .is_some_and(|stop| !stop.swap(true, Ordering::AcqRel))
+        };
+        (event == CTRL_BREAK_EVENT && first()).into()
+    }
+    STOP.get_or_init(|| stop.clone());
+    // SAFETY: the handler is a function, and what it uses lives as long as
+    // the process.
+    unsafe { SetConsoleCtrlHandler(Some(handler), 1) };
 }
 
 /// How long the end of the live view waits for the collection pass in

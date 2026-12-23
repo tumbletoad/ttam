@@ -29,9 +29,9 @@ updates with each collection. Use the arrow keys to scroll and `C` or Esc to ret
 On Windows the terminal's title counts who waits for you and who works, as the top bar does, so a
 tab or the task bar says it too: `2 waiting · 7 working · TTAM`. While a collection is late the
 title begins with `stale` and counts from the latest snapshot. The title from before comes back when
-TTAM ends. After a forced kill or Ctrl+Break, or in a tab whose SSH connection to a Windows machine
-was lost, the last count stays until the shell or you set another title. On Linux and macOS TTAM
-leaves the title alone, because not every terminal there can bring back the one from before.
+TTAM ends. After a forced kill, or in a tab whose SSH connection to a Windows machine was lost, the
+last count stays until the shell or you set another title. On Linux and macOS TTAM leaves the title
+alone, because not every terminal there can bring back the one from before.
 
 ### States
 
@@ -238,7 +238,7 @@ or verified), session ID or PID, in any order and without regard to case. Enter 
 and Esc clears it. Parents that do not match stay visible with dim names. Selection skips
 them and the count lists them separately when there is room.
 
-The live view also ends when its terminal closes, and on SIGTERM or SIGHUP.
+The live view also ends when its terminal closes, and on SIGTERM, SIGHUP or, on Windows, Ctrl+Break.
 
 `NO_COLOR` turns colours off. `--plain` prints a plain stream in an interactive terminal, and
 redirected output is one plain snapshot.
