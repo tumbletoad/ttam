@@ -23,7 +23,7 @@
  │ ⠼ working 10m   └─ Explore │ Stop       SIGKILL (forced)                              │  +3.1k     1s  Read        │ 
  │ ⠏ working  4m      └─ scou │                                                          │  +900      1s  Grep        │ 
  │ ◆ waiting 12m   sdk-docs-6 │  y  kill    any other key  cancel                        │  +2.2k    12m  playwright… │ 
- │ ○ idle          dev-72     ╰──────────────────────────────────────────────────────────╯             —              │ 
+ │ ◆ waiting 28m   dev-72     ╰──────────────────────────────────────────────────────────╯             —              │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00      host 7700 · 3 threads │ 
  │ ? unknown       Old migration plan                  gpt-6.1-sol·high              —                1d              │ 
  │ ○ idle          Debug Bluetooth pairing             gpt-6.1-sol·xhigh   ━━━━━   50k  12% +5.1k   3h57  shell       │ 
@@ -31,7 +31,7 @@
  │ ⠦ working  5m   └─ explorer · Map endpoints         gpt-6.1-sol·med     ━━━━━   33k   8%           4s  shell       │ 
  │ ❯ shell    3m   Release checklist                   gpt-6.1-sol·med     ━━━━━  372k  93%           1s  shell       │ 
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                     │ 
- │ ◆ waiting 50m   Garden planner                      gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  apply_patch │ 
+ │ ○ idle          Garden planner                      gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  apply_patch │ 
  │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                     │ 
  │ ○ idle          Fix the flaky upload test           gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command │ 
  │ ⠸ working  4m   Port the tile cache to Rust         gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command │ 
