@@ -459,11 +459,46 @@ fn widest(blocks: &[Block]) -> usize {
     (longest + 1 + OUT).max(SLOT) + LINE
 }
 
-/// Which blocks each column has, from top to bottom: the tallest first, each
-/// to the column that is the shortest so far, so that the pane takes few rows.
-/// Within a column, and from each column's first to the next one's, the blocks
-/// keep their order.
+/// Which blocks each column has, from top to bottom: in their order down one
+/// column and on in the next, where that takes no more rows than packing them.
 fn stacks(heights: &[usize], columns: usize) -> Vec<Vec<usize>> {
+    let packed = packed(heights, columns);
+    let most = [false, true].map(|rules| rows(&packed, heights, rules));
+    in_order(heights, columns, most).unwrap_or(packed)
+}
+
+/// The rows of the tallest column, with a rule between two blocks while `rules`.
+fn rows(stacks: &[Vec<usize>], heights: &[usize], rules: bool) -> usize {
+    let column = |blocks: &Vec<usize>| {
+        let rows = blocks.iter().map(|&block| heights[block]);
+        rows.sum::<usize>() + usize::from(rules) * blocks.len().saturating_sub(1)
+    };
+    stacks.iter().map(column).max().unwrap_or(0)
+}
+
+/// The blocks in their order, where that fits in columns of at most `most`
+/// rows, without the rules between blocks and with them. No column stays empty.
+fn in_order(heights: &[usize], columns: usize, most: [usize; 2]) -> Option<Vec<Vec<usize>>> {
+    let mut stacks: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut above = 0;
+    for (block, height) in heights.iter().enumerate() {
+        let later = columns.checked_sub(stacks.len())?;
+        let rules = stacks.last()?.len();
+        let fits = above + height <= most[0] && above + height + rules <= most[1];
+        if !fits || heights.len() - block <= later {
+            stacks.push(Vec::new());
+            above = 0;
+        }
+        stacks.last_mut()?.push(block);
+        above += height;
+    }
+    (stacks.len() == columns).then_some(stacks)
+}
+
+/// The tallest first, each to the column that is the shortest so far, so that
+/// the pane takes few rows. Within a column, and from each column's first to
+/// the next one's, the blocks keep their order.
+fn packed(heights: &[usize], columns: usize) -> Vec<Vec<usize>> {
     let mut tallest: Vec<usize> = (0..heights.len()).collect();
     tallest.sort_by_key(|&block| Reverse(heights[block]));
     let mut stacks = vec![(0, Vec::new()); columns];
@@ -509,11 +544,8 @@ impl PlanPane {
     /// The pane's height in rows, with its borders, and with the rules between
     /// the blocks of a column while `rules`.
     pub(super) fn height(&self, rules: bool) -> usize {
-        let column = |blocks: &Vec<usize>| {
-            let rows = blocks.iter().map(|&b| self.blocks[b].height(self.width));
-            rows.sum::<usize>() + usize::from(rules) * blocks.len().saturating_sub(1)
-        };
-        2 + self.columns.iter().map(column).max().unwrap_or(0)
+        let heights: Vec<usize> = self.blocks.iter().map(|b| b.height(self.width)).collect();
+        2 + rows(&self.columns, &heights, rules)
     }
 
     /// Draw the pane in `rect`, with a rule between two columns and, while
@@ -632,7 +664,11 @@ mod tests {
         // The demo's four accounts in three columns and in two.
         assert_eq!(stacks(&[5, 3, 4, 6], 3), [vec![0], vec![1, 2], vec![3]]);
         assert_eq!(stacks(&[5, 3, 4, 6], 2), [[0, 2], [1, 3]]);
-        assert_eq!(stacks(&[4; 5], 3), [vec![0, 3], vec![1, 4], vec![2]]);
+        // The whole order, where it costs no row and leaves no column empty.
+        assert_eq!(stacks(&[4; 5], 3), [vec![0, 1], vec![2, 3], vec![4]]);
+        assert_eq!(stacks(&[2, 2, 2, 9], 3), [vec![0, 1], vec![2], vec![3]]);
+        // In order the second column would have a rule more.
+        assert_eq!(stacks(&[5, 3, 2, 2], 2), [[0, 3], [1, 2]]);
         // Never more rows than with the blocks side by side in listed order.
         for count in 1..=6 {
             for code in 0..5_usize.pow(count) {
@@ -647,13 +683,14 @@ mod tests {
                         "{heights:?}: {stacks:?}"
                     );
                     assert!(stacks.iter().all(|s| s.is_sorted()) && stacks.is_sorted());
-                    let rows =
-                        |stack: &Vec<usize>| stack.iter().map(|&b| heights[b]).sum::<usize>();
-                    let bands = heights
-                        .chunks(columns)
-                        .map(|band| band.iter().max().unwrap());
-                    let rows = stacks.iter().map(rows).max().unwrap();
-                    assert!(rows <= bands.sum(), "{heights:?} in {columns}: {stacks:?}");
+                    let bands = heights.chunks(columns);
+                    let ruled = bands.len() - 1;
+                    let bands: usize = bands.map(|band| band.iter().max().unwrap()).sum();
+                    assert!(
+                        rows(&stacks, &heights, false) <= bands
+                            && rows(&stacks, &heights, true) <= bands + ruled,
+                        "{heights:?} in {columns}: {stacks:?}"
+                    );
                 }
             }
         }
