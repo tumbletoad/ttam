@@ -1755,9 +1755,8 @@ impl ClaudeCollector {
         }
         let first = self.turn == 1;
         if first {
-            // Before the first observation, runs without summaries and
-            // children with metadata need to share the same pool. Neither
-            // group has a previous reading to protect.
+            // Learn which files are competing before dividing opening
+            // bytes. On later scans keep the two rotating groups separate.
             if unread.len() > budget.files_left {
                 unread.sort_by_key(|unit| std::cmp::Reverse(unit.stamp().map(|(_, time)| time)));
             }
@@ -1772,6 +1771,7 @@ impl ClaudeCollector {
             let mut group = budget.part(bytes);
             let mut units = VecDeque::from(units);
             while !units.is_empty() {
+                let before_metadata = group.remaining;
                 let readers = self.readers(root, &mut units, &mut group, &mut tally, out);
                 let pending = units
                     .iter()
@@ -1779,11 +1779,12 @@ impl ClaudeCollector {
                     .take(group.files_left)
                     .map(Unit::read_len)
                     .sum();
-                share_bytes(
+                share_openings(
                     readers,
                     first,
                     &mut group,
                     pending,
+                    before_metadata,
                     |reader, share| match reader {
                         Reader::Native(child) => {
                             if let Some(candidate) =
@@ -1975,8 +1976,8 @@ impl ClaudeCollector {
         }))
     }
 
-    /// The journal, then each open member with an equal share of what
-    /// remains. A member needs a start without a matching result and a
+    /// Read the journal first, then share what remains among open members.
+    /// A member needs a start without a matching result and a
     /// transcript whose original header names this session and agent.
     #[allow(clippy::too_many_arguments)]
     fn run_unit(
@@ -2265,6 +2266,44 @@ impl Reader {
             Self::Run(run) => run.dir.join("journal.jsonl"),
         }
     }
+}
+
+/// A journal can reveal many more transcripts regardless of its length.
+/// On the first scan keep half the batch for runs without a summary. Runs
+/// found active through metadata share half of what remains with their
+/// members. Either group can use spare bytes and returns what it doesn't use.
+fn share_openings(
+    mut reads: Vec<(usize, Reader)>,
+    first: bool,
+    budget: &mut Budget,
+    pending_metadata: usize,
+    before_metadata: usize,
+    mut read: impl FnMut(Reader, &mut Budget),
+) {
+    if first {
+        for summarized in [false, true] {
+            let runs: Vec<_> = reads
+                .extract_if(.., |(_, reader)| {
+                    matches!(reader, Reader::Run(run) if run.summary.is_some() == summarized)
+                })
+                .collect();
+            if runs.is_empty() {
+                continue;
+            }
+            let protected = if summarized {
+                budget.remaining / 2
+            } else {
+                before_metadata / 2
+            };
+            let other: usize = reads.iter().map(|(bytes, _)| bytes).sum();
+            let spare = budget.remaining.saturating_sub(other + pending_metadata);
+            let given = protected.max(spare);
+            let mut opening = budget.part(given);
+            share_bytes(runs, first, &mut opening, 0, &mut read);
+            budget.settle(given, opening);
+        }
+    }
+    share_bytes(reads, first, budget, pending_metadata, read);
 }
 
 /// Meet short opening reads first. Offer each reader the larger of an
@@ -5230,6 +5269,23 @@ mod tests {
             .unwrap();
             members.join("journal.jsonl")
         }
+        fn run_after_result(
+            &self,
+            name: &str,
+            padding: usize,
+            members: &[(&str, u64, u64)],
+        ) -> PathBuf {
+            let mut journal = format!(
+                "{LAUNCHED}{}{}",
+                started("done"),
+                result("done").replace("ignored", &"x".repeat(padding))
+            );
+            for (id, _, _) in members {
+                journal.push_str(&started(id));
+            }
+            self.unsummarized(name, &journal, members)
+        }
+
         /// A run in the layout Claude Code 2.1.323 keeps while it runs: a
         /// journal and member files under `subagents/workflows/<run>/`, and no
         /// summary. Each member is (agent ID, first record, newest record).
@@ -6215,17 +6271,9 @@ mod tests {
             let f = Fixture::new();
             let dir = f.session.join("subagents");
             if members > 0 {
-                let mut journal = format!(
-                    "{LAUNCHED}{}{}",
-                    started("done"),
-                    result("done").replace("ignored", &"x".repeat(padding))
-                );
                 let ids: Vec<_> = (0..members).map(|i| format!("k{i:04}")).collect();
-                for id in &ids {
-                    journal.push_str(&started(id));
-                }
                 let entries: Vec<_> = ids.iter().map(|id| (id.as_str(), old, old)).collect();
-                f.unsummarized("run-one", &journal, &entries);
+                f.run_after_result("run-one", padding, &entries);
             }
             for i in 0..finished {
                 fs::write(
@@ -6261,6 +6309,128 @@ mod tests {
                 assert_eq!(child.activity, Activity::Working);
             }
         }
+    }
+
+    #[test]
+    fn opening_native_tails_leave_room_for_the_journal_and_its_members() {
+        let now = 1_700_000_000_000;
+        let old = now - 20 * 60_000;
+        // The journal may be larger than the space left by full tail
+        // samples. Even a small journal can open many member transcripts.
+        for (writers, native, padding, members, summarized, pass) in [
+            (1, 8, 88_000, 16, false, 1),
+            (1, 8, 88_000, 16, true, 1),
+            (2, 4, 10_000, 3, false, 1),
+            (1, 8, 240_000, 3, false, 2),
+        ] {
+            let f = Fixture::new();
+            let mut procs = vec![f.process.clone()];
+            if writers == 2 {
+                procs.push(f.other_writer("00000000-2222-4333-8444-555555555555", 1, 0));
+            }
+            for i in 0..native {
+                let id = format!("n{i}");
+                f.native(&id, None, old, false);
+                let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
+                append(&path, &filler(old, 60_000));
+                append(&path, &filler(old, 56_000));
+                append(&path, &filler(now - 1000, 4000));
+            }
+            let ids: Vec<_> = (0..members).map(|i| format!("m{i}")).collect();
+            let entries: Vec<_> = ids.iter().map(|id| (id.as_str(), old, old)).collect();
+            let path = f.run_after_result("run-one", padding, &entries);
+            if summarized {
+                let dir = f.session.join("workflows");
+                fs::create_dir_all(&dir).unwrap();
+                fs::write(
+                    dir.join("run-one.json"),
+                    json!({"runId":"run-one","status":"running","startTime":old}).to_string(),
+                )
+                .unwrap();
+            }
+            for id in ids {
+                let log = path.parent().unwrap().join(format!("agent-{id}.jsonl"));
+                if members == 3 {
+                    append(&log, &filler(old, 19_000));
+                }
+                append(&log, &filler(now - 1000, 1000));
+            }
+            let mut collector = ClaudeCollector::new();
+            if pass == 2 {
+                collector.collect_with(&f.home, &procs, &[], now);
+            }
+            let result = collector.collect_with(&f.home, &procs, &[], now + (pass - 1) * 1000);
+            let fresh = result
+                .agents
+                .iter()
+                .filter(|a| a.child_id.is_some() && a.last_activity_ms == Some(now - 1000))
+                .count();
+            assert_eq!(
+                fresh,
+                native + members,
+                "{writers} writers, {padding} padding"
+            );
+        }
+    }
+
+    #[test]
+    fn medium_records_fit_once_the_small_siblings_return_their_spare_bytes() {
+        let f = Fixture::new();
+        let now = 1_700_000_000_000;
+        let old = now - 20 * 60_000;
+        // Full readings of all ten larger transcripts do not fit. The
+        // medium one fits once shorter siblings have returned their bytes.
+        for i in 0..18 {
+            let id = format!("k{i:04}");
+            f.native(&id, None, old, false);
+            let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
+            let bytes = match i {
+                1 => 44_000,
+                10.. => 100,
+                _ => 55_000,
+            };
+            append(&path, &filler(now - 1000, bytes));
+        }
+        let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
+        let medium = result
+            .agents
+            .iter()
+            .find(|a| a.child_id.as_deref() == Some("k0001"))
+            .unwrap();
+        assert_eq!(medium.last_activity_ms, Some(now - 1000));
+    }
+
+    #[test]
+    fn a_journal_too_long_to_finish_yields_to_one_that_fits() {
+        let f = Fixture::new();
+        let now = 1_700_000_000_000;
+        let old = now - 20 * 60_000;
+        // A journal can never take a tail sample. Two exceed the per-file
+        // limit, but the smaller one can finish on the first scan.
+        for (run, id, padding) in [
+            ("run-a", "small", 145_000),
+            ("run-b", "large", 300_000),
+            ("run-c", "larger", 300_000),
+        ] {
+            f.run_after_result(run, padding, &[(id, old, now - 1000)]);
+        }
+        let mut collector = ClaudeCollector::new();
+        let result = collector.collect_with(&f.home, std::slice::from_ref(&f.process), &[], now);
+        assert!(
+            result
+                .agents
+                .iter()
+                .any(|a| a.child_id.as_deref() == Some("small"))
+        );
+        let result = collector.collect_with(&f.home, &[f.process], &[], now + 1000);
+        assert_eq!(
+            result
+                .agents
+                .iter()
+                .filter(|a| a.kind == RowKind::WorkflowAgent)
+                .count(),
+            3
+        );
     }
 
     #[test]
@@ -8971,6 +9141,33 @@ mod tests {
         assert!(writer_rank(&older) < writer_rank(&newer));
         older.registration.as_mut().unwrap().started_at = Some(Scalar::Number(4000));
         assert!(writer_rank(&older) > writer_rank(&newer));
+    }
+
+    #[test]
+    fn a_cut_record_after_the_opening_does_not_hide_new_output() {
+        let f = Fixture::new();
+        f.native("small", None, 2000, false);
+        let path = f.session.join("subagents/agent-small.jsonl");
+        let mut stream = Stream::new(StreamKind::Transcript);
+        let mut out = ProviderResult::default();
+        stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+
+        // A later attachment can have a newer date than the model call
+        // that is still arriving. It cannot date the opening history.
+        append(&path, &filler(3000, 60_000));
+        append(&path, &filler(3000, 10_000));
+        append(&path, &filler(6000, 4000));
+        let mut startup = roomy_startup();
+        startup.history.remaining = 0;
+        let mut budget = Budget {
+            remaining: 512,
+            ..Budget::default()
+        };
+        stream.update_scoped(&path, &mut budget, &mut startup, &mut out);
+        stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+        append(&path, &call("new", 5000, "test-model", 100));
+        stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+        assert_eq!(stream.data().usage.output_since_start, Some(10));
     }
 
     #[test]
