@@ -73,6 +73,9 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
   process was stopped, nor since when Claude's subagents and Antigravity's sessions are in a state.
   So these show no time for a state that can have begun unseen, such as before TTAM opened, and
   never in `--once`.
+- **LAST ACTIVITY** turns orange for a working session once nothing was recorded of it, nor of its
+  subagents, for 15 minutes; so does `last` in DETAILS. The session may run a long command, hang or
+  wait for an approval that its provider does not record.
 - **SURFACE** says where a session runs, such as `T3 Code`, `VS Code`, `SDK`, `exec`, `CLI` or
   `app-server`, or `—` while unknown (see [Surface](#surface)). A subagent shows one only when it
   differs from its parent's. The column is left out when no row has a surface.

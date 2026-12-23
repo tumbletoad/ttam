@@ -20,5 +20,5 @@
  │ ← →          in full DETAILS, compare the previous or next matching session                    │ 
  │ R            hosts and helpers by CPU. Tab for memory. R or Esc returns                        │ 
  │ p            show or hide PLAN, the account usage                                              │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 81 ↓ ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 84 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  

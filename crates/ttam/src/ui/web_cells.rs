@@ -710,6 +710,35 @@ fn edges() -> Snapshot {
             }),
         ));
     }
+    // LAST of working sessions, silent for long and just not, and of those
+    // whose subagent is silent too, is of unknown age, or has one that is not.
+    let silent: [(&str, Option<&str>, Activity, Option<u64>); 10] = [
+        ("alone", None, Activity::Working, Some(QUIET_AFTER_MS)),
+        ("not-yet", None, Activity::Working, Some(QUIET_AFTER_MS - 1)),
+        ("idle", None, Activity::Idle, Some(QUIET_AFTER_MS)),
+        ("both", None, Activity::Working, Some(QUIET_AFTER_MS)),
+        (
+            "both-1",
+            Some("both"),
+            Activity::Working,
+            Some(QUIET_AFTER_MS),
+        ),
+        ("undated", None, Activity::Working, Some(QUIET_AFTER_MS)),
+        ("undated-1", Some("undated"), Activity::Working, None),
+        ("deep", None, Activity::Working, Some(QUIET_AFTER_MS)),
+        ("deep-1", Some("deep"), Activity::Idle, Some(QUIET_AFTER_MS)),
+        ("deep-2", Some("deep-1"), Activity::Working, Some(1_000)),
+    ];
+    for (id, parent, activity, last) in silent {
+        rows.push((
+            format!("edge-silent-{id}"),
+            Box::new(move |a, _| {
+                a.parent_id = parent.map(|parent| format!("edge-silent-{parent}"));
+                a.activity = activity;
+                a.last_activity_ms = last.map(ago);
+            }),
+        ));
+    }
     // CONTEXT at each rounding of its share, its colour and its meter, with
     // token counts and output deltas at each unit's edge.
     let contexts: [(u64, u64, u64); 14] = [
