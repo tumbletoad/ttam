@@ -545,6 +545,13 @@ fn launched_by(child: u64, parent: std::io::Result<Option<u64>>) -> bool {
     matches!(parent, Ok(Some(created)) if created < child)
 }
 
+pub(crate) fn codex_candidates(processes: &[ProcessInfo]) -> impl Iterator<Item = ProcessKey> {
+    processes
+        .iter()
+        .filter(|process| provider_for_process(process) == Some(Provider::Codex))
+        .map(|process| process.key)
+}
+
 /// The exact owners of the home's Codex sessions. Once `stop` is set the
 /// answer may be incomplete: Windows asks the kernel once per writer lock,
 /// at most a pass's share of them in the order `rotation` keeps, and checks
@@ -564,17 +571,25 @@ pub fn codex_owners(
     }
     #[cfg(windows)]
     {
-        windows::codex_owners(home, processes, missed, rotation, stop)
+        const MAX_WRITER_RESOURCES: usize = 256;
+        windows::codex_owners(
+            home,
+            processes,
+            missed,
+            rotation,
+            stop,
+            MAX_WRITER_RESOURCES,
+        )
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = (home, processes, missed, rotation, stop);
         OwnershipResult {
-            owners: vec![],
             diagnostics: vec![Diagnostic::warning(
                 "codex ownership",
                 "Native session ownership is unsupported on this operating system.",
             )],
+            ..OwnershipResult::default()
         }
     }
 }
@@ -2557,6 +2572,46 @@ pub(crate) mod tests {
             .collect();
         println!("holding");
         let _ = std::io::stdin().read_line(&mut String::new());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_partial_writer_scan_cannot_certify_a_process_as_exclusive() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home {
+            path: dir.path().into(),
+            label: "synthetic".into(),
+            origin: crate::model::Origin::Named,
+        };
+        let locks = dir.path().join("thread-writer-locks");
+        std::fs::create_dir(&locks).unwrap();
+        let paths = [1, 2].map(|n| {
+            let path = locks.join(format!("019a0000-0000-7000-8000-00000000000{n}.lock"));
+            std::fs::write(&path, "").unwrap();
+            path
+        });
+        let holder = Holder::start(&[&paths[0], &paths[1]]);
+        let mut cli = process("codex.exe", &[]);
+        cli.key = holder.key();
+        let mut rotation = Rotation::default();
+        let mut scan = |limit| {
+            windows::codex_owners(
+                &home,
+                std::slice::from_ref(&cli),
+                &Missed::default(),
+                &mut rotation,
+                &AtomicBool::new(false),
+                limit,
+            )
+        };
+        for _ in 0..2 {
+            let partial = scan(1);
+            assert_eq!(partial.owners.len(), 1);
+            assert_eq!(partial.unchecked_owners, [cli.key].into());
+        }
+        let full = scan(2);
+        assert_eq!(full.owners.len(), 2);
+        assert!(full.unchecked_owners.is_empty());
     }
 
     /// `program` copied to `dir` as `agy`, started with `args`, once it
