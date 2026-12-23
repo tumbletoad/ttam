@@ -9,7 +9,7 @@ use std::{
     panic::{self, AssertUnwindSafe},
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
@@ -21,7 +21,7 @@ use ttam::{
     ui::{self, UiOptions},
 };
 use ttam_core::{
-    collector::{Collector, start_worker},
+    collector::{Collector, LatestSnapshot, start_worker},
     demo,
     live_usage::Admission,
     model::Snapshot,
@@ -514,11 +514,11 @@ fn run() -> Result<()> {
         demo: cli.demo,
         watch: Arc::clone(&watch),
     };
-    let shared = Arc::new(Mutex::new(if cli.demo {
+    let shared = LatestSnapshot::new(if cli.demo {
         demo::snapshot()
     } else {
         Snapshot::empty()
-    }));
+    });
     let stop = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
     for signal in [
@@ -543,10 +543,12 @@ fn run() -> Result<()> {
                     continue;
                 }
                 start = Instant::now();
-                let Ok(mut snapshot) = shared.lock() else {
+                let updated = shared.current().and_then(|snapshot| {
+                    shared.publish(demo::next_at(&snapshot, ttam_core::model::now_ms()))
+                });
+                if updated.is_err() {
                     return;
-                };
-                *snapshot = ttam_core::demo::next_at(&snapshot, ttam_core::model::now_ms());
+                }
             }
         })
     } else {
