@@ -7648,7 +7648,9 @@ mod tests {
         for start in [
             calls.clone() + &long(3),
             calls.clone() + &compaction + &long(5),
-            // Only the compaction, which it looks back for, tells their age.
+            // Further back than it looks.
+            calls.clone() + &long(3).repeat(55),
+            // Only the compaction, which it looks back for, is newer.
             calls.clone() + &compaction + &long(1),
         ] {
             for id in ["b", "c"] {
