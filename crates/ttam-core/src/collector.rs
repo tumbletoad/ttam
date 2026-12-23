@@ -4608,6 +4608,35 @@ mod tests {
     }
 
     #[test]
+    fn a_confirmed_link_renews_grace_even_while_both_homes_are_unreadable() {
+        let both = [
+            t3_row("lead", "lead-session", 30, RowKind::Session),
+            Agent {
+                home_id: "another".into(),
+                ..t3_row("delegate", "claude-session", 20, RowKind::Session)
+            },
+        ];
+        let grace = GRACE.as_millis() as u64;
+        let mut handoff = Handoff::new();
+        let quiet = (vec![], vec![]);
+        assert_eq!(handoff.pass(&both, None, 1), quiet);
+        assert_eq!(handoff.pass(&both[1..], None, 2).0.len(), 1);
+        handoff.unread_homes = both.iter().map(|row| row.home_id.clone()).collect();
+        for at in [grace, 2 * grace] {
+            assert_eq!(handoff.pass(&[], None, at), quiet);
+        }
+        // The lead's home comes back just as T3 Code stops answering.
+        // A cached answer cannot push the last confirmation forward.
+        handoff.unread_homes.remove(&both[0].home_id);
+        handoff.update("PRAGMA journal_mode = DELETE");
+        assert_eq!(handoff.pass(&[], None, 2 * grace + 500), quiet);
+        crate::providers::t3_code::tests::expire_answer(&mut handoff.state);
+        assert_eq!(handoff.pass(&[], None, 3 * grace - 1), quiet);
+        let ended = (EventKind::Ended, both[0].id.clone(), 3 * grace);
+        assert_eq!(handoff.pass(&[], None, 3 * grace), (vec![], vec![ended]));
+    }
+
+    #[test]
     fn an_unreadable_delegate_cannot_extend_a_handoff_without_a_t3_code_answer() {
         let both = [
             t3_row("lead", "lead-session", 30, RowKind::Session),
