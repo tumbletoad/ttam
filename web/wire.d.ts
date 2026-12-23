@@ -109,6 +109,9 @@ export type Usage = {
   readonly context_observed_at_ms: NullableSafeUInt;
   /** Output tokens observed since this TTAM process first saw the row. */
   readonly output_since_start: NullableSafeUInt;
+  /** Output tokens of the last hour, counted since output_counted_since_ms, with those of the row's subagents. */
+  readonly output_last_hour: NullableSafeUInt;
+  readonly output_counted_since_ms: NullableSafeUInt;
   readonly context_capacity_source: NullableString;
 };
 
