@@ -27,12 +27,24 @@ const CODEX_AUTH_MAX: usize = 64 * 1024;
 /// three, and so is A, unnamed, A.
 /// Unique within one [`SignIns`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Generation(u64);
+pub struct Generation {
+    number: u64,
+    named: bool,
+}
 
-#[cfg(test)]
 impl Generation {
-    pub(crate) fn synthetic(n: u64) -> Self {
-        Self(n)
+    /// Whether all that was read for it is of one account. A sign-in that
+    /// names none can change to another account unseen.
+    pub(crate) fn is_one_account(self) -> bool {
+        self.named
+    }
+
+    #[cfg(test)]
+    pub(crate) fn synthetic(number: u64) -> Self {
+        Self {
+            number,
+            named: true,
+        }
     }
 }
 
@@ -437,7 +449,10 @@ impl SignIns {
                 *generations += 1;
                 Known {
                     account,
-                    generation: Generation(*generations),
+                    generation: Generation {
+                        number: *generations,
+                        named: matches!(account, Account::Named(_)),
+                    },
                     // A switch is dated when a check finds it: a record that
                     // names no account and was written before may be the
                     // previous account's.

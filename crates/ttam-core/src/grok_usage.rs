@@ -199,6 +199,7 @@ fn billing(body: &[u8], observed_at_ms: u64) -> Result<Vec<UsageWindow>, Failure
         resets_at_ms: end,
         limited: None,
         observed_at_ms,
+        earlier: None,
     };
     let account = share(config.credit_usage_percent);
     let products: Vec<(String, f64)> = config
