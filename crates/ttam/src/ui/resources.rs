@@ -410,6 +410,80 @@ impl Table {
     }
 }
 
+/// What the heading adds: how many processes there are, what they use
+/// together and the memory of hosts idle for long, as far as it fits.
+fn sums(rows: &[Process<'_>], s: &Snapshot, room: usize, t: Theme) -> Vec<Seg> {
+    let hosts = plural(s.resources.len(), "host", "hosts");
+    let helpers = plural(s.helpers.len(), "helper", "helpers");
+    let counts = format!(" · {hosts}, {helpers}");
+    if tw(&counts) > room {
+        return vec![];
+    }
+    // Sum hosts in snapshot order, then helpers. Ranking first could
+    // change the rounded total when switching between CPU and memory.
+    let total = total_cpu(rows.iter().map(|p| p.cpu));
+    let (mut mem, mut idle, mut idle_mem) = (0u64, 0, 0u64);
+    for row in rows {
+        mem = mem.saturating_add(row.memory);
+        if row.state.is_some_and(HostState::long_idle) {
+            idle += 1;
+            idle_mem = idle_mem.saturating_add(row.memory);
+        }
+    }
+    let totals = format!(" · CPU {} · MEM {}", cpu_text(total), bytes(mem));
+    if tw(&counts) + tw(&totals) > room {
+        return vec![seg(counts, t.s(Role::Subtle))];
+    }
+    // The dashboard sums hosts alone. Make the wider scope explicit
+    // where both totals can appear on the same screen.
+    let all = format!(" · all {hosts} + {helpers}");
+    let combined = !s.resources.is_empty() && !s.helpers.is_empty();
+    let counts = if combined && tw(&all) + tw(&totals) <= room {
+        all
+    } else {
+        counts
+    };
+    let room = room - tw(&counts) - tw(&totals);
+    let mut sums = vec![seg(counts, t.s(Role::Subtle)), seg(totals, t.s(Role::Dim))];
+    let hosts = plural(idle, "host", "hosts");
+    let idles = format!(" · idle over 1h: {hosts}, {}", bytes(idle_mem));
+    if idle > 0 && tw(&idles) <= room {
+        sums.push(seg(idles, t.s(Role::Dim)));
+    }
+    sums
+}
+
+/// The list with nothing cut, for the browser page's tests.
+#[cfg(test)]
+pub(super) struct Whole {
+    pub sums: Vec<Seg>,
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Vec<Seg>>>,
+}
+
+#[cfg(test)]
+pub(super) fn whole(view: &View<'_>, order: Order, ctx: &ViewContext) -> Whole {
+    const WIDTH: usize = 1_000;
+    let mut rows = processes(view);
+    let sums = sums(&rows, view.s, WIDTH, ctx.theme);
+    let table = Table::new(&rows, order, WIDTH);
+    rank(&mut rows, order);
+    let columns = table.columns.iter();
+    let cells = |p| {
+        columns
+            .clone()
+            .map(|&(col, width)| table.cell(p, col, width, ctx))
+    };
+    Whole {
+        sums,
+        columns: columns
+            .clone()
+            .map(|&(col, width)| table.heading(col, width, ctx.theme)[0].text.to_string())
+            .collect(),
+        rows: rows.iter().map(|p| cells(p).collect()).collect(),
+    }
+}
+
 pub(super) fn draw(
     buf: &mut Buffer,
     rect: Rect,
@@ -438,57 +512,27 @@ pub(super) fn draw(
         );
         return;
     }
-    // Sum hosts in snapshot order, then helpers. Ranking first could
-    // change the rounded total when switching between CPU and memory.
     let table = Table::new(&rows, order, width);
     let mut title = card_title(t, "RESOURCES", None);
-    let hosts = plural(s.resources.len(), "host", "hosts");
-    let helpers = plural(s.helpers.len(), "helper", "helpers");
-    let counts = format!(" · {hosts}, {helpers}");
     // A short window puts the page number on this line. Reserve the
     // longest page even at the top so scrolling keeps the same totals.
     let page = format!("{}/{}", rows.len(), rows.len());
     let room = width
         .min(usize::from(rect.width).saturating_sub(page.len() + 1))
         .saturating_sub(width_of(&title));
-    if rect.width >= 48 && tw(&counts) <= room {
-        let total = total_cpu(rows.iter().map(|p| p.cpu));
-        let (mut mem, mut idle, mut idle_mem) = (0u64, 0, 0u64);
-        for row in &rows {
-            mem = mem.saturating_add(row.memory);
-            if row.state.is_some_and(HostState::long_idle) {
-                idle += 1;
-                idle_mem = idle_mem.saturating_add(row.memory);
-            }
-        }
-        let totals = format!(" · CPU {} · MEM {}", cpu_text(total), bytes(mem));
-        // The dashboard sums hosts alone. Make the wider scope explicit
-        // where both totals can appear on the same screen.
-        let all = format!(" · all {hosts} + {helpers}");
-        let combined = !s.resources.is_empty() && !s.helpers.is_empty();
-        let show_totals = tw(&counts) + tw(&totals) <= room;
-        let counts = if combined && tw(&all) + tw(&totals) <= room {
-            all
-        } else {
-            counts
-        };
-        let room = room.saturating_sub(tw(&counts) + tw(&totals));
-        title.push(seg(counts, t.s(Role::Subtle)));
-        if show_totals {
-            title.push(seg(totals, t.s(Role::Dim)));
-            let hosts = plural(idle, "host", "hosts");
-            let idles = format!(" · idle over 1h: {hosts}, {}", bytes(idle_mem));
-            if idle > 0 && tw(&idles) <= room {
-                title.push(seg(idles, t.s(Role::Dim)));
-            }
-        }
+    let sums = if rect.width < 48 {
+        vec![]
     } else {
+        sums(&rows, s, room, t)
+    };
+    if sums.is_empty() {
         title.push(seg(
             if width < 24 { " Tab" } else { " · Tab" },
             t.s(Role::Dim),
         ));
         title.push(seg(format!(" {}", order.other().label()), t.s(Role::Dim)));
     }
+    title.extend(sums);
     rank(&mut rows, order);
     let (area, win) = scroll_area(
         buf,

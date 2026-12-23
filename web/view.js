@@ -11,6 +11,7 @@ import { detailSections, detailsTitle } from "./details.js";
 import { helpSections } from "./help.js";
 import { pausesPane } from "./pauses.js";
 import { groupUsages, planPane } from "./plan.js";
+import { resourcesPane } from "./resources.js";
 import { NOTHING } from "./selection.js";
 import { timelinePane } from "./timeline.js";
 
@@ -40,6 +41,7 @@ import { timelinePane } from "./timeline.js";
  * @property {EventsText | null} events
  * @property {ReturnType<typeof timelinePane>} timeline Null without a row.
  * @property {ReturnType<typeof pausesPane>} pauses Null without a row.
+ * @property {ReturnType<typeof resourcesPane>} resources Null without a process.
  * @property {HelpersText | null} helpers Null without a helper process.
  * @property {CoverageText | null} coverage
  * @property {HelpText | null} help
@@ -65,7 +67,7 @@ const STATUS = {
  * @param {(ms: number) => number} offsetMinutes The local time's offset from UTC at an instant.
  * @param {Selection} [selection]
  * @param {boolean} [still] Whether nothing moves on its own, as under reduced motion.
- * @param {{ timeline?: boolean, pauses?: boolean }} [open] Which of these panes show more than their title.
+ * @param {{ timeline?: boolean, pauses?: boolean, resources?: boolean, order?: import("./resources.js").Order }} [open] Which of these panes show more than their title, and what RESOURCES is sorted by.
  * @returns {Text}
  */
 export function present(view, offsetMinutes, selection = NOTHING, still = false, open = {}) {
@@ -78,7 +80,7 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
   // The status says what the pass waits for, also before the first snapshot.
   const waiting = view.waiting ? ` The pass is ${waitingText(view.waiting, now_ms)}.` : "";
   /** @type {Text} */
-  const text = { version, state: view.state, status: `${STATUS[view.state]}${waiting}`, captured: "", bar: null, pane: null, plan: null, details: null, events: null, timeline: null, pauses: null, helpers: null, coverage: null, help: null, ids: [], waiting: [], stale: false };
+  const text = { version, state: view.state, status: `${STATUS[view.state]}${waiting}`, captured: "", bar: null, pane: null, plan: null, details: null, events: null, timeline: null, pauses: null, resources: null, helpers: null, coverage: null, help: null, ids: [], waiting: [], stale: false };
   if (setup !== null) text.help = { title: cardTitle("HELP", null), sections: helpSections(setup.legend) };
   if (line === null || setup === null) return text;
   const { snapshot } = line;
@@ -98,6 +100,7 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
     events: collected ? { title: cardTitle("EVENTS", null), lines: eventLines(snapshot, setup.providers, now_ms), empty: snapshot.events.length === 0 ? seg("No starts or exits since TTAM opened.", "shade") : null } : null,
     timeline: timelinePane(pane.table, open.timeline === true),
     pauses: pausesPane(pane.table, setup, open.pauses === true),
+    resources: collected ? resourcesPane(pane.table, setup.home, now_ms, open.order, open.resources === true) : null,
     helpers: collected && snapshot.helpers.length > 0 ? { title: cardTitle("HELPERS", "not counted as agents"), lines: helperLines(snapshot) } : null,
     coverage: collected ? { title: coverageTitle(snapshot), lines: coverageLines(snapshot, setup.providers, setup.interval_ms) } : null,
     ids,

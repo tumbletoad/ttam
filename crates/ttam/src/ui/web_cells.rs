@@ -1,7 +1,7 @@
 //! The web page's oracle: what the terminal view writes in the top bar, in
 //! every cell of the agents table, in PLAN's blocks, and in DETAILS, TIMELINE,
-//! PAUSES, EVENTS, HELPERS and COVERAGE, and around its confirmation to end a session, for
-//! the demo and for invented variants, drawn by the terminal's own functions
+//! PAUSES, RESOURCES, EVENTS, HELPERS and COVERAGE, and around its confirmation to end a
+//! session, for the demo and for invented variants, drawn by the terminal's own functions
 //! at a width where nothing is cut, and CONTEXT and LAST in their narrowest
 //! forms. The page's tests format the same snapshots and must write the same
 //! text in the same roles. Refresh with `TTAM_BLESS=1 cargo test web_cells`.
@@ -216,6 +216,10 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
             "short": timeline_value(&view, 20, t),
         },
         "pauses": pauses_value(&view, &ctx),
+        "resources": {
+            "cpu": resources_value(&view, resources::Order::Cpu, &ctx),
+            "mem": resources_value(&view, resources::Order::Memory, &ctx),
+        },
         "cards": cards_value(snapshot, &ctx, case.at_ms),
     })
 }
@@ -357,6 +361,18 @@ fn pauses_value(view: &View<'_>, ctx: &ViewContext) -> Value {
     })
 }
 
+/// RESOURCES in one order: what its heading adds, and the list.
+fn resources_value(view: &View<'_>, order: resources::Order, ctx: &ViewContext) -> Value {
+    let t = ctx.theme;
+    let whole = resources::whole(view, order, ctx);
+    let row = |cells: &Vec<Vec<Seg>>| cells.iter().map(|segs| segs_value(segs, t)).collect();
+    json!({
+        "sums": segs_value(&whole.sums, t),
+        "columns": whole.columns,
+        "rows": whole.rows.iter().map(row).collect::<Vec<Value>>(),
+    })
+}
+
 /// Pauses of every kind: open and over, before the hour and at the scan, one
 /// that a gap ended, shorter than a second, several at once, and three alike
 /// in length and end.
@@ -405,6 +421,49 @@ fn paused() -> Snapshot {
     }
     s.agents[0].project = Some(format!("{HOME}/notes"));
     s.agents[1].project = None;
+    s
+}
+
+/// Hosts in every state, of which one has been idle for exactly an hour, one
+/// for just less and one since a time not known, a shared host whose threads
+/// are all idle, two that use the same, a rate not known, and a helper of no
+/// provider.
+fn hosts() -> Snapshot {
+    let mut s = snapshot_at(NOW);
+    let states = [
+        (Activity::Idle, Some(3_600_000)),
+        (Activity::Idle, Some(3_599_999)),
+        (Activity::Idle, None),
+        (Activity::Unknown, Some(90_000)),
+        (Activity::Waiting, Some(700_000)),
+        (Activity::Suspended, Some(90_000_000)),
+    ];
+    let threads = [18_000_000, 7_200_000, 32_400_000].map(|ago| (Activity::Idle, Some(ago)));
+    let mut set = |shared: bool, states: &[(Activity, Option<u64>)]| {
+        let sessions = s
+            .agents
+            .iter_mut()
+            .filter(|agent| agent.parent_id.is_none());
+        let sessions = sessions.filter(|agent| (agent.owner.pid == 7700) == shared);
+        for (agent, &(activity, ago)) in sessions.zip(states) {
+            agent.activity = activity;
+            agent.activity_since_ms = ago.map(|ago| NOW - ago);
+        }
+    };
+    set(false, &states);
+    set(true, &threads);
+    let rates = [Some(312.5), Some(0.03), None, Some(2.5), Some(2.5)];
+    for (host, rate) in s.resources.iter_mut().zip(rates) {
+        host.cpu_percent = rate;
+        host.rss_bytes = if rate == Some(2.5) {
+            300 << 20
+        } else {
+            host.rss_bytes
+        };
+    }
+    s.resources[0].cpu_history = (0..14).map(|n| 900.0 - 50.0 * n as f32).collect();
+    s.helpers[0].provider = None;
+    s.helpers[0].detail = None;
     s
 }
 
@@ -1529,6 +1588,7 @@ fn snapshots() -> Vec<(&'static str, Snapshot)> {
         ("usage states", usage_states()),
         ("resolved", resolved()),
         ("every provider", every_provider()),
+        ("hosts", hosts()),
     ]);
     named
 }
@@ -1590,6 +1650,7 @@ fn cases() -> Vec<Case> {
         case("usage states", "usage states", NOW, 0),
         case("resolved", "resolved", NOW, 0),
         case("every provider", "every provider", NOW, 0),
+        case("hosts", "hosts", NOW, 0),
     ]
 }
 

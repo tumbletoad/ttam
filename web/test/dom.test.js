@@ -119,7 +119,7 @@ class Element {
   }
 }
 
-const PLACES = ["barLeft", "barRight", "agents", "pane", "planPane", "plan", "detailsPane", "detailsTitle", "details", "eventsPane", "eventsTitle", "events", "timelinePane", "timelineTitle", "timeline", "timelineLegend", "pausesPane", "pausesTitle", "pausesHead", "pauses", "helpersPane", "helpersTitle", "helpers", "coveragePane", "coverageTitle", "coverage", "helpPane", "helpTitle", "help"];
+const PLACES = ["barLeft", "barRight", "agents", "pane", "planPane", "plan", "detailsPane", "detailsTitle", "details", "eventsPane", "eventsTitle", "events", "timelinePane", "timelineTitle", "timeline", "timelineLegend", "pausesPane", "pausesTitle", "pausesHead", "pauses", "resourcesPane", "resourcesTitle", "resourcesHead", "resources", "helpersPane", "helpersTitle", "helpers", "coveragePane", "coverageTitle", "coverage", "helpPane", "helpTitle", "help"];
 
 /** A page of the demo, each snapshot changed by `change`. @param {(snapshot: any) => void} [change] */
 function page(change = () => {}) {
@@ -137,12 +137,12 @@ function page(change = () => {}) {
   const setup = readSetup(SETUP);
   assert.ok(setup.ok);
   /** @param {number} now @param {number} [generation] @param {import("../selection.js").Selection} [selection] @param {ReadonlySet<string>} [open] */
-  const show = (now, generation = 1, selection = NOTHING, open = new Set()) => {
+  const show = (now, generation = 1, selection = NOTHING, open = new Set(), order = /** @type {import("../resources.js").Order} */ ("cpu")) => {
     const body = JSON.parse(snapshotBody({ captured_at_ms: START_MS, generation }));
     change(body.snapshot);
     const line = readSnapshotAnswer(JSON.stringify(body));
     assert.ok(line.ok);
-    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection, false, { timeline: true, pauses: true }), selection, open);
+    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection, false, { timeline: true, pauses: true, resources: true, order }), selection, open);
   };
   const blank = () => dom.render(present({ state: "connecting", line: null, setup: setup.value, now_ms: START_MS }, () => 0), NOTHING);
   return { log, at: /** @type {Record<string, Element>} */ (at), show, blank, dom, setup: setup.value };
@@ -415,7 +415,7 @@ for (const at of CELLS.cases) {
     const shown = { ...setup, home: at.home, quiet_after_ms: at.quiet_after_ms };
     const pane = agentsPane(snapshot.value, shown, at.now_ms);
     const ids = pane.rows.flatMap((row) => (row.kind === "agent" ? [row.row_id] : []));
-    const text = { version: "", state: /** @type {const} */ ("live"), status: "", captured: "", bar: topBar(pane.table, shown, at.now_ms, () => 0), pane, plan: null, details: null, events: null, timeline: null, pauses: null, helpers: null, coverage: null, ids, stale: false };
+    const text = { version: "", state: /** @type {const} */ ("live"), status: "", captured: "", bar: topBar(pane.table, shown, at.now_ms, () => 0), pane, plan: null, details: null, events: null, timeline: null, pauses: null, resources: null, helpers: null, coverage: null, ids, stale: false };
     dom.render(text, NOTHING);
     const lines = drawn.agents.children.slice(1).filter((row) => row.className !== "empty");
     assert.deepEqual(
@@ -651,4 +651,27 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   assert.deepEqual(rows[1]?.children[1]?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]), [["◆", "true"], [" waiting", undefined]]);
   show(START_MS, 2);
   assert.deepEqual(at.pauses.children, [head, ...rows]);
+});
+
+test("RESOURCES names its columns, says which one sorts it, and keeps the lines that say the same", () => {
+  const { at, show } = page();
+  show(START_MS);
+  assert.equal(at.resourcesPane.hidden, false);
+  assert.equal(at.resourcesTitle.textContent, "RESOURCES");
+  assert.equal(at.resourcesHead.textContent, "all 10 hosts + 5 helpers · CPU 38.6% · MEM 3.1G · agents idle over 1h: 1 host, 380M");
+  const heads = () => at.resources.children[0]?.children.map((cell) => [cell.textContent, cell.attributes["scope"], cell.attributes["aria-sort"]]);
+  const plain = (/** @type {string[]} */ labels) => labels.map((label) => [label, "col", undefined]);
+  const rest = plain(["RECENT CPU", "PEAK CPU", "PID", "AGENTS", "PROVIDER", "PROCESS"]);
+  assert.deepEqual(heads(), [["CPU↓", "col", "descending"], ...plain(["CPU SHARE", "MEM"]), ...rest]);
+  const buttons = () => at.resources.children[0]?.children.flatMap(({ children: [button] }) => (button?.tag === "button" ? [button.dataset["order"]] : []));
+  assert.deepEqual(buttons(), ["cpu", "mem"]);
+  const [head, first] = at.resources.children;
+  assert.equal(at.resources.children.length, 16);
+  assert.deepEqual(first?.children.map((cell) => cell.textContent), ["23.4%", "━━━━━━━━━━  61%", "412M", "▂▂▃▆▅▄▆█▆▅▄▅", "40.0%", "41230", "⠹ working 26m", "Claude", "ttam-ui · T3 Code · ~/Projects/ttam"]);
+  assert.deepEqual([first?.children[8]?.attributes["scope"], first?.children[8]?.title], ["row", "ttam-ui · T3 Code · ~/Projects/ttam"]);
+  show(START_MS, 2);
+  assert.deepEqual([at.resources.children[0], at.resources.children[1]], [head, first]);
+  show(START_MS, 3, NOTHING, new Set(), "mem");
+  assert.deepEqual(heads(), [...plain(["CPU"]), ["MEM↓", "col", "descending"], ...plain(["MEM SHARE"]), ...rest]);
+  assert.deepEqual(at.resources.children[2]?.children.slice(0, 3).map((cell) => cell.textContent), ["0.0%", "380M", "━━━━━━━━━━  12%"]);
 });

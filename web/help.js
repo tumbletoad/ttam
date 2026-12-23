@@ -15,7 +15,8 @@ const KEYS = [
   ["Enter Space", "show or hide DETAILS of the session, as a click on its row does"],
   ["t", "show or hide TIMELINE: what each session did in the last hour"],
   ["W", "show or hide PAUSES: each time in the last hour that a session waited for you or was stopped"],
-  ["Esc", "hide DETAILS, or TIMELINE, PAUSES or this help while you read it"],
+  ["R", "show or hide RESOURCES: what each host and helper uses. CPU and MEM in its first line sort it"],
+  ["Esc", "hide DETAILS, or TIMELINE, PAUSES, RESOURCES or this help while you read it"],
   ["?", "show or hide this help"],
   ["Tab", "go between the accounts of PLAN, the sessions and the buttons. Enter on an account, or a click, shows its windows, resets and sources"],
 ];

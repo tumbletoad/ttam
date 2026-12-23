@@ -46,6 +46,10 @@ const draw = createDom(document, {
   pausesTitle: element("pauses-heading"),
   pausesHead: element("pauses-head"),
   pauses: element("pauses"),
+  resourcesPane: element("resources-pane"),
+  resourcesTitle: element("resources-heading"),
+  resourcesHead: element("resources-head"),
+  resources: element("resources"),
   helpersPane: element("helpers-pane"),
   helpersTitle: element("helpers-heading"),
   helpers: element("helpers"),
@@ -81,6 +85,7 @@ endCancel.textContent = end.LABELS.cancel;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 const hour = /** @type {HTMLDetailsElement} */ (element("timeline-details"));
 const pauses = /** @type {HTMLDetailsElement} */ (element("pauses-details"));
+const uses = /** @type {HTMLDetailsElement} */ (element("resources-details"));
 
 /** @type {View | null} */
 let held = null;
@@ -89,6 +94,8 @@ let selection = NOTHING;
 let ids = [];
 /** @type {readonly string[]} */
 let waiting = [];
+/** What RESOURCES is sorted by. @type {import("./resources.js").Order} */
+let order = "cpu";
 /** The PLAN blocks open to their account's details, by their keys. @type {Set<string>} */
 const open = new Set();
 
@@ -97,7 +104,7 @@ function render() {
   // Only the last render's time stays measured, for a check to read.
   performance.clearMeasures("render");
   const began = performance.now();
-  const text = present(held, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open });
+  const text = present(held, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open, resources: uses.open, order });
   ({ ids, waiting } = text);
   const settled = settle(selection, ids);
   if (settled !== selection) {
@@ -118,7 +125,7 @@ function render() {
 }
 
 still.addEventListener("change", () => render());
-for (const pane of [hour, pauses]) pane.addEventListener("toggle", () => render());
+for (const pane of [hour, pauses, uses]) pane.addEventListener("toggle", () => render());
 
 /** The agent row an event happened in. @param {EventTarget | null} target */
 function rowOf(target) {
@@ -205,6 +212,15 @@ function opensOnKey(key, name) {
 opensOnKey("?", "help");
 opensOnKey("t", "timeline");
 opensOnKey("W", "pauses");
+opensOnKey("R", "resources");
+element("resources").addEventListener("click", (event) => {
+  const chosen = event.target instanceof Element ? event.target.closest("[data-order]") : null;
+  if (!(chosen instanceof HTMLElement)) return;
+  order = chosen.dataset["order"] === "mem" ? "mem" : "cpu";
+  render();
+  // The line of its button is written anew.
+  /** @type {HTMLElement | null} */ (document.querySelector(`#resources [data-order="${order}"]`))?.focus();
+});
 agents.addEventListener("keydown", (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   const from = rowOf(event.target);

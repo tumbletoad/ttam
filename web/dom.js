@@ -6,6 +6,7 @@
 import { providerRole } from "./agents.js";
 import { tabStop } from "./selection.js";
 import { COLUMNS as PAUSE_COLUMNS } from "./pauses.js";
+import { columnsOf } from "./resources.js";
 import { STRIPS, axis } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -102,6 +103,10 @@ function setHidden(node, hidden) {
  * @property {HTMLElement} pausesTitle
  * @property {HTMLElement} pausesHead
  * @property {HTMLElement} pauses
+ * @property {HTMLElement} resourcesPane
+ * @property {HTMLElement} resourcesTitle
+ * @property {HTMLElement} resourcesHead
+ * @property {HTMLElement} resources
  * @property {HTMLElement} helpersPane
  * @property {HTMLElement} helpersTitle
  * @property {HTMLElement} helpers
@@ -211,6 +216,12 @@ export function createDom(doc, at) {
   let pausesHead = new Map();
   /** @type {Shown} */
   let pauses = new Map();
+  /** @type {Shown} */
+  let resourcesTitle = new Map();
+  /** @type {Shown} */
+  let resourcesHead = new Map();
+  /** @type {Shown} */
+  let resources = new Map();
   /** @type {Shown} */
   let helpersTitle = new Map();
   /** @type {Shown} */
@@ -709,6 +720,62 @@ export function createDom(doc, at) {
     pauses = sync(at.pauses, pauses, children);
   }
 
+  /** @param {Text["resources"]} text */
+  function writeResources(text) {
+    setHidden(at.resourcesPane, text === null);
+    resourcesTitle = titled(at.resourcesTitle, resourcesTitle, text?.title ?? []);
+    resourcesHead = titled(at.resourcesHead, resourcesHead, text?.head ?? []);
+    const columns = text === null ? [] : columnsOf(text.order);
+    /** @param {readonly HTMLElement[]} cells */
+    const row = (cells) => {
+      const node = element("tr", "process");
+      node.replaceChildren(...cells);
+      return node;
+    };
+    /** @type {Child[]} */
+    const children = (text?.rows ?? []).map(({ key, cells }) => ({
+      key,
+      said: JSON.stringify([text?.order, cells]),
+      make: () =>
+        row(
+          columns.map(({ id, align }, index) => {
+            const segs = cells[index] ?? [];
+            const node = holding(id === "name" ? "th" : "td", `cell u-${id} a-${align}`, segs);
+            if (id === "name") {
+              node.setAttribute("scope", "row");
+              // The browser cuts a long name: the title keeps it whole.
+              node.title = textOf(segs);
+            }
+            return node;
+          }),
+        ),
+    }));
+    if (text !== null && children.length > 0) {
+      const { order } = text;
+      const make = () =>
+        row(
+          columns.map(({ id, label, align }) => {
+            const node = element("th", `cell u-${id} a-${align}`);
+            node.setAttribute("scope", "col");
+            if (id === "cpu" || id === "mem") {
+              const sorted = id === order;
+              if (sorted) node.setAttribute("aria-sort", "descending");
+              const button = holding("button", "", sorted ? [[label, "accent", "bold"], ["↓", "accent", "bold", "drawn"]] : [[label, "subtle", "bold"]]);
+              button.setAttribute("type", "button");
+              button.dataset["order"] = id;
+              node.replaceChildren(button);
+            } else if (id === "share") {
+              // A narrow pane says only SHARE, which stands beside its column.
+              node.replaceChildren(holding("span", "u-of", [[label.slice(0, 4), "subtle", "bold"]]), span([label.slice(4), "subtle", "bold"]));
+            } else node.replaceChildren(span([label, "subtle", "bold"]));
+            return node;
+          }),
+        );
+      children.unshift({ key: "head", said: order, make });
+    }
+    resources = sync(at.resources, resources, children);
+  }
+
   /** @param {Text} text */
   function writeCards(text) {
     setHidden(at.eventsPane, text.events === null);
@@ -806,6 +873,7 @@ export function createDom(doc, at) {
       writeCards(text);
       writeTimeline(text.timeline);
       writePauses(text.pauses);
+      writeResources(text.resources);
       writeHelp(text.help);
     },
     /** The element of an agent row, to give it the keyboard's focus. @param {string} id */
