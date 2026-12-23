@@ -76,7 +76,35 @@ jobs:
       # Cargo.lock is committed, and a build that would change it fails.
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
-      - run: cargo test --workspace --locked --all-targets
+      # The app depends on the core. The core's tests read no app source.
+      # Only a pull request changing just the app's Rust files can omit them.
+      # Keep every app target, including the integration tests that build the
+      # binary for the smoke checks. Count both sides of a rename.
+      - name: Test all targets in the affected packages
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          packages=(--workspace)
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            merge=$(git rev-list -1 --parents HEAD) &&
+            [ "$merge" = "$GITHUB_SHA $PR_BASE $PR_HEAD" ] &&
+            files=$(git diff --no-renames --name-only --ignore-submodules=none HEAD^1 HEAD) &&
+            [ -n "$files" ]
+          then
+            packages=(-p ttam)
+            while IFS= read -r path; do
+              case "$path" in
+                */fixtures/*) ;;
+                crates/ttam/src/*.rs|crates/ttam/tests/*.rs|crates/ttam/examples/*.rs) continue ;;
+              esac
+              packages=(--workspace)
+              break
+            done <<< "$files"
+          fi
+          echo "cargo test ${packages[*]} --locked --all-targets"
+          cargo test "${packages[@]}" --locked --all-targets
       - if: steps.scope.outputs.web == 'true'
         run: cargo build --locked --release
 
