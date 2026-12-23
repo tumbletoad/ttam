@@ -445,7 +445,6 @@ pub(crate) mod tests {
     /// names it, and `answer <secret>` prints both for a printable secret.
     #[cfg(unix)]
     pub(crate) fn standing_in(dir: &Path, body: &str, time_limit: Duration) -> Keychain {
-        use std::os::unix::fs::PermissionsExt;
         let file = dir.join("synthetic.keychain-db");
         std::fs::write(&file, "").unwrap();
         let login = std::fs::canonicalize(&file).unwrap();
@@ -459,8 +458,19 @@ pub(crate) mod tests {
              {body}\n",
             login.display()
         );
-        std::fs::write(&tool, script).unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Another process writes the script. Linux starts no file that is open
+        // for writing, and one written here stays so for a moment in each
+        // process that another test starts meanwhile.
+        let mut writer = Command::new("/bin/sh")
+            .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+            .arg(&tool)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = writer.stdin.take().unwrap();
+        std::io::Write::write_all(&mut input, script.as_bytes()).unwrap();
+        drop(input);
+        assert!(writer.wait().unwrap().success());
         Keychain::with(&tool, file, time_limit)
     }
 
