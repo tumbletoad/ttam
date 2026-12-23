@@ -484,6 +484,7 @@ struct Seen {
     /// When the row's agent started.
     started_ms: Option<u64>,
     timeline: Vec<Stretch>,
+    wait: Option<Wait>,
     provider: Provider,
     model: Option<String>,
     effort: Option<String>,
@@ -492,6 +493,34 @@ struct Seen {
     /// Only a possible T3 Code session row can park or resume a thread.
     /// Its children and another session in a terminal keep their own events and hour.
     thread: Option<Thread>,
+}
+
+/// A row's wait for you. It goes on while the row is suspended or no pass can
+/// tell its state.
+#[derive(Clone, Copy)]
+struct Wait {
+    /// When the provider says that it began.
+    since_ms: Option<u64>,
+}
+
+impl Wait {
+    /// The wait that `agent` is in at `at_ms`, after `old`, and whether it is
+    /// another one. The provider's dates tell two questions apart that no pass
+    /// saw anything between.
+    fn after(old: Option<Self>, agent: &Agent, at_ms: u64) -> (Option<Self>, bool) {
+        match agent.activity {
+            Activity::Waiting => {}
+            Activity::Suspended | Activity::Unknown => return (old, false),
+            _ => return (None, false),
+        }
+        let since_ms = agent.activity_since_ms.filter(|&at| at <= at_ms);
+        let Some(old) = old else {
+            return (Some(Self { since_ms }), true);
+        };
+        let another = matches!((old.since_ms, since_ms), (Some(old), Some(new)) if new > old);
+        let since_ms = since_ms.or(old.since_ms);
+        (Some(Self { since_ms }), another)
+    }
 }
 
 /// How far back a timeline goes.
@@ -662,6 +691,8 @@ pub(crate) struct History {
     /// from the answer used to recognize the wait, not from this gap.
     last_answer_ms: u64,
     events: VecDeque<Event>,
+    /// See [`Snapshot::waits_begun`].
+    waits_begun: u64,
 }
 
 impl History {
@@ -717,7 +748,8 @@ impl History {
     }
 
     /// Take a complete pass into the history, and give it what the history
-    /// knows: its events, and when the state of each row began.
+    /// knows: its events, the waits it saw begin, and when the state of each
+    /// row began.
     pub(crate) fn record(
         &mut self,
         snapshot: &mut Snapshot,
@@ -728,6 +760,7 @@ impl History {
         self.observe(&snapshot.agents, snapshot.captured_at_ms, gap, held, paused);
         self.date(&mut snapshot.agents);
         snapshot.events = self.events();
+        snapshot.waits_begun = self.waits_begun;
     }
 
     /// Compare the verified rows of a complete pass, observed at `at_ms`,
@@ -759,6 +792,7 @@ impl History {
                     missed: false,
                     started_ms: a.started_at_ms,
                     timeline: Vec::new(),
+                    wait: None,
                     provider: a.provider,
                     model: a.model.clone(),
                     effort: a.effort.clone(),
@@ -836,6 +870,16 @@ impl History {
             // process it had no state that a pass could read.
             let unread = gap || old.is_none_or(|old| !old.read_lately(at_ms));
             seen.timeline = timeline(old.or(parked(seen)), seen, at_ms, unread);
+        }
+        for agent in agents {
+            let Some(seen) = current.get_mut(&agent.id) else {
+                continue;
+            };
+            let old = previous.as_ref().and_then(|rows| rows.get(&agent.id));
+            let old = old.or(parked(seen)).and_then(|old| old.wait);
+            let (wait, another) = Wait::after(old, agent, at_ms);
+            seen.wait = wait;
+            self.waits_begun += u64::from(another && previous.is_some());
         }
         // A row often has no model yet in the pass that first shows it.
         for event in self.events.iter_mut().filter(|e| e.model.is_none()) {
@@ -4165,6 +4209,63 @@ mod tests {
             surface: Some(crate::providers::t3_code::SURFACE.into()),
             ..crate::kill::test_support::row(id, session, pid, None, kind)
         }
+    }
+
+    /// A row begins to wait when it did not wait before or has a question that
+    /// the provider dates later, and only once a pass has seen what there is.
+    #[test]
+    fn a_wait_begins_once_for_each_question() {
+        use Activity::{Idle, Suspended, Unknown, Waiting, Working};
+        let sessions = crate::demo::snapshot().agents;
+        let mut history = History::default();
+        let mut begun = 0;
+        for (at_ms, rows, expected, why) in [
+            (1, vec![(0, Waiting, None)], 0, "the first pass"),
+            (2, vec![(0, Waiting, Some(1))], 0, "its date, read late"),
+            (3, vec![(0, Suspended, None)], 0, "stopped"),
+            (4, vec![(0, Unknown, None)], 0, "not known"),
+            (5, vec![(0, Waiting, Some(1))], 0, "the same question"),
+            (6, vec![(0, Waiting, None)], 0, "no date"),
+            (7, vec![(0, Waiting, Some(99))], 0, "a date to come"),
+            (8, vec![(0, Waiting, Some(1))], 0, "the same question again"),
+            (
+                9,
+                vec![(0, Waiting, Some(8))],
+                1,
+                "another between two passes",
+            ),
+            (11, vec![(0, Suspended, None)], 0, "stopped again"),
+            (
+                13,
+                vec![(0, Waiting, Some(12))],
+                1,
+                "another after the stop",
+            ),
+            (14, vec![(0, Working, None)], 0, "answered"),
+            (15, vec![(0, Waiting, None), (1, Waiting, None)], 2, "two"),
+            (16, vec![(1, Idle, None)], 0, "one ended, one answered"),
+            (17, vec![(0, Waiting, None)], 1, "a new one that waits"),
+        ] {
+            let mut snapshot = Snapshot::empty();
+            snapshot.captured_at_ms = at_ms;
+            for (index, activity, since_ms) in rows {
+                let mut agent = sessions[index].clone();
+                (agent.activity, agent.activity_since_ms) = (activity, since_ms);
+                snapshot.agents.push(agent);
+            }
+            history.record(&mut snapshot, false, &Held::default(), &Paused::default());
+            begun += expected;
+            assert_eq!(snapshot.waits_begun, begun, "{at_ms}: {why}");
+        }
+        let mut rows = sessions[..1].to_vec();
+        rows[0].activity = Activity::Waiting;
+        let held = Held {
+            rows: HashSet::from([rows[0].id.clone()]),
+            ..Held::default()
+        };
+        history.observe(&[], 18, false, &held, &Paused::default());
+        history.observe(&rows, 19, false, &Held::default(), &Paused::default());
+        assert_eq!(history.waits_begun, begun, "one that a pass could not read");
     }
 
     /// What T3 Code's state says of the thread `lead-session` while its

@@ -10,6 +10,9 @@
  │     interval_seconds  not set                                                                                      │ 
  │       Seconds between collections, 0.25 to 60. Not set: 1 s, or 3 s on Windows. --interval overrides it. Applies   │ 
  │       at the next start. Now 1 s.                                                                                  │ 
+ │     bell              false                                                                                        │ 
+ │       Ring the terminal's bell when a Claude Code or Grok session starts to wait for you. The terminal decides     │ 
+ │       what that is: a sound, a flash or a mark on its tab.                                                         │ 
  │                                                                                                                    │ 
  │ PANES · shown at start                                                                                             │ 
  │     panes.plan      true                                                                                           │ 
@@ -31,10 +34,7 @@
  │       Terminal columns from which EVENTS, HELPERS and COVERAGE share a row in two columns, 40 to 1000.             │ 
  │     layout.three_columns_width     240                                                                             │ 
  │       Terminal columns from which they may use three columns, 40 to 1000 and not below the two-column width.       │ 
- │     layout.stack_helpers_coverage  true                                                                            │ 
- │       Stack HELPERS and COVERAGE in one column when there is room.                                                 │ 
- │     layout.spacing                 +1                                                                              │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ Enter next: light  r reset to default  ↑↓ select                                                                   │ 
- ╰───────────────────────────────────────────────────────────────────────────────────────────────────── 1–31 of 94 ↓ ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────────────────────────── 1–31 of 97 ↓ ─╯ 
    q  quit    s Esc  close    ?  help                                                   ◐ 2 coverage gaps · scan 38 ms  
