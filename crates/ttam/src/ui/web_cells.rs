@@ -6,6 +6,7 @@
 //! forms. The page's tests format the same snapshots and must write the same
 //! text in the same roles. Refresh with `TTAM_BLESS=1 cargo test web_cells`.
 
+use super::plan::{Account, credit_balance};
 use super::*;
 use serde_json::{Value, json};
 use ttam_core::demo::{FROZEN_NOW_MS as NOW, HOME, snapshot_at, wide_at};
@@ -239,7 +240,7 @@ fn group_usage(accounts: &[Account<'_>], home_id: &str, at_ms: u64, t: Theme) ->
 /// The `U` panel's lines of an account before they are fitted: a line of
 /// its own without a label, else its label and segments.
 fn details_of(account: &Account<'_>, at_ms: u64, t: Theme) -> Vec<Value> {
-    plan::account_details(account, at_ms, t)
+    plan::account_details(account, at_ms, t, &plan::absolute_utc, true)
         .into_iter()
         .map(|detail| match detail {
             plan::Detail::Own(segs) => json!([null, segs_value(&segs, t)]),
@@ -1107,7 +1108,7 @@ fn usage_states() -> Snapshot {
 /// it names and without one.
 fn resolved() -> Snapshot {
     use ttam_core::demo::window;
-    use ttam_core::model::HomeInfo;
+    use ttam_core::model::{HomeInfo, ResetCredits, Resets};
     const MIN: u64 = 60_000;
     const HOUR: u64 = 60 * MIN;
     let ahead = |ms: u64| Some(NOW + ms);
@@ -1140,6 +1141,37 @@ fn resolved() -> Snapshot {
     unread.windows.clear();
     let mut read = codex("read", Some(2 * MIN), 50.0);
     joined(&mut [&mut unread, &mut read]);
+    // Beside the home that shows: a refusal, a sign-in that has expired, and
+    // of the usage resets a reading, a reason and an error.
+    let resets = |reading, error: Option<&str>| {
+        Some(ResetCredits {
+            reading,
+            error: error.map(Into::into),
+            unavailable: None,
+        })
+    };
+    let mut shown = codex("shown", Some(MIN), 50.0);
+    shown.reset_credits = resets(None, Some("the resets were not answered"));
+    let mut turned_away = codex("turned-away", Some(3 * MIN), 45.0);
+    turned_away.status.error = Some("the usage service answered 429".into());
+    turned_away.status.retry_at_ms = ahead(4 * MIN);
+    turned_away.reset_credits = resets(
+        Some(Resets {
+            available: 2,
+            next_expires_at_ms: ahead(30 * HOUR),
+            observed_at_ms: NOW - 3 * MIN,
+        }),
+        None,
+    );
+    let mut ended = codex("ended", None, 0.0);
+    ended.windows.clear();
+    ended.status.unusable = Some(ttam_core::model::Unusable::Expired);
+    ended.note = Some("A synthetic sign-in expired: start the app.".into());
+    ended.reset_credits = Some(ResetCredits {
+        unavailable: Some("not asked: a synthetic sign-in expired".into()),
+        ..ResetCredits::default()
+    });
+    joined(&mut [&mut turned_away, &mut shown, &mut ended]);
     let mut apart = codex("apart", Some(4 * MIN), 70.0);
     apart.same_account = Some("codex:elsewhere".into());
     let unseen = codex("unseen", Some(25 * MIN), 10.0);
@@ -1148,7 +1180,8 @@ fn resolved() -> Snapshot {
     refused.status.retry_at_ms = ahead(2 * MIN);
     let mut held = codex("held", Some(18_000), 10.0);
     held.status.live = true;
-    held.status.retry_at_ms = ahead(MIN);
+    // A wait that is over.
+    held.status.retry_at_ms = Some(NOW - 5_000);
     let mut asked = codex("asked", Some(14 * MIN), 10.0);
     asked.status.refreshing = true;
     let mut asking = codex("asking", None, 0.0);
@@ -1274,6 +1307,9 @@ fn resolved() -> Snapshot {
         older,
         tie_a,
         unread,
+        turned_away,
+        shown,
+        ended,
         apart,
         newer,
         tie_b,

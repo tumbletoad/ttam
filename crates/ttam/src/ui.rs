@@ -53,14 +53,7 @@ mod title;
 #[cfg(test)]
 mod web_cells;
 pub use plan::format_usage;
-#[cfg(test)]
-use plan::{Account, credit_balance, format_usage_with};
-use plan::{
-    Form, GroupUsage, State, WindowState, absolute_utc, account_name, accounts, credits_text,
-    error_text, once_limits, own_periods, period_name, period_text, resets_text, runs_out,
-    same_account_text, source_name, tier_label, unusable_text, usage_detail_lines, window_for,
-    window_lag, window_name, window_state,
-};
+use plan::{Form, GroupUsage, accounts, source_name, usage_detail_lines};
 use settings::SettingsPage;
 pub use settings::SettingsSource;
 
@@ -1464,7 +1457,7 @@ fn query_background(timeout: Duration) -> Option<bool> {
     result
 }
 
-/// The local UTC offset for the summary clock, in seconds.
+/// The local UTC offset at an instant, in seconds.
 fn local_offset_seconds(at_ms: u64) -> i32 {
     #[cfg(unix)]
     {
@@ -1479,8 +1472,7 @@ fn local_offset_seconds(at_ms: u64) -> i32 {
     }
     #[cfg(windows)]
     {
-        let _ = at_ms;
-        windows::utc_offset_seconds()
+        windows::utc_offset_seconds(at_ms).unwrap_or(0)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -1492,20 +1484,29 @@ fn local_offset_seconds(at_ms: u64) -> i32 {
 #[cfg(windows)]
 mod windows {
     #[repr(C)]
+    #[derive(Default)]
     struct SystemTime([u16; 8]);
+    /// 100 ns since 1601: the low half, then the high one.
     #[repr(C)]
-    struct TimeZoneInformation {
-        bias: i32,
-        standard_name: [u16; 32],
-        standard_date: SystemTime,
-        standard_bias: i32,
-        daylight_name: [u16; 32],
-        daylight_date: SystemTime,
-        daylight_bias: i32,
+    #[derive(Default)]
+    struct FileTime([u32; 2]);
+    impl FileTime {
+        fn new(ticks: u64) -> Self {
+            Self([ticks as u32, (ticks >> 32) as u32])
+        }
+        fn ticks(&self) -> i64 {
+            (u64::from(self.0[1]) << 32 | u64::from(self.0[0])) as i64
+        }
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GetTimeZoneInformation(info: *mut TimeZoneInformation) -> u32;
+        fn FileTimeToSystemTime(file: *const FileTime, system: *mut SystemTime) -> i32;
+        fn SystemTimeToTzSpecificLocalTimeEx(
+            zone: *const core::ffi::c_void,
+            utc: *const SystemTime,
+            local: *mut SystemTime,
+        ) -> i32;
+        fn SystemTimeToFileTime(system: *const SystemTime, file: *mut FileTime) -> i32;
     }
     #[link(name = "advapi32")]
     unsafe extern "system" {
@@ -1520,18 +1521,21 @@ mod windows {
         ) -> i32;
     }
 
-    pub fn utc_offset_seconds() -> i32 {
-        // SAFETY: an all-zero TIME_ZONE_INFORMATION is a valid output buffer.
-        let mut info: TimeZoneInformation = unsafe { std::mem::zeroed() };
-        // SAFETY: the pointer is valid for the call.
-        let id = unsafe { GetTimeZoneInformation(&mut info) };
-        let extra = match id {
-            1 => info.standard_bias,
-            2 => info.daylight_bias,
-            u32::MAX => return 0,
-            _ => 0,
+    /// By the rules of the user's time zone in the year of `at_ms`.
+    pub fn utc_offset_seconds(at_ms: u64) -> Option<i32> {
+        const SECOND: u64 = 10_000_000;
+        const EPOCH: u64 = 11_644_473_600 * SECOND;
+        let at = FileTime::new((at_ms / 1000).checked_mul(SECOND)?.checked_add(EPOCH)?);
+        let (mut utc, mut local) = (SystemTime::default(), SystemTime::default());
+        let mut shifted = FileTime::default();
+        // SAFETY: the pointers are valid for the calls; no zone means the
+        // user's own.
+        let converted = unsafe {
+            FileTimeToSystemTime(&at, &mut utc) != 0
+                && SystemTimeToTzSpecificLocalTimeEx(std::ptr::null(), &utc, &mut local) != 0
+                && SystemTimeToFileTime(&local, &mut shifted) != 0
         };
-        -(info.bias + extra) * 60
+        converted.then(|| ((shifted.ticks() - at.ticks()) / SECOND as i64) as i32)
     }
 
     /// The per-user Windows app theme, which Windows Terminal can follow.
@@ -2034,6 +2038,27 @@ impl UiState {
             // An earlier key may still wait for the next frame to give its note.
             self.fit_check = None;
             self.none_waits = Some(at_ms + 5_000);
+        }
+    }
+
+    /// Whether a press goes to the dashboard: no filter, panel, settings,
+    /// help or dialog takes it.
+    fn on_dashboard(&self) -> bool {
+        let covered = self.help || self.settings.open || self.kill.is_some();
+        !covered && !self.searching && self.panel == Panel::None
+    }
+
+    /// The key that shows all of a pane `width` wide, for its lower border,
+    /// while a press does so.
+    fn pane_key<'a>(&self, t: Theme, key: &str, what: &str, width: u16) -> Line<'a> {
+        if !self.on_dashboard() {
+            return Line::default();
+        }
+        let whole = key_note(t, &[(key, format!("all {what}"))], None);
+        if whole.width() + 2 <= width.into() {
+            whole
+        } else {
+            key_note(t, &[(key, "all")], None)
         }
     }
 
@@ -3901,17 +3926,13 @@ fn draw_footer(
     let t = ctx.theme;
     let s = view.s;
     let width = rect.width as usize;
-    /// The rank of a key that shows only beside every other key and the whole
-    /// status.
-    const WITH_ROOM: u8 = 0;
     // (key, label, keep rank: lower drops first, of equals the first, and
     // u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
-    let mut resource_hint = None;
-    let mut timeline_hint = None;
-    let mut compact_panes = None;
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
+    // Before the number of gaps: on the dashboard, the key that lists them.
+    let mut gap_mark = seg("◐", t.s(Role::Yellow));
     // Its forms, the longest first.
     let hint = if state.none_waits.is_some() {
         let what = if state.filter.trim().is_empty() {
@@ -4003,9 +4024,10 @@ fn draw_footer(
             keys.push(("?".into(), "help".into(), u8::MAX));
         }
     } else {
-        let any_rows = view.agent_rows > 0;
+        // The panes name the keys that show more of what they hold.
+        gap_mark = seg("C", t.bold(Role::Bright));
         keys.push(("q".into(), "quit".into(), u8::MAX));
-        if any_rows {
+        if view.agent_rows > 0 {
             keys.push(("↑↓".into(), "select".into(), 9));
         }
         if view.waiting().next().is_some() {
@@ -4022,19 +4044,10 @@ fn draw_footer(
             keys.push(("Enter".into(), "open".into(), 2));
             keys.push(("x".into(), "kill".into(), 1));
         }
-        if compact {
-            compact_panes = Some(keys.len());
+        if !compact {
+            keys.push(("p e h c".into(), "panes".into(), 3));
         }
-        keys.push(("p e h c".into(), "panes".into(), 3));
         keys.push(("E".into(), "events".into(), 6));
-        if any_rows {
-            timeline_hint = Some(keys.len());
-            keys.push(("t".into(), "timeline".into(), WITH_ROOM));
-        }
-        if !s.resources.is_empty() || !s.helpers.is_empty() {
-            resource_hint = Some(keys.len());
-            keys.push(("R".into(), "resources".into(), WITH_ROOM));
-        }
         if !s.account_usage.is_empty() || ctx.live_usage.any() {
             keys.push((
                 "u".into(),
@@ -4061,11 +4074,10 @@ fn draw_footer(
             .iter()
             .filter(|d| d.severity != Severity::Info)
             .count();
+        let counted =
+            |text: String| vec![gap_mark.clone(), seg(format!(" {text}"), t.s(Role::Yellow))];
         let mark = if gaps > 0 {
-            vec![seg(
-                format!("◐ {}", plural(gaps, "coverage gap", "coverage gaps")),
-                t.s(Role::Yellow),
-            )]
+            counted(plural(gaps, "coverage gap", "coverage gaps"))
         } else {
             vec![
                 seg("✓", t.s(Role::Green)),
@@ -4073,10 +4085,7 @@ fn draw_footer(
             ]
         };
         right_short = if gaps > 0 {
-            vec![seg(
-                format!("◐ {}", plural(gaps, "gap", "gaps")),
-                t.s(Role::Yellow),
-            )]
+            counted(plural(gaps, "gap", "gaps"))
         } else {
             vec![seg("✓", t.s(Role::Green))]
         };
@@ -4091,13 +4100,10 @@ fn draw_footer(
     // Space left of the keys, before the status and after it. Level 0 keeps
     // the bar's inset; 1 and then 2 (flush, as before the restyle) are the
     // last steps before anything is dropped.
-    let full_insets = |compact| {
-        let margin = bar_margin(width, compact);
-        (margin, 3, margin)
-    };
+    let margin = bar_margin(width, compact);
     let insets = |level: u8| match level {
-        0 => full_insets(compact),
-        1 => (bar_margin(width, compact), 2, 1),
+        0 => (margin, 3, margin),
+        1 => (margin, 2, 1),
         _ => (1, 2, 1),
     };
     // Key caps carry their own padding; ANSI and mono show bold keys instead,
@@ -4174,7 +4180,8 @@ fn draw_footer(
         1 => right_short.clone(),
         _ => vec![],
     };
-    let fits_in = |keys: &[(String, String, u8)], gap, capped, choice, (left, before, after)| {
+    let fits = |keys: &[(String, String, u8)], gap, capped, choice, level| {
+        let (left, before, after) = insets(level);
         let r = right_of(choice);
         let status = if r.is_empty() {
             0
@@ -4192,26 +4199,6 @@ fn draw_footer(
         &[false]
     };
     let spacing = [(3, 0, 0), (2, 0, 0), (2, 1, 0), (2, 1, 1), (2, 1, 2)];
-    // Reserve room for the full dashboard before advertising R. Restoring
-    // caps, scan details or the pane keys must not crowd it out on resize.
-    if let Some(index) = resource_hint
-        && !fits_in(&keys, 3, caps[0], 0, full_insets(false))
-    {
-        keys.remove(index);
-    }
-    // Remove optional keys in reverse insertion order. The timeline
-    // needs the full status but allows a two-cell gap between keys.
-    if let Some(index) = timeline_hint
-        && (compact || !fits_in(&keys, 2, caps[0], 0, full_insets(false)))
-    {
-        keys.remove(index);
-    }
-    if let Some(index) = compact_panes {
-        keys.remove(index);
-    }
-    let fits = |keys: &[(String, String, u8)], gap, capped, choice, level| {
-        fits_in(keys, gap, capped, choice, insets(level))
-    };
     let found = caps.iter().find_map(|&capped| {
         spacing
             .into_iter()
@@ -4643,7 +4630,8 @@ fn draw_dashboard(
         match *slot {
             Slot::Plan(h) => {
                 let h = h + if rules { plan_rules } else { 0 };
-                plan.draw(buf, Rect::new(x, y, w, h), rules, t);
+                let more = state.pane_key(t, "U", "details", w);
+                plan.draw(buf, Rect::new(x, y, w, h), rules, more, t);
                 state.usage_drawn = true;
                 y += h;
             }
@@ -4662,8 +4650,7 @@ fn draw_dashboard(
             Slot::Cards(ref rows) => {
                 for row in rows {
                     let rect = Rect::new(x, y, w, row.height);
-                    let spacing = state.layout.spacing.into();
-                    draw_card_row(buf, rect, row, view, ctx, (at_ms, spacing));
+                    draw_card_row(buf, rect, row, view, state, ctx, at_ms);
                     y += row.height;
                 }
             }
@@ -4676,8 +4663,9 @@ fn draw_card_row(
     rect: Rect,
     row: &CardRow,
     view: &View<'_>,
+    state: &UiState,
     ctx: &ViewContext,
-    (at_ms, spacing): (u64, usize),
+    at_ms: u64,
 ) {
     let count = row.columns.len() as u16;
     let gap = 1;
@@ -4711,10 +4699,12 @@ fn draw_card_row(
             let card = Rect::new(cx, cy, cw, ch);
             match kind {
                 CardKind::Events(shown) => {
-                    draw_events_card(buf, card, view, ctx, (at_ms, spacing), shown)
+                    draw_events_card(buf, card, view, state, ctx, at_ms, shown)
                 }
-                CardKind::Helpers => draw_helpers_card(buf, card, view, ctx, spacing),
-                CardKind::Coverage => draw_coverage_card(buf, card, view, ctx),
+                CardKind::Helpers => {
+                    draw_helpers_card(buf, card, view, ctx, state.layout.spacing.into())
+                }
+                CardKind::Coverage => draw_coverage_card(buf, card, view, state, ctx),
             }
             cy += ch;
         }
@@ -4749,6 +4739,43 @@ fn bottom_note<'a>(t: Theme, text: String) -> Line<'a> {
         Span::styled("─", t.s(Role::Track)),
     ])
     .right_aligned()
+}
+
+/// The keys that show more of what a pane holds, each with what it opens, and
+/// then `rest`, for its lower border.
+fn key_note<'a>(t: Theme, keys: &[(&str, impl std::fmt::Display)], rest: Option<&str>) -> Line<'a> {
+    let dim = |text: String| Span::styled(text, t.s(Role::Dim));
+    let mut parts: Vec<Vec<Span>> = Vec::new();
+    for (key, opens) in keys {
+        let key = Span::styled((*key).to_owned(), t.bold(Role::Bright));
+        parts.push(vec![key, dim(format!(" {opens}"))]);
+    }
+    parts.extend(rest.map(|rest| vec![dim(rest.to_owned())]));
+    let mut line = vec![dim(" ".into())];
+    line.extend(parts.join(&dim(" · ".into())));
+    line.push(dim(" ".into()));
+    line.push(Span::styled("─", t.s(Role::Track)));
+    Line::from(line).right_aligned()
+}
+
+/// The table's frame with what its right says in at most `room` cells: the
+/// `keys` that fit beside the `place` in the list, on the lower border or,
+/// without one, on the rule under the header.
+fn noted<'a>(
+    block: Block<'a>,
+    t: Theme,
+    keys: &[(&str, String)],
+    place: Option<&str>,
+    room: usize,
+    bordered: bool,
+) -> Block<'a> {
+    let fits = |shown: &usize| key_note(t, &keys[..*shown], place).width() <= room;
+    let shown = (0..=keys.len()).rev().find(fits);
+    match shown.filter(|&shown| shown > 0 || place.is_some()) {
+        Some(shown) if bordered => block.title_bottom(key_note(t, &keys[..shown], place)),
+        Some(shown) => block.title_top(key_note(t, &keys[..shown], place)),
+        None => block,
+    }
 }
 
 /// Content rectangle inside a bordered card with one column of padding.
@@ -5351,16 +5378,37 @@ fn draw_table(
     } else {
         plan_columns(view, ctx, width, spacing)
     };
+    // The keys that show more of the table, for its frame.
+    let mut keys = Vec::new();
+    if view.agent_rows > 0 {
+        let hides = if state.timeline { "hide " } else { "" };
+        keys.push(("t", format!("{hides}timeline")));
+    }
+    if !s.resources.is_empty() || !s.helpers.is_empty() {
+        keys.push(("R", "resources".into()));
+    }
     if let Some(hour) = &plan.hour {
-        // Without a border the scroll note needs its room on the same rule.
-        let taken = width_of(&title) + if bordered { 5 } else { 22 };
-        let summary = hour.summary(width.saturating_sub(taken), t);
+        // Without a border the scroll note needs its room on the same rule,
+        // and so do the keys before the long form of the summary.
+        let (note, spare) = match bordered {
+            true => (5, 0),
+            false => (22, key_note(t, &keys, None).width()),
+        };
+        let room = width.saturating_sub(width_of(&title) + note);
+        let summary = hour.summary(room, spare, t);
         if !title.is_empty() && !summary.is_empty() {
             title.push(seg(" · ", t.s(Role::Dim)));
         }
         title.extend(summary);
     }
-    let title_width = width_of(&title);
+    if !state.on_dashboard() {
+        keys.clear();
+    }
+    // On one rule the title comes first.
+    let room = match bordered {
+        true => width,
+        false => width.saturating_sub(width_of(&title) + 2),
+    };
     // Without a border, the rule under the header carries the title, the
     // scroll note and the stale colour, and the cell left of the table the
     // selection mark.
@@ -5434,7 +5482,7 @@ fn draw_table(
                 Align::Left,
             );
         }
-        block.render(frame, buf);
+        noted(block, t, &keys, None, room, bordered).render(frame, buf);
         state.viewport = data_lines;
         return;
     }
@@ -5540,28 +5588,24 @@ fn draw_table(
         y += 1;
     }
     let total = rows.len();
-    let note = scroll_note(&win, total);
+    let place = scroll_note(&win, total);
+    let mut room = room;
     if bordered && let Some(hour) = &plan.hour {
-        let taken = note.as_deref().map_or(0, |note| tw(note) + 4);
-        let legend = hour.legend_line(width.saturating_sub(taken));
+        // Of the legend and the keys, the last entry of the legend goes first,
+        // then R, the rest of the legend and `t`.
+        let beside = |shown: usize| {
+            let keys = key_note(t, &keys[..shown], place.as_deref()).width();
+            room.saturating_sub(keys + 2)
+        };
+        let legend = hour.legend_line(beside(keys.len().min(1)), beside(keys.len()));
         if !legend.is_empty() {
+            room = room.saturating_sub(width_of(&legend) + 2);
             let marks = legend.into_iter().map(|s| Span::styled(s.text, s.style));
             let marks = std::iter::once(Span::raw(" ")).chain(marks);
             block = block.title_bottom(Line::from_iter(marks.chain([Span::raw(" ")])));
         }
     }
-    if let Some(note) = note {
-        let note = bottom_note(t, note);
-        block = if bordered {
-            block.title_bottom(note)
-        } else if title_width + note.width() + 2 <= frame.width as usize {
-            block.title_top(note)
-        } else {
-            // On one rule the filter's own count stands for the note.
-            block
-        };
-    }
-    block.render(frame, buf);
+    noted(block, t, &keys, place.as_deref(), room, bordered).render(frame, buf);
 }
 
 /// A column's header in `width` cells, and how the column aligns.
@@ -6396,15 +6440,20 @@ fn draw_events_card(
     buf: &mut Buffer,
     rect: Rect,
     view: &View<'_>,
+    state: &UiState,
     ctx: &ViewContext,
-    (at_ms, spacing): (u64, usize),
+    at_ms: u64,
     shown: usize,
 ) {
     let t = ctx.theme;
+    let spacing = state.layout.spacing.into();
     let events = sorted_events(view.s);
     let more = events.len().saturating_sub(shown);
-    let title = card_title(t, "EVENTS", (more > 0).then(|| format!("{more} more · E")));
-    let block = card_block(t, title, Role::Track);
+    let title = card_title(t, "EVENTS", (more > 0).then(|| format!("{more} more")));
+    let mut block = card_block(t, title, Role::Track);
+    if more > 0 {
+        block = block.title_bottom(state.pane_key(t, "E", "events", rect.width));
+    }
     let inner = card_inner(rect);
     if events.is_empty() {
         put(
@@ -6628,10 +6677,16 @@ fn coverage_title(s: &Snapshot, t: Theme) -> Vec<Seg> {
     )
 }
 
-fn draw_coverage_card(buf: &mut Buffer, rect: Rect, view: &View<'_>, ctx: &ViewContext) {
+fn draw_coverage_card(
+    buf: &mut Buffer,
+    rect: Rect,
+    view: &View<'_>,
+    state: &UiState,
+    ctx: &ViewContext,
+) {
     let t = ctx.theme;
     let block = card_block(t, coverage_title(view.s, t), Role::Track)
-        .title_bottom(bottom_note(t, "C all notes".into()));
+        .title_bottom(state.pane_key(t, "C", "notes", rect.width));
     let inner = card_inner(rect);
     for (index, line) in coverage_lines(view, ctx, inner.width as usize, COVERAGE_MAX)
         .iter()
@@ -7943,83 +7998,12 @@ pub fn format_once(snapshot: &Snapshot) -> String {
             out,
             "  no readings · passive mode reads provider caches only"
         );
-    }
-    for account in &snapshot.account_usage {
-        let window =
-            |label: &str, window: Option<&UsageWindow>| match window_state(window, usage_at) {
-                WindowState::Missing => format!("{label} —"),
-                WindowState::Invalid => format!("{label} ?"),
-                WindowState::Reset => format!("{label} reset since reading"),
-                WindowState::Used(pct, Some(left)) => {
-                    let out = window
-                        .and_then(|w| runs_out(account, w, usage_at))
-                        .map(|out| format!(", {}", out.words(usage_at)))
-                        .unwrap_or_default();
-                    format!("{label} {pct:.0}% (resets in {}{out})", age(left))
-                }
-                WindowState::Used(pct, None) => format!("{label} {pct:.0}%"),
-            };
-        let status = match State::of(account, &snapshot.homes) {
-            state @ (State::Unseen | State::Refused | State::Failed) => {
-                let word = state.words().2;
-                match error_text(account, usage_at) {
-                    Some(error) => format!("{word}: {error}"),
-                    None => word.into(),
-                }
-            }
-            State::Unusable(why) => unusable_text(account, why),
-            state => state.words().2.into(),
-        };
-        let read = account
-            .observed_at_ms
-            .map(|at| format!(", read {} ago", age(usage_at.saturating_sub(at))))
-            .unwrap_or_default();
-        let mut extras = String::new();
-        for limit in once_limits(account, usage_at) {
-            extras.push_str(&format!(" · limited: {limit}"));
+    } else {
+        let usage = format_usage(&snapshot.account_usage, &snapshot.homes, usage_at, false);
+        for line in usage.lines() {
+            let indent = if line.is_empty() { "" } else { "  " };
+            let _ = writeln!(out, "{indent}{line}");
         }
-        if let Some(same) = same_account_text(account, &snapshot.account_usage) {
-            extras.push_str(&format!(" · {same}"));
-        }
-        if let Some(credits) = credits_text(account) {
-            extras.push_str(&format!(" · {credits}"));
-        }
-        if let Some(resets) = resets_text(account, usage_at, &|at| absolute_utc(at), true) {
-            extras.push_str(&format!(" · usage resets {resets}"));
-        }
-        if let Some(extra) = &account.status.extra_usage {
-            extras.push_str(&format!(" · {}", clean(extra)));
-        }
-        let mut windows: Vec<String> = own_periods(account)
-            .iter()
-            .map(|period| {
-                let found = window_for(account, None, period);
-                window(
-                    &found.map_or_else(|| period_name(period), |w| period_text(account, w)),
-                    found,
-                )
-            })
-            .collect();
-        windows.extend(
-            account
-                .windows
-                .iter()
-                .filter(|w| w.scope.is_some())
-                .map(|w| {
-                    let read = window_lag(account, w)
-                        .map(|at| format!(" (read {} ago)", age(usage_at.saturating_sub(at))))
-                        .unwrap_or_default();
-                    format!("{}{read}", window(&window_name(account, w), Some(w)))
-                }),
-        );
-        windows.push(status);
-        let _ = writeln!(
-            out,
-            "  {} ({}) · {}{read}{extras}",
-            account_name(account),
-            tier_label(account.plan.as_deref()),
-            windows.join(" · "),
-        );
     }
     let events = sorted_events(snapshot);
     if !events.is_empty() {
@@ -9200,6 +9184,10 @@ pub mod export {
 #[cfg(test)]
 mod tests {
     use super::export::{self, Scenario, Step};
+    use super::plan::{
+        WindowState, absolute_utc, account_name, credit_balance, format_usage_with, resets_text,
+        window_state,
+    };
     use super::*;
     use std::path::PathBuf;
     use ttam_core::demo::{FROZEN_NOW_MS as NOW, overflow_at, snapshot_at};
@@ -10622,53 +10610,89 @@ mod tests {
         assert_eq!(words(20), ["123", "⠹45", "◆12", "●"]);
     }
 
+    /// At every size, with and without a border, and also where no session
+    /// matches. A window that grows loses neither key, except `R` to the
+    /// timeline's legend, and both to its totals on the one rule of a low
+    /// window.
     #[test]
-    fn resources_hint_stays_visible_as_the_dashboard_grows() {
-        let (waits, calm) = (demo(), demo_without_waits());
-        for (s, palette) in [
-            (&waits, Palette::Dark),
-            (&waits, Palette::Mono),
-            (&calm, Palette::Dark),
-            (&calm, Palette::Mono),
+    fn agents_names_its_readers_in_its_frame() {
+        let s = demo();
+        let mut helpers = demo();
+        helpers.agents.clear();
+        helpers.resources.clear();
+        let mut plain = demo();
+        plain.resources.clear();
+        plain.helpers.clear();
+        for (s, filter, timeline, from) in [
+            // The columns from which a border names `t` and `R`.
+            (&s, "", false, [41, 60]),
+            (&s, "", true, [41, 130]),
+            (&s, "zz", false, [usize::MAX, 41]),
+            (&helpers, "", false, [usize::MAX, 41]),
+            (&plain, "", false, [41, usize::MAX]),
         ] {
-            let view = View::build(s, "", NOW);
-            let context = ctx(palette, false);
             let mut state = UiState::new();
-            for selected in [false, true] {
-                if selected {
-                    key(&mut state, s, KeyCode::Down);
-                }
-                let mut visible = [false; 2];
-                for w in 40..=240 {
-                    for (i, compact) in [true, false].into_iter().enumerate() {
-                        let area = Rect::new(0, 0, w, 1);
-                        let mut buf = Buffer::empty(area);
-                        draw_footer(&mut buf, area, &view, &state, &context, compact, None);
-                        let footer = text(&buf).split_whitespace().collect::<Vec<_>>().join(" ");
-                        let shown = footer.contains("R resources");
-                        assert!(!visible[i] || shown, "lost hint at {w} columns: {footer}");
-                        if !compact {
-                            assert!(
-                                !visible[0] || shown,
-                                "lost hint on taller screen at {w}: {footer}"
-                            );
-                        }
-                        if shown {
-                            assert!(footer.contains("coverage gaps") && footer.contains("scan"));
-                        }
-                        visible[i] = shown;
+            state.filter = filter.into();
+            state.timeline = timeline;
+            let t = if timeline {
+                " t hide timeline "
+            } else {
+                " t timeline "
+            };
+            for h in [12, 13, 40] {
+                let mut named = [false; 2];
+                for w in (41..=200).step_by(3) {
+                    let all = lines(&render(s, &mut state, w, h));
+                    let shown = [t, " R resources "].map(|key| all.iter().any(|l| l.contains(key)));
+                    let case = format!("{filter:?} {timeline} {w}x{h}\n{}", all.join("\n"));
+                    for (key, from) in from.into_iter().enumerate() {
+                        let gives = timeline && (h == 12 || key == 1);
+                        assert!(shown[key] || !named[key] || gives, "{case}");
+                        // Beside its title the one rule has less room.
+                        let from = from.saturating_add(if h == 12 { 40 } else { 0 });
+                        assert!(shown[key] || usize::from(w) < from, "{case}");
+                        assert!(!shown[key] || from < usize::MAX, "{case}");
                     }
+                    named = shown;
                 }
-                assert_eq!(visible, [true; 2]);
             }
         }
+        // Where something else has the keys, no border names one.
+        let keys = |s: &Snapshot, state: &mut UiState| {
+            let shown = text(&render(s, state, 160, 60));
+            let named = ["t timeline", "U all details", "E all events", "C all notes"];
+            named.map(|key| shown.contains(key))
+        };
+        for opens in ["", "/", "?", "s"] {
+            let mut state = UiState::new();
+            for c in "hc".chars().chain(opens.chars()) {
+                key(&mut state, &s, KeyCode::Char(c));
+            }
+            assert_eq!(keys(&s, &mut state), [opens.is_empty(); 4], "{opens}");
+        }
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let shown = text(&render(&s, &mut state, 100, 24));
+        assert!(!shown.contains("t timeline"), "{shown}");
+        // A card too narrow for the words keeps the key.
+        let mut state = UiState::new();
+        state.layout.two_columns_width = 40;
+        state.layout.three_columns_width = 40;
+        state.layout.stack_helpers_coverage = false;
+        key(&mut state, &s, KeyCode::Char('h'));
+        key(&mut state, &s, KeyCode::Char('c'));
+        let shown = text(&render(&s, &mut state, 41, 72));
+        assert!(
+            shown.contains(" E all ─╯") && shown.contains(" C all ─╯"),
+            "{shown}"
+        );
     }
 
     #[test]
     fn footer_turns_plain_before_it_drops_a_key() {
         let s = demo_without_waits();
         let squeeze = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
-        let all = "q quit ↑↓ select / filter p e h c panes E events u usage ? help ◐ 2 gaps";
+        let all = "q quit ↑↓ select / filter p e h c panes E events u usage ? help C 2 gaps";
         let with_settings = all.replace("? help", "s settings ? help");
         // Plain bold keys keep every key that caps would lose. The pane keys
         // go first, the settings key stays down to 80 columns.
@@ -10677,15 +10701,15 @@ mod tests {
             (
                 90,
                 24,
-                "q quit ↑↓ select / filter E events u usage s settings ? help ◐ 2 gaps",
+                "q quit ↑↓ select / filter E events u usage s settings ? help C 2 gaps",
             ),
             (
                 80,
                 24,
-                "q quit ↑↓ select / filter E events u usage s settings ? help ◐ 2 gaps",
+                "q quit ↑↓ select / filter E events u usage s settings ? help C 2 gaps",
             ),
-            (60, 20, "q quit ↑↓ select / filter E events ? help ◐ 2 gaps"),
-            (40, 12, "q quit ↑↓ select ? help ◐ 2 gaps"),
+            (60, 20, "q quit ↑↓ select / filter E events ? help C 2 gaps"),
+            (40, 12, "q quit ↑↓ select ? help C 2 gaps"),
         ] {
             let buf = render(&s, &mut UiState::new(), w, h);
             let footer = lines(&buf).pop().unwrap();
@@ -10705,7 +10729,7 @@ mod tests {
             (
                 92,
                 24,
-                "q quit ↑↓ select / filter E events u usage s settings ? help ◐ 2 gaps",
+                "q quit ↑↓ select / filter E events u usage s settings ? help C 2 gaps",
             ),
         ] {
             let buf = render(&s, &mut UiState::new(), w, h);
@@ -10733,7 +10757,9 @@ mod tests {
         let footer = lines(&render(&s, &mut state, 100, 24)).pop().unwrap();
         assert!(footer.starts_with("  q quit"), "{footer}");
         assert!(
-            footer.contains("Esc clear") && footer.contains("E events") && footer.contains("◐"),
+            footer.contains("Esc clear")
+                && footer.contains("E events")
+                && footer.contains("C 2 gaps"),
             "{footer}"
         );
     }
@@ -10756,9 +10782,12 @@ mod tests {
             t.contains("STATE") && t.contains("COVERAGE · 2 gaps"),
             "{t}"
         );
+        // The footer names no key there that would not open the notes.
+        assert!(!t.contains("C 2"), "{t}");
         key(&mut state, &s, KeyCode::Char('C'));
         let t = text(&render(&s, &mut state, 200, 52));
         assert!(t.contains("STATE") && t.contains("C all notes"), "{t}");
+        assert!(t.contains("C 2 coverage gaps"), "{t}");
     }
 
     #[test]
@@ -11454,7 +11483,7 @@ mod tests {
         ] {
             let footer = lines(&render(&s, &mut UiState::new(), w, h)).pop().unwrap();
             let words: Vec<&str> = footer.split_whitespace().collect();
-            let expected = format!("q quit ↑↓ select w waiting {keys} ◐ 2 gaps");
+            let expected = format!("q quit ↑↓ select w waiting {keys} C 2 gaps");
             assert_eq!(words.join(" "), expected, "{w}x{h}");
         }
     }
@@ -11483,18 +11512,8 @@ mod tests {
                         assert_eq!(line, footer(&none, w), "{gaps} gaps, {w}x{h}");
                     }
                     let labels = [
-                        "select",
-                        "waiting",
-                        "filter",
-                        "clear",
-                        "open",
-                        "kill",
-                        "panes",
-                        "events",
-                        "timeline",
-                        "resources",
-                        "usage",
-                        "settings",
+                        "select", "waiting", "filter", "clear", "open", "kill", "panes", "events",
+                        "usage", "settings",
                     ];
                     let now: Vec<_> = labels.into_iter().filter(|l| line.contains(l)).collect();
                     let gone = shown.iter().find(|label| !now.contains(label));
@@ -12028,7 +12047,7 @@ mod tests {
         }];
         s.account_usage = vec![account];
         let text = format_once(&s);
-        assert!(text.contains("5h reset since reading"), "{text}");
+        assert!(text.contains("5h        window restarted at "), "{text}");
         assert!(!text.contains("90%"), "{text}");
     }
 
@@ -12060,7 +12079,7 @@ mod tests {
         );
         let once = format_once(&s);
         assert!(
-            once.contains("5h reset since reading") && !once.contains("88%"),
+            once.contains("5h        window restarted at ") && !once.contains("88.0%"),
             "{once}"
         );
         // Cached is never styled as live: its mark is muted, not green.
@@ -12079,39 +12098,24 @@ mod tests {
     #[test]
     fn antigravity_accounts_show_their_families_and_the_expired_sign_in() {
         let s = ttam_core::demo::with_providers_at(NOW);
-        let once = format_once(&s);
-        let line = |name: &str| {
-            once.lines()
-                .find(|l| l.trim_start().starts_with(name))
-                .unwrap_or_else(|| panic!("{name}\n{once}"))
-                .to_owned()
-        };
         // Every window belongs to a model family: no account-wide period.
-        let live = line("Antigravity (—)");
+        let live = usage_block(&s, "Antigravity  —");
         assert!(
-            live.contains("Gemini Models 5h 40%") && !live.contains(" 5h —"),
+            live.contains("\nGemini Models\n  5h      40.0% used") && !live.contains("\n5h "),
             "{live}"
         );
+        let expired = "\nnote      Sign-in expired: start Antigravity.";
+        for (name, state) in [
+            ("work", "⊘ expired · cached 40m\nGemini Models\n"),
+            ("new", "⊘ expired\nsource "),
+        ] {
+            let block = usage_block(&s, &format!("Antigravity · {name}  —\nstatus    {state}"));
+            assert!(block.contains(expired), "{block}");
+        }
+        let unnamed = usage_block(&s, "Antigravity · team  —\nstatus    ⊘ no account\n");
         assert!(
-            line("Antigravity · work (—)").contains("sign-in expired"),
-            "{once}"
-        );
-        let unread = line("Antigravity · new (—)");
-        assert!(
-            !unread.contains("5h") && unread.contains("sign-in expired"),
-            "{unread}"
-        );
-        let unnamed = line("Antigravity · team (—)");
-        assert!(
-            unnamed.contains("sign-in names no account, so it is not asked"),
+            unnamed.contains("\nnote      The Antigravity sign-in names no account"),
             "{unnamed}"
-        );
-        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
-        assert!(
-            usage.contains(
-                "Antigravity · team · no reading: sign-in names no account, so it is not asked\n"
-            ),
-            "{usage}"
         );
         // Each block says its state, and each family's line its period.
         let card = plan_pane(&s, 240).join("\n");
@@ -12121,23 +12125,6 @@ mod tests {
         for family in ["5h · Gemini ", "week · Claude ", "week · Argon "] {
             assert!(card.contains(family), "{family}\n{card}");
         }
-    }
-
-    #[test]
-    fn a_weekly_family_beside_families_with_periods_names_its_week() {
-        let s = ttam_core::demo::with_providers_at(NOW);
-        let once = format_once(&s);
-        assert!(
-            once.contains("Claude and GPT models week 0% · Gemini 4 Argon week 0%"),
-            "{once}"
-        );
-        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
-        assert!(
-            usage.contains(" · Gemini 4 Argon week 0% used, 100% left · "),
-            "{usage}"
-        );
-        // Claude's model limit is its account's only scope: a bare figure.
-        assert!(usage.contains(" · Fable 58% used, "), "{usage}");
     }
 
     #[test]
@@ -12163,17 +12150,13 @@ mod tests {
     #[test]
     fn a_cursor_account_shows_its_plans_month_and_its_two_parts() {
         let s = ttam_core::demo::with_providers_at(NOW);
-        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
-        let line = usage
-            .lines()
-            .find(|l| l.starts_with("Cursor CLI · "))
-            .unwrap_or_else(|| panic!("{usage}"));
+        let block = usage_block(&s, "Cursor CLI  ");
         for part in [
-            "month 34% used, 66% left",
-            "Auto and Composer month 52% used, 48% left",
-            "Other models month 9% used, 91% left",
+            "\nmonth     34.0% used",
+            "\nAuto and Composer\n  month   52.0% used",
+            "\nOther models\n  month   9.0% used",
         ] {
-            assert!(line.contains(part), "{part}\n{line}");
+            assert!(block.contains(part), "{part}\n{block}");
         }
         let card = plan_pane(&s, 240).join("\n");
         for part in ["  month ", "  month · Auto ", "  month · Other ", "34% 19d"] {
@@ -12194,23 +12177,15 @@ mod tests {
         claude.home_id = "claude-0000000000000002".into();
         s.account_usage.insert(1, claude);
         s.account_usage[2].profile = "work".into();
-        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
-        let starts = [
-            "Claude Code · Max 20x · ",
-            "Claude · work · Max 20x · ",
-            "Codex · work · Business · ",
-            "codex-personal · Plus · ",
-            "Antigravity · Gemini Models ",
-        ];
-        assert_eq!(usage.lines().count(), starts.len());
-        for (line, start) in usage.lines().zip(starts) {
-            assert!(line.starts_with(start), "{line}");
-        }
-        let once = format_once(&s);
-        assert!(
-            once.contains("  Claude · work (Max 20x) · ")
-                && once.contains("  Codex · work (Business) · "),
-            "{once}"
+        assert_eq!(
+            usage_heads(&s),
+            [
+                "Claude Code  Max 20x",
+                "Claude · work  Max 20x",
+                "Codex · work  Business",
+                "codex-personal  Plus",
+                "Antigravity  —",
+            ]
         );
     }
 
@@ -12221,21 +12196,38 @@ mod tests {
         second.profile = "claude-2".into();
         second.home_id = "claude-0000000000000002".into();
         s.account_usage.insert(1, second);
-        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
-        let starts = [
-            "Claude Code · Max 20x · ",
-            "claude-2 · Max 20x · ",
-            "codex-work · Business · ",
-            "codex-personal · Plus · ",
-            "Antigravity · Gemini Models ",
-        ];
-        assert_eq!(usage.lines().count(), starts.len());
-        for (line, start) in usage.lines().zip(starts) {
-            assert!(line.starts_with(start), "{line}");
-        }
+        assert_eq!(
+            usage_heads(&s),
+            [
+                "Claude Code  Max 20x",
+                "claude-2  Max 20x",
+                "codex-work  Business",
+                "codex-personal  Plus",
+                "Antigravity  —",
+            ]
+        );
         let card = plan_pane(&s, 200);
         assert!(card[1].contains("│ ▍Claude Code "), "{}", card.join("\n"));
         assert!(card[1].contains("│ ▍claude-2 "), "{}", card.join("\n"));
+    }
+
+    /// What `ttam usage` prints of the accounts at `at`, in UTC.
+    fn usage_text(s: &Snapshot, at: u64) -> String {
+        format_usage_with(&s.account_usage, &s.homes, at, true, &|_| 0)
+    }
+
+    /// The block of `ttam usage` whose first line begins with `head`.
+    fn usage_block(s: &Snapshot, head: &str) -> String {
+        let usage = usage_text(s, NOW);
+        let block = usage.split("\n\n").find(|block| block.starts_with(head));
+        block.unwrap_or_else(|| panic!("{head}\n{usage}")).into()
+    }
+
+    /// The first line of each block.
+    fn usage_heads(s: &Snapshot) -> Vec<String> {
+        let usage = usage_text(s, NOW);
+        let heads = usage.split("\n\n").filter_map(|block| block.lines().next());
+        heads.map(str::to_owned).collect()
     }
 
     /// The head of `entry`'s block, 60 cells wide, as an account of its own.
@@ -12253,7 +12245,7 @@ mod tests {
         let pane = blocks::PlanPane::of(&accounts, w.saturating_sub(4).into(), NOW, t);
         let area = Rect::new(0, 0, w, pane.height(true) as u16);
         let mut buf = Buffer::empty(area);
-        pane.draw(&mut buf, area, true, t);
+        pane.draw(&mut buf, area, true, Line::default(), t);
         buf
     }
 
@@ -12270,11 +12262,12 @@ mod tests {
     #[test]
     fn details_and_plain_output_carry_scoped_windows() {
         let s = demo();
-        let once = format_once(&s);
+        let usage = usage_text(&s, NOW);
         assert!(
-            once.contains("week 36% (resets in 2d18h) · Fable 58% (resets in 2d18h)")
-                && !once.contains("binding"),
-            "{once}"
+            usage.contains(
+                "\nFable\n  week    58.0% used, 61% of the time passed · resets in 2d18h"
+            ) && !usage.contains("binding"),
+            "{usage}"
         );
         let mut state = UiState::new();
         key(&mut state, &s, KeyCode::Char('U'));
@@ -12291,23 +12284,17 @@ mod tests {
             .find(|l| l.contains("40.0% used, +26.0% in 54m, 37% of"));
         let said = " · at its rate over 54m runs out in 2h04 (";
         assert!(line.is_some_and(|l| l.contains(said)), "{t}");
-        assert!(
-            once.contains(", at its rate over 54m runs out in 2h04)"),
-            "{once}"
-        );
         // A scoped window that blocks is marked on its line, and plain
         // output says why.
         let mut s = demo();
         s.account_usage[0].windows[2].limited = Some("synthetic_lock".into());
         let card = plan_pane(&s, 200).join("\n");
         assert!(card.contains("│ ✗ week · Fable "), "{card}");
-        assert!(format_once(&s).contains("limited: Fable (synthetic lock)"));
-        let usage = |s: &Snapshot| format_usage_with(&s.account_usage, NOW, &|_| 0);
-        assert!(usage(&s).contains("(limited: synthetic lock)"));
+        assert!(usage_text(&s, NOW).contains("\n            limited: synthetic lock\n"));
         // Not once that window has reset.
         s.account_usage[0].windows[2].resets_at_ms = Some(NOW - 1);
-        assert!(!format_once(&s).contains("limited: Fable"));
-        assert!(!usage(&s).contains("limited:"), "{}", usage(&s));
+        let usage = usage_text(&s, NOW);
+        assert!(!usage.contains("limited: synthetic"), "{usage}");
     }
 
     /// Rounding makes no running limit's time read as none or all of it.
@@ -12337,7 +12324,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_keep_a_newer_account_limit_after_an_older_window_resets() {
+    fn a_newer_account_limit_stays_after_an_older_window_resets() {
         const MIN: u64 = 60_000;
         // The account record names a period but contains no windows.
         // Only a separate, older status line supplied that window.
@@ -12356,13 +12343,6 @@ mod tests {
             reading.observe(old, [window]);
             s.account_usage = vec![reading.resolve(NOW)];
             assert_eq!(s.account_usage[0].status.limited.as_deref(), Some(reason));
-            let once = format_once(&s);
-            let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
-            assert!(once.contains(&format!("limited: {label}")), "{once}");
-            assert!(
-                usage.contains(&format!("limit reached: {label}")),
-                "{usage}"
-            );
             let mut state = UiState::new();
             key(&mut state, &s, KeyCode::Char('U'));
             let details = text(&render(&s, &mut state, 120, 40));
@@ -12374,34 +12354,6 @@ mod tests {
             );
             assert!(!details.contains(" · limited:"), "{details}");
         }
-    }
-
-    #[test]
-    fn once_names_both_scopes_of_one_reason_without_repeating_the_words() {
-        let mut s = demo();
-        s.account_usage.truncate(1);
-        let row = &mut s.account_usage[0];
-        row.status.limited = Some("short_lock".into());
-        row.windows[2].limited.clone_from(&row.status.limited);
-        let once = format_once(&s);
-        assert_eq!(once.matches("short lock").count(), 1, "{once}");
-        assert!(
-            once.contains("limited: short lock (account-wide and Fable)"),
-            "{once}"
-        );
-        // A shared five-hour limit also applies account-wide.
-        let row = &mut s.account_usage[0];
-        row.windows[0].limited.clone_from(&row.status.limited);
-        row.status.limit_from_window = true;
-        let once = format_once(&s);
-        assert!(
-            once.contains("limited: short lock (account-wide and Fable)"),
-            "{once}"
-        );
-        s.account_usage[0].windows[2].resets_at_ms = Some(NOW);
-        let once = format_once(&s);
-        assert!(once.contains("limited: short lock"), "{once}");
-        assert!(!once.contains("account-wide and Fable"), "{once}");
     }
 
     // The provider can give the same reason for the account and for
@@ -12554,14 +12506,12 @@ mod tests {
                 let limited = also_account || at < NOW;
                 assert_eq!(s.account_usage[0].status.limited.is_some(), limited);
                 let once = format_once(&s);
-                let usage = format_usage_with(&s.account_usage, at, &|_| 0);
-                for report in [once, usage] {
-                    assert_eq!(
-                        report.matches("organization policy").count(),
-                        usize::from(limited),
-                        "account {also_account}, time {at}\n{report}"
-                    );
-                }
+                assert_eq!(once.contains("✗ organization policy"), limited, "{once}");
+                assert_eq!(
+                    once.contains("account   ✗ organization policy"),
+                    also_account,
+                    "account {also_account}, time {at}\n{once}"
+                );
             }
         }
     }
@@ -12579,19 +12529,8 @@ mod tests {
             s.usage_at_ms = Some(at);
             s.account_usage = vec![reading.resolve(at)];
             let once = format_once(&s);
-            let usage = format_usage_with(&s.account_usage, at, &|_| 0);
-            assert!(once.contains("limited: weekly limit"), "{once}");
-            assert!(usage.contains("limit reached: weekly limit"), "{usage}");
-            assert_eq!(
-                once.contains("limited: organization policy"),
-                at < NOW,
-                "{once}"
-            );
-            assert_eq!(
-                usage.contains("limit reached: organization policy"),
-                at < NOW,
-                "{usage}"
-            );
+            assert!(once.contains("✗ weekly limit"), "{once}");
+            assert_eq!(once.contains("✗ organization policy"), at < NOW, "{once}");
         }
     }
 
@@ -12621,25 +12560,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn once_lists_distinct_active_reasons_within_each_scope() {
-        let mut s = demo();
-        s.account_usage.truncate(1);
-        let a = &mut s.account_usage[0];
-        a.windows[2].limited = Some("weekly_limit".into());
-        let mut short = a.windows[0].clone();
-        short.scope = Some("fable".into());
-        short.limited = Some("short_lock".into());
-        a.windows.push(short);
-        let text = format_once(&s);
-        assert!(text.contains("limited: Fable (weekly limit)"), "{text}");
-        assert!(text.contains("limited: Fable (short lock)"), "{text}");
-        s.account_usage[0].windows[3].limited = Some("weekly_limit".into());
-        assert_eq!(format_once(&s).matches("limited: Fable").count(), 1);
-        s.account_usage[0].windows[2].resets_at_ms = Some(NOW);
-        assert_eq!(format_once(&s).matches("limited: Fable").count(), 1);
     }
 
     #[test]
@@ -12709,11 +12629,6 @@ mod tests {
         s.account_usage[0].windows[2].observed_at_ms = NOW - 3 * 3_600_000;
         let card = plan_pane(&s, 200).join("\n");
         assert!(card.contains("│ ○ week · Fable "), "{card}");
-        let once = format_once(&s);
-        assert!(
-            once.contains("Fable 58% (resets in 2d18h) (read 3h00 ago)"),
-            "{once}"
-        );
         let mut state = UiState::new();
         key(&mut state, &s, KeyCode::Char('U'));
         let t = text(&render(&s, &mut state, 160, 40));
@@ -12726,10 +12641,11 @@ mod tests {
         let read = s.account_usage[0].observed_at_ms.unwrap();
         s.account_usage[0].windows[2].observed_at_ms = read - 300_000;
         assert!(plan_pane(&s, 200).join("\n").contains("○ week · Fable"));
-        assert!(format_once(&s).contains("(read 5m ago)"));
+        let older = ", before the account's reading";
+        assert!(usage_text(&s, NOW).contains(older));
         s.account_usage[0].windows[2].observed_at_ms = read - 299_000;
         assert!(!plan_pane(&s, 200).join("\n").contains("○ week · Fable"));
-        assert!(!format_once(&s).contains("(read "));
+        assert!(!usage_text(&s, NOW).contains(older));
     }
 
     #[test]
@@ -12748,7 +12664,11 @@ mod tests {
         for line in ["│   week ", "│   1d ", "│   Quota "] {
             assert!(card.contains(line), "{line}\n{card}");
         }
-        assert!(format_usage_with(&s.account_usage, NOW, &|_| 0).contains(" · Quota "));
+        let usage = usage_text(&s, NOW);
+        assert!(
+            usage.contains("\nQuota     ") && usage.contains("\n1d        "),
+            "{usage}"
+        );
         // A long scope reads by its first word on each of its lines.
         let mut s = demo();
         s.account_usage[0].windows[2].scope = Some("Synthetic model with a long name".into());
@@ -12839,7 +12759,7 @@ mod tests {
             argon.trim_end_matches(['│', ' ']).ends_with("0%"),
             "{argon}"
         );
-        // The details, the one-shot and `ttam usage` name every scope.
+        // The details name each scope once, above its periods.
         let mut state = UiState::new();
         key(&mut state, &s, KeyCode::Char('U'));
         let details = text(&render(&s, &mut state, 120, 40));
@@ -12847,22 +12767,6 @@ mod tests {
         assert!(
             !details.contains("5h        ") && !details.contains("week      "),
             "{details}"
-        );
-        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
-        for part in [
-            "Antigravity · Gemini Models 5h 25% used",
-            " · Gemini Models week 50% used",
-            " · Claude and GPT models 5h 81% used",
-            " · Gemini Argon 5h 0% used, 100% left · Gemini Argon week 0% used",
-        ] {
-            assert!(usage.contains(part), "{part}\n{usage}");
-        }
-        assert!(!usage.contains("binding"), "{usage}");
-        assert!(!usage.contains("5h unknown"), "{usage}");
-        let once = format_once(&s);
-        assert!(
-            once.contains("Antigravity (—) · Gemini Models 5h 25%"),
-            "{once}"
         );
     }
 
@@ -12884,11 +12788,14 @@ mod tests {
             let line = all.iter().find(|l| l.contains(label)).unwrap();
             assert!(line.contains(share), "{card}");
         }
-        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
-        assert!(
-            usage.contains("Fable Quota 1d 34% used") && usage.contains("Fable Quota 2d 78% used"),
-            "{usage}"
-        );
+        // Too long for the label column, they stand above their figures.
+        let usage = usage_text(&s, NOW);
+        for lines in [
+            "\n  Quota 1d\n          34.0% used",
+            "\n  Quota 2d\n          78.0% used",
+        ] {
+            assert!(usage.contains(lines), "{lines}\n{usage}");
+        }
     }
 
     /// As many homes as each provider collects: `--once` and the usage
@@ -13038,8 +12945,8 @@ mod tests {
     }
 
     /// A hold says when TTAM may ask again in `U`, beside a live reading
-    /// and without an error text too, and `--once` says `refused` alone. A home that could not be
-    /// looked at says why in `--once`.
+    /// and without an error text too. A home that could not be looked at says
+    /// why.
     #[test]
     fn a_hold_without_an_error_and_an_unseen_home_say_what_they_know() {
         let mut s = demo();
@@ -13060,20 +12967,23 @@ mod tests {
         let all = panel(&s);
         assert!(all.contains("status    ! refused · cached 0m"), "{all}");
         assert!(all.contains(&again), "{again}\n{all}");
-        let once = format_once(&s);
-        assert!(
-            once.contains("refused, read") && !once.contains("refused:"),
-            "{once}"
-        );
+        let usage = usage_text(&s, NOW);
+        let retry = "\nretry     TTAM may ask again from Nov 11 08:32, in 2m.\n";
+        assert!(usage.contains(retry), "{usage}");
+        // Nothing of a wait that is over.
+        let later = usage_text(&s, NOW + 125_000);
+        assert!(!later.contains("retry"), "{later}");
         let id = s.account_usage[0].home_id.clone();
         s.account_usage[0].status.retry_at_ms = None;
         s.account_usage[0].status.error = Some("Synthetic home did not answer.".into());
         s.homes.iter_mut().find(|h| h.id == id).unwrap().present = None;
-        let once = format_once(&s);
-        assert!(
-            once.contains("unseen: Synthetic home did not answer."),
-            "{once}"
-        );
+        let block = usage_block(&s, "Claude Code  ");
+        for line in [
+            "\nstatus    ! unseen",
+            "\nerror     Synthetic home did not answer.\n",
+        ] {
+            assert!(block.contains(line), "{line}\n{block}");
+        }
     }
 
     #[test]
@@ -13119,8 +13029,7 @@ mod tests {
             next_expires_at_ms: Some(NOW + 4 * 86_400_000),
             observed_at_ms: NOW - 40_000,
         };
-        let text =
-            |account: &AccountUsage, errors_only| resets_text(account, NOW, &stamp, errors_only);
+        let text = |account: &AccountUsage| resets_text(account, NOW, &stamp);
         let with = |resets: ResetCredits| AccountUsage {
             reset_credits: Some(resets),
             ..account.clone()
@@ -13130,9 +13039,9 @@ mod tests {
             ..ResetCredits::default()
         });
         assert_eq!(
-            text(&current, false).unwrap(),
+            text(&current).unwrap(),
             format!(
-                "2 available, the next expires in 4d at {}, read 40s ago",
+                "2 available · next expires in 4d ({}) · read 40s ago",
                 stamp(NOW + 4 * 86_400_000)
             )
         );
@@ -13144,8 +13053,8 @@ mod tests {
             ..ResetCredits::default()
         });
         assert_eq!(
-            text(&ended, false).unwrap(),
-            "2 available when read, one has expired since, read 40s ago"
+            text(&ended).unwrap(),
+            "2 available when read · one has expired since · read 40s ago"
         );
         assert!(plan::ResetsCell::of(&ended, NOW).is_none());
         let failed = with(ResetCredits {
@@ -13154,11 +13063,11 @@ mod tests {
             unavailable: None,
         });
         assert!(
-            text(&failed, true).unwrap().ends_with(
-                "read 40s ago; refresh failed: Claude's usage service could not be reached."
+            text(&failed).unwrap().ends_with(
+                "read 40s ago · refresh failed: Claude's usage service could not be reached."
             ),
             "{:?}",
-            text(&failed, true)
+            text(&failed)
         );
         assert!(plan::ResetsCell::of(&failed, NOW).unwrap().kept);
         let outside = with(ResetCredits {
@@ -13166,21 +13075,20 @@ mod tests {
             ..ResetCredits::default()
         });
         assert_eq!(
-            text(&outside, false).as_deref(),
+            text(&outside).as_deref(),
             Some(ttam_core::claude_usage::NOT_ELIGIBLE)
         );
-        assert_eq!(text(&outside, true), None);
         assert!(plan::ResetsCell::of(&outside, NOW).is_none());
         let unknown = with(ResetCredits {
             error: Some("synthetic failure".into()),
             ..ResetCredits::default()
         });
         assert_eq!(
-            text(&unknown, true).as_deref(),
+            text(&unknown).as_deref(),
             Some("unknown: synthetic failure")
         );
         account.reset_credits = None;
-        assert_eq!(text(account, false), None);
+        assert_eq!(text(account), None);
         // An account outside the programme has no resets item.
         let mut s = demo();
         s.account_usage[1].reset_credits = outside.reset_credits.clone();
@@ -13211,16 +13119,12 @@ mod tests {
         let card = plan_pane(&s, 200).join("\n");
         let month = card.lines().find(|l| l.contains("  month ")).unwrap();
         assert!(month.contains(" 12%  "), "{card}");
-        let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
-        let free_line = usage
-            .lines()
-            .find(|l| l.starts_with("Codex · free"))
-            .unwrap();
-        assert_eq!(
-            free_line,
-            "Codex · free · Free · month 12% used, 88% left · live, read 1s ago"
+        let block = usage_block(&s, "Codex · free  Free");
+        assert!(
+            block.contains("\nmonth     12.0% used · reset time unknown\n")
+                && !block.contains("week"),
+            "{block}"
         );
-        assert!(format_once(&s).contains("Codex · free (Free) · month 12% · live"));
     }
 
     #[test]
@@ -14406,7 +14310,7 @@ mod tests {
                 && t.contains("EVENTS")
                 && !t.contains("HELPERS")
                 && !t.contains("COVERAGE")
-                && t.contains("◐ 2 coverage gaps"),
+                && t.contains("C 2 coverage gaps"),
             "{t}"
         );
         key(&mut state, &s, KeyCode::Char('h'));
@@ -15178,7 +15082,7 @@ mod tests {
         assert!(status.ends_with("  ! failed · cached 1m"), "{status}");
         let once = format_once(&s);
         assert!(
-            once.contains("failed: timeout") && once.contains("limited: weekly limit"),
+            once.contains("! failed · cached 1m · ✗ weekly limit\n  error     timeout\n"),
             "{once}"
         );
         s.account_usage[index].status.refreshing = true;
@@ -15785,10 +15689,9 @@ mod tests {
             .find(|a| a.status.credits.is_some())
             .unwrap();
         assert_eq!(plan::credits_cell(account).as_deref(), Some("53,137"));
-        assert_eq!(credits_text(account).as_deref(), Some("credits 53,137"));
         let once = format_once(&s);
         assert!(
-            once.contains("credits 53,137") && !once.contains("53137"),
+            once.contains("credits   53,137") && !once.contains("53137"),
             "{once}"
         );
         let t = text(&render(&s, &mut UiState::new(), 200, 50));

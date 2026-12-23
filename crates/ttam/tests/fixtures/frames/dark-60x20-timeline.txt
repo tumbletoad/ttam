@@ -16,5 +16,5 @@
  │ ○   Debug Bluetooth…    ▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
  │ ⠹   API documentation   ▆▆▆▆▁▁▆▁▆▁▆▆      39m        0 │ 
  │ ⠦   └─ explorer · Ma…              ▆       5m        0 │ 
- ╰───────────────────────────────────────── 1–14 of 21 ↓ ─╯ 
-  q quit  ↑↓ select  / filter  E events  ? help   ◐ 2 gaps  
+ ╰───────── t hide timeline · R resources · 1–14 of 21 ↓ ─╯ 
+  q quit  ↑↓ select  / filter  E events  ? help   C 2 gaps  

@@ -259,12 +259,13 @@ impl Collector {
         let mut held = Held::homes(&pass);
         self.verdicts.clear();
         for (provider, sessions) in self.sessions.iter_mut() {
-            for (home_id, result) in
+            for (home_id, mut result) in
                 sessions.collect(&pass[provider], &mut processes, &missed, &self.stop)
             {
                 if result.incomplete {
                     held.homes.insert(home_id.clone());
                 }
+                held.rows.extend(result.unread_rows.drain());
                 incomplete |= absorb(&mut snapshot, &mut self.verdicts, home_id, result);
             }
             held.processes.extend(sessions.withheld());
@@ -439,6 +440,7 @@ pub(crate) struct Held {
     /// Home IDs.
     homes: HashSet<String>,
     processes: HashSet<ProcessKey>,
+    rows: HashSet<String>,
     /// The IDs of the homes the pass read.
     read: HashSet<String>,
 }
@@ -454,17 +456,18 @@ impl Held {
         };
         Self {
             homes: ids(|homes| &homes.unknown),
-            processes: HashSet::new(),
             read: ids(|homes| &homes.read),
+            ..Self::default()
         }
     }
 
-    /// Whether the row of `home_id` owned by `owner` is held. A process
+    /// A hold can cover a row, a home or a process. A process
     /// holds only a row of a home the pass read: a row of a home known to be
     /// gone ends, wherever its process may be now.
-    fn holds(&self, home_id: &str, owner: ProcessKey) -> bool {
-        self.homes.contains(home_id)
-            || (self.processes.contains(&owner) && self.read.contains(home_id))
+    fn holds(&self, id: &str, seen: &Seen) -> bool {
+        self.rows.contains(id)
+            || self.homes.contains(&seen.home_id)
+            || (self.processes.contains(&seen.owner) && self.read.contains(&seen.home_id))
     }
 }
 
@@ -820,12 +823,12 @@ impl History {
         let mut previous = self.rows.take();
         if let Some(previous) = &mut previous {
             hand_on(previous, |id, seen| {
-                current.contains_key(id) || held.holds(&seen.home_id, seen.owner)
+                current.contains_key(id) || held.holds(id, seen)
             });
         }
         for (id, seen) in previous.iter().flatten() {
             if !current.contains_key(id)
-                && !held.holds(&seen.home_id, seen.owner)
+                && !held.holds(id, seen)
                 && let Some(thread) = &seen.thread
                 && let Some(&waiting) = waits.get(thread)
             {
@@ -919,7 +922,7 @@ impl History {
                 .iter()
                 .filter(|(id, seen)| {
                     !current.contains_key(*id)
-                        && !held.holds(&seen.home_id, seen.owner)
+                        && !held.holds(id, seen)
                         && !self.parked.contains_key(*id)
                 })
                 .map(|(id, seen)| (id.clone(), seen.clone()));
@@ -929,7 +932,7 @@ impl History {
             }
         }
         for (id, mut seen) in previous.into_iter().flatten() {
-            if held.holds(&seen.home_id, seen.owner) {
+            if held.holds(&id, &seen) {
                 seen.missed = true;
                 seen.output.read(None, at_ms);
                 current.entry(id).or_insert(seen);
@@ -978,13 +981,15 @@ impl History {
 
     /// A missing row of a held thread cannot prove that its process ended.
     fn held_threads(&self, held: &Held) -> HashSet<Thread> {
-        if held.homes.is_empty() && held.processes.is_empty() {
+        if held.homes.is_empty() && held.processes.is_empty() && held.rows.is_empty() {
             return HashSet::new();
         }
-        let kept = self.rows.iter().flatten().map(|(_, seen)| seen);
-        kept.chain(self.parked.values().map(|p| &p.seen))
-            .filter(|seen| held.holds(&seen.home_id, seen.owner))
-            .filter_map(|seen| seen.thread.clone())
+        self.rows
+            .iter()
+            .flatten()
+            .chain(self.parked.iter().map(|(id, p)| (id, &p.seen)))
+            .filter(|(id, seen)| held.holds(id, seen))
+            .filter_map(|(_, seen)| seen.thread.clone())
             .collect()
     }
 }
@@ -2052,6 +2057,73 @@ mod tests {
             events_of(&pass(&mut collector, &[]), id),
             [EventKind::Ended]
         );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn an_unreadable_child_holds_only_its_branch_of_the_event_history() {
+        use std::fs;
+
+        const S: &str = "11111111-1111-4111-8111-111111111111";
+        let tmp = tempfile::tempdir().unwrap();
+        let home = made_home(tmp.path(), "home");
+        let mut collector =
+            Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
+        let mut cli = FakeCli::start(Some(&home));
+        cli.1.started_at_ms = 1000;
+        cli.register(&home, S);
+        prompted(&home, S);
+        let dir = home
+            .path
+            .join("projects/-synthetic")
+            .join(S)
+            .join("subagents");
+        fs::create_dir_all(&dir).unwrap();
+        for (id, parent) in [("one", None), ("two", Some("one")), ("other", None)] {
+            let meta = serde_json::json!({"finished":false, "parentAgentId":parent});
+            let header = serde_json::json!({"type":"user","sessionId":S,
+                "agentId":id,"timestamp":1600,"parentAgentId":parent});
+            fs::write(dir.join(format!("agent-{id}.meta.json")), meta.to_string()).unwrap();
+            fs::write(dir.join(format!("agent-{id}.jsonl")), format!("{header}\n")).unwrap();
+        }
+        let first = pass(&mut collector, &[&cli]);
+        let id = |child: &str| {
+            first
+                .agents
+                .iter()
+                .find(|a| a.child_id.as_deref() == Some(child))
+                .unwrap()
+                .id
+                .as_str()
+        };
+        let path = dir.join("agent-one.jsonl");
+        let parked = dir.join("parked");
+        fs::rename(&path, &parked).unwrap();
+        fs::write(dir.join("agent-other.meta.json"), r#"{"finished":true}"#).unwrap();
+        for _ in 0..2 {
+            let held = pass(&mut collector, &[&cli]);
+            assert_eq!(held.agents.len(), 1);
+            assert_eq!(events_of(&held, id("other")), [EventKind::Ended]);
+            assert_eq!(events_of(&held, id("one")), []);
+            assert_eq!(events_of(&held, id("two")), []);
+        }
+        fs::rename(&parked, &path).unwrap();
+        let back = pass(&mut collector, &[&cli]);
+        assert_eq!(back.agents.len(), 3);
+        assert_eq!(events_of(&back, id("one")), []);
+        assert_eq!(events_of(&back, id("two")), []);
+
+        fs::rename(&path, &parked).unwrap();
+        // A different identity ends the branch even when the nested
+        // transcript itself is still unreadable.
+        fs::rename(dir.join("agent-two.jsonl"), dir.join("held")).unwrap();
+        pass(&mut collector, &[&cli]);
+        let changed = fs::read_to_string(parked).unwrap().replace("one", "new");
+        fs::write(path, changed).unwrap();
+        let gone = pass(&mut collector, &[&cli]);
+        assert_eq!(gone.agents.len(), 1);
+        assert_eq!(events_of(&gone, id("one")), [EventKind::Ended]);
+        assert_eq!(events_of(&gone, id("two")), [EventKind::Ended]);
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]

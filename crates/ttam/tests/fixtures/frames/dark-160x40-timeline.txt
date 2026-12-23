@@ -11,7 +11,7 @@
  │   week · Gemini out in 2d7h ━│━━━━━━━━  30% 6d                                                                                                             │ 
  │   week · Claude             ━━━━━━━━━━   0%                                                                                                                │ 
  │   week · Argon              ━━━━━━━━━━   0%                                                                                                                │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── U all details ─╯ 
  ╭ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k ──────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ STATE         AGENT                        CONTEXT      LAST ACTIVITY       60m          45m          30m          15m       now   WORKED   WAITED   WROTE │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
@@ -36,5 +36,5 @@
  │ ○ idle        Fix the flaky upload test      58k    ?     6m  run_command   ▆▆▁▁▆▆▆▆▆▁▆▆▆▆▆▆▁▆▆▆▆▆▆▁▁▁▁▁▆▆▁▁▆▆▆▁▁▁▆▆▆▆▆▆▆▆▆▁▁▁▁▁      37m        0    2.6k │ 
  │ ⠸ working     Port the tile cache to Ru…     96k    ?    12s  run_command   ▁▁▁▁▁▆▆▆▆▆▆▆▆▆▁▁▆▆▆▆▁▁▁▆▆▆▆▆▆▆▆▆▆▆▆▁▁▁▁▆▆▆▆▆▆▁▁▁▁▆▆▆      38m        0    5.5k │ 
  │ ⠧ working     └─ Reviewer · Review the…      32k    ?     2s  run_command                                                    ▆▆▆       3m        0    1.2k │ 
- ╰ ▆ working   ◆ waiting   ❯ shell   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ──────────────────────────────────────────────────────────╯ 
-   q  quit    ↑↓  select    w  waiting    /  filter    p e h c  panes    E  events    u  usage    s  settings    ?  help        ◐ 2 coverage gaps · scan 38 ms  
+ ╰ ▆ working   ◆ waiting   ❯ shell   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ────────────────────────── t hide timeline · R resources ─╯ 
+   q  quit    ↑↓  select    w  waiting    /  filter    p e h c  panes    E  events    u  usage    s  settings    ?  help        C 2 coverage gaps · scan 38 ms  
