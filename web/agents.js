@@ -74,6 +74,16 @@ export function shownOf(agent, atMs, quietAfterMs) {
 }
 
 /**
+ * How long a row has been in its state, where that is known. A session that
+ * was resumed can have gone idle before it started here.
+ * @param {Agent} agent
+ * @param {number} atMs
+ */
+function lastedOf({ activity_since_ms: since, started_at_ms: started }, atMs) {
+  return since === null ? null : Math.max(atMs - Math.max(since, started ?? 0), 0);
+}
+
+/**
  * How long a row has been in a state that STATE dates: a turn, a wait for
  * you or a command. LAST ACTIVITY dates the others.
  * @param {Shown} shown
@@ -81,8 +91,7 @@ export function shownOf(agent, atMs, quietAfterMs) {
  * @param {number} atMs
  */
 function stateAge(shown, agent, atMs) {
-  if (agent.activity_since_ms === null || !["working", "waiting", "shell"].includes(shown)) return null;
-  return Math.max(atMs - agent.activity_since_ms, 0);
+  return ["working", "waiting", "shell"].includes(shown) ? lastedOf(agent, atMs) : null;
 }
 
 /** An age beside a state, in its largest unit. @param {number} ms */
@@ -94,8 +103,8 @@ export function shortAge(ms) {
 /** A state and how long it has been so, where that is known. @param {Shown} shown @param {Agent} agent @param {number} atMs */
 export function stateText(shown, agent, atMs) {
   const { label } = SHOWN[shown];
-  if (shown === "quiet" || agent.activity_since_ms === null) return label;
-  return `${label} for ${age(Math.max(atMs - agent.activity_since_ms, 0))}`;
+  const lasted = lastedOf(agent, atMs);
+  return shown === "quiet" || lasted === null ? label : `${label} for ${age(lasted)}`;
 }
 
 /**
