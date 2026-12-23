@@ -14055,6 +14055,29 @@ mod tests {
                 "{totals}"
             );
         }
+        let wide = text(&render(&s, &mut state, 180, 44));
+        assert!(wide.lines().next().unwrap().contains("mem 2.5G"), "{wide}");
+        assert!(
+            wide.lines()
+                .any(|line| line.contains("10 hosts + 5 helpers") && line.contains("MEM 3.1G")),
+            "{wide}"
+        );
+    }
+
+    #[test]
+    fn resources_keep_totals_beside_a_three_digit_page() {
+        let s = overflow_at(NOW, 95);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        key(&mut state, &s, KeyCode::End);
+        for width in 65..=70 {
+            let panel = resources_text(&s, &mut state, width, 5);
+            let title = panel.lines().next().unwrap();
+            assert!(
+                title.contains("CPU ") && title.contains("MEM ") && title.contains("100/100"),
+                "{title}"
+            );
+        }
     }
 
     #[test]

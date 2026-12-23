@@ -287,6 +287,7 @@ impl Table {
             Column::Peak => "PEAK CPU",
             Column::Pid => "PID",
             Column::App => "PROVIDER",
+            Column::Name if width < 4 => "",
             Column::Name if width < 7 => "NAME",
             Column::Name => "PROCESS",
         };
@@ -371,19 +372,33 @@ pub(super) fn draw(
     // change the rounded total when switching between CPU and memory.
     let table = Table::new(&rows, order, width);
     let mut title = card_title(t, "RESOURCES", None);
-    let counts = format!(
-        " · {}, {}",
-        plural(s.resources.len(), "host", "hosts"),
-        plural(s.helpers.len(), "helper", "helpers")
-    );
-    if rect.width >= 48 && width_of(&title) + tw(&counts) <= width {
-        title.push(seg(counts, t.s(Role::Subtle)));
+    let hosts = plural(s.resources.len(), "host", "hosts");
+    let helpers = plural(s.helpers.len(), "helper", "helpers");
+    let counts = format!(" · {hosts}, {helpers}");
+    // A short window puts the page number on this line. Reserve the
+    // longest page even at the top so scrolling keeps the same totals.
+    let page = format!("{}/{}", rows.len(), rows.len());
+    let room = width
+        .min(usize::from(rect.width).saturating_sub(page.len() + 1))
+        .saturating_sub(width_of(&title));
+    if rect.width >= 48 && tw(&counts) <= room {
         let total = total_cpu(rows.iter().map(|p| p.cpu));
         let mem = rows
             .iter()
             .fold(0u64, |sum, p| sum.saturating_add(p.memory));
         let totals = format!(" · CPU {} · MEM {}", cpu_text(total), bytes(mem));
-        if width_of(&title) + tw(&totals) <= width {
+        // The dashboard sums hosts alone. Make the wider scope explicit
+        // where both totals can appear on the same screen.
+        let all = format!(" · all {hosts} + {helpers}");
+        let combined = !s.resources.is_empty() && !s.helpers.is_empty();
+        let show_totals = tw(&counts) + tw(&totals) <= room;
+        let counts = if combined && tw(&all) + tw(&totals) <= room {
+            all
+        } else {
+            counts
+        };
+        title.push(seg(counts, t.s(Role::Subtle)));
+        if show_totals {
             title.push(seg(totals, t.s(Role::Dim)));
         }
     } else {
