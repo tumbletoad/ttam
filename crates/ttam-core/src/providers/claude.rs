@@ -207,8 +207,8 @@ pub struct ClaudeCollector {
     /// the parse, and the last cycle it was used in. An unchanged file is
     /// never read again; the cache never creates or keeps a live row.
     parsed: HashMap<PathBuf, (Stamp, Parsed, u64)>,
-    /// Per home and row ID: where each row's output count started.
-    row_output: HashMap<PathBuf, HashMap<String, RowOutput>>,
+    /// Last admitted rows per home. A parse cache eviction cannot end one.
+    rows: HashMap<PathBuf, HashMap<String, Observation>>,
     /// Child transcript header results by path, kept apart from streams so
     /// an evicted stream can reuse a checked identity or a permanent skip.
     headers: HashMap<PathBuf, HeaderMemo>,
@@ -305,11 +305,15 @@ impl RowOutput {
     }
 }
 
-/// Bound to the verified transcript, lost on rewrite, replacement or
-/// eviction. A hidden row can keep its count, never its live status.
-struct ChildRow {
-    id: String,
+struct Observation {
     parent: Option<String>,
+    output: Option<RowOutput>,
+}
+
+/// During a read gap the stream alone can vouch for the output baseline.
+/// A rewrite, replacement or eviction discards it.
+struct ChildOutput {
+    id: String,
     saved: Option<RowOutput>,
 }
 
@@ -687,6 +691,7 @@ impl ClaudeCollector {
         }
         let writer_count = writers.len();
         let mut writer_index = 0;
+        let mut unresolved = Vec::new();
         // The home's project folders, listed once for every root that needs
         // them.
         let mut projects = None;
@@ -914,7 +919,11 @@ impl ClaudeCollector {
                     &mut out,
                     "child hierarchy has a missing, stale, cyclic or too-deep parent; children omitted",
                 );
-                for candidate in candidates.iter().filter(|c| c.agent.is_some()) {
+                for candidate in &candidates {
+                    let Some(child) = &candidate.agent else {
+                        continue;
+                    };
+                    unresolved.push(child.id.clone());
                     out.verdict(
                         Verdict::new(
                             Provider::Claude,
@@ -942,11 +951,25 @@ impl ClaudeCollector {
         self.listings.retain(|_, listing| recent(listing.seen));
         self.active.retain(|_, seen| recent(*seen));
         self.prompt_scans.retain(|_, scan| recent(scan.seen));
-        let mut previous = self.row_output.remove(&home.path).unwrap_or_default();
-        self.keep_interrupted_children(&mut previous, &mut out);
+        let mut previous = self.rows.remove(&home.path).unwrap_or_default();
+        hold_interrupted_children(&previous, unresolved, &mut out);
+        for stream in self.streams.values_mut().filter(|s| s.generation == generation) {
+            let Some(row) = &mut stream.child_output else {
+                continue;
+            };
+            let Some(observation) = previous.get_mut(&row.id) else {
+                row.saved = None;
+                continue;
+            };
+            if out.unread_rows.contains(&row.id) {
+                row.saved = row.saved.or(observation.output.take());
+            } else if let Some(saved) = row.saved.take() {
+                observation.output = Some(saved);
+            }
+        }
         let mut rows = HashMap::new();
         for agent in &mut out.agents {
-            let before = previous.get(&agent.id).copied();
+            let before = previous.get(&agent.id).and_then(|row| row.output);
             let row = match agent.usage.output_since_start {
                 Some(total) => {
                     let (row, since) = RowOutput::observe(before, total);
@@ -955,11 +978,23 @@ impl ClaudeCollector {
                 }
                 None => before,
             };
-            if let Some(row) = row {
-                rows.insert(agent.id.clone(), row);
+            if row.is_some() {
+                rows.insert(
+                    agent.id.clone(),
+                    Observation {
+                        output: row,
+                        parent: agent.parent_id.clone(),
+                    },
+                );
             }
         }
-        self.row_output.insert(home.path.clone(), rows);
+        for id in &out.unread_rows {
+            if let Some((id, mut row)) = previous.remove_entry(id) {
+                row.output = None;
+                rows.insert(id, row);
+            }
+        }
+        self.rows.insert(home.path.clone(), rows);
         // Verdict details were written before the per-row normalization above.
         let since: HashMap<&str, u64> = out
             .agents
@@ -1232,70 +1267,15 @@ impl ClaudeCollector {
         stream.data()
     }
 
-    /// An unreadable transcript interrupts observation of its own row and
-    /// any descendants that still depend on it. Follow the last admitted
-    /// links only through streams read this pass. A finished sibling, a
-    /// replaced stream or a change of writer must break that chain.
-    fn keep_interrupted_children(
-        &mut self,
-        previous: &mut HashMap<String, RowOutput>,
-        out: &mut ProviderResult,
-    ) {
-        let live: HashMap<_, _> = out
-            .agents
-            .iter()
-            .filter(|a| a.shared_with.is_none())
-            .map(|a| (a.id.as_str(), &a.parent_id))
-            .collect();
-        let mut missing = Vec::new();
-        for stream in self.streams.values_mut() {
-            if stream.generation != self.generation {
-                continue;
-            }
-            let Some(row) = &mut stream.child_row else {
-                continue;
-            };
-            if let Some(&parent) = live.get(row.id.as_str()) {
-                row.parent.clone_from(parent);
-                if let Some(saved) = row.saved.take() {
-                    previous.entry(row.id.clone()).or_insert(saved);
-                }
-            } else if let Some(parent) = &row.parent {
-                let interrupted = stream.recheck && live.contains_key(parent.as_str());
-                missing.push((row, interrupted));
-            }
-        }
-        let held = &mut out.unread_rows;
-        while !missing.is_empty() {
-            let before = held.len();
-            missing.retain_mut(|(row, interrupted)| {
-                if !*interrupted && !row.parent.as_ref().is_some_and(|p| held.contains(p)) {
-                    return true;
-                }
-                held.insert(row.id.clone());
-                row.saved = row.saved.or_else(|| previous.remove(&row.id));
-                false
-            });
-            if held.len() == before {
-                break;
-            }
-        }
-        for (row, _) in missing {
-            row.saved = None;
-            row.parent = None;
-        }
-    }
-
-    fn bind_child_row(&mut self, path: &Path, agent: &Agent) {
+    fn bind_child_output(&mut self, path: &Path, agent: &Agent) {
         if let Some(stream) = self.streams.get_mut(path)
             && stream
-                .child_row
+                .child_output
                 .as_ref()
                 .is_none_or(|row| row.id != agent.id)
         {
-            stream.child_row = Some(ChildRow {
+            stream.child_output = Some(ChildOutput {
                 id: agent.id.clone(),
-                parent: None,
                 saved: None,
             });
         }
@@ -1367,6 +1347,9 @@ impl ClaudeCollector {
         let Some(started) = data.first_at.filter(|_| {
             data.session.as_deref() == Some(&root.session) && data.agent_id.as_deref() == Some(id)
         }) else {
+            if data.interrupted {
+                out.unread_rows.insert(root.child_id(home, id));
+            }
             // A deferred header may verify on a later cycle.
             self.track(path, out);
             warn(
@@ -1404,7 +1387,7 @@ impl ClaudeCollector {
             started,
             "native child transcript identity and current-incarnation run start",
         );
-        self.bind_child_row(&transcript, &agent);
+        self.bind_child_output(&transcript, &agent);
         agent.agent_type = meta.agent_type;
         agent.name = meta
             .description
@@ -1929,6 +1912,9 @@ impl ClaudeCollector {
             data.session.as_deref() == Some(&root.session) && data.agent_id.as_deref() == Some(&id)
         });
         let Some(header_start) = header else {
+            if data.interrupted {
+                out.unread_rows.insert(root.child_id(home, &format!("{run}/{id}")));
+            }
             warn(
                 out,
                 "workflow member transcript identity is unverified; member omitted",
@@ -1973,7 +1959,7 @@ impl ClaudeCollector {
                 UNSUMMARIZED_EVIDENCE
             },
         );
-        self.bind_child_row(&transcript, &agent);
+        self.bind_child_output(&transcript, &agent);
         agent.name = event
             .label
             .unwrap_or_else(|| format!("Workflow agent {id}"));
@@ -2009,6 +1995,46 @@ impl ClaudeCollector {
             started,
             agent: Some(agent),
         })
+    }
+}
+
+/// Follow only links admitted before the read gap. A child must still
+/// have an open lifecycle this pass. Its own read or a parent's read
+/// must be pending, with a chain leading back to the same live writer.
+fn hold_interrupted_children(
+    previous: &HashMap<String, Observation>,
+    unresolved: Vec<String>,
+    out: &mut ProviderResult,
+) {
+    if out.unread_rows.is_empty() {
+        return;
+    }
+    let live: HashSet<_> = out
+        .agents
+        .iter()
+        .filter(|a| a.shared_with.is_none())
+        .map(|a| a.id.as_str())
+        .collect();
+    let mut pending = Vec::new();
+    let mut children: HashMap<&str, Vec<String>> = HashMap::new();
+    let interrupted = std::mem::take(&mut out.unread_rows);
+    for id in interrupted.iter().chain(&unresolved) {
+        let Some(parent) = previous.get(id).and_then(|row| row.parent.as_deref()) else {
+            continue;
+        };
+        if live.contains(parent) {
+            if interrupted.contains(id) {
+                pending.push(id.clone());
+            }
+        } else {
+            children.entry(parent).or_default().push(id.clone());
+        }
+    }
+    while let Some(id) = pending.pop() {
+        if let Some(descendants) = children.remove(id.as_str()) {
+            pending.extend(descendants);
+        }
+        out.unread_rows.insert(id);
     }
 }
 
@@ -2192,6 +2218,17 @@ struct Root {
     session: String,
     evidence: String,
 }
+
+impl Root {
+    fn conversation(&self, home: &Home) -> Conversation {
+        Conversation::new(Provider::Claude, home.id(Provider::Claude), self.session.clone())
+    }
+
+    fn child_id(&self, home: &Home, segment: &str) -> String {
+        crate::wire::row_id(&self.conversation(home), self.process.key, Some(segment))
+    }
+}
+
 /// A child's identity among one root's children: its workflow run (`None`
 /// for a native subagent) and its agent ID. Agent IDs can repeat across
 /// workflow runs.
@@ -2332,11 +2369,7 @@ fn project_name(project: Option<&str>) -> String {
 
 /// The root's own row: its conversation hosted by its verified process.
 fn session_agent(home: &Home, root: &Root, started: u64, evidence: &str) -> Agent {
-    let conversation = Conversation::new(
-        Provider::Claude,
-        home.id(Provider::Claude),
-        root.session.clone(),
-    );
+    let conversation = root.conversation(home);
     Agent {
         liveness: crate::model::Liveness::Confirmed,
         id: crate::wire::row_id(&conversation, root.process.key, None),
@@ -2499,7 +2532,7 @@ impl crate::providers::Sessions for ClaudeCollector {
     fn forget(&mut self, home: &Path) {
         self.passes.remove(home);
         self.registration_cache.remove(home);
-        self.row_output.remove(home);
+        self.rows.remove(home);
     }
 }
 
@@ -3234,6 +3267,8 @@ enum StreamKind {
 
 #[derive(Clone, Default)]
 struct StreamData {
+    /// A later pass may be able to check the original identity.
+    interrupted: bool,
     usage: Usage,
     model: Option<String>,
     /// A reply of the model to this session was read: the session had a
@@ -3312,7 +3347,7 @@ struct Stream {
     /// Withhold identity and activity until the original header and
     /// consumed bytes both agree with this stream's last observation.
     recheck: bool,
-    child_row: Option<ChildRow>,
+    child_output: Option<ChildOutput>,
     message_order: u64,
     identity_unknown_len: Option<u64>,
     /// The original header can never yield identity: 64 complete records
@@ -3440,7 +3475,7 @@ impl Stream {
             baseline_end: None,
             output_since_start: 0,
             recheck: false,
-            child_row: None,
+            child_output: None,
             message_order: 0,
             identity_unknown_len: None,
             identity_unknown: false,
@@ -3521,7 +3556,7 @@ impl Stream {
 
     fn reset(&mut self) {
         self.recheck = false;
-        self.child_row = None;
+        self.child_output = None;
         self.offset = 0;
         self.partial.clear();
         self.skipping = false;
@@ -4335,9 +4370,16 @@ impl Stream {
     }
     fn data(&self) -> StreamData {
         if self.recheck {
-            return StreamData::default();
+            return StreamData {
+                interrupted: true,
+                ..StreamData::default()
+            };
         }
         let mut data = self.state.clone();
+        data.interrupted = matches!(self.kind, StreamKind::Transcript)
+            && self.state.first_at.is_none()
+            && !self.identity_unknown
+            && self.identity_unknown_len != Some(self.previous_len);
         if !self.messages.is_empty() {
             let mut sum = Counts::default();
             for value in self.messages.values() {
