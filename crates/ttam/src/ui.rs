@@ -6771,10 +6771,10 @@ fn panel_rects(body: Rect) -> (Option<Rect>, Rect) {
 /// Give a table the same columns at every height. Add at most one cell
 /// of inset per extra column, so the frame never takes back space.
 fn panel_table_width(width: u16) -> u16 {
-    // Reserve both border cells by the time the border can appear,
-    // then one cell of padding on each side. Add the margins in turn.
-    let frame = width.saturating_sub(PANEL_BORDER_AT - 2).min(4);
-    let margins = width.saturating_sub(PANEL_MARGIN_AT - 1).min(2);
+    // Reserve the border and its padding before they appear. Likewise
+    // for the two outer margins, so each row stays clear of the border.
+    let frame = width.saturating_sub(PANEL_BORDER_AT - 4).min(4);
+    let margins = width.saturating_sub(PANEL_MARGIN_AT - 2).min(2);
     width - frame - margins
 }
 

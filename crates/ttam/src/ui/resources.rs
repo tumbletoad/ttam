@@ -209,7 +209,7 @@ impl Table {
         };
         let pid = take(pid, 10);
         // Keep the table still when one new process has no CPU rate yet.
-        let mut share = take(5, 10);
+        let mut share = take(5, 9);
         let hosts = rows.iter().any(|row| matches!(row.source, Source::Host(_)));
         let peak = if hosts { take(8, 10) } else { 0 };
         let name_min = 17;
@@ -228,7 +228,7 @@ impl Table {
             share += extra;
             free -= extra;
         }
-        let columns = [
+        let mut columns = [
             (Column::Metric(Order::Cpu), cpu),
             (Column::Metric(Order::Memory), memory),
             (Column::Share, share),
@@ -237,10 +237,13 @@ impl Table {
             (Column::Pid, pid),
             (Column::App, app),
             (Column::Name, free),
-        ]
-        .into_iter()
-        .filter(|(_, n)| *n > 0)
-        .collect();
+        ];
+        // Keep SHARE beside its metric even when the heading is too
+        // narrow to spell out CPU SHARE or MEM SHARE.
+        if order == Order::Cpu {
+            columns.swap(1, 2);
+        }
+        let columns = columns.into_iter().filter(|(_, n)| *n > 0).collect();
         Self {
             order,
             total,
