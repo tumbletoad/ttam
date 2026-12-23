@@ -545,11 +545,14 @@ fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, gap: bool) -> Vec<Stret
     timeline
 }
 
+/// The longest time between two passes that is no gap: a rest of
+/// [`DEFAULT_GAP`], as at the slowest pace, and the second pass itself.
+const LATELY_MS: u64 = DEFAULT_GAP.as_millis() as u64 + 10_000;
+
 /// Whether the time from `then` to `at_ms` is no gap. After the clock went
 /// back nothing is recent.
 fn lately(then: u64, at_ms: u64) -> bool {
-    let ago = at_ms.checked_sub(then);
-    ago.is_some_and(|ms| ms <= DEFAULT_GAP.as_millis() as u64)
+    at_ms.checked_sub(then).is_some_and(|ms| ms <= LATELY_MS)
 }
 
 impl Seen {
@@ -729,14 +732,14 @@ impl History {
                 self.parked.insert(id.clone(), parked);
             }
         }
-        let mut resumed = HashSet::new();
+        let mut resumed = HashMap::new();
         let mut ended = Vec::new();
         let handoff = GRACE.as_millis() as u64;
         self.parked.retain(|id, parked| {
             let thread = &parked.thread;
             let runs = paused.hosts.contains(&parked.host);
             if live.contains(thread) {
-                resumed.insert(thread.clone());
+                resumed.insert(thread.clone(), parked.seen.clone());
                 return false;
             }
             if paused.unknown {
@@ -780,9 +783,14 @@ impl History {
                 });
             }
         }
+        let parked = |seen: &Seen| seen.thread.as_ref().and_then(|t| resumed.get(t));
         for (id, seen) in &mut current {
             let old = previous.as_ref().and_then(|rows| rows.get(id));
-            seen.timeline = timeline(old, seen, at_ms, gap);
+            // A thread that comes back goes on with its hour, and without a
+            // process it had no state that a pass could read.
+            let parked = parked(seen);
+            let away = old.is_none() && parked.is_some();
+            seen.timeline = timeline(old.or(parked), seen, at_ms, gap || away);
         }
         // A row often has no model yet in the pass that first shows it.
         for event in self.events.iter_mut().filter(|e| e.model.is_none()) {
@@ -796,7 +804,7 @@ impl History {
         if let Some(previous) = previous.as_ref().filter(|_| !gap) {
             for (id, seen) in &current {
                 let kind = match previous.get(id) {
-                    None if seen.thread.as_ref().is_some_and(|t| resumed.contains(t)) => continue,
+                    None if parked(seen).is_some() => continue,
                     None => EventKind::Started,
                     Some(old)
                         if old.activity != seen.activity
@@ -3782,6 +3790,14 @@ mod tests {
         );
     }
 
+    /// The slowest pace starts a pass each minute, and a pass takes a moment.
+    #[test]
+    fn a_pass_each_minute_leaves_no_time_unread() {
+        use Activity::Working;
+        let passes = [0, 60_200, 120_100, 180_900].map(|at| (at + 100, false, Working, None));
+        assert_eq!(timeline_of(&passes), [(Working, 100)]);
+    }
+
     #[test]
     fn a_timeline_is_an_hour_and_bounded() {
         use Activity::{Idle, Working};
@@ -3942,6 +3958,38 @@ mod tests {
         assert_eq!(lifecycle(&history), []);
         history.observe(alone, over, false, &none, &idle);
         assert_eq!(lifecycle(&history), [(EventKind::Ended, lead.id, over)]);
+    }
+
+    /// The time without a process is in no state that TTAM read.
+    #[test]
+    fn a_t3_code_thread_that_waited_for_its_delegates_keeps_its_hour() {
+        use Activity::{Unknown, Working};
+        let working = |id, pid| Agent {
+            activity: Working,
+            activity_since_ms: None,
+            ..t3_row(id, "lead-session", pid, RowKind::Session)
+        };
+        let lead = working("lead", 30);
+        for back in [working("lead again", 31), working("lead", 31)] {
+            let delegate = t3_row("delegate", "delegate-session", 20, RowKind::Session);
+            let (waiting, idle) = (lead_thread(true, false), lead_thread(false, false));
+            let none = Held::default();
+            let alone = std::slice::from_ref(&delegate);
+            let mut history = History::default();
+            for at in [1_000, 31_000] {
+                history.observe(&[lead.clone(), delegate.clone()], at, false, &none, &idle);
+            }
+            history.observe(alone, 41_000, false, &none, &waiting);
+            history.observe(alone, 51_000, false, &none, &lead_thread(false, true));
+            let mut rows = [back, delegate.clone()];
+            for at in [61_000, 71_000] {
+                history.observe(&rows, at, false, &none, &idle);
+            }
+            history.date(&mut rows);
+            let stretches = rows[0].timeline.iter().map(|s| (s.activity, s.since_ms));
+            let hour = [(Working, 1_000), (Unknown, 31_000), (Working, 61_000)];
+            assert_eq!(stretches.collect::<Vec<_>>(), hour);
+        }
     }
 
     /// The parked conversation opened in a terminal is a row of its own that

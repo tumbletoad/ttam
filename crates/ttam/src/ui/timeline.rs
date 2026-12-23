@@ -9,8 +9,10 @@ const HOUR_MS: u64 = 60 * 60 * 1000;
 const LONGEST: usize = 120;
 /// The other strips, each with the cells it leaves the table's own columns:
 /// for STATE, AGENT, CONTEXT and LAST ACTIVITY beside the first two, for STATE
-/// and AGENT beside the next, and for the name beside the last.
-const STRIPS: [(usize, usize); 4] = [(60, 53), (40, 50), (20, 30), (12, 19)];
+/// and AGENT beside the next, and for the name beside the last. That is enough
+/// for what stands beside the shorter strip, so a wider window takes nothing
+/// away.
+const STRIPS: [(usize, usize); 4] = [(60, 70), (40, 50), (20, 37), (12, 19)];
 /// The strips of a table too narrow for the totals: the longest that leaves
 /// the name [`NAME_MIN`] cells, else the last.
 const NARROW: [usize; 3] = [12, 10, 6];
@@ -317,11 +319,27 @@ mod tests {
     }
 
     fn row(s: &Snapshot) -> String {
-        let lines = drawn(s, &mut UiState::new(), 140, 10);
+        let lines = drawn(s, &mut UiState::new(), 160, 10);
         let row = lines.iter().find(|line| line.contains("ttam-ui"));
         row.expect("the session")
             .trim_end_matches(['│', ' '])
             .to_owned()
+    }
+
+    /// Once the totals have their place, nothing that the table says of itself
+    /// goes away again in a wider window.
+    #[test]
+    fn a_wider_table_with_the_hour_loses_no_column() {
+        let s = snapshot_at(NOW);
+        let mut before: Vec<String> = Vec::new();
+        for w in 60..=360 {
+            let lines = drawn(&s, &mut UiState::new(), w, 30);
+            let header = lines.iter().find(|line| line.contains("AGENT")).unwrap();
+            let words: Vec<_> = header.split_whitespace().map(str::to_owned).collect();
+            let lost = before.iter().find(|word| !words.contains(word));
+            assert_eq!(lost, None, "at {w} columns: {header}");
+            before = words;
+        }
     }
 
     #[test]
@@ -343,7 +361,7 @@ mod tests {
             "▆".repeat(9)
         );
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
-        let lines = drawn(&s, &mut UiState::new(), 140, 10);
+        let lines = drawn(&s, &mut UiState::new(), 160, 10);
         assert!(lines[0].starts_with("╭ last hour · 1 session worked 24m · waited 15m ─"));
         let heads =
             "60m            45m            30m            15m         now   WORKED   WAITED │";
@@ -356,7 +374,7 @@ mod tests {
         let s = did(&[(Activity::Working, 20)]);
         let strip = format!("  {}{}      20m        0", " ".repeat(40), "▆".repeat(20));
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
-        let lines = drawn(&s, &mut UiState::new(), 140, 10);
+        let lines = drawn(&s, &mut UiState::new(), 160, 10);
         assert!(lines[9].contains("▆ working   blank: not seen ─"));
     }
 
@@ -364,7 +382,7 @@ mod tests {
     fn an_hour_in_a_state_not_known_has_no_total() {
         let s = did(&[(Activity::Unknown, 60)]);
         assert!(row(&s).ends_with("?????        ?        ?"), "{}", row(&s));
-        let lines = drawn(&s, &mut UiState::new(), 140, 10);
+        let lines = drawn(&s, &mut UiState::new(), 160, 10);
         assert!(lines[0].contains("1 session worked ? · waited ? ─"));
     }
 
