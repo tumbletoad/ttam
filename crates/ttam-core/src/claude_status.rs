@@ -276,6 +276,7 @@ impl Window {
             resets_at_ms: self.resets_at.and_then(|t| t.timestamp(true)),
             limited: None,
             observed_at_ms: written_at_ms,
+            earlier: None,
         })
     }
 }

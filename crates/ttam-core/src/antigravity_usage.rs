@@ -260,6 +260,7 @@ fn window(
         resets_at_ms: reset.filter(|_| !untouched),
         limited: None,
         observed_at_ms,
+        earlier: None,
     })
 }
 
