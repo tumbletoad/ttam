@@ -409,7 +409,7 @@ pub(super) fn draw(
         buf,
         rect,
         ScrollTitle::WithHints(title),
-        Some(table.line(None, ctx)),
+        &[table.line(None, ctx)],
         rows.len(),
         scroll,
         t,

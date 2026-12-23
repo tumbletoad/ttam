@@ -245,7 +245,7 @@ impl Timeline {
     /// What the table's sessions did together, in at most `width` cells: only
     /// how long they worked and waited where more does not leave `spare` cells,
     /// and what they wrote only after all the rest.
-    pub(super) fn summary(&self, width: usize, spare: usize, t: Theme) -> Vec<Seg> {
+    pub(super) fn summary(&self, width: usize, spare: usize, pauses: bool, t: Theme) -> Vec<Seg> {
         let dim = |text: &str| seg(text, t.s(Role::Dim));
         let Ok([sessions, worked, waited, wrote]) = <[Seg; 4]>::try_from(self.total.clone()) else {
             return vec![];
@@ -256,7 +256,14 @@ impl Timeline {
         let mut all = long.clone();
         all.extend([dim(" · wrote "), wrote]);
         all.extend(self.counted.as_ref().map(|age| dim(&format!(" in {age}"))));
-        let mut forms = [(all, spare), (long, spare), (short, 0)].into_iter();
+        let mut hinted = long.clone();
+        if pauses {
+            let hint = [dim(" · "), seg("W", t.bold(Role::Bright)), dim(" pauses")];
+            all.extend(hint.clone());
+            hinted.extend(hint);
+        }
+        let forms = [(all, spare), (hinted, spare), (long, spare), (short, 0)];
+        let mut forms = forms.into_iter();
         let fits = forms.find(|(form, spare)| width_of(form) + spare <= width);
         fits.map(|(form, _)| form).unwrap_or_default()
     }
@@ -492,7 +499,8 @@ mod tests {
         );
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
         let lines = drawn(&s, &mut UiState::new(), 181, 10);
-        let summary = "╭ last hour · 1 session worked 24m · waited 15m · wrote 1.9k in 23m ─";
+        let summary =
+            "╭ last hour · 1 session worked 24m · waited 15m · wrote 1.9k in 23m · W pauses ─";
         assert!(lines[0].starts_with(summary), "{}", lines[0]);
         let heads = "60m            45m            30m            15m         now   WORKED   WAITED   WROTE │";
         assert!(lines[1].ends_with(heads), "{}", lines[1]);
@@ -570,7 +578,7 @@ mod tests {
         }
         let wrote = |s: &Snapshot| {
             let lines = drawn(s, &mut UiState::new(), 200, 40);
-            let summary = lines[0].split(" ─").next().unwrap();
+            let summary = lines[0].split(" · W pauses").next().unwrap();
             let (_, sum) = summary.split_once("waited 50m").unwrap();
             let cell = |line: &String| {
                 line.trim_end_matches([' ', '│'])

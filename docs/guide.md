@@ -221,15 +221,20 @@ TTAM does not know, the time in which a T3 Code thread that waits for its delega
 or more than a minute in which TTAM could not read the row. With `--interval 60` that includes a
 collection that takes longer than ten seconds.
 
-Press `E`, then Tab, to see individual pauses in that hour, longest first. Two five-minute waits
+Press `W` to see individual pauses in that hour, longest first. Two five-minute waits
 have separate lines even if the agent has gone back to work. `◆` means waiting for you and
 `‖` means the process was suspended. The list includes subagents and follows the AGENTS filter.
 Parents shown only for context stay out.
 
+When space permits, PAUSES shows how long any of those sessions waited for you, and how much
+of that time had two or more waiting at once (`1+` and `2+` for short). If two sessions wait
+for ten minutes each and overlap for four, that makes sixteen minutes with someone waiting,
+four with both. Only recorded waits count. A suspended process adds no time to either figure.
+
 TIME counts just the part in that hour. END says how long before the last scan the pause ended,
 or `open` if it was still in progress. A time with `?` marks the start of a gap in coverage.
 TTAM cannot tell when that pause ended. A wait seen again after the gap gets a separate line.
-Tab returns to all events. Press `E` or Esc to close either view.
+Tab switches between all events and pauses. Press `W` again to close pauses, or Esc to close either view.
 
 ### Resources
 
@@ -261,11 +266,12 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
 | `w` | select the next session shown waiting |
+| `W` | [waits and stops](#timeline) in the last hour, including waits that overlap |
 | `Enter` | full details of the selected session |
 | `/` | filter sessions by one or more words |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
-| `E` | all events, newest first. Tab for [waits and stops](#timeline) in the last hour |
+| `E` | all events, newest first. Tab switches between events and pauses |
 | `R` | processes by CPU or memory, Tab to switch |
 | `C` | the current stalled read, if any, then all coverage notes, gaps first |
 | `U` | usage details |
