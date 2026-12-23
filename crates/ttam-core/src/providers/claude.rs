@@ -3850,6 +3850,7 @@ impl Stream {
         out: &mut ProviderResult,
     ) {
         const DEFERRED: &str = "child original-header probe deferred by the 16 MiB/100 ms identity budget. Identity remains unknown";
+        const UNREAD: &str = "child original-header read failed. Identity remains unknown";
         if self.identity_unknown || self.identity_unknown_len == Some(len) {
             return;
         }
@@ -3858,6 +3859,7 @@ impl Stream {
             return;
         }
         if file.seek(SeekFrom::Start(0)).is_err() {
+            warn(out, UNREAD);
             return;
         }
         let mut reader = BufReader::with_capacity(
@@ -3870,7 +3872,7 @@ impl Stream {
             },
         );
         let mut found = None;
-        let mut invalid = false;
+        let mut failure = None;
         let mut complete_records = 0;
         {
             // Deserialize only typed metadata. Serde's IgnoredAny skips content
@@ -3895,8 +3897,8 @@ impl Stream {
                             break;
                         }
                     }
-                    Some(Err(_)) => {
-                        invalid = true;
+                    Some(Err(error)) => {
+                        failure = Some(error.classify());
                         break;
                     }
                     None => break,
@@ -3919,6 +3921,10 @@ impl Stream {
                 self.identity_unknown = true;
             }
             warn(out, DEFERRED);
+        } else if failure == Some(serde_json::error::Category::Io) {
+            // A lock can clear without changing a single byte. This
+            // failure says nothing about the header at this length.
+            warn(out, UNREAD);
         } else {
             // 64 complete records without identity stay so; a short or
             // partly written header is probed again once the file grows.
@@ -3929,7 +3935,7 @@ impl Stream {
             }
             warn(
                 out,
-                if invalid {
+                if failure.is_some() {
                     "child original-header JSON/schema is invalid; identity remains unknown"
                 } else {
                     "child original header has no identity within 64 records; identity remains unknown"
