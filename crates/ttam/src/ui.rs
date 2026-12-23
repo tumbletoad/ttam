@@ -12569,6 +12569,34 @@ mod tests {
         assert!(!usage.contains("limited: synthetic"), "{usage}");
     }
 
+    /// Rounding makes what the last hour used read as neither nothing nor all
+    /// of a limit.
+    #[test]
+    fn a_small_use_of_the_last_hour_is_some_and_a_large_one_not_all() {
+        for (used, earlier, said) in [
+            (20.0, 20.0, "20.0% used, +0.0%"),
+            (20.01, 20.0, "20.0% used, under 0.1%"),
+            (20.06, 20.0, "20.1% used, +0.1%"),
+            (99.94, 0.0, "99.9% used, +99.9%"),
+            (99.99, 0.0, "used, over 99.9%"),
+            (100.0, 0.0, "100.0% used, +100.0%"),
+            // What floating point adds is no use.
+            (0.1 + 0.2, 0.3, "0.3% used, +0.0%"),
+        ] {
+            let mut s = demo();
+            let window = &mut s.account_usage[0].windows[0];
+            window.used_percent = used;
+            window.earlier = Some(ttam_core::model::EarlierShare {
+                used_percent: earlier,
+                observed_at_ms: window.observed_at_ms - 30 * 60_000,
+            });
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char('U'));
+            let t = text(&render(&s, &mut state, 100, 40));
+            assert!(t.contains(&format!("{said} in 30m")), "{used}: {t}");
+        }
+    }
+
     /// Rounding makes no running limit's time read as none or all of it.
     #[test]
     fn a_running_limit_has_some_of_its_time_behind_it_and_some_left() {
