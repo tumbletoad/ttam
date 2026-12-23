@@ -1,6 +1,6 @@
 use super::{
-    CpuReading, FileOwners, Holders, Rotation, Stop, TerminateReport, Termination,
-    codex_candidates, creation_token, writer_session,
+    CpuReading, FileOwners, Holders, Inventory, Listed, Rotation, Stop, TerminateReport,
+    Termination, codex_candidates, creation_token, writer_session,
 };
 use crate::model::{
     Diagnostic, Home, Missed, OwnershipResult, ProcessInfo, ProcessKey, SessionOwner,
@@ -10,14 +10,18 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, WAIT_OBJECT_0,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, HANDLE,
+    STATUS_INFO_LENGTH_MISMATCH, UNICODE_STRING, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+};
+use windows_sys::Win32::System::WindowsProgramming::{
+    SYSTEM_PROCESS_INFORMATION, SYSTEM_THREAD_INFORMATION,
 };
 
 const MAX_DIRECTORY_ENTRIES: usize = 4_096;
@@ -78,9 +82,7 @@ pub(super) fn working_directory(_pid: u32) -> io::Result<(u64, PathBuf)> {
 
 /// A 64-bit process's working directory, with the creation time of the
 /// process it was read from, both through one handle, which keeps that
-/// process and so its PID from going. sysinfo 0.40.1 keeps an earlier
-/// process's working directory for a PID once it has dropped its handle
-/// (read in its source).
+/// process and so its PID from going.
 #[cfg(target_pointer_width = "64")]
 pub(super) fn working_directory(pid: u32) -> io::Result<(u64, PathBuf)> {
     use std::os::windows::ffi::OsStringExt;
@@ -319,6 +321,142 @@ fn copy_path(memory: &(impl Memory + ?Sized), length: u16, at: usize) -> io::Res
     Ok(units)
 }
 
+/// The most the process list may take. It holds every thread too: about
+/// 1.3 MiB with 470 processes.
+const PROCESS_LIST_MAX: usize = 64 * 1024 * 1024;
+
+/// The room to ask for after a list that takes `length` bytes, so that the
+/// next one seldom asks twice.
+fn room_for(length: usize) -> usize {
+    length.saturating_add(length / 4).min(PROCESS_LIST_MAX)
+}
+
+/// Every process, from one list. Toolhelp's snapshot asks the kernel for the
+/// same list and copies it again for each process.
+pub(super) fn processes() -> io::Result<Inventory> {
+    use windows_sys::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SystemProcessInformation,
+    };
+    static ROOM: AtomicUsize = AtomicUsize::new(2 * 1024 * 1024);
+    loop {
+        // Whole u64s keep every entry aligned.
+        let mut buffer = vec![0u64; ROOM.load(Ordering::Relaxed).div_ceil(8)];
+        let size = std::mem::size_of_val(buffer.as_slice());
+        let mut length = 0;
+        // SAFETY: `buffer` is writable for `size` bytes.
+        let status = unsafe {
+            NtQuerySystemInformation(
+                SystemProcessInformation,
+                buffer.as_mut_ptr().cast(),
+                size as u32,
+                &mut length,
+            )
+        };
+        let length = length as usize;
+        if status == STATUS_INFO_LENGTH_MISMATCH && size < PROCESS_LIST_MAX {
+            ROOM.store(room_for(length.max(size)), Ordering::Relaxed);
+            continue;
+        }
+        if status < 0 {
+            return Err(io::Error::other("the process list is not readable"));
+        }
+        let inventory = list_entries(&buffer, length)?;
+        ROOM.store(room_for(length), Ordering::Relaxed);
+        return Ok(inventory);
+    }
+}
+
+/// The entries of the process list, `length` bytes that the kernel wrote into
+/// `buffer`. A list that leaves those bytes or contradicts itself is not read
+/// at all, since a part of it would pass for every process.
+fn list_entries(buffer: &[u64], length: usize) -> io::Result<Inventory> {
+    // SAFETY: a u64 is eight bytes, and any address does for a byte.
+    let bytes = unsafe {
+        std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), std::mem::size_of_val(buffer))
+    };
+    let read = || {
+        let mut inventory = Inventory::new();
+        let mut rest = bytes.get(..length)?;
+        loop {
+            // An entry begins with the offset of the next one, and the last
+            // with none.
+            let next = u32::from_ne_bytes(*rest.first_chunk()?) as usize;
+            let end = if next == 0 { rest.len() } else { next };
+            let (entry, after) = rest.split_at_checked(end)?;
+            let (pid, listed) = list_entry(entry)?;
+            if inventory.insert(pid, listed).is_some() {
+                return None;
+            }
+            if next == 0 {
+                return Some(inventory);
+            }
+            rest = after;
+        }
+    };
+    read().ok_or_else(|| io::Error::other("the process list contradicts itself"))
+}
+
+/// The process of one entry: a header, a record of each thread, and after them
+/// the name that the header points to. None when the entry does not hold them.
+/// The Windows headers call two of the fields read here reserved: the creation
+/// FILETIME, 24 bytes into `Reserved1`, and the parent PID, `Reserved2`.
+fn list_entry(entry: &[u8]) -> Option<(u32, Listed)> {
+    const HEADER: usize = std::mem::size_of::<SYSTEM_PROCESS_INFORMATION>();
+    const THREAD: usize = std::mem::size_of::<SYSTEM_THREAD_INFORMATION>();
+    let (header, rest) = entry.split_at_checked(HEADER)?;
+    // SAFETY: `header` has the bytes of one, and any bytes make one.
+    let header =
+        unsafe { ptr::read_unaligned(header.as_ptr().cast::<SYSTEM_PROCESS_INFORMATION>()) };
+    let rest = rest.get((header.NumberOfThreads as usize).checked_mul(THREAD)?..)?;
+    let UNICODE_STRING {
+        Length: length,
+        MaximumLength: room,
+        Buffer: start,
+    } = header.ImageName;
+    // The idle process has no name.
+    let name = if length == 0 {
+        &[]
+    } else {
+        let at = start.addr().wrapping_sub(rest.as_ptr().addr());
+        rest.get(at..)?.get(..usize::from(length))?
+    };
+    let (units, half) = name.as_chunks::<2>();
+    if length > room || !half.is_empty() || !start.addr().is_multiple_of(2) {
+        return None;
+    }
+    let units = units.iter().map(|unit| u16::from_ne_bytes(*unit));
+    let created = header.Reserved1.last_chunk::<24>()?.first_chunk()?;
+    let listed = Listed {
+        name: char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+        parent: Some(header.Reserved2 as u32).filter(|pid| *pid != 0),
+        created: u64::from_ne_bytes(*created),
+        rss_bytes: header.WorkingSetSize as u64,
+    };
+    Some((header.UniqueProcessId as u32, listed))
+}
+
+/// The name of this machine, as its DNS name begins.
+pub(super) fn host_name() -> Option<String> {
+    use windows_sys::Win32::System::SystemInformation::{
+        ComputerNamePhysicalDnsHostname, GetComputerNameExW,
+    };
+    // A DNS label has at most 63 characters.
+    let mut name = [0u16; 256];
+    let mut length = name.len() as u32;
+    // SAFETY: `name` is writable for `length` units.
+    let ok = unsafe {
+        GetComputerNameExW(
+            ComputerNamePhysicalDnsHostname,
+            name.as_mut_ptr(),
+            &mut length,
+        )
+    };
+    let name = name.get(..length as usize)?;
+    (ok != 0).then(|| String::from_utf16_lossy(name))
+}
+
 /// The longest command line Windows gives a process, in UTF-16 units.
 const COMMAND_LINE_MAX: usize = 32_767;
 
@@ -329,6 +467,13 @@ pub(super) fn arguments(pid: u32) -> io::Result<(u64, Vec<std::ffi::OsString>)> 
     let handle = open_limited(pid)?;
     let created = process_times(&handle)?.created;
     Ok((created, command_line(&handle)?))
+}
+
+/// A process's executable, with its creation time as in [`arguments`].
+pub(super) fn executable(pid: u32) -> io::Result<(u64, PathBuf)> {
+    let handle = open_limited(pid)?;
+    let created = process_times(&handle)?.created;
+    Ok((created, image(&handle)?))
 }
 
 /// A running process's creation time, executable and arguments, all
@@ -385,7 +530,6 @@ fn command_line(handle: &ProcessHandle) -> io::Result<Vec<std::ffi::OsString>> {
     use windows_sys::Wdk::System::Threading::{
         NtQueryInformationProcess, ProcessCommandLineInformation,
     };
-    use windows_sys::Win32::Foundation::UNICODE_STRING;
     let header = std::mem::size_of::<UNICODE_STRING>();
     // Whole u64s keep the UNICODE_STRING at the start aligned.
     let mut buffer = vec![0u64; (header + 2 * COMMAND_LINE_MAX).div_ceil(8) + 1];
@@ -754,8 +898,6 @@ fn holding_pids(path: &Path) -> io::Result<Vec<u32>> {
     Ok(pids)
 }
 
-const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
-
 /// What one file query found among the candidate processes.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Verified {
@@ -1008,6 +1150,118 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
     use std::sync::atomic::AtomicUsize;
+
+    const ENTRY: usize = 512;
+    const THREADS_AT: usize = std::mem::size_of::<SYSTEM_PROCESS_INFORMATION>();
+    const THREADS_END: usize = THREADS_AT + std::mem::size_of::<SYSTEM_THREAD_INFORMATION>();
+    const NAME_AT: usize = 384;
+    const NAME: &str = "claude.exe";
+
+    /// What `list_entries` reads from the first `length` bytes of a list of
+    /// the PIDs 0 and 8 with a thread each, once `change` changed its entries.
+    /// Room for a third follows the list, zeroed as the scan's is.
+    fn listed(
+        length: usize,
+        change: impl Fn(&mut [SYSTEM_PROCESS_INFORMATION; 2]),
+    ) -> io::Result<Inventory> {
+        let mut buffer = vec![0u64; 3 * ENTRY / 8];
+        let start = buffer.as_mut_ptr();
+        let name: Vec<u16> = NAME.encode_utf16().collect();
+        let mut entries = [0, 1].map(|n| {
+            // SAFETY: zeroes make an entry.
+            let mut entry: SYSTEM_PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+            entry.NextEntryOffset = if n == 0 { ENTRY as u32 } else { 0 };
+            entry.NumberOfThreads = 1;
+            entry.UniqueProcessId = ptr::without_provenance_mut(8 * n);
+            entry.ImageName = UNICODE_STRING {
+                Length: 2 * name.len() as u16,
+                MaximumLength: 2 * name.len() as u16,
+                Buffer: start.wrapping_byte_add(n * ENTRY + NAME_AT).cast(),
+            };
+            entry
+        });
+        change(&mut entries);
+        for (n, entry) in entries.into_iter().enumerate() {
+            // SAFETY: both lie within `buffer`, which has room for three.
+            unsafe {
+                let at = start.byte_add(n * ENTRY);
+                at.cast::<SYSTEM_PROCESS_INFORMATION>()
+                    .write_unaligned(entry);
+                let at = at.byte_add(NAME_AT).cast::<u16>();
+                ptr::copy_nonoverlapping(name.as_ptr(), at, name.len());
+            }
+        }
+        list_entries(&buffer, length)
+    }
+
+    #[test]
+    fn a_process_list_is_read_whole_or_not_at_all() {
+        // Its last byte is the end of the last name.
+        const WHOLE: usize = ENTRY + NAME_AT + 2 * NAME.len();
+        let inventory = listed(WHOLE, |_| {}).unwrap();
+        let mut names: Vec<_> = inventory.iter().map(|(pid, l)| (*pid, &*l.name)).collect();
+        names.sort_unstable();
+        assert_eq!(names, [(0, NAME), (8, NAME)]);
+
+        type Change = fn(&mut [SYSTEM_PROCESS_INFORMATION; 2]);
+        let broken: [(&str, usize, Change); 18] = [
+            ("nothing", 0, |_| {}),
+            ("more than the buffer holds", 3 * ENTRY + 1, |_| {}),
+            ("a cut name", WHOLE - 1, |_| {}),
+            ("a cut entry", ENTRY + 8, |_| {}),
+            ("no second entry", ENTRY, |_| {}),
+            ("a next entry after the end", 2 * ENTRY, |e| {
+                e[1].NextEntryOffset = ENTRY as u32;
+            }),
+            ("a next entry far away", 2 * ENTRY, |e| {
+                e[1].NextEntryOffset = 0u32.wrapping_sub(ENTRY as u32);
+            }),
+            ("a next entry within this header", WHOLE, |e| {
+                e[0].NextEntryOffset = 8;
+            }),
+            ("a next entry within the threads", WHOLE, |e| {
+                e[0].NextEntryOffset = THREADS_END as u32 - 8;
+            }),
+            ("a next entry before the name", WHOLE, |e| {
+                e[0].NextEntryOffset = THREADS_END as u32;
+            }),
+            ("more threads than fit", WHOLE, |e| {
+                e[0].NumberOfThreads = u32::MAX;
+            }),
+            ("a name within the threads", WHOLE, |e| {
+                let name = &mut e[0].ImageName.Buffer;
+                *name = name.wrapping_byte_sub(NAME_AT - THREADS_AT);
+            }),
+            ("a PID twice", WHOLE, |e| {
+                e[1].UniqueProcessId = e[0].UniqueProcessId;
+            }),
+            ("half a character", WHOLE, |e| e[0].ImageName.Length -= 1),
+            ("a name between two characters", WHOLE, |e| {
+                let name = &mut e[0].ImageName.Buffer;
+                *name = name.wrapping_byte_add(1);
+            }),
+            ("a name longer than its room", WHOLE, |e| {
+                e[0].ImageName.MaximumLength -= 2;
+            }),
+            ("a name nowhere", WHOLE, |e| {
+                e[0].ImageName.Buffer = ptr::null_mut();
+            }),
+            ("a name after the end", 2 * ENTRY, |e| {
+                let name = &mut e[0].ImageName.Buffer;
+                *name = name.wrapping_byte_add(2 * ENTRY - NAME_AT);
+            }),
+        ];
+        for (what, length, change) in broken {
+            assert!(listed(length, change).is_err(), "{what}");
+        }
+    }
+
+    #[test]
+    fn the_room_for_a_process_list_grows_up_to_its_limit() {
+        assert_eq!(room_for(1 << 20), 5 << 18);
+        assert_eq!(room_for(PROCESS_LIST_MAX - 1), PROCESS_LIST_MAX);
+        assert_eq!(room_for(usize::MAX), PROCESS_LIST_MAX);
+    }
 
     /// A process's memory as a test arranges it: a PEB at 0x1000, process
     /// parameters at 0x2000, and environment blocks. `on_read` runs before
