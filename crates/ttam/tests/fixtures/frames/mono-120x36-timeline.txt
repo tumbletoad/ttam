@@ -1,6 +1,6 @@
   ◆    agents 12    working 7    waiting 2    idle 4    suspended 1    subagents 5    │    cpu 38.6%        ● 08:30:00  
                                                                                                                         
- ╭ last hour · 12 sessions worked 3h16 · waited 1h12 ─────────────────────────────────────────────────────────────────╮ 
+ ╭ last hour · 12 sessions worked 3h18 · waited 50m ──────────────────────────────────────────────────────────────────╮ 
  │ STATE         AGENT                     CONTEXT      LAST   60m               30m            now   WORKED   WAITED │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                     │ 
@@ -11,7 +11,7 @@
  │ ⠼ working     └─ Explore · Audit ren…     64k   6%     1s                                 ▆▆▆▆▆▆      10m        0 │ 
  │ ⠏ working        └─ scout · scan fix…     18k   9%     1s                                    ▆▆▆       4m        0 │ 
  │ ◆ waiting     sdk-docs-6f                185k  18%    12m            ▆▆▆▆▆▆▆▆▆▁▁▁▁▆▆▁▁▆▆▆◆◆◆◆◆◆◆      22m      12m │ 
- │ ○ idle        dev-72                    ↳ 3812          —                     ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
+ │ ◆ waiting     dev-72                    ↳ 3812          —                     ▆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆       2m      28m │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00      host 7700 · 3 threads │ 
  │ ? unknown     Old migration plan            —          1d   ????????????????????????????????????        ?        ? │ 
  │ ○ idle        Debug Bluetooth pairing     50k  12%   3h57   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
@@ -19,18 +19,18 @@
  │ ⠦ working     └─ explorer · Map endp…     33k   8%     4s                                    ▆▆▆       5m        0 │ 
  │ ❯ shell       Release checklist          372k  93%     1s                                  ▆▆▆❯❯       4m        0 │ 
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                     │ 
- │ ◆ waiting     Garden planner              80k    ?    50m   ▆▆▆▆▆▆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆      10m      50m │ 
+ │ ○ idle        Garden planner              80k    ?    50m   ▆▆▆▆▆▆▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁      10m        0 │ 
  │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                     │ 
  │ ○ idle        Fix the flaky upload t…     58k    ?     6m   ▆▁▁▆▆▆▁▆▆▆▆▁▆▆▆▆▁▁▁▆▆▁▆▆▁▁▆▆▆▆▆▆▁▁▁▁      37m        0 │ 
  │ ⠸ working     Port the tile cache to…     96k    ?    12s   ▁▁▁▁▆▆▆▆▆▆▁▆▆▆▁▁▆▆▆▆▆▆▆▆▁▁▁▆▆▆▆▁▁▁▆▆      38m        0 │ 
  │ ⠧ working     └─ Reviewer · Review t…     32k    ?     2s                                     ▆▆       3m        0 │ 
  ╰ ▆ working   ◆ waiting   ❯ shell   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ──────────────────╯ 
- ╭ EVENTS · 6 more · E ───────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │   1s  ▲  Claude · haiku-5.5·low · scan fixtures started                                                            │ 
+ ╭ EVENTS · 16 more · E ──────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                          │ 
- │   4m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                                    │ 
+ │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                            │ 
+ │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                                           │ 
  │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                                       │ 
  │   9m  ▼  Antigravity · Draft the tile format notes ended                                                           │ 
- │  12m  ◆  Claude · sonnet-5.5·med · sdk-docs-6f waiting                                                             │ 
+ │  10m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                                    │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
   q quit  ↑↓ select  / filter  p e h c panes  E events  u usage  s settings  ? help     ◐ 2 coverage gaps · scan 38 ms  

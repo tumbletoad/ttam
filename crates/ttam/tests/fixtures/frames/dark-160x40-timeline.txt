@@ -12,7 +12,7 @@
  │   week · Claude             ━━━━━━━━━━   0%                                                                                                                │ 
  │   week · Argon              ━━━━━━━━━━   0%                                                                                                                │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ last hour · 12 sessions worked 3h16 · waited 1h12 ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ ╭ last hour · 12 sessions worked 3h18 · waited 50m ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ STATE         AGENT                      CONTEXT            LAST ACTIVITY       60m           45m           30m           15m        now   WORKED   WAITED │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                                             │ 
@@ -23,7 +23,7 @@
  │ ⠼ working     └─ Explore · Audit rend…   ━━━━━   64k   6%     1s  Read                                                        ▆▆▆▆▆▆▆▆▆▆      10m        0 │ 
  │ ⠏ working        └─ scout · scan fixt…   ━━━━━   18k   9%     1s  Grep                                                              ▆▆▆▆       4m        0 │ 
  │ ◆ waiting     sdk-docs-6f                ━━━━━  185k  18%    12m  playwright…                 ▆▆▆▆▆▆▁▆▆▆▆▆▆▆▁▁▁▁▁▁▁▆▆▁▁▁▆▆▆▆▆◆◆◆◆◆◆◆◆◆◆◆      22m      12m │ 
- │ ○ idle        dev-72                     ↳ shared 3812         —                                            ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
+ │ ◆ waiting     dev-72                     ↳ shared 3812         —                                            ▆▆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆       2m      28m │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00                                              host 7700 · 3 threads │ 
  │ ? unknown     Old migration plan                   —          1d                ????????????????????????????????????????????????????????        ?        ? │ 
  │ ○ idle        Debug Bluetooth pairing    ━━━━━   50k  12%   3h57  shell         ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
@@ -31,7 +31,7 @@
  │ ⠦ working     └─ explorer · Map endpo…   ━━━━━   33k   8%     4s  shell                                                            ▆▆▆▆▆       5m        0 │ 
  │ ❯ shell       Release checklist          ━━━━━  372k  93%     1s  shell                                                          ▆▆▆▆❯❯❯       4m        0 │ 
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                                             │ 
- │ ◆ waiting     Garden planner             ╌╌╌╌╌   80k    ?    50m  apply_patch   ▆▆▆▆▆▆▆▆▆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆      10m      50m │ 
+ │ ○ idle        Garden planner             ╌╌╌╌╌   80k    ?    50m  apply_patch   ▆▆▆▆▆▆▆▆▆▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁      10m        0 │ 
  │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                                                             │ 
  │ ○ idle        Fix the flaky upload te…   ╌╌╌╌╌   58k    ?     6m  run_command   ▆▆▁▁▁▆▆▆▆▁▆▆▆▆▆▆▆▁▁▆▆▆▆▆▆▁▁▁▁▁▆▆▆▁▁▆▆▁▁▁▁▆▆▆▆▆▆▆▆▆▁▁▁▁▁▁      37m        0 │ 
  │ ⠸ working     Port the tile cache to…    ╌╌╌╌╌   96k    ?    12s  run_command   ▁▁▁▁▁▁▆▆▆▆▆▆▆▆▆▁▁▁▆▆▆▁▁▁▁▆▆▆▆▆▆▆▆▆▆▆▆▁▁▁▁▁▆▆▆▆▆▆▆▁▁▁▆▆▆▆      38m        0 │ 
