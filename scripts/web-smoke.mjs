@@ -1431,10 +1431,7 @@ async function hiddenTab(session) {
   check((await waitStatus(two, ["no_token"], LIVE_MS)) !== null, "a fresh tab with the cleaned address shows the token state");
   check(two.requests.every((r) => !r.url.startsWith("/api/")), "and asks the server nothing");
 
-  await cdp.send("Target.activateTarget", { targetId: two.targetId });
-  await sleep(500);
-  const hidden = await evaluate(one, "document.visibilityState");
-  check(hidden === "hidden", `the first tab is hidden behind the second (${hidden})`);
+  check(await hiddenBehind(session, two.targetId), "the first tab is hidden behind the second");
   await navigate(two, link);
   check((await waitStatus(two, ["live"], LIVE_MS)) !== null, "the second tab with the link is live");
   const quietFrom = one.requests.length;
@@ -1453,9 +1450,7 @@ async function hiddenTab(session) {
   const connections = new Set(answered).size;
   check(answered.length >= 2 && connections < answered.length, `and its ${answered.length} answers share ${connections} connection(s)`);
 
-  const back = one.requests.length;
-  await cdp.send("Target.activateTarget", { targetId: one.targetId });
-  check((await waitStatus(one, ["live"], LIVE_MS)) !== null && one.requests.length > back, "shown again, the first tab asks and is live");
+  check(await shownAgain(session), "shown again, the first tab is live with a new pass");
 
   // Three windows, each visible, two of them reloaded: all live, and
   // the server's passes are those of one page.
@@ -1486,12 +1481,11 @@ async function onlyPage(session) {
   const blank = await cdp.send("Target.createTarget", { url: "about:blank" });
   // Hidden and shown once before, so that the quiet below is not only that of
   // a page hidden for the first time.
-  await cdp.send("Target.activateTarget", { targetId: blank.targetId });
-  await sleep(500);
-  const hidden = await evaluate(one, "document.visibilityState");
-  check(hidden === "hidden" && (await shownAgain(session)), `the only page, hidden (${hidden}) and shown again, is live with a new pass`);
-  await cdp.send("Target.activateTarget", { targetId: blank.targetId });
+  const once = (await hiddenBehind(session, blank.targetId)) && (await shownAgain(session));
+  check(once, "the only page, hidden and shown again, is live with a new pass");
+  check(await hiddenBehind(session, blank.targetId), "and it is hidden again");
   const asksFrom = one.requests.length;
+  const quietFrom = performance.now();
   // The page's open connections close at the server's 5 s idle limit,
   // which costs a little CPU once; the quiet is measured after that.
   await sleep(6_000);
@@ -1499,9 +1493,21 @@ async function onlyPage(session) {
   await sleep(idleMs);
   const idleTo = await cpuMs(pid);
   if (idleFrom === null || idleTo === null) note("the CPU time of ttam web cannot be read here");
-  else check(idleTo - idleFrom < 10 && one.requests.length === asksFrom, `the only page hidden ${idleMs / 1000} s: ttam web used ${(idleTo - idleFrom).toFixed(1)} ms of CPU, the page asked ${one.requests.length - asksFrom} times`);
+  else check(idleTo - idleFrom < 10, `the only page hidden ${idleMs / 1000} s: ttam web used ${(idleTo - idleFrom).toFixed(1)} ms of CPU`);
+  const asked = one.requests.slice(asksFrom).map((r) => ` ${r.url} after ${((r.at - quietFrom) / 1000).toFixed(1)} s`);
+  check(asked.length === 0, `and the page asked nothing${asked.length === 0 ? "" : `: it asked${asked.join()}`}`);
   check(await shownAgain(session), "shown again after that, it is live with a new pass");
   checkProblems(session);
+}
+
+/**
+ * Puts the tab `targetId` in front of the first page, and whether that page
+ * then says that it is hidden. What it asks before, it asks while it shows.
+ * @param {Session} session @param {string} targetId
+ */
+async function hiddenBehind({ cdp, one }, targetId) {
+  await cdp.send("Target.activateTarget", { targetId });
+  return (await waitFor(one, `document.visibilityState === "hidden" || null`, LIVE_MS)) === true;
 }
 
 /**
