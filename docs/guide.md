@@ -53,6 +53,15 @@ AGENTS has, in this order: STATE, SURFACE, AGENT, PROJECT, MODEL, CONTEXT, LAST 
 MEM and PID. Rows are grouped by provider and home; a group's heading line shows its account's
 main limit, such as `week  36% 2d18h`, and the reading's state.
 
+- **STATE** adds how long a session has been working, waiting for you or in a shell command, in the
+  largest unit: `waiting 12m`. DETAILS and `--once` say it in full, and for `idle` too; DETAILS also
+  for `suspended`. Claude and Grok record that they wait for you, so work that goes on after your
+  answer counts from the answer. Codex and Antigravity do not: their turn counts from its start, and
+  a long `working` can also be an approval you have not given. The time comes from the provider's
+  record where there is one, else from the moment TTAM saw the state begin. No record says when a
+  process was stopped, nor since when Claude's subagents and Antigravity's sessions are in a state.
+  So these show no time for a state that can have begun unseen, such as before TTAM opened, and
+  never in `--once`.
 - **SURFACE** says where a session runs, such as `T3 Code`, `VS Code`, `SDK`, `exec`, `CLI` or
   `app-server`, or `—` while unknown (see [Surface](#surface)). A subagent shows one only when it
   differs from its parent's. The column is left out when no row has a surface.
@@ -68,9 +77,9 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
   carries its usage and children, and the other rows point to it.
 
 On a narrow terminal columns go in this order: PID, UP, MEM, SURFACE, PROJECT, CPU and MODEL. Then
-CONTEXT drops its output delta and meter, LAST ACTIVITY drops the tool, AGENT narrows, and finally
-CONTEXT, the state word and LAST ACTIVITY go. What a column no longer shows stays in DETAILS. A
-long project path is cut in its middle and keeps its ends: `~/Projects/…/docs/reference`.
+STATE drops its time, CONTEXT its output delta and meter and LAST ACTIVITY its tool, AGENT narrows,
+and finally CONTEXT, the state word and LAST ACTIVITY go. What a column no longer shows stays in
+DETAILS. A long project path is cut in its middle and keeps its ends: `~/Projects/…/docs/reference`.
 
 ### Context
 

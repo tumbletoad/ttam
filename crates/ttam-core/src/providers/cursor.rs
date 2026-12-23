@@ -773,6 +773,7 @@ impl CursorCollector {
                 shared_with: None,
                 activity: Activity::Unknown,
                 activity_source: TURN_STATE.into(),
+                activity_since_ms: None,
                 evidence: held.evidence.into(),
                 project: None,
                 surface: cli.then(|| "cli".into()),

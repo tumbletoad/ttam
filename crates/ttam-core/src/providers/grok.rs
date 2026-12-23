@@ -213,12 +213,21 @@ struct Event {
     model_id: Option<String>,
 }
 
+/// A turn's state, with what showed it.
+#[derive(Debug, PartialEq, Eq)]
+struct State {
+    activity: Activity,
+    source: &'static str,
+    /// When it began, where the tail reaches back that far.
+    since_ms: Option<u64>,
+}
+
 /// What the end of `events.jsonl` says.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Tail {
     /// The state of the newest turn, with what showed it; `None` when no
     /// turn event is in the tail.
-    state: Option<(Activity, &'static str)>,
+    state: Option<State>,
     /// A turn event is in the tail, of this process or of one before it.
     turned: bool,
     /// When the newest line was written.
@@ -250,21 +259,44 @@ fn turn_event(event: &Event) -> Option<(Activity, &'static str)> {
 /// Grok writes no end event when its process stops mid-turn, so an older
 /// event is the state of a process before this one: a session with a turn
 /// only before its process started is idle.
-fn turn_state(events: &[Event], since: Option<u64>) -> Option<(Activity, &'static str)> {
-    let ours = |event: &&Event| match (since, event.ts.as_deref().and_then(timestamp)) {
+fn turn_state(events: &[Event], since: Option<u64>) -> Option<State> {
+    let at = |event: &Event| event.ts.as_deref().and_then(timestamp);
+    let ours = |event: &&Event| match (since, at(event)) {
         (Some(since), Some(at)) => at >= since,
         _ => true,
     };
+    let mut newest_first = events.iter().rev().filter(ours).filter_map(|event| {
+        let (activity, source) = turn_event(event)?;
+        Some((activity, source, event))
+    });
+    if let Some((activity, source, event)) = newest_first.next() {
+        let mut since_ms = at(event);
+        if activity == Activity::Working && event.kind != "turn_started" {
+            // Work goes back to its turn's start or to your last answer. A
+            // question answered in its own millisecond was not put to you.
+            let began = newest_first.find_map(|(activity, _, event)| {
+                let earlier = at(event);
+                if activity != Activity::Working && earlier != since_ms {
+                    return Some(since_ms);
+                }
+                since_ms = earlier;
+                (event.kind == "turn_started").then_some(since_ms)
+            });
+            since_ms = began.flatten();
+        }
+        return Some(State {
+            activity,
+            source,
+            since_ms,
+        });
+    }
     events
         .iter()
-        .rev()
-        .filter(ours)
-        .find_map(turn_event)
-        .or_else(|| {
-            events.iter().any(|e| turn_event(e).is_some()).then_some((
-                Activity::Idle,
-                "events.jsonl: no turn began since its process started",
-            ))
+        .any(|e| turn_event(e).is_some())
+        .then_some(State {
+            activity: Activity::Idle,
+            source: "events.jsonl: no turn began since its process started",
+            since_ms: None,
         })
 }
 
@@ -505,6 +537,7 @@ fn session_agent(
         shared_with: None,
         activity: Activity::Unknown,
         activity_source: String::new(),
+        activity_since_ms: None,
         evidence: session.evidence.into(),
         project: None,
         surface: None,
@@ -556,10 +589,11 @@ fn session_agent(
     let signals: Option<Signals> = read_json(&dir.join("signals.json"));
     match &tail {
         Some(tail) => {
-            (agent.activity, agent.activity_source) = match tail.state {
-                Some((activity, source)) => (activity, source.into()),
+            (agent.activity, agent.activity_source) = match &tail.state {
+                Some(state) => (state.activity, state.source.into()),
                 None => (Activity::Unknown, "events.jsonl shows no turn yet".into()),
             };
+            agent.activity_since_ms = tail.state.as_ref().and_then(|state| state.since_ms);
             agent.last_activity_ms = tail.last_ms;
         }
         None => {
@@ -574,6 +608,7 @@ fn session_agent(
     if process.suspended {
         agent.activity = Activity::Suspended;
         agent.activity_source = "its process is suspended".into();
+        agent.activity_since_ms = None;
     }
     agent.model = summary
         .current_model_id
@@ -945,32 +980,59 @@ mod tests {
 
     #[test]
     fn the_tail_of_the_events_tells_the_turn_s_state() {
+        const ASKED: &str = "2026-11-24T08:02:00.000Z";
+        const ANSWERED: &str = "2026-11-24T08:05:00.000Z";
         let state = |lines: Vec<serde_json::Value>| {
             let events: Vec<Event> = lines
                 .into_iter()
                 .map(|l| serde_json::from_value(l).unwrap())
                 .collect();
-            turn_state(&events, None).map(|(activity, _)| activity)
+            turn_state(&events, None).map(|state| (state.activity, state.since_ms))
         };
         assert_eq!(state(start()), None);
-        assert_eq!(state(turn(MODEL, None, TS)), Some(Activity::Idle));
+        assert_eq!(
+            state(turn(MODEL, None, TS)),
+            Some((Activity::Idle, timestamp(TS)))
+        );
         assert_eq!(
             state(turn(MODEL, Some("streaming_reasoning"), TS)),
-            Some(Activity::Working)
+            Some((Activity::Working, timestamp(TS)))
         );
         let mut approval = turn(MODEL, Some("streaming_text"), TS);
         approval.extend([
-            json!({"ts": TS, "type": "tool_started"}),
-            json!({"ts": TS, "type": "phase_changed", "phase": "permission_prompt"}),
-            json!({"ts": TS, "type": "permission_requested"}),
+            json!({"ts": ASKED, "type": "tool_started"}),
+            json!({"ts": ASKED, "type": "phase_changed", "phase": "permission_prompt"}),
+            json!({"ts": ASKED, "type": "permission_requested"}),
         ]);
-        assert_eq!(state(approval.clone()), Some(Activity::Waiting));
+        assert_eq!(
+            state(approval.clone()),
+            Some((Activity::Waiting, timestamp(ASKED)))
+        );
         approval.extend([
-            json!({"ts": TS, "type": "permission_resolved", "decision": "allow", "wait_ms": 0}),
-            json!({"ts": TS, "type": "phase_changed", "phase": "tool_execution"}),
-            json!({"ts": TS, "type": "mcp_server_connected"}),
+            json!({"ts": ANSWERED, "type": "permission_resolved", "decision": "allow", "wait_ms": 0}),
+            json!({"ts": ANSWERED, "type": "phase_changed", "phase": "tool_execution"}),
+            json!({"ts": ANSWERED, "type": "mcp_server_connected"}),
         ]);
-        assert_eq!(state(approval), Some(Activity::Working));
+        assert_eq!(
+            state(approval.clone()),
+            Some((Activity::Working, timestamp(ANSWERED)))
+        );
+        // Grok asks and answers at once for a call that needs no approval.
+        let mut allowed = turn(MODEL, Some("streaming_text"), TS);
+        allowed.extend([
+            json!({"ts": ASKED, "type": "permission_requested"}),
+            json!({"ts": ASKED, "type": "permission_resolved", "decision": "allow", "wait_ms": 0}),
+            json!({"ts": ANSWERED, "type": "phase_changed", "phase": "tool_execution"}),
+        ]);
+        assert_eq!(
+            state(allowed.clone()),
+            Some((Activity::Working, timestamp(TS)))
+        );
+        // A tail that begins within the turn does not say when it began.
+        assert_eq!(
+            state(allowed.split_off(10)),
+            Some((Activity::Working, None))
+        );
     }
 
     #[test]
@@ -989,7 +1051,10 @@ mod tests {
         events(&dir, &all);
         assert!(fs::metadata(dir.join("events.jsonl")).unwrap().len() > TAIL);
         let tail = read_tail(&dir.join("events.jsonl"), None).unwrap();
-        assert_eq!(tail.state.map(|s| s.0), Some(Activity::Working));
+        assert_eq!(
+            tail.state.map(|state| state.activity),
+            Some(Activity::Working)
+        );
         assert_eq!(tail.model.as_deref(), Some("grok-newer"));
         assert_eq!(tail.last_ms, timestamp("2026-11-24T09:00:00.000Z"));
     }

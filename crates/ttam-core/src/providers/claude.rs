@@ -2250,6 +2250,9 @@ fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
         agent.activity_source = "persisted session registration status".into();
         (agent.surface, agent.surface_source) = claude_surface(reg).unzip();
         agent.last_activity_ms = reg.status_updated_at.as_ref().and_then(Scalar::timestamp);
+        agent.activity_since_ms = agent
+            .last_activity_ms
+            .filter(|_| agent.activity != Activity::Unknown);
         if let Some(started) = reg.started_at.as_ref().and_then(Scalar::timestamp) {
             agent.started_at_ms = Some(started.max(root.process.started_at_ms));
         }
@@ -2265,6 +2268,7 @@ fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
     }
     if root.process.suspended {
         agent.activity = Activity::Suspended;
+        agent.activity_since_ms = None;
     }
     if root.resumed {
         agent.notes.push(
@@ -2323,6 +2327,7 @@ fn session_agent(home: &Home, root: &Root, started: u64, evidence: &str) -> Agen
             Activity::Unknown
         },
         activity_source: "unknown".into(),
+        activity_since_ms: None,
         evidence: evidence.into(),
         project: root
             .registration
@@ -7441,10 +7446,17 @@ mod tests {
         let mut f = Fixture::new();
         f.process.args.clear();
         fs::create_dir_all(f.home.path.join("sessions")).unwrap();
-        fs::write(f.home.path.join("sessions/55.json"), json!({"pid":55,"procStart":900,"sessionId":SESSION,"cwd":"/fixture","status":"busy","statusUpdatedAt":now_ms()}).to_string()).unwrap();
+        fs::write(f.home.path.join("sessions/55.json"), json!({"pid":55,"procStart":900,"sessionId":SESSION,"cwd":"/fixture","status":"busy","statusUpdatedAt":1_500}).to_string()).unwrap();
         let result = f.collect(&mut ClaudeCollector::new());
         assert_eq!(result.agents.len(), 1);
         assert_eq!(result.agents[0].activity, Activity::Working);
+        assert_eq!(result.agents[0].activity_since_ms, Some(1_500));
+        // The registration's time is not that of the stop.
+        f.process.suspended = true;
+        let stopped = f.collect(&mut ClaudeCollector::new());
+        assert_eq!(stopped.agents[0].activity, Activity::Suspended);
+        assert_eq!(stopped.agents[0].activity_since_ms, None);
+        f.process.suspended = false;
         f.process.key.started += 1;
         assert!(f.collect(&mut ClaudeCollector::new()).agents.is_empty());
     }

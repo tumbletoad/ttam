@@ -68,6 +68,31 @@ export function shownOf(agent, atMs, quietAfterMs) {
 }
 
 /**
+ * How long a row has been in a state that STATE dates: a turn, a wait for
+ * you or a command. LAST ACTIVITY dates the others.
+ * @param {Shown} shown
+ * @param {Agent} agent
+ * @param {number} atMs
+ */
+function stateAge(shown, agent, atMs) {
+  if (agent.activity_since_ms === null || !["working", "waiting", "shell"].includes(shown)) return null;
+  return Math.max(atMs - agent.activity_since_ms, 0);
+}
+
+/** An age beside a state, in its largest unit. @param {number} ms */
+function shortAge(ms) {
+  const s = Math.floor(ms / 1000);
+  return s < 3600 ? age(ms) : s < 86_400 ? `${Math.floor(s / 3600)}h` : `${Math.min(Math.floor(s / 86_400), 999)}d`;
+}
+
+/** A state and how long it has been so, where that is known. @param {Shown} shown @param {Agent} agent @param {number} atMs */
+export function stateText(shown, agent, atMs) {
+  const { label } = SHOWN[shown];
+  if (shown === "quiet" || agent.activity_since_ms === null) return label;
+  return `${label} for ${age(Math.max(atMs - agent.activity_since_ms, 0))}`;
+}
+
+/**
  * What the page knows of a provider. One this build of the page does not
  * know is named by its raw id.
  * @param {readonly ProviderInfo[]} providers
@@ -313,7 +338,7 @@ export function countsOf(table) {
 /**
  * What the table holds: which columns some value fills, the form of
  * CONTEXT, without the meter where no row has a capacity and without the
- * output where no row has one, and the cells of LAST's age.
+ * output where no row has one, and the cells of LAST's and STATE's ages.
  * @param {Table} table
  * @param {number} atMs
  */
@@ -321,6 +346,8 @@ function planOf(table, atMs) {
   const { snapshot } = table;
   /** @type {number[]} */
   const lastAges = [];
+  /** @type {number[]} */
+  const stateAges = [];
   /** @type {Record<Column, boolean>} */
   const present = { state: true, surface: false, agent: true, project: false, model: false, context: false, last: false, up: false, cpu: false, mem: false, pid: false };
   let [out, meter] = [false, false];
@@ -336,6 +363,8 @@ function planOf(table, atMs) {
     if (line.kind !== "agent") continue;
     const { index, depth } = line.row;
     const agent = /** @type {Agent} */ (snapshot.agents[index]);
+    const since = stateAge(/** @type {Shown} */ (table.shown[index]), agent, atMs);
+    if (since !== null) stateAges.push(since);
     present.last ||= agent.last_activity_ms !== null || agent.last_tool !== null;
     if (agent.last_activity_ms !== null) lastAges.push(atMs - agent.last_activity_ms);
     present.context ||= agent.usage.context_tokens !== null || agent.shared_with !== null;
@@ -356,6 +385,7 @@ function planOf(table, atMs) {
     columns: COLUMN_ORDER.filter((column) => present[column]),
     context: /** @type {"full" | "no_out" | "no_meter"} */ (!meter ? "no_meter" : out ? "full" : "no_out"),
     lastAge: ageCells(lastAges),
+    stateAge: stateAges.reduce((cells, ms) => Math.max(cells, shortAge(ms).length), 3),
   };
 }
 
@@ -459,7 +489,9 @@ function cellOf(table, plan, row, column, at) {
       const mark = shown === "working" && !at.still ? spinner(agent.row_id, at.atMs) : glyph;
       const italic = agent.liveness === "reported";
       const markSeg = reported ? seg(mark, role, "soft") : seg(mark, role);
-      return left([markSeg, seg(` ${label}`, role, ...(italic ? /** @type {const} */ (["italic"]) : []), ...(reported ? /** @type {const} */ (["soft"]) : []))]);
+      const word = (/** @type {string} */ text) => seg(text, role, ...(italic ? /** @type {const} */ (["italic"]) : []), ...(reported ? /** @type {const} */ (["soft"]) : []));
+      const since = stateAge(shown, agent, at.atMs);
+      return left([markSeg, word(` ${label}`), ...(since === null ? [] : [word(shortAge(since).padStart(8 - label.length + plan.stateAge))])]);
     }
     case "agent": {
       const segs = [seg(treePrefix(row), "track", "drawn")];
