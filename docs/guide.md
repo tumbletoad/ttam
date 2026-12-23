@@ -170,8 +170,9 @@ A strip begins where TTAM first saw the row, or where the provider dates the sta
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
 session that ends takes its row along. A state shorter than the pace of the collections can be
 missed, and a row keeps its last 100 changes. `?` in the strip, which counts in no total, is a state
-TTAM does not know, or more than a minute in which it could not read the row. With `--interval 60`
-that includes a collection that takes longer than ten seconds.
+TTAM does not know, the time in which a T3 Code thread that waits for its delegates has no process,
+or more than a minute in which TTAM could not read the row. With `--interval 60` that includes a
+collection that takes longer than ten seconds.
 
 ### Layout
 
