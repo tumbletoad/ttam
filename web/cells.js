@@ -270,6 +270,15 @@ export function groupedDigits(digits) {
   return grouped;
 }
 
+/** Keep partial readings distinct from empty and full after rounding.
+ * @param {string} rounded @param {boolean} partial
+ */
+export function wholePercent(rounded, partial) {
+  if (partial && rounded === "0") return "<1%";
+  if (partial && rounded === "100") return ">99%";
+  return `${rounded}%`;
+}
+
 /** Context from two counts and a positive capacity, rounded once, ties to even.
  * @param {number} used
  * @param {number} capacity
@@ -281,11 +290,9 @@ export function contextShare(used, capacity, form) {
   const twice = 2n * (scaled % windowSize);
   let percent = scaled / windowSize;
   if (twice > windowSize || (twice === windowSize && percent % 2n === 1n)) percent += 1n;
-  if (percent === 0n && used > 0) return "<1%";
-  if (percent === 100n && used < capacity) return ">99%";
   if (percent === 100n && used > capacity) return form === "cell" ? ">1×" : ">100%";
   if (form === "cell" && percent >= 1000n) return ">9×";
-  return `${percent}%`;
+  return wholePercent(String(percent), used > 0 && used < capacity);
 }
 
 /** @param {number} value */

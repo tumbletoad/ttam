@@ -2,7 +2,7 @@
 // account with its head, a line per limit, the account's own reached limit,
 // its extras and a reason. The lines are as the terminal writes them before
 // it fits them to a block; app.css lays the blocks out in columns.
-import { age, blank, clean, fixed, groupedDigits, seg, trim } from "./cells.js";
+import { age, blank, clean, fixed, groupedDigits, seg, trim, wholePercent } from "./cells.js";
 import { byCodePoint, homeName, meter, providerOf, severity } from "./agents.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -164,8 +164,9 @@ function windowState(window, atMs) {
  */
 function usageShare(percent, digits) {
   const text = fixed(percent, digits);
-  if (percent > 0 && (text === "0" || text === "0.0")) return digits === 0 ? "<1%" : "<0.1%";
-  if (percent < 100 && (text === "100" || text === "100.0")) return digits === 0 ? ">99%" : ">99.9%";
+  if (digits === 0) return wholePercent(text, percent > 0 && percent < 100);
+  if (percent > 0 && text === "0.0") return "<0.1%";
+  if (percent < 100 && text === "100.0") return ">99.9%";
   return `${text}%`;
 }
 

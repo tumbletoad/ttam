@@ -3113,6 +3113,15 @@ enum ContextForm {
     Full,
 }
 
+/// The original reading decides whether a rounded endpoint is exact.
+fn whole_percent(rounded: u128, partial: bool) -> String {
+    match rounded {
+        0 if partial => "<1%".into(),
+        100 if partial => ">99%".into(),
+        _ => format!("{rounded}%"),
+    }
+}
+
 fn context_share(used: u64, capacity: u64, form: ContextForm) -> String {
     // Round the ratio once, ties to even. For example, 109/200 * 100
     // in floating point lies just above 54.5, while 109 * 100/200 is exact.
@@ -3123,11 +3132,9 @@ fn context_share(used: u64, capacity: u64, form: ContextForm) -> String {
     let rounded = whole + u128::from(twice > window || (twice == window && whole % 2 == 1));
     let cell = matches!(form, ContextForm::Cell);
     match rounded {
-        0 if used > 0 => "<1%".into(),
-        100 if used < capacity => ">99%".into(),
         100 if used > capacity => if cell { ">1×" } else { ">100%" }.into(),
         1000.. if cell => ">9×".into(),
-        percent => format!("{percent}%"),
+        _ => whole_percent(rounded, used > 0 && used < capacity),
     }
 }
 
@@ -12616,11 +12623,12 @@ mod tests {
     #[test]
     fn a_small_use_of_the_last_hour_is_some_and_a_large_one_not_all() {
         for (used, earlier, said) in [
+            (0.01, 0.0, "<0.1% used, under 0.1%"),
             (20.0, 20.0, "20.0% used, +0.0%"),
             (20.01, 20.0, "20.0% used, under 0.1%"),
             (20.06, 20.0, "20.1% used, +0.1%"),
             (99.94, 0.0, "99.9% used, +99.9%"),
-            (99.99, 0.0, "used, over 99.9%"),
+            (99.99, 0.0, ">99.9% used, over 99.9%"),
             (100.0, 0.0, "100.0% used, +100.0%"),
             // What floating point adds is no use.
             (0.1 + 0.2, 0.3, "0.3% used, +0.0%"),

@@ -227,11 +227,7 @@ pub(super) fn window_state(window: Option<&UsageWindow>, at_ms: u64) -> WindowSt
 /// Keep whole percentages within the four cells shared by PLAN and the
 /// group line, without rounding away the last fraction of a window.
 pub(super) fn usage_share(pct: f64) -> String {
-    match pct.round_ties_even() as u8 {
-        0 if pct > 0.0 => "<1%".into(),
-        100 if pct < 100.0 => ">99%".into(),
-        whole => format!("{whole}%"),
-    }
+    whole_percent(pct.round_ties_even() as u128, pct > 0.0 && pct < 100.0)
 }
 
 fn detailed_share(pct: f64) -> String {
