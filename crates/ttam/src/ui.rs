@@ -13717,9 +13717,15 @@ mod tests {
                 assert!(title.contains("1/2"), "{title}");
             }
         }
+        for width in 26..=34 {
+            let frame = text(&render(&s, &mut state, width, 5));
+            let title = frame.lines().find(|l| l.contains("PAUSES")).expect(&frame);
+            assert!(title.contains(" /ttam-ui") && title.contains(" Tab"), "{title}");
+        }
         key(&mut state, &s, KeyCode::Tab);
         let all = text(&render(&s, &mut state, 32, 8));
-        assert!(all.contains("EVENTS") && !all.contains("filtered"), "{all}");
+        let title = all.lines().find(|l| l.contains("EVENTS")).expect(&all);
+        assert!(!title.contains("filtered") && !title.contains(" /"), "{title}");
     }
 
     #[test]
@@ -13770,7 +13776,7 @@ mod tests {
 
     #[test]
     fn events_keep_both_shortcuts_when_the_whole_list_fits() {
-        for (count, height) in [(1, 12), (3, 12), (8, 24), (22, 40)] {
+        for (count, height) in [(0, 12), (1, 12), (3, 12), (8, 24), (22, 40)] {
             let mut s = demo();
             s.events.truncate(count);
             let mut state = UiState::new();
@@ -13781,6 +13787,9 @@ mod tests {
                     frame.contains("Tab pauses") && frame.contains("E closes"),
                     "{frame}"
                 );
+                if width == 60 {
+                    assert_eq!(frame.contains("newest first"), count > 1, "{frame}");
+                }
             }
         }
     }
@@ -13790,6 +13799,11 @@ mod tests {
         let s = demo();
         let mut state = UiState::new();
         key(&mut state, &s, KeyCode::Char('E'));
+        for width in 37..=41 {
+            let frame = text(&render(&s, &mut state, width, 12));
+            let title = frame.lines().find(|l| l.contains("EVENTS")).expect(&frame);
+            assert!(title.contains("E closes"), "{frame}");
+        }
         for width in [30, 40, 60] {
             for position in [KeyCode::Home, KeyCode::PageDown, KeyCode::End] {
                 key(&mut state, &s, position);
