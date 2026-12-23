@@ -260,6 +260,7 @@ impl Collector {
         }
         let pass = PerProvider::from_fn(|provider| PassHomes::of(&homes[provider], &mut looks));
         let mut held = Held::homes(&pass);
+        let mut written = HashMap::new();
         self.verdicts.clear();
         for (provider, sessions) in self.sessions.iter_mut() {
             for (home_id, mut result) in
@@ -269,6 +270,7 @@ impl Collector {
                     held.homes.insert(home_id.clone());
                 }
                 held.rows.extend(result.unread_rows.drain());
+                written.extend(result.output_written.drain());
                 incomplete |= absorb(&mut snapshot, &mut self.verdicts, home_id, result);
             }
             held.processes.extend(sessions.withheld());
@@ -369,7 +371,8 @@ impl Collector {
         self.sign_ins
             .same_accounts(&homes, &mut looks, &mut snapshot.account_usage);
         snapshot.captured_at_ms = captured;
-        self.history.record(&mut snapshot, gap, &held, &paused);
+        self.history
+            .record(&mut snapshot, &written, gap, &held, &paused);
         snapshot.collection_ms = began.elapsed().as_millis() as u64;
         self.settling = settles(self.generation, gap, incomplete);
         self.finished = Some(Instant::now());
@@ -802,11 +805,13 @@ impl History {
     pub(crate) fn record(
         &mut self,
         snapshot: &mut Snapshot,
+        written: &HashMap<String, Written>,
         gap: bool,
         held: &Held,
         paused: &Paused,
     ) {
         self.observe(&snapshot.agents, snapshot.captured_at_ms, gap, held, paused);
+        self.read_output(&snapshot.agents, written, snapshot.captured_at_ms);
         self.date(&mut snapshot.agents);
         snapshot.events = self.events();
         snapshot.waits_begun = self.waits_begun;
@@ -937,9 +942,6 @@ impl History {
             let Some(seen) = current.get_mut(&agent.id) else {
                 continue;
             };
-            let usage = &agent.usage;
-            seen.output
-                .read(usage.output_since_start, &usage.output_written, at_ms);
             let old = previous.as_ref().and_then(|rows| rows.get(&agent.id));
             let old = old.or(parked(seen)).and_then(|old| old.wait);
             let (wait, another) = Wait::after(old, agent, at_ms);
@@ -986,14 +988,29 @@ impl History {
         for (id, mut seen) in previous.into_iter().flatten() {
             if held.holds(&id, &seen) {
                 seen.missed = true;
-                seen.output.read(None, &Written::default(), at_ms);
                 current.entry(id).or_insert(seen);
             }
         }
-        let outputs = current.values().map(|seen| &seen.output);
-        self.hour_from_ms = hour_from(outputs, at_ms).unwrap_or(0);
         self.events.truncate(30);
         self.rows = Some(current);
+    }
+
+    /// Read what the `agents` of the pass just observed, at `at_ms`, wrote,
+    /// and when: `written` says it by row.
+    fn read_output(&mut self, agents: &[Agent], written: &HashMap<String, Written>, at_ms: u64) {
+        let rows = self.rows.get_or_insert_default();
+        let counts: HashMap<_, _> = agents
+            .iter()
+            .map(|a| (a.id.as_str(), a.usage.output_since_start))
+            .collect();
+        let unknown = Written::default();
+        for (id, seen) in &mut *rows {
+            let count = counts.get(id.as_str()).copied().flatten();
+            let written = written.get(id).unwrap_or(&unknown);
+            seen.output.read(count, written, at_ms);
+        }
+        let outputs = rows.values().map(|seen| &seen.output);
+        self.hour_from_ms = hour_from(outputs, at_ms).unwrap_or(0);
     }
 
     /// Date the state of each row of the pass just observed, and tell its
@@ -1012,11 +1029,10 @@ impl History {
         }
         for agent in agents {
             let seen = self.rows.as_ref().and_then(|rows| rows.get(&agent.id));
-            // No tokens at all is no zero while the row's own are not known.
-            let hour = wrote
-                .get(agent.id.as_str())
-                .filter(|hour| hour.tokens > 0 || seen.is_some_and(|seen| seen.output.is_read()));
-            agent.usage.output_written = Written::default();
+            // No tokens at all is no zero while the row's own are not counted.
+            let hour = wrote.get(agent.id.as_str()).filter(|hour| {
+                hour.tokens > 0 || seen.is_some_and(|seen| seen.output.is_counted())
+            });
             agent.usage.output_last_hour = hour.map(|hour| hour.tokens);
             agent.usage.output_counted_since_ms = hour.and_then(|hour| hour.since_ms);
             agent.activity_since_ms = seen
@@ -4275,16 +4291,18 @@ mod tests {
         let mut rows = Vec::new();
         for (minute, pass) in passes {
             let at_ms = NOW + minute * 60_000;
+            let mut written = HashMap::new();
             rows = pass
                 .iter()
                 .map(|&(id, parent, output)| {
                     let mut row = row(id, id, 30, parent, RowKind::Session);
                     let records = records.entry(id).or_default();
-                    records.count(&mut row.usage, output, at_ms);
+                    written.insert(id.into(), records.count(&mut row.usage, output, at_ms));
                     row
                 })
                 .collect();
             history.observe(&rows, at_ms, false, held, &Paused::default());
+            history.read_output(&rows, &written, at_ms);
             history.date(&mut rows);
         }
         let usage = &rows.iter().find(|row| row.id == id).unwrap().usage;
@@ -4298,9 +4316,14 @@ mod tests {
     fn a_row_tells_what_it_wrote_in_the_last_hour() {
         let pass = |minute, output| (minute, vec![("a", None, output)]);
         for (passes, expected) in [
-            (vec![pass(0, Some(900))], (Some(0), Some(0))),
             (vec![pass(0, None)], (None, None)),
-            (vec![pass(0, None), pass(9, Some(900))], (Some(0), Some(9))),
+            // One pass tells nothing of what is new.
+            (vec![pass(0, Some(900))], (None, None)),
+            (vec![pass(0, None), pass(9, Some(900))], (None, None)),
+            (
+                vec![pass(0, None), pass(9, Some(900)), pass(10, Some(900))],
+                (Some(0), Some(9)),
+            ),
             (
                 vec![pass(0, Some(900)), pass(5, Some(999))],
                 (Some(99), Some(0)),
@@ -4411,6 +4434,14 @@ mod tests {
         let at = |minute: u64| NOW + minute * 60_000;
         let mut history = History::default();
         let mut told = Vec::new();
+        let mut written: HashMap<_, Written> = HashMap::new();
+        let a = written.entry("a".into()).or_default();
+        a.add(at(5), 7);
+        a.add(at(44), 2);
+        a.add_between(at(30), at(48), 3);
+        a.add(at(49), 4);
+        let b = written.entry("b".into()).or_default();
+        b.add_between(at(0), at(40), 50);
         for (minute, a, b) in [(0, 0, 0), (50, 16, 50), (70, 16, 50)] {
             let new = |id: &str, count| {
                 let mut row = row(id, id, 30, None, RowKind::Session);
@@ -4418,13 +4449,9 @@ mod tests {
                 row
             };
             let mut rows = [new("a", a), new("b", b)];
-            rows[0].usage.output_written.add(at(5), 7);
-            rows[0].usage.output_written.add(at(44), 2);
-            rows[0].usage.output_written.add_between(at(30), at(48), 3);
-            rows[0].usage.output_written.add(at(49), 4);
-            rows[1].usage.output_written.add_between(at(0), at(40), 50);
             let (held, idle) = (Held::default(), Paused::default());
             history.observe(&rows, at(minute), false, &held, &idle);
+            history.read_output(&rows, &written, at(minute));
             history.date(&mut rows);
             let hour = |row: &Agent| {
                 (
@@ -4516,7 +4543,13 @@ mod tests {
                 (agent.activity, agent.activity_since_ms) = (activity, since_ms);
                 snapshot.agents.push(agent);
             }
-            history.record(&mut snapshot, false, &Held::default(), &Paused::default());
+            history.record(
+                &mut snapshot,
+                &HashMap::new(),
+                false,
+                &Held::default(),
+                &Paused::default(),
+            );
             begun += expected;
             assert_eq!(snapshot.waits_begun, begun, "{at_ms}: {why}");
         }
@@ -4696,10 +4729,12 @@ mod tests {
         let mut history = History::default();
         for minute in 0..=70 {
             let at_ms = 60_000 * minute;
-            let mut row = |id, session, pid, output| {
+            let mut written = HashMap::new();
+            let mut row = |id: &'static str, session, pid, output| {
                 let mut row = t3_row(id, session, pid, RowKind::Session);
                 let records = records.entry(id).or_default();
-                records.count(&mut row.usage, Some(output), at_ms);
+                let output = records.count(&mut row.usage, Some(output), at_ms);
+                written.insert(id.into(), output);
                 row
             };
             let mut rows = vec![row("delegate", "delegate-session", 20, 7)];
@@ -4710,13 +4745,14 @@ mod tests {
             }
             let thread = lead_thread((15..45).contains(&minute), false);
             history.observe(&rows, at_ms, false, &Held::default(), &thread);
+            history.read_output(&rows, &written, at_ms);
             history.date(&mut rows);
             let lead = rows.iter().find(|row| row.id != "delegate");
             let lead = lead.map(|row| &row.usage);
             let usage = lead.map(|u| (u.output_last_hour, u.output_counted_since_ms));
             let wrote = match minute {
-                0..15 => 100 * minute,
-                15..45 => continue,
+                1..15 => 100 * minute,
+                0 | 15..45 => continue,
                 45..=61 => 1_400 + minute - 45,
                 // What it wrote in the first minutes leaves the hour.
                 _ => 1_400 - 100 * (minute - 61) + minute - 45,

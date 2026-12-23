@@ -163,9 +163,6 @@ pub struct Usage {
     pub context_observed_at_ms: Option<u64>,
     #[serde(with = "crate::wire::safe_opt")]
     pub output_since_start: Option<u64>,
-    /// When it was written. Only the collector uses this.
-    #[serde(skip)]
-    pub output_written: crate::output::Written,
     /// The output tokens of the last hour that TTAM saw the row and its
     /// subagents write, those that ended included.
     #[serde(with = "crate::wire::safe_opt")]
@@ -1171,6 +1168,8 @@ pub struct ProviderResult {
     /// Previously observed rows whose identity could not be rechecked.
     /// Keep their history without publishing a current observation.
     pub unread_rows: std::collections::HashSet<String>,
+    /// When each row wrote its `Usage::output_since_start`, by row ID.
+    pub(crate) output_written: std::collections::HashMap<String, crate::output::Written>,
     /// A bounded read ran out of its budget, or a pass could not read all
     /// it needed, so another cycle may show more.
     pub incomplete: bool,

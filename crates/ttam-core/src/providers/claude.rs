@@ -840,7 +840,7 @@ impl ClaudeCollector {
                 } else {
                     prompt(self, &mut root_budget, &mut out)
                 };
-                apply_transcript(&mut agent, &data);
+                apply_transcript(&mut agent, &data, &mut out);
                 apply_capacity(&mut agent, measured);
             } else {
                 agent.prompt = prompt(self, &mut root_budget, &mut out);
@@ -1407,7 +1407,7 @@ impl ClaudeCollector {
             .unwrap_or_else(|| format!("Agent {id}"));
         agent.model = meta.model;
         agent.effort = meta.effort;
-        apply_transcript(&mut agent, &data);
+        apply_transcript(&mut agent, &data, out);
         apply_capacity(&mut agent, None);
         (agent.activity, agent.activity_source) = if root.process.suspended {
             (
@@ -1980,7 +1980,7 @@ impl ClaudeCollector {
                 .and_then(|p| p.model.clone())
                 .or_else(|| summary.default_model.clone());
         }
-        apply_transcript(&mut agent, &data);
+        apply_transcript(&mut agent, &data, out);
         apply_capacity(&mut agent, None);
         (agent.activity, agent.activity_source) = if root.process.suspended {
             (
@@ -2476,8 +2476,10 @@ fn transcript_activity(agent: &mut Agent, last_at: Option<u64>, now: u64) -> (Ac
     }
 }
 
-fn apply_transcript(agent: &mut Agent, data: &StreamData) {
+fn apply_transcript(agent: &mut Agent, data: &StreamData, out: &mut ProviderResult) {
     agent.usage = data.usage.clone();
+    out.output_written
+        .insert(agent.id.clone(), data.output_written.clone());
     if data.model.is_some() {
         agent.model = data.model.clone();
     }
@@ -3287,6 +3289,7 @@ struct StreamData {
     /// A later pass may be able to check the original identity.
     interrupted: bool,
     usage: Usage,
+    output_written: Written,
     model: Option<String>,
     /// A reply of the model to this session was read: the session had a
     /// turn, also where its model is no longer current.
@@ -4435,7 +4438,7 @@ impl Stream {
         }
         if !matches!(self.kind, StreamKind::Journal) {
             data.usage.output_since_start = Some(self.output_since_start);
-            data.usage.output_written = self.output_written.clone();
+            data.output_written = self.output_written.clone();
         }
         data
     }
@@ -7497,10 +7500,42 @@ mod tests {
         let more = record("old", "05:10:00") + &record("new", "07:00:00");
         let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
         file.write_all(more.as_bytes()).unwrap();
-        let usage = &f.collect(&mut collector).agents[0].usage;
-        assert_eq!(usage.output_since_start, Some(20));
+        let result = f.collect(&mut collector);
+        let row = &result.agents[0];
+        assert_eq!(row.usage.output_since_start, Some(20));
         let at_ms = Scalar::Text(at("07:00:05")).timestamp().unwrap();
-        assert_eq!(usage.output_written.hour(at_ms), (10, None));
+        assert_eq!(result.output_written[&row.id].hour(at_ms), (10, None));
+    }
+
+    /// A compaction writes old calls again after the newest one, under the
+    /// same ID or another. That takes nothing from the newest, whether or not
+    /// a pass read it before.
+    #[test]
+    fn a_compaction_leaves_the_newest_output_in_its_minute() {
+        let call = |id: &str, minute: u64| call(id, minute * 60_000, "synthetic-model", 10);
+        let new = call("new", 80);
+        for old in ["old", "old again"] {
+            let compacted = boundary(81 * 60_000, 9_000) + &call(old, 10) + &new;
+            for appended in [vec![new.clone() + &compacted], vec![new.clone(), compacted]] {
+                let f = Fixture::new();
+                let path = transcript(&f, &[call("old", 10)]);
+                let mut collector = ClaudeCollector::new();
+                let mut row = crate::output::Output::default();
+                let mut read = || {
+                    let result = f.collect(&mut collector);
+                    let agent = &result.agents[0];
+                    let count = agent.usage.output_since_start;
+                    row.read(count, &result.output_written[&agent.id], 82 * 60_000);
+                    row.hour(0).tokens
+                };
+                assert_eq!(read(), 0);
+                for lines in &appended {
+                    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+                    file.write_all(lines.as_bytes()).unwrap();
+                    assert_eq!(read(), 10, "{old} {}", appended.len());
+                }
+            }
+        }
     }
 
     #[test]

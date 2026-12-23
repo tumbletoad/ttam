@@ -2,8 +2,12 @@
 //! subagents. An app's own records date them. When a pass read them says
 //! nothing of when they were written.
 
+use std::collections::VecDeque;
+
 const MINUTE_MS: u64 = 60_000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;
+/// More than what an hour of records in their order needs.
+const MAX_WRITTEN: usize = 256;
 
 /// Tokens written in one minute, or in a gap: the time between two minutes
 /// further apart, when nobody knows where in it they were written.
@@ -26,7 +30,7 @@ struct Parts(Vec<Part>);
 
 impl Parts {
     /// Add `part` to the known one of its minute, or make it one gap with
-    /// those that it overlaps. It is the last then.
+    /// those that it overlaps.
     fn add(&mut self, mut part: Part) {
         if part.tokens == 0 {
             return;
@@ -48,10 +52,10 @@ impl Parts {
     }
 }
 
-/// What a session wrote in the hour before its newest record, the newest
-/// last.
+/// What a session wrote last, in the order in which its reader found it. The
+/// times can go back: Claude Code writes old messages again as it compacts.
 #[derive(Clone, Debug, Default)]
-pub struct Written(Parts);
+pub(crate) struct Written(VecDeque<Part>);
 
 impl Written {
     /// Add the `tokens` that a record of `at_ms` reports.
@@ -62,16 +66,25 @@ impl Written {
     /// Add what was written between two records with others between them that
     /// the reader did not read.
     pub(crate) fn add_between(&mut self, from_ms: u64, to_ms: u64, tokens: u64) {
+        if tokens == 0 {
+            return;
+        }
         let (from_ms, to_ms) = (minute(from_ms.min(to_ms)), minute(to_ms));
         let near = to_ms - from_ms <= MINUTE_MS;
-        self.0.add(Part {
-            from_ms,
-            to_ms: if near { from_ms } else { to_ms },
-            tokens,
-        });
-        // The clock can have gone back.
-        let parts = &mut self.0.0;
-        parts.retain(|part| !is_over(part.to_ms, to_ms) && !is_over(to_ms, part.to_ms));
+        let to_ms = if near { from_ms } else { to_ms };
+        match self.0.back_mut() {
+            Some(last) if (last.from_ms, last.to_ms) == (from_ms, to_ms) => {
+                last.tokens = last.tokens.saturating_add(tokens);
+            }
+            _ => self.0.push_back(Part {
+                from_ms,
+                to_ms,
+                tokens,
+            }),
+        }
+        if self.0.len() > MAX_WRITTEN {
+            self.0.pop_front();
+        }
     }
 }
 
@@ -80,6 +93,8 @@ impl Written {
 pub(crate) struct Output {
     /// The row's own count, as a pass last read it.
     count: Option<u64>,
+    /// A second pass read it, so it tells what is new.
+    counted: bool,
     /// When a pass first read it, or the count of a subagent that ended.
     since_ms: Option<u64>,
     /// With what its subagents wrote that ended.
@@ -91,11 +106,13 @@ impl Output {
     /// dates what is new in it.
     pub(crate) fn read(&mut self, count: Option<u64>, written: &Written, at_ms: u64) {
         if let Some(count) = count {
-            let before = self.count.replace(count).unwrap_or(count);
+            let before = self.count.replace(count);
+            self.counted |= before.is_some();
             // A row that begins again counts from zero.
-            let mut new = count.checked_sub(before).unwrap_or(count);
-            // The rest is older than the hour of its reader.
-            for part in written.0.0.iter().rev() {
+            let mut new = count.checked_sub(before.unwrap_or(count)).unwrap_or(count);
+            // A reader dates all that it counts, so what `written` no longer
+            // holds is older than the hour.
+            for part in written.0.iter().rev() {
                 let tokens = part.tokens.min(new);
                 new -= tokens;
                 self.parts.add(Part { tokens, ..*part });
@@ -132,9 +149,9 @@ impl Output {
         }
     }
 
-    /// Whether a pass read the row's own count.
-    pub(crate) fn is_read(&self) -> bool {
-        self.count.is_some()
+    /// Whether the row's own count tells what it wrote.
+    pub(crate) fn is_counted(&self) -> bool {
+        self.counted
     }
 }
 
@@ -207,14 +224,20 @@ pub(crate) mod tests {
     }
 
     impl Records {
-        pub(crate) fn count(&mut self, usage: &mut Usage, count: Option<u64>, at_ms: u64) {
+        /// Count for `usage`, and tell when it was written.
+        pub(crate) fn count(
+            &mut self,
+            usage: &mut Usage,
+            count: Option<u64>,
+            at_ms: u64,
+        ) -> Written {
             if let Some(count) = count {
                 let before = self.count.replace(count).unwrap_or(count);
                 let new = count.checked_sub(before).unwrap_or(count);
                 self.written.add(at_ms, new);
             }
             usage.output_since_start = count;
-            usage.output_written = self.written.clone();
+            self.written.clone()
         }
     }
 
@@ -230,7 +253,7 @@ pub(crate) mod tests {
     #[test]
     fn records_date_what_was_written_and_passes_do_not() {
         let first: Pass = (0, Some(500), &[]);
-        let cases: [(&[Pass], _, _); 8] = [
+        let cases: [(&[Pass], _, _); 9] = [
             (&[(120, Some(3_500), &[(3_000, 1, 1)])], 0, None),
             (&[(120, Some(3_500), &[(3_000, 119, 119)])], 3_000, None),
             // A pass that could not read the count takes nothing.
@@ -249,6 +272,8 @@ pub(crate) mod tests {
             (&[(60, Some(520), &[(20, 0, 40)])], 20, None),
             (&[(70, Some(525), &[(20, 0, 40), (5, 50, 50)])], 5, Some(40)),
             (&[(70, Some(525), &[(20, 0, 1), (5, 1, 1)])], 0, None),
+            // The clock went back, so what is after it leaves the hour now.
+            (&[(9, Some(510), &[(10, 9, 9)]), (3, None, &[])], 0, None),
         ];
         for (passes, tokens, from) in cases {
             let (mut row, mut written) = (Output::default(), Written::default());
@@ -269,19 +294,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_reader_keeps_an_hour_of_records() {
+    fn a_reader_keeps_more_than_an_hour_of_records() {
         let mut written = Written::default();
         for minute in 0..500 {
             written.add(minute * MIN, 1);
             written.add(minute * MIN + 59_999, 1);
         }
-        assert_eq!(written.0.0.len(), 61);
+        assert_eq!(written.0.len(), MAX_WRITTEN);
         assert_eq!(written.hour(499 * MIN), (122, None));
-        // Those of a clock that goes back are bounded too.
-        for minute in (0..499).rev() {
-            written.add(minute * MIN, 1);
-        }
-        assert_eq!(written.0.0.len(), 61);
     }
 
     /// Gaps that overlap are one, whose tokens count while all of it is in

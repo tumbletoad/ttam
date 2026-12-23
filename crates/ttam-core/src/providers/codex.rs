@@ -79,7 +79,6 @@ impl OutputCounter {
             self.observed_at_ms = usage.observed_at_ms;
         }
         usage.output_since_start = self.previous.map(|_| self.observed);
-        usage.output_written = self.written.clone();
     }
 
     /// Date what was written from the total `old` to `new` by the ones
@@ -395,6 +394,7 @@ impl CodexCollector {
             Some(history) if !pending.is_empty() => history.latest_turns(&pending, deadline),
             _ => HashMap::new(),
         };
+        let mut output_written = HashMap::new();
         for (owner, process, mut agent, context) in rows {
             if let Some(context) = context {
                 let unknown =
@@ -417,17 +417,19 @@ impl CodexCollector {
                     .and_then(project_basename)
                     .unwrap_or_else(|| format!("Codex {}", short_id(&owner.session_id)));
             }
-            self.output
+            let output = self
+                .output
                 .entry(home.path.clone())
                 .or_default()
                 .entry((owner.session_id.clone(), owner.owner))
-                .or_default()
-                .observe(
-                    &mut agent.usage,
-                    rollouts
-                        .get(&owner.session_id)
-                        .map_or(&[], |cached| &cached.reading.totals),
-                );
+                .or_default();
+            output.observe(
+                &mut agent.usage,
+                rollouts
+                    .get(&owner.session_id)
+                    .map_or(&[], |cached| &cached.reading.totals),
+            );
+            output_written.insert(agent.id.clone(), output.written.clone());
             if process.suspended {
                 agent.activity = Activity::Suspended;
                 agent.activity_source = "native process suspension state".into();
@@ -498,6 +500,7 @@ impl CodexCollector {
             unchecked_parents,
             unchecked_owners,
             unread_rows: Default::default(),
+            output_written,
             // Every bounded read stops at the deadline, inside an owner's
             // reads too, and the clock only moves on: a pass that met it
             // anywhere ends past it.
@@ -3016,8 +3019,9 @@ mod tests {
             collector.budget = budget;
             let (home, owners) = (&fixture.home, std::slice::from_ref(&owner));
             let result = collector.collect(home, std::slice::from_ref(&fixture.process), owners);
-            let usage = &result.agents[0].usage;
-            row.read(usage.output_since_start, &usage.output_written, at(time));
+            let agent = &result.agents[0];
+            let written = &result.output_written[&agent.id];
+            row.read(agent.usage.output_since_start, written, at(time));
             let from_ms = crate::output::hour_from([&row].into_iter(), at(time));
             let hour = row.hour(from_ms.unwrap_or(0));
             (hour.tokens, hour.since_ms)

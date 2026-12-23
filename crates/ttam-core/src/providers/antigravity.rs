@@ -1541,7 +1541,8 @@ impl AntigravityCollector {
                     None => transcript.show(&mut agent, tool),
                 }
                 agent.usage.output_since_start = (!transcript.lost).then_some(transcript.output);
-                agent.usage.output_written = transcript.written.clone();
+                out.output_written
+                    .insert(agent.id.clone(), transcript.written.clone());
                 if transcript.lost {
                     agent.notes.push(
                         "Output since start is unknown: TTAM let go of an earlier reading on this process while a conversation was not shown, and cannot tell whether it was this one."
@@ -2622,7 +2623,7 @@ mod tests {
         let back = collector.collect(&f.home, processes, &Missed::default(), &owners);
         assert_eq!(back.agents[0].usage.output_since_start, Some(54));
         // The record dates it.
-        let written = &back.agents[0].usage.output_written;
+        let written = &back.output_written[&back.agents[0].id];
         for (at, tokens) in [("06:45:59", 54), ("06:46:00", 0)] {
             let at_ms = timestamp(&format!("2026-11-22T{at}Z")).unwrap();
             assert_eq!(written.hour(at_ms), (tokens, None));

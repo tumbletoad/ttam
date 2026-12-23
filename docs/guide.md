@@ -199,7 +199,7 @@ above the table counts each token once. TTAM counts what a session writes after 
 others later, however long TTAM runs. For Codex it can also say that a session wrote more between
 two collections than TTAM reads back, until 23 minutes ago. A plan limit counts input as well, so
 WROTE hints at which session uses a limit up and does not measure it. A dash is a row whose output
-TTAM has not read.
+TTAM has not read, or only once.
 
 A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
