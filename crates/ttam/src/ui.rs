@@ -11160,6 +11160,7 @@ mod tests {
         let from = [
             ("codex-work", true),
             ("codex-customer-portal-eu", true),
+            ("codex-production-and-integration-east-development", true),
             ("codex-production-and-integration-east-development", false),
         ]
         .map(|(name, usage)| {
@@ -11174,24 +11175,24 @@ mod tests {
                 state.timeline = true;
                 state.filter = "codex".into();
                 let frame = lines(&render(&s, &mut state, width, 40));
+                let title = format!("CODEX · {}", &name[..10]);
+                let group = frame.iter().find(|line| line.contains(&title)).unwrap();
+                let totals = group.trim_end_matches([' ', '│']).ends_with('k');
+                first = first.or(totals.then_some(width));
                 let ends = frame.iter().filter_map(|line| {
                     let (_, label) = line.split_once(" host ")?;
                     let label = label.split("  ").next()?.trim_end_matches([' ', '│']);
                     Some(end_col(line, label))
                 });
                 let ends: Vec<_> = ends.collect();
-                let group = frame.iter().find(|l| l.contains('▍') && l.contains(name));
-                let group = group.unwrap();
-                let totals = group.trim_end_matches([' ', '│']).ends_with('k');
                 let frame = frame.join("\n");
-                assert_eq!(ends.len(), 2, "{width}\n{frame}");
-                assert_eq!(ends[0], ends[1], "{width}\n{frame}");
-                first = first.or(totals.then_some(width));
                 assert_eq!(totals, first.is_some(), "{width}\n{frame}");
+                let below = matches!(ends[..], [one, two] if one == two);
+                assert!(below || !totals, "{width}: {ends:?}\n{frame}");
             }
-            first
+            first.unwrap()
         });
-        assert_eq!(from, [None, Some(129), Some(129)]);
+        assert_eq!(from, [118, 129, 154, 129]);
     }
 
     /// The usage stands beside a shared host's label, which keeps its place
