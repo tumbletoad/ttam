@@ -723,6 +723,61 @@ async function filterByKey(tab, dir) {
   await resize(tab, 1440, 900);
 }
 
+/** The lines of TIMELINE and PAUSES, each of which leads to its session; shots with `dir`. @param {any} tab @param {string} [dir] */
+async function linesByKey(tab, dir) {
+  // The line or the row with the focus, and whether it is in view.
+  const stands = `(() => { const at = document.activeElement, { top, bottom } = (at.closest("tr") ?? at).getBoundingClientRect(); return [at.id || at.dataset.rowId, top > -1 && bottom < innerHeight + 1]; })()`;
+  const same = (/** @type {any} */ a, /** @type {any} */ b) => JSON.stringify(a) === JSON.stringify(b);
+  for (const [width, height] of [[1440, 900], [320, 640]]) {
+    await resize(tab, width, height);
+    for (const [key, name] of [["t", "timeline"], ["W", "pauses"]]) {
+      const from = "claude-notes";
+      await evaluate(tab, `window.scrollTo(0, 0), document.querySelector('[data-row-id="${from}"]').focus()`);
+      await press(tab, key);
+      const lines = await evaluate(tab, `[...document.querySelectorAll("#${name} .leads")].map((button) => [button.id, button.dataset.row])`);
+      for (const down of ["End", "Home", "ArrowDown", "ArrowDown"]) await press(tab, down);
+      const at = await evaluate(tab, stands);
+      check(lines.length > 3 && same(at, [lines[2][0], true]), `${width}px: the arrow keys go along the lines of ${name} (${at.join(", ")})`);
+      if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x${height}-${name}-line.png`));
+      const [id, row] = lines[2];
+      const renamed = (/** @type {any} */ s) => s.agents.forEach((/** @type {any} */ agent) => (agent.name += " anew"));
+      await rewritten(tab, renamed, async () => {
+        const now = await evaluate(tab, stands);
+        check(same(now, [id, true]) && (await evaluate(tab, "document.activeElement.textContent")).endsWith(" anew"), `${width}px: a line of ${name} that is written anew keeps the focus (${now.join(", ")})`);
+      });
+      const gone = (/** @type {any} */ s) => (s.agents = s.agents.filter((/** @type {any} */ agent) => agent.row_id !== row));
+      const next = lines.slice(3).find((/** @type {any} */ line) => line[1] !== row);
+      await rewritten(tab, gone, async () => {
+        const now = await evaluate(tab, stands);
+        check(same(now, [next[0], true]), `${width}px: the focus goes on to the next line of ${name} when its own is gone (${now.join(", ")})`);
+      });
+      await press(tab, "/");
+      await press(tab, "z");
+      await press(tab, "Escape");
+      await press(tab, key);
+      await press(tab, key);
+      await press(tab, "ArrowDown");
+      await press(tab, "Escape");
+      const back = await evaluate(tab, stands);
+      check(same(back, [from, true]), `${width}px: Escape goes back from a line of ${name} (${back.join(", ")})`);
+      await press(tab, key);
+      for (let n = 0; n < 3; n += 1) await press(tab, "ArrowDown");
+      await press(tab, "Enter");
+      const chosen = await evaluate(tab, `document.querySelector("#agents [data-chosen]")?.dataset.rowId ?? null`);
+      const led = await evaluate(tab, stands);
+      const open = await evaluate(tab, `document.getElementById("${name}").checkVisibility()`);
+      check(chosen === row && same(led, [row, true]) && open && (await evaluate(tab, DETAILS)) !== null, `${width}px: Enter on a line of ${name} goes to its session with its DETAILS (${chosen}, ${led.join(", ")})`);
+      await press(tab, "Escape");
+      await click(tab, `#${name} tr:has([id="${lines[1][0]}"])`);
+      const clicked = await evaluate(tab, `[document.querySelector("#agents [data-chosen]")?.dataset.rowId, document.activeElement.dataset.rowId, document.getElementById("details-pane").getBoundingClientRect().top < innerHeight]`);
+      check(same(clicked, [lines[1][1], lines[1][1], true]), `${width}px: and so does a click on it (${clicked.join(", ")})`);
+      await press(tab, "Escape");
+      await press(tab, key);
+    }
+  }
+  await resize(tab, 1440, 900);
+}
+
 /** Choosing a row by keys and by pointer, and what it shows; shots with `dir`. */
 async function choose(tab, dir) {
   await resize(tab, 1440, 900);
@@ -773,6 +828,7 @@ async function choose(tab, dir) {
   check((await evaluate(tab, notice)) === "", "and no longer once one does");
   await press(tab, "Escape");
   await filterByKey(tab, dir);
+  await linesByKey(tab, dir);
   await helpByKey(tab, rows.map(([id]) => id), dir);
   await resize(tab, 390, 844);
   const second = rows[1][0];

@@ -15,6 +15,18 @@ export const NOTHING = { focus: null, chosen: null };
 export const PAGE = 10;
 
 /**
+ * Where a key goes from the row at `at` of `length`, -1 for none, or null for
+ * a key that goes nowhere.
+ * @param {number} at @param {number} length @param {string} key
+ */
+export function stepped(at, length, key) {
+  const steps = { ArrowDown: 1, ArrowUp: -1, PageDown: PAGE, PageUp: -PAGE, Home: -Infinity, End: Infinity };
+  if (!Object.hasOwn(steps, key) || length === 0) return null;
+  const step = steps[/** @type {keyof typeof steps} */ (key)];
+  return at === -1 ? (step > 0 ? 0 : length - 1) : Math.min(Math.max(at + step, 0), length - 1);
+}
+
+/**
  * The selection after a key, over the agent rows in their order, or null for
  * a key the table leaves to the browser. While a row is chosen, the choice
  * follows the focus, as the terminal's DETAILS follows its selection. Enter
@@ -30,11 +42,8 @@ export function afterKey(selection, ids, key) {
     const focus = selection.focus ?? ids[0] ?? null;
     return focus === null ? null : afterPick(selection, focus);
   }
-  const steps = { ArrowDown: 1, ArrowUp: -1, PageDown: PAGE, PageUp: -PAGE, Home: -Infinity, End: Infinity };
-  if (!Object.hasOwn(steps, key) || ids.length === 0) return null;
-  const at = selection.focus === null ? -1 : ids.indexOf(selection.focus);
-  const step = steps[/** @type {keyof typeof steps} */ (key)];
-  const index = at === -1 ? (step > 0 ? 0 : ids.length - 1) : Math.min(Math.max(at + step, 0), ids.length - 1);
+  const index = stepped(selection.focus === null ? -1 : ids.indexOf(selection.focus), ids.length, key);
+  if (index === null) return null;
   const focus = /** @type {string} */ (ids[index]);
   return { focus, chosen: selection.chosen === null ? null : focus };
 }
@@ -74,9 +83,9 @@ export function settle(selection, ids) {
 }
 
 /**
- * Where the keys that were on `row` go on in the table, or null in an empty
- * one: at that row, or where it is gone at the next one down, or else up, that
- * is left of the rows `before`.
+ * Where the keys that were on `row` go on, or null where there is no row: at
+ * that row, or where it is gone at the next one down, or else up, that is left
+ * of the rows `before`.
  * @param {string} row
  * @param {readonly string[]} before
  * @param {readonly string[]} ids
