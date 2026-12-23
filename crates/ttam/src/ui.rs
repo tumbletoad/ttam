@@ -35,6 +35,7 @@ mod pauses;
 mod plain;
 mod plan;
 mod project;
+mod projects;
 mod resources;
 mod session;
 mod settings;

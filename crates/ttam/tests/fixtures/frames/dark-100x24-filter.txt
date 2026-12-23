@@ -11,7 +11,7 @@
  │ ❯ shell    3m   Release checklist             ━━━━━  372k  93%           1s  shell             │ 
  │ ▍CODEX · codex-personal   1 session   ✗ week 100% 5d15h  ● 1m                                  │ 
  │ ○ idle          Garden planner                ╌╌╌╌╌   80k    ?          50m  apply_patch       │ 
- ╰─────────────────────────────────────────────────────────── t timeline · U usage · R resources ─╯ 
+ ╰────────────────────────────────────────────── t timeline · U usage · R resources · P projects ─╯ 
  ╭ EVENTS · 15 more ──────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                        │ 

@@ -32,7 +32,7 @@
  │ ○ idle          CLI          Fix the flaky upload t…   uploader …/flaky-u…   gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command      ▁▁▁▁  0.0 │ 
  │ ⠸ working  4m   T3 Code      Port the tile cache to…   atlas rust-tile-ca…   gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command    ▁▂▃▂▃▂  4.6 │ 
  │ ⠧ working  3m                └─ Reviewer · Review t…                         gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command                │ 
- ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources ─╯ 
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources · P projects ─╯ 
  ╭ DETAILS · Garden planner ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                             ACTIVITY                                             RESOURCES AND USAGE                              │ 
  │ liveness  verified · exact live process identity     state     idle for 50m                               cpu/mem   0.4% · 170M                            │ 

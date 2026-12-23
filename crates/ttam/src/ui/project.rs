@@ -58,6 +58,17 @@ impl Folders {
         }
     }
 
+    /// Adds a folder whose branch is left out.
+    pub(super) fn add_folder(&mut self, path: &str, ctx: &ViewContext) {
+        let path = short_path(path, ctx.home.as_deref(), usize::MAX);
+        self.put([path.clone(), path], None);
+    }
+
+    /// A folder without a branch in at most `width` cells.
+    pub(super) fn folder(&self, path: &str, width: usize, ctx: &ViewContext) -> String {
+        self.alone(&short_path(path, ctx.home.as_deref(), usize::MAX), width)
+    }
+
     fn put(&mut self, paths: [String; 2], branch: Option<&str>) {
         let branch = branch.map(clean);
         for (path, named) in paths.iter().zip([true, false]) {
@@ -237,7 +248,7 @@ fn ends(path: &str) -> impl Iterator<Item = &str> {
 
 /// A path by which two folders are compared: Windows takes both separators,
 /// and a drive in either case.
-fn plain(path: &str) -> String {
+pub(super) fn plain(path: &str) -> String {
     let mut path = path.trim_end_matches(['/', '\\']).replace('\\', "/");
     if path.as_bytes().get(1) == Some(&b':') {
         path[..1].make_ascii_uppercase();

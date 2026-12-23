@@ -4,7 +4,7 @@
 use super::{
     ViewContext,
     dashboard::key_note,
-    details, pauses, resources,
+    details, pauses, projects, resources,
     settings::SettingsPage,
     start_kill,
     table::Window,
@@ -37,6 +37,7 @@ pub(super) enum Panel {
     Usage,
     Coverage,
     Resources(resources::Order),
+    Projects(projects::Order),
 }
 
 pub(super) fn page_step(height: usize) -> usize {
@@ -779,11 +780,15 @@ impl UiState {
                 KeyCode::Char('R') if matches!(self.panel, Panel::Resources(_)) => {
                     self.panel = Panel::None;
                 }
+                KeyCode::Char('P') if matches!(self.panel, Panel::Projects(_)) => {
+                    self.panel = Panel::None;
+                }
                 KeyCode::Tab | KeyCode::BackTab => {
                     self.open_panel(match self.panel {
                         Panel::Events => Panel::Pauses,
                         Panel::Pauses => Panel::Events,
                         Panel::Resources(order) => Panel::Resources(order.other()),
+                        Panel::Projects(order) => Panel::Projects(order.other()),
                         _ => return InputResult::Ignored,
                     });
                 }
@@ -836,6 +841,7 @@ impl UiState {
             KeyCode::Char('C') => self.open_panel(Panel::Coverage),
             KeyCode::Char('t') => self.timeline = !self.timeline,
             KeyCode::Char('R') => self.open_panel(Panel::Resources(resources::Order::Cpu)),
+            KeyCode::Char('P') => self.open_panel(Panel::Projects(projects::Order::Worked)),
             KeyCode::Char('s') => self.open_settings(at_ms),
             KeyCode::Char('x') => self.open_kill(snapshot, Stop::Graceful, at_ms),
             KeyCode::Char('X') => self.open_kill(snapshot, Stop::Forced, at_ms),

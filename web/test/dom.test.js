@@ -99,6 +99,10 @@ class Element {
     this.attributes[name] = value;
   }
   /** @param {string} name */
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+  /** @param {string} name */
   getAttribute(name) {
     return this.attributes[name] ?? null;
   }
@@ -455,19 +459,29 @@ for (const at of CELLS.cases) {
     const snapshot = read("Snapshot", value);
     assert.ok(snapshot.ok);
     const shown = { ...setup, home: at.home, quiet_after_ms: at.quiet_after_ms };
-    const pane = agentsPane(snapshot.value, shown, at.now_ms);
-    const ids = pane.rows.flatMap((row) => (row.kind === "agent" ? [row.row_id] : []));
-    const text = { version: "", state: /** @type {const} */ ("live"), status: "", captured: "", bar: topBar(pane.table, shown, at.now_ms, () => 0), pane, plan: null, details: null, events: null, timeline: null, pauses: null, resources: null, helpers: null, coverage: null, ids, stale: false };
-    dom.render(text, NOTHING);
+    // Drawn before the filter, a row keeps its element and nothing else.
+    const draw = (/** @type {string} */ filter) => {
+      const pane = agentsPane(snapshot.value, shown, at.now_ms, false, undefined, filter);
+      const ids = pane.rows.flatMap((row) => (row.kind === "agent" && row.found ? [row.row_id] : []));
+      const text = { version: "", state: /** @type {const} */ ("live"), status: "", captured: "", bar: topBar(pane.table, shown, at.now_ms, () => 0), pane, plan: null, details: null, events: null, timeline: null, pauses: null, resources: null, helpers: null, coverage: null, ids, stale: false };
+      dom.render(text, NOTHING);
+    };
+    draw("");
+    draw(at.filter);
     const lines = drawn.agents.children.slice(1).filter((row) => row.className !== "empty");
     assert.deepEqual(
       lines.map((row) => [row.className, row.dataset["rowId"] ?? null, row.children.map((cell) => cell.className.split(" ")[1])]),
       at.rows.map((/** @type {any} */ row) => [
         row.kind,
-        row.row_id ?? null,
+        // A parent of a match is not one to choose.
+        row.parent_only === true ? null : row.row_id ?? null,
         row.kind === "agent" ? at.columns.filter((/** @type {any} */ c) => c.id in row.cells).map((/** @type {any} */ c) => `c-${c.id}`) : ["c-title", ...["cpu", "mem", "pid"].filter((id) => row[id] !== undefined).map((id) => `c-${id}`)],
       ]),
     );
+    for (const row of lines) {
+      const choosable = row.dataset["rowId"] !== undefined;
+      assert.deepEqual(["tabindex" in row.attributes, "aria-selected" in row.attributes], [choosable, choosable]);
+    }
   });
 }
 

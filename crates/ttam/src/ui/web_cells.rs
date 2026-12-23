@@ -119,6 +119,7 @@ struct Case {
     utc_offset_s: i32,
     /// What the pass waits for, and since when.
     waiting: Option<(&'static str, u64)>,
+    filter: &'static str,
 }
 
 /// The cells of one case, as the terminal view draws them. A row in `unfamiliar` has an
@@ -137,7 +138,7 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
         versions: Versions::running(),
     };
     let t = ctx.theme;
-    let mut view = View::build(snapshot, "", case.at_ms);
+    let mut view = View::build(snapshot, case.filter, case.at_ms);
     for (id, _) in unfamiliar {
         let index = snapshot.agents.iter().position(|a| a.id == *id).unwrap();
         // No rule of the terminal, such as quiet, reads a value it never saw.
@@ -199,11 +200,15 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
                         json!({ "align": align_id(align), "segs": segs_value(&segs, t) }),
                     );
                 }
-                json!({
+                let mut row = json!({
                     "kind": "agent",
                     "row_id": snapshot.agents[agent.index].id,
                     "cells": cells,
-                })
+                });
+                if view.parents_only.contains(&agent.index) {
+                    row["parent_only"] = json!(true);
+                }
+                row
             }
             Row::Gap => unreachable!("the view has no gaps"),
         })
@@ -222,7 +227,9 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
         "columns": columns,
         "compact": compact_value(&view, &ctx, case.at_ms),
         "rows": rows,
-        "empty": (view.agent_rows == 0).then(no_sessions),
+        "filter": case.filter,
+        "found": (!case.filter.is_empty()).then(|| view.filter_count(UNLIMITED, UNLIMITED)),
+        "empty": (snapshot.agents.is_empty()).then(no_sessions),
         "plan_blocks": plan_blocks(snapshot, case.at_ms, t),
         // Every home's, also where the home has no session and so no line.
         "group_usages": snapshot
@@ -350,7 +357,11 @@ fn timeline_value(view: &View<'_>, cells: usize, t: Theme) -> Value {
     let timeline = timeline::Timeline::of(view, cells, t);
     let hours = view.rows.iter().filter_map(|row| {
         let (strip, [worked, waited, wrote]) = match row {
-            Row::Group(group) => (Value::Null, timeline.groups.get(&group.home_id)?.each_ref()),
+            // A filter can leave a home with no session of its own to add up.
+            Row::Group(group) => match timeline.groups.get(&group.home_id) {
+                Some(totals) => (Value::Null, totals.each_ref()),
+                None => return Some(json!([null, [""], [""], [""]])),
+            },
             Row::Agent(row) => {
                 let hour = timeline.rows.get(&row.index)?;
                 let totals = [&hour.worked, &hour.waited, &hour.wrote];
@@ -1696,10 +1707,15 @@ fn cases() -> Vec<Case> {
         at_ms,
         utc_offset_s,
         waiting: None,
+        filter: "",
     };
     let waiting = |name, snapshot, subject| Case {
         waiting: Some((subject, NOW - 12_400)),
         ..case(name, snapshot, NOW, 0)
+    };
+    let filtered = |name, filter| Case {
+        filter,
+        ..case(name, DEMO, NOW, 0)
     };
     vec![
         case("demo", DEMO, NOW, 0),
@@ -1736,7 +1752,44 @@ fn cases() -> Vec<Case> {
         case("resolved", "resolved", NOW, 0),
         case("every provider", "every provider", NOW, 0),
         case("hosts", "hosts", NOW, 0),
+        filtered("a filter that finds sessions and subagents", "gpt WORKING"),
+        filtered("a filter that finds subagents alone", "haiku low scout"),
+        filtered("a filter that finds nothing", "zz"),
     ]
+}
+
+/// The demo's rows that match each filter: one for each thing it reads, in
+/// the words of the record and in those of the row.
+fn filters() -> Vec<Value> {
+    let demo = snapshot_at(NOW);
+    let filters = [
+        " \u{2003}",
+        "dev-72",
+        "ANTIGRAVITY",
+        "codex-work",
+        "bec52882d4eb",
+        "~/dev/api",
+        "pairing-timeout",
+        "projects/ttam",
+        "claude-opus",
+        "opus-5.5·high",
+        "6.1-sol medium",
+        "explore",
+        "t3-code",
+        "mcp__playwright",
+        "playwright…",
+        "quiet",
+        "verified shell",
+        "reported",
+        "3812",
+        "codex\u{2003}idle",
+        "codex idle zz",
+    ];
+    let found = |filter: &str| {
+        let view = View::build(&demo, filter, NOW);
+        view.selectable().map(|(_, id)| id).collect::<Vec<_>>()
+    };
+    filters.map(|filter| json!([filter, found(filter)])).into()
 }
 
 /// Paths as PROJECT shortens them by the home.
@@ -1980,6 +2033,7 @@ fn fixture() -> String {
     let value = json!({
         "column_order": COLUMN_ORDER.map(col_id),
         "cases": cases,
+        "filters": filters(),
         "paths": paths(),
         "formats": formats(),
         "widths": widths(),
