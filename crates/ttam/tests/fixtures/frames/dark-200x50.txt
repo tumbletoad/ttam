@@ -35,7 +35,7 @@
  │ ○ idle          CLI          Fix the flaky upload test             uploader …/flaky-upload   gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command    2h40      ▁▁▁▁  0.0    160M    8420 │ 
  │ ⠸ working  4m   T3 Code      Port the tile cache to Rust           atlas rust-tile-cache     gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command       —    ▁▂▃▂▃▂  4.6    270M    8810 │ 
  │ ⠧ working  3m                └─ Reviewer · Review the cache evi…                             gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command      3m                                │ 
- ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources ─╯ 
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources · P projects ─╯ 
  ╭ EVENTS · 13 more ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                                                                                                          │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                                                                                                            │ 

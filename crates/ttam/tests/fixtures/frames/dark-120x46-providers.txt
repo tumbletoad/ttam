@@ -33,7 +33,7 @@
  │                                                                                                                    │ 
  │ ▍GROK   1 session                                        week  22% 5d     ● 0m                                     │ 
  │ ⠏ working  2m   Draft the release notes             grok-build·high     ━━━━━   24k   9%           1s              │ 
- ╰─────────────────────────────────────────────────────────────────────────────── t timeline · U usage · R resources ─╯ 
+ ╰────────────────────────────────────────────────────────────────── t timeline · U usage · R resources · P projects ─╯ 
  ╭ EVENTS · 17 more ──────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                          │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                            │ 

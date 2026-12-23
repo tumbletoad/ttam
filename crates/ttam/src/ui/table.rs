@@ -236,6 +236,10 @@ pub(super) fn draw_table(
     } else if pauses && !bordered && !has_total {
         keys.push(("W", "pauses".into()));
     }
+    // TIMELINE's legend grows into the cells that would be left for this one.
+    if pauses && !state.timeline {
+        keys.push(("P", "projects".into()));
+    }
     // On one rule the title comes first.
     let room = match bordered {
         true => width,

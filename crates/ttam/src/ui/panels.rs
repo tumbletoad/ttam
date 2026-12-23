@@ -6,7 +6,7 @@ use super::{
     dashboard::{bottom_note, card_block, card_inner, card_title},
     details, pauses,
     plan::usage_detail_lines,
-    resources,
+    projects, resources,
     session::{header_rows, panel_split},
     state::{Panel, PanelScroll, UiState},
     table::{Window, draw_table, scroll_note},
@@ -237,6 +237,12 @@ pub(super) fn draw_panel(
             let rows = view.s.resources.len() + view.s.helpers.len();
             let rect = panel_area(buf, body, view, state, ctx, compact, rows + 1, false);
             return resources::draw(buf, rect, view, order, &mut state.panel_scroll, ctx);
+        }
+        Panel::Projects(order) => {
+            let list = projects::List::of(view);
+            let lines = list.rows.len() + 1;
+            let rect = panel_area(buf, body, view, state, ctx, compact, lines, false);
+            return list.draw(buf, rect, view, order, &mut state.panel_scroll, ctx);
         }
     };
     let rect = panel_area(buf, body, view, state, ctx, compact, lines.len(), false);
