@@ -5442,24 +5442,45 @@ fn draw_table(
     scroll_to(&rows, data_lines, &mut state.offset, selected);
     state.viewport = data_lines;
     let win = window(&rows, data_lines, state.offset);
-    let lefts = group_lefts(
-        view,
-        |g, form| group_heading(g, form.sessions, form.subagents, t),
-        |g, left| title_room(view, g, left, &plan, width, t),
-        // Beside none of its values, a host's label says least.
-        (
-            width,
-            HOST_COLUMNS.iter().all(|&col| plan.span(col).is_none()),
-        ),
-        at_ms,
-        t,
-    );
+    // Beside none of its values, a host's label says least.
+    let labels_go = HOST_COLUMNS.iter().all(|&col| plan.span(col).is_none());
+    let lefts = |width| {
+        group_lefts(
+            view,
+            |g, form| group_heading(g, form.sessions, form.subagents, t),
+            |g, left| title_room(view, g, left, &plan, width, t),
+            (width, labels_go),
+            at_ms,
+            t,
+        )
+    };
+    // The totals of a group's hour stand under WORKED, WAITED and WROTE once
+    // the window has WROTE and every group line has room for its usage and
+    // the reset before them.
+    let before = plan.span(Col::Wrote).and(plan.span(Col::Worked));
+    let before = before.map(|(x, _)| x.saturating_sub(plan.gap));
+    let beside = before.map(|room| (lefts(room), room));
+    let (lefts, left_width, totals) = match beside.filter(|(lefts, _)| lefts.whole) {
+        Some((lefts, room)) => (lefts.lines, room, plan.hour.as_ref().map(|h| &h.groups)),
+        None => (lefts(width).lines, width, None),
+    };
     let mut draw_group = |buf: &mut Buffer, y: u16, g: &GroupRow| {
         let left = lefts[g.home_id.as_str()].clone();
         state.usage_drawn |= left.usage;
         let host = g.hosts.first().copied().filter(|_| left.label);
-        let at = (inner.x, y, width);
+        put(buf, inner.x, y, width, vec![], Align::Left);
+        let at = (inner.x, y, left_width);
         draw_host_line(buf, at, view, left.segs, (g.provider, host), &plan, t);
+        let totals = totals.and_then(|groups| groups.get(&g.home_id));
+        for (col, total) in timeline::Timeline::TOTALS
+            .into_iter()
+            .zip(totals.into_iter().flatten())
+        {
+            if let Some((x, width)) = plan.span(col) {
+                let x = inner.x + x as u16;
+                put(buf, x, y, width, vec![total.clone()], Align::Right);
+            }
+        }
     };
     let mut y = inner.y + 2;
     if let Some(group) = win.sticky
@@ -5612,14 +5633,21 @@ struct GroupLeft {
     label: bool,
 }
 
-/// Each group line's left part by home: its heading and the usage of its
-/// home's account, at one column for every line. A line fits
-/// where it ends within its `room`; a shared host narrows that room below
-/// `width`. Try to keep labels and session counts whole. Where an account
-/// warning competes with a shared host, try shorter headings first. If host
-/// lines still cannot fit, they lose their labels where `labels_go`, and else
-/// their usage, which stays on the other lines. Only a visible account
-/// warning justifies narrowing the gaps.
+/// Each group line's left part by home.
+struct GroupLefts<'v> {
+    lines: HashMap<&'v str, GroupLeft>,
+    /// None is cut, each has the usage of its account with the reset, and a
+    /// shared host's has its label.
+    whole: bool,
+}
+
+/// Each group line's heading and the usage of its home's account, at one
+/// column for every line. A line fits where it ends within its `room`; a
+/// shared host narrows that room below `width`. Try to keep labels and
+/// session counts whole. Where an account warning competes with a shared host,
+/// try shorter headings first. If host lines still cannot fit, they lose their
+/// labels where `labels_go`, and else their usage, which stays on the other
+/// lines. Only a visible account warning justifies narrowing the gaps.
 fn group_lefts<'v>(
     view: &'v View<'_>,
     heading: impl Fn(&GroupRow, &Form) -> Vec<Seg>,
@@ -5627,7 +5655,7 @@ fn group_lefts<'v>(
     (width, labels_go): (usize, bool),
     at_ms: u64,
     t: Theme,
-) -> HashMap<&'v str, GroupLeft> {
+) -> GroupLefts<'v> {
     let groups: Vec<&GroupRow> = view
         .rows
         .iter()
@@ -5732,19 +5760,23 @@ fn group_lefts<'v>(
         } else {
             &forms[..whole]
         };
-        let first = |forms: &[Form], host| forms.iter().find_map(|form| lay(form, host));
+        let first = |forms: &[Form], host| {
+            let lay = |form| Some((lay(form, host)?, form.reset && host == HostLine::Whole));
+            forms.iter().find_map(lay)
+        };
         first(all, HostLine::Whole)
             .or_else(|| first(&forms, HostLine::NoLabel).filter(|_| labels_go))
             .or_else(|| first(&forms, HostLine::NoUsage))
     });
-    laid.unwrap_or_else(|| {
-        groups
-            .iter()
-            .map(|group| (group.home_id.as_str(), without(group)))
-            .collect()
-    })
-    .into_iter()
-    .collect()
+    let (lines, whole) = laid.unwrap_or_else(|| {
+        let lines = groups.iter().map(|g| (g.home_id.as_str(), without(g)));
+        (lines.collect(), widest.is_none())
+    });
+    let uncut = |(_, left): &(_, GroupLeft)| width_of(&left.segs) <= width;
+    GroupLefts {
+        whole: whole && lines.iter().all(uncut),
+        lines: lines.into_iter().collect(),
+    }
 }
 
 /// The cells a group line's `left` part may fill in a table `width` cells
@@ -11216,7 +11248,7 @@ mod tests {
     fn a_group_line_keeps_its_usage_in_a_wider_window() {
         let s = demo();
         for timeline in [false, true] {
-            let mut first = [None; 5];
+            let mut first = [None; 7];
             for width in 30..=130 {
                 let mut state = UiState::new();
                 state.timeline = timeline;
@@ -11231,6 +11263,9 @@ mod tests {
                     shows("ANTIGRAVITY", "30%"),
                     shows("codex-work", "71%"),
                     shows("codex-work", "host 7700"),
+                    // What the sessions wrote together in the hour.
+                    shows("CLAUDE", "19k"),
+                    shows("codex-work", "8.7k"),
                 ];
                 for (first, now) in first.iter_mut().zip(now) {
                     *first = first.or(now.then_some(width));
@@ -11238,7 +11273,9 @@ mod tests {
                 }
                 assert_eq!(state.usage_drawn, now[..4].contains(&true), "{width}");
             }
-            assert_eq!(first, [51, 51, 51, 53, 93].map(Some));
+            let totals = timeline.then_some(125);
+            assert_eq!(first[..5], [51, 51, 51, 53, 93].map(Some));
+            assert_eq!(first[5..], [totals; 2]);
         }
     }
 

@@ -89,6 +89,18 @@ const timeSeg = (ms, unknown, role) => (ms === 0 ? seg(unknown ? "?" : "0", "sha
 /** Output tokens in WROTE, which are unknown where nothing counts them. @param {number | null} wrote */
 const wroteSeg = (wrote) => (wrote === null ? seg("—", "shade") : wrote === 0 ? seg("0", "shade") : seg(tokens(wrote), "text"));
 
+/** What sessions did in the hour. What each wrote has its subagents' part. @typedef {{ worked: number, waited: number, unsure: boolean, wrote: number | null }} Together */
+
+/** @returns {Together} */
+const together = () => ({ worked: 0, waited: 0, unsure: false, wrote: null });
+
+/** WORKED, WAITED and WROTE. @param {Together} sum */
+const totalsOf = (sum) => ({
+  worked: timeSeg(sum.worked, sum.unsure, "green"),
+  waited: timeSeg(sum.waited, sum.unsure, "yellow"),
+  wrote: wroteSeg(sum.wrote),
+});
+
 /** How many minutes ago each quarter or half of a strip begins, and `now` at its end. @param {number} cells */
 export function axis(cells) {
   const labels = cells >= 40 ? ["60m", "45m", "30m", "15m"] : ["60m", "30m"];
@@ -100,9 +112,9 @@ export function axis(cells) {
  * @property {string} key
  * @property {Seg[]} name
  * @property {{ long: Seg[], full: Seg[], short: Seg[], spoken: string } | null} strip Null on a group's line.
- * @property {Seg} [worked]
- * @property {Seg} [waited]
- * @property {Seg} [wrote] With what its subagents wrote.
+ * @property {Seg} worked
+ * @property {Seg} waited
+ * @property {Seg} wrote With what its subagents wrote.
  */
 
 /**
@@ -116,10 +128,13 @@ export function timelinePane(table, open = true) {
   if (!open) return { title, lines: [], total: [], legend: [] };
   // What a pass read holds for that pass, however old it is by now.
   const end = table.snapshot.captured_at_ms;
-  let [sessions, worked, waited, unsure] = [0, 0, 0, false];
-  /** @type {number | null} */
-  let wrote = null;
+  let sessions = 0;
   let since = end;
+  const all = together();
+  /** What the sessions of the group whose lines are read did. */
+  let group = together();
+  /** @type {Line | undefined} */
+  let groupLine;
   /** @type {Set<Shown | null>} */
   const seen = new Set();
   /** @type {Line[]} */
@@ -127,7 +142,9 @@ export function timelinePane(table, open = true) {
   for (const line of table.lines) {
     if (line.kind === "host") continue;
     if (line.kind === "group") {
-      lines.push({ key: `group ${line.home}`, name: groupTitle(providerOf(table.providers, line.provider), line.profile), strip: null });
+      group = together();
+      lines.push({ key: `group ${line.home}`, name: groupTitle(providerOf(table.providers, line.provider), line.profile), strip: null, ...totalsOf(group) });
+      groupLine = lines.at(-1);
       continue;
     }
     const agent = /** @type {Agent} */ (table.snapshot.agents[line.row.index]);
@@ -136,14 +153,15 @@ export function timelinePane(table, open = true) {
     const unknown = timeIn(hour, "unknown") > 0;
     if (line.row.depth === 0) {
       sessions += 1;
-      worked += work;
-      waited += wait;
-      unsure ||= unknown;
       const { output_last_hour: output, output_counted_since_ms: counted } = agent.usage;
-      if (output !== null) {
-        wrote = (wrote ?? 0) + output;
-        since = Math.min(since, counted ?? end);
+      for (const sum of [all, group]) {
+        sum.worked += work;
+        sum.waited += wait;
+        sum.unsure ||= unknown;
+        if (output !== null) sum.wrote = (sum.wrote ?? 0) + output;
       }
+      if (output !== null) since = Math.min(since, counted ?? end);
+      if (groupLine !== undefined) Object.assign(groupLine, totalsOf(group));
     }
     const [long, full, short] = [STRIPS.long, STRIPS.full, STRIPS.short].map((cells) => stripOf(hour, end, cells));
     // Which of the three shows is for app.css to say.
@@ -161,15 +179,16 @@ export function timelinePane(table, open = true) {
   /** @type {Seg[][]} */
   const legend = STATES.filter((shown) => seen.has(shown)).map((shown) => [seg(markOf(shown), SHOWN[shown].role, "drawn"), seg(` ${SHOWN[shown].label}`, "dim")]);
   if (seen.has(null)) legend.push([seg("blank: no history", "dim")]);
+  const { worked, waited, wrote } = totalsOf(all);
   return {
     title,
     lines,
     total: [
       [seg(plural(sessions, "session", "sessions"), "subtle")],
-      [timeSeg(worked, unsure, "green")],
-      [timeSeg(waited, unsure, "yellow")],
+      [worked],
+      [waited],
       // In how much of the hour, if not all, on a line of its own.
-      [wroteSeg(wrote), ...(wrote !== null && end - since < HOUR_MS ? [seg(`\nin ${age(end - since)}`, "dim")] : [])],
+      [wrote, ...(all.wrote !== null && end - since < HOUR_MS ? [seg(`\nin ${age(end - since)}`, "dim")] : [])],
     ],
     legend,
   };
