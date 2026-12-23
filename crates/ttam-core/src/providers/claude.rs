@@ -8,6 +8,7 @@ use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, ProcessKey, Prompt, Provider,
     ProviderResult, RowKind, Usage, Verdict, VerdictStatus, now_ms,
 };
+use crate::output::Written;
 use crate::platform::PidDomain;
 use serde::{
     Deserialize,
@@ -3359,6 +3360,7 @@ struct Stream {
     messages: HashMap<String, MessageUsage>,
     baseline_end: Option<u64>,
     output_since_start: u64,
+    output_written: Written,
     /// Withhold identity and activity until the original header and
     /// consumed bytes both agree with this stream's last observation.
     recheck: bool,
@@ -3489,6 +3491,7 @@ impl Stream {
             messages: HashMap::new(),
             baseline_end: None,
             output_since_start: 0,
+            output_written: Written::default(),
             recheck: false,
             child_output: None,
             message_order: 0,
@@ -4339,9 +4342,11 @@ impl Stream {
                     self.sample_context = true;
                 }
                 if after_baseline {
-                    self.output_since_start = self
-                        .output_since_start
-                        .saturating_add(old.counts.output.unwrap_or(0).saturating_sub(before));
+                    let new = old.counts.output.unwrap_or(0).saturating_sub(before);
+                    self.output_since_start = self.output_since_start.saturating_add(new);
+                    if let Some(at) = at.or(self.state.last_at) {
+                        self.output_written.add(at, new);
+                    }
                 }
                 self.state.usage.observed_at_ms = self.state.usage.observed_at_ms.max(at);
             }
@@ -4429,6 +4434,7 @@ impl Stream {
         }
         if !matches!(self.kind, StreamKind::Journal) {
             data.usage.output_since_start = Some(self.output_since_start);
+            data.usage.output_written = self.output_written.clone();
         }
         data
     }
@@ -7473,6 +7479,27 @@ mod tests {
             "{}\n",
             json!({"type":"assistant","timestamp":2000,"message":{"id":id,"model":"synthetic-model","content":[{"type":"text","text":"ignored"}],"usage":{"input_tokens":input,"cache_read_input_tokens":20,"cache_creation_input_tokens":50,"output_tokens":10}}})
         )
+    }
+
+    #[test]
+    fn a_record_dates_the_output_it_reports() {
+        let f = Fixture::new();
+        let path = f.project.join(format!("{SESSION}.jsonl"));
+        let at = |time: &str| format!("2026-11-22T{time}Z");
+        let record = |id: &str, time: &str| {
+            let time = format!("\"timestamp\":\"{}\"", at(time));
+            assistant(id, 100).replace("\"timestamp\":2000", &time)
+        };
+        fs::write(&path, record("first", "05:00:00")).unwrap();
+        let mut collector = ClaudeCollector::new();
+        f.collect(&mut collector);
+        let more = record("old", "05:10:00") + &record("new", "07:00:00");
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(more.as_bytes()).unwrap();
+        let usage = &f.collect(&mut collector).agents[0].usage;
+        assert_eq!(usage.output_since_start, Some(20));
+        let at_ms = Scalar::Text(at("07:00:05")).timestamp().unwrap();
+        assert_eq!(usage.output_written.hour(at_ms), (10, None));
     }
 
     #[test]

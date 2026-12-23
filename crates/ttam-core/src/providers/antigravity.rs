@@ -13,6 +13,7 @@ use crate::model::{
     ProcessInfo, ProcessKey, Prompt, Provider, ProviderResult, RowKind, SessionOwner, Usage,
     Verdict, VerdictStatus,
 };
+use crate::output::Written;
 use crate::platform::{Holders, Rotation};
 use rusqlite::{Connection, OptionalExtension, types::ValueRef};
 use serde::Deserialize;
@@ -530,6 +531,7 @@ struct Transcript {
     gap: bool,
     /// Output tokens of the model calls recorded since the first read.
     output: u64,
+    written: Written,
     /// A read skipped records, so `output` misses some.
     skipped: bool,
     /// The row's earlier reading was let go while the row was not shown,
@@ -586,6 +588,7 @@ impl Transcript {
             // counted stays counted.
             *self = Self {
                 output: self.output,
+                written: std::mem::take(&mut self.written),
                 skipped: true,
                 lost: self.lost,
                 turn: self.turn,
@@ -718,9 +721,11 @@ impl Transcript {
             self.reading.tool = Some(tool);
         }
         if counted {
-            self.output = self
-                .output
-                .saturating_add(record.output_tokens.unwrap_or(0));
+            let tokens = record.output_tokens.unwrap_or(0);
+            self.output = self.output.saturating_add(tokens);
+            if let Some(at) = self.reading.last_at {
+                self.written.add(at, tokens);
+            }
         }
     }
 }
@@ -1535,6 +1540,7 @@ impl AntigravityCollector {
                     None => transcript.show(&mut agent, tool),
                 }
                 agent.usage.output_since_start = (!transcript.lost).then_some(transcript.output);
+                agent.usage.output_written = transcript.written.clone();
                 if transcript.lost {
                     agent.notes.push(
                         "Output since start is unknown: TTAM let go of an earlier reading on this process while a conversation was not shown, and cannot tell whether it was this one."
@@ -2614,6 +2620,12 @@ mod tests {
         f.transcript(ROOT, &[planner("2026-11-22T05:45:00Z", 2_000, 0, 54, None)]);
         let back = collector.collect(&f.home, processes, &Missed::default(), &owners);
         assert_eq!(back.agents[0].usage.output_since_start, Some(54));
+        // The record dates it.
+        let written = &back.agents[0].usage.output_written;
+        for (at, tokens) in [("06:45:59", 54), ("06:46:00", 0)] {
+            let at_ms = timestamp(&format!("2026-11-22T{at}Z")).unwrap();
+            assert_eq!(written.hour(at_ms), (tokens, None));
+        }
     }
 
     #[test]

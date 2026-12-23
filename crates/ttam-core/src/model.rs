@@ -163,6 +163,9 @@ pub struct Usage {
     pub context_observed_at_ms: Option<u64>,
     #[serde(with = "crate::wire::safe_opt")]
     pub output_since_start: Option<u64>,
+    /// When it was written. Only the collector uses this.
+    #[serde(skip)]
+    pub output_written: crate::output::Written,
     /// The output tokens of the last hour that TTAM saw the row and its
     /// subagents write, those that ended included.
     #[serde(with = "crate::wire::safe_opt")]
