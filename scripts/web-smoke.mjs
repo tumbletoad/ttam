@@ -800,6 +800,14 @@ async function changed(tab, dir) {
     await resize(tab, width, height);
     await checkPlan(tab, 4, `${width}px`);
   }
+  const over = [];
+  for (let width = 288; width <= 400; width += 8) {
+    await resize(tab, width, 844);
+    const sideways = await evaluate(tab, SIDEWAYS);
+    if (sideways !== "") over.push(`${width}px ${sideways}`);
+  }
+  check(over.length === 0, `288 to 400px: nothing scrolls sideways${over.length === 0 ? "" : ` (${over.join("; ")})`}`);
+  await resize(tab, 390, 844);
   const labels = await evaluate(tab, LABELS);
   check(labels.startsWith("all whole"), `390px: every limit line shows its label whole (${labels})`);
   await rewritten(tab, longest, async () => {
