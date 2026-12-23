@@ -1133,6 +1133,9 @@ pub struct ProviderResult {
     pub unchecked_parents: Vec<String>,
     /// Processes whose sessions could not all be accounted for in this home.
     pub unchecked_owners: std::collections::HashSet<ProcessKey>,
+    /// Previously observed rows whose identity could not be rechecked.
+    /// Keep their history without publishing a current observation.
+    pub unread_rows: std::collections::HashSet<String>,
     /// A bounded read ran out of its budget, or a pass could not read all
     /// it needed, so another cycle may show more.
     pub incomplete: bool,

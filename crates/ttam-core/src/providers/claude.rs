@@ -305,11 +305,12 @@ impl RowOutput {
     }
 }
 
-/// A hidden child's previous row must not be mistaken for a new writer
-/// when its transcript is readable again. Bound to a single stream and
-/// discarded with it on a rewrite, replacement or eviction.
-struct ChildOutput {
+/// Bound to the verified transcript, lost on rewrite, replacement or
+/// eviction. A hidden row can keep its count, never its live status.
+struct ChildRow {
     id: String,
+    owner: ProcessKey,
+    parent: Option<String>,
     saved: Option<RowOutput>,
 }
 
@@ -942,22 +943,8 @@ impl ClaudeCollector {
         self.listings.retain(|_, listing| recent(listing.seen));
         self.active.retain(|_, seen| recent(*seen));
         self.prompt_scans.retain(|_, scan| recent(scan.seen));
-        // `output_since_start` is per row, not per transcript stream.
         let mut previous = self.row_output.remove(&home.path).unwrap_or_default();
-        for stream in self
-            .streams
-            .values_mut()
-            .filter(|s| s.generation == generation)
-        {
-            let Some(row) = &mut stream.child_output else {
-                continue;
-            };
-            if stream.recheck {
-                row.saved = row.saved.or_else(|| previous.get(&row.id).copied());
-            } else if let Some(saved) = row.saved.take() {
-                previous.entry(row.id.clone()).or_insert(saved);
-            }
-        }
+        self.keep_interrupted_children(&writers, &mut previous, &mut out);
         let mut rows = HashMap::new();
         for agent in &mut out.agents {
             let before = previous.get(&agent.id).copied();
@@ -1246,15 +1233,80 @@ impl ClaudeCollector {
         stream.data()
     }
 
-    fn bind_child_output(&mut self, path: &Path, agent: &Agent) {
+    /// An unreadable transcript interrupts observation of its own row and
+    /// any descendants that still depend on it. Follow the last admitted
+    /// links only through streams read this pass. A finished sibling, a
+    /// replaced stream or a change of writer must break that chain.
+    fn keep_interrupted_children(
+        &mut self,
+        writers: &HashMap<String, (ProcessKey, WriterRank)>,
+        previous: &mut HashMap<String, RowOutput>,
+        out: &mut ProviderResult,
+    ) {
+        let parents: HashMap<_, _> = out
+            .agents
+            .iter()
+            .filter_map(|a| Some((a.id.as_str(), a.parent_id.as_ref()?)))
+            .collect();
+        let mut missing = Vec::new();
+        for stream in self.streams.values_mut() {
+            if stream.generation != self.generation {
+                continue;
+            }
+            let writer = stream.state.session.as_ref().and_then(|id| writers.get(id));
+            if stream.recheck && stream.child_row.as_ref().is_some_and(|row| {
+                writer.is_none_or(|(key, _)| *key != row.owner)
+            }) {
+                stream.child_row = None;
+            }
+            let Some(row) = &mut stream.child_row else {
+                continue;
+            };
+            if let Some(&parent) = parents.get(row.id.as_str()) {
+                row.parent.get_or_insert_default().clone_from(parent);
+                if let Some(saved) = row.saved.take() {
+                    previous.entry(row.id.clone()).or_insert(saved);
+                }
+            } else if row.parent.is_some() {
+                if stream.recheck {
+                    out.unread_rows.insert(row.id.clone());
+                }
+                missing.push(row);
+            }
+        }
+        let held = &mut out.unread_rows;
+        for _ in 0..MAX_DEPTH {
+            let before = held.len();
+            for row in &missing {
+                if row.parent.as_ref().is_some_and(|p| held.contains(p)) && !held.contains(&row.id) {
+                    held.insert(row.id.clone());
+                }
+            }
+            if held.len() == before {
+                break;
+            }
+        }
+        for row in missing {
+            if held.contains(&row.id) {
+                row.saved = row.saved.or_else(|| previous.remove(&row.id));
+            } else {
+                row.saved = None;
+                row.parent = None;
+            }
+        }
+    }
+
+    fn bind_child_row(&mut self, path: &Path, agent: &Agent) {
         if let Some(stream) = self.streams.get_mut(path)
             && stream
-                .child_output
+                .child_row
                 .as_ref()
                 .is_none_or(|row| row.id != agent.id)
         {
-            stream.child_output = Some(ChildOutput {
+            stream.child_row = Some(ChildRow {
                 id: agent.id.clone(),
+                owner: agent.owner,
+                parent: None,
                 saved: None,
             });
         }
@@ -1363,7 +1415,7 @@ impl ClaudeCollector {
             started,
             "native child transcript identity and current-incarnation run start",
         );
-        self.bind_child_output(&transcript, &agent);
+        self.bind_child_row(&transcript, &agent);
         agent.agent_type = meta.agent_type;
         agent.name = meta
             .description
@@ -1932,7 +1984,7 @@ impl ClaudeCollector {
                 UNSUMMARIZED_EVIDENCE
             },
         );
-        self.bind_child_output(&transcript, &agent);
+        self.bind_child_row(&transcript, &agent);
         agent.name = event
             .label
             .unwrap_or_else(|| format!("Workflow agent {id}"));
@@ -3271,7 +3323,7 @@ struct Stream {
     /// Withhold identity and activity until the original header and
     /// consumed bytes both agree with this stream's last observation.
     recheck: bool,
-    child_output: Option<ChildOutput>,
+    child_row: Option<ChildRow>,
     message_order: u64,
     identity_unknown_len: Option<u64>,
     /// The original header can never yield identity: 64 complete records
@@ -3399,7 +3451,7 @@ impl Stream {
             baseline_end: None,
             output_since_start: 0,
             recheck: false,
-            child_output: None,
+            child_row: None,
             message_order: 0,
             identity_unknown_len: None,
             identity_unknown: false,
@@ -3480,7 +3532,7 @@ impl Stream {
 
     fn reset(&mut self) {
         self.recheck = false;
-        self.child_output = None;
+        self.child_row = None;
         self.offset = 0;
         self.partial.clear();
         self.skipping = false;

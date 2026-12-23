@@ -254,12 +254,13 @@ impl Collector {
         let mut held = Held::homes(&pass);
         self.verdicts.clear();
         for (provider, sessions) in self.sessions.iter_mut() {
-            for (home_id, result) in
+            for (home_id, mut result) in
                 sessions.collect(&pass[provider], &mut processes, &missed, &self.stop)
             {
                 if result.incomplete {
                     held.homes.insert(home_id.clone());
                 }
+                held.rows.extend(result.unread_rows.drain());
                 incomplete |= absorb(&mut snapshot, &mut self.verdicts, home_id, result);
             }
             held.processes.extend(sessions.withheld());
@@ -434,6 +435,7 @@ pub(crate) struct Held {
     /// Home IDs.
     homes: HashSet<String>,
     processes: HashSet<ProcessKey>,
+    rows: HashSet<String>,
     /// The IDs of the homes the pass read.
     read: HashSet<String>,
 }
@@ -449,17 +451,18 @@ impl Held {
         };
         Self {
             homes: ids(|homes| &homes.unknown),
-            processes: HashSet::new(),
             read: ids(|homes| &homes.read),
+            ..Self::default()
         }
     }
 
     /// Whether the row of `home_id` owned by `owner` is held. A process
     /// holds only a row of a home the pass read: a row of a home known to be
     /// gone ends, wherever its process may be now.
-    fn holds(&self, home_id: &str, owner: ProcessKey) -> bool {
-        self.homes.contains(home_id)
-            || (self.processes.contains(&owner) && self.read.contains(home_id))
+    fn holds(&self, id: &str, seen: &Seen) -> bool {
+        self.rows.contains(id)
+            || self.homes.contains(&seen.home_id)
+            || (self.processes.contains(&seen.owner) && self.read.contains(&seen.home_id))
     }
 }
 
@@ -771,7 +774,7 @@ impl History {
         let previous = self.rows.take();
         for (id, seen) in previous.iter().flatten() {
             if !current.contains_key(id)
-                && !held.holds(&seen.home_id, seen.owner)
+                && !held.holds(id, seen)
                 && let Some(thread) = &seen.thread
                 && let Some(&waiting) = waits.get(thread)
             {
@@ -858,7 +861,7 @@ impl History {
                 .iter()
                 .filter(|(id, seen)| {
                     !current.contains_key(*id)
-                        && !held.holds(&seen.home_id, seen.owner)
+                        && !held.holds(id, seen)
                         && !self.parked.contains_key(*id)
                 })
                 .map(|(id, seen)| (id.clone(), seen.clone()));
@@ -868,7 +871,7 @@ impl History {
             }
         }
         for (id, mut seen) in previous.into_iter().flatten() {
-            if held.holds(&seen.home_id, seen.owner) {
+            if held.holds(&id, &seen) {
                 seen.missed = true;
                 current.entry(id).or_insert(seen);
             }
@@ -900,13 +903,15 @@ impl History {
 
     /// A missing row of a held thread cannot prove that its process ended.
     fn held_threads(&self, held: &Held) -> HashSet<Thread> {
-        if held.homes.is_empty() && held.processes.is_empty() {
+        if held.homes.is_empty() && held.processes.is_empty() && held.rows.is_empty() {
             return HashSet::new();
         }
-        let kept = self.rows.iter().flatten().map(|(_, seen)| seen);
-        kept.chain(self.parked.values().map(|p| &p.seen))
-            .filter(|seen| held.holds(&seen.home_id, seen.owner))
-            .filter_map(|seen| seen.thread.clone())
+        self.rows
+            .iter()
+            .flatten()
+            .chain(self.parked.iter().map(|(id, p)| (id, &p.seen)))
+            .filter(|(id, seen)| held.holds(id, seen))
+            .filter_map(|(_, seen)| seen.thread.clone())
             .collect()
     }
 }
