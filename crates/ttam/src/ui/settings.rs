@@ -2167,6 +2167,36 @@ mod tests {
     }
 
     #[test]
+    fn a_wrapped_setting_keeps_its_action_and_escape_at_five_rows() {
+        let mut state = opened();
+        for (field, action) in [
+            ("theme", "Enter next"),
+            ("interval_seconds", "Enter type"),
+            ("layout.priority", "Enter reorder"),
+            ("codex.binary", "Enter edit"),
+            ("codex.homes", "edit"),
+        ] {
+            select(&mut state, field);
+            for width in [20, 24, 27, 40] {
+                let frame = render(&mut state, width, 5);
+                let footer = frame.lines().last().unwrap().trim_end();
+                assert!(frame.contains(action), "{field}\n{frame}");
+                assert!(footer.contains("Esc") && !footer.ends_with('…'), "{frame}");
+            }
+        }
+        select(&mut state, "interval_seconds");
+        press(&mut state, Enter);
+        typed(&mut state, "2.5");
+        let frame = render(&mut state, 20, 5);
+        assert!(
+            frame.contains("2.5▏") && frame.contains("Enter accept"),
+            "{frame}"
+        );
+        press(&mut state, Esc);
+        assert!(render(&mut state, 20, 5).contains("Enter type"));
+    }
+
+    #[test]
     fn a_short_page_keeps_the_field_and_the_save_outcome_visible() {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = file_page(&tmp.path().join("config.toml"));
