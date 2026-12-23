@@ -1,0 +1,425 @@
+//! The resource panel ranks processes, including helpers. It uses the
+//! unfiltered snapshot, just as the summary above the table does.
+
+use super::*;
+use ttam_core::model::Helper;
+
+const READINGS: usize = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Order {
+    Cpu,
+    Memory,
+}
+
+impl Order {
+    pub(super) fn other(self) -> Self {
+        match self {
+            Self::Cpu => Self::Memory,
+            Self::Memory => Self::Cpu,
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Cpu => "CPU",
+            Self::Memory => "MEM",
+        }
+    }
+
+    fn amount(self, row: &Process<'_>) -> Option<f64> {
+        match self {
+            Self::Cpu => row.cpu.map(f64::from),
+            Self::Memory => Some(row.memory as f64),
+        }
+    }
+}
+
+enum Source<'a> {
+    Host(Host<'a>),
+    Helper(&'a Helper),
+}
+
+struct Process<'a> {
+    key: ProcessKey,
+    cpu: Option<f32>,
+    memory: u64,
+    source: Source<'a>,
+}
+
+impl Process<'_> {
+    fn provider(&self) -> Option<Provider> {
+        match self.source {
+            Source::Host(host) => host.first.map(|agent| agent.provider),
+            Source::Helper(helper) => helper.provider,
+        }
+    }
+
+    fn history(&self) -> &[f32] {
+        let Source::Host(Host { usage: Some(r), .. }) = self.source else {
+            return &[];
+        };
+        &r.cpu_history[r.cpu_history.len().saturating_sub(READINGS)..]
+    }
+
+    fn name(&self, width: usize, ctx: &ViewContext) -> Vec<Seg> {
+        let t = ctx.theme;
+        match self.source {
+            Source::Host(host) => {
+                let Some(agent) = host.first else {
+                    return vec![seg("host", t.s(Role::Dim))];
+                };
+                if host.threads > 1 {
+                    let mut name = format!("{} threads", host.threads);
+                    if name.len() + tw(" · shared host") <= width {
+                        name.push_str(" · shared host");
+                    }
+                    return vec![seg(name, t.bold(Role::Bright))];
+                }
+                let mut name = vec![seg(clean(&agent.name), t.s(Role::Bright))];
+                if let Some(surface) = surface_text(agent.surface.as_deref())
+                    && width_of(&name) + 3 + tw(&surface) <= width
+                {
+                    name.push(seg(format!(" · {surface}"), t.s(Role::Dim)));
+                }
+                let room = width.saturating_sub(width_of(&name) + 3);
+                if room >= 12
+                    && let Some(project) = &agent.project
+                {
+                    let path = short_path(project, ctx.home.as_deref(), room);
+                    name.push(seg(format!(" · {path}"), t.s(Role::Subtle)));
+                }
+                name
+            }
+            Source::Helper(helper) => {
+                let mut name = vec![
+                    seg(
+                        if width < 14 { "h " } else { "helper · " },
+                        t.s(Role::Subtle),
+                    ),
+                    seg(clean(&helper.label), t.s(Role::Text)),
+                ];
+                if let Some(detail) = &helper.detail
+                    && width_of(&name) + 8 <= width
+                {
+                    name.push(seg(format!(" · {}", clean(detail)), t.s(Role::Dim)));
+                }
+                name
+            }
+        }
+    }
+}
+
+fn processes<'a>(view: &View<'a>) -> Vec<Process<'a>> {
+    let hosts = view.s.resources.iter().map(|r| Process {
+        key: r.owner,
+        cpu: r.cpu_percent,
+        memory: r.rss_bytes,
+        source: Source::Host(view.host(r.owner)),
+    });
+    let helpers = view.s.helpers.iter().map(|h| Process {
+        key: h.owner,
+        cpu: h.cpu_percent,
+        memory: h.rss_bytes,
+        source: Source::Helper(h),
+    });
+    hosts.chain(helpers).collect()
+}
+
+fn rank(rows: &mut [Process<'_>], order: Order) {
+    // Known zero outranks a missing rate. Break ties deterministically
+    // even when a new collection lists the processes in another order.
+    rows.sort_unstable_by(|a, b| {
+        let cmp = |by: Order| {
+            by.amount(b)
+                .unwrap_or(-1.0)
+                .total_cmp(&by.amount(a).unwrap_or(-1.0))
+        };
+        cmp(order)
+            .then_with(|| cmp(order.other()))
+            .then(a.key.cmp(&b.key))
+    });
+}
+
+#[derive(Clone, Copy)]
+enum Column {
+    Metric(Order),
+    Share,
+    Recent,
+    Peak,
+    Pid,
+    App,
+    Name,
+}
+
+struct Table {
+    order: Order,
+    total: Option<f64>,
+    scale: f32,
+    gap: usize,
+    columns: Vec<(Column, usize)>,
+}
+
+impl Table {
+    fn new(rows: &[Process<'_>], order: Order, width: usize) -> Self {
+        let total: Option<f64> = rows.iter().map(|p| order.amount(p)).sum();
+        let total = total.filter(|&sum| sum > 0.0);
+        // A rate just below 100 can round to "100.0%", wider than "125%".
+        let fastest = rows.iter().filter_map(|p| p.cpu).reduce(f32::max);
+        let cpu = cpu_text(fastest)
+            .len()
+            .max(if fastest >= Some(100.0) { 6 } else { 5 });
+        let memory = bytes(rows.iter().map(|p| p.memory).max().unwrap_or_default())
+            .len()
+            .max(5);
+        let pid = rows
+            .iter()
+            .map(|p| p.key.pid)
+            .max()
+            .unwrap_or_default()
+            .to_string()
+            .len()
+            .max(3);
+        let app = rows
+            .iter()
+            .filter_map(Process::provider)
+            .map(|p| tw(p.label()))
+            .max()
+            .unwrap_or(0)
+            .max(8);
+        let high = rows
+            .iter()
+            .flat_map(Process::history)
+            .copied()
+            .reduce(f32::max);
+
+        // Add columns in priority order, with one gap each. Skipping a
+        // wide column for a narrower one would drop the latter on resize.
+        let mut gaps = 2;
+        let mut free = width.saturating_sub(cpu + memory + gaps);
+        let mut fits = true;
+        let mut take = |cells, name_min| {
+            fits &= free >= cells + 1 + name_min;
+            if !fits {
+                return 0;
+            }
+            free -= cells + 1;
+            gaps += 1;
+            cells
+        };
+        let pid = take(pid, 10);
+        // Keep the table still when one new process has no CPU rate yet.
+        let mut share = take(5, 9);
+        let hosts = rows.iter().any(|row| matches!(row.source, Source::Host(_)));
+        let peak = if hosts { take(8, 10) } else { 0 };
+        let name_min = 17;
+        let recent = if hosts { take(READINGS, name_min) } else { 0 };
+        let app = take(app, name_min);
+        // Widen gaps only after the last column arrives. Otherwise every
+        // added column can pull the previous ones back to the left.
+        let gap = if app > 0 && free >= name_min + gaps {
+            free -= gaps;
+            2
+        } else {
+            1
+        };
+        if gap == 2 && free >= name_min + 6 {
+            let extra = (free - name_min).min(10);
+            share += extra;
+            free -= extra;
+        }
+        let mut columns = [
+            (Column::Metric(Order::Cpu), cpu),
+            (Column::Metric(Order::Memory), memory),
+            (Column::Share, share),
+            (Column::Recent, recent),
+            (Column::Peak, peak),
+            (Column::Pid, pid),
+            (Column::App, app),
+            (Column::Name, free),
+        ];
+        // Keep SHARE beside its metric even when the heading is too
+        // narrow to spell out CPU SHARE or MEM SHARE.
+        if order == Order::Cpu {
+            columns.swap(1, 2);
+        }
+        let columns = columns.into_iter().filter(|(_, n)| *n > 0).collect();
+        Self {
+            order,
+            total,
+            scale: high.unwrap_or_default().max(25.0),
+            gap,
+            columns,
+        }
+    }
+
+    fn line(&self, process: Option<&Process<'_>>, ctx: &ViewContext) -> Line<'static> {
+        let mut line = Vec::new();
+        for &(col, width) in &self.columns {
+            if !line.is_empty() {
+                line.push(Span::raw(" ".repeat(self.gap)));
+            }
+            let align = match col {
+                Column::App | Column::Name => Align::Left,
+                _ => Align::Right,
+            };
+            let cells = match process {
+                None => self.heading(col, width, ctx.theme),
+                Some(p) => self.cell(p, col, width, ctx),
+            };
+            line.extend(fit(cells, width, align));
+        }
+        Line::from(line)
+    }
+
+    fn heading(&self, col: Column, width: usize, t: Theme) -> Vec<Seg> {
+        let name = match col {
+            Column::Metric(by) if by == self.order => {
+                return vec![seg(format!("{}↓", by.label()), t.bold(Role::Accent))];
+            }
+            Column::Metric(by) => by.label(),
+            Column::Share if width >= 9 => match self.order {
+                Order::Cpu => "CPU SHARE",
+                Order::Memory => "MEM SHARE",
+            },
+            Column::Share => "SHARE",
+            Column::Recent => "RECENT CPU",
+            Column::Peak => "PEAK CPU",
+            Column::Pid => "PID",
+            Column::App => "PROVIDER",
+            Column::Name if width < 4 => "",
+            Column::Name if width < 7 => "NAME",
+            Column::Name => "PROCESS",
+        };
+        vec![seg(name, t.bold(Role::Subtle))]
+    }
+
+    fn cell(&self, p: &Process<'_>, col: Column, width: usize, ctx: &ViewContext) -> Vec<Seg> {
+        let t = ctx.theme;
+        let tone = p
+            .provider()
+            .map_or(Role::Subtle, |provider| t.provider_detail(provider));
+        let data = p.history();
+        let value = match col {
+            Column::Metric(Order::Cpu) => {
+                seg(cpu_text(p.cpu), t.s(p.cpu.map_or(Role::Shade, cpu_role)))
+            }
+            Column::Metric(Order::Memory) => seg(bytes(p.memory), t.s(Role::Soft)),
+            Column::Share => {
+                let (Some(amount), Some(total)) = (self.order.amount(p), self.total) else {
+                    return vec![seg("—", t.s(Role::Shade))];
+                };
+                let fraction = amount / total;
+                let n = (fraction * 100.0).round() as u32;
+                let label = match n {
+                    0 if fraction > 0.0 => "<1%".into(),
+                    100 if fraction < 1.0 => ">99%".into(),
+                    _ => format!("{n}%"),
+                };
+                let mut share = if width > 5 {
+                    meter_in(fraction, width - 5, Role::Accent, t)
+                } else {
+                    Vec::new()
+                };
+                share.push(seg(format!(" {label:>4}"), t.s(Role::Text)));
+                return share;
+            }
+            Column::Recent if !data.is_empty() => {
+                return scaled_sparkline(data, self.scale, tone, t);
+            }
+            Column::Recent => seg("—", t.s(Role::Shade)),
+            Column::Peak => seg(
+                cpu_text(data.iter().copied().reduce(f32::max)),
+                t.s(Role::Dim),
+            ),
+            Column::Pid => seg(p.key.pid.to_string(), t.s(Role::Subtle)),
+            Column::App => seg(p.provider().map_or("—", Provider::label), t.s(tone)),
+            Column::Name => return p.name(width, ctx),
+        };
+        vec![value]
+    }
+}
+
+pub(super) fn draw(
+    buf: &mut Buffer,
+    rect: Rect,
+    view: &View<'_>,
+    order: Order,
+    scroll: &mut PanelScroll,
+    ctx: &ViewContext,
+) {
+    let t = ctx.theme;
+    let mut rows = processes(view);
+    let width = panel_table_width(rect.width) as usize;
+    let s = view.s;
+    if rows.is_empty() {
+        let empty = if s.generation == 0 {
+            "Collecting…"
+        } else {
+            "No processes to show"
+        };
+        draw_scroll_panel(
+            buf,
+            rect,
+            ScrollTitle::WithHints(card_title(t, "RESOURCES", None)),
+            &[Line::styled(empty, t.s(Role::Dim))],
+            scroll,
+            t,
+        );
+        return;
+    }
+    // Sum hosts in snapshot order, then helpers. Ranking first could
+    // change the rounded total when switching between CPU and memory.
+    let table = Table::new(&rows, order, width);
+    let mut title = card_title(t, "RESOURCES", None);
+    let hosts = plural(s.resources.len(), "host", "hosts");
+    let helpers = plural(s.helpers.len(), "helper", "helpers");
+    let counts = format!(" · {hosts}, {helpers}");
+    // A short window puts the page number on this line. Reserve the
+    // longest page even at the top so scrolling keeps the same totals.
+    let page = format!("{}/{}", rows.len(), rows.len());
+    let room = width
+        .min(usize::from(rect.width).saturating_sub(page.len() + 1))
+        .saturating_sub(width_of(&title));
+    if rect.width >= 48 && tw(&counts) <= room {
+        let total = total_cpu(rows.iter().map(|p| p.cpu));
+        let mem = rows
+            .iter()
+            .fold(0u64, |sum, p| sum.saturating_add(p.memory));
+        let totals = format!(" · CPU {} · MEM {}", cpu_text(total), bytes(mem));
+        // The dashboard sums hosts alone. Make the wider scope explicit
+        // where both totals can appear on the same screen.
+        let all = format!(" · all {hosts} + {helpers}");
+        let combined = !s.resources.is_empty() && !s.helpers.is_empty();
+        let show_totals = tw(&counts) + tw(&totals) <= room;
+        let counts = if combined && tw(&all) + tw(&totals) <= room {
+            all
+        } else {
+            counts
+        };
+        title.push(seg(counts, t.s(Role::Subtle)));
+        if show_totals {
+            title.push(seg(totals, t.s(Role::Dim)));
+        }
+    } else {
+        title.push(seg(
+            if width < 24 { " Tab" } else { " · Tab" },
+            t.s(Role::Dim),
+        ));
+        title.push(seg(format!(" {}", order.other().label()), t.s(Role::Dim)));
+    }
+    rank(&mut rows, order);
+    let (area, win) = scroll_area(
+        buf,
+        rect,
+        ScrollTitle::WithHints(title),
+        Some(table.line(None, ctx)),
+        rows.len(),
+        scroll,
+        t,
+    );
+    for (row, p) in rows[win.start..win.end].iter().enumerate() {
+        let line = table.line(Some(p), ctx);
+        put_line(buf, area.x, area.y + row as u16, width, &line);
+    }
+}
