@@ -110,6 +110,9 @@ const totalsOf = (sum) => ({
   wrote: wroteSeg(sum.wrote),
 });
 
+/** A group's line before one of its sessions counts. */
+const NOTHING_YET = { worked: blank(""), waited: blank(""), wrote: blank("") };
+
 /** How many minutes ago each quarter or half of a strip begins, and `now` at its end. @param {number} cells */
 export function axis(cells) {
   const labels = cells >= 40 ? ["60m", "45m", "30m", "15m"] : ["60m", "30m"];
@@ -132,7 +135,7 @@ export function axis(cells) {
  * @param {Table} table @param {boolean} [open]
  */
 export function timelinePane(table, open = true) {
-  const title = cardTitle("TIMELINE", "the last hour");
+  const title = cardTitle("TIMELINE", `the last hour${table.filtered ? " · filtered" : ""}`);
   if (table.snapshot.agents.length === 0) return null;
   if (!open) return { title, lines: [], total: [], legend: [] };
   // What a pass read holds for that pass, however old it is by now.
@@ -152,7 +155,7 @@ export function timelinePane(table, open = true) {
     if (line.kind === "host") continue;
     if (line.kind === "group") {
       group = together();
-      lines.push({ key: `group ${line.home}`, name: groupTitle(providerOf(table.providers, line.provider), line.profile), strip: null, ...totalsOf(group) });
+      lines.push({ key: `group ${line.home}`, name: groupTitle(providerOf(table.providers, line.provider), line.profile), strip: null, ...NOTHING_YET });
       groupLine = lines.at(-1);
       continue;
     }
@@ -160,7 +163,7 @@ export function timelinePane(table, open = true) {
     const hour = hourOf(agent, table.shown[line.row.index], end);
     const [work, wait] = [timeIn(hour, "working"), timeIn(hour, "waiting")];
     const unknown = timeIn(hour, "unknown") > 0;
-    if (line.row.depth === 0) {
+    if (line.row.depth === 0 && !table.parentsOnly.has(line.row.index)) {
       sessions += 1;
       const { output_last_hour: output, output_counted_since_ms: counted } = agent.usage;
       for (const sum of [all, group]) {
@@ -192,7 +195,7 @@ export function timelinePane(table, open = true) {
   return {
     title,
     lines,
-    total: [
+    total: sessions === 0 ? [] : [
       [seg(plural(sessions, "session", "sessions"), "subtle")],
       [worked],
       [waited],

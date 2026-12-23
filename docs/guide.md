@@ -295,6 +295,17 @@ The history skips missing readings and is available for hosts only.
 On the browser page RESOURCES says what the processes use together, and `R` opens the list. A click
 on CPU or MEM in its first line sorts it.
 
+### Projects
+
+Press `P` to see which project the last hour went to, across agent apps and accounts, even when
+AGENTS is filtered. Each line adds up the sessions of one folder: how long they worked and waited
+for you, and the tokens they wrote. A folder in a worktree counts for the same folder of its
+repository, and a folder below another one has its own line. Tab sorts by tokens instead, and SHARE
+follows the column marked ↓. Press `P` or Esc to return.
+
+AGENTS says what the project's agents do now, as in [resources](#resources). The times and tokens are
+those of the [timeline](#timeline): a session that has ended is no longer in them.
+
 ### Layout
 
 The session table always shows. Up to 40 columns or 12 lines it fills the window without a
@@ -322,6 +333,7 @@ an open confirmation takes the key.
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first. Tab switches between events and pauses |
 | `R` | processes by CPU or memory, Tab to switch |
+| `P` | [projects](#projects) by the work or output of the last hour, Tab to switch |
 | `C` | the current stalled read, if any, then all coverage notes, gaps first |
 | `U` | usage details |
 | `t` | show or hide the [timeline](#timeline): what each session did in the last hour |
@@ -903,6 +915,10 @@ has none, and PLAN above shows it.
 
 Choose a session with the pointer, or with the arrow keys, PgUp, PgDn, Home and End and then Enter
 or Space, to see its DETAILS; `w` chooses the next one shown waiting, and Escape hides DETAILS.
+The filter stands above the sessions, and `/` goes to it. It finds what the live view's filter
+finds. TIMELINE and PAUSES follow it, and the other panes stay about every session. Enter goes on
+to the matches, and Escape clears the filter before it hides DETAILS.
+
 A pass runs only while a visible page asks for one, at `--interval`: a hidden or closed tab asks
 nothing, and open pages share each pass. Ending a session is the page's one action: it cannot change
 a setting or refresh usage. After Ctrl-C an open page says it cannot reach `ttam web` and keeps its

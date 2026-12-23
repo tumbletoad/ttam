@@ -20,5 +20,5 @@
  │ ○ idle          session-27               opus-5.5·high   ━━━━━  646k  65%     1m  Bash         │ 
  │ ○ idle          session-28               opus-5.5·high   ━━━━━  646k  65%     1m  Bash         │ 
  │›○ idle          session-29               opus-5.5·high   ━━━━━  646k  65%    30s  Bash         │ 
- ╰─────────────────────────────────────────── t timeline · U usage · R resources · 15–31 of 31 ↑ ─╯ 
+ ╰────────────────────────────── t timeline · U usage · R resources · P projects · 15–31 of 31 ↑ ─╯ 
    q  quit   ↑↓  select   ?  help   DETAILS does not fit at this height · Enter opens the full view 
