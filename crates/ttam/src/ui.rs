@@ -72,7 +72,8 @@ const FRAME_TIME: Duration = Duration::from_millis(100);
 const PRODUCT_NAME: &str = "TTAM";
 /// The live view's own name, in its top bar.
 const APP_TITLE: &str = "Agent Monitor";
-/// A reported subagent silent this long displays as quiet. Display only.
+/// A reported subagent silent this long displays as quiet, and the last
+/// activity of a verified working one stands out. Display only.
 pub(crate) const QUIET_AFTER_MS: u64 = 15 * 60 * 1000;
 const EVENTS_DEFAULT: usize = 5;
 const EVENTS_MAX: usize = 30;
@@ -1042,7 +1043,9 @@ impl Theme {
                 Palette::Mono,
                 Role::Subtle | Role::Dim | Role::Faint | Role::Shade | Role::Track | Role::Rule,
             ) => style.add_modifier(Modifier::DIM),
-            (Palette::Mono, Role::Yellow | Role::Red) => style.add_modifier(Modifier::BOLD),
+            (Palette::Mono, Role::Yellow | Role::Orange | Role::Red) => {
+                style.add_modifier(Modifier::BOLD)
+            }
             _ => style,
         }
     }
@@ -2457,15 +2460,26 @@ impl From<Activity> for Shown {
     }
 }
 
+/// Whether a time is known and long ago.
+fn is_long_ago(at: Option<u64>, at_ms: u64) -> bool {
+    at.is_some_and(|at| at_ms.saturating_sub(at) >= QUIET_AFTER_MS)
+}
+
+/// The newest record of an agent: what it did, or a model call or output that
+/// was counted. Unknown where what it did last is.
+fn recorded_at(agent: &Agent) -> Option<u64> {
+    let (last, usage) = (agent.last_activity_ms?, &agent.usage);
+    let counted = usage.observed_at_ms.max(usage.context_observed_at_ms);
+    counted.max(Some(last))
+}
+
 impl Shown {
     fn of(agent: &Agent, at_ms: u64) -> Self {
-        let silent = agent
-            .last_activity_ms
-            .is_some_and(|at| at_ms.saturating_sub(at) >= QUIET_AFTER_MS);
         match agent.activity {
             // Display only: liveness and counts of verified rows never change.
             Activity::Working | Activity::Unknown
-                if agent.liveness == Liveness::Reported && silent =>
+                if agent.liveness == Liveness::Reported
+                    && is_long_ago(agent.last_activity_ms, at_ms) =>
             {
                 Self::Quiet
             }
@@ -2560,6 +2574,8 @@ struct View<'a> {
     s: &'a Snapshot,
     rows: Vec<Row>,
     shown: Vec<Shown>,
+    /// Working, and silent like every agent below it, by agent index.
+    silent: Vec<bool>,
     is_root: Vec<bool>,
     parent_owner: Vec<Option<ProcessKey>>,
     hosts: HashMap<ProcessKey, Host<'a>>,
@@ -2576,6 +2592,13 @@ impl<'a> View<'a> {
         let query = filter.trim().to_lowercase();
         let shown: Vec<Shown> = s.agents.iter().map(|a| Shown::of(a, at_ms)).collect();
         let parents = tree::parents(&s.agents);
+        let recorded = |i: usize| recorded_at(&s.agents[i]);
+        let heard = tree::with_ancestors(&parents, |i| !is_long_ago(recorded(i), at_ms));
+        let silent = shown
+            .iter()
+            .zip(heard)
+            .map(|(&shown, heard)| shown == Shown::Working && !heard)
+            .collect();
         let is_root = parents.iter().map(Option::is_none).collect();
         let parent_owner: Vec<_> = parents
             .iter()
@@ -2680,6 +2703,7 @@ impl<'a> View<'a> {
             s,
             rows,
             shown,
+            silent,
             is_root,
             parent_owner,
             hosts,
@@ -6032,9 +6056,12 @@ fn state_segs(view: &View<'_>, index: usize, mode: StateMode, t: Theme, at_ms: u
     segs
 }
 
-/// Last activity: green within 10 s, bright within 5 min, then subdued.
-fn last_age_role(ago_ms: u64) -> Role {
-    if ago_ms < 10_000 {
+/// Last activity: green within 10 s, bright within 5 min, then subdued,
+/// but not where a working agent has been silent for long.
+fn last_age_role(ago_ms: u64, silent: bool) -> Role {
+    if silent {
+        Role::Orange
+    } else if ago_ms < 10_000 {
         Role::Green
     } else if ago_ms < 300_000 {
         Role::Text
@@ -6107,7 +6134,7 @@ fn cell(
                     let ago = at_ms.saturating_sub(at);
                     vec![seg(
                         format!("{:>cells$}", age(ago)),
-                        t.s(last_age_role(ago)),
+                        t.s(last_age_role(ago, view.silent[row.index])),
                     )]
                 }
                 None => vec![seg(format!("{:>cells$}", "—"), t.s(Role::Shade))],
@@ -6810,7 +6837,11 @@ fn detail_sections(
             (None, Some(tool)) => tool_label(tool),
             (None, None) => "—".into(),
         },
-        Role::Text,
+        if view.silent[index] {
+            Role::Orange
+        } else {
+            Role::Text
+        },
     ));
     activity.push(field(
         "model",
@@ -7504,8 +7535,12 @@ const STATES: [(Shown, &str); 7] = [
 ];
 
 /// The help's terms.
-const TERMS: [(&str, &str); 11] = [
+const TERMS: [(&str, &str); 12] = [
     ("12m", "beside a state: how long the session has been in it"),
+    (
+        "last",
+        "orange: working, but the newest activity, model call and output recorded of it and of its current subagents are 15 min old or older. It may run a long command, hang, or wait for an approval, which Codex and Antigravity do not record",
+    ),
     ("verified", "an exact live process owns the row"),
     (
         "reported",
@@ -9982,6 +10017,71 @@ mod tests {
             assert!(cell.modifier.contains(Modifier::DIM), "{what}");
         }
         assert_eq!(cell_at(&buf, "646k", "▁").fg, Color::DarkGray, "idle CPU");
+    }
+
+    /// `Map endpoints` is the one subagent of `API documentation`, and both
+    /// work.
+    #[test]
+    fn a_long_silence_of_a_working_session_and_its_subagents_stands_out() {
+        let theme = Theme::new(Palette::Dark);
+        // `call` and `output` are the minutes since those were counted of the
+        // session and of its subagent.
+        let look = |own: u64, child: Option<u64>, activity: Activity, [call, output]: [u64; 2]| {
+            let mut s = demo();
+            for agent in &mut s.agents {
+                let minutes = match agent.name.as_str() {
+                    "API documentation" => {
+                        agent.activity = activity;
+                        Some(own)
+                    }
+                    "Map endpoints" => child,
+                    _ => continue,
+                };
+                agent.last_activity_ms = minutes.map(|m| NOW - m * 60_000);
+                let counted = &mut agent.usage;
+                (counted.context_observed_at_ms, counted.observed_at_ms) = match agent.parent_id {
+                    None => (Some(NOW - call * 60_000), None),
+                    Some(_) => (None, Some(NOW - output * 60_000)),
+                };
+            }
+            let mut state = UiState::new();
+            let buf = render(&s, &mut state, 160, 40);
+            let role = |row: &str, age: String| theme.role_of(cell_at(&buf, row, &age).fg);
+            let table = (
+                role("API documentation", format!("{own}m")).unwrap(),
+                child.map(|m| role("explorer · Map", format!("{m}m")).unwrap()),
+            );
+            state.filter = "documentation".into();
+            key(&mut state, &s, KeyCode::Home);
+            key(&mut state, &s, KeyCode::Enter);
+            let details = render(&s, &mut state, 160, 40);
+            let said = theme.role_of(cell_at(&details, &format!("{own}m ago"), "ago").fg);
+            let expected = if table.0 == Role::Orange {
+                Role::Orange
+            } else {
+                Role::Text
+            };
+            assert_eq!(said, Some(expected), "DETAILS, {own}m {child:?}");
+            table
+        };
+        use Activity::{Idle, Working};
+        let (subtle, text, orange) = (Role::Subtle, Role::Text, Role::Orange);
+        for (own, child, activity, counted, expected) in [
+            (16, Some(17), Working, [18, 19], (orange, Some(orange))),
+            // A session that waits for a busy subagent is not silent.
+            (16, Some(2), Working, [18, 19], (subtle, Some(text))),
+            (2, Some(17), Working, [18, 19], (text, Some(orange))),
+            (16, Some(17), Idle, [18, 19], (subtle, Some(orange))),
+            // Nor one whose subagent may have done something.
+            (16, None, Working, [18, 19], (subtle, None)),
+            // A model call or output says that it goes on, and nothing of
+            // what it did.
+            (16, Some(17), Working, [1, 19], (subtle, Some(orange))),
+            (16, Some(17), Working, [18, 1], (subtle, Some(subtle))),
+        ] {
+            let said = look(own, child, activity, counted);
+            assert_eq!(said, expected, "{own}m {child:?} {counted:?}");
+        }
     }
 
     #[test]
