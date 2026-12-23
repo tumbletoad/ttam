@@ -10065,31 +10065,39 @@ mod tests {
         }
     }
 
-    /// STATE's time costs no column its place: each shows from the width that
-    /// it had when STATE was a word alone, also with short tool names or none.
-    /// The names give at most the two cells that the time takes.
+    /// STATE's time costs no column its place, also with short tool names or
+    /// none: each comes as soon as AGENT would have its 22 cells without the
+    /// time, or beside UP and PID up to 28.
     #[test]
     fn a_states_time_takes_no_column_away() {
         let s = demo();
         let c = ctx(Palette::Dark, false);
-        for (filter, widths) in [
-            ("", [102, 117, 160, 182]),
-            ("codex", [101, 116, 157, 176]),
-            ("ttam-ui", [90, 105, 141, 156]),
-            ("antigravity", [86, 101, 138, 158]),
-        ] {
+        for filter in ["", "codex", "ttam-ui", "antigravity"] {
             let view = View::build(&s, filter, NOW);
-            for (col, width) in [Col::Model, Col::Cpu, Col::Mem, Col::Pid]
-                .into_iter()
-                .zip(widths)
-            {
-                let plan = plan_columns(&view, &c, width, 1);
-                assert!(
-                    plan.cols.iter().any(|&(c, _)| c == col) && plan.width(Col::Agent) >= 20,
-                    "{filter:?} {col:?} {width}: {:?}",
-                    plan.cols
-                );
+            let mut narrower = plan_columns(&view, &c, 60, 1);
+            let mut came = 0;
+            for inner in 61..=330 {
+                let plan = plan_columns(&view, &c, inner, 1);
+                for &(col, _) in &plan.cols {
+                    if narrower.width(col) > 0 {
+                        continue;
+                    }
+                    came += 1;
+                    let names = plan.width(Col::Agent) + plan.state.time();
+                    let most = if matches!(col, Col::Up | Col::Pid) {
+                        28
+                    } else {
+                        22
+                    };
+                    assert!(
+                        plan.state.time() > 0 && (22..=most).contains(&names),
+                        "{filter:?} {col:?} at {inner}: {:?}",
+                        plan.cols
+                    );
+                }
+                narrower = plan;
             }
+            assert_eq!(came, 7, "{filter:?}: every optional column comes");
         }
     }
 
