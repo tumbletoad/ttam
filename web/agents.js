@@ -4,7 +4,7 @@
 // nothing is cut. app.css sizes the columns, cuts their text and leaves
 // columns out on a narrow page; CONTEXT and LAST also carry the short form a
 // narrow table shows.
-import { age, ageCells, blank, bytes, clean, f32, fixed, outTokens, percent, plural, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, tokens, toolLabel, trim } from "./cells.js";
+import { age, ageCells, blank, bytes, clean, f32, fixed, percent, plural, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, tokens, toolLabel, trim } from "./cells.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").Snapshot} Snapshot */
@@ -340,8 +340,8 @@ export function countsOf(table) {
 
 /**
  * What the table holds: which columns some value fills, the form of
- * CONTEXT, without the meter where no row has a capacity and without the
- * output where no row has one, and the cells of LAST's and STATE's ages.
+ * CONTEXT, with separate room for a meter and for an output alongside
+ * context, and the cells of LAST's and STATE's ages.
  * @param {Table} table
  * @param {number} atMs
  */
@@ -353,7 +353,7 @@ function planOf(table, atMs) {
   const stateAges = [];
   /** @type {Record<Column, boolean>} */
   const present = { state: true, surface: false, agent: true, project: false, model: false, context: false, last: false, up: false, cpu: false, mem: false, pid: false };
-  let [out, meter] = [false, false];
+  const context = { meter: false, delta: false };
   for (const line of table.lines) {
     if (line.kind === "group") {
       // Shared hosts draw their CPU, memory and PID in the table's own columns.
@@ -370,9 +370,11 @@ function planOf(table, atMs) {
     if (since !== null) stateAges.push(since);
     present.last ||= agent.last_activity_ms !== null || agent.last_tool !== null;
     if (agent.last_activity_ms !== null) lastAges.push(atMs - agent.last_activity_ms);
-    present.context ||= agent.usage.context_tokens !== null || agent.shared_with !== null;
-    out ||= (agent.usage.output_since_start ?? 0) > 0;
-    meter ||= agent.usage.context_tokens !== null && (agent.usage.context_capacity ?? 0) > 0;
+    const measured = agent.usage.context_tokens !== null;
+    const output = (agent.usage.output_since_start ?? 0) > 0;
+    present.context ||= measured || output || agent.shared_with !== null;
+    context.delta ||= measured && output;
+    context.meter ||= measured && (agent.usage.context_capacity ?? 0) > 0;
     present.model ||= agent.model !== null;
     present.up ||= agent.started_at_ms !== null;
     const owned = table.owned(index);
@@ -386,7 +388,7 @@ function planOf(table, atMs) {
   }
   return {
     columns: COLUMN_ORDER.filter((column) => present[column]),
-    context: /** @type {"full" | "no_out" | "no_meter"} */ (!meter ? "no_meter" : out ? "full" : "no_out"),
+    context,
     lastAge: ageCells(lastAges),
     stateAge: stateAges.reduce((cells, ms) => Math.max(cells, shortAge(ms).length), 3),
   };
@@ -455,32 +457,55 @@ function cpuSegs(r, provider) {
   return segs;
 }
 
-/** Fixed slots: `bar(5) tokens(5) percent(4) +output`. @param {Agent} agent @param {"full" | "no_out" | "no_meter"} mode @returns {Seg[]} */
+/** Four cells after the plus, including the unit. @param {number} count */
+function shortCount(count) {
+  if (count < 999_500) return tokens(count);
+  let value = count / 1e6;
+  for (const unit of ["M", "G", "T", "P"]) {
+    if (value < 999.5) return `${fixed(value, value < 9.95 ? 1 : 0)}${unit}`;
+    value /= 1e3;
+  }
+  throw new RangeError("Token count exceeds the wire range");
+}
+
+/** @param {number} used */
+function tableTokens(used) {
+  const count = tokens(used);
+  return (count.length > 5 ? shortCount(used) : count).padStart(5);
+}
+
+/** Fixed slots: bar(5) tokens(5) percent(4) +output. @param {Agent} agent @param {Plan["context"]} mode @returns {Seg[]} */
 function contextSegs(agent, mode) {
-  // Without a meter the cell is ten cells wide, too narrow for the word.
-  if (agent.shared_with !== null) return [seg(mode === "no_meter" ? `↳ ${agent.shared_with.pid}` : `↳ shared ${agent.shared_with.pid}`, "shade")];
-  const meterOn = mode !== "no_meter";
+  if (agent.shared_with !== null) {
+    const width = 10 + 6 * (Number(mode.meter) + Number(mode.delta));
+    const pid = agent.shared_with.pid;
+    const label = [`↳ shared ${pid}`, `↳ ${pid}`].find((text) => text.length <= width);
+    return [seg(label ?? "↳ shared", "shade")];
+  }
   const { context_tokens: used, context_capacity: capacity, output_since_start: output } = agent.usage;
+  const delta = output !== null && output > 0;
   /** @type {Seg[]} */
   const segs = [];
   if (used !== null && capacity !== null && capacity > 0) {
     const fraction = used / capacity;
-    if (meterOn) segs.push(...meter(fraction, 5), blank(" "));
-    segs.push(seg(tokens(used).padStart(5), "text"), seg(` ${`${fixed(fraction * 100, 0)}%`.padStart(4)}`, "dim"));
+    if (mode.meter) segs.push(...meter(fraction, 5), blank(" "));
+    const share = fraction * 100 >= 999.5 ? ">9×" : `${fixed(fraction * 100, 0)}%`;
+    segs.push(seg(tableTokens(used), "text"), seg(` ${share.padStart(4)}`, "dim"));
   } else if (used !== null) {
-    // No recorded capacity: the window's size and share stay unknown.
-    if (meterOn) segs.push(seg("╌╌╌╌╌", "track", "drawn"), blank(" "));
-    segs.push(seg(tokens(used).padStart(5), "text"), seg("    ?", "shade"));
+    if (mode.meter) segs.push(seg("╌╌╌╌╌", "track", "drawn"), blank(" "));
+    segs.push(seg(tableTokens(used), "text"), seg("    ?", "shade"));
   } else {
-    segs.push(seg(`${" ".repeat(meterOn ? 6 : 0)}${"—".padStart(5)}`, "shade"));
+    const size = (mode.meter ? 6 : 0) + (delta && !mode.delta ? 4 : 5);
+    segs.push(seg("—".padStart(size), "shade"));
+    if (mode.delta && delta) segs.push(blank("     "));
   }
-  if (mode === "full" && used !== null && output !== null && output > 0) segs.push(seg(` ${outTokens(output)}`, "green"));
+  if ((mode.delta || used === null) && delta) segs.push(seg(` +${shortCount(output)}`, "green"));
   return segs;
 }
 
 /**
  * One cell of an agent row, how it aligns, and the short form of CONTEXT and
- * LAST, the terminal's narrowest: without the meter, the output and the tool.
+ * LAST, the terminal's narrowest, with no meter, extra output slot or tool.
  * @param {Table} table
  * @param {Plan} plan
  * @param {TreeRow} row
@@ -525,8 +550,11 @@ function cellOf(table, plan, row, column, at) {
       if (agent.last_tool === null) return left(segs);
       return { ...left([...segs, blank("  "), seg(toolLabel(agent.last_tool), shown === "working" ? "purple" : "subtle")]), short: segs };
     }
-    case "context":
-      return plan.context === "no_meter" ? left(contextSegs(agent, "no_meter")) : { ...left(contextSegs(agent, plan.context)), short: contextSegs(agent, "no_meter") };
+    case "context": {
+      const cell = left(contextSegs(agent, plan.context));
+      if (!plan.context.meter && !plan.context.delta) return cell;
+      return { ...cell, short: contextSegs(agent, { meter: false, delta: false }) };
+    }
     case "model": {
       if (agent.model === null) return left(dash());
       const role = stopped ? "dim" : "accent";
