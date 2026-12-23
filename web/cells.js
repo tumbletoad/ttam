@@ -265,6 +265,7 @@ export const outTokens = (value) => (value >= 1_000_000 ? `+${fixed(value / 1e6,
 /** Memory: `95M 1.1G`. @param {number} value */
 export function bytes(value) {
   const mb = value / (1024 * 1024);
+  if (value > 0 && value < 1024) return "<1K";
   if (mb < 1 && value > 0) return `${Math.floor(value / 1024)}K`;
   if (mb < 1000) return `${fixed(mb, 0)}M`;
   return `${fixed(mb / 1024, 1)}G`;
@@ -276,6 +277,7 @@ export const f32 = (value) => Math.fround(value);
 /** A CPU percentage without its unit. @param {number} value */
 export function percent(value) {
   const v = Math.max(f32(value), 0);
+  if (v > 0 && v < 0.05) return "<0.1";
   return v < 100 ? fixed(v, 1) : fixed(v, 0);
 }
 
