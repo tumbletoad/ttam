@@ -654,7 +654,7 @@ summary:focus-visible {
   white-space: pre;
 }
 
-@container timeline (width < 168ch) {
+@container timeline (width < 160ch) {
   #timeline {
     width: min(100%, 130ch);
   }
@@ -672,7 +672,7 @@ summary:focus-visible {
   }
 }
 
-@container timeline (width < 112ch) {
+@container timeline (width < 104ch) {
   .t-strip .full {
     display: none;
   }
