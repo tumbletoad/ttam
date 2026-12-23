@@ -7203,22 +7203,25 @@ fn scroll_area(
     let height = content.height as usize;
     let win = scroll.window(rows, height);
     let note = outer.and_then(|_| scroll_note(&win, rows).map(|note| bottom_note(t, note)));
-    let history = matches!(title, ScrollTitle::History(_));
+    let range = (outer.is_none() && win.end - win.start < rows)
+        .then(|| format!("{}–{}/{rows}", win.start + 1, win.end));
     let mut bottom = None;
     let (mut title, hints) = match title {
         ScrollTitle::Details(name) => (card_title(t, "DETAILS", name), false),
         ScrollTitle::WithHints(title) => (title, true),
         ScrollTitle::History(heading) => {
-            let mut room = usize::from(panel_table_width(body.width));
-            let below = if outer.is_some() {
-                (room + 2).saturating_sub(note.as_ref().map_or(0, Line::width))
-            } else {
-                if win.end - win.start < rows {
-                    room = usize::from(body.width)
-                        .saturating_sub(format!(" {}/{rows}", win.end).len());
-                }
-                0
-            };
+            let width = usize::from(panel_table_width(body.width));
+            let below = outer.map_or(0, |_| {
+                (width + 2).saturating_sub(note.as_ref().map_or(0, Line::width))
+            });
+            let room = range.as_ref().map_or(width, |range| {
+                let cells = if header.is_some() {
+                    format!("{}/{rows}", win.end).len()
+                } else {
+                    tw(range)
+                };
+                usize::from(body.width).saturating_sub(cells + 1)
+            });
             let (title, switch) = heading.fit(room, below, t);
             bottom = switch;
             (title, true)
@@ -7235,11 +7238,10 @@ fn scroll_area(
         block.render(outer, buf);
     } else {
         let mut width = body.width as usize;
-        if win.end - win.start < rows {
-            let mut range = format!("{}–{}/{rows}", win.start + 1, win.end);
+        if let Some(mut range) = range {
             // In a borderless table, prefer the sort shortcut to the first
             // row number. At the smallest size only one process fits.
-            if (header.is_some() || history)
+            if header.is_some()
                 && (win.start + 1 == win.end || width_of(&title) + tw(&range) >= width)
             {
                 range = format!("{}/{rows}", win.end);
@@ -13785,6 +13787,8 @@ mod tests {
                 }
             }
         }
+        render(&s, &mut state, 42, 5);
+        key(&mut state, &s, KeyCode::End);
         let short = text(&render(&s, &mut state, 42, 5));
         let title = short
             .lines()

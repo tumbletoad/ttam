@@ -148,42 +148,21 @@ pub(super) enum Heading {
 }
 
 impl Heading {
-    /// Move Tab to the lower border when that buys room for the counts.
-    /// On a short terminal it shares the top row with the page range.
     pub(super) fn fit(
         self,
         room: usize,
         below: usize,
         t: Theme,
     ) -> (Vec<Seg>, Option<Line<'static>>) {
-        let target = match self {
-            Self::Events(_) => " pauses",
-            Self::Pauses { .. } => " events",
-        };
-        let mut bottom = None;
-        let mut key = " · Tab";
-        let mut dest = target;
-        let mut available = |full: usize| {
-            if full + tw(key) + tw(dest) > room {
-                if " Tab ".len() + tw(dest) <= below {
-                    bottom = Some(Line::from(vec![
-                        Span::styled(" Tab", t.s(Role::Accent)),
-                        Span::styled(format!("{dest} "), t.s(Role::Dim)),
-                    ]));
-                    key = "";
-                    dest = "";
-                } else {
-                    key = " Tab";
-                }
-            }
-            room.saturating_sub(tw(key) + tw(dest))
-        };
-        let (mut title, hints) = match self {
+        let (mut title, hints, bottom) = match self {
             Self::Events(count) => {
+                let n = format!(" {count}");
                 let order = format!("{count} newest first");
                 let close = " · E closes";
                 let full = tw("EVENTS · ") + tw(&order) + tw(close);
-                let width = available(full);
+                let (tab, bottom) =
+                    page_switch(room, below, " pauses", tw("EVENTS") + tw(&n), full, t);
+                let width = room.saturating_sub(width_of(&tab));
                 let mut title = card_title(t, "EVENTS", None);
                 let mut hints = Vec::new();
                 if width >= full - 2 || (bottom.is_some() && width >= tw("EVENTS · ") + tw(&order))
@@ -194,36 +173,33 @@ impl Heading {
                         " · "
                     };
                     hints.push(seg(format!("{sep}{order}"), t.s(Role::Dim)));
-                } else {
-                    let n = format!(" {count}");
-                    if width < tw("EVENTS") + tw(&n) {
-                        dest = "";
-                    }
+                } else if width >= tw("EVENTS") + tw(&n) {
                     title.push(seg(n, t.s(Role::Dim)));
                 }
+                title.extend(tab);
                 hints.push(seg(close, t.s(Role::Dim)));
-                (title, hints)
+                (title, hints, bottom)
             }
             Self::Pauses { filter, hints } => {
-                let wide = if filter.is_empty() {
+                // Add words to the heading only after the tally and legend fit.
+                let short = "PAUSES 1h";
+                let full = if filter.is_empty() {
                     "PAUSES · last hour"
                 } else {
                     "PAUSES 1h · filtered"
                 };
-                let mut width = available(tw(wide) + width_of(&hints));
-                let reserve = if filter.is_empty() {
+                let cue = if filter.is_empty() {
                     0
                 } else {
                     2 + tw(&filter).min(3)
                 };
-                if width < "PAUSES 1h".len() + reserve {
-                    width += tw(dest);
-                    dest = "";
-                }
-                let name = if filter.is_empty() && width >= tw(wide) + width_of(&hints) {
-                    wide
-                } else if width >= "PAUSES 1h".len() + reserve {
-                    "PAUSES 1h"
+                let all = tw(full) + width_of(&hints);
+                let (tab, bottom) = page_switch(room, below, " events", tw(short) + cue, all, t);
+                let width = room.saturating_sub(width_of(&tab));
+                let name = if filter.is_empty() && width >= all {
+                    full
+                } else if width >= tw(short) + cue {
+                    short
                 } else {
                     "PAUSES"
                 };
@@ -237,25 +213,53 @@ impl Heading {
                         title.push(seg(format!(" /{query}"), t.s(Role::Subtle)));
                     }
                 }
-                (title, hints)
+                title.extend(tab);
+                (title, hints, bottom)
             }
         };
-        let switch = title.len();
-        if !key.is_empty() {
-            title.push(seg(key, t.s(Role::Accent)));
-            title.push(seg(dest, t.s(Role::Dim)));
-        }
         for hint in hints {
             if width_of(&title) + tw(&hint.text) > room {
                 break;
             }
             title.push(hint);
         }
-        if key == " Tab" && width_of(&title) + 2 <= room {
-            title[switch] = seg(" · Tab", t.s(Role::Accent));
-        }
         (title, bottom)
     }
+}
+
+/// Move Tab to the lower border when that buys room for the counts.
+/// On a short terminal it shares the top row with the page range.
+fn page_switch(
+    room: usize,
+    below: usize,
+    destination: &str,
+    minimum: usize,
+    full: usize,
+    t: Theme,
+) -> (Vec<Seg>, Option<Line<'static>>) {
+    let long = " · Tab";
+    let short = " Tab";
+    if room >= full + tw(long) + tw(destination) {
+        return (
+            vec![
+                seg(long, t.s(Role::Accent)),
+                seg(destination, t.s(Role::Dim)),
+            ],
+            None,
+        );
+    }
+    if below >= tw(short) + tw(destination) + 1 {
+        let switch = Line::from(vec![
+            Span::styled(short, t.s(Role::Accent)),
+            Span::styled(format!("{destination} "), t.s(Role::Dim)),
+        ]);
+        return (Vec::new(), Some(switch));
+    }
+    let mut tab = vec![seg(short, t.s(Role::Accent))];
+    if room >= minimum + tw(short) + tw(destination) {
+        tab.push(seg(destination, t.s(Role::Dim)));
+    }
+    (tab, None)
 }
 
 fn elapsed(ms: u64, width: usize) -> String {
