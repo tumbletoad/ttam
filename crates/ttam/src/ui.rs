@@ -13953,6 +13953,25 @@ mod tests {
     }
 
     #[test]
+    fn resources_keep_counts_and_totals_across_the_border_transition() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        for height in [5, 6, 7] {
+            let counts = resources_text(&s, &mut state, 48, height);
+            assert!(
+                counts.contains("10 hosts") && counts.contains("5 helpers"),
+                "{counts}"
+            );
+            let totals = resources_text(&s, &mut state, 60, height);
+            assert!(
+                totals.contains("CPU 38.6%") && totals.contains("MEM 3.1G"),
+                "{totals}"
+            );
+        }
+    }
+
+    #[test]
     fn resources_keep_columns_when_a_taller_window_adds_a_border() {
         let mut s = demo();
         s.resources[0].cpu_percent = Some(125.0);
