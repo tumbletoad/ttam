@@ -560,6 +560,11 @@ pub(crate) mod tests {
         );
     }
 
+    pub(crate) fn expire_answer(state: &mut T3Code) {
+        let at = &mut state.last.as_mut().unwrap().at;
+        *at = at.checked_sub(GRACE).unwrap();
+    }
+
     #[test]
     fn the_state_is_read_while_t3_code_hosts_or_parks_a_row_and_its_last_answer_stands_a_while() {
         let home = tempfile::tempdir().unwrap();
@@ -629,8 +634,7 @@ pub(crate) mod tests {
             (lead(), 4, 1)
         );
         // Until it is too old.
-        let at = &mut state.last.as_mut().unwrap().at;
-        *at = at.checked_sub(GRACE).unwrap();
+        expire_answer(&mut state);
         assert_eq!(
             pass(&mut state, hosted, false, false, &processes),
             (vec![], 0, 1)

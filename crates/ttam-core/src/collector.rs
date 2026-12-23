@@ -4174,6 +4174,45 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_delegate_cannot_extend_a_handoff_without_a_t3_code_answer() {
+        let both = [
+            t3_row("lead", "lead-session", 30, RowKind::Session),
+            t3_row("delegate", "claude-session", 20, RowKind::Session),
+        ];
+        let grace = GRACE.as_millis() as u64;
+        for missing in [true, false] {
+            let mut handoff = Handoff::new();
+            let quiet = (vec![], vec![]);
+            assert_eq!(handoff.pass(&both, None, 1), quiet);
+            assert_eq!(handoff.pass(&both[1..], None, 2).0.len(), 1);
+            if missing {
+                std::fs::remove_file(&handoff.db).unwrap();
+            } else {
+                handoff.update("PRAGMA journal_mode = DELETE");
+            }
+            let gap = Some(&both[1]);
+            assert_eq!(handoff.pass(&[], gap, grace + 1), quiet);
+            if !missing {
+                crate::providers::t3_code::tests::expire_answer(&mut handoff.state);
+            }
+            let ended = (EventKind::Ended, both[0].id.clone(), grace + 2);
+            assert_eq!(
+                handoff.pass(&[], gap, grace + 2),
+                (vec![], vec![ended.clone()])
+            );
+            assert_eq!(
+                handoff.pass(&[], gap, grace * 3),
+                (vec![], vec![ended.clone()])
+            );
+            let back = (EventKind::Started, both[0].id.clone(), grace * 3 + 1);
+            assert_eq!(
+                handoff.pass(&both, None, grace * 3 + 1),
+                (vec![], vec![back, ended])
+            );
+        }
+    }
+
+    #[test]
     fn a_finished_handoff_ends_even_while_the_delegate_is_unreadable() {
         let both = [
             t3_row("lead", "lead-session", 30, RowKind::Session),
