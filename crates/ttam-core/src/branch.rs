@@ -268,9 +268,14 @@ mod tests {
         }
 
         // Only a checkout is named: not a repository without one, nor the
-        // folder in which a repository has a submodule's files.
-        for (at, git) in [("bare", "api.git"), ("part", "main/.git/modules/part")] {
-            let (folder, git) = (root.join(at), root.join(git).join("worktrees/tree"));
+        // folder in which a repository has a submodule's files. A submodule
+        // is no worktree.
+        for (at, git) in [
+            ("bare", "api.git/worktrees/tree"),
+            ("part", "main/.git/modules/part/worktrees/tree"),
+            ("main/part", "main/.git/modules/part"),
+        ] {
+            let (folder, git) = (root.join(at), root.join(git));
             tree(&folder, &git, &git.display().to_string());
             assert_eq!(of(&folder), None, "{at}");
             assert_eq!(branch_of(&folder).as_deref(), Some("fix"));
