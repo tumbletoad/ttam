@@ -559,6 +559,7 @@ fn event_loop(
     // auto again.
     let mut auto = (options.theme == "auto").then_some(detected);
     let mut current = snapshot(shared)?;
+    state.ring(&current, &mut io::stdout())?;
     state.reconcile(&current, now_ms());
     let mut dirty = true;
     let mut last_frame = Instant::now()
@@ -575,7 +576,7 @@ fn event_loop(
         // pass for it even if the next screen refresh is not due.
         if state.kill_request.is_some() || now.duration_since(last_read) >= FRAME_TIME {
             if let Some(fresh) = fresh(shared, &current)? {
-                state.ring(&current, &fresh, &mut io::stdout())?;
+                state.ring(&fresh, &mut io::stdout())?;
                 current = fresh;
                 state.reconcile(&current, now_ms());
                 dirty = true;
@@ -1758,6 +1759,8 @@ struct UiState {
     demo: bool,
     /// Ring the terminal's bell when a session starts to wait.
     bell: bool,
+    /// The sessions last seen waiting for you, once a pass was drawn.
+    waiting: Option<HashSet<String>>,
     /// This monitor's PID and ancestors. They are never kill targets.
     /// Unset until read, or when the process tree could not be read.
     lineage: Arc<OnceLock<Vec<u32>>>,
@@ -1818,26 +1821,28 @@ impl UiState {
         self.selected_id = id;
     }
 
-    /// Ring the `terminal`'s bell, if it is on, once for the sessions waiting
-    /// for you that EVENTS gained between two snapshots. The clock can go
-    /// back, so an event is new when it was not there before, whatever its
-    /// time.
-    fn ring(&self, before: &Snapshot, now: &Snapshot, terminal: &mut impl Write) -> io::Result<()> {
-        type Event = ttam_core::model::Event;
-        // Nothing starts in the demo, whose events move with the clock.
-        if !self.bell || self.demo {
+    /// Ring the `terminal`'s bell, if it is on, once for the sessions that
+    /// wait for you in the new snapshot `now` and did not before. One that no
+    /// pass could read or tell the state of meanwhile is taken to wait on.
+    /// EVENTS does not say who began to wait: it keeps only the newest lines.
+    fn ring(&mut self, now: &Snapshot, terminal: &mut impl Write) -> io::Result<()> {
+        if now.generation == 0 {
             return Ok(());
         }
-        // Not by its model, which can come later.
-        let same =
-            |a: &Event, b: &Event| (a.at_ms, a.kind, &a.row_id) == (b.at_ms, b.kind, &b.row_id);
-        let known = |event: &Event| before.events.iter().any(|e| same(e, event));
-        let waits = |id: &String| {
-            let mut agents = now.agents.iter();
-            agents.any(|a| a.id == *id && a.activity == Activity::Waiting)
-        };
-        let mut gained = now.events.iter().filter(|e| !known(e));
-        if gained.any(|e| e.row_id.as_ref().is_some_and(waits)) {
+        let first = self.waiting.is_none();
+        let waiting = self.waiting.get_or_insert_default();
+        let mut began = false;
+        for agent in &now.agents {
+            match agent.activity {
+                Activity::Waiting => began |= waiting.insert(agent.id.clone()),
+                Activity::Unknown => {}
+                _ => {
+                    waiting.remove(&agent.id);
+                }
+            }
+        }
+        // Nothing begins in the demo, whose sessions move with the clock.
+        if began && !first && self.bell && !self.demo {
             terminal.write_all(b"\x07")?;
             terminal.flush()?;
         }
@@ -11468,65 +11473,56 @@ mod tests {
         }
     }
 
-    /// The bell follows EVENTS: once for the sessions that start to wait or
-    /// appear waiting, and not for one that goes on, stops or ends.
+    /// Once for all that start to wait or appear waiting, and not for one that
+    /// waited before, goes on waiting, stops or ends.
     #[test]
     fn the_bell_rings_when_a_session_starts_to_wait() {
+        use Activity::{Suspended, Unknown, Waiting, Working};
+        let sessions = demo().agents;
+        let rung = |state: &mut UiState, activities: &[(usize, Activity)]| {
+            let mut now = Snapshot::empty();
+            now.generation = 1;
+            for &(index, activity) in activities {
+                let mut agent = sessions[index].clone();
+                agent.activity = activity;
+                now.agents.push(agent);
+            }
+            let mut terminal = Vec::new();
+            state.ring(&now, &mut terminal).unwrap();
+            terminal.len()
+        };
         let mut state = UiState::new();
         state.bell = true;
-        let rung = |state: &UiState, before: &Snapshot, now: &Snapshot| {
-            let mut terminal = Vec::new();
-            state.ring(before, now, &mut terminal).unwrap();
-            terminal
-        };
-        // Both sessions, `seconds` after the start, with an event for each.
-        let pass = |last: &Snapshot, seconds: u64, activity| {
-            let mut s = last.clone();
-            s.captured_at_ms = NOW + seconds * 1_000;
-            for agent in &mut s.agents {
-                agent.activity = activity;
-                s.events.push(LifecycleEvent {
-                    at_ms: s.captured_at_ms,
-                    message: "Synthetic".into(),
-                    kind: EventKind::State,
-                    provider: None,
-                    label: "Synthetic".into(),
-                    row_id: Some(agent.id.clone()),
-                    model: None,
-                    effort: None,
-                });
-            }
-            s
-        };
-        let mut start = demo();
-        start.agents.truncate(2);
-        start.events.clear();
-        let waiting = pass(&start, 3, Activity::Waiting);
-        assert_eq!(rung(&state, &start, &waiting), b"\x07", "once for both");
-        // They go on waiting, also when the clock goes back and on again.
-        let mut later = waiting.clone();
-        for event in &mut later.events {
-            event.model = Some("synthetic".into());
+        state.ring(&Snapshot::empty(), &mut Vec::new()).unwrap();
+        for (now, rings, why) in [
+            (vec![(0, Waiting), (1, Working)], 0, "it waited before TTAM"),
+            (vec![(0, Waiting), (1, Working)], 0, "it goes on waiting"),
+            (vec![(0, Working), (1, Working)], 0, "back at work"),
+            (vec![(0, Waiting), (1, Waiting)], 1, "both start to wait"),
+            (vec![(0, Unknown)], 0, "one not known, one not read"),
+            (vec![(0, Waiting), (1, Waiting)], 0, "both waited on"),
+            (
+                vec![(0, Waiting), (1, Waiting), (2, Waiting)],
+                1,
+                "a new one",
+            ),
+            (
+                vec![(0, Working), (1, Suspended)],
+                0,
+                "one at work, one stopped",
+            ),
+            (vec![(0, Waiting), (1, Suspended)], 1, "the next wait"),
+            (vec![], 0, "all ended"),
+        ] {
+            assert_eq!(rung(&mut state, &now), rings, "{why}");
         }
-        let mut last = waiting.clone();
-        for seconds in [6, 0, 3] {
-            later.captured_at_ms = NOW + seconds * 1_000;
-            assert_eq!(rung(&state, &last, &later), b"", "the same wait");
-            last = later.clone();
+        for (bell, demo) in [(true, true), (false, false)] {
+            (state.bell, state.demo) = (bell, demo);
+            assert_eq!(rung(&mut state, &[(3, Working)]), 0);
+            assert_eq!(rung(&mut state, &[(3, Waiting)]), 0, "off, or the demo");
         }
-        let working = pass(&last, 4, Activity::Working);
-        assert_eq!(rung(&state, &last, &working), b"", "back at work");
-        let again = pass(&working, 5, Activity::Waiting);
-        assert_eq!(rung(&state, &working, &again), b"\x07", "the next wait");
-        let stopped = pass(&start, 3, Activity::Suspended);
-        assert_eq!(rung(&state, &start, &stopped), b"", "stopped processes");
-        let mut ended = waiting.clone();
-        ended.agents.clear();
-        assert_eq!(rung(&state, &start, &ended), b"", "sessions that ended");
-        state.demo = true;
-        assert_eq!(rung(&state, &start, &waiting), b"", "the demo");
-        (state.demo, state.bell) = (false, false);
-        assert_eq!(rung(&state, &start, &waiting), b"", "it is off");
+        state.bell = true;
+        assert_eq!(rung(&mut state, &[(3, Waiting)]), 0, "on while it waits");
     }
 
     /// `w` goes down the sessions that wait and round again, within the

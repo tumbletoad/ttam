@@ -251,8 +251,8 @@ collection, and also for a session that the filter hides. What you notice is the
 choice, such as a sound, a flash or a mark on its tab, and tmux can mark the window.
 
 It rings for a session that TTAM sees start to wait, and for a new one that waits when TTAM first
-sees it, which EVENTS lists as started. It is silent for sessions that already waited when TTAM
-started, for Codex, Antigravity and Cursor sessions, which record no wait, and in the demo.
+sees it. It is silent for sessions that already waited when TTAM started, for Codex, Antigravity and
+Cursor sessions, which record no wait, and in the demo.
 
 ## Sessions
 
