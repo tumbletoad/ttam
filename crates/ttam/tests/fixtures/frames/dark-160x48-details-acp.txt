@@ -45,4 +45,4 @@
  │ version   —                                          model     gemini-4-pro                               output    +4.3k since TTAM started               │ 
  │ surface   T3 Code · agy acp server started by "t…    effort    —                                          note      When its process took up this session… │ 
  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
-   q  quit   ↑↓  select   w  waiting   /  filter   Esc  clear   Enter  open   x  kill   p e h c  panes   E  events   u  usage   s  settings   ?  help  ◐ 2 gaps 
+   q  quit   ↑↓  select   /  filter   Esc  clear   Enter  open   x  kill   p e h c  panes   E  events   u  usage   s  settings   ?  help              ◐ 2 gaps  
