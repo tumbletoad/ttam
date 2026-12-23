@@ -6711,7 +6711,7 @@ mod tests {
 
     #[test]
     fn a_changed_original_record_is_checked_even_after_stream_eviction() {
-        for grew in [false, true] {
+        for (grew, remaining) in [(false, CYCLE_BYTES), (true, CYCLE_BYTES), (true, 0)] {
             let tmp = tempfile::tempdir().unwrap();
             let path = tmp.path().join("child.jsonl");
             let mut reader = observed_then_evicted(&path, "");
@@ -6732,7 +6732,10 @@ mod tests {
                 &path,
                 StreamKind::Transcript,
                 2,
-                &mut Budget::default(),
+                &mut Budget {
+                    remaining,
+                    ..Budget::default()
+                },
                 &mut ProviderResult::default(),
             );
             assert_eq!(data.agent_id.as_deref(), Some("other"), "grew = {grew}");
