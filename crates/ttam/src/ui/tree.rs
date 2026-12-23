@@ -23,6 +23,20 @@ pub(super) fn parents(agents: &[Agent]) -> Vec<Option<usize>> {
         .collect()
 }
 
+/// The agents for which `is` holds and all those above them.
+pub(super) fn with_ancestors(parents: &[Option<usize>], is: impl Fn(usize) -> bool) -> Vec<bool> {
+    let mut marked = vec![false; parents.len()];
+    for index in (0..parents.len()).filter(|&i| is(i)) {
+        let mut next = Some(index);
+        // Above a marked one all are marked, which also ends a cycle.
+        while let Some(i) = next.filter(|&i| !marked[i]) {
+            marked[i] = true;
+            next = parents[i];
+        }
+    }
+    marked
+}
+
 struct Node {
     parent: Option<usize>,
     children: Vec<usize>,

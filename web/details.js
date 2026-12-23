@@ -66,7 +66,7 @@ export function detailSections(table, index, setup, atMs) {
   const activity = [["state", shown === "quiet" ? `quiet · reported ${agent.activity} with no activity for ${Math.round(setup.quiet_after_ms / 60_000)} min` : stateText(shown, agent, atMs), role]];
   activity.push(["source", clean(agent.activity_source), "subtle"]);
   const { last_activity_ms: at, last_tool: tool } = agent;
-  activity.push(["last", at !== null && tool !== null ? `${ago(at)} · ${toolLabel(tool)}` : at !== null ? ago(at) : tool !== null ? toolLabel(tool) : "—", "text"]);
+  activity.push(["last", at !== null && tool !== null ? `${ago(at)} · ${toolLabel(tool)}` : at !== null ? ago(at) : tool !== null ? toolLabel(tool) : "—", table.silent[index] === true ? "orange" : "text"]);
   activity.push(agent.model === null ? ["model", "—", "shade"] : ["model", clean(agent.model), "accent"]);
   activity.push(["effort", agent.effort === null ? "—" : clean(agent.effort), "text"]);
   activity.push(["project", agent.project === null ? "—" : shortPath(agent.project, setup.home), "subtle"]);

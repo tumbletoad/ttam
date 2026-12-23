@@ -20,5 +20,5 @@
  │ Enter        full details for the selected session                                             │ 
  │ ← →          in full DETAILS, compare the previous or next matching session                    │ 
  │ R            hosts and helpers by CPU. Tab for memory. R or Esc returns                        │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 82 ↓ ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 85 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  
