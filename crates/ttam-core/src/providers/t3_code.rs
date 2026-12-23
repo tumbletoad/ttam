@@ -51,15 +51,16 @@ pub(crate) fn may_be_hosted(agent: &Agent) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Waiting {
     pub thread: Thread,
-    /// The T3 Code process that runs the delegates' processes.
+    /// One host for the helper and its process readings. A thread with
+    /// delegates on several hosts still appears only once.
     pub host: ProcessKey,
-    /// The delegates that have a row.
-    pub delegates: HashSet<Thread>,
+    /// Each visible delegate and the T3 Code process that runs it.
+    pub delegates: HashMap<Thread, ProcessKey>,
 }
 
 /// A turn under way in an open thread, and the open thread that started it
 /// as a delegate.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Turn {
     pub thread: Thread,
     pub lead: Option<Thread>,
@@ -83,9 +84,9 @@ pub(crate) const GRACE: Duration = Duration::from_secs(30);
 #[derive(Default)]
 pub(crate) struct T3Code {
     last: Option<Answer>,
-    /// An unread home can hide a verified wait even when the thread
-    /// database answers. A later cached read cannot move it to a new host.
-    wait_hosts: HashMap<Thread, ProcessKey>,
+    /// A cached answer cannot move a delegate to another process. Keep
+    /// the binding for exactly as long as the database reports the link.
+    wait_hosts: HashMap<Turn, ProcessKey>,
 }
 
 /// A read that answered, which stands for a while when a read fails: T3
@@ -184,35 +185,18 @@ impl T3Code {
         let Some(last) = &self.last else {
             return none(hosts, unread);
         };
-        // Check before counting. A delegate that moved must not hide a
-        // second delegate still on the original host.
-        let accepts = |lead: &Thread, owner| {
-            fresh
-                || host_of(owner, processes).is_some_and(|host| {
-                    last.hosts.contains(&host)
-                        && self.wait_hosts.get(lead).is_none_or(|&known| known == host)
-                })
-        };
-        let row = row_owner(agents);
-        let (mut paused, unhosted) = decide(&last.turns, &row, processes, unread, accepts);
-        if fresh {
-            self.wait_hosts
-                .retain(|lead, _| paused.held_delegates.contains_key(lead));
-            // A wait can begin between database reads. While the lead
-            // still has a row, remember where its delegates must run.
-            let leads: HashSet<_> = last.turns.iter().filter_map(|t| t.lead.as_ref()).collect();
-            for lead in leads {
-                if let Some(host) = row(lead).and_then(|owner| host_of(owner, processes)) {
-                    self.wait_hosts.insert(lead.clone(), host);
-                }
-            }
-        }
-        self.wait_hosts
-            .extend(paused.waiting.iter().map(|w| (w.thread.clone(), w.host)));
+        let (mut paused, unhosted) = decide(
+            &last.turns,
+            row_owner(agents),
+            processes,
+            unread,
+            &mut self.wait_hosts,
+            fresh,
+        );
         if unhosted {
             diagnostics.push(Diagnostic::info(
                 "t3 code",
-                "A T3 Code thread waits for its delegates, but the T3 Code process that runs them was not found, so its row ends.",
+                "A delegate could not be tied to a T3 Code process. It does not count towards its thread's wait.",
             ));
         }
         paused.hosts = hosts;
@@ -248,19 +232,41 @@ fn decide(
     row: impl Fn(&Thread) -> Option<ProcessKey>,
     processes: &[ProcessInfo],
     unread: HashSet<Thread>,
-    accepts: impl Fn(&Thread, ProcessKey) -> bool,
+    known: &mut HashMap<Turn, ProcessKey>,
+    fresh: bool,
 ) -> (Paused, bool) {
-    let mut leads: HashMap<&Thread, HashMap<&Thread, ProcessKey>> = HashMap::new();
+    let mut leads: HashMap<&Thread, HashMap<Thread, ProcessKey>> = HashMap::new();
+    let mut next = HashMap::new();
+    let mut unhosted = false;
     let mut held_delegates = HashMap::<Thread, HashSet<Thread>>::new();
     for turn in turns {
         let Some(lead) = &turn.lead else { continue };
-        if row(lead).is_some() {
+        let primary = row(lead);
+        let delegate = row(&turn.thread);
+        let host = delegate.and_then(|owner| host_of(owner, processes));
+        if fresh {
+            // Even while a home is hidden, keep the host of a link that
+            // still exists. The lead can also leave between two reads.
+            let binding = host
+                .filter(|_| !unread.contains(lead))
+                .or_else(|| known.get(turn).copied())
+                .or(host)
+                .or_else(|| primary.and_then(|owner| host_of(owner, processes)));
+            if let Some(binding) = binding {
+                next.insert(turn.clone(), binding);
+            }
+        }
+        if primary.is_some() {
             continue;
         }
-        match row(&turn.thread) {
-            Some(owner) if !unread.contains(lead) => {
-                if accepts(lead, owner) {
-                    leads.entry(lead).or_default().insert(&turn.thread, owner);
+        match delegate {
+            Some(_) if !unread.contains(lead) => {
+                let Some(host) = host else {
+                    unhosted = true;
+                    continue;
+                };
+                if fresh || known.get(turn) == Some(&host) {
+                    leads.entry(lead).or_default().insert(turn.thread.clone(), host);
                 }
             }
             None if !unread.contains(&turn.thread) => {}
@@ -272,18 +278,16 @@ fn decide(
             }
         }
     }
-    let mut unhosted = false;
+    if fresh {
+        *known = next;
+    }
     let mut waiting: Vec<_> = leads
         .into_iter()
         .filter_map(|(thread, delegates)| {
-            let host = delegates
-                .values()
-                .find_map(|owner| host_of(*owner, processes));
-            unhosted |= host.is_none();
             Some(Waiting {
                 thread: thread.clone(),
-                host: host?,
-                delegates: delegates.into_keys().cloned().collect(),
+                host: *delegates.values().min()?,
+                delegates,
             })
         })
         .collect();
@@ -518,14 +522,15 @@ pub(crate) mod tests {
                 row_owner(agents),
                 processes,
                 HashSet::new(),
-                |_, _| true,
+                &mut HashMap::new(),
+                true,
             );
             (paused.waiting, unhosted)
         };
         let expected = Waiting {
             thread: lead,
             host: t3.key,
-            delegates: HashSet::from([turn.thread.clone()]),
+            delegates: HashMap::from([(turn.thread.clone(), t3.key)]),
         };
         let alone = std::slice::from_ref(&delegate);
         assert_eq!(waiting(alone, &processes), (vec![expected.clone()], false));
@@ -593,7 +598,8 @@ pub(crate) mod tests {
             row_owner(&[running]),
             &[],
             HashSet::new(),
-            |_, _| true,
+            &mut HashMap::new(),
+            true,
         );
         assert_eq!(
             paused.resuming,

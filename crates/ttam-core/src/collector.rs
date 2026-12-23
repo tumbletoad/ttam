@@ -588,55 +588,45 @@ impl Seen {
 /// delegates.
 struct Parked {
     seen: Seen,
-    /// Keep the delegates that proved the wait. If one disappears because
-    /// its home is uncertain, that alone cannot end the lead.
-    waiting: Waiting,
-    /// When T3 Code's state last said that the thread waits or resumes.
+    thread: Thread,
+    /// Only a delegate already seen on this host can sustain a wait
+    /// through a gap in its home.
+    delegates: HashMap<Thread, ProcessKey>,
+    /// The last verified hosts still matter between the last delegate
+    /// and the lead's next turn.
+    hosts: HashSet<ProcessKey>,
     confirmed_ms: u64,
 }
 
 impl Parked {
-    /// Keep a previously verified delegate through a gap only if the
-    /// latest read still links it to this lead. A lead turn can overlap
-    /// that link. Each fresh read bounds this set by its own active links.
-    fn refresh_delegates(&mut self, waiting: Option<&Waiting>, paused: &Paused) {
-        let last = &mut self.waiting;
-        if waiting == Some(last) {
-            return;
-        }
-        // A newly verified host cannot vouch for a delegate hidden
-        // since a different host ran it.
-        let held = paused
-            .held_delegates
-            .get(&last.thread)
-            .filter(|_| waiting.is_none_or(|w| w.host == last.host));
-        last.delegates
-            .retain(|d| held.is_some_and(|links| links.contains(d)));
-        if let Some(waiting) = waiting {
-            last.host = waiting.host;
-            last.delegates.extend(waiting.delegates.iter().cloned());
-        }
-    }
-
     /// Only a fresh read can renew the handoff. Even while a home is
     /// unreadable, a fresh read can revoke a previous link.
     fn confirm(&mut self, waiting: Option<&Waiting>, paused: &Paused, at_ms: u64) {
-        if paused.fresh {
-            self.refresh_delegates(waiting, paused);
-            let still_active = !self.waiting.delegates.is_empty()
-                || paused.resuming.contains(&self.waiting.thread);
-            if still_active && paused.hosts.contains(&self.waiting.host) {
-                self.confirmed_ms = at_ms;
-            }
+        if !paused.fresh {
+            return;
+        }
+        let held = paused.held_delegates.get(&self.thread);
+        self.delegates.retain(|d, host| {
+            paused.hosts.contains(host) && held.is_some_and(|links| links.contains(d))
+        });
+        if let Some(waiting) = waiting {
+            self.delegates.extend(waiting.delegates.clone());
+        }
+        if !self.delegates.is_empty() {
+            self.hosts.clear();
+            self.hosts.extend(self.delegates.values().copied());
+            self.confirmed_ms = at_ms;
+        } else if paused.resuming.contains(&self.thread) && !self.hosts.is_disjoint(&paused.hosts) {
+            self.confirmed_ms = at_ms;
         }
     }
 
     fn stands(&self, waiting: Option<&Waiting>, paused: &Paused, at_ms: u64) -> bool {
         // A hidden lead may already have returned on another host.
-        paused.unread.contains(&self.waiting.thread)
-            || (paused.hosts.contains(&self.waiting.host)
-                && (waiting.is_some()
-                    || paused.resuming.contains(&self.waiting.thread)
+        paused.unread.contains(&self.thread)
+            || waiting.is_some()
+            || (!self.hosts.is_disjoint(&paused.hosts)
+                && (paused.resuming.contains(&self.thread)
                     || at_ms.saturating_sub(self.confirmed_ms) < GRACE.as_millis() as u64))
     }
 }
@@ -652,6 +642,9 @@ pub(crate) struct History {
     /// The parked rows by row ID: neither ended nor, when a row of their
     /// thread comes back, started.
     parked: HashMap<String, Parked>,
+    /// A lead can first disappear during a failed read. Date its grace
+    /// from the answer used to recognize the wait, not from this gap.
+    last_answer_ms: u64,
     events: VecDeque<Event>,
 }
 
@@ -762,6 +755,9 @@ impl History {
             })
             .collect();
         let waits: HashMap<_, _> = paused.waiting.iter().map(|w| (&w.thread, w)).collect();
+        if paused.fresh {
+            self.last_answer_ms = at_ms;
+        }
         let live: HashSet<_> = current.values().filter_map(|s| s.thread.clone()).collect();
         let previous = self.rows.take();
         for (id, seen) in previous.iter().flatten() {
@@ -772,8 +768,10 @@ impl History {
             {
                 let parked = Parked {
                     seen: seen.clone(),
-                    waiting: waiting.clone(),
-                    confirmed_ms: at_ms,
+                    thread: thread.clone(),
+                    delegates: waiting.delegates.clone(),
+                    hosts: waiting.delegates.values().copied().collect(),
+                    confirmed_ms: self.last_answer_ms,
                 };
                 self.parked.insert(id.clone(), parked);
             }
@@ -781,7 +779,7 @@ impl History {
         let mut resumed = HashMap::new();
         let mut ended = Vec::new();
         self.parked.retain(|id, parked| {
-            let thread = &parked.waiting.thread;
+            let thread = &parked.thread;
             if live.contains(thread) {
                 resumed.insert(thread.clone(), parked.seen.clone());
                 return false;
@@ -4054,7 +4052,7 @@ mod tests {
         let waiting = Waiting {
             thread: thread.clone(),
             host: T3_HOST,
-            delegates: HashSet::from([(Provider::Claude, "delegate-session".into())]),
+            delegates: HashMap::from([((Provider::Claude, "delegate-session".into()), T3_HOST)]),
         };
         Paused {
             waiting: waits.then_some(waiting).into_iter().collect(),
@@ -4829,7 +4827,7 @@ mod tests {
             thread: (Provider::Claude, session.into()),
             host: host.key,
             delegates: (0..delegates)
-                .map(|i| (Provider::Claude, format!("{session}-{i}")))
+                .map(|i| ((Provider::Claude, format!("{session}-{i}")), host.key))
                 .collect(),
         };
         let mut snapshot = Snapshot::empty();
