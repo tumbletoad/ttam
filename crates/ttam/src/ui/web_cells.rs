@@ -1197,6 +1197,9 @@ fn resolved() -> Snapshot {
     let mut scoped_week = window(Some("Fable"), 100.0, 10_080, ahead(HOUR), NOW - MIN);
     scoped_week.limited = Some("weekly_limit".into());
     policy.windows.push(scoped_week);
+    let mut scoped_five = window(Some("FABLE"), 100.0, 300, ahead(HOUR), NOW - MIN);
+    scoped_five.limited = Some("five_hour_limit".into());
+    policy.windows.push(scoped_five);
     let mut scoped = account(
         Provider::Claude,
         "claude",

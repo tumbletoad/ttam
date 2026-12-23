@@ -816,7 +816,29 @@ pub(super) struct GroupUsage {
     pub(super) state: [Vec<Seg>; 2],
     /// `✗ 5h +1`: the other reached limits.
     pub(super) note: Vec<Seg>,
+    warning: Option<AccountWarning>,
     others: Vec<String>,
+}
+
+struct AccountWarning {
+    badge: Seg,
+    /// State segments to keep beside the badge, including any query mark.
+    keep: usize,
+}
+
+// Keep part of the model family when “week · Fable” would read “week ·…”.
+fn group_label(label: &str, width: usize) -> String {
+    if tw(label) > width
+        && let Some((period, family)) = label.rsplit_once(" · ")
+    {
+        let short = match period {
+            "week" => "wk",
+            "month" => "mo",
+            other => other,
+        };
+        return truncate(&format!("{short}·{family}"), width);
+    }
+    truncate(label, width)
 }
 
 impl GroupUsage {
@@ -849,9 +871,10 @@ impl GroupUsage {
             None => (account.state(), entry.observed_at_ms),
         };
         let read_ms = read_at.map(|at| at_ms.saturating_sub(at));
+        let asking = account.asking();
         let state = [true, false].map(|full| {
             let mut segs = Vec::new();
-            if account.asking() {
+            if asking {
                 segs.push(seg("◌ ", t.s(Role::Dim)));
             }
             segs.extend(state.segs(read_ms, full, t));
@@ -865,13 +888,29 @@ impl GroupUsage {
             .filter(|window| reached_reason(window, at_ms).is_some())
             .map(|window| scope_of(window).unwrap_or_else(|| period_text(entry, window)));
         for name in others {
-            if !limits.contains(&name) {
+            if !limits
+                .iter()
+                .any(|known| same_scope(Some(known), Some(&name)))
+            {
                 limits.push(name);
             }
         }
-        if own_limit(entry).is_some() {
+        let warning = if own_limit(entry).is_some() {
+            // A lone warning may need the space after the state mark.
+            // With several limits, keep the age for context too.
+            let (badge, keep) = if limits.is_empty() {
+                (" ✗acct".to_owned(), 1 + usize::from(asking))
+            } else {
+                (format!(" ✗acct+{}", limits.len()), state[1].len())
+            };
             limits.insert(0, "account".to_owned());
-        }
+            Some(AccountWarning {
+                badge: seg(badge, t.bold(Role::Red)),
+                keep,
+            })
+        } else {
+            None
+        };
         let mut note = Vec::new();
         if let Some(first) = limits.first() {
             note.push(seg(format!("✗ {first}"), t.bold(Role::Red)));
@@ -885,6 +924,7 @@ impl GroupUsage {
             reset,
             state,
             note,
+            warning,
             others: account
                 .homes
                 .iter()
@@ -892,6 +932,10 @@ impl GroupUsage {
                 .map(|(home, _)| account_name(home))
                 .collect(),
         }
+    }
+
+    pub(super) fn account_limited(&self) -> bool {
+        self.warning.is_some()
     }
 
     /// The cells the mark and the label take whole.
@@ -904,13 +948,14 @@ impl GroupUsage {
     /// `✗ week 58% 2d3h  ● 18s  ✗ 5h  also codex-ci`, with the mark and the
     /// label right-aligned in `form.slot` cells. A slot of no cells, where no
     /// line has a main limit, leaves out the blank share and reset too.
-    pub(super) fn segs(&self, form: Form, t: Theme) -> Vec<Seg> {
+    pub(super) fn segs(&self, form: Form, t: Theme, available: usize) -> Vec<Seg> {
         let mut segs = Vec::new();
         let gap = if form.tight { " " } else { "  " };
         let (mark, label) = match &self.label {
             Some((reached, label)) => {
                 let mark = if *reached { "✗ " } else { "" };
-                (mark, truncate(label, form.slot.saturating_sub(tw(mark))))
+                let width = form.slot.saturating_sub(tw(mark));
+                (mark, group_label(label, width))
             }
             None => ("", String::new()),
         };
@@ -933,14 +978,34 @@ impl GroupUsage {
             }
             segs.push(seg(gap, Style::default()));
         }
+        let before_state = segs.len();
         segs.extend(self.state[usize::from(!form.full_state)].iter().cloned());
+        // Join the mark to its word or age on a tight line: “●0m”.
+        if form.tight
+            && let Some(part) = segs[before_state..]
+                .iter_mut()
+                .find(|p| p.text.starts_with(' '))
+        {
+            part.text.remove(0);
+        }
+        let before_note = segs.len();
         if !self.note.is_empty() {
             segs.push(seg(gap, Style::default()));
             segs.extend(self.note.iter().cloned());
         }
+        let after_note = segs.len();
         if let Some(cue) = self.cue(form.long_cue) {
             segs.push(seg(gap, Style::default()));
             segs.push(seg(cue, t.s(Role::Dim)));
+        }
+        if form.tight
+            && let Some(warning) = &self.warning
+            && width_of(&segs) > available
+        {
+            segs.splice(before_note..after_note, [warning.badge.clone()]);
+            if width_of(&segs) > available {
+                segs.drain(before_state + warning.keep..before_note);
+            }
         }
         segs
     }
@@ -2132,7 +2197,7 @@ mod tests {
             slot: 6,
             tight: false,
         };
-        words(GroupUsage::of(account, id, NOW, t).segs(form, t))
+        words(GroupUsage::of(account, id, NOW, t).segs(form, t, usize::MAX))
     }
 
     /// The main limit, its reset and the account's state, and what stands
@@ -2192,7 +2257,7 @@ mod tests {
             slot: 0,
             tight: false,
         };
-        assert_eq!(words(usage.segs(form, t)), "— not read");
+        assert_eq!(words(usage.segs(form, t, usize::MAX)), "— not read");
     }
 
     /// The main limit keeps its mark. Among other reached limits, the
@@ -2218,6 +2283,7 @@ mod tests {
         week.window_minutes = Some(10_080);
         week.kind = WindowKind::Weekly;
         week.limited = Some("weekly".into());
+        week.scope = Some("FABLE".into());
         row.windows.extend([five, week]);
         assert_eq!(
             group_text(&[row.clone()], &[], 0),
@@ -2291,6 +2357,9 @@ mod tests {
             tight: false,
         };
         let usage = GroupUsage::of(&all[0], "codex:codex-c", NOW, t);
-        assert_eq!(words(usage.segs(short, t)), "week  55%  ○ 1m  +2");
+        assert_eq!(
+            words(usage.segs(short, t, usize::MAX)),
+            "week  55%  ○ 1m  +2"
+        );
     }
 }

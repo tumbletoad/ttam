@@ -5253,12 +5253,10 @@ fn group_heading(group: &GroupRow, sessions: bool, subagents: bool, t: Theme) ->
 /// Each group line's left part by home: its heading and the usage of its
 /// home's account, at one column for every line. A line fits
 /// where it ends within its `room`; a shared host narrows that room below
-/// `width`. Every line shows its usage in the fullest form, down to the reset
-/// time, that fits them all with whole labels and session counts. Failing
-/// that, lines narrowed by a host show no usage, and the others take the
-/// fullest form that fits them, down to a label of 8 cells and no session
-/// count. A reached limit's note can take one more cell from the label and
-/// narrow the gaps. A line without usage keeps its whole heading.
+/// `width`. Try to keep labels and session counts whole. Where an account
+/// warning competes with a shared host, try shorter headings first. If host
+/// lines still cannot fit, keep their headings and fit usage on the other
+/// lines. Only a visible account warning justifies narrowing the gaps.
 fn group_lefts<'v>(
     view: &'v View<'_>,
     heading: impl Fn(&GroupRow, &Form) -> Vec<Seg>,
@@ -5286,6 +5284,7 @@ fn group_lefts<'v>(
         })
         .collect();
     let widest = usages.iter().flatten().map(GroupUsage::label_width).max();
+    let has_account_limit = usages.iter().flatten().any(GroupUsage::account_limited);
     let full = Form {
         sessions: true,
         subagents: true,
@@ -5315,23 +5314,24 @@ fn group_lefts<'v>(
         ..forms[forms.len() - 1]
     };
     forms.push(names);
-    forms.push(Form {
-        tight: true,
-        slot: names.slot.min(7), // fits a marked month
-        ..names
-    });
+    if has_account_limit {
+        forms.push(Form {
+            tight: true,
+            ..names
+        });
+    }
     let lay = |form: &Form, hosts_go: bool| {
         let headings: Vec<Vec<Seg>> = groups.iter().map(|group| heading(group, form)).collect();
         let gap = if form.tight { 1 } else { 3 };
         let start = headings.iter().map(|h| width_of(h)).max().unwrap_or(0) + gap;
         let mut lines = Vec::new();
-        let mut shows_note = false;
+        let mut shows_account_limit = false;
         for ((group, mut left), usage) in groups.iter().zip(headings).zip(&usages) {
             if let Some(usage) = usage {
-                let segs = usage.segs(*form, t);
                 let room = room(group, &left);
+                let segs = usage.segs(*form, t, room.saturating_sub(start));
                 if start + width_of(&segs) <= room {
-                    shows_note |= !usage.note.is_empty();
+                    shows_account_limit |= usage.account_limited();
                     left.push(seg(" ".repeat(start - width_of(&left)), Style::default()));
                     left.extend(segs);
                     lines.push((group.home_id.as_str(), (left, true)));
@@ -5345,11 +5345,17 @@ fn group_lefts<'v>(
         }
         // A note crowded out by a shared host must not lower the threshold
         // for ordinary usage on other lines. It also governs live queries.
-        (!form.tight || shows_note).then_some(lines)
+        (!form.tight || shows_account_limit).then_some(lines)
     };
     let laid = widest.and_then(|_| {
-        forms[..whole]
-            .iter()
+        // An account warning can cost more or less space than the period it
+        // precedes. Try shorter headings before losing a shared host's usage.
+        let all = if has_account_limit {
+            &forms[..]
+        } else {
+            &forms[..whole]
+        };
+        all.iter()
             .find_map(|form| lay(form, false))
             .or_else(|| forms.iter().find_map(|form| lay(form, true)))
     });
@@ -10359,7 +10365,10 @@ mod tests {
                 assert!(claude.ends_with("  +1"), "{claude}");
             }
             if gone == 5 {
-                assert!(agy.contains("…  30%"), "{agy}");
+                assert!(
+                    agy.contains("wk·Gemi…  30%") || agy.contains("wk·Gemini  30%"),
+                    "{agy}"
+                );
             }
         }
         seen.sort_unstable();
@@ -11459,6 +11468,53 @@ mod tests {
                     "{groups:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_group_line_keeps_a_model_family_as_other_limits_narrow_the_label() {
+        let mut s = demo();
+        let claude = &mut s.account_usage[0];
+        claude.status.limited = Some("organization_policy".into());
+        claude.windows[2].limited = Some("weekly_limit".into());
+        for width in [60, 65, 66] {
+            let line = group_line(&s, width, "ANTIGRAVITY");
+            assert!(line.contains("wk·Gem") && line.contains("30%"), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_reached_week_keeps_a_separate_policy_at_the_narrowest_group_width() {
+        let mut s = claude_and_codex();
+        let claude = &mut s.account_usage[0];
+        claude.status.limited = Some("organization_policy".into());
+        claude.windows[1].limited.clone_from(&claude.status.limited);
+        let mut state = UiState::new();
+        state.shown.plan = false;
+        for (width, warning) in [(55, "✗ account"), (49, "✗acct"), (55, "✗ account")] {
+            let frame = text(&render(&s, &mut state, width, 40));
+            let line = frame.lines().find(|line| line.contains("▍CLAUDE")).unwrap();
+            assert!(
+                line.contains("✗ week") && line.contains("36%") && line.contains(warning),
+                "{line}"
+            );
+            assert!(state.usage_drawn, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_policy_beside_a_shared_host_keeps_the_host_and_the_usage() {
+        let mut s = demo();
+        let host = &mut s.account_usage[1];
+        host.status.limited = Some("organization_policy".into());
+        host.windows[0].limited = Some("five_hour_limit".into());
+        host.windows[0].resets_at_ms = Some(NOW + 60_000);
+        for width in [102, 106] {
+            let line = group_line(&s, width, "CODEX · codex-work");
+            assert!(
+                line.contains("✗ account +1") && line.contains("71%") && line.contains("host 7700"),
+                "{line}"
+            );
         }
     }
 
