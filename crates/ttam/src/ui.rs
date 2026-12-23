@@ -1759,8 +1759,8 @@ struct UiState {
     demo: bool,
     /// Ring the terminal's bell when a session starts to wait.
     bell: bool,
-    /// The sessions last seen waiting for you, once a pass was drawn.
-    waiting: Option<HashSet<String>>,
+    /// That of the last snapshot.
+    waits_begun: u64,
     /// This monitor's PID and ancestors. They are never kill targets.
     /// Unset until read, or when the process tree could not be read.
     lineage: Arc<OnceLock<Vec<u32>>>,
@@ -1821,28 +1821,11 @@ impl UiState {
         self.selected_id = id;
     }
 
-    /// Ring the `terminal`'s bell, if it is on, once for the sessions that
-    /// wait for you in the new snapshot `now` and did not before. One that no
-    /// pass could read or tell the state of meanwhile is taken to wait on.
-    /// EVENTS does not say who began to wait: it keeps only the newest lines.
+    /// Ring the `terminal`'s bell, if it is on, once when a session began to
+    /// wait for you between the last snapshot and the new one, `now`.
     fn ring(&mut self, now: &Snapshot, terminal: &mut impl Write) -> io::Result<()> {
-        if now.generation == 0 {
-            return Ok(());
-        }
-        let first = self.waiting.is_none();
-        let waiting = self.waiting.get_or_insert_default();
-        let mut began = false;
-        for agent in &now.agents {
-            match agent.activity {
-                Activity::Waiting => began |= waiting.insert(agent.id.clone()),
-                Activity::Unknown => {}
-                _ => {
-                    waiting.remove(&agent.id);
-                }
-            }
-        }
-        // Nothing begins in the demo, whose sessions move with the clock.
-        if began && !first && self.bell && !self.demo {
+        let before = std::mem::replace(&mut self.waits_begun, now.waits_begun);
+        if self.bell && now.waits_begun > before {
             terminal.write_all(b"\x07")?;
             terminal.flush()?;
         }
@@ -11473,56 +11456,27 @@ mod tests {
         }
     }
 
-    /// Once for all that start to wait or appear waiting, and not for one that
-    /// waited before, goes on waiting, stops or ends.
+    /// Once for all the waits that began since the last snapshot, and none for
+    /// those that began while it was off.
     #[test]
     fn the_bell_rings_when_a_session_starts_to_wait() {
-        use Activity::{Suspended, Unknown, Waiting, Working};
-        let sessions = demo().agents;
-        let rung = |state: &mut UiState, activities: &[(usize, Activity)]| {
+        let mut state = UiState::new();
+        for (bell, waits_begun, rings) in [
+            (true, 0, 0),
+            (true, 1, 1),
+            (true, 1, 0),
+            (true, 4, 1),
+            (false, 5, 0),
+            (true, 5, 0),
+            (true, 6, 1),
+        ] {
+            state.bell = bell;
             let mut now = Snapshot::empty();
-            now.generation = 1;
-            for &(index, activity) in activities {
-                let mut agent = sessions[index].clone();
-                agent.activity = activity;
-                now.agents.push(agent);
-            }
+            now.waits_begun = waits_begun;
             let mut terminal = Vec::new();
             state.ring(&now, &mut terminal).unwrap();
-            terminal.len()
-        };
-        let mut state = UiState::new();
-        state.bell = true;
-        state.ring(&Snapshot::empty(), &mut Vec::new()).unwrap();
-        for (now, rings, why) in [
-            (vec![(0, Waiting), (1, Working)], 0, "it waited before TTAM"),
-            (vec![(0, Waiting), (1, Working)], 0, "it goes on waiting"),
-            (vec![(0, Working), (1, Working)], 0, "back at work"),
-            (vec![(0, Waiting), (1, Waiting)], 1, "both start to wait"),
-            (vec![(0, Unknown)], 0, "one not known, one not read"),
-            (vec![(0, Waiting), (1, Waiting)], 0, "both waited on"),
-            (
-                vec![(0, Waiting), (1, Waiting), (2, Waiting)],
-                1,
-                "a new one",
-            ),
-            (
-                vec![(0, Working), (1, Suspended)],
-                0,
-                "one at work, one stopped",
-            ),
-            (vec![(0, Waiting), (1, Suspended)], 1, "the next wait"),
-            (vec![], 0, "all ended"),
-        ] {
-            assert_eq!(rung(&mut state, &now), rings, "{why}");
+            assert_eq!(terminal, vec![7; rings], "{bell} {waits_begun}");
         }
-        for (bell, demo) in [(true, true), (false, false)] {
-            (state.bell, state.demo) = (bell, demo);
-            assert_eq!(rung(&mut state, &[(3, Working)]), 0);
-            assert_eq!(rung(&mut state, &[(3, Waiting)]), 0, "off, or the demo");
-        }
-        state.bell = true;
-        assert_eq!(rung(&mut state, &[(3, Waiting)]), 0, "on while it waits");
     }
 
     /// `w` goes down the sessions that wait and round again, within the
