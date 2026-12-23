@@ -204,9 +204,9 @@ Missing data is unavailable, never zero.
 state that took most of it, and beside it how long the row worked and how long it waited for you.
 Codex and Antigravity record no wait, so theirs counts as work. The table leaves out columns to make
 room, as in a narrower window, and a second `t` brings them back. The line above the table adds up
-the sessions, without their subagents, and with a filter only those that match. An account's own
-line adds up its sessions the same way, in a window with room for that beside its plan usage. On the
-browser page `t` opens the same as a pane.
+the sessions, without their subagents, and with a filter only those that match. In a window with
+room for it a group's heading line adds up the sessions of its home the same way. Two homes of one
+account have a line each. On the browser page `t` opens the same as a pane.
 
 WROTE, in a window with room for it, is the output tokens of that hour, by the times in the agent
 apps' own records. A row's number includes its subagents, also those that have ended, so the line

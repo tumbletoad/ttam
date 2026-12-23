@@ -5445,25 +5445,45 @@ fn draw_table(
     // Beside none of its values, a host's label says least.
     let labels_go = HOST_COLUMNS.iter().all(|&col| plan.span(col).is_none());
     let lefts = |width| {
-        group_lefts(
+        let lefts = group_lefts(
             view,
             |g, form| group_heading(g, form.sessions, form.subagents, t),
             |g, left| title_room(view, g, left, &plan, width, t),
             (width, labels_go),
             at_ms,
             t,
-        )
+        );
+        (lefts, width)
     };
-    // The totals of a group's hour stand under WORKED, WAITED and WROTE once
-    // the window has WROTE and every group line has room for its usage and
-    // the reset before them.
+    // What a wider or narrower line can lose of a group: the end of its
+    // heading, its usage, the reset, and its shared host's label.
+    let kept = |(lefts, width): &(HashMap<&str, GroupLeft>, usize)| {
+        let groups = rows.iter().filter_map(|row| match row {
+            Row::Group(group) => Some(group),
+            _ => None,
+        });
+        let kept = groups.map(|group| {
+            let left = &lefts[group.home_id.as_str()];
+            let host = group.hosts.first().copied().filter(|_| left.label);
+            let host = (group.provider, host);
+            let placed = host_line(view, left.segs.clone(), host, &plan, *width, t);
+            let cells = |piece| {
+                let placed = placed.iter().find(|placed| placed.piece == piece);
+                placed.map_or(0, |placed| placed.width)
+            };
+            let whole = cells(Piece::Title) >= width_of(&left.segs);
+            [whole, left.usage, left.reset, cells(Piece::Label) > 0]
+        });
+        kept.collect::<Vec<_>>()
+    };
+    // In a window with WROTE the totals of a group's hour stand under WORKED,
+    // WAITED and WROTE, where that costs no group line any of this.
+    let full = lefts(width);
     let before = plan.span(Col::Wrote).and(plan.span(Col::Worked));
-    let before = before.map(|(x, _)| x.saturating_sub(plan.gap));
-    let beside = before.map(|room| (lefts(room), room));
-    let (lefts, left_width, totals) = match beside.filter(|(lefts, _)| lefts.whole) {
-        Some((lefts, room)) => (lefts.lines, room, plan.hour.as_ref().map(|h| &h.groups)),
-        None => (lefts(width).lines, width, None),
-    };
+    let beside = before.map(|(x, _)| lefts(x.saturating_sub(plan.gap)));
+    let beside = beside.filter(|beside| kept(beside) == kept(&full));
+    let totals = plan.hour.as_ref().filter(|_| beside.is_some());
+    let (lefts, left_width) = beside.unwrap_or(full);
     let mut draw_group = |buf: &mut Buffer, y: u16, g: &GroupRow| {
         let left = lefts[g.home_id.as_str()].clone();
         state.usage_drawn |= left.usage;
@@ -5471,7 +5491,7 @@ fn draw_table(
         put(buf, inner.x, y, width, vec![], Align::Left);
         let at = (inner.x, y, left_width);
         draw_host_line(buf, at, view, left.segs, (g.provider, host), &plan, t);
-        let totals = totals.and_then(|groups| groups.get(&g.home_id));
+        let totals = totals.and_then(|hour| hour.groups.get(&g.home_id));
         for (col, total) in timeline::Timeline::TOTALS
             .into_iter()
             .zip(totals.into_iter().flatten())
@@ -5494,7 +5514,7 @@ fn draw_table(
             Row::Group(g) => draw_group(buf, y, g),
             Row::Host(provider, host) => draw_host_line(
                 buf,
-                (inner.x, y, width),
+                (inner.x, y, left_width),
                 view,
                 vec![],
                 (*provider, Some(*host)),
@@ -5629,25 +5649,20 @@ struct GroupLeft {
     segs: Vec<Seg>,
     /// It has the usage of its home's account.
     usage: bool,
+    /// And the time until that resets.
+    reset: bool,
     /// The label of its shared host stands after it, where there is room.
     label: bool,
 }
 
-/// Each group line's left part by home.
-struct GroupLefts<'v> {
-    lines: HashMap<&'v str, GroupLeft>,
-    /// None is cut, each has the usage of its account with the reset, and a
-    /// shared host's has its label.
-    whole: bool,
-}
-
-/// Each group line's heading and the usage of its home's account, at one
-/// column for every line. A line fits where it ends within its `room`; a
-/// shared host narrows that room below `width`. Try to keep labels and
-/// session counts whole. Where an account warning competes with a shared host,
-/// try shorter headings first. If host lines still cannot fit, they lose their
-/// labels where `labels_go`, and else their usage, which stays on the other
-/// lines. Only a visible account warning justifies narrowing the gaps.
+/// Each group line's left part by home: its heading and the usage of its
+/// home's account, at one column for every line. A line fits
+/// where it ends within its `room`; a shared host narrows that room below
+/// `width`. Try to keep labels and session counts whole. Where an account
+/// warning competes with a shared host, try shorter headings first. If host
+/// lines still cannot fit, they lose their labels where `labels_go`, and else
+/// their usage, which stays on the other lines. Only a visible account
+/// warning justifies narrowing the gaps.
 fn group_lefts<'v>(
     view: &'v View<'_>,
     heading: impl Fn(&GroupRow, &Form) -> Vec<Seg>,
@@ -5655,7 +5670,7 @@ fn group_lefts<'v>(
     (width, labels_go): (usize, bool),
     at_ms: u64,
     t: Theme,
-) -> GroupLefts<'v> {
+) -> HashMap<&'v str, GroupLeft> {
     let groups: Vec<&GroupRow> = view
         .rows
         .iter()
@@ -5714,6 +5729,7 @@ fn group_lefts<'v>(
     let without = |group: &GroupRow| GroupLeft {
         segs: heading(group, &full),
         usage: false,
+        reset: false,
         label: true,
     };
     let lay = |form: &Form, host: HostLine| {
@@ -5736,6 +5752,7 @@ fn group_lefts<'v>(
                     let left = GroupLeft {
                         segs: left,
                         usage: true,
+                        reset: form.reset,
                         label: host != HostLine::NoLabel,
                     };
                     lines.push((group.home_id.as_str(), left));
@@ -5760,23 +5777,19 @@ fn group_lefts<'v>(
         } else {
             &forms[..whole]
         };
-        let first = |forms: &[Form], host| {
-            let lay = |form| Some((lay(form, host)?, form.reset && host == HostLine::Whole));
-            forms.iter().find_map(lay)
-        };
+        let first = |forms: &[Form], host| forms.iter().find_map(|form| lay(form, host));
         first(all, HostLine::Whole)
             .or_else(|| first(&forms, HostLine::NoLabel).filter(|_| labels_go))
             .or_else(|| first(&forms, HostLine::NoUsage))
     });
-    let (lines, whole) = laid.unwrap_or_else(|| {
-        let lines = groups.iter().map(|g| (g.home_id.as_str(), without(g)));
-        (lines.collect(), widest.is_none())
-    });
-    let uncut = |(_, left): &(_, GroupLeft)| width_of(&left.segs) <= width;
-    GroupLefts {
-        whole: whole && lines.iter().all(uncut),
-        lines: lines.into_iter().collect(),
-    }
+    laid.unwrap_or_else(|| {
+        groups
+            .iter()
+            .map(|group| (group.home_id.as_str(), without(group)))
+            .collect()
+    })
+    .into_iter()
+    .collect()
 }
 
 /// The cells a group line's `left` part may fill in a table `width` cells
@@ -11277,6 +11290,48 @@ mod tests {
             assert_eq!(first[..5], [51, 51, 51, 53, 93].map(Some));
             assert_eq!(first[5..], [totals; 2]);
         }
+    }
+
+    /// The totals of the hour cost no group line a thing, whatever the length
+    /// of its name, and stay in every wider window. A second shared host has
+    /// its label below the first one's.
+    #[test]
+    fn a_groups_totals_take_nothing_from_its_line() {
+        let from = [
+            ("codex-work", true),
+            ("codex-customer-portal-eu", true),
+            ("codex-production-and-integration-east-development", false),
+        ]
+        .map(|(name, usage)| {
+            let mut s = ttam_core::demo::wide_at(NOW);
+            let work = s.agents.iter_mut().filter(|a| a.profile == "codex-work");
+            work.for_each(|agent| agent.profile = name.into());
+            let accounts = &mut s.account_usage;
+            accounts.retain(|account| usage || account.profile != "codex-work");
+            let mut first = None;
+            for width in 110..=260 {
+                let mut state = UiState::new();
+                state.timeline = true;
+                state.filter = "codex".into();
+                let frame = lines(&render(&s, &mut state, width, 40));
+                let ends = frame.iter().filter_map(|line| {
+                    let (_, label) = line.split_once(" host ")?;
+                    let label = label.split("  ").next()?.trim_end_matches([' ', '│']);
+                    Some(end_col(line, label))
+                });
+                let ends: Vec<_> = ends.collect();
+                let group = frame.iter().find(|l| l.contains('▍') && l.contains(name));
+                let group = group.unwrap();
+                let totals = group.trim_end_matches([' ', '│']).ends_with('k');
+                let frame = frame.join("\n");
+                assert_eq!(ends.len(), 2, "{width}\n{frame}");
+                assert_eq!(ends[0], ends[1], "{width}\n{frame}");
+                first = first.or(totals.then_some(width));
+                assert_eq!(totals, first.is_some(), "{width}\n{frame}");
+            }
+            first
+        });
+        assert_eq!(from, [None, Some(129), Some(129)]);
     }
 
     /// The usage stands beside a shared host's label, which keeps its place
