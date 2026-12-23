@@ -469,8 +469,8 @@ records name no account or home, so only the default Claude home uses them. Each
 local times. A line breaks between two facts to keep within 80 columns, and a single long one, such
 as a note, a reason, a source or a heading of many homes, stays whole. `ttam usage` collects no
 sessions, though it reads Codex's cached limits from its session files. Coverage warnings go to
-standard error. `--once` has a line for each account: its state, and the share used of each limit
-with the time to its reset.
+standard error. `--once` sums each account up in a line, or more where 80 columns are too few: its
+state, and the share used of each limit with the time to its reset.
 
 ```text
 $ ttam usage

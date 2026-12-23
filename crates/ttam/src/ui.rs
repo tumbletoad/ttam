@@ -12626,9 +12626,9 @@ mod tests {
         assert_eq!(once.matches(" >99% ").count(), 2, "{once}");
     }
 
-    /// `--once` has a line for each account, and `ttam usage` the rest.
+    /// `--once` sums each account up, and `ttam usage` has the rest.
     #[test]
-    fn once_has_a_line_for_each_account() {
+    fn once_sums_each_account_up() {
         let once = format_once(&demo());
         let usage = once.split("\n\n").find(|part| part.starts_with("Usage"));
         assert_eq!(
