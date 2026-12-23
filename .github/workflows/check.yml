@@ -78,8 +78,9 @@ jobs:
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo test --workspace --locked --all-targets
       # The release build is for main, whose binaries it makes. A pull request's checks below use
-      # the binary cargo test built, which differs only in optimisation; release.yml builds one that
-      # touches the dependencies, the toolchain or the packaging as a release too.
+      # the binary cargo test built: not optimised, with overflow checks and the library's test
+      # support. release.yml builds one that touches the dependencies, the toolchain or the
+      # packaging as a release too.
       - if: github.event_name == 'push'
         run: cargo build --locked --release
 

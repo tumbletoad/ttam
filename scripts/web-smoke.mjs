@@ -19,6 +19,7 @@
 // measured figures, never the link or its token, and exits 1 when a check
 // fails. The token reaches the browser over the protocol, so it is in no
 // process's command line.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,27 +89,34 @@ const clean = (text) => {
   for (const secret of secrets) text = text.split(secret).join("<secret>");
   return text;
 };
-/** Every tab this script opened. @type {{ name: string, origin: string, url: string, console: string[], problems: string[] }[]} */
+/** The part of the check that runs: several do at a time, so each line names its own. @type {AsyncLocalStorage<string>} */
+const running = new AsyncLocalStorage();
+/** @param {string} mark @param {string} what */
+function say(mark, what) {
+  const part = running.getStore();
+  console.log(`${mark} ${part === undefined ? "" : `${part}: `}${clean(what)}`);
+}
+/** Every tab this script opened. @type {{ part: string | undefined, name: string, origin: string, url: string, console: string[], problems: string[] }[]} */
 const tabs = [];
 /** How many of a tab's last console lines the first failure shows. */
 const CONSOLE_LINES = 5;
 /** @param {boolean} ok @param {string} what */
 function check(ok, what) {
-  console.log(`${ok ? "ok  " : "FAIL"} ${clean(what)}`);
+  say(ok ? "ok  " : "FAIL", what);
   if (!ok) failFirst();
 }
 /** @param {string} what */
-const note = (what) => console.log(`     ${clean(what)}`);
+const note = (what) => say("    ", what);
 /**
  * Marks the run failed and, the first time, prints what tells a slow machine
- * from a defect: the time since the start, and each tab's address and last
- * console lines.
+ * from a defect: the time since the start, and the address and last console
+ * lines of each tab of the part that failed.
  */
 function failFirst() {
   if (failed) return;
   failed = true;
   note(`at ${((performance.now() - BEGAN) / 1000).toFixed(1)} s`);
-  for (const tab of tabs) {
+  for (const tab of tabs.filter(({ part }) => part === running.getStore())) {
     note(`${tab.name}: ${tab.url}`);
     for (const line of tab.console) note(`  ${line}`);
   }
@@ -248,6 +256,7 @@ async function openTab(cdp, name, origin, newWindow = false) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank", newWindow });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const tab = {
+    part: running.getStore(),
     name,
     origin,
     targetId,
@@ -1278,7 +1287,6 @@ async function cpuMs(pid) {
 /**
  * A ttam web and a browser of its own, whose first tab shows its page.
  * @typedef {object} Session
- * @property {string} name
  * @property {import("node:child_process").ChildProcess | null} ttam
  * @property {Awaited<ReturnType<typeof startBrowser>> | null} browser
  * @property {any} cdp
@@ -1290,24 +1298,23 @@ async function cpuMs(pid) {
 
 /** Starts what `session` has, with the browser's profile in `profile`. @param {Session} session @param {string} profile */
 async function begin(session, profile) {
-  const { name } = session;
   const started = await startTtam();
   session.ttam = started.child;
   session.origin = started.origin;
   session.token = started.token;
   session.link = `${started.origin}/#token=${started.token}&run=${started.run}`;
-  check(started.banner.join(" | ") === "This page can end sessions. Keep the link private. | Ctrl-C stops it.", `${name}: the run says what its link can do (${started.banner.join(" | ")})`);
+  check(started.banner.join(" | ") === "This page can end sessions. Keep the link private. | Ctrl-C stops it.", `the run says what its link can do (${started.banner.join(" | ")})`);
   session.browser = await startBrowser(profile);
   session.cdp = session.browser.cdp;
   const { product } = await session.cdp.send("Browser.getVersion");
-  note(`${name}: browser ${product}, ${process.platform}`);
-  session.one = await openTab(session.cdp, `${name}, first tab`, session.origin);
+  note(`browser ${product}, ${process.platform}`);
+  session.one = await openTab(session.cdp, "first tab", session.origin);
   // The browser's first document has the time of the browser's own start:
   // on a Windows runner it twice took longer than a later load may
   // (Edge 158, 2026-12).
   await navigate(session.one, session.link, BROWSER_MS);
   const live = await waitStatus(session.one, ["live"], LIVE_MS);
-  check(live !== null, `${name}: the link shows [data-status="live"] within ${LIVE_MS} ms${live === null ? "" : ` (${live} ms)`}`);
+  check(live !== null, `the link shows [data-status="live"] within ${LIVE_MS} ms${live === null ? "" : ` (${live} ms)`}`);
 }
 
 /** Ends what `session` started. @param {Session} session */
@@ -1325,9 +1332,9 @@ async function end({ ttam, browser }) {
 }
 
 /** Whether a tab of `session`, open or closed, met a problem. @param {Session} session */
-function checkProblems({ name, origin }) {
+function checkProblems({ origin }) {
   const problems = tabs.filter((tab) => tab.origin === origin).flatMap((tab) => tab.problems);
-  check(problems.length === 0, `${name}: no console error, exception or policy violation${problems.length ? `:\n       ${problems.join("\n       ")}` : ""}`);
+  check(problems.length === 0, `no console error, exception or policy violation${problems.length ? `:\n       ${problems.join("\n       ")}` : ""}`);
 }
 
 /**
@@ -1338,7 +1345,7 @@ function checkProblems({ name, origin }) {
 async function wholePage(session) {
   const { cdp, origin, token, link, one, ttam } = session;
   check((await evaluate(one, "location.hash")) === "", "the link's fragment left the address bar");
-  note(`page: ${await evaluate(one, `[...document.querySelectorAll("header p")].map((p) => p.textContent).join(" | ")`)}`);
+  note(`header: ${await evaluate(one, `[...document.querySelectorAll("header p")].map((p) => p.textContent).join(" | ")`)}`);
   const first = await waitFor(one, `document.querySelector("#agents [data-row-id]")?.dataset.rowId ?? null`, LIVE_MS);
   check(first === FIRST_ROW, `the demo's first row, ${FIRST_ROW}, leads the AGENTS pane (${first})`);
   note(`AGENTS: ${await evaluate(one, `document.querySelectorAll("#agents [data-row-id]").length`)} rows; ${await evaluate(one, HEADERS)}`);
@@ -1418,8 +1425,8 @@ async function wholePage(session) {
  * @param {Session} session
  */
 async function hiddenTab(session) {
-  const { name, cdp, origin, link, one } = session;
-  const two = await openTab(cdp, `${name}, second tab`, origin);
+  const { cdp, origin, link, one } = session;
+  const two = await openTab(cdp, "second tab", origin);
   await navigate(two, `${origin}/`);
   check((await waitStatus(two, ["no_token"], LIVE_MS)) !== null, "a fresh tab with the cleaned address shows the token state");
   check(two.requests.every((r) => !r.url.startsWith("/api/")), "and asks the server nothing");
@@ -1454,7 +1461,7 @@ async function hiddenTab(session) {
   // the server's passes are those of one page.
   const windows = [];
   for (let n = 0; n < 3; n += 1) {
-    const tab = await openTab(cdp, `${name}, window ${n + 1}`, origin, true);
+    const tab = await openTab(cdp, `window ${n + 1}`, origin, true);
     await navigate(tab, link);
     windows.push(tab);
   }
@@ -1469,13 +1476,20 @@ async function hiddenTab(session) {
 }
 
 /**
- * The only page hidden: ttam web runs no pass and costs next to nothing.
+ * The only page hidden: ttam web runs no pass and costs next to nothing, and
+ * goes on with new passes once the page is shown again.
  * @param {Session} session
  */
 async function onlyPage(session) {
   const { cdp, one } = session;
   const pid = /** @type {number} */ (session.ttam?.pid);
   const blank = await cdp.send("Target.createTarget", { url: "about:blank" });
+  // Hidden and shown once before, so that the quiet below is not only that of
+  // a page hidden for the first time.
+  await cdp.send("Target.activateTarget", { targetId: blank.targetId });
+  await sleep(500);
+  const hidden = await evaluate(one, "document.visibilityState");
+  check(hidden === "hidden" && (await shownAgain(session)), `the only page, hidden (${hidden}) and shown again, is live with a new pass`);
   await cdp.send("Target.activateTarget", { targetId: blank.targetId });
   const asksFrom = one.requests.length;
   // The page's open connections close at the server's 5 s idle limit,
@@ -1486,9 +1500,21 @@ async function onlyPage(session) {
   const idleTo = await cpuMs(pid);
   if (idleFrom === null || idleTo === null) note("the CPU time of ttam web cannot be read here");
   else check(idleTo - idleFrom < 10 && one.requests.length === asksFrom, `the only page hidden ${idleMs / 1000} s: ttam web used ${(idleTo - idleFrom).toFixed(1)} ms of CPU, the page asked ${one.requests.length - asksFrom} times`);
-  await cdp.send("Target.activateTarget", { targetId: one.targetId });
-  await waitStatus(one, ["live"], LIVE_MS);
+  check(await shownAgain(session), "shown again after that, it is live with a new pass");
   checkProblems(session);
+}
+
+/**
+ * Shows the first page again, and whether it then takes a pass newer than its
+ * last and is live. A status alone can be the one it had.
+ * @param {Session} session
+ */
+async function shownAgain({ cdp, one }) {
+  const last = one.generations.at(-1) ?? 0;
+  await cdp.send("Target.activateTarget", { targetId: one.targetId });
+  const newer = () => (one.generations.at(-1) ?? 0) > last;
+  for (let waited = 0; !newer() && waited < LIVE_MS; waited += 50) await sleep(50);
+  return newer() && (await waitStatus(one, ["live"], LIVE_MS)) !== null;
 }
 
 async function main() {
@@ -1503,15 +1529,15 @@ async function main() {
   ];
   try {
     // One start after another: a browser that starts takes the machine.
-    for (const [name] of parts) {
-      const session = { name, ttam: null, browser: null, cdp: null, origin: "", token: "", link: "", one: null };
+    for (const [part] of parts) {
+      const session = { ttam: null, browser: null, cdp: null, origin: "", token: "", link: "", one: null };
       sessions.push(session);
-      await begin(session, join(scratch, name.replace(" ", "-")));
+      const profile = join(scratch, part.replace(" ", "-"));
+      // Reported before the clean-up, whose waits would blur its time.
+      const begun = await running.run(part, () => begin(session, profile).then(() => true, report));
+      if (!begun) return;
     }
-    await Promise.all(parts.map(([, part], index) => part(/** @type {Session} */ (sessions[index])).catch(report)));
-  } catch (error) {
-    // Reported before the clean-up, whose waits would blur its time.
-    report(error);
+    await Promise.all(parts.map(([part, checks], index) => running.run(part, () => checks(/** @type {Session} */ (sessions[index])).catch(report))));
   } finally {
     await Promise.all(sessions.map(end));
     // The browser's helper processes can hold the profile for a moment, on
@@ -1527,7 +1553,7 @@ async function main() {
 
 /** An error that ended the run, with the context of the first failure. @param {any} error */
 function report(error) {
-  console.log(`FAIL ${clean(String(error?.stack ?? error))}`);
+  say("FAIL", String(error?.stack ?? error));
   failFirst();
 }
 
