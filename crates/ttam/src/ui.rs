@@ -3107,8 +3107,8 @@ fn context_counts(used: u64, capacity: u64) -> (String, String) {
     }
 }
 
-/// The selected-session pane has one line per field. Leave room for
-/// the ellipsis on a clipped source and keep the window on its own line.
+/// The window row can fall below the card. Keep the pair together,
+/// leaving one cell for the ellipsis when the source runs long.
 fn context_details(used: u64, capacity: u64, room: Option<usize>) -> (String, String) {
     let (value, limit) = context_counts(used, capacity);
     let share = context_share(used, capacity, ContextForm::Full);
@@ -3116,13 +3116,18 @@ fn context_details(used: u64, capacity: u64, room: Option<usize>) -> (String, St
     if let Some(width) = room
         && reading.len() >= width
     {
-        reading = format!("{value} ({share})");
+        reading = format!("{value}/{limit} ({share})");
         if reading.len() >= width {
-            reading = format!(
-                "{} ({})",
-                table_tokens(used),
-                context_share(used, capacity, ContextForm::Cell)
-            );
+            reading = format!("{used}/{capacity} {share}");
+        }
+        if reading.len() >= width {
+            let (left, right) = (table_tokens(used), table_tokens(capacity));
+            reading = if used != capacity && left == right {
+                format!("{share} of {right}")
+            } else {
+                let short = context_share(used, capacity, ContextForm::Cell);
+                format!("{left}/{right} ({short})")
+            };
         }
     }
     (reading, limit)
@@ -8677,6 +8682,19 @@ pub mod export {
         out.push(
             Scenario::new("dark-118x46-context-pane", windows.clone(), 118, 46)
                 .with(vec![Step::Select("ttam-ui"), Step::Key(Char('p'))])
+                .review(),
+        );
+        let mut clipped = demo.clone();
+        clipped.agents.retain(|a| a.name == "Garden planner");
+        clipped.agents[0].usage = ttam_core::model::Usage {
+            context_tokens: Some(199_999),
+            context_capacity: Some(200_000),
+            context_source: Some("last request".into()),
+            ..Default::default()
+        };
+        out.push(
+            Scenario::new("dark-114x20-context-pane", clipped, 114, 20)
+                .with(vec![Step::Select("Garden planner")])
                 .review(),
         );
         for (w, h, name) in [(60, 22, "ttam-ui"), (100, 36, "dev-72")] {
@@ -15262,7 +15280,8 @@ mod tests {
                     .find(|line| line.contains("context "))
                     .unwrap();
                 assert!(
-                    context.contains(label) && context.contains(&format!("({share})")),
+                    (context.contains(label) && context.contains(&format!("({share})")))
+                        || context.contains(&format!("{used}/1000000 {share}")),
                     "{width}: {context}"
                 );
                 let window = frame.lines().find(|line| line.contains("window ")).unwrap();
@@ -15291,7 +15310,10 @@ mod tests {
             for (width, height) in [(114, 20), (118, 33), (120, 33)] {
                 let frame = text(&render(&s, &mut state, width, height));
                 assert!(!frame.contains("window    "), "{frame}");
-                let context = frame.lines().find(|line| line.contains("context   ")).expect(&frame);
+                let context = frame
+                    .lines()
+                    .find(|line| line.contains("context   "))
+                    .expect(&frame);
                 let counts = context.replace(',', "").replace(" of ", "/");
                 assert!(
                     counts.contains(&format!("{used}/{capacity}")) && context.contains(share),

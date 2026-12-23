@@ -98,12 +98,12 @@ DETAILS. A cumulative total is never shown as context.
 
 With a known window, `0%` means zero tokens and `100%` means exactly the window size.
 Near those points, `<1%` and `>99%` distinguish a partial window. Just over the window
-the table shows `>1×` and DETAILS shows `>100%`. In DETAILS and plain text, two different
-counts that would both read `200k` appear in full, for example `199,999 of 200,000`.
-When the counts and share do not fit on one line in the DETAILS pane, the window
-size stays on the line below. Enter opens the full reading. The share compares the
-last observation to the window. It does not predict when the provider will compact
-the conversation.
+the table shows `>1×` and full DETAILS shows `>100%`. When two different counts
+would both read `200k`, full DETAILS and plain text give both counts in full.
+The selected session’s pane can shorten `199,999 of 200,000` to `199,999/200,000`
+or omit separators to keep the share beside it. Press Enter for the full reading.
+The share compares the last observation to the window. It does not predict when
+the provider will compact the conversation.
 
 - **Claude Code.** After a compaction, Claude Code's own post-compaction count
   (`compactMetadata.postTokens`) is current until the next call. The window comes from the session's
