@@ -27,4 +27,4 @@
  ╭ EVENTS · 21 more · E ──────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                          │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit   ↑↓  select   /  filter   p e h c  panes   E  events   u  usage   s  settings   ?  help           ◐ 2 gaps  
+  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  u usage  s settings  ? help                ◐ 2 gaps  
