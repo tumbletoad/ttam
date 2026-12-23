@@ -14939,6 +14939,56 @@ mod tests {
     }
 
     #[test]
+    fn narrow_summaries_keep_stale_in_words_and_counts_whole() {
+        let s = crowded();
+        let context = ctx(Palette::Mono, false);
+        for (w, h) in [(20, 5), (24, 7), (36, 12), (45, 28), (80, 20)] {
+            let buf = render_with(&s, &mut UiState::new(), &context, w, h, NOW + 9_000);
+            let top = lines(&buf).remove(0);
+            let has = |part| top.split_whitespace().any(|word| word == part);
+            assert!(has("stale") && has("123"), "{w}: {top}");
+            assert!(has("45") || has("⠹45"), "{w}: {top}");
+            assert!(has("12") || has("◆12"), "{w}: {top}");
+            assert!(!top.contains('…'), "{w}: {top}");
+        }
+    }
+
+    #[test]
+    fn a_stalled_read_is_available_in_full_even_during_the_first_collection() {
+        let mut context = ctx(Palette::Mono, false);
+        let subject = "a step after the saved sign-in of claude:work";
+        context.waiting = Some(ttam_core::watch::Stall::told(subject, NOW));
+        for s in [&Snapshot::empty(), &demo()] {
+            let mut state = UiState::new();
+            let show = |state: &mut UiState| render_with(s, state, &context, 20, 5, NOW + 12_000);
+            let top = lines(&show(&mut state)).remove(0);
+            assert!(top.contains("12s") && top.contains('C'), "{top}");
+            if s.generation > 0 {
+                assert!(top.contains("12 ⠹7 ◆2"), "{top}");
+            }
+            key(&mut state, s, KeyCode::Char('C'));
+            let mut seen = Vec::new();
+            for _ in 0..5 {
+                let page = lines(&show(&mut state));
+                assert!(!page[0].contains('C'), "{}", page[0]);
+                if seen.is_empty() {
+                    seen.push(page[2].trim().to_owned());
+                }
+                seen.push(page[3].trim().to_owned());
+                key(&mut state, s, KeyCode::Down);
+            }
+            let joined = seen.join(" ");
+            assert!(
+                joined.contains(&format!("waiting 12 s for {subject}")),
+                "{joined}"
+            );
+            key(&mut state, s, KeyCode::Home);
+            let fresh = render_with(s, &mut state, &ctx(Palette::Mono, false), 20, 8, NOW);
+            assert!(!text(&fresh).contains("saved sign-in"));
+        }
+    }
+
+    #[test]
     fn stale_snapshots_turn_the_clock_and_border_red_until_fresh() {
         let s = demo();
         let theme = Theme::new(Palette::Dark);
