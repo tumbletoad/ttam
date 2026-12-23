@@ -21,4 +21,4 @@
  │     5m  ◆ waiting    26m ago  ttam-ui             working    Claude     41230  ttam …/wide-la… │ 
  │     5m  ◆ waiting    47m ago  ttam-ui             working    Claude     41230  ttam …/wide-la… │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  
+   q  quit    ↑↓  pick    PgUp PgDn  page    Esc  back    ?  help   ◐ 2 coverage gaps · scan 38 ms  
