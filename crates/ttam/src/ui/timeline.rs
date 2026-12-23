@@ -133,6 +133,8 @@ pub(super) struct Timeline {
     pub(super) total: Vec<Seg>,
     /// What the marks in the strips mean.
     pub(super) legend: Vec<Vec<Seg>>,
+    /// Whether the last of those is about the cells without one.
+    blank: bool,
 }
 
 impl Timeline {
@@ -176,7 +178,8 @@ impl Timeline {
                 vec![seg(mark(state), t.s(state.role())), label]
             })
             .collect();
-        if seen.contains(&None) {
+        let blank = seen.contains(&None);
+        if blank {
             legend.push(vec![dim("blank: no history".into())]);
         }
         Self {
@@ -191,11 +194,13 @@ impl Timeline {
                 vec![]
             },
             legend,
+            blank,
         }
     }
 
-    /// What the table's sessions did together, in at most `width` cells.
-    pub(super) fn summary(&self, width: usize, t: Theme) -> Vec<Seg> {
+    /// What the table's sessions did together, in at most `width` cells, and in
+    /// the long form only where that leaves `spare` of them.
+    pub(super) fn summary(&self, width: usize, spare: usize, t: Theme) -> Vec<Seg> {
         let dim = |text: &str| seg(text, t.s(Role::Dim));
         let Ok([sessions, worked, waited]) = <[Seg; 3]>::try_from(self.total.clone()) else {
             return vec![];
@@ -203,21 +208,22 @@ impl Timeline {
         let short = vec![dim("worked "), worked, dim(" · waited "), waited];
         let mut long = vec![dim("last hour · "), sessions, dim(" ")];
         long.extend(short.iter().cloned());
-        let mut forms = [long, short].into_iter();
-        forms
-            .find(|form| width_of(form) <= width)
-            .unwrap_or_default()
+        let mut forms = [(long, spare), (short, 0)].into_iter();
+        let fits = forms.find(|(form, spare)| width_of(form) + spare <= width);
+        fits.map(|(form, _)| form).unwrap_or_default()
     }
 
-    /// The legend in one line of at most `width` cells, or nothing.
-    pub(super) fn legend_line(&self, width: usize) -> Vec<Seg> {
+    /// The legend in one line of at most `width` cells, or nothing. What a
+    /// blank means is said only within `whole` cells.
+    pub(super) fn legend_line(&self, width: usize, whole: usize) -> Vec<Seg> {
         let gap = seg(" ".repeat(LEGEND_GAP), Style::default());
-        let line = self.legend.join(&gap);
-        if width_of(&line) > width {
-            vec![]
-        } else {
-            line
-        }
+        let marks = &self.legend[..self.legend.len() - usize::from(self.blank)];
+        let forms = [(&self.legend[..], whole), (marks, width)];
+        let mut lines = forms
+            .map(|(items, room)| (items.join(&gap), room))
+            .into_iter();
+        let fits = lines.find(|(line, room)| width_of(line) <= *room);
+        fits.map(|(line, _)| line).unwrap_or_default()
     }
 }
 

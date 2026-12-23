@@ -24,7 +24,7 @@
  │ ○ idle        Fix the flaky upload t…     58k    ?     6m   ▆▁▁▆▆▆▁▆▆▆▆▁▆▆▆▆▁▁▁▆▆▁▆▆▁▁▆▆▆▆▆▆▁▁▁▁      37m        0 │ 
  │ ⠸ working     Port the tile cache to…     96k    ?    12s   ▁▁▁▁▆▆▆▆▆▆▁▆▆▆▁▁▆▆▆▆▆▆▆▆▁▁▁▆▆▆▆▁▁▁▆▆      38m        0 │ 
  │ ⠧ working     └─ Reviewer · Review t…     32k    ?     2s                                     ▆▆       3m        0 │ 
- ╰ ▆ working   ◆ waiting   ❯ shell   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ──────────────────╯ 
+ ╰ ▆ working   ◆ waiting   ❯ shell   ▁ idle   ║ suspended   … quiet   ? unknown ────── t hide timeline · R resources ─╯ 
  ╭ EVENTS · 16 more ──────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                          │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                            │ 
