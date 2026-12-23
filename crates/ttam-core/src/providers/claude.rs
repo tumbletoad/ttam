@@ -8,6 +8,7 @@ use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, ProcessKey, Prompt, Provider,
     ProviderResult, RowKind, Usage, Verdict, VerdictStatus, now_ms,
 };
+use crate::output::Written;
 use crate::platform::PidDomain;
 use serde::{
     Deserialize,
@@ -32,10 +33,11 @@ const MAX_DEPTH: usize = 16;
 // A child's original header is separate from its recent activity sample.
 const RECENT_BYTES: usize = 48 * 1024;
 const STREAM_READ_BYTES: usize = 64 * 1024;
-/// Workflow journal `result` lines carry each member's structured result
-/// (observed up to 88 KiB on 2026-11-14), and a journal supports a claim only
-/// when every line was decoded.
-const MAX_JOURNAL_RECORD: usize = 1024 * 1024;
+/// The longest line that a stream keeps to decode. A call that writes a file
+/// carries all of it. Workflow journal `result` lines carry each member's
+/// structured result (observed up to 88 KiB on 2026-11-14), and a journal
+/// supports a claim only when every line was decoded.
+const MAX_LINE: usize = 1024 * 1024;
 /// A journal must be read to its end before it supports any claim, so it may
 /// read more per cycle than a transcript's recent sample.
 const JOURNAL_READ_BYTES: usize = 256 * 1024;
@@ -839,7 +841,7 @@ impl ClaudeCollector {
                 } else {
                     prompt(self, &mut root_budget, &mut out)
                 };
-                apply_transcript(&mut agent, &data);
+                apply_transcript(&mut agent, &data, &mut out);
                 apply_capacity(&mut agent, measured);
             } else {
                 agent.prompt = prompt(self, &mut root_budget, &mut out);
@@ -1196,6 +1198,10 @@ impl ClaudeCollector {
             unkept.insert(Stream::new(kind))
         };
         stream.generation = generation;
+        if stream.told.is_some_and(|told| told != generation) {
+            stream.told = None;
+            stream.output_written = Written::default();
+        }
         // A retained stream owns its result. Take the backup out before
         // every scan so a reset or failed recheck cannot resurrect it.
         if matches!(kind, StreamKind::Transcript)
@@ -1221,7 +1227,15 @@ impl ClaudeCollector {
         {
             self.headers.insert(path.to_owned(), memo);
         }
-        stream.data()
+        let mut data = stream.data();
+        if data.output_written.is_some() {
+            stream.told = Some(generation);
+        }
+        // A stream that is not kept begins anew each time, so it tells nothing.
+        if unkept.is_some() {
+            data.output_written = None;
+        }
+        data
     }
 
     /// Carry counts between consecutive appearances of a row. Across a
@@ -1406,7 +1420,7 @@ impl ClaudeCollector {
             .unwrap_or_else(|| format!("Agent {id}"));
         agent.model = meta.model;
         agent.effort = meta.effort;
-        apply_transcript(&mut agent, &data);
+        apply_transcript(&mut agent, &data, out);
         apply_capacity(&mut agent, None);
         (agent.activity, agent.activity_source) = if root.process.suspended {
             (
@@ -1979,7 +1993,7 @@ impl ClaudeCollector {
                 .and_then(|p| p.model.clone())
                 .or_else(|| summary.default_model.clone());
         }
-        apply_transcript(&mut agent, &data);
+        apply_transcript(&mut agent, &data, out);
         apply_capacity(&mut agent, None);
         (agent.activity, agent.activity_source) = if root.process.suspended {
             (
@@ -2476,8 +2490,11 @@ fn transcript_activity(agent: &mut Agent, last_at: Option<u64>, now: u64) -> (Ac
     }
 }
 
-fn apply_transcript(agent: &mut Agent, data: &StreamData) {
+fn apply_transcript(agent: &mut Agent, data: &StreamData, out: &mut ProviderResult) {
     agent.usage = data.usage.clone();
+    let written = data.output_written.clone();
+    out.output_written
+        .extend(written.map(|written| (agent.id.clone(), written)));
     if data.model.is_some() {
         agent.model = data.model.clone();
     }
@@ -2927,6 +2944,11 @@ impl TimedRead {
     }
 }
 
+/// Whether a stream reads that much in order from its own share of a pass.
+fn fits(backlog: u64, budget: &Budget) -> bool {
+    backlog <= budget.remaining.max(MAX_RECORD + 1) as u64
+}
+
 struct HeaderReader<'a> {
     file: &'a mut File,
     budget: &'a mut TimedRead,
@@ -3287,6 +3309,9 @@ struct StreamData {
     /// A later pass may be able to check the original identity.
     interrupted: bool,
     usage: Usage,
+    /// What is new in `usage.output_since_start`, if the stream was read to
+    /// its end.
+    output_written: Option<Written>,
     model: Option<String>,
     /// A reply of the model to this session was read: the session had a
     /// turn, also where its model is no longer current.
@@ -3358,9 +3383,21 @@ struct Stream {
     skipping: bool,
     tail: ConsumedTail,
     state: StreamData,
+    /// The newest calls by ID, and the sum of those before them.
     messages: HashMap<String, MessageUsage>,
+    forgotten: Counts,
+    /// When the newest call or compaction so far was, or the newest record of
+    /// the first reading. A call with a new ID that is no newer is a copy: a
+    /// compaction writes calls again after its boundary, with their old times
+    /// and perhaps other IDs.
+    newest_at: Option<u64>,
     baseline_end: Option<u64>,
     output_since_start: u64,
+    /// What of it was counted since the pass that last told it.
+    output_written: Written,
+    /// The pass that told `output_written`, to every row that shows this
+    /// stream.
+    told: Option<u64>,
     /// Withhold identity and activity until the original header and
     /// consumed bytes both agree with this stream's last observation.
     recheck: bool,
@@ -3484,8 +3521,12 @@ impl Stream {
             tail: ConsumedTail::default(),
             state: StreamData::default(),
             messages: HashMap::new(),
+            forgotten: Counts::default(),
+            newest_at: None,
             baseline_end: None,
             output_since_start: 0,
+            output_written: Written::default(),
+            told: None,
             recheck: false,
             child_output: None,
             message_order: 0,
@@ -3573,6 +3614,8 @@ impl Stream {
         self.tail = ConsumedTail::default();
         self.state = StreamData::default();
         self.messages.clear();
+        self.forgotten = Counts::default();
+        self.newest_at = None;
         self.baseline_end = None;
         self.message_order = 0;
         self.identity_unknown_len = None;
@@ -3650,6 +3693,7 @@ impl Stream {
 
     /// Keeps the newer of the held reading and one found behind the sample.
     fn offer_context(&mut self, reading: Reading) {
+        self.newest_at = self.newest_at.max(reading.at);
         let newer = self.bootstrap.as_ref().is_none_or(|held| {
             reading_key(reading.at, reading.order) > reading_key(held.at, held.order)
         });
@@ -3796,14 +3840,29 @@ impl Stream {
         }
         // The entire first observed file is baseline, even when a partial
         // record or bounded read postpones decoding it until another poll.
-        let baseline_end = *self.baseline_end.get_or_insert(meta.len());
+        let baseline_end = *self.baseline_end.get_or_insert_with(|| {
+            // The calls it holds count nothing. Where a reader had this file
+            // before, some of them can be new.
+            self.output_written.skip();
+            meta.len()
+        });
         if defer_activity {
             if self.offset < meta.len() {
                 warn(out, "child transcript activity deferred by the read budget");
             }
             return;
         }
+        let len = meta.len();
         if !matches!(self.kind, StreamKind::Journal) {
+            // A burst after the first reading is read in order, as far as the
+            // home's allowance goes: a large tool result must not hide the
+            // calls beside it.
+            if self.offset >= baseline_end && !fits(len - self.offset, budget) {
+                startup.history.spend(|read| {
+                    let until = Some(read.deadline);
+                    self.read_lines(&mut file, len, &mut read.remaining, until, out);
+                });
+            }
             // Original child identity has a separate streaming probe. Activity
             // and usage always start from the recent bounded observation range.
             // Records are complete up to here; a partial one starts here.
@@ -3812,63 +3871,16 @@ impl Stream {
             } else {
                 self.offset.saturating_sub(self.partial.len() as u64)
             };
-            if let Some(start) = self.jump_recent(&mut file, meta.len(), budget, out) {
+            if let Some(start) = self.jump_recent(&mut file, len, budget, out) {
+                self.output_written.skip();
                 self.skip_history(covers, start);
             }
         }
-        if file.seek(SeekFrom::Start(self.offset)).is_err() {
-            self.read_failed();
-            return;
-        }
-        let record_limit = match self.kind {
-            StreamKind::Journal => MAX_JOURNAL_RECORD,
-            _ => MAX_RECORD,
-        };
-        let mut buffer = [0_u8; 8192];
-        while budget.remaining > 0 && self.offset < meta.len() {
-            let take = buffer
-                .len()
-                .min(budget.remaining)
-                .min((meta.len() - self.offset) as usize);
-            let n = match file.read(&mut buffer[..take]) {
-                Ok(0) | Err(_) => {
-                    self.read_failed();
-                    warn(out, "stream read failed");
-                    break;
-                }
-                Ok(n) => n,
-            };
-            budget.remaining -= n;
-            let chunk_start = self.offset;
-            self.offset += n as u64;
-            for (index, &byte) in buffer[..n].iter().enumerate() {
-                if byte == b'\n' {
-                    if self.skipping && self.jump_skip {
-                        // The cut fell inside this record. Let the backwards
-                        // search read it whole instead of losing it.
-                        if self.bootstrap_from.is_some() {
-                            self.bootstrap_from = Some(chunk_start + index as u64 + 1);
-                        }
-                        self.jump_skip = false;
-                    } else if !self.skipping && !self.partial.is_empty() {
-                        let line = std::mem::take(&mut self.partial);
-                        let record_start = chunk_start + index as u64 - line.len() as u64;
-                        self.record(&line, record_start >= baseline_end, out);
-                    }
-                    self.partial.clear();
-                    self.skipping = false;
-                } else if !self.skipping {
-                    if self.partial.len() < record_limit {
-                        self.partial.push(byte);
-                    } else {
-                        self.partial.clear();
-                        self.skipping = true;
-                        self.state.invalid = true;
-                        warn(out, "oversized stream record skipped; coverage is partial");
-                    }
-                }
-            }
-            self.tail.extend(chunk_start, &buffer[..n]);
+        self.read_lines(&mut file, len, &mut budget.remaining, None, out);
+        // The first reading reads only the end of a long file, so a copy can
+        // be of a call that it did not read. All its records are older.
+        if self.offset <= baseline_end {
+            self.newest_at = self.newest_at.max(self.state.last_at);
         }
         self.state.complete =
             self.offset == meta.len() && self.partial.is_empty() && !self.skipping;
@@ -3889,6 +3901,71 @@ impl Stream {
                 .spend(|budget| self.bootstrap_search(&mut file, from, budget, out))
         {
             self.bootstrap_from = None;
+        }
+    }
+
+    /// Takes in what follows the last byte read, up to `len`, as far as
+    /// `remaining` bytes and the time go.
+    fn read_lines(
+        &mut self,
+        file: &mut File,
+        len: u64,
+        remaining: &mut usize,
+        until: Option<Instant>,
+        out: &mut ProviderResult,
+    ) {
+        if file.seek(SeekFrom::Start(self.offset)).is_err() {
+            self.read_failed();
+            return;
+        }
+        let mut buffer = [0_u8; 8192];
+        let spent =
+            |remaining| remaining == 0 || until.is_some_and(|until| Instant::now() >= until);
+        while !spent(*remaining) && self.offset < len {
+            let take = buffer
+                .len()
+                .min(*remaining)
+                .min((len - self.offset) as usize);
+            let n = match file.read(&mut buffer[..take]) {
+                Ok(0) | Err(_) => {
+                    self.read_failed();
+                    warn(out, "stream read failed");
+                    break;
+                }
+                Ok(n) => n,
+            };
+            *remaining -= n;
+            let chunk_start = self.offset;
+            self.offset += n as u64;
+            for (index, &byte) in buffer[..n].iter().enumerate() {
+                if byte == b'\n' {
+                    if self.skipping && self.jump_skip {
+                        // The cut fell inside this record. Let the backwards
+                        // search read it whole instead of losing it.
+                        if self.bootstrap_from.is_some() {
+                            self.bootstrap_from = Some(chunk_start + index as u64 + 1);
+                        }
+                        self.jump_skip = false;
+                    } else if !self.skipping && !self.partial.is_empty() {
+                        let line = std::mem::take(&mut self.partial);
+                        let record_start = chunk_start + index as u64 - line.len() as u64;
+                        let is_new = self.baseline_end.is_some_and(|end| record_start >= end);
+                        self.record(&line, is_new, out);
+                    }
+                    self.partial.clear();
+                    self.skipping = false;
+                } else if !self.skipping {
+                    if self.partial.len() < MAX_LINE {
+                        self.partial.push(byte);
+                    } else {
+                        self.partial.clear();
+                        self.skipping = true;
+                        self.state.invalid = true;
+                        warn(out, "oversized stream record skipped; coverage is partial");
+                    }
+                }
+            }
+            self.tail.extend(chunk_start, &buffer[..n]);
         }
     }
 
@@ -4240,7 +4317,7 @@ impl Stream {
         // larger than the bootstrap tail, and tail validation may leave less
         // than one record's allowance this cycle. Preserve its partial bytes
         // across cycles instead of discarding it as an old-history backlog.
-        if len.saturating_sub(self.offset) <= budget.remaining.max(MAX_RECORD + 1) as u64 {
+        if fits(len.saturating_sub(self.offset), budget) {
             return None;
         }
         let span = budget.remaining.min(RECENT_BYTES) as u64;
@@ -4268,6 +4345,16 @@ impl Stream {
         );
         Some(start)
     }
+    /// Keeps only the sum of the oldest call. Records repeat a call at once,
+    /// or after a compaction, which makes it a copy.
+    fn forget_oldest(&mut self) {
+        let oldest = self.messages.iter().min_by_key(|(_, call)| call.order);
+        let oldest = oldest.map(|(id, _)| id.clone());
+        if let Some(call) = oldest.and_then(|id| self.messages.remove(&id)) {
+            self.forgotten.add(&call.counts);
+        }
+    }
+
     fn record(&mut self, line: &[u8], after_baseline: bool, out: &mut ProviderResult) {
         match self.kind {
             StreamKind::RootTranscript | StreamKind::Transcript => {
@@ -4289,6 +4376,7 @@ impl Stream {
                 // A compaction replaces the conversation: the newest assistant
                 // call before it no longer describes the current context.
                 if let Some(post) = record.compaction_tokens() {
+                    self.newest_at = self.newest_at.max(at);
                     self.message_order = self.message_order.saturating_add(1);
                     self.compaction = Some(Reading {
                         tokens: post,
@@ -4320,13 +4408,13 @@ impl Stream {
                 let (Some(id), Some(counts)) = (message.id, message.usage) else {
                     return;
                 };
+                let copy = at.is_some() && at <= self.newest_at;
                 if self.messages.len() >= MAX_MESSAGES && !self.messages.contains_key(&id) {
-                    self.state.invalid = true;
-                    warn(
-                        out,
-                        "assistant message deduplication limit reached; additional usage omitted",
-                    );
-                    return;
+                    // The sum of the forgotten calls can have it already.
+                    if copy {
+                        return;
+                    }
+                    self.forget_oldest();
                 }
                 // Streaming may repeat one message ID (including all 16 content
                 // blocks). Each counter contributes its per-ID maximum once.
@@ -4334,14 +4422,16 @@ impl Stream {
                     counts: Counts::default(),
                     at,
                     order,
+                    copy,
                 });
+                self.newest_at = self.newest_at.max(at);
                 let before = old.counts.output.unwrap_or(0);
                 old.counts.merge(counts);
                 old.at = old.at.max(at);
-                if after_baseline {
-                    self.output_since_start = self
-                        .output_since_start
-                        .saturating_add(old.counts.output.unwrap_or(0).saturating_sub(before));
+                if after_baseline && !old.copy {
+                    let new = old.counts.output.unwrap_or(0).saturating_sub(before);
+                    self.output_since_start = self.output_since_start.saturating_add(new);
+                    self.output_written.add(at, new);
                 }
                 self.state.usage.observed_at_ms = self.state.usage.observed_at_ms.max(at);
             }
@@ -4396,7 +4486,7 @@ impl Stream {
             && !self.identity_unknown
             && self.identity_unknown_len != Some(self.previous_len);
         if !self.messages.is_empty() {
-            let mut sum = Counts::default();
+            let mut sum = self.forgotten.clone();
             for value in self.messages.values() {
                 sum.add(&value.counts);
             }
@@ -4430,6 +4520,8 @@ impl Stream {
         }
         if !matches!(self.kind, StreamKind::Journal) {
             data.usage.output_since_start = Some(self.output_since_start);
+            let told = self.state.complete && !data.interrupted;
+            data.output_written = told.then(|| self.output_written.clone());
         }
         data
     }
@@ -4567,6 +4659,8 @@ struct MessageUsage {
     counts: Counts,
     at: Option<u64>,
     order: u64,
+    /// Its output was counted under another ID, or before the first read.
+    copy: bool,
 }
 #[derive(Clone, Default, Deserialize)]
 struct Counts {
@@ -5616,7 +5710,7 @@ mod tests {
         );
         // A record over the journal limit still makes the journal unusable.
         let huge = json!({"type":"result","key":"v2:done","agentId":"done",
-            "result":"x".repeat(MAX_JOURNAL_RECORD)});
+            "result":"x".repeat(MAX_LINE)});
         f.unsummarized(
             "wf_big-001",
             &format!("{LAUNCHED}{}{huge}\n{}", started("done"), started("live")),
@@ -6311,6 +6405,16 @@ mod tests {
         }
     }
 
+    /// A pass in which the home's allowance is spent, so the stream skips to
+    /// the end of a burst, and the next, which searches what it skipped.
+    fn skip(stream: &mut Stream, path: &Path) {
+        for mut startup in [history_budget(0), roomy_startup()] {
+            let out = &mut ProviderResult::default();
+            stream.update_scoped(path, &mut small_share(), &mut startup, out);
+        }
+        assert!(stream.bootstrap_from.is_none(), "the search completed");
+    }
+
     #[test]
     fn a_skip_never_exports_readings_taken_before_it_while_its_search_waits() {
         // A stream that was never evicted, for members and roots alike: its
@@ -6393,8 +6497,7 @@ mod tests {
                     &path,
                     &with_effort(call(replayed_id, 2000, "older-model", 100), "low"),
                 );
-                stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-                assert!(stream.bootstrap_from.is_none(), "the search completed");
+                skip(&mut stream, &path);
                 let data = stream.data();
                 assert!(data.history_omitted);
                 assert_eq!(data.usage.context_tokens, Some(777), "{replayed_id}");
@@ -6440,8 +6543,7 @@ mod tests {
             assert_eq!(pending.model, None);
             assert_eq!(pending.effort, None);
             assert_eq!(pending.usage.context_tokens, None);
-            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-            assert!(stream.bootstrap_from.is_none(), "the search completed");
+            skip(&mut stream, &path);
             let done = stream.data();
             assert_eq!(done.model.as_deref(), Some("newest-model"));
             assert_eq!(done.usage.context_tokens, Some(1410));
@@ -6498,8 +6600,7 @@ mod tests {
                 record_start < floor && floor <= record_start + half as u64,
                 "layout"
             );
-            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-            assert!(stream.bootstrap_from.is_none(), "the search completed");
+            skip(&mut stream, &path);
             let data = stream.data();
             assert!(data.history_omitted);
             assert_eq!(data.usage.context_tokens, None);
@@ -6532,8 +6633,7 @@ mod tests {
             let mut burst: Vec<String> = (0..72).map(|i| filler(5000 + i, 60 * 1024)).collect();
             burst.push(call("olde", 2000, "older-model", 200));
             append(&path, &burst.concat());
-            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-            assert!(stream.bootstrap_from.is_none(), "the search completed");
+            skip(&mut stream, &path);
             let data = stream.data();
             assert!(data.history_omitted);
             assert_eq!(data.usage.context_tokens, None);
@@ -7481,11 +7581,266 @@ mod tests {
         );
     }
 
+    /// A call, a millisecond after the one before it in the test: no two of a
+    /// session are of the same moment.
     fn assistant(id: &str, input: u64) -> String {
+        thread_local!(static AT: std::cell::Cell<u64> = const { std::cell::Cell::new(2000) });
+        let at = AT.with(|at| at.replace(at.get() + 1));
         format!(
             "{}\n",
-            json!({"type":"assistant","timestamp":2000,"message":{"id":id,"model":"synthetic-model","content":[{"type":"text","text":"ignored"}],"usage":{"input_tokens":input,"cache_read_input_tokens":20,"cache_creation_input_tokens":50,"output_tokens":10}}})
+            json!({"type":"assistant","timestamp":at,"message":{"id":id,"model":"synthetic-model","content":[{"type":"text","text":"ignored"}],"usage":{"input_tokens":input,"cache_read_input_tokens":20,"cache_creation_input_tokens":50,"output_tokens":10}}})
         )
+    }
+
+    /// What a row wrote in the hour before the last of `passes`, and in all
+    /// since the first. Each has its minute and what was appended before it.
+    fn wrote(passes: &[(u64, String)]) -> (Option<u64>, Option<u64>) {
+        let f = Fixture::new();
+        let path = transcript(&f, &[]);
+        let mut collector = ClaudeCollector::new();
+        let mut row = crate::output::Output::default();
+        let mut since_start = None;
+        for (minute, lines) in passes {
+            let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            file.write_all(lines.as_bytes()).unwrap();
+            let result = f.collect(&mut collector);
+            let written = result.output_written.get(&result.agents[0].id);
+            row.read(written, minute * 60_000);
+            since_start = result.agents[0].usage.output_since_start;
+        }
+        (row.is_counted().then(|| row.hour(0).tokens), since_start)
+    }
+
+    fn call_at(id: &str, minute: u64) -> String {
+        call(id, minute * 60_000, "synthetic-model", 10)
+    }
+
+    /// A record dates the output it reports, however late a pass reads it.
+    /// One without a time was written since the reading before. Half a record
+    /// is no reading.
+    #[test]
+    fn a_record_dates_the_output_it_reports() {
+        let new = call_at("new", 190);
+        let undated = new.replace("\"timestamp\":11400000,", "");
+        assert_ne!(new, undated);
+        let half = |line: &str| line[..40].to_owned();
+        for (passes, tokens) in [
+            (vec![], None),
+            (vec![(191, String::new())], Some(0)),
+            (vec![(191, call_at("late", 110) + &new)], Some(10)),
+            (vec![(190, String::new()), (191, undated)], Some(10)),
+            (vec![(191, half(&new))], None),
+            (vec![(191, half(&new)), (192, new[40..].into())], Some(10)),
+        ] {
+            let passes = [vec![(100, call_at("first", 10))], passes].concat();
+            assert_eq!(wrote(&passes).0, tokens, "{passes:?}");
+        }
+    }
+
+    /// A compaction writes old calls again after the newest one, under the
+    /// same ID or another. However many they are, that takes nothing from the
+    /// newest, whether or not a pass read it before.
+    #[test]
+    fn a_compaction_leaves_the_newest_output_in_its_minute() {
+        let new = call_at("new", 400);
+        for (calls, name, one_minute) in [
+            (1, "a", None),
+            (1, "b", None),
+            (256, "a", None),
+            (256, "b", None),
+            // Too many for the first read, and in the hour before it.
+            (55, "a", Some(390)),
+            (55, "b", Some(390)),
+        ] {
+            let old = |name: &str| -> String {
+                let call = |n| call_at(&format!("{name} {n}"), one_minute.unwrap_or(n));
+                (1..=calls).map(call).collect()
+            };
+            let first = (399, old("a") + &filler(398 * 60_000, 52 * 1024));
+            let compacted = boundary(401 * 60_000, 9_000) + &old(name) + &new;
+            let ten = (Some(10), Some(10));
+            let once = [first.clone(), (402, new.clone() + &compacted)];
+            assert_eq!(wrote(&once), ten, "{calls} {name}");
+            let twice = [first.clone(), (400, new.clone()), (402, compacted)];
+            assert_eq!(wrote(&twice), ten, "{calls} {name}");
+            // No call came before it that TTAM read.
+            let alone = [first, (402, boundary(401 * 60_000, 9_000) + &old(name))];
+            assert_eq!(wrote(&alone), (Some(0), Some(0)), "{calls} {name}");
+        }
+    }
+
+    /// A call counts once, also where a compaction writes it again under
+    /// another ID, whether or not a pass read it before, and where so much
+    /// came at once that no pass read the compaction's boundary.
+    #[test]
+    fn a_copy_under_another_id_counts_nothing() {
+        let first = (399, call_at("first", 398));
+        let two = |a, b| call_at(a, 400) + &call_at(b, 401);
+        for burst in [0, CYCLE_BYTES] {
+            let burst: String = (0..burst / (40 * 1024) + 1)
+                .map(|_| filler(402 * 60_000, burst.min(40 * 1024)))
+                .collect();
+            let copies = boundary(402 * 60_000, 9_000) + &burst + &two("c", "d");
+            let new = call_at("new", 403);
+            for (passes, tokens) in [
+                (vec![(401, two("a", "b")), (403, copies.clone())], 20),
+                (vec![(401, two("a", "b")), (403, copies.clone() + &new)], 30),
+                (
+                    vec![
+                        (401, two("a", "b")),
+                        (402, copies.clone()),
+                        (403, copies.clone() + &new),
+                    ],
+                    30,
+                ),
+                (vec![(403, two("a", "b") + &copies + &new)], 30),
+            ] {
+                let passes = [vec![first.clone()], passes].concat();
+                let said = wrote(&passes);
+                assert_eq!(said, (Some(tokens), Some(tokens)), "{}", burst.len());
+            }
+        }
+        // Nor where TTAM skips the calls, or the compaction's boundary.
+        let long = filler(401 * 60_000, 40 * 1024).repeat(2);
+        let boundary = boundary(402 * 60_000, 9_000);
+        for (read, skipped, counted) in [
+            (String::new(), two("a", "b") + &long + &boundary, 0),
+            (two("a", "b"), boundary + &long, 20),
+        ] {
+            for (new, tokens) in [(String::new(), 0), (call_at("new", 403), 10)] {
+                let tmp = tempfile::tempdir().unwrap();
+                let path = tmp.path().join("transcript.jsonl");
+                fs::write(&path, &first.1).unwrap();
+                let mut stream = Stream::new(StreamKind::RootTranscript);
+                for lines in [&read, ""] {
+                    let out = &mut ProviderResult::default();
+                    stream.update(&path, &mut Budget::default(), out);
+                    append(&path, lines);
+                }
+                stream.output_written = Written::default();
+                append(&path, &(skipped.clone() + &two("c", "d") + &new));
+                skip(&mut stream, &path);
+                let data = stream.data();
+                assert_eq!(data.usage.output_since_start, Some(counted + tokens));
+                // And nobody knows how much was in it.
+                let hour = data.output_written.unwrap().hour(403 * 60_000);
+                assert_eq!(hour, (tokens, Some(0)));
+            }
+        }
+    }
+
+    /// Nor does anybody know what came before a stream that begins anew.
+    #[test]
+    fn a_transcript_read_anew_begins_the_hour_anew() {
+        let f = Fixture::new();
+        let path = transcript(&f, &[call_at("first", 398)]);
+        let mut collector = ClaudeCollector::new();
+        let mut row = crate::output::Output::default();
+        let mut pass = |collector: &mut ClaudeCollector, minute: u64, call| {
+            append(&path, &call_at(call, minute));
+            let result = f.collect(collector);
+            let at = minute * 60_000;
+            row.read(result.output_written.get(&result.agents[0].id), at);
+            let from = crate::output::hour_from([&row].into_iter(), at);
+            (row.hour(from.unwrap_or(0)).tokens, from)
+        };
+        assert_eq!(pass(&mut collector, 400, "a"), (0, None));
+        assert_eq!(pass(&mut collector, 401, "b"), (10, None));
+        collector.streams.clear();
+        let anew = Some(403 * 60_000);
+        assert_eq!(pass(&mut collector, 403, "c"), (0, anew));
+        assert_eq!(pass(&mut collector, 404, "d"), (10, anew));
+    }
+
+    /// However many calls a session makes while TTAM runs, each counts, and
+    /// once, also one that another began before its last record, and the
+    /// oldest that a compaction writes again.
+    #[test]
+    fn a_call_counts_after_thousands_of_others() {
+        let calls = MAX_MESSAGES as u64 + 10;
+        let whole = |n: u64| call(&n.to_string(), 400 * 60_000 + n, "synthetic-model", 10);
+        let part = |n| whole(n).replace("\"output_tokens\":10", "\"output_tokens\":4");
+        let rest = (0..calls).map(|n| part(n + 1) + &whole(n));
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("transcript.jsonl");
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut update = |lines: String| {
+            append(&path, &lines);
+            let out = &mut ProviderResult::default();
+            stream.update(&path, &mut Budget::default(), out);
+            assert!(stream.messages.len() <= MAX_MESSAGES);
+            stream.data().usage
+        };
+        let output = |usage: &Usage| (usage.output_since_start, usage.output_tokens);
+        fs::write(&path, "").unwrap();
+        assert_eq!(output(&update(call_at("first", 398))), (Some(0), Some(10)));
+        let all = update(part(0) + &rest.collect::<String>());
+        let tokens = 10 * calls + 4;
+        assert_eq!(output(&all), (Some(tokens), Some(10 + tokens)));
+        let again: String = (1..4).map(whole).collect();
+        let compacted = update(boundary(500 * 60_000, 9_000) + &again);
+        let totals = |usage: &Usage| {
+            [
+                usage.input_tokens,
+                usage.output_tokens,
+                usage.cache_read_tokens,
+                usage.cache_write_tokens,
+            ]
+        };
+        assert_eq!(totals(&compacted), totals(&all));
+        assert_eq!(output(&compacted), output(&all));
+        let next = update(call_at("next", 501));
+        assert_eq!(output(&next), (Some(tokens + 10), Some(20 + tokens)));
+    }
+
+    /// A tool can return more between two passes than a stream's share of
+    /// one, and a call can write as much.
+    #[test]
+    fn a_large_result_hides_no_call() {
+        let first = (399, call_at("first", 398));
+        let result = |kib: usize| filler(400 * 60_000, kib * 1024);
+        for between in [
+            result(80),
+            result(900),
+            // Longer than any line that TTAM keeps.
+            result(3000),
+            result(20).repeat(100),
+        ] {
+            let added = call_at("a", 400) + &between + &call_at("b", 401);
+            let said = wrote(&[first.clone(), (402, added)]);
+            assert_eq!(said, (Some(20), Some(20)), "{}", between.len());
+        }
+        let write = call_at("a", 400).replace("ignored", &"x".repeat(200 * 1024));
+        let said = wrote(&[first, (402, write + &call_at("b", 401))]);
+        assert_eq!(said, (Some(20), Some(20)));
+    }
+
+    /// Nor does a copy of a call that the first reading did not read, for the
+    /// length of what came after it.
+    #[test]
+    fn a_copy_of_a_call_before_the_first_reading_counts_nothing() {
+        let at = |second: u64| 400 * 60_000 + second * 1000;
+        let line = |id: &str, second| call(id, at(second), "synthetic-model", 10);
+        let long = |second| filler(at(second), 40 * 1024).repeat(2);
+        let calls = line("a", 1) + &line("b", 2);
+        let compaction = boundary(at(4), 9_000);
+        for start in [
+            calls.clone() + &long(3),
+            calls.clone() + &compaction + &long(5),
+            // Further back than it looks.
+            calls.clone() + &long(3).repeat(55),
+            // Only the compaction, which it looks back for, is newer.
+            calls.clone() + &compaction + &long(1),
+        ] {
+            for id in ["b", "c"] {
+                let copy = line(id, 2);
+                let new = line("new", 7);
+                for (added, tokens) in [(copy.clone(), 0), (copy + &new, 10)] {
+                    let said = wrote(&[(400, start.clone()), (400, added)]);
+                    assert_eq!(said, (Some(tokens), Some(tokens)), "{id}: {start:.400}");
+                }
+            }
+        }
     }
 
     #[test]

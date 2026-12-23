@@ -109,6 +109,8 @@
         "context_source": "agy transcript: input and cache-read tokens of the newest model call",
         "context_observed_at_ms": 1794385750000,
         "output_since_start": 800,
+        "output_last_hour": 800,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": null
       },
       "notes": [
@@ -170,6 +172,8 @@
         "context_source": "newest deduplicated assistant call: input + cache read + cache creation + output",
         "context_observed_at_ms": 1794385798000,
         "output_since_start": 12378,
+        "output_last_hour": 12378,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": []
@@ -229,6 +233,8 @@
         "context_source": "newest deduplicated assistant call: input + cache read + cache creation + output",
         "context_observed_at_ms": 1794385440000,
         "output_since_start": 0,
+        "output_last_hour": 0,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
@@ -290,6 +296,8 @@
         "context_source": "newest deduplicated assistant call: input + cache read + cache creation + output",
         "context_observed_at_ms": 1794385620000,
         "output_since_start": 0,
+        "output_last_hour": 0,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": "documented model table: claude-haiku-5-5 (2026-11)"
       },
       "notes": [
@@ -351,6 +359,8 @@
         "context_source": "newest deduplicated assistant call: input + cache read + cache creation + output",
         "context_observed_at_ms": 1794385760000,
         "output_since_start": 0,
+        "output_last_hour": 0,
+        "output_counted_since_ms": 1794385770000,
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
@@ -416,6 +426,8 @@
         "context_source": null,
         "context_observed_at_ms": null,
         "output_since_start": null,
+        "output_last_hour": null,
+        "output_counted_since_ms": null,
         "context_capacity_source": null
       },
       "notes": [
@@ -478,6 +490,8 @@
         "context_source": "Codex token_count.info.last_token_usage.total_tokens (latest call); timestamp verified against latest persisted turn start",
         "context_observed_at_ms": 1794385750000,
         "output_since_start": 1850,
+        "output_last_hour": 1850,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -544,6 +558,8 @@
         "context_source": null,
         "context_observed_at_ms": null,
         "output_since_start": 0,
+        "output_last_hour": 0,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": null
       },
       "notes": [
@@ -608,6 +624,8 @@
         "context_source": "Codex token_count.info.last_token_usage.total_tokens (latest call); timestamp verified against latest persisted turn start",
         "context_observed_at_ms": 1794383370000,
         "output_since_start": 0,
+        "output_last_hour": 0,
+        "output_counted_since_ms": 1794385710000,
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -670,6 +688,8 @@
         "context_source": "Cursor chat store: the context tokens its root records",
         "context_observed_at_ms": null,
         "output_since_start": null,
+        "output_last_hour": null,
+        "output_counted_since_ms": null,
         "context_capacity_source": "Cursor chat store: the context window its root records"
       },
       "notes": []
@@ -729,6 +749,8 @@
         "context_source": "Grok signals.json: the context at the newest turn's end",
         "context_observed_at_ms": null,
         "output_since_start": null,
+        "output_last_hour": null,
+        "output_counted_since_ms": null,
         "context_capacity_source": "Grok signals.json: the context window at the newest turn's end"
       },
       "notes": []

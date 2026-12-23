@@ -21,6 +21,7 @@ pub mod kill;
 pub mod live_usage;
 pub mod machine;
 pub mod model;
+mod output;
 mod pace;
 pub mod platform;
 pub mod providers;

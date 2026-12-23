@@ -260,7 +260,7 @@ fn rows() -> Vec<Row> {
             last: Some((12 * HOUR, Some("Bash"))),
             up: Some(DAY + 12 * HOUR),
             context: Some((646_000, Some((1_000_000, opus_table)), claude_ctx)),
-            out: None,
+            out: Some(0),
         },
         Row {
             id: "claude-sdk-docs",
@@ -302,7 +302,7 @@ fn rows() -> Vec<Row> {
             last: Some((2 * HOUR, Some("Write"))),
             up: Some(2 * HOUR + 30 * MIN),
             context: Some((12_000, Some((200_000, status_line)), claude_ctx)),
-            out: None,
+            out: Some(0),
         },
         Row {
             id: "claude-dev-72-reader",
@@ -954,6 +954,11 @@ fn set_history(s: &mut Snapshot, now: u64) {
     s.events.clear();
     for agent in &mut s.agents {
         agent.timeline = last_hour(agent, now);
+        agent.usage.output_last_hour = None;
+        agent.usage.output_counted_since_ms = agent
+            .usage
+            .output_since_start
+            .map(|_| opened.max(agent.started_at_ms.unwrap_or(0)));
         let mut push = |at_ms, kind, message| {
             s.events.push(Event {
                 at_ms,
@@ -1014,6 +1019,25 @@ fn set_history(s: &mut Snapshot, now: u64) {
     }
     // Newest first, as the collector stores them.
     s.events.sort_by_key(|event| std::cmp::Reverse(event.at_ms));
+    // A row that worked in the hour wrote its output there. A child row comes
+    // after its parent.
+    for index in (0..s.agents.len()).rev() {
+        let agent = &mut s.agents[index];
+        let Some(out) = agent.usage.output_since_start else {
+            continue;
+        };
+        let worked = agent
+            .timeline
+            .iter()
+            .any(|s| s.activity == Activity::Working);
+        let below = agent.usage.output_last_hour.unwrap_or(0);
+        let wrote = below + if worked { out } else { 0 };
+        agent.usage.output_last_hour = Some(wrote);
+        let parent = agent.parent_id.clone();
+        if let Some(parent) = s.agents.iter_mut().find(|a| Some(&a.id) == parent.as_ref()) {
+            *parent.usage.output_last_hour.get_or_insert(0) += wrote;
+        }
+    }
 }
 
 /// The demo with three more Antigravity accounts, a Cursor and a Grok account
@@ -1679,6 +1703,20 @@ mod tests {
         assert!(!ages.is_empty());
         assert_eq!(live(&later), ages);
         assert!(ages.iter().all(|&age| age < 5 * MIN), "{ages:?}");
+    }
+
+    /// A demo made from another says the same of the rows they share.
+    #[test]
+    fn every_demo_has_the_same_output() {
+        let now = FROZEN_NOW_MS;
+        let first = snapshot_at(now);
+        for s in [with_providers_at(now), wide_at(now), overflow_at(now, 30)] {
+            for was in &first.agents {
+                let is = s.agents.iter().find(|agent| agent.id == was.id);
+                let hour = |agent: &Agent| agent.usage.output_last_hour;
+                assert!(is.is_none_or(|is| hour(is) == hour(was)), "{}", was.name);
+            }
+        }
     }
 
     /// The demo shows nothing that TTAM could not know: no state began before

@@ -163,6 +163,14 @@ pub struct Usage {
     pub context_observed_at_ms: Option<u64>,
     #[serde(with = "crate::wire::safe_opt")]
     pub output_since_start: Option<u64>,
+    /// The output tokens of the last hour that TTAM saw the row and its
+    /// subagents write, those that ended included.
+    #[serde(with = "crate::wire::safe_opt")]
+    pub output_last_hour: Option<u64>,
+    /// Since when TTAM counts the first of them: before that hour, or later
+    /// where it did not see the whole of it.
+    #[serde(with = "crate::wire::safe_opt")]
+    pub output_counted_since_ms: Option<u64>,
     /// Where `context_capacity` came from: a provider measurement (statusline
     /// cache, rollout) or the documented model table. None while unknown.
     pub context_capacity_source: Option<String>,
@@ -1163,6 +1171,9 @@ pub struct ProviderResult {
     /// Previously observed rows whose identity could not be rechecked.
     /// Keep their history without publishing a current observation.
     pub unread_rows: std::collections::HashSet<String>,
+    /// What is new in each row's `Usage::output_since_start`, by row ID, of
+    /// the rows whose records this pass read to their end.
+    pub(crate) output_written: std::collections::HashMap<String, crate::output::Written>,
     /// A bounded read ran out of its budget, or a pass could not read all
     /// it needed, so another cycle may show more.
     pub incomplete: bool,
