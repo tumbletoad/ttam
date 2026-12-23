@@ -1,4 +1,4 @@
-//! The other page of EVENTS. A strip can hide a short pause and the
+//! Pauses in the last hour. A strip can hide a short pause and the
 //! WAITED total cannot distinguish one long wait from several short ones.
 
 use super::*;
@@ -17,9 +17,56 @@ enum End {
     Observed { ago: u64, gap: bool },
 }
 
+/// Elapsed time in the recorded waits. Each agent has at most one
+/// stretch open at a time, so two open waits mean two different agents.
+#[derive(Default)]
+struct Waiting {
+    any: u64,
+    together: u64,
+}
+
+impl Waiting {
+    fn measure(mut changes: Vec<(u64, isize)>) -> Self {
+        changes.sort_unstable();
+        let mut time = Self::default();
+        let mut previous = 0;
+        let mut active = 0;
+        for (at, change) in changes {
+            let elapsed = at - previous;
+            if active > 0 {
+                time.any += elapsed;
+            }
+            if active > 1 {
+                time.together += elapsed;
+            }
+            active += change;
+            previous = at;
+        }
+        time
+    }
+
+    fn summary(&self, width: usize, t: Theme) -> Line<'static> {
+        let line = |one: &'static str, two: &'static str, cells| {
+            Line::from(vec![
+                Span::styled(one, t.s(Role::Dim)),
+                Span::styled(elapsed(self.any, cells), t.s(Role::Yellow)),
+                Span::styled(two, t.s(Role::Dim)),
+                Span::styled(elapsed(self.together, cells), t.s(Role::Yellow)),
+            ])
+        };
+        [("1+ waiting ", " · 2+ at once "), ("waiting ", " · 2+ ")]
+            .into_iter()
+            .map(|(one, two)| line(one, two, 6))
+            .find(|line| line.width() <= width)
+            // Two five-cell times fit even in the smallest table.
+            .unwrap_or_else(|| line("wait ", "  2+ ", 5))
+    }
+}
+
 pub(super) struct List {
     rows: Vec<Pause>,
     waits: usize,
+    waiting: Waiting,
 }
 
 impl List {
@@ -27,6 +74,7 @@ impl List {
         let end = view.s.captured_at_ms;
         let mut rows = Vec::new();
         let mut waits = 0;
+        let mut changes = Vec::new();
         for row in &view.rows {
             let Row::Agent(row) = row else { continue };
             let index = row.index;
@@ -35,7 +83,12 @@ impl List {
             }
             for (kind, from, to, next) in timeline::stretches(&view.s.agents[index], end) {
                 match kind {
-                    Shown::Waiting => waits += 1,
+                    Shown::Waiting => {
+                        waits += 1;
+                        if from < to {
+                            changes.extend([(from, 1), (to, -1)]);
+                        }
+                    }
                     Shown::Suspended => {}
                     _ => continue,
                 }
@@ -54,11 +107,15 @@ impl List {
             }
         }
         rows.sort_unstable_by_key(|row| (std::cmp::Reverse(row.duration), row.end, row.index));
-        Self { rows, waits }
+        Self {
+            rows,
+            waits,
+            waiting: Waiting::measure(changes),
+        }
     }
 
     pub(super) fn height(&self) -> usize {
-        self.rows.len() + 1
+        self.rows.len() + 1 + usize::from(self.waits > 0)
     }
 
     pub(super) fn draw(
@@ -99,15 +156,12 @@ impl List {
             self.rows.iter().map(|row| &view.s.agents[row.index]),
             !filter.is_empty(),
         );
-        let (area, win) = scroll_area(
-            buf,
-            rect,
-            title,
-            Some(table.line(None, view, ctx)),
-            self.rows.len(),
-            scroll,
-            t,
-        );
+        let mut headers = Vec::with_capacity(2);
+        if self.waits > 0 {
+            headers.push(self.waiting.summary(width, t));
+        }
+        headers.push(table.line(None, view, ctx));
+        let (area, win) = scroll_area(buf, rect, title, &headers, self.rows.len(), scroll, t);
         for (i, row) in self.rows[win.start..win.end].iter().enumerate() {
             let line = table.line(Some(row), view, ctx);
             put_line(buf, area.x, area.y + i as u16, width, &line);

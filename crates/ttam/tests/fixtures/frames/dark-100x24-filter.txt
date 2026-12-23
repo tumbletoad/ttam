@@ -1,6 +1,6 @@
   ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
                                                                                                     
- ╭ filter "gpt" · 6 of 17 · Esc clears ───────────────────────────────────────────────────────────╮ 
+ ╭ filter "gpt" · 6 of 17 · Esc clears ──────────────────────────────────────────────── W pauses ─╮ 
  │ STATE           AGENT                         CONTEXT                  LAST ACTIVITY           │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CODEX · codex-work   4 sessions        week  71% 4d     ○ 3h00    host 7700 · 3 threads       │ 

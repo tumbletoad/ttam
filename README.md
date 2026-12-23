@@ -16,7 +16,7 @@ TTAM is an early alpha (0.x): see [Versioning](#versioning).
 
 ```text
   ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00
- ╭────────────────────────────────────────────────────────────────────────────────────────────────╮
+ ╭───────────────────────────────────────────────────────────────────────────────────── W pauses ─╮
  │ STATE           AGENT                               CONTEXT                  LAST ACTIVITY     │
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │
@@ -103,10 +103,11 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
 | `w` | select the next session shown waiting |
+| `W` | pauses in the last hour and how long sessions waited together |
 | `Enter` | full details of the selected session |
 | `/` | filter |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE |
-| `E` | all events, then Tab for the longest waits and stops in the last hour |
+| `E` | all events. Tab switches between events and pauses |
 | `U` | every usage window with its source |
 | `R` | agent hosts and helpers by CPU or memory, Tab to switch |
 | `C` | all coverage notes, gaps first |

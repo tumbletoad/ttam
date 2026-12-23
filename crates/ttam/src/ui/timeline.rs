@@ -215,7 +215,7 @@ impl Timeline {
 
     /// What the table's sessions did together, in at most `width` cells, and in
     /// the long form only where that leaves `spare` of them.
-    pub(super) fn summary(&self, width: usize, spare: usize, t: Theme) -> Vec<Seg> {
+    pub(super) fn summary(&self, width: usize, spare: usize, pauses: bool, t: Theme) -> Vec<Seg> {
         let dim = |text: &str| seg(text, t.s(Role::Dim));
         let Ok([sessions, worked, waited]) = <[Seg; 3]>::try_from(self.total.clone()) else {
             return vec![];
@@ -223,6 +223,9 @@ impl Timeline {
         let short = vec![dim("worked "), worked, dim(" · waited "), waited];
         let mut long = vec![dim("last hour · "), sessions, dim(" ")];
         long.extend(short.iter().cloned());
+        if pauses && width_of(&long) + tw(" · W pauses") <= width {
+            long.extend([dim(" · "), seg("W", t.bold(Role::Bright)), dim(" pauses")]);
+        }
         let mut forms = [(long, spare), (short, 0)].into_iter();
         let fits = forms.find(|(form, spare)| width_of(form) + spare <= width);
         fits.map(|(form, _)| form).unwrap_or_default()
@@ -446,7 +449,9 @@ mod tests {
         );
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
         let lines = drawn(&s, &mut UiState::new(), 165, 10);
-        assert!(lines[0].starts_with("╭ last hour · 1 session worked 24m · waited 15m ─"));
+        assert!(
+            lines[0].starts_with("╭ last hour · 1 session worked 24m · waited 15m · W pauses ─")
+        );
         let heads =
             "60m            45m            30m            15m         now   WORKED   WAITED │";
         assert!(lines[1].ends_with(heads), "{}", lines[1]);
@@ -487,7 +492,7 @@ mod tests {
         let s = did(&[(Activity::Unknown, 60)]);
         assert!(row(&s).ends_with("?????        ?        ?"), "{}", row(&s));
         let lines = drawn(&s, &mut UiState::new(), 165, 10);
-        assert!(lines[0].contains("1 session worked ? · waited ? ─"));
+        assert!(lines[0].contains("1 session worked ? · waited ? · W pauses ─"));
     }
 
     /// The table calls a subagent quiet that says nothing for 15 minutes, so

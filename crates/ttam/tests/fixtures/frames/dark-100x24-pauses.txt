@@ -11,9 +11,9 @@
  │ ⠏ working  4m      └─ scout · scan fixtures         ━━━━━   18k   9% +900      1s  Grep        │ 
  │ ◆ waiting 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │ 
  │ ◆ waiting 28m   dev-72                              ↳ shared 3812               —              │ 
- │ ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ 3h00   host 7700 · 3 threads │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–10 of 21 ↓ ─╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────── 1–9 of 21 ↓ ─╯ 
  ╭ PAUSES · last hour · Tab events · 4 waits, 1 stop · longest first ─────────────────────────────╮ 
+ │ 1+ waiting 36m · 2+ at once 14m                                                                │ 
  │  TIME↓  PAUSE            END  AGENT               AT SCAN    APP     HOST PID  PROJECT         │ 
  │     1h  ‖ suspended     open  notes               suspended  Claude      5120  ~/notes         │ 
  │    28m  ◆ waiting       open  dev-72              waiting    Claude      6001  ~/Dev           │ 
