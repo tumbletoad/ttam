@@ -15,6 +15,6 @@
  │ │  y  kill    any other key  cancel                  │ │ 
  │ ╰────────────────────────────────────────────────────╯ │ 
  │ ▍CODEX · codex-personal     ✗ week 100%  ● 1m          │ 
- │›◆ waiting     Garden planner           80k    ?    50m │ 
+ │›○ idle        Garden planner           80k    ?    50m │ 
  ╰───────────────────────────────────────── 5–17 of 21 ↕ ─╯ 
    y  kill   any other key  cancel                ◐ 2 gaps  
