@@ -316,20 +316,22 @@ fn details_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
         .collect()
 }
 
-/// The timeline of each agent of the table, in strips of `cells` cells.
+/// The timeline of each group and agent of the table, in strips of `cells`
+/// cells. A group has none.
 fn timeline_value(view: &View<'_>, cells: usize, t: Theme) -> Value {
     let timeline = timeline::Timeline::of(view, cells, t);
-    let hours = view.rows.iter().filter_map(|row| match row {
-        Row::Agent(row) => timeline.rows.get(&row.index),
-        _ => None,
-    });
-    let hours = hours.map(|hour| {
-        json!([
-            segs_value(&hour.strip, t),
-            seg_value(&hour.worked, t),
-            seg_value(&hour.waited, t),
-            seg_value(&hour.wrote, t)
-        ])
+    let hours = view.rows.iter().filter_map(|row| {
+        let (strip, [worked, waited, wrote]) = match row {
+            Row::Group(group) => (Value::Null, timeline.groups.get(&group.home_id)?.each_ref()),
+            Row::Agent(row) => {
+                let hour = timeline.rows.get(&row.index)?;
+                let totals = [&hour.worked, &hour.waited, &hour.wrote];
+                (segs_value(&hour.strip, t), totals)
+            }
+            _ => return None,
+        };
+        let totals = [worked, waited, wrote].map(|total| seg_value(total, t));
+        Some(json!([strip, totals[0], totals[1], totals[2]]))
     });
     json!({
         "axis": timeline::axis(cells),

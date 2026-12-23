@@ -5348,24 +5348,66 @@ fn draw_table(
     scroll_to(&rows, data_lines, &mut state.offset, selected);
     state.viewport = data_lines;
     let win = window(&rows, data_lines, state.offset);
-    let lefts = group_lefts(
-        view,
-        |g, form| group_heading(g, form.sessions, form.subagents, t),
-        |g, left| title_room(view, g, left, &plan, width, t),
-        // Beside none of its values, a host's label says least.
-        (
-            width,
-            HOST_COLUMNS.iter().all(|&col| plan.span(col).is_none()),
-        ),
-        at_ms,
-        t,
-    );
+    // Beside none of its values, a host's label says least.
+    let labels_go = HOST_COLUMNS.iter().all(|&col| plan.span(col).is_none());
+    let lefts = |width| {
+        let lefts = group_lefts(
+            view,
+            |g, form| group_heading(g, form.sessions, form.subagents, t),
+            |g, left| title_room(view, g, left, &plan, width, t),
+            (width, labels_go),
+            at_ms,
+            t,
+        );
+        (lefts, width)
+    };
+    // Whether every group line has its heading, its usage with the reset and
+    // its shared host's label.
+    let whole = |(lefts, width): &(HashMap<&str, GroupLeft>, usize)| {
+        let mut groups = rows.iter().filter_map(|row| match row {
+            Row::Group(group) => Some(group),
+            _ => None,
+        });
+        groups.all(|group| {
+            let left = &lefts[group.home_id.as_str()];
+            let host = group.hosts.first().copied().filter(|_| left.label);
+            let host = (group.provider, host);
+            let placed = host_line(view, left.segs.clone(), host, &plan, *width, t);
+            let cells = |piece| {
+                let placed = placed.iter().find(|placed| placed.piece == piece);
+                placed.map_or(0, |placed| placed.width)
+            };
+            let labelled = group.hosts.is_empty() || cells(Piece::Label) > 0;
+            left.whole && labelled && cells(Piece::Title) >= width_of(&left.segs)
+        })
+    };
+    // In a window with WROTE the totals of a group's hour stand under WORKED,
+    // WAITED and WROTE. They take no line's room where the table has CPU, MEM
+    // or PID, before which a shared host's line ends. Else they need whole
+    // lines beside them.
+    let before = plan.span(Col::Wrote).and(plan.span(Col::Worked));
+    let beside = before.map(|(x, _)| lefts(x.saturating_sub(plan.gap)));
+    let beside = beside.filter(|beside| !labels_go || whole(beside));
+    let totals = plan.hour.as_ref().filter(|_| beside.is_some());
+    let (lefts, left_width) = beside.unwrap_or_else(|| lefts(width));
     let mut draw_group = |buf: &mut Buffer, y: u16, g: &GroupRow| {
         let left = lefts[g.home_id.as_str()].clone();
         state.usage_drawn |= left.usage;
         let host = g.hosts.first().copied().filter(|_| left.label);
-        let at = (inner.x, y, width);
+        let at = (inner.x, y, left_width);
         draw_host_line(buf, at, view, left.segs, (g.provider, host), &plan, t);
+        let rest = inner.x + left_width as u16;
+        put(buf, rest, y, width - left_width, vec![], Align::Left);
+        let totals = totals.and_then(|hour| hour.groups.get(&g.home_id));
+        for (col, total) in timeline::Timeline::TOTALS
+            .into_iter()
+            .zip(totals.into_iter().flatten())
+        {
+            if let Some((x, width)) = plan.span(col) {
+                let x = inner.x + x as u16;
+                put(buf, x, y, width, vec![total.clone()], Align::Right);
+            }
+        }
     };
     let mut y = inner.y + 2;
     if let Some(group) = win.sticky
@@ -5379,7 +5421,7 @@ fn draw_table(
             Row::Group(g) => draw_group(buf, y, g),
             Row::Host(provider, host) => draw_host_line(
                 buf,
-                (inner.x, y, width),
+                (inner.x, y, left_width),
                 view,
                 vec![],
                 (*provider, Some(*host)),
@@ -5514,6 +5556,8 @@ struct GroupLeft {
     segs: Vec<Seg>,
     /// It has the usage of its home's account.
     usage: bool,
+    /// It has that, if any, with the time until the reset.
+    whole: bool,
     /// The label of its shared host stands after it, where there is room.
     label: bool,
 }
@@ -5589,9 +5633,10 @@ fn group_lefts<'v>(
             ..names
         });
     }
-    let without = |group: &GroupRow| GroupLeft {
+    let without = |group: &GroupRow, usage: &Option<_>| GroupLeft {
         segs: heading(group, &full),
         usage: false,
+        whole: usage.is_none(),
         label: true,
     };
     let lay = |form: &Form, host: HostLine| {
@@ -5614,6 +5659,7 @@ fn group_lefts<'v>(
                     let left = GroupLeft {
                         segs: left,
                         usage: true,
+                        whole: form.reset,
                         label: host != HostLine::NoLabel,
                     };
                     lines.push((group.home_id.as_str(), left));
@@ -5623,7 +5669,7 @@ fn group_lefts<'v>(
                     return None;
                 }
             }
-            lines.push((group.home_id.as_str(), without(group)));
+            lines.push((group.home_id.as_str(), without(group, usage)));
         }
         // A note crowded out by a shared host must not lower the threshold
         // for ordinary usage on other lines. It also governs live queries.
@@ -5644,9 +5690,9 @@ fn group_lefts<'v>(
             .or_else(|| first(&forms, HostLine::NoUsage))
     });
     laid.unwrap_or_else(|| {
-        groups
-            .iter()
-            .map(|group| (group.home_id.as_str(), without(group)))
+        let lines = groups.iter().zip(&usages);
+        lines
+            .map(|(group, usage)| (group.home_id.as_str(), without(group, usage)))
             .collect()
     })
     .into_iter()
@@ -11079,7 +11125,7 @@ mod tests {
     fn a_group_line_keeps_its_usage_in_a_wider_window() {
         let s = demo();
         for timeline in [false, true] {
-            let mut first = [None; 5];
+            let mut first = [None; 7];
             for width in 30..=130 {
                 let mut state = UiState::new();
                 state.timeline = timeline;
@@ -11094,6 +11140,9 @@ mod tests {
                     shows("ANTIGRAVITY", "30%"),
                     shows("codex-work", "71%"),
                     shows("codex-work", "host 7700"),
+                    // What the sessions wrote together in the hour.
+                    shows("CLAUDE", "19k"),
+                    shows("codex-work", "8.7k"),
                 ];
                 for (first, now) in first.iter_mut().zip(now) {
                     *first = first.or(now.then_some(width));
@@ -11101,7 +11150,80 @@ mod tests {
                 }
                 assert_eq!(state.usage_drawn, now[..4].contains(&true), "{width}");
             }
-            assert_eq!(first, [51, 51, 51, 53, 93].map(Some));
+            let totals = timeline.then_some(125);
+            assert_eq!(first[..5], [51, 51, 51, 53, 93].map(Some));
+            assert_eq!(first[5..], [totals; 2]);
+        }
+    }
+
+    /// The totals of the hour cost no group line a thing, whatever the length
+    /// of its name, and stay in every wider window. A second shared host has
+    /// its label below the first one's.
+    #[test]
+    fn a_groups_totals_take_nothing_from_its_line() {
+        let from = [
+            ("codex-work", true),
+            ("codex-customer-portal-eu", true),
+            ("codex-production-and-integration-east-development", true),
+            ("codex-production-and-integration-east-development", false),
+        ]
+        .map(|(name, usage)| {
+            let mut s = ttam_core::demo::wide_at(NOW);
+            let work = s.agents.iter_mut().filter(|a| a.profile == "codex-work");
+            work.for_each(|agent| agent.profile = name.into());
+            let accounts = &mut s.account_usage;
+            accounts.retain(|account| usage || account.profile != "codex-work");
+            let mut first = None;
+            for width in 110..=260 {
+                let mut state = UiState::new();
+                state.timeline = true;
+                state.filter = "codex".into();
+                let frame = lines(&render(&s, &mut state, width, 40));
+                let title = format!("CODEX · {}", &name[..10]);
+                let group = frame.iter().find(|line| line.contains(&title)).unwrap();
+                let totals = group.trim_end_matches([' ', '│']).ends_with('k');
+                first = first.or(totals.then_some(width));
+                let ends = frame.iter().filter_map(|line| {
+                    let (_, label) = line.split_once(" host ")?;
+                    let label = label.split("  ").next()?.trim_end_matches([' ', '│']);
+                    Some(end_col(line, label))
+                });
+                let ends: Vec<_> = ends.collect();
+                let frame = frame.join("\n");
+                assert_eq!(totals, first.is_some(), "{width}\n{frame}");
+                let below = matches!(ends[..], [one, two] if one == two);
+                assert!(below || !totals, "{width}: {ends:?}\n{frame}");
+            }
+            first.unwrap()
+        });
+        assert_eq!(from, [118, 129, 154, 129]);
+    }
+
+    /// Nor do they cut a long name, or take the usage after it.
+    #[test]
+    fn a_groups_totals_leave_a_long_name_whole() {
+        let name = format!("codex-{}", ["integration"; 7].join("-"));
+        for usage in [true, false] {
+            let mut s = ttam_core::demo::wide_at(NOW);
+            s.account_usage.retain(|_| usage);
+            for agent in &mut s.agents {
+                if agent.profile == "codex-personal" {
+                    agent.profile = name.clone();
+                }
+            }
+            let shown = (110..=180).filter(|&width| {
+                let mut state = UiState::new();
+                state.timeline = true;
+                state.filter = "garden".into();
+                let frame = lines(&render(&s, &mut state, width, 30));
+                let line = frame.iter().find(|line| line.contains("CODEX · codex-"));
+                let line = line.unwrap();
+                let totals = line.contains(" 10m ");
+                let whole = line.contains(&name) && (!usage || line.contains("100% 5d"));
+                assert!(!totals || whole, "{width}: {line}");
+                totals
+            });
+            assert!((1..70).contains(&shown.count()));
         }
     }
 

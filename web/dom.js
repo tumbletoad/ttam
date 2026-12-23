@@ -643,12 +643,13 @@ export function createDom(doc, at) {
             // The browser cuts a long name: the title keeps it whole.
             name.title = textOf(line.name.slice(1));
             const { strip: hour, worked, waited, wrote } = line;
-            if (hour === null || worked === undefined || waited === undefined || wrote === undefined) {
+            const totals = totalsOf("td", [[worked], [waited], [wrote]]);
+            if (hour === null) {
               // Not over the totals, which a narrow pane leaves out.
               name.setAttribute("colspan", "2");
-              return row("t-group", [name, ...totalsOf("td")]);
+              return row("t-group", [name, ...totals]);
             }
-            return row("t-row", [name, strip("td", hour, hour.spoken), ...totalsOf("td", [[worked], [waited], [wrote]])]);
+            return row("t-row", [name, strip("td", hour, hour.spoken), ...totals]);
           },
         });
       }
