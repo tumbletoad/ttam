@@ -777,6 +777,7 @@ impl CursorCollector {
                 timeline: Vec::new(),
                 evidence: held.evidence.into(),
                 project: None,
+                branch: None,
                 surface: cli.then(|| "cli".into()),
                 surface_source: cli.then(|| {
                     "Cursor CLI process with a chat: no subcommand, or agent, ls or resume".into()

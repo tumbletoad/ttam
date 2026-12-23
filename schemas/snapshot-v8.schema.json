@@ -271,6 +271,7 @@
         "timeline",
         "evidence",
         "project",
+        "branch",
         "surface",
         "surface_source",
         "model",
@@ -328,6 +329,10 @@
         },
         "evidence": { "type": "string", "description": "Why the row is shown." },
         "project": { "$ref": "#/$defs/NullableString" },
+        "branch": {
+          "$ref": "#/$defs/NullableString",
+          "description": "The Git branch that project has checked out."
+        },
         "surface": {
           "$ref": "#/$defs/NullableString",
           "description": "Where the session runs, for example cli, t3-code, exec or app-server."

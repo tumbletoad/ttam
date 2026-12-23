@@ -259,6 +259,8 @@ pub struct Agent {
     pub timeline: Vec<Stretch>,
     pub evidence: String,
     pub project: Option<String>,
+    /// The Git branch that `project` has checked out.
+    pub branch: Option<String>,
     /// Where the session runs, for example `cli`, `t3-code` or `app-server`.
     pub surface: Option<String>,
     /// The evidence that named `surface`, and None whenever `surface` is
