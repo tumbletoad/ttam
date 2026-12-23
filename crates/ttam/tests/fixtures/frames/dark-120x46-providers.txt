@@ -33,8 +33,8 @@
  │                                                                                                                    │ 
  │ ▍GROK   1 session                                        week  22% 5d     ● 0m                                     │ 
  │ ⠏ working  2m   Draft the release notes             grok-build·high     ━━━━━   24k   9%           1s              │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ EVENTS · 17 more · E ──────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ ╰───────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources ─╯ 
+ ╭ EVENTS · 17 more ──────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                          │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                            │ 
  │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                                           │ 
@@ -42,5 +42,5 @@
  │   9m  ▼  Antigravity · Draft the tile format notes ended                                                           │ 
  │  10m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                                    │ 
  │  12m  ◆  Claude · sonnet-5.5·med · sdk-docs-6f waiting                                                             │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  u usage  s settings  ? help                ◐ 2 gaps  
+ ╰───────────────────────────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
+  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  u usage  s settings  ? help                C 2 gaps  
