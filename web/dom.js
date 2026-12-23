@@ -5,6 +5,7 @@
 // and a text selection are not disturbed by the 1 s tick.
 import { providerRole } from "./agents.js";
 import { tabStop } from "./selection.js";
+import { COLUMNS as PAUSE_COLUMNS } from "./pauses.js";
 import { STRIPS, axis } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -97,6 +98,10 @@ function setHidden(node, hidden) {
  * @property {HTMLElement} timelineTitle
  * @property {HTMLElement} timeline
  * @property {HTMLElement} timelineLegend
+ * @property {HTMLElement} pausesPane
+ * @property {HTMLElement} pausesTitle
+ * @property {HTMLElement} pausesHead
+ * @property {HTMLElement} pauses
  * @property {HTMLElement} helpersPane
  * @property {HTMLElement} helpersTitle
  * @property {HTMLElement} helpers
@@ -200,6 +205,12 @@ export function createDom(doc, at) {
   let timeline = new Map();
   /** @type {Shown} */
   let timelineLegend = new Map();
+  /** @type {Shown} */
+  let pausesTitle = new Map();
+  /** @type {Shown} */
+  let pausesHead = new Map();
+  /** @type {Shown} */
+  let pauses = new Map();
   /** @type {Shown} */
   let helpersTitle = new Map();
   /** @type {Shown} */
@@ -661,6 +672,43 @@ export function createDom(doc, at) {
     );
   }
 
+  /** @param {Text["pauses"]} text */
+  function writePauses(text) {
+    setHidden(at.pausesPane, text === null);
+    pausesTitle = titled(at.pausesTitle, pausesTitle, text?.title ?? []);
+    pausesHead = titled(at.pausesHead, pausesHead, text?.head ?? []);
+    /** @param {(column: typeof PAUSE_COLUMNS[number], index: number) => HTMLElement} cell */
+    const row = (cell) => {
+      const node = element("tr", "pause");
+      node.replaceChildren(...PAUSE_COLUMNS.map(cell));
+      return node;
+    };
+    /** @type {Child[]} */
+    const children = (text?.rows ?? []).map(({ key, cells }) => ({
+      key,
+      said: JSON.stringify(cells),
+      make: () =>
+        row(({ id, align }, index) => {
+          const segs = cells[index] ?? [];
+          const node = holding(id === "agent" ? "th" : "td", `cell p-${id} a-${align}`, segs);
+          if (id === "agent") node.setAttribute("scope", "row");
+          // The browser cuts a long name or path: the title keeps it whole.
+          if (id === "agent" || id === "project") node.title = textOf(segs);
+          return node;
+        }),
+    }));
+    if (children.length > 0) {
+      const make = () =>
+        row(({ id, label, align }) => {
+          const node = holding("th", `cell p-${id} a-${align}`, [[label, id === "time" ? "accent" : "subtle", "bold"]]);
+          node.setAttribute("scope", "col");
+          return node;
+        });
+      children.unshift({ key: "head", said: "", make });
+    }
+    pauses = sync(at.pauses, pauses, children);
+  }
+
   /** @param {Text} text */
   function writeCards(text) {
     setHidden(at.eventsPane, text.events === null);
@@ -757,6 +805,7 @@ export function createDom(doc, at) {
       writeDetails(text.details);
       writeCards(text);
       writeTimeline(text.timeline);
+      writePauses(text.pauses);
       writeHelp(text.help);
     },
     /** The element of an agent row, to give it the keyboard's focus. @param {string} id */

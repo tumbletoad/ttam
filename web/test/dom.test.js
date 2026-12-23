@@ -119,7 +119,7 @@ class Element {
   }
 }
 
-const PLACES = ["barLeft", "barRight", "agents", "pane", "planPane", "plan", "detailsPane", "detailsTitle", "details", "eventsPane", "eventsTitle", "events", "timelinePane", "timelineTitle", "timeline", "timelineLegend", "helpersPane", "helpersTitle", "helpers", "coveragePane", "coverageTitle", "coverage", "helpPane", "helpTitle", "help"];
+const PLACES = ["barLeft", "barRight", "agents", "pane", "planPane", "plan", "detailsPane", "detailsTitle", "details", "eventsPane", "eventsTitle", "events", "timelinePane", "timelineTitle", "timeline", "timelineLegend", "pausesPane", "pausesTitle", "pausesHead", "pauses", "helpersPane", "helpersTitle", "helpers", "coveragePane", "coverageTitle", "coverage", "helpPane", "helpTitle", "help"];
 
 /** A page of the demo, each snapshot changed by `change`. @param {(snapshot: any) => void} [change] */
 function page(change = () => {}) {
@@ -142,7 +142,7 @@ function page(change = () => {}) {
     change(body.snapshot);
     const line = readSnapshotAnswer(JSON.stringify(body));
     assert.ok(line.ok);
-    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection, false, true), selection, open);
+    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection, false, { timeline: true, pauses: true }), selection, open);
   };
   const blank = () => dom.render(present({ state: "connecting", line: null, setup: setup.value, now_ms: START_MS }, () => 0), NOTHING);
   return { log, at: /** @type {Record<string, Element>} */ (at), show, blank, dom, setup: setup.value };
@@ -415,7 +415,7 @@ for (const at of CELLS.cases) {
     const shown = { ...setup, home: at.home, quiet_after_ms: at.quiet_after_ms };
     const pane = agentsPane(snapshot.value, shown, at.now_ms);
     const ids = pane.rows.flatMap((row) => (row.kind === "agent" ? [row.row_id] : []));
-    const text = { version: "", state: /** @type {const} */ ("live"), status: "", captured: "", bar: topBar(pane.table, shown, at.now_ms, () => 0), pane, plan: null, details: null, events: null, timeline: null, helpers: null, coverage: null, ids, stale: false };
+    const text = { version: "", state: /** @type {const} */ ("live"), status: "", captured: "", bar: topBar(pane.table, shown, at.now_ms, () => 0), pane, plan: null, details: null, events: null, timeline: null, pauses: null, helpers: null, coverage: null, ids, stale: false };
     dom.render(text, NOTHING);
     const lines = drawn.agents.children.slice(1).filter((row) => row.className !== "empty");
     assert.deepEqual(
@@ -630,3 +630,25 @@ test("EVENTS lists newest first, and each COVERAGE mark says its severity", () =
   );
 });
 
+test("PAUSES names its columns and each pause's agent, and an answer keeps the lines that say the same", () => {
+  const { at, show } = page();
+  show(START_MS);
+  assert.equal(at.pausesPane.hidden, false);
+  assert.equal(at.pausesTitle.textContent, "PAUSES · the last hour");
+  assert.equal(at.pausesHead.textContent, "any session waiting 36m · two or more at once 14m · 4 waits, 1 stop");
+  const [head, ...rows] = at.pauses.children;
+  assert.deepEqual(
+    head?.children.map((cell) => [cell.textContent, cell.attributes["scope"]]),
+    ["TIME↓", "PAUSE", "END", "AGENT", "AT SCAN", "APP", "HOST PID", "PROJECT"].map((label) => [label, "col"]),
+  );
+  assert.equal(rows.length, 5);
+  assert.deepEqual(
+    rows[1]?.children.map((cell) => cell.textContent),
+    ["28m", "◆ waiting", "open", "dev-72", "waiting", "Claude", "6001", "~/Dev"],
+  );
+  assert.deepEqual([rows[1]?.children[3]?.attributes["scope"], rows[1]?.children[3]?.title], ["row", "dev-72"]);
+  // The word is read where a phone shows only the mark.
+  assert.deepEqual(rows[1]?.children[1]?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]), [["◆", "true"], [" waiting", undefined]]);
+  show(START_MS, 2);
+  assert.deepEqual(at.pauses.children, [head, ...rows]);
+});
