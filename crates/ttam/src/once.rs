@@ -163,10 +163,15 @@ pub fn print_usage(report: &UsageReport, json: bool, out: &mut dyn Write) -> Res
         write!(
             out,
             "{}",
-            crate::ui::format_usage(&report.account_usage, report.captured_at_ms)
+            crate::ui::format_usage(
+                &report.account_usage,
+                &report.homes,
+                report.captured_at_ms,
+                true,
+            )
         )?;
-        // Stdout keeps one line per account. Coverage gaps that can leave an
-        // account out or unread go to stderr; the JSON report has them all.
+        // Coverage gaps that can leave an account out or unread go to stderr;
+        // the JSON report has them all.
         for d in report
             .diagnostics
             .iter()

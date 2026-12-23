@@ -27,8 +27,8 @@
  │ ○ idle          CLI          Fix the flaky upload t…   ~/Dev/uploader        gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command      ▁▁▁▁  0.0 │ 
  │ ⠸ working  4m   T3 Code      Port the tile cache to…   ~/Projects/atlas      gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command    ▁▂▃▂▃▂  4.6 │ 
  │ ⠧ working  3m                └─ Reviewer · Review t…                         gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command                │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ EVENTS · 17 more · E ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources ─╯ 
+ ╭ EVENTS · 17 more ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                                                                  │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                                                                    │ 
  │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                                                                                   │ 
@@ -36,5 +36,5 @@
  │   9m  ▼  Antigravity · Draft the tile format notes ended                                                                                                   │ 
  │  10m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                                                                            │ 
  │  12m  ◆  Claude · sonnet-5.5·med · sdk-docs-6f waiting                                                                                                     │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit    ↑↓  select    w  waiting    /  filter    p e h c  panes    E  events    u  usage    s  settings    ?  help        ◐ 2 coverage gaps · scan 38 ms  
+ ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
+   q  quit    ↑↓  select    w  waiting    /  filter    p e h c  panes    E  events    u  usage    s  settings    ?  help        C 2 coverage gaps · scan 38 ms  

@@ -494,8 +494,8 @@ function reasonOf(entry, state, atMs) {
   if (state === "expired" || state === "no_account" || state === "sign_in_not_read" || state === "not_shown" || state === "not_used") return unusableText(entry);
   if (entry.observed_at_ms !== null) return null;
   if (state === "refused") {
-    const at = entry.status.retry_at_ms;
-    const parts = [...(at !== null && at >= atMs + 1000 ? [`May ask again in ${age(at - atMs)}`] : []), ...(error === null ? [] : [error])];
+    const at = waitsUntil(entry, atMs);
+    const parts = [...(at === null ? [] : [`May ask again in ${age(at - atMs)}`]), ...(error === null ? [] : [error])];
     return parts.length === 0 ? null : parts.join(" · ");
   }
   if (state === "failed") return error;
@@ -692,14 +692,15 @@ function resetsText(account, atMs) {
   const { reading, error, unavailable } = resets;
   if (reading === null) return error !== null ? `unknown: ${words(error)}` : unavailable !== null ? words(unavailable) : null;
   const end = reading.next_expires_at_ms;
-  let text;
-  if (end !== null && end <= atMs) text = `${reading.available} available when read, one has expired since`;
-  else if (reading.available === 0) text = "none available";
-  else text = `${reading.available} available${end === null ? "" : `, the next expires in ${age(end - atMs)} at ${absoluteUtc(end)}`}`;
-  text += `, read ${age(atMs - reading.observed_at_ms)} ago`;
-  if (error !== null) text += `; refresh failed: ${words(error)}`;
-  else if (unavailable !== null) text += `; now: ${words(unavailable)}`;
-  return text;
+  /** @type {string[]} */
+  const facts = [];
+  if (end !== null && end <= atMs) facts.push(`${reading.available} available when read`, "one has expired since");
+  else if (reading.available === 0) facts.push("none available");
+  else facts.push(`${reading.available} available`, ...(end === null ? [] : [`next expires in ${age(end - atMs)} (${absoluteUtc(end)})`]));
+  facts.push(`read ${age(atMs - reading.observed_at_ms)} ago`);
+  if (error !== null) facts.push(`refresh failed: ${words(error)}`);
+  else if (unavailable !== null) facts.push(`now: ${words(unavailable)}`);
+  return facts.join(" · ");
 }
 
 /**
@@ -718,6 +719,42 @@ function reachedSegs(entry, atMs) {
     if (!texts.includes(text)) texts.push(text);
   }
   return texts.flatMap((text) => [seg(" · ", "dim"), seg(`✗ ${text}`, "red", "bold")]);
+}
+
+/**
+ * Until when TTAM asks a home's provider nothing, while that is a second ahead or more.
+ * @param {AccountUsage} entry @param {number} atMs
+ */
+function waitsUntil(entry, atMs) {
+  const until = entry.status.retry_at_ms;
+  return until !== null && until >= atMs + 1000 ? until : null;
+}
+
+/**
+ * Why a home's latest read gave nothing, and when TTAM may ask again: the line's label, then its
+ * text (crates/ttam/src/ui/plan.rs, trouble).
+ * @param {AccountUsage} entry @param {number} atMs @returns {[string, string] | null}
+ */
+function troubleOf(entry, atMs) {
+  const error = entry.status.error === null ? null : clean(trim(entry.status.error));
+  const at = waitsUntil(entry, atMs);
+  const again = at === null ? null : `TTAM may ask again from ${absoluteUtc(at)}, in ${age(at - atMs)}.`;
+  if (error !== null) return ["error", again === null ? error : `${error} ${again}`];
+  return again === null ? null : ["retry", again];
+}
+
+/** Whether two homes have the same answer about their account's usage resets. @param {AccountUsage} a @param {AccountUsage} b */
+function sameResets(a, b) {
+  const [x, y] = [a.reset_credits, b.reset_credits];
+  if (x === null || y === null) return x === y;
+  const count = x.reading?.available === y.reading?.available && x.reading?.next_expires_at_ms === y.reading?.next_expires_at_ms;
+  return count && x.error === y.error && x.unavailable === y.unavailable;
+}
+
+/** What a home's reading has to add, or why there is none. @param {AccountUsage} entry */
+function noteOf(entry) {
+  const note = entry.note ?? entry.status.unavailable;
+  return note === null ? null : clean(note);
 }
 
 /**
@@ -741,11 +778,8 @@ function detailsOf(account, providers, atMs) {
   const field = (/** @type {string} */ label, /** @type {string} */ text, /** @type {string} */ role) => lines.push([label, [seg(text, role)]]);
   const own = ownLimit(entry);
   if (own !== null) field("account", `✗ ${limitText(own)}`, "red");
-  const error = entry.status.error === null ? null : clean(trim(entry.status.error));
-  const retry = entry.status.retry_at_ms;
-  const again = retry === null ? null : `TTAM may ask again from ${absoluteUtc(retry)}, in ${age(retry - atMs)}.`;
-  if (error !== null) field("error", again === null ? error : `${error} ${again}`, "yellow");
-  else if (again !== null) field("retry", again, "yellow");
+  const trouble = troubleOf(entry, atMs);
+  if (trouble !== null) field(trouble[0], trouble[1], "yellow");
   const windowLine = (/** @type {string} */ label, /** @type {UsageWindow | null} */ window) => {
     const shown = windowState(window, atMs);
     const resetAt = window?.resets_at_ms ?? null;
@@ -753,7 +787,7 @@ function detailsOf(account, providers, atMs) {
     let text;
     if (shown.kind === "missing") text = "no reading";
     else if (shown.kind === "invalid") text = "unreadable percentage";
-    else if (shown.kind === "reset") text = resetAt === null ? "reset since the reading · reset time unknown" : `window restarted at ${at}; the cached figure no longer applies`;
+    else if (shown.kind === "reset") text = resetAt === null ? "reset since the reading · reset time unknown" : `window restarted at ${at} · the cached figure no longer applies`;
     else if (window === null || shown.resetIn === null) text = `${fixed(shown.percent, 1)}% used · reset time unknown`;
     else {
       const passed = passedOf(window);
@@ -782,14 +816,26 @@ function detailsOf(account, providers, atMs) {
   }
   if (read !== null) field("read", stamp(read), "subtle");
   field("source", clean(entry.source), "subtle");
-  // Each home of a shared account, with its own state, time and source.
+  // Each home of a shared account, with its own state, time and source, and what the lines of the
+  // home shown leave out.
   if (account.homes.length > 1) {
     account.homes.forEach((home, index) => {
       const said = stateSegs(home.state, null, true)
         .map((s) => s[0])
         .join("");
       const at = home.entry.observed_at_ms;
-      field(index === 0 ? "homes" : "", `${nameOf(home.entry)} · ${said}${at === null ? "" : ` · read ${stamp(at)}`} · ${clean(home.entry.source)}`, "subtle");
+      const parts = [nameOf(home.entry), said, ...(at === null ? [] : [`read ${stamp(at)}`]), clean(home.entry.source)];
+      if (index !== account.shown) {
+        const why = troubleOf(home.entry, atMs);
+        if (why !== null) parts.push(why[1]);
+        const note = noteOf(home.entry);
+        // A note beside a reading only describes it.
+        if (note !== null && home.state !== "live" && home.state !== "cached") parts.push(note);
+        // The same answer from two homes is said once.
+        const resets = resetsText(home.entry, atMs);
+        if (resets !== null && !sameResets(home.entry, entry)) parts.push(`resets: ${resets}`);
+      }
+      field(index === 0 ? "homes" : "", parts.join(" · "), "subtle");
     });
   }
   const credits = creditsCell(entry);
@@ -801,7 +847,7 @@ function detailsOf(account, providers, atMs) {
     field("extra", extra.startsWith("extra usage ") ? extra.slice("extra usage ".length) : extra, "subtle");
   }
   // Why an account without a reading has none, which the status line only names.
-  const note = entry.note ?? entry.status.unavailable;
-  if (note !== null) field("note", clean(note), "dim");
+  const note = noteOf(entry);
+  if (note !== null) field("note", note, "dim");
   return lines;
 }
