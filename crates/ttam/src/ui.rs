@@ -2335,11 +2335,9 @@ impl UiState {
             match key.code {
                 KeyCode::Char('q') => return InputResult::Quit,
                 KeyCode::Char('?') => self.open_help(),
-                KeyCode::Enter
-                    if self.panel == Panel::Pauses && self.pauses.session().is_some() =>
-                {
-                    // If the visible pause expired, a second Enter must not
-                    // open DETAILS for the previous selection.
+                KeyCode::Enter if self.panel == Panel::Pauses => {
+                    // A refresh can clear the pick just before Enter. Only a
+                    // successful jump lets the next Enter open DETAILS.
                     if let Some(id) = self.pauses.take(snapshot, &self.filter, at_ms) {
                         self.select(Some(id));
                         self.panel = Panel::None;
@@ -14425,6 +14423,9 @@ mod tests {
         key(&mut state, &s, Char('W'));
         let first = text(&render(&s, &mut state, 40, 12));
         assert!(first.contains("↑↓ pick") && !first.contains('›'), "{first}");
+        key(&mut state, &s, Enter);
+        assert_eq!(state.panel, Panel::Pauses);
+        assert_eq!(state.selected_id, before);
         for code in [End, Char('k')] {
             key(&mut state, &s, code);
         }
@@ -14596,18 +14597,26 @@ mod tests {
             .unwrap();
         agent.timeline.clear();
         for (w, h) in [(40, 12), (100, 24)] {
-            let mut state = UiState::new();
-            select(&mut state, &s, "notes");
-            let previous = state.selected_id.clone();
-            key(&mut state, &s, Char('W'));
-            key(&mut state, &s, End);
-            let page = text(&render(&s, &mut state, w, h));
-            assert!(page.lines().any(|l| l.contains('›') && l.contains("47m")));
-            key(&mut state, &next, Enter);
-            assert_eq!(state.panel, Panel::Pauses);
-            key(&mut state, &next, Enter);
-            assert_eq!(state.panel, Panel::None);
-            assert_eq!(state.selected_id, previous);
+            for redraw in [false, true] {
+                let mut state = UiState::new();
+                select(&mut state, &s, "notes");
+                let previous = state.selected_id.clone();
+                key(&mut state, &s, Char('W'));
+                key(&mut state, &s, End);
+                let page = text(&render(&s, &mut state, w, h));
+                assert!(page.lines().any(|l| l.contains('›') && l.contains("47m")));
+                if redraw {
+                    render(&next, &mut state, w, h);
+                }
+                for _ in 0..2 {
+                    key(&mut state, &next, Enter);
+                    assert_eq!(state.panel, Panel::Pauses);
+                    assert_eq!(state.selected_id, previous);
+                }
+                key(&mut state, &next, Esc);
+                assert_eq!(state.panel, Panel::None);
+                assert_eq!(state.selected_id, previous);
+            }
         }
     }
 
@@ -14940,6 +14949,8 @@ mod tests {
             "{panel}"
         );
         key(&mut state, &s, KeyCode::Enter);
+        assert_eq!(state.panel, Panel::Pauses);
+        key(&mut state, &s, KeyCode::Esc);
         assert_eq!(state.panel, Panel::None);
         assert_eq!(state.filter, "only-child");
         assert_eq!(state.selected_id, Some(selected));
