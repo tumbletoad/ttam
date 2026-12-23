@@ -10182,6 +10182,43 @@ mod tests {
     }
 
     #[test]
+    fn resources_hint_stays_visible_as_the_dashboard_grows() {
+        let s = demo();
+        let view = View::build(&s, "", NOW);
+        for palette in [Palette::Dark, Palette::Mono] {
+            let context = ctx(palette, false);
+            let mut state = UiState::new();
+            for selected in [false, true] {
+                if selected {
+                    key(&mut state, &s, KeyCode::Down);
+                }
+                let mut visible = [false; 2];
+                for w in 40..=220 {
+                    for (i, compact) in [true, false].into_iter().enumerate() {
+                        let area = Rect::new(0, 0, w, 1);
+                        let mut buf = Buffer::empty(area);
+                        draw_footer(&mut buf, area, &view, &state, &context, compact);
+                        let footer = text(&buf).split_whitespace().collect::<Vec<_>>().join(" ");
+                        let shown = footer.contains("R resources");
+                        assert!(!visible[i] || shown, "lost hint at {w} columns: {footer}");
+                        if !compact {
+                            assert!(
+                                !visible[0] || shown,
+                                "lost hint on taller screen at {w}: {footer}"
+                            );
+                        }
+                        if shown {
+                            assert!(footer.contains("coverage gaps") && footer.contains("scan"));
+                        }
+                        visible[i] = shown;
+                    }
+                }
+                assert_eq!(visible, [true; 2]);
+            }
+        }
+    }
+
+    #[test]
     fn footer_turns_plain_before_it_drops_a_key() {
         let s = demo();
         let squeeze = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
