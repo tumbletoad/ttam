@@ -646,13 +646,21 @@ fn event_loop(
                         InputResult::Changed => dirty = true,
                         InputResult::Ignored => {}
                     }
-                    if let Some(theme) = state.settings.theme.take() {
-                        apply_theme(&mut ctx, &theme, &mut auto);
-                    }
                 }
                 Event::Resize(_, _) => dirty = true,
                 _ => {}
             }
+        }
+        // A failed save can reopen an editor. Finish handling the key
+        // intended for the old page before replacing it.
+        match state.poll_save(now_ms()) {
+            InputResult::Quit => return Ok(()),
+            InputResult::Changed => dirty = true,
+            InputResult::Ignored => {}
+        }
+        state.settings.start_save(crate::confirm::spawn);
+        if let Some(theme) = state.settings.theme.take() {
+            apply_theme(&mut ctx, &theme, &mut auto);
         }
     }
     Ok(())
@@ -1721,8 +1729,9 @@ struct UiState {
     offset: usize,
     /// Visible table data lines in the last frame.
     viewport: usize,
-    /// The footer message, when it expires, and its colour.
+    /// Process warnings and outcomes take precedence over other notices.
     message: Option<(String, u64, Role)>,
+    usage_hint: Option<(String, u64)>,
     /// The settings page (`s`).
     settings: SettingsPage,
     /// The kill confirmation (`x`), while it is open.
@@ -2018,16 +2027,11 @@ impl UiState {
                 // Never block: the collector picks this up on its next pass.
                 flag.store(true, Ordering::Release);
             }
-            self.message = Some((
-                "◌ live usage refresh requested".into(),
-                keys.at_ms + 5_000,
-                Role::Subtle,
-            ));
+            self.usage_hint = Some(("◌ live usage refresh requested".into(), keys.at_ms + 5_000));
         } else {
-            self.message = Some((
+            self.usage_hint = Some((
                 format!("live usage is off · {}", keys.live_usage.off_hint()),
                 keys.at_ms + 8_000,
-                Role::Subtle,
             ));
         }
     }
@@ -2064,6 +2068,26 @@ impl UiState {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return InputResult::Quit;
         }
+        if !self.searching
+            && key.code == KeyCode::Char('q')
+            && let Some(result) = self.settings.quit_during_save()
+        {
+            return result;
+        }
+        let result = self.view_key(key, snapshot, keys);
+        if result == InputResult::Changed {
+            self.settings.cancel_quit();
+        }
+        result
+    }
+
+    fn view_key(
+        &mut self,
+        key: KeyEvent,
+        snapshot: &Snapshot,
+        keys: &KeyContext<'_>,
+    ) -> InputResult {
+        let at_ms = keys.at_ms;
         if self.help {
             if key.code == KeyCode::Char('q') {
                 return InputResult::Quit;
@@ -2162,7 +2186,7 @@ impl UiState {
             KeyCode::Char('C') => self.open_panel(Panel::Coverage),
             KeyCode::Char('t') => self.timeline = !self.timeline,
             KeyCode::Char('R') => self.open_panel(Panel::Resources(resources::Order::Cpu)),
-            KeyCode::Char('s') => self.open_settings(),
+            KeyCode::Char('s') => self.open_settings(at_ms),
             KeyCode::Char('x') => self.open_kill(snapshot, Stop::Graceful, at_ms),
             KeyCode::Char('X') => self.open_kill(snapshot, Stop::Forced, at_ms),
             KeyCode::Char('?') => self.open_help(),
@@ -3393,6 +3417,7 @@ fn draw(
         (compact, state.layout.spacing.into()),
     );
     let body = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
+    let mut settings_action = None;
     if state.help {
         // A hidden panel must keep the last page the reader actually saw.
         draw_help(buf, body, state, ctx);
@@ -3404,7 +3429,7 @@ fn draw(
         }
         state.placed = None;
         if state.settings.open {
-            settings::draw_settings(buf, body, state, ctx);
+            settings_action = settings::draw_settings(buf, body, state, ctx);
         } else if state.panel != Panel::None {
             draw_panel(buf, body, &view, state, ctx, at_ms, compact);
         } else if compact {
@@ -3441,6 +3466,7 @@ fn draw(
         state,
         ctx,
         compact,
+        settings_action,
     );
     if let Some((rect, lines)) = kill {
         draw_kill(buf, area, rect, &lines, ctx);
@@ -3833,6 +3859,7 @@ fn draw_footer(
     state: &UiState,
     ctx: &ViewContext,
     compact: bool,
+    settings_action: Option<String>,
 ) {
     let t = ctx.theme;
     let s = view.s;
@@ -3847,37 +3874,57 @@ fn draw_footer(
     let mut compact_panes = None;
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
-    let mut message = state
-        .message
+    let hint = settings_action
         .as_ref()
-        .map(|(text, _, role)| (clean(text), *role))
         .or_else(|| {
             state
-                .pane_hint
+                .usage_hint
                 .as_ref()
-                .map(|(_, text, _)| (text.clone(), Role::Subtle))
-        });
+                .filter(|(_, until)| *until > view.at_ms)
+                .map(|(text, _)| text)
+        })
+        .or_else(|| state.pane_hint.as_ref().map(|(_, text, _)| text));
+    let overlay = state.help || state.panel != Panel::None;
+    let save = if state.kill.is_some() || state.searching || (state.settings.open && !state.help) {
+        None
+    } else {
+        state.settings.footer_notice(view.at_ms, !overlay)
+    };
+    let mut process = state
+        .message
+        .as_ref()
+        .map(|(text, _, role)| (clean(text), *role));
     if state.kill.is_some() && state.kill_shown.is_none() {
         // The dialog is not on screen, so y cannot confirm.
         keys.push(("any key".into(), "cancel".into(), u8::MAX));
-        message = Some(("window too small to confirm a kill".into(), Role::Yellow));
+        process = Some(("window too small to confirm a kill".into(), Role::Yellow));
     } else if state.kill.is_some() {
         keys.push(("y".into(), "kill".into(), u8::MAX));
         keys.push(("any other key".into(), "cancel".into(), u8::MAX));
+    } else if state.settings.quitting() {
+        keys.push(("q".into(), "quit now".into(), u8::MAX));
     } else if state.help {
         keys.push(("↑↓".into(), "scroll".into(), 5));
         keys.push(("any key".into(), "close".into(), u8::MAX));
         keys.push(("q".into(), "quit".into(), u8::MAX));
+    } else if settings_action.is_some() && process.is_none() {
+        keys.push(("Esc".into(), String::new(), u8::MAX));
+        if !state.settings.typing() {
+            keys.push(("q".into(), "quit".into(), 9));
+        }
     } else if state.settings.open {
         let editing = state.settings.editing();
         if !state.settings.typing() {
             keys.push(("q".into(), "quit".into(), u8::MAX));
         }
-        if editing {
+        if state.settings.saving() {
+            keys.push(("Esc".into(), "back".into(), u8::MAX));
+            keys.push(("?".into(), "help".into(), 5));
+        } else if editing {
             keys.push(("Esc".into(), "cancel".into(), u8::MAX));
         } else {
             keys.push(("s Esc".into(), "close".into(), u8::MAX));
-            keys.push(("?".into(), "help".into(), u8::MAX));
+            keys.push(("?".into(), "help".into(), 9));
         }
     } else if state.searching {
         let query = format!("{}▏", clean(&state.filter));
@@ -3944,9 +3991,11 @@ fn draw_footer(
             ));
         }
         keys.push(("s".into(), "settings".into(), 5));
-        keys.push(("?".into(), "help".into(), u8::MAX));
+        let help_rank = if save.is_some() { 10 } else { u8::MAX };
+        keys.push(("?".into(), "help".into(), help_rank));
     }
-    if message.is_some() {
+    let has_message = process.is_some() || save.is_some() || hint.is_some();
+    if has_message {
         // Set below, once the width of the keys is known.
         right_short = vec![];
     } else if right.is_empty() && s.generation > 0 {
@@ -4007,18 +4056,55 @@ fn draw_footer(
             } else {
                 segs.push(seg(key.clone(), t.bold(Role::Bright)));
             }
-            segs.push(seg(format!(" {label}"), t.s(Role::Subtle)));
+            if !label.is_empty() {
+                segs.push(seg(format!(" {label}"), t.s(Role::Subtle)));
+            }
         }
         segs
     };
-    if let Some((text, role)) = &message {
-        // A message is never dropped. The other keys go first, then the
-        // message is shortened to what the keys that always stay leave.
+    if has_message {
+        // Keep process feedback intact before adding a save label. Give the
+        // full save result, including the way back, priority over routine hints.
         let kept: Vec<_> = keys.iter().filter(|k| k.2 == u8::MAX).cloned().collect();
         let (left, before, after) = insets(2);
-        let room =
+        let mut room =
             width.saturating_sub(width_of(&render_keys(&kept, 2, false, left)) + before + after);
-        right = vec![seg(truncate(text, room), t.s(*role))];
+        // Even a 20-column panel can keep both exit keys and a complete
+        // save label. A process warning or a pending quit still comes first.
+        if overlay
+            && process.is_none()
+            && !state.settings.quitting()
+            && let Some((_, _, label)) = &save
+            && room < tw(label)
+        {
+            keys = vec![
+                ("Esc".into(), String::new(), u8::MAX),
+                ("q".into(), String::new(), u8::MAX),
+            ];
+            room = tw(label);
+        }
+        if let Some((text, role)) = process {
+            right = vec![seg(truncate(&text, room), t.s(role))];
+            if let Some((_, role, label)) = save
+                && tw(&text) + 3 + tw(label) <= room
+            {
+                right.push(seg(format!(" · {label}"), t.s(role)));
+            }
+        } else if let Some((text, role, label)) = save {
+            let spare = room.saturating_sub(tw(&text) + 3);
+            let full = tw(&text) <= room;
+            right = vec![seg(if full { text } else { label.to_owned() }, t.s(role))];
+            if let Some(hint) = hint
+                && !state.settings.quitting()
+                && let Some(hint) = [hint.as_str(), hint.split(" · ").next().unwrap_or_default()]
+                    .into_iter()
+                    .find(|part| tw(part) <= spare)
+            {
+                right.push(seg(format!(" · {hint}"), t.s(Role::Subtle)));
+            }
+        } else if let Some(hint) = hint {
+            right = vec![seg(truncate(hint, room), t.s(Role::Subtle))];
+        }
         right_short = right.clone();
     }
     // 0 full status, 1 short, 2 none.
@@ -4093,7 +4179,7 @@ fn draw_footer(
                 match lowest {
                     // Navigation outranks the status on the right, but not
                     // a message.
-                    Some((_, rank)) if rank >= 9 && choice < 2 && message.is_none() => choice = 2,
+                    Some((_, rank)) if rank >= 9 && choice < 2 && !has_message => choice = 2,
                     Some((index, _)) => {
                         keys.remove(index);
                     }
@@ -8044,8 +8130,7 @@ pub mod export {
         pub live_usage: LiveUsage,
         /// The configured panes and layout.
         pub layout: LayoutSettings,
-        /// The configuration file the settings page shows. Scenarios with a
-        /// save path never change a setting, so nothing is written.
+        /// A synthetic file. Only the live event loop services save requests.
         pub settings: SettingsSource,
         /// Included in the committed golden frames.
         pub golden: bool,
@@ -8721,8 +8806,7 @@ pub mod export {
             Scenario::new("dark-80x12-resized", demo.clone(), 80, 12)
                 .with(vec![Step::Select("Garden planner"), Step::Frame(120, 30)]),
         );
-        // The settings page. A synthetic file that is never written: these
-        // scenarios only select and start edits.
+        // The settings page, including a save still waiting for the disk.
         let file = SettingsSource {
             file: crate::config::ConfigFile {
                 origin: crate::config::ConfigOrigin::Default,
@@ -8737,6 +8821,22 @@ pub mod export {
             steps.extend_from_slice(more);
             steps
         };
+        for (w, h) in [(20, 5), (40, 12), (80, 24), (120, 40)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-settings-saving"), demo.clone(), w, h)
+                    .settings(file.clone())
+                    .with(open(4, &[Step::Key(Enter)]))
+                    .review(),
+            );
+        }
+        for (w, h) in [(20, 5), (100, 24)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-saving-dashboard"), demo.clone(), w, h)
+                    .settings(file.clone())
+                    .with(open(4, &[Step::Key(Enter), Step::Key(Esc)]))
+                    .review(),
+            );
+        }
         out.push(
             Scenario::new("dark-120x40-settings", demo.clone(), 120, 40)
                 .settings(file.clone())
@@ -10435,7 +10535,7 @@ mod tests {
                     for (i, compact) in [true, false].into_iter().enumerate() {
                         let area = Rect::new(0, 0, w, 1);
                         let mut buf = Buffer::empty(area);
-                        draw_footer(&mut buf, area, &view, &state, &context, compact);
+                        draw_footer(&mut buf, area, &view, &state, &context, compact, None);
                         let footer = text(&buf).split_whitespace().collect::<Vec<_>>().join(" ");
                         let shown = footer.contains("R resources");
                         assert!(!visible[i] || shown, "lost hint at {w} columns: {footer}");
@@ -10554,11 +10654,11 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_hint_never_displaces_a_process_warning() {
+    fn pane_and_usage_hints_never_displace_a_process_warning() {
         let s = demo();
         let mut state = kill_state(&s, "API documentation");
         key(&mut state, &s, KeyCode::Char('x'));
-        for c in ['c', 'C'] {
+        for c in ['c', 'C', 'u'] {
             key(&mut state, &s, KeyCode::Char(c));
             let t = text(&render(&s, &mut state, 100, 24));
             assert!(t.contains("cannot kill: Codex app server"), "{t}");

@@ -15,9 +15,6 @@ These wait for nothing.
 - **Events from a row that was unreadable for one pass.** A registration that cannot be read for
   one pass gives `ended` and then a second `started`. A row whose evidence is missing should be
   held, not ended.
-- **Saving a setting freezes input while the save hangs.** Saving from the live view runs on the
-  input thread, so a save to a folder that hangs freezes input until it returns. The save moves to
-  a thread with a "saving" state.
 
 ### Actions on rows
 
