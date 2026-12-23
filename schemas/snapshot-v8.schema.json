@@ -128,6 +128,14 @@
         { "type": "string" }
       ]
     },
+    "Stretch": {
+      "type": "object",
+      "required": ["activity", "since_ms"],
+      "properties": {
+        "activity": { "$ref": "#/$defs/Activity" },
+        "since_ms": { "$ref": "#/$defs/SafeUInt" }
+      }
+    },
     "Severity": {
       "description": "Open set.",
       "anyOf": [
@@ -253,6 +261,7 @@
         "activity",
         "activity_source",
         "activity_since_ms",
+        "timeline",
         "evidence",
         "project",
         "surface",
@@ -303,6 +312,12 @@
         "activity_since_ms": {
           "$ref": "#/$defs/NullableSafeUInt",
           "description": "When the present activity began: the provider's own record of it, else the collection in which TTAM saw it begin. null when neither is known."
+        },
+        "timeline": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Stretch" },
+          "maxItems": 100,
+          "description": "What the row did in the last hour, oldest first: each stretch lasts until the next one begins, and the last one is the present activity. It starts where TTAM first saw the row, or where the activity it then had began."
         },
         "evidence": { "type": "string", "description": "Why the row is shown." },
         "project": { "$ref": "#/$defs/NullableString" },

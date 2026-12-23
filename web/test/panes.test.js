@@ -1,11 +1,12 @@
 // The page's panes against the terminal: for each case of cells.json PLAN's
-// blocks, DETAILS of every row, and EVENTS, HELPERS and COVERAGE, as
-// crates/ttam/src/ui.rs writes them.
+// blocks, DETAILS of every row, TIMELINE, and EVENTS, HELPERS and COVERAGE,
+// as crates/ttam/src/ui.rs writes them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentsPane } from "../agents.js";
 import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines } from "../cards.js";
 import { planPane } from "../plan.js";
+import { STRIPS, axis, timelinePane } from "../timeline.js";
 import { detailSections, detailsTitle } from "../details.js";
 import { CELLS, plain, setupOf, snapshotOf } from "./oracle.js";
 
@@ -55,6 +56,23 @@ for (const at of CELLS.cases) {
     }
   });
 
+  test(`TIMELINE says what the terminal's says: ${at.name}`, () => {
+    const said = timelinePane(paneOf(at).pane.table);
+    for (const form of /** @type {const} */ (["long", "full", "short"])) {
+      const cells = STRIPS[form];
+      const rows = (said?.lines ?? []).flatMap(({ strip, worked, waited }) =>
+        strip === null || worked === undefined || waited === undefined ? [] : [[plain(strip[form]), ...plain([worked, waited])]],
+      );
+      const expected = at.timeline[form];
+      assert.equal(axis(cells), expected.axis);
+      assert.deepEqual(rows, expected.rows);
+      if (said !== null) assert.deepEqual(plain(said.total), expected.total);
+      // One legend for the three, of which app.css shows one.
+      const missing = said === null ? [] : expected.legend.filter((/** @type {any} */ item) => !said.legend.some((own) => JSON.stringify(plain(own)) === JSON.stringify(item)));
+      assert.deepEqual(missing, []);
+    }
+  });
+
   test(`EVENTS, HELPERS and COVERAGE say what the terminal's cards say: ${at.name}`, () => {
     const { snapshot, setup } = paneOf(at);
     const cards = at.cards;
@@ -69,3 +87,20 @@ for (const at of CELLS.cases) {
     );
   });
 }
+
+test("TIMELINE's legend names a state that only a shorter strip draws", () => {
+  const { pane } = paneOf(CELLS.cases[0]);
+  const { snapshot } = pane.table;
+  const start = snapshot.captured_at_ms - 3_600_000;
+  const waits = [
+    { activity: "idle", since_ms: start },
+    { activity: "waiting", since_ms: start + 20_000 },
+    { activity: "working", since_ms: start + 52_000 },
+  ];
+  const agents = snapshot.agents.map((agent) => ({ ...agent, timeline: waits }));
+  const said = timelinePane({ ...pane.table, snapshot: { ...snapshot, agents } });
+  const { strip } = said?.lines.find((line) => line.strip !== null) ?? {};
+  const waiting = (/** @type {readonly import("../cells.js").Seg[]} */ segs) => segs.some(([text]) => text.includes("◆"));
+  assert.deepEqual([strip?.long, strip?.full, strip?.short].map((segs) => waiting(segs ?? [])), [false, true, false]);
+  assert.ok(said?.legend.some(waiting));
+});

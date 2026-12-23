@@ -63,6 +63,44 @@
       "activity": "working",
       "activity_source": "persisted session registration status",
       "activity_since_ms": 1794384240000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794382200000
+        },
+        {
+          "activity": "waiting",
+          "since_ms": 1794382680000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794382980000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383160000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383340000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383700000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383760000
+        },
+        {
+          "activity": "waiting",
+          "since_ms": 1794383940000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384240000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Projects/ttam",
       "surface": "t3-code",
@@ -116,6 +154,12 @@
       "activity": "working",
       "activity_source": "provider-reported subagent transcript",
       "activity_since_ms": 1794385200000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385200000
+        }
+      ],
       "evidence": "provider subagent metadata under a verified parent (synthetic)",
       "project": "~/Projects/ttam",
       "surface": null,
@@ -169,6 +213,12 @@
       "activity": "working",
       "activity_source": "provider-reported subagent transcript",
       "activity_since_ms": 1794385560000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385560000
+        }
+      ],
       "evidence": "provider subagent metadata under a verified parent (synthetic)",
       "project": "~/Projects/ttam",
       "surface": null,
@@ -222,6 +272,12 @@
       "activity": "working",
       "activity_source": "provider-reported subagent transcript",
       "activity_since_ms": null,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794384300000
+        }
+      ],
       "evidence": "provider subagent metadata under a verified parent (synthetic)",
       "project": "~/Projects/ttam",
       "surface": null,
@@ -276,6 +332,12 @@
       "activity": "idle",
       "activity_source": "persisted session registration status",
       "activity_since_ms": 1794342600000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794342600000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev",
       "surface": "cli",
@@ -330,6 +392,40 @@
       "activity": "waiting",
       "activity_source": "persisted session registration status",
       "activity_since_ms": 1794385080000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794383100000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383460000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383520000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384000000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384420000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384600000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384780000
+        },
+        {
+          "activity": "waiting",
+          "since_ms": 1794385080000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev/Bookstore/docs/sdk/reference",
       "surface": "sdk-ts",
@@ -383,6 +479,12 @@
       "activity": "suspended",
       "activity_source": "process stopped (SIGSTOP)",
       "activity_since_ms": 1794378600000,
+      "timeline": [
+        {
+          "activity": "suspended",
+          "since_ms": 1794378600000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/notes",
       "surface": "cli",
@@ -439,6 +541,12 @@
       "activity": "idle",
       "activity_source": "persisted session registration status",
       "activity_since_ms": 1794384000000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794384000000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev",
       "surface": "cli",
@@ -493,6 +601,16 @@
       "activity": "waiting",
       "activity_source": "rollout approval request",
       "activity_since_ms": 1794382800000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794382200000
+        },
+        {
+          "activity": "waiting",
+          "since_ms": 1794382800000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Projects/garden",
       "surface": "cli",
@@ -546,6 +664,48 @@
       "activity": "working",
       "activity_source": "rollout turn events",
       "activity_since_ms": 1794385260000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794382200000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794382320000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383040000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383220000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383520000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383880000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384360000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384540000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384840000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794385260000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev/api",
       "surface": "t3-code",
@@ -599,6 +759,12 @@
       "activity": "working",
       "activity_source": "rollout turn events",
       "activity_since_ms": 1794385500000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385500000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev/api",
       "surface": "t3-code",
@@ -652,6 +818,12 @@
       "activity": "idle",
       "activity_source": "rollout turn events",
       "activity_since_ms": 1794371580000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794371580000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev/firmware",
       "surface": "cli",
@@ -705,6 +877,16 @@
       "activity": "shell",
       "activity_source": "rollout user shell command",
       "activity_since_ms": 1794385620000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385380000
+        },
+        {
+          "activity": "shell",
+          "since_ms": 1794385620000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev/release",
       "surface": "exec",
@@ -758,6 +940,12 @@
       "activity": "unknown",
       "activity_source": "exact live owner; turn state unavailable",
       "activity_since_ms": null,
+      "timeline": [
+        {
+          "activity": "unknown",
+          "since_ms": 1794382200000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev/api",
       "surface": "app-server",
@@ -812,6 +1000,64 @@
       "activity": "idle",
       "activity_source": "agy summary status \"CASCADE_RUN_STATUS_IDLE\", not_fully_idle 0, killed 0; newest step done",
       "activity_since_ms": 1794385440000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794382200000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794382320000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794382500000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794382800000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794382860000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383280000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383400000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383820000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384120000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384300000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384420000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384600000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384840000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794385440000
+        }
+      ],
       "evidence": "open presence lock and exact process start identity (synthetic)",
       "project": "~/Dev/uploader",
       "surface": "cli",
@@ -865,6 +1111,48 @@
       "activity": "working",
       "activity_source": "agy's newest step is running",
       "activity_since_ms": 1794385560000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794382200000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794382560000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383160000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383340000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383580000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383820000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384600000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384900000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794385320000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794385560000
+        }
+      ],
       "evidence": "open conversation database and exact process start identity (synthetic)",
       "project": "~/Projects/atlas",
       "surface": "t3-code",
@@ -919,6 +1207,12 @@
       "activity": "working",
       "activity_source": "agy's newest step, a run_command call, is running",
       "activity_since_ms": 1794385620000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385620000
+        }
+      ],
       "evidence": "open conversation database and exact process start identity (synthetic)",
       "project": "~/Projects/atlas",
       "surface": "t3-code",
@@ -1279,6 +1573,16 @@
       "effort": "high"
     },
     {
+      "at_ms": 1794383940000,
+      "message": "ttam-ui: waiting",
+      "kind": "state",
+      "provider": "claude",
+      "label": "ttam-ui",
+      "row_id": "claude-ttam-ui",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
       "at_ms": 1794382800000,
       "message": "Garden planner: waiting",
       "kind": "state",
@@ -1287,6 +1591,16 @@
       "row_id": "codex-personal-garden",
       "model": "gpt-6.1",
       "effort": "medium"
+    },
+    {
+      "at_ms": 1794382680000,
+      "message": "ttam-ui: waiting",
+      "kind": "state",
+      "provider": "claude",
+      "label": "ttam-ui",
+      "row_id": "claude-ttam-ui",
+      "model": "claude-opus-5-5",
+      "effort": "high"
     },
     {
       "at_ms": 1794377520000,
