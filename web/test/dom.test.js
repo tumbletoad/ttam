@@ -186,6 +186,7 @@ test("a worktree goes by its repository, and by its own folder where another ses
   const tree = { project: "/home/demo/.t3/worktrees/portal/rapid-cedar", worktree_of: "/home/demo/Projects/portal", branch: "feature/web/checkout" };
   /** @param {string} path */
   const windows = (path) => path.replace("/home/demo", "C:/Users/demo").replaceAll("/", "\\");
+  const onWindows = { ...tree, project: windows(tree.project), worktree_of: windows(tree.worktree_of) };
   /** @type {[string, boolean, any, any?][]} */
   const cases = [
     ["alone", false, {}],
@@ -195,7 +196,9 @@ test("a worktree goes by its repository, and by its own folder where another ses
     ["another worktree on a branch that starts otherwise", false, { ...tree, project: "/home/demo/.t3/worktrees/portal/gentle-moose", branch: "fix/web" }],
     ["another worktree on a branch that starts alike", true, { ...tree, project: "/home/demo/.t3/worktrees/portal/gentle-moose", branch: "feature/wide" }],
     ["a repository that ends alike", true, { project: "/srv/old/projects/portal", branch: "feature/web/summary" }],
-    ["the main checkout with the drive in the other case", true, { project: windows(tree.worktree_of).replace("C:", "c:"), branch: "feature/web/summary" }, { ...tree, project: windows(tree.project), worktree_of: windows(tree.worktree_of) }],
+    ["a worktree of another repository whose own folder ends alike", true, { ...tree, project: "/home/demo/.codex/worktrees/a823/projects/portal", worktree_of: "/home/demo/Dev/api" }],
+    ["the main checkout with the drive in the other case", true, { project: onWindows.worktree_of.replace("C:", "c:"), branch: "feature/web/summary" }, onWindows],
+    ["a second session in it with the drive in the other case", false, { ...onWindows, project: onWindows.project.replace("C:", "c:") }, onWindows],
   ];
   for (const [what, always, other, one = tree] of cases) {
     const { at, show } = page((s) => {
