@@ -605,6 +605,7 @@ summary:focus-visible {
 /* A row of AGENTS in the hour: the strip and the totals keep their cells and
    the name takes the rest, up to 44 cells, which the browser cuts. */
 #timeline-pane {
+  scroll-margin-block-start: 1lh;
   container: timeline / inline-size;
 }
 

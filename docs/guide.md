@@ -154,8 +154,8 @@ Missing data is unavailable, never zero. A window past its reset no longer shows
 state that took most of it, and beside it how long the row worked and how long it waited for you.
 Codex and Antigravity record no wait, so theirs counts as work. The table leaves out columns to make
 room, as in a narrower window, and a second `t` brings them back. The line above the table adds up
-the sessions, without their subagents, and with a filter only those that match. The browser page
-shows the same as a pane.
+the sessions, without their subagents, and with a filter only those that match. On the browser page
+`t` opens the same as a pane.
 
 A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
@@ -688,8 +688,8 @@ serves the synthetic demo, whose page ends nothing.
 ### The page
 
 The page shows every pane, one under the other: PLAN, AGENTS, DETAILS while a session is chosen,
-EVENTS, TIMELINE, HELPERS and COVERAGE, and HELP, which opens to the page's keys and the live view's
-states and terms. `[panes]`, `[layout]` and the live view's keys do not change it. Each line says
+EVENTS, TIMELINE, which opens to the last hour, HELPERS and COVERAGE, and HELP, which opens to the
+page's keys and the live view's states and terms. `[panes]`, `[layout]` and the live view's keys do not change it. Each line says
 what the live view says; the browser sizes the panes, and a narrow table leaves columns out in the
 live view's order. A cut name, path or label shows in full when you point at it. When a limit would
 run out goes under its label where the live view shortens it or leaves it out. The page is dark or

@@ -73,10 +73,6 @@ endOpen.textContent = end.LABELS.end;
 endForce.textContent = end.LABELS.force;
 endCancel.textContent = end.LABELS.cancel;
 
-const help = /** @type {HTMLDetailsElement} */ (element("help-details"));
-const helpHead = element("help-head");
-const helpPane = element("help-pane");
-
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 /** @type {View | null} */
@@ -140,33 +136,43 @@ function focusAgain(target) {
   document.body.removeAttribute("tabindex");
 }
 
-// `?` opens HELP with the focus on it, as in the terminal, and `?` or Escape
-// closes it with the page as it was: what had the focus, and how far down.
-/** @type {{ focus: Element | null, y: number } | null} */
-let beforeHelp = null;
-// Whoever closes HELP by hand stays where they are.
-help.addEventListener("toggle", () => {
-  if (!help.open) beforeHelp = null;
-});
-document.addEventListener("keydown", (event) => {
-  if (event.altKey || event.ctrlKey || event.metaKey || dialog.open) return;
-  // A click on its text gives the pane the focus.
-  const reading = help.open && helpPane.contains(document.activeElement);
-  if (event.key !== "?" && !(event.key === "Escape" && reading)) return;
-  if (!help.open) {
-    beforeHelp = { focus: document.activeElement, y: scrollY };
-    help.open = true;
-    helpHead.focus({ preventScroll: true });
-    helpPane.scrollIntoView();
-    return;
-  }
-  // Whoever went on from HELP to another place stays there.
-  const before = reading ? beforeHelp : null;
-  help.open = false;
-  if (before === null) return;
-  focusAgain(before.focus);
-  scrollTo(scrollX, before.y);
-});
+/**
+ * A pane that shows its title until it is asked for: `key` opens it with the
+ * focus on it, as in the terminal, and `key` or Escape closes it with the page
+ * as it was: what had the focus, and how far down.
+ * @param {string} key @param {string} name
+ */
+function opensOnKey(key, name) {
+  const details = /** @type {HTMLDetailsElement} */ (element(`${name}-details`));
+  const pane = element(`${name}-pane`);
+  /** @type {{ focus: Element | null, y: number } | null} */
+  let opened = null;
+  // Whoever closes it by hand stays where they are.
+  details.addEventListener("toggle", () => {
+    if (!details.open) opened = null;
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.repeat || dialog.open || pane.hidden) return;
+    // A click on its text gives the pane the focus.
+    const reading = details.open && pane.contains(document.activeElement);
+    if (event.key !== key && !(event.key === "Escape" && reading)) return;
+    if (!details.open) {
+      opened = { focus: document.activeElement, y: scrollY };
+      details.open = true;
+      element(`${name}-head`).focus({ preventScroll: true });
+      pane.scrollIntoView();
+      return;
+    }
+    // Whoever went on from it to another place stays there.
+    const before = reading ? opened : null;
+    details.open = false;
+    if (before === null) return;
+    focusAgain(before.focus);
+    scrollTo(scrollX, before.y);
+  });
+}
+opensOnKey("?", "help");
+opensOnKey("t", "timeline");
 agents.addEventListener("keydown", (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   const from = rowOf(event.target);

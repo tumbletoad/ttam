@@ -497,9 +497,19 @@ const STRETCHES_MAX: usize = 100;
 /// unless its provider says that its state has lasted since.
 fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, gap: bool) -> Vec<Stretch> {
     let mut timeline = old.map_or_else(Vec::new, |old| old.timeline.clone());
+    let mut since_ms = seen.since_ms.unwrap_or(at_ms);
+    // A provider can date the turn, also when the row was in another state
+    // since it began, such as stopped. Such a date does not undo that state,
+    // nor say when it ended.
+    let other = |s: &&Stretch| s.activity != seen.activity && s.activity != Activity::Unknown;
+    let other = timeline.iter().rfind(other);
+    if other.is_some_and(|other| since_ms <= other.since_ms) {
+        let last = timeline.last().filter(|s| s.activity == seen.activity);
+        since_ms = last.map_or(at_ms, |last| last.since_ms);
+    }
     let now = Stretch {
         activity: seen.activity,
-        since_ms: seen.since_ms.unwrap_or(at_ms),
+        since_ms,
     };
     let unread = old
         .filter(|old| gap || !lately(old.read_ms, at_ms))
@@ -3704,14 +3714,48 @@ mod tests {
             timeline_of(&passes)[2..],
             [(Working, 450), (Unknown, 700), (Idle, 800)]
         );
-        // What was known before is one state with what the record says now.
+        // A date before a state that a pass read since does not undo it.
         passes.push((900, false, Working, Some(650)));
+        passes.push((1_000, false, Working, Some(650)));
+        assert_eq!(
+            timeline_of(&passes)[2..],
+            [(Working, 450), (Unknown, 700), (Idle, 800), (Working, 900)]
+        );
+        // One that was not known is what the record says now.
+        passes.truncate(7);
+        passes.push((800, false, Working, Some(650)));
         assert_eq!(timeline_of(&passes)[2..], [(Working, 450)]);
         // The clock went back: nothing in it lies ahead.
         passes.push((300, false, Idle, None));
         assert_eq!(
             timeline_of(&passes),
             [(Working, 100), (Waiting, 290), (Idle, 300)]
+        );
+    }
+
+    /// A stopped turn that goes on keeps the date it began at.
+    #[test]
+    fn a_stop_within_a_turn_stays_in_its_timeline() {
+        use Activity::{Suspended, Unknown, Working};
+        let turn = Some(1_000);
+        let mut passes = vec![
+            (10_000, false, Working, turn),
+            (20_000, false, Suspended, None),
+            (50_000, false, Suspended, None),
+            (60_000, false, Working, turn),
+            (80_000, false, Working, turn),
+        ];
+        let stop = [(Working, 1_000), (Suspended, 20_000)];
+        assert_eq!(timeline_of(&passes)[..2], stop);
+        assert_eq!(timeline_of(&passes)[2..], [(Working, 60_000)]);
+        // Stopped again, and continued while the machine slept.
+        passes.push((90_000, false, Suspended, None));
+        passes.push((95_000, false, Suspended, None));
+        passes.push((900_000, true, Working, turn));
+        passes.push((910_000, false, Working, turn));
+        assert_eq!(
+            timeline_of(&passes)[3..],
+            [(Suspended, 90_000), (Unknown, 95_000), (Working, 900_000)]
         );
     }
 

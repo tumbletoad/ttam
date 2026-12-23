@@ -67,7 +67,9 @@ for (const at of CELLS.cases) {
       assert.equal(axis(cells), expected.axis);
       assert.deepEqual(rows, expected.rows);
       if (said !== null) assert.deepEqual(plain(said.total), expected.total);
-      if (said !== null && form === "long") assert.deepEqual(said.legend.map(plain), expected.legend);
+      // One legend for the three, of which app.css shows one.
+      const missing = said === null ? [] : expected.legend.filter((/** @type {any} */ item) => !said.legend.some((own) => JSON.stringify(plain(own)) === JSON.stringify(item)));
+      assert.deepEqual(missing, []);
     }
   });
 
@@ -85,3 +87,20 @@ for (const at of CELLS.cases) {
     );
   });
 }
+
+test("TIMELINE's legend names a state that only a shorter strip draws", () => {
+  const { pane } = paneOf(CELLS.cases[0]);
+  const { snapshot } = pane.table;
+  const start = snapshot.captured_at_ms - 3_600_000;
+  const waits = [
+    { activity: "idle", since_ms: start },
+    { activity: "waiting", since_ms: start + 20_000 },
+    { activity: "working", since_ms: start + 52_000 },
+  ];
+  const agents = snapshot.agents.map((agent) => ({ ...agent, timeline: waits }));
+  const said = timelinePane({ ...pane.table, snapshot: { ...snapshot, agents } });
+  const { strip } = said?.lines.find((line) => line.strip !== null) ?? {};
+  const waiting = (/** @type {readonly import("../cells.js").Seg[]} */ segs) => segs.some(([text]) => text.includes("◆"));
+  assert.deepEqual([strip?.long, strip?.full, strip?.short].map((segs) => waiting(segs ?? [])), [false, true, false]);
+  assert.ok(said?.legend.some(waiting));
+});

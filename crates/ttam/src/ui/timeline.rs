@@ -10,8 +10,11 @@ const LONGEST: usize = 120;
 /// The other strips, each with the cells it leaves the table's own columns:
 /// for STATE, AGENT, CONTEXT and LAST ACTIVITY beside the first two, for STATE
 /// and AGENT beside the next, and for the name beside the last.
-const STRIPS: [(usize, usize); 4] = [(60, 53), (40, 50), (20, 30), (SHORTEST, 19)];
-const SHORTEST: usize = 12;
+const STRIPS: [(usize, usize); 4] = [(60, 53), (40, 50), (20, 30), (12, 19)];
+/// The strips of a table too narrow for the totals: the longest that leaves
+/// the name [`NAME_MIN`] cells, else the last.
+const NARROW: [usize; 3] = [12, 10, 6];
+const NAME_MIN: usize = 6;
 /// WORKED and WAITED.
 const TOTAL_W: usize = 6;
 const LEGEND_GAP: usize = 3;
@@ -95,7 +98,8 @@ pub(super) fn axis(cells: usize) -> String {
     let labels: &[&str] = match cells {
         40.. => &["60m", "45m", "30m", "15m"],
         20.. => &["60m", "30m"],
-        _ => &["60m"],
+        8.. => &["60m"],
+        _ => &[""],
     };
     let part = cells / labels.len();
     let axis: String = labels
@@ -246,12 +250,21 @@ pub(super) fn plan_with_hour(
         let fits = |&(cells, left): &(usize, usize)| left + gap + cells + totals <= width;
         STRIPS.into_iter().find(fits).map(|(cells, _)| cells)
     });
-    let (cells, totals) = cells.map_or((SHORTEST, 0), |cells| (cells, totals));
-    let Some(mut plan) = beside(gap + cells + totals) else {
+    let narrow = |name: usize| {
+        NARROW.into_iter().find_map(|cells| {
+            let plan = beside(gap + cells)?;
+            let fits = plan.end() + gap + cells <= width && plan.width(Col::Agent) >= name;
+            fits.then_some((cells, plan))
+        })
+    };
+    let wide = cells.and_then(|cells| Some((cells, beside(gap + cells + totals)?)));
+    let has_totals = wide.is_some();
+    let found = wide.or_else(|| narrow(NAME_MIN)).or_else(|| narrow(1));
+    let Some((cells, mut plan)) = found else {
         return whole;
     };
     plan.cols.push((Col::Hour, cells));
-    if totals > 0 {
+    if has_totals {
         let totals = [Col::Worked, Col::Waited].map(|col| (col, TOTAL_W));
         plan.cols.extend(totals);
     }
@@ -373,6 +386,11 @@ mod tests {
         let s = snapshot_at(NOW);
         let view = View::build(&s, "", NOW);
         let ctx = export::context(Palette::Dark, LiveUsage::default());
+        for (width, spacing) in (18..24).flat_map(|w| [(w, 0), (w, 1)]) {
+            let plan = plan_with_hour(&view, &ctx, width, spacing);
+            assert!(plan.end() <= width, "{width}: {plan:?}");
+            assert!(plan.width(Col::Hour) >= 6, "{width}: {plan:?}");
+        }
         for width in 24..340 {
             let plan = plan_with_hour(&view, &ctx, width, 0);
             assert!(plan.end() <= width, "{width}: {plan:?}");

@@ -3741,7 +3741,8 @@ fn draw_footer(
     let t = ctx.theme;
     let s = view.s;
     let width = rect.width as usize;
-    /// The rank of a key that shows only where no other loses its cap.
+    /// The rank of a key that shows only where it costs no other key its cap
+    /// and the status no word.
     const WITH_ROOM: u8 = 0;
     // (key, label, keep rank: lower drops first, u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
@@ -3932,10 +3933,17 @@ fn draw_footer(
         &[false]
     };
     let spacing = [(3, 0, 0), (2, 0, 0), (2, 1, 0), (2, 1, 1), (2, 1, 2)];
+    let status_with = |keys: &[(String, String, u8)]| {
+        let mut layouts = spacing.into_iter();
+        layouts.find_map(|(gap, choice, level)| {
+            fits(keys, gap, caps[0], choice, level).then_some(choice)
+        })
+    };
+    let mut plain = keys.clone();
+    plain.retain(|(_, _, rank)| *rank != WITH_ROOM);
+    let status = status_with(&plain);
     while let Some(extra) = keys.iter().rposition(|(_, _, rank)| *rank == WITH_ROOM)
-        && !spacing
-            .iter()
-            .any(|&(gap, choice, level)| fits(&keys, gap, caps[0], choice, level))
+        && (status.is_none() || status_with(&keys) != status)
     {
         keys.remove(extra);
     }
@@ -4624,7 +4632,6 @@ struct ColumnPlan {
 }
 
 impl ColumnPlan {
-    #[cfg(test)]
     fn width(&self, col: Col) -> usize {
         self.cols
             .iter()

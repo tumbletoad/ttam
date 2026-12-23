@@ -127,7 +127,8 @@ export function timelinePane(table) {
       unsure ||= unknown;
     }
     const [long, full, short] = [STRIPS.long, STRIPS.full, STRIPS.short].map((cells) => stripOf(hour, end, cells));
-    for (const shown of long ?? []) seen.add(shown);
+    // Which of the three shows is for app.css to say.
+    for (const shown of [long, full, short].flatMap((strip) => strip ?? [])) seen.add(shown);
     const spoken = STATES.map((shown) => ({ shown, ms: timeIn(hour, shown) })).filter(({ ms }) => ms > 0);
     lines.push({
       key: `agent ${agent.row_id}`,

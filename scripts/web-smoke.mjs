@@ -830,14 +830,26 @@ async function changed(tab, dir) {
   check((await evaluate(tab, FOCUSED)) === moved && (await evaluate(tab, order)) === before, "and so does the refresh that moves it back");
   await evaluate(tab, `document.activeElement?.blur()`);
 
-  // Each strip whole beside its totals, as long as the pane has room for.
+  // TIMELINE opens and closes by its key. Each strip is whole beside its
+  // totals, as long as the pane has room for, and a group's line leaves none
+  // of a narrow pane's cells to columns that are not there.
+  const open = `document.getElementById("timeline").checkVisibility()`;
+  check(!(await evaluate(tab, open)), "TIMELINE shows its title until it is asked for");
+  await press(tab, "t");
+  check((await evaluate(tab, open)) && (await evaluate(tab, `document.activeElement.id`)) === "timeline-head", "t opens TIMELINE with the focus on it");
+  await press(tab, "t");
+  check(!(await evaluate(tab, open)) && (await evaluate(tab, `document.activeElement === document.body`)), "and t closes it with the focus where it was");
+  await press(tab, "t");
   const strips = `[...document.querySelectorAll("#timeline .t-row .t-strip")].map((c) => { const form = [...c.querySelectorAll(".long, .full, .short")].find((f) => f.checkVisibility()); return c.scrollWidth > c.clientWidth + 1 ? "cut" : form.textContent.length; })`;
   for (const [width, height, cells] of [
     [1440, 900, 100],
     [1024, 768, 60],
+    [320, 640, 20],
     [390, 844, 20],
   ]) {
     await resize(tab, width, height);
+    const spare = await evaluate(tab, `(() => { const end = (e) => e.getBoundingClientRect().right; const cells = [...document.querySelectorAll("#timeline .t-row > *")].filter((c) => c.checkVisibility()); return Math.round(end(document.getElementById("timeline")) - Math.max(...cells.map(end))); })()`);
+    check(spare <= 1, `${width}px: TIMELINE's columns fill it (${spare} px left)`);
     const drawn = await evaluate(tab, strips);
     check(drawn.length > 0 && drawn.every((/** @type {any} */ n) => n === cells), `${width}px: TIMELINE draws each row's hour whole in ${cells} cells (${[...new Set(drawn)].join(" ")})`);
     if (dir !== undefined) {

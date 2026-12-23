@@ -632,8 +632,9 @@ export function createDom(doc, at) {
             // The browser cuts a long name: the title keeps it whole.
             name.title = textOf(line.name.slice(1));
             if (line.strip === null || line.worked === undefined || line.waited === undefined) {
-              name.setAttribute("colspan", "4");
-              return row("t-group", [name]);
+              // Not over the totals, which a narrow pane leaves out.
+              name.setAttribute("colspan", "2");
+              return row("t-group", [name, ...[0, 1].map(() => element("td", "cell t-time"))]);
             }
             return row("t-row", [name, strip("td", line.strip, line.strip.spoken), holding("td", "cell t-time a-right", [line.worked]), holding("td", "cell t-time a-right", [line.waited])]);
           },
@@ -646,6 +647,7 @@ export function createDom(doc, at) {
         make: () => {
           const name = holding("th", "cell t-name", sessions === undefined ? [] : [sessions]);
           name.setAttribute("scope", "row");
+          name.title = textOf(sessions === undefined ? [] : [sessions]);
           const times = [worked, waited].map((time) => holding("td", "cell t-time a-right", time === undefined ? [] : [time]));
           return row("t-total", [name, element("td", "cell t-strip"), ...times]);
         },
