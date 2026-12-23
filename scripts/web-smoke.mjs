@@ -1008,14 +1008,10 @@ async function changed(tab, dir) {
   ])) {
     await resize(tab, width, height);
     const shown = await evaluate(tab, `(() => {
-      const [sheet] = document.styleSheets;
-      const wider = sheet.insertRule("#resources [aria-hidden] { letter-spacing: 0.5ch }", sheet.cssRules.length);
       const [head, ...rows] = [...document.querySelectorAll("#resources tr")].map((row) => [...row.children].filter((cell) => cell.checkVisibility()));
       const id = (cell) => cell.classList[1].slice(2);
       const cut = [head, ...rows].flat().filter((cell) => id(cell) !== "name" && cell.scrollWidth > cell.clientWidth + (cell.scope === "col" ? ${CELL} : 1)).map((cell) => cell.textContent);
-      const moved = [...document.querySelectorAll("#resources [aria-hidden]")].filter((run) => run.checkVisibility() && Math.abs(run.getBoundingClientRect().width / ${CELL} - parseFloat(run.style.width)) > 0.1).map((run) => run.textContent);
-      sheet.deleteRule(wider);
-      return { columns: head.map(id).join(" "), rows: rows.length, same: rows.every((row) => row.length === head.length), cut: [...cut, ...moved], name: head.at(-1).getBoundingClientRect().width / ${CELL} };
+      return { columns: head.map(id).join(" "), rows: rows.length, same: rows.every((row) => row.length === head.length), cut, name: head.at(-1).getBoundingClientRect().width / ${CELL} };
     })()`);
     check(shown.columns === columns && shown.rows === 15 && shown.same, `${width}px: RESOURCES has the columns there is room for (${shown.columns}; ${shown.rows} rows)`);
     check(shown.cut.length === 0 && shown.name >= cells + 2, `${width}px: RESOURCES cuts none but a name, which has ${cells} cells (${shown.cut.join(", ")}; ${shown.name.toFixed(1)} with the gap)`);
@@ -1025,7 +1021,28 @@ async function changed(tab, dir) {
       await evaluate(tab, `window.scrollTo(0, 0)`);
     }
   }
-  await resize(tab, 390, 844);
+  // A font that lacks the page's signs takes them from another one, where
+  // they are wider. Nothing else moves for it, and each stands in its cells.
+  await evaluate(tab, `document.getElementById("help-details").open = true`);
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await resize(tab, width, height);
+    const [count, moved, outside] = await evaluate(tab, `(() => {
+      const [sheet] = document.styleSheets;
+      const leaves = [...document.querySelectorAll("body *")].filter((e) => e.children.length === 0 && e.textContent.trim() !== "" && e.checkVisibility());
+      const places = () => leaves.map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top + scrollY]; });
+      const drawn = leaves.filter((e) => e.matches(".drawn"));
+      const text = document.createRange();
+      const outside = drawn.filter((e) => (text.selectNodeContents(e), Math.abs(text.getBoundingClientRect().left - e.getBoundingClientRect().left) > 1));
+      const before = places();
+      const wider = sheet.insertRule(".drawn { letter-spacing: 0.5ch }", sheet.cssRules.length);
+      const after = places();
+      sheet.deleteRule(wider);
+      return [drawn.length, leaves.filter((e, i) => after[i].some((at, n) => Math.abs(at - before[i][n]) > 1)).map((e) => e.textContent), outside.map((e) => e.textContent)];
+    })()`);
+    check(count > 100 && moved.length === 0, `${width}px: wider signs in ${count} drawn runs move nothing (${moved.length} moved: ${moved.slice(0, 5).join(" | ")})`);
+    check(outside.length === 0, `${width}px: each drawn run starts in its own cells (${outside.length} outside: ${outside.slice(0, 5).join(" | ")})`);
+  }
+  await evaluate(tab, `document.getElementById("help-details").open = false`);
   await press(tab, "R");
 
   const cut = await evaluate(tab, `[...document.querySelectorAll("#helpers td")].filter((c) => c.scrollWidth > c.clientWidth + 1).length`);
