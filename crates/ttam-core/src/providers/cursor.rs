@@ -1,17 +1,16 @@
 //! Cursor CLI sessions. A chat is live only while a process of the CLI holds
 //! its store, `chats/<bucket>/<id>/store.db`, open (docs/design.md). The
 //! chat's `meta.json` and its store only describe a chat whose owner was
-//! found that way; neither proves one. Whether a chat's turn is working or
-//! idle is not read (docs/design.md says why). The Cursor IDE
-//! keeps its composers in a database that its main process holds for every
-//! window at once, so nothing ties a composer to a process, and none is
-//! shown.
+//! found that way; neither proves one. The store proves a chat idle and never
+//! working (docs/design.md says why). The Cursor IDE keeps its composers in a
+//! database that its main process holds for every window at once, so nothing
+//! ties a composer to a process, and none is shown.
 
 use super::database::{self, Unread};
 use super::held::{Held, Layout, Ownership, Sessions};
 use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, Liveness, Missed, ProcessInfo, ProcessKey,
-    Provider, ProviderResult, RowKind, Usage, Verdict, VerdictStatus,
+    Provider, ProviderResult, RowKind, Usage, Verdict, VerdictStatus, now_ms,
 };
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
@@ -38,10 +37,8 @@ const MAX_MESSAGE: i64 = 256 * 1024;
 /// Messages read back from the newest to find the newest answer.
 const NEWEST_MESSAGES: usize = 4;
 const MAX_TEXT: usize = 128;
-/// Why a Cursor row's state is unknown: what the CLI writes does not prove
-/// a turn's state in every case (docs/design.md).
-pub(crate) const TURN_STATE: &str =
-    "TTAM does not yet read whether a Cursor chat is working or idle";
+/// A turn that was stopped looks like one that runs (docs/design.md).
+pub(crate) const TURN_OPEN: &str = "the chat's store records no end of its newest turn, which runs, waits for you or was stopped without a record";
 /// What a Cursor process without a row may still hold.
 const NOT_FOUND: &str = "no chat store of this process was found; a CLI holds none before a new chat's first prompt, and a chat it resumed is looked for among the older chat stores and may not be found yet";
 const RESUMED: &str =
@@ -332,6 +329,57 @@ impl Message {
     }
 }
 
+/// What a chat's store says of its newest turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Turn {
+    /// Nothing that TTAM could read, or that holds together.
+    #[default]
+    Unread,
+    /// The root has no record of a run.
+    Unrecorded,
+    Open,
+    Ended {
+        at_ms: u64,
+    },
+}
+
+impl Turn {
+    /// Of the root's record of its newest run. It proves an end only with a
+    /// time at which that run can have ended.
+    fn of(run: &[u8]) -> Self {
+        let (mut status, mut start, mut end) = (0, 0, 0);
+        for (number, value) in fields(run).unwrap_or_default() {
+            match (number, value) {
+                (2, Field::Varint(n)) => status = n,
+                (3, Field::Varint(at)) => start = at,
+                (4, Field::Varint(at)) => end = at,
+                (2..=4, _) => return Self::Unread,
+                _ => {}
+            }
+        }
+        match status {
+            1 => Self::Open,
+            // Completed, failed or interrupted.
+            2..=4 if start > 0 && (start..=now_ms()).contains(&end) => Self::Ended { at_ms: end },
+            _ => Self::Unread,
+        }
+    }
+
+    /// Why the row has the state it has.
+    fn source(self) -> &'static str {
+        match self {
+            Self::Unread => {
+                "TTAM could not tell from the chat's store whether its newest turn has ended"
+            }
+            Self::Unrecorded => {
+                "the chat's store has no record of its turns: an older Cursor CLI writes none"
+            }
+            Self::Open => TURN_OPEN,
+            Self::Ended { .. } => "the chat's store records the end of its newest turn",
+        }
+    }
+}
+
 /// What a chat's store said.
 #[derive(Debug, Default)]
 struct Store {
@@ -339,6 +387,7 @@ struct Store {
     root: bool,
     /// Tokens of the context, and the window, as the root records them.
     context: Option<(u64, u64)>,
+    turn: Turn,
     /// The model the newest answer names.
     model: Option<String>,
     /// The reader stopped at a message it could not read, which may be a
@@ -358,7 +407,12 @@ fn varint(bytes: &[u8], at: &mut usize) -> Option<u64> {
     for shift in (0..64).step_by(7) {
         let byte = *bytes.get(*at)?;
         *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
+        let bits = u64::from(byte & 0x7f);
+        // Of the tenth byte only one bit fits.
+        if bits << shift >> shift != bits {
+            return None;
+        }
+        value |= bits << shift;
         if byte < 0x80 {
             return Some(value);
         }
@@ -371,7 +425,11 @@ fn fields(bytes: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
     let mut at = 0;
     let mut out = Vec::new();
     while at < bytes.len() {
-        let key = varint(bytes, &mut at)?;
+        let key = u32::try_from(varint(bytes, &mut at)?).ok()?;
+        let number = u64::from(key >> 3);
+        if number == 0 {
+            return None;
+        }
         let value = match key & 7 {
             0 => Field::Varint(varint(bytes, &mut at)?),
             1 | 5 => {
@@ -387,7 +445,7 @@ fn fields(bytes: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
             }
             _ => return None,
         };
-        out.push((key >> 3, value));
+        out.push((number, value));
     }
     (at == bytes.len()).then_some(out)
 }
@@ -396,11 +454,14 @@ fn fields(bytes: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
 /// blob ID, field 4 holds the assistant message whose tool call is pending,
 /// which can outlast the turn, and field 5 the context, with the tokens in
 /// its field 1 and the window in its field 2 (observed with the CLI
-/// 2026.11.22).
+/// 2026.11.22). Field 52 is the record of the newest run that moved the root,
+/// with its status in its field 2, its start in its field 3 and its end in its
+/// field 4 (observed with the CLI 2026.12.15).
 struct Root<'a> {
     messages: Vec<&'a [u8]>,
     in_flight: Option<&'a [u8]>,
     context: Option<(u64, u64)>,
+    turn: Turn,
 }
 
 fn root(bytes: &[u8]) -> Option<Root<'_>> {
@@ -408,6 +469,7 @@ fn root(bytes: &[u8]) -> Option<Root<'_>> {
         messages: Vec::new(),
         in_flight: None,
         context: None,
+        turn: Turn::Unrecorded,
     };
     for (number, value) in fields(bytes)? {
         match (number, value) {
@@ -424,6 +486,7 @@ fn root(bytes: &[u8]) -> Option<Root<'_>> {
                 }
                 root.context = used.zip(window);
             }
+            (52, Field::Bytes(run)) => root.turn = Turn::of(run),
             _ => {}
         }
     }
@@ -481,7 +544,8 @@ fn read_store(path: &Path, deadline: Instant) -> Result<Store, Unread> {
         let Some(id) = meta.latest_root_blob_id.filter(|id| blob_id(id)) else {
             return Ok(store);
         };
-        let Some(bytes) = blob(&id.to_ascii_lowercase(), MAX_ROOT)? else {
+        let id = id.to_ascii_lowercase();
+        let Some(bytes) = blob(&id, MAX_ROOT)? else {
             return Ok(store);
         };
         let Some(root) = root(&bytes) else {
@@ -489,6 +553,20 @@ fn read_store(path: &Path, deadline: Instant) -> Result<Store, Unread> {
         };
         store.root = true;
         store.context = root.context;
+        store.turn = root.turn;
+        // The CLI stores a prompt before it moves the root, so what came after
+        // the root is a newer turn.
+        if matches!(root.turn, Turn::Ended { .. }) {
+            let newer: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM blobs
+                 WHERE rowid > (SELECT rowid FROM blobs WHERE id = ?1))",
+                [&id],
+                |row| row.get(0),
+            )?;
+            if newer {
+                store.turn = Turn::Open;
+            }
+        }
         if let Some(raw) = root.in_flight {
             match serde_json::from_slice::<Message>(raw) {
                 Ok(message) => store.model = message.model(),
@@ -772,7 +850,7 @@ impl CursorCollector {
                 owner: holder,
                 shared_with: None,
                 activity: Activity::Unknown,
-                activity_source: TURN_STATE.into(),
+                activity_source: Turn::Unread.source().into(),
                 activity_since_ms: None,
                 timeline: Vec::new(),
                 evidence: held.evidence.into(),
@@ -831,6 +909,13 @@ impl CursorCollector {
                             );
                         }
                         agent.model = store.model;
+                        agent.activity_source = store.turn.source().into();
+                        if let Turn::Ended { at_ms } = store.turn {
+                            agent.activity = Activity::Idle;
+                            // The turn may be of a process before this one.
+                            agent.activity_since_ms = Some(at_ms.max(process.started_at_ms));
+                            agent.last_activity_ms = Some(at_ms);
+                        }
                         if let Some((used, window)) = store.context {
                             agent.usage.context_tokens = Some(used);
                             agent.usage.context_source =
@@ -871,8 +956,8 @@ impl CursorCollector {
                 );
                 out.unobserved_parents.push(agent.id.clone());
             }
-            // The state stays unknown: another process may hold the store
-            // and run the chat while this one is suspended.
+            // Only a note: another process may hold the store and run the chat
+            // while this one is suspended.
             if process.suspended {
                 agent
                     .notes
@@ -945,8 +1030,8 @@ impl super::Sessions for CursorCollector {
     }
 }
 
-/// Chats written as the CLI 2026.11.22 writes them, from invented values, for
-/// the tests and the JSON samples.
+/// Chats as the CLI writes them, from invented values, for the tests and the
+/// JSON samples. The CLI 2026.12.15 also records the newest run.
 #[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
@@ -963,6 +1048,30 @@ pub(crate) mod fixture {
         /// The assistant message whose tool call is pending.
         pub in_flight: Option<serde_json::Value>,
         pub context: Option<(u64, u64)>,
+        pub run: Option<Run>,
+    }
+
+    /// The record of the newest run that moved the root.
+    #[derive(Clone, Default)]
+    pub(crate) struct Run {
+        pub record: Vec<u8>,
+        /// A prompt was stored since.
+        pub prompted: bool,
+    }
+
+    impl Run {
+        pub(crate) fn new(status: u64, start: Option<u64>, end: Option<u64>) -> Self {
+            let mut record = Vec::new();
+            bytes_field(1, b"synthetic-run", &mut record);
+            for (number, value) in [(2, Some(status)), (3, start), (4, end)] {
+                if let Some(value) = value {
+                    varint_into(number << 3, &mut record);
+                    varint_into(value, &mut record);
+                }
+            }
+            let prompted = false;
+            Self { record, prompted }
+        }
     }
 
     pub(crate) fn answer(model: &str) -> serde_json::Value {
@@ -1023,9 +1132,22 @@ pub(crate) mod fixture {
             bytes_field(5, &context, &mut root);
         }
         bytes_field(22, b"cli", &mut root);
+        if let Some(run) = &chat.run {
+            bytes_field(52, &run.record, &mut root);
+        }
         let root_id = format!("{:064x}", 0xfeed);
         conn.execute("INSERT INTO blobs VALUES (?1, ?2)", params![root_id, root])
             .unwrap();
+        if chat.run.as_ref().is_some_and(|run| run.prompted) {
+            conn.execute(
+                "INSERT INTO blobs VALUES (?1, ?2)",
+                params![
+                    format!("{:064x}", 0xbeef),
+                    prompt().to_string().into_bytes()
+                ],
+            )
+            .unwrap();
+        }
         let meta = json!({"agentId": id, "latestRootBlobId": root_id, "name": "New Agent",
             "mode": "default", "isRunEverything": false, "createdAt": 1});
         conn.execute(
@@ -1046,7 +1168,7 @@ pub(crate) mod fixture {
 mod tests {
     use super::super::held::ASKED_PER_PASS;
     use super::super::listing::MAX_ENTRIES;
-    use super::fixture::{Chat, answer, prompt};
+    use super::fixture::{Chat, Run, answer, prompt};
     use super::*;
     use crate::platform::{FileOwners, Holders};
     use serde_json::json;
@@ -1333,6 +1455,7 @@ mod tests {
                 messages: vec![prompt()],
                 in_flight: None,
                 context: None,
+                run: None,
             },
         );
         let cli = cli(&f.home);
@@ -1513,6 +1636,7 @@ mod tests {
                 messages: vec![prompt()],
                 in_flight: None,
                 context: None,
+                run: None,
             },
         );
         let cli = cli(&f.home);
@@ -1556,6 +1680,7 @@ mod tests {
                 messages: vec![prompt()],
                 in_flight: None,
                 context: None,
+                run: None,
             },
         );
     }
@@ -1694,6 +1819,7 @@ mod tests {
                     messages: vec![system.clone(), prompt(), answer("synthetic-model-high")],
                     in_flight: None,
                     context: Some((12_800, 256_000)),
+                    run: None,
                 },
                 vec![record("user"), record("assistant"), ended.clone()],
                 Some("synthetic-model-high"),
@@ -1709,6 +1835,7 @@ mod tests {
                     ],
                     in_flight: Some(answer("synthetic-model-low")),
                     context: Some((13_400, 256_000)),
+                    run: None,
                 },
                 vec![
                     record("user"),
@@ -1724,6 +1851,7 @@ mod tests {
                     messages: vec![system.clone(), prompt()],
                     in_flight: None,
                     context: None,
+                    run: None,
                 },
                 Vec::new(),
                 None,
@@ -1740,7 +1868,7 @@ mod tests {
                 let row = &result.agents[0];
                 assert_eq!(
                     (row.activity, row.activity_source.as_str()),
-                    (Activity::Unknown, TURN_STATE)
+                    (Activity::Unknown, Turn::Unrecorded.source())
                 );
                 assert_eq!(row.model.as_deref(), model);
                 assert_eq!(row.usage.context_tokens, chat.context.map(|(used, _)| used));
@@ -1753,6 +1881,7 @@ mod tests {
                 messages: vec![prompt(), answer("synthetic-model-high")],
                 in_flight: None,
                 context: Some((12_800, 256_000)),
+                run: None,
             },
         );
         let (result, _) = f.pass(&mut collector, processes, &holds);
@@ -1780,6 +1909,102 @@ mod tests {
                 .any(|v| v.status == VerdictStatus::Shown
                     && v.row_id.as_deref() == Some(row.id.as_str()))
         );
+    }
+
+    /// A turn that was stopped leaves its run as it was, and a prompt is stored
+    /// before the root moves: neither shows as idle, nor as working. A record
+    /// that does not hold together proves nothing and hides nothing else.
+    #[test]
+    fn a_chat_is_idle_once_its_newest_turn_has_a_recorded_end() {
+        const START: u64 = 1_000;
+        let f = Fixture::new();
+        a_chat(&f, CHAT);
+        let cli = cli(&f.home);
+        assert_eq!(cli.started_at_ms, START);
+        let mut collector = CursorCollector::new();
+        let journal = f.dir(BUCKET, CHAT).join("store.db-journal");
+        let mut state = |run: Option<Run>, read: bool| {
+            let chat = Chat {
+                messages: vec![prompt(), answer("synthetic-model-high")],
+                in_flight: None,
+                context: Some((12_800, 256_000)),
+                run,
+            };
+            f.store(CHAT, &chat);
+            if !read {
+                fs::write(&journal, [0; 512]).unwrap();
+            }
+            let (result, _) = f.pass(
+                &mut collector,
+                std::slice::from_ref(&cli),
+                &[(CHAT, cli.key)],
+            );
+            let _ = fs::remove_file(&journal);
+            let row = &result.agents[0];
+            assert_eq!(row.model.is_some(), read);
+            assert_eq!(row.usage.context_tokens.is_some(), read);
+            let turn = [
+                Turn::Unread,
+                Turn::Unrecorded,
+                Turn::Open,
+                Turn::Ended { at_ms: 0 },
+            ]
+            .map(Turn::source)
+            .iter()
+            .position(|source| *source == row.activity_source);
+            let since = row.activity_since_ms.zip(row.last_activity_ms);
+            (row.activity, turn.unwrap(), since)
+        };
+        let run = |status, start, end| Some(Run::new(status, Some(start), Some(end)));
+        for status in [2, 3, 4] {
+            let idle = (Activity::Idle, 3, Some((5_000, 5_000)));
+            assert_eq!(state(run(status, 1, 5_000), true), idle);
+        }
+        // The chat a process resumed was idle before the process began.
+        let resumed = (Activity::Idle, 3, Some((START, 500)));
+        assert_eq!(state(run(2, 1, 500), true), resumed);
+        let later = now_ms() + 3_600_000;
+        // A completed run from 1 to 5,000, then what no message can hold, and
+        // an end that is cut off, too large by 2^64 and no number.
+        let damaged = [
+            &[0x20, 0x88, 0x27, 0x00, 0x00][..],
+            &[0x20, 0x88],
+            &[
+                0x20, 0x88, 0xa7, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02,
+            ],
+            &[0x20, 0x88, 0x27, 0x22, 0x00],
+        ]
+        .map(|end| Run {
+            record: [&[0x10, 0x02, 0x18, 0x01], end].concat(),
+            ..Run::default()
+        });
+        let prompted = Run {
+            prompted: true,
+            ..Run::new(2, Some(1), Some(5_000))
+        };
+        for (run, turn) in [
+            (None, 1),
+            (Some(Run::new(1, Some(1), None)), 2),
+            (run(1, 1, 5_000), 2),
+            (Some(prompted), 2),
+            (Some(Run::new(2, Some(1), None)), 0),
+            (Some(Run::new(2, None, Some(5_000))), 0),
+            (run(2, 1, 0), 0),
+            (run(2, 7_000, 5_000), 0),
+            (run(2, 1, later), 0),
+            (run(2, 1, u64::MAX), 0),
+            (run(0, 1, 5_000), 0),
+            (run(9, 1, 5_000), 0),
+        ] {
+            assert_eq!(state(run, true), (Activity::Unknown, turn, None));
+        }
+        for run in damaged {
+            let record = run.record.clone();
+            let shown = state(Some(run), true);
+            assert_eq!(shown, (Activity::Unknown, 0, None), "{record:x?}");
+        }
+        let unread = (Activity::Unknown, 0, None);
+        assert_eq!(state(run(2, 1, 5_000), false), unread);
     }
 
     /// Asserts that nothing a pass says claims to have seen everything: that
@@ -1833,7 +2058,7 @@ mod tests {
             let row = result.agents.iter().find(|row| row.owner == a.key).unwrap();
             assert_eq!(
                 (row.activity, row.activity_source.as_str()),
-                (Activity::Unknown, TURN_STATE)
+                (Activity::Unknown, Turn::Unrecorded.source())
             );
             assert_eq!(
                 row.notes.iter().any(|n| n == note),
@@ -2081,6 +2306,7 @@ mod tests {
                 messages: vec![prompt(), answer("synthetic-model")],
                 in_flight: None,
                 context: Some((12_800, 256_000)),
+                run: None,
             },
         );
         let store = f.dir(BUCKET, CHAT).join("store.db");
@@ -2115,6 +2341,7 @@ mod tests {
                 messages: vec![prompt(), answer("synthetic-model-old"), prompt(), large],
                 in_flight: None,
                 context: None,
+                run: None,
             },
         );
         let row = first_row(&f, CHAT);
@@ -2598,6 +2825,7 @@ mod tests {
             messages: vec![prompt()],
             in_flight: None,
             context: None,
+            run: None,
         };
         for id in [CHAT, OTHER] {
             f.meta(id, None, false);

@@ -396,9 +396,10 @@ chats of several folders.
 
 Known limits:
 
-- The state is always unknown: nothing the CLI writes proves a chat working or idle.
-- Last activity, output since start and effort are unknown: nothing counts output, and only a
-  prompt carries a time, to the minute.
+- A chat is idle once its store records the end of its newest turn, and unknown otherwise, never
+  working: one that works, waits for your approval or was stopped with Ctrl+C looks the same there.
+  The Cursor CLI 2026.11.22 records no end, so its chats stay unknown.
+- Last activity is known only of an idle chat. Output since start and effort are unknown.
 - TTAM does not end a Cursor chat; exit it in the CLI, such as with `/quit`.
 - A CLI that shows no chat is listed under HELPERS, and `explain` says no chat store of it was
   found. A chat resumed after a forced stop is looked for among older stores, in turn.
