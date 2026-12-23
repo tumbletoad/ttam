@@ -3378,8 +3378,6 @@ struct Stream {
     state: StreamData,
     messages: HashMap<String, MessageUsage>,
     baseline_end: Option<u64>,
-    /// The newest time in the records of the first observed file.
-    baseline_at: Option<u64>,
     output_since_start: u64,
     /// What of it was counted since the pass that last told it.
     output_written: Written,
@@ -3515,7 +3513,6 @@ impl Stream {
             state: StreamData::default(),
             messages: HashMap::new(),
             baseline_end: None,
-            baseline_at: None,
             output_since_start: 0,
             output_written: Written::default(),
             told: None,
@@ -3609,7 +3606,6 @@ impl Stream {
         self.state = StreamData::default();
         self.messages.clear();
         self.baseline_end = None;
-        self.baseline_at = None;
         self.message_order = 0;
         self.identity_unknown_len = None;
         self.identity_unknown = false;
@@ -4301,9 +4297,6 @@ impl Stream {
                     self.state.last_at = Some(self.state.last_at.unwrap_or(0).max(t));
                 }
                 let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
-                if !after_baseline {
-                    self.baseline_at = self.state.last_at;
-                }
                 // A compaction replaces the conversation: the newest assistant
                 // call before it no longer describes the current context.
                 if let Some(post) = record.compaction_tokens() {
@@ -4372,9 +4365,7 @@ impl Stream {
                 if old.counts.total().is_some() && !replayed {
                     self.sample_context = true;
                 }
-                // A compaction also writes calls again whose first record this
-                // reader skipped.
-                if after_baseline && at.is_none_or(|at| Some(at) >= self.baseline_at) {
+                if after_baseline {
                     let new = old.counts.output.unwrap_or(0).saturating_sub(before);
                     self.output_since_start = self.output_since_start.saturating_add(new);
                     self.output_written.add(at, new);

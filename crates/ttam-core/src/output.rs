@@ -60,12 +60,14 @@ impl Parts {
         self.gaps.push(gap);
     }
 
-    fn extend(&mut self, other: &Self) {
-        for (&at_ms, &tokens) in &other.minutes {
+    /// Add what `other` has from the minute of `from_ms` on.
+    fn extend(&mut self, other: &Self, from_ms: u64) {
+        let from_ms = minute(from_ms);
+        for (&at_ms, &tokens) in other.minutes.range(from_ms..) {
             self.add(at_ms, at_ms, tokens);
         }
-        for gap in &other.gaps {
-            self.add(gap.from_ms, gap.to_ms, gap.tokens);
+        for gap in other.gaps.iter().filter(|gap| gap.to_ms >= from_ms) {
+            self.add(gap.from_ms.max(from_ms), gap.to_ms, gap.tokens);
         }
     }
 }
@@ -98,7 +100,8 @@ impl Written {
 /// What the passes saw a row write.
 #[derive(Clone, Default)]
 pub(crate) struct Output {
-    /// When a pass last read the row's own records.
+    /// When a pass first read the row's own records, and last.
+    first_ms: Option<u64>,
     read_ms: Option<u64>,
     /// A second pass read them, so they tell what is new, and one did in the
     /// last hour.
@@ -114,9 +117,13 @@ impl Output {
     /// `at_ms`. What it counted before the first time is not the row's.
     pub(crate) fn read(&mut self, written: Option<&Written>, at_ms: u64) {
         if let Some(written) = written {
+            let first_ms = self.first_ms.map_or(at_ms, |first_ms| first_ms.min(at_ms));
+            self.first_ms = Some(first_ms);
             if let Some(read_ms) = self.read_ms {
                 self.counted = true;
-                self.parts.extend(&written.dated);
+                // An older record is a copy: a compaction writes calls again
+                // that the reader never saw.
+                self.parts.extend(&written.dated, first_ms);
                 // A record without a time came between the two readings.
                 self.parts.add(read_ms, at_ms, written.undated);
             }
@@ -134,6 +141,7 @@ impl Output {
     /// Go on in a new process, whose reader begins anew.
     pub(crate) fn resumed(&self) -> Self {
         Self {
+            first_ms: None,
             read_ms: None,
             counted: false,
             ..self.clone()
@@ -142,7 +150,7 @@ impl Output {
 
     /// Take over what a subagent that ended wrote.
     pub(crate) fn absorb(&mut self, ended: &Self) {
-        self.parts.extend(&ended.parts);
+        self.parts.extend(&ended.parts, 0);
         self.since_ms = earlier(self.since_ms, ended.since_ms);
     }
 
