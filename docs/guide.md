@@ -216,6 +216,16 @@ the sessions, without their subagents, and with a filter only those that match. 
 room for it a group's heading line adds up the sessions of its home the same way. Two homes of one
 account have a line each. On the browser page `t` opens the same as a pane.
 
+In the terminal, select a session and press Enter, then End for **LAST HOUR**.
+Use Left and Right to compare sessions. If the section is taller than the window,
+scroll up to see the rest.
+It lists how long the session spent in each state it showed, including short waits that
+do not fill a cell. For repeated waits or stops it also shows the count, the longest
+one and the length of any still open.
+A wait seen again after a gap counts separately, as it does in `W`. **history** says how
+much of the hour the strip covers when it starts late. That includes time marked **unknown**.
+**wrote** gives the output count and its own time span, even in a narrow window.
+
 WROTE, in a window with room for it, is the output tokens of that hour, by the times in the agent
 apps' own records. A row's number includes its subagents, also those that have ended, so the line
 above the table counts each token once. TTAM counts what a session writes after it first reads it.
@@ -228,7 +238,8 @@ whose output TTAM has not read, or only once, or not in the last hour.
 A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
 session that ends takes its row along. A state shorter than the pace of the collections can be
-missed, and a row keeps its last 100 changes. `?` in the strip, which counts in no total, is a state
+missed, and a row keeps its last 100 changes. `?` in the strip counts as neither work nor
+waiting. It marks a state
 TTAM does not know, the time in which a T3 Code thread that waits for its delegates has no process,
 or more than a minute in which TTAM could not read the row. With `--interval 60` that includes a
 collection that takes longer than ten seconds.
@@ -324,8 +335,9 @@ skips them and the count lists them separately when there is room.
 
 To compare sessions, scroll a field such as **context** to the top of full DETAILS.
 Use Left and Right to see that field in other sessions. On a shorter page it may
-sit lower down. When the field is missing, TTAM shows its section. Press Home
-or End to start comparing from that end of the page, or scroll to another field.
+sit lower down. When the field is missing, TTAM shows its section. Press Home to
+compare from the top. Press End or scroll to the bottom to keep the end of each
+page in view until you scroll back up.
 Esc returns to the table with the last session selected.
 
 The live view also ends when its terminal closes, and on SIGTERM, SIGHUP or, on Windows, Ctrl+Break.
