@@ -635,9 +635,23 @@ async function filterByKey(tab, dir) {
   await type("working");
   await press(tab, "Enter");
   const working = await evaluate(tab, FOCUSED);
-  await rewritten(tab, (s) => (s.agents.find((/** @type {any} */ agent) => agent.row_id === working).activity = "idle"), async () => {
+  const matches = await evaluate(tab, `[...document.querySelectorAll("#agents > .agent[data-row-id]")].map((row) => row.dataset.rowId)`);
+  const below = matches[matches.indexOf(working) + 1];
+  const idles = (/** @type {any} */ s) => (s.agents.find((/** @type {any} */ agent) => agent.row_id === working).activity = "idle");
+  await rewritten(tab, idles, async () => {
     const next = await evaluate(tab, FOCUSED);
-    check(working === "claude-ttam-ui-scout" && next === "claude-ttam-ui", `the focus goes on to a match when its row is none any more (${working}, ${next})`);
+    check(working === "claude-ttam-ui-scout" && below !== undefined && next === below, `the focus goes on to the next match when its row is none any more (${working}, ${next})`);
+  });
+  await press(tab, "/");
+  await type("scout working");
+  await press(tab, "Enter");
+  await rewritten(tab, idles, async () => {
+    const none = await evaluate(tab, state);
+    await press(tab, "Escape");
+    const back = await evaluate(tab, FOCUSED);
+    await press(tab, "ArrowDown");
+    const next = await evaluate(tab, FOCUSED);
+    check(none === " | scout working | 0 of 17 | 0 | 0" && back === working && next !== null && next !== back, `the keys go on from the only match once it is none any more (${none}, ${back}, ${next})`);
   });
   await click(tab, "#filter");
   await press(tab, "Escape");

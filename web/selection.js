@@ -76,6 +76,19 @@ export function settle(selection, ids) {
 }
 
 /**
+ * Where the keys that were on `row` go on in the table, or null in an empty
+ * one: at that row, or where it is gone at the next one down, or else up, that
+ * is left of the rows `before`.
+ * @param {string} row
+ * @param {readonly string[]} before
+ * @param {readonly string[]} ids
+ */
+export function goOn(row, before, ids) {
+  const at = before.indexOf(row) + 1;
+  return [row, ...before.slice(at), ...before.slice(0, at).reverse(), ...ids].find((id) => ids.includes(id)) ?? null;
+}
+
+/**
  * The row that Tab lands on: the focused one, the chosen one, else the first.
  * @param {Selection} selection
  * @param {readonly string[]} ids

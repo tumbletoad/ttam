@@ -7,7 +7,7 @@
 import { createDom } from "./dom.js";
 import * as end from "./end.js";
 import { startPage } from "./page.js";
-import { NOTHING, afterKey, afterPick, nextWaiting, settle, tabStop } from "./selection.js";
+import { NOTHING, afterKey, afterPick, goOn, nextWaiting, settle, tabStop } from "./selection.js";
 import { present } from "./view.js";
 
 /** @typedef {import("./client.js").View} View */
@@ -103,16 +103,19 @@ let order = "cpu";
 const open = new Set();
 
 function render() {
-  if (held === null) return;
+  const view = held;
+  if (view === null) return;
   // Only the last render's time stays measured, for a check to read.
   performance.clearMeasures("render");
   const began = performance.now();
-  const text = present(held, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open, resources: uses.open, order, filter: filter.value });
+  const says = () => present(view, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open, resources: uses.open, order, filter: filter.value });
+  let text = says();
+  const before = ids;
   ({ ids, waiting } = text);
   const settled = settle(selection, ids);
   if (settled !== selection) {
     selection = settled;
-    return render();
+    text = says();
   }
   write(version, text.version);
   status.dataset["status"] = text.state;
@@ -121,19 +124,24 @@ function render() {
   write(filterFound, text.found);
   filterClear.hidden = filter.value === "";
   if (waiting.length > 0) write(notice, "");
-  const row = rowOf(document.activeElement);
+  const row = keysOn();
   draw.render(text, selection, open);
-  endActions.hidden = !held.actions || text.details === null;
-  endForce.hidden = held.setup === null || !held.setup.graceful;
-  const snapshot = held.line?.snapshot;
-  act(held.actions ? end.rows(ending, snapshot?.agents.map((agent) => agent.row_id) ?? [], snapshot?.homes ?? []) : end.withdrawn(ending));
+  endActions.hidden = !view.actions || text.details === null;
+  endForce.hidden = view.setup === null || !view.setup.graceful;
+  const snapshot = view.line?.snapshot;
+  act(view.actions ? end.rows(ending, snapshot?.agents.map((agent) => agent.row_id) ?? [], snapshot?.homes ?? []) : end.withdrawn(ending));
   performance.measure("render", { start: began });
-  // The keys go on in the table when the row they were on is gone from it.
-  if (row !== null && !ids.includes(row)) draw.row(tabStop(selection, ids) ?? "")?.focus({ preventScroll: true });
+  if (row !== null && (row === lastRow || !ids.includes(row))) draw.row(goOn(row, before, ids) ?? "")?.focus({ preventScroll: true });
+  lastRow = rowOf(document.activeElement) === null ? row : null;
 }
 
 still.addEventListener("change", () => render());
 for (const pane of [hour, pauses, uses]) pane.addEventListener("toggle", () => render());
+
+/** The row the keys were on when the table lost its last one: they go on there, or at another, once it has rows again. @type {string | null} */
+let lastRow = null;
+/** The row the keys are on, or go back to while nothing else has the focus. */
+const keysOn = () => rowOf(document.activeElement) ?? (document.activeElement === document.body ? lastRow : null);
 
 /** The agent row an event happened in. @param {EventTarget | null} target */
 function rowOf(target) {
@@ -266,7 +274,7 @@ document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || dialog.open || pane.hidden) return;
   if (event.key === "/" && event.target !== filter) {
     event.preventDefault();
-    if (document.activeElement !== filterClear) filteredFrom = { focus: document.activeElement, row: rowOf(document.activeElement), y: scrollY };
+    if (document.activeElement !== filterClear) filteredFrom = { focus: document.activeElement, row: keysOn(), y: scrollY };
     filter.select();
   } else if (event.key === "Escape" && (filter.value !== "" || event.target === filter)) {
     event.preventDefault();
