@@ -236,6 +236,10 @@ pub(super) fn draw_table(
     } else if pauses && !bordered && !has_total {
         keys.push(("W", "pauses".into()));
     }
+    // TIMELINE's legend grows into the cells that would be left for this one.
+    if pauses && !state.timeline {
+        keys.push(("P", "projects".into()));
+    }
     // On one rule the title comes first.
     let room = match bordered {
         true => width,
@@ -502,9 +506,6 @@ pub(super) fn draw_table(
             let marks = std::iter::once(Span::raw(" ")).chain(marks);
             block = block.title_bottom(Line::from_iter(marks.chain([Span::raw(" ")])));
         }
-    }
-    if state.on_dashboard() {
-        keys.push(("P", "projects".into()));
     }
     noted(block, t, &keys, place.as_deref(), room, bordered).render(frame, buf);
 }
