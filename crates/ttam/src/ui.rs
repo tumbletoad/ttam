@@ -2041,6 +2041,27 @@ impl UiState {
         }
     }
 
+    /// Whether a press goes to the dashboard: no filter, panel, settings,
+    /// help or dialog takes it.
+    fn on_dashboard(&self) -> bool {
+        let covered = self.help || self.settings.open || self.kill.is_some();
+        !covered && !self.searching && self.panel == Panel::None
+    }
+
+    /// The key that shows all of a pane `width` wide, for its lower border,
+    /// while a press does so.
+    fn pane_key<'a>(&self, t: Theme, key: &str, what: &str, width: u16) -> Line<'a> {
+        if !self.on_dashboard() {
+            return Line::default();
+        }
+        let whole = key_note(t, &[(key, format!("all {what}"))], None);
+        if whole.width() + 2 <= width.into() {
+            whole
+        } else {
+            key_note(t, &[(key, "all")], None)
+        }
+    }
+
     fn open_help(&mut self) {
         self.help = true;
         self.help_scroll = PanelScroll::default();
@@ -3905,17 +3926,13 @@ fn draw_footer(
     let t = ctx.theme;
     let s = view.s;
     let width = rect.width as usize;
-    /// The rank of a key that shows only beside every other key and the whole
-    /// status.
-    const WITH_ROOM: u8 = 0;
     // (key, label, keep rank: lower drops first, of equals the first, and
     // u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
-    let mut resource_hint = None;
-    let mut timeline_hint = None;
-    let mut compact_panes = None;
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
+    // Before the number of gaps: on the dashboard, the key that lists them.
+    let mut gap_mark = seg("◐", t.s(Role::Yellow));
     // Its forms, the longest first.
     let hint = if state.none_waits.is_some() {
         let what = if state.filter.trim().is_empty() {
@@ -4007,9 +4024,10 @@ fn draw_footer(
             keys.push(("?".into(), "help".into(), u8::MAX));
         }
     } else {
-        let any_rows = view.agent_rows > 0;
+        // The panes name the keys that show more of what they hold.
+        gap_mark = seg("C", t.bold(Role::Bright));
         keys.push(("q".into(), "quit".into(), u8::MAX));
-        if any_rows {
+        if view.agent_rows > 0 {
             keys.push(("↑↓".into(), "select".into(), 9));
         }
         if view.waiting().next().is_some() {
@@ -4026,19 +4044,10 @@ fn draw_footer(
             keys.push(("Enter".into(), "open".into(), 2));
             keys.push(("x".into(), "kill".into(), 1));
         }
-        if compact {
-            compact_panes = Some(keys.len());
+        if !compact {
+            keys.push(("p e h c".into(), "panes".into(), 3));
         }
-        keys.push(("p e h c".into(), "panes".into(), 3));
         keys.push(("E".into(), "events".into(), 6));
-        if any_rows {
-            timeline_hint = Some(keys.len());
-            keys.push(("t".into(), "timeline".into(), WITH_ROOM));
-        }
-        if !s.resources.is_empty() || !s.helpers.is_empty() {
-            resource_hint = Some(keys.len());
-            keys.push(("R".into(), "resources".into(), WITH_ROOM));
-        }
         if !s.account_usage.is_empty() || ctx.live_usage.any() {
             keys.push((
                 "u".into(),
@@ -4065,11 +4074,10 @@ fn draw_footer(
             .iter()
             .filter(|d| d.severity != Severity::Info)
             .count();
+        let counted =
+            |text: String| vec![gap_mark.clone(), seg(format!(" {text}"), t.s(Role::Yellow))];
         let mark = if gaps > 0 {
-            vec![seg(
-                format!("◐ {}", plural(gaps, "coverage gap", "coverage gaps")),
-                t.s(Role::Yellow),
-            )]
+            counted(plural(gaps, "coverage gap", "coverage gaps"))
         } else {
             vec![
                 seg("✓", t.s(Role::Green)),
@@ -4077,10 +4085,7 @@ fn draw_footer(
             ]
         };
         right_short = if gaps > 0 {
-            vec![seg(
-                format!("◐ {}", plural(gaps, "gap", "gaps")),
-                t.s(Role::Yellow),
-            )]
+            counted(plural(gaps, "gap", "gaps"))
         } else {
             vec![seg("✓", t.s(Role::Green))]
         };
@@ -4095,13 +4100,10 @@ fn draw_footer(
     // Space left of the keys, before the status and after it. Level 0 keeps
     // the bar's inset; 1 and then 2 (flush, as before the restyle) are the
     // last steps before anything is dropped.
-    let full_insets = |compact| {
-        let margin = bar_margin(width, compact);
-        (margin, 3, margin)
-    };
+    let margin = bar_margin(width, compact);
     let insets = |level: u8| match level {
-        0 => full_insets(compact),
-        1 => (bar_margin(width, compact), 2, 1),
+        0 => (margin, 3, margin),
+        1 => (margin, 2, 1),
         _ => (1, 2, 1),
     };
     // Key caps carry their own padding; ANSI and mono show bold keys instead,
@@ -4178,7 +4180,8 @@ fn draw_footer(
         1 => right_short.clone(),
         _ => vec![],
     };
-    let fits_in = |keys: &[(String, String, u8)], gap, capped, choice, (left, before, after)| {
+    let fits = |keys: &[(String, String, u8)], gap, capped, choice, level| {
+        let (left, before, after) = insets(level);
         let r = right_of(choice);
         let status = if r.is_empty() {
             0
@@ -4196,26 +4199,6 @@ fn draw_footer(
         &[false]
     };
     let spacing = [(3, 0, 0), (2, 0, 0), (2, 1, 0), (2, 1, 1), (2, 1, 2)];
-    // Reserve room for the full dashboard before advertising R. Restoring
-    // caps, scan details or the pane keys must not crowd it out on resize.
-    if let Some(index) = resource_hint
-        && !fits_in(&keys, 3, caps[0], 0, full_insets(false))
-    {
-        keys.remove(index);
-    }
-    // Remove optional keys in reverse insertion order. The timeline
-    // needs the full status but allows a two-cell gap between keys.
-    if let Some(index) = timeline_hint
-        && (compact || !fits_in(&keys, 2, caps[0], 0, full_insets(false)))
-    {
-        keys.remove(index);
-    }
-    if let Some(index) = compact_panes {
-        keys.remove(index);
-    }
-    let fits = |keys: &[(String, String, u8)], gap, capped, choice, level| {
-        fits_in(keys, gap, capped, choice, insets(level))
-    };
     let found = caps.iter().find_map(|&capped| {
         spacing
             .into_iter()
@@ -4647,7 +4630,8 @@ fn draw_dashboard(
         match *slot {
             Slot::Plan(h) => {
                 let h = h + if rules { plan_rules } else { 0 };
-                plan.draw(buf, Rect::new(x, y, w, h), rules, t);
+                let more = state.pane_key(t, "U", "details", w);
+                plan.draw(buf, Rect::new(x, y, w, h), rules, more, t);
                 state.usage_drawn = true;
                 y += h;
             }
@@ -4666,8 +4650,7 @@ fn draw_dashboard(
             Slot::Cards(ref rows) => {
                 for row in rows {
                     let rect = Rect::new(x, y, w, row.height);
-                    let spacing = state.layout.spacing.into();
-                    draw_card_row(buf, rect, row, view, ctx, (at_ms, spacing));
+                    draw_card_row(buf, rect, row, view, state, ctx, at_ms);
                     y += row.height;
                 }
             }
@@ -4680,8 +4663,9 @@ fn draw_card_row(
     rect: Rect,
     row: &CardRow,
     view: &View<'_>,
+    state: &UiState,
     ctx: &ViewContext,
-    (at_ms, spacing): (u64, usize),
+    at_ms: u64,
 ) {
     let count = row.columns.len() as u16;
     let gap = 1;
@@ -4715,10 +4699,12 @@ fn draw_card_row(
             let card = Rect::new(cx, cy, cw, ch);
             match kind {
                 CardKind::Events(shown) => {
-                    draw_events_card(buf, card, view, ctx, (at_ms, spacing), shown)
+                    draw_events_card(buf, card, view, state, ctx, at_ms, shown)
                 }
-                CardKind::Helpers => draw_helpers_card(buf, card, view, ctx, spacing),
-                CardKind::Coverage => draw_coverage_card(buf, card, view, ctx),
+                CardKind::Helpers => {
+                    draw_helpers_card(buf, card, view, ctx, state.layout.spacing.into())
+                }
+                CardKind::Coverage => draw_coverage_card(buf, card, view, state, ctx),
             }
             cy += ch;
         }
@@ -4753,6 +4739,43 @@ fn bottom_note<'a>(t: Theme, text: String) -> Line<'a> {
         Span::styled("─", t.s(Role::Track)),
     ])
     .right_aligned()
+}
+
+/// The keys that show more of what a pane holds, each with what it opens, and
+/// then `rest`, for its lower border.
+fn key_note<'a>(t: Theme, keys: &[(&str, impl std::fmt::Display)], rest: Option<&str>) -> Line<'a> {
+    let dim = |text: String| Span::styled(text, t.s(Role::Dim));
+    let mut parts: Vec<Vec<Span>> = Vec::new();
+    for (key, opens) in keys {
+        let key = Span::styled((*key).to_owned(), t.bold(Role::Bright));
+        parts.push(vec![key, dim(format!(" {opens}"))]);
+    }
+    parts.extend(rest.map(|rest| vec![dim(rest.to_owned())]));
+    let mut line = vec![dim(" ".into())];
+    line.extend(parts.join(&dim(" · ".into())));
+    line.push(dim(" ".into()));
+    line.push(Span::styled("─", t.s(Role::Track)));
+    Line::from(line).right_aligned()
+}
+
+/// The table's frame with what its right says in at most `room` cells: the
+/// `keys` that fit beside the `place` in the list, on the lower border or,
+/// without one, on the rule under the header.
+fn noted<'a>(
+    block: Block<'a>,
+    t: Theme,
+    keys: &[(&str, String)],
+    place: Option<&str>,
+    room: usize,
+    bordered: bool,
+) -> Block<'a> {
+    let fits = |shown: &usize| key_note(t, &keys[..*shown], place).width() <= room;
+    let shown = (0..=keys.len()).rev().find(fits);
+    match shown.filter(|&shown| shown > 0 || place.is_some()) {
+        Some(shown) if bordered => block.title_bottom(key_note(t, &keys[..shown], place)),
+        Some(shown) => block.title_top(key_note(t, &keys[..shown], place)),
+        None => block,
+    }
 }
 
 /// Content rectangle inside a bordered card with one column of padding.
@@ -5354,16 +5377,37 @@ fn draw_table(
     } else {
         plan_columns(view, ctx, width, spacing)
     };
+    // The keys that show more of the table, for its frame.
+    let mut keys = Vec::new();
+    if view.agent_rows > 0 {
+        let hides = if state.timeline { "hide " } else { "" };
+        keys.push(("t", format!("{hides}timeline")));
+    }
+    if !s.resources.is_empty() || !s.helpers.is_empty() {
+        keys.push(("R", "resources".into()));
+    }
     if let Some(hour) = &plan.hour {
-        // Without a border the scroll note needs its room on the same rule.
-        let taken = width_of(&title) + if bordered { 5 } else { 22 };
-        let summary = hour.summary(width.saturating_sub(taken), t);
+        // Without a border the scroll note needs its room on the same rule,
+        // and so do the keys before the long form of the summary.
+        let (note, spare) = match bordered {
+            true => (5, 0),
+            false => (22, key_note(t, &keys, None).width()),
+        };
+        let room = width.saturating_sub(width_of(&title) + note);
+        let summary = hour.summary(room, spare, t);
         if !title.is_empty() && !summary.is_empty() {
             title.push(seg(" · ", t.s(Role::Dim)));
         }
         title.extend(summary);
     }
-    let title_width = width_of(&title);
+    if !state.on_dashboard() {
+        keys.clear();
+    }
+    // On one rule the title comes first.
+    let room = match bordered {
+        true => width,
+        false => width.saturating_sub(width_of(&title) + 2),
+    };
     // Without a border, the rule under the header carries the title, the
     // scroll note and the stale colour, and the cell left of the table the
     // selection mark.
@@ -5437,7 +5481,7 @@ fn draw_table(
                 Align::Left,
             );
         }
-        block.render(frame, buf);
+        noted(block, t, &keys, None, room, bordered).render(frame, buf);
         state.viewport = data_lines;
         return;
     }
@@ -5543,28 +5587,24 @@ fn draw_table(
         y += 1;
     }
     let total = rows.len();
-    let note = scroll_note(&win, total);
+    let place = scroll_note(&win, total);
+    let mut room = room;
     if bordered && let Some(hour) = &plan.hour {
-        let taken = note.as_deref().map_or(0, |note| tw(note) + 4);
-        let legend = hour.legend_line(width.saturating_sub(taken));
+        // Of the legend and the keys, the last entry of the legend goes first,
+        // then R, the rest of the legend and `t`.
+        let beside = |shown: usize| {
+            let keys = key_note(t, &keys[..shown], place.as_deref()).width();
+            room.saturating_sub(keys + 2)
+        };
+        let legend = hour.legend_line(beside(keys.len().min(1)), beside(keys.len()));
         if !legend.is_empty() {
+            room = room.saturating_sub(width_of(&legend) + 2);
             let marks = legend.into_iter().map(|s| Span::styled(s.text, s.style));
             let marks = std::iter::once(Span::raw(" ")).chain(marks);
             block = block.title_bottom(Line::from_iter(marks.chain([Span::raw(" ")])));
         }
     }
-    if let Some(note) = note {
-        let note = bottom_note(t, note);
-        block = if bordered {
-            block.title_bottom(note)
-        } else if title_width + note.width() + 2 <= frame.width as usize {
-            block.title_top(note)
-        } else {
-            // On one rule the filter's own count stands for the note.
-            block
-        };
-    }
-    block.render(frame, buf);
+    noted(block, t, &keys, place.as_deref(), room, bordered).render(frame, buf);
 }
 
 /// A column's header in `width` cells, and how the column aligns.
@@ -6397,15 +6437,20 @@ fn draw_events_card(
     buf: &mut Buffer,
     rect: Rect,
     view: &View<'_>,
+    state: &UiState,
     ctx: &ViewContext,
-    (at_ms, spacing): (u64, usize),
+    at_ms: u64,
     shown: usize,
 ) {
     let t = ctx.theme;
+    let spacing = state.layout.spacing.into();
     let events = sorted_events(view.s);
     let more = events.len().saturating_sub(shown);
-    let title = card_title(t, "EVENTS", (more > 0).then(|| format!("{more} more · E")));
-    let block = card_block(t, title, Role::Track);
+    let title = card_title(t, "EVENTS", (more > 0).then(|| format!("{more} more")));
+    let mut block = card_block(t, title, Role::Track);
+    if more > 0 {
+        block = block.title_bottom(state.pane_key(t, "E", "events", rect.width));
+    }
     let inner = card_inner(rect);
     if events.is_empty() {
         put(
@@ -6629,10 +6674,16 @@ fn coverage_title(s: &Snapshot, t: Theme) -> Vec<Seg> {
     )
 }
 
-fn draw_coverage_card(buf: &mut Buffer, rect: Rect, view: &View<'_>, ctx: &ViewContext) {
+fn draw_coverage_card(
+    buf: &mut Buffer,
+    rect: Rect,
+    view: &View<'_>,
+    state: &UiState,
+    ctx: &ViewContext,
+) {
     let t = ctx.theme;
     let block = card_block(t, coverage_title(view.s, t), Role::Track)
-        .title_bottom(bottom_note(t, "C all notes".into()));
+        .title_bottom(state.pane_key(t, "C", "notes", rect.width));
     let inner = card_inner(rect);
     for (index, line) in coverage_lines(view, ctx, inner.width as usize, COVERAGE_MAX)
         .iter()
@@ -10556,53 +10607,89 @@ mod tests {
         assert_eq!(words(20), ["123", "⠹45", "◆12", "●"]);
     }
 
+    /// At every size, with and without a border, and also where no session
+    /// matches. A window that grows loses neither key, except `R` to the
+    /// timeline's legend, and both to its totals on the one rule of a low
+    /// window.
     #[test]
-    fn resources_hint_stays_visible_as_the_dashboard_grows() {
-        let (waits, calm) = (demo(), demo_without_waits());
-        for (s, palette) in [
-            (&waits, Palette::Dark),
-            (&waits, Palette::Mono),
-            (&calm, Palette::Dark),
-            (&calm, Palette::Mono),
+    fn agents_names_its_readers_in_its_frame() {
+        let s = demo();
+        let mut helpers = demo();
+        helpers.agents.clear();
+        helpers.resources.clear();
+        let mut plain = demo();
+        plain.resources.clear();
+        plain.helpers.clear();
+        for (s, filter, timeline, from) in [
+            // The columns from which a border names `t` and `R`.
+            (&s, "", false, [41, 60]),
+            (&s, "", true, [41, 130]),
+            (&s, "zz", false, [usize::MAX, 41]),
+            (&helpers, "", false, [usize::MAX, 41]),
+            (&plain, "", false, [41, usize::MAX]),
         ] {
-            let view = View::build(s, "", NOW);
-            let context = ctx(palette, false);
             let mut state = UiState::new();
-            for selected in [false, true] {
-                if selected {
-                    key(&mut state, s, KeyCode::Down);
-                }
-                let mut visible = [false; 2];
-                for w in 40..=240 {
-                    for (i, compact) in [true, false].into_iter().enumerate() {
-                        let area = Rect::new(0, 0, w, 1);
-                        let mut buf = Buffer::empty(area);
-                        draw_footer(&mut buf, area, &view, &state, &context, compact, None);
-                        let footer = text(&buf).split_whitespace().collect::<Vec<_>>().join(" ");
-                        let shown = footer.contains("R resources");
-                        assert!(!visible[i] || shown, "lost hint at {w} columns: {footer}");
-                        if !compact {
-                            assert!(
-                                !visible[0] || shown,
-                                "lost hint on taller screen at {w}: {footer}"
-                            );
-                        }
-                        if shown {
-                            assert!(footer.contains("coverage gaps") && footer.contains("scan"));
-                        }
-                        visible[i] = shown;
+            state.filter = filter.into();
+            state.timeline = timeline;
+            let t = if timeline {
+                " t hide timeline "
+            } else {
+                " t timeline "
+            };
+            for h in [12, 13, 40] {
+                let mut named = [false; 2];
+                for w in (41..=200).step_by(3) {
+                    let all = lines(&render(s, &mut state, w, h));
+                    let shown = [t, " R resources "].map(|key| all.iter().any(|l| l.contains(key)));
+                    let case = format!("{filter:?} {timeline} {w}x{h}\n{}", all.join("\n"));
+                    for (key, from) in from.into_iter().enumerate() {
+                        let gives = timeline && (h == 12 || key == 1);
+                        assert!(shown[key] || !named[key] || gives, "{case}");
+                        // Beside its title the one rule has less room.
+                        let from = from.saturating_add(if h == 12 { 40 } else { 0 });
+                        assert!(shown[key] || usize::from(w) < from, "{case}");
+                        assert!(!shown[key] || from < usize::MAX, "{case}");
                     }
+                    named = shown;
                 }
-                assert_eq!(visible, [true; 2]);
             }
         }
+        // Where something else has the keys, no border names one.
+        let keys = |s: &Snapshot, state: &mut UiState| {
+            let shown = text(&render(s, state, 160, 60));
+            let named = ["t timeline", "U all details", "E all events", "C all notes"];
+            named.map(|key| shown.contains(key))
+        };
+        for opens in ["", "/", "?", "s"] {
+            let mut state = UiState::new();
+            for c in "hc".chars().chain(opens.chars()) {
+                key(&mut state, &s, KeyCode::Char(c));
+            }
+            assert_eq!(keys(&s, &mut state), [opens.is_empty(); 4], "{opens}");
+        }
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let shown = text(&render(&s, &mut state, 100, 24));
+        assert!(!shown.contains("t timeline"), "{shown}");
+        // A card too narrow for the words keeps the key.
+        let mut state = UiState::new();
+        state.layout.two_columns_width = 40;
+        state.layout.three_columns_width = 40;
+        state.layout.stack_helpers_coverage = false;
+        key(&mut state, &s, KeyCode::Char('h'));
+        key(&mut state, &s, KeyCode::Char('c'));
+        let shown = text(&render(&s, &mut state, 41, 72));
+        assert!(
+            shown.contains(" E all ─╯") && shown.contains(" C all ─╯"),
+            "{shown}"
+        );
     }
 
     #[test]
     fn footer_turns_plain_before_it_drops_a_key() {
         let s = demo_without_waits();
         let squeeze = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
-        let all = "q quit ↑↓ select / filter p e h c panes E events u usage ? help ◐ 2 gaps";
+        let all = "q quit ↑↓ select / filter p e h c panes E events u usage ? help C 2 gaps";
         let with_settings = all.replace("? help", "s settings ? help");
         // Plain bold keys keep every key that caps would lose. The pane keys
         // go first, the settings key stays down to 80 columns.
@@ -10611,15 +10698,15 @@ mod tests {
             (
                 90,
                 24,
-                "q quit ↑↓ select / filter E events u usage s settings ? help ◐ 2 gaps",
+                "q quit ↑↓ select / filter E events u usage s settings ? help C 2 gaps",
             ),
             (
                 80,
                 24,
-                "q quit ↑↓ select / filter E events u usage s settings ? help ◐ 2 gaps",
+                "q quit ↑↓ select / filter E events u usage s settings ? help C 2 gaps",
             ),
-            (60, 20, "q quit ↑↓ select / filter E events ? help ◐ 2 gaps"),
-            (40, 12, "q quit ↑↓ select ? help ◐ 2 gaps"),
+            (60, 20, "q quit ↑↓ select / filter E events ? help C 2 gaps"),
+            (40, 12, "q quit ↑↓ select ? help C 2 gaps"),
         ] {
             let buf = render(&s, &mut UiState::new(), w, h);
             let footer = lines(&buf).pop().unwrap();
@@ -10639,7 +10726,7 @@ mod tests {
             (
                 92,
                 24,
-                "q quit ↑↓ select / filter E events u usage s settings ? help ◐ 2 gaps",
+                "q quit ↑↓ select / filter E events u usage s settings ? help C 2 gaps",
             ),
         ] {
             let buf = render(&s, &mut UiState::new(), w, h);
@@ -10667,7 +10754,9 @@ mod tests {
         let footer = lines(&render(&s, &mut state, 100, 24)).pop().unwrap();
         assert!(footer.starts_with("  q quit"), "{footer}");
         assert!(
-            footer.contains("Esc clear") && footer.contains("E events") && footer.contains("◐"),
+            footer.contains("Esc clear")
+                && footer.contains("E events")
+                && footer.contains("C 2 gaps"),
             "{footer}"
         );
     }
@@ -10690,9 +10779,12 @@ mod tests {
             t.contains("STATE") && t.contains("COVERAGE · 2 gaps"),
             "{t}"
         );
+        // The footer names no key there that would not open the notes.
+        assert!(!t.contains("C 2"), "{t}");
         key(&mut state, &s, KeyCode::Char('C'));
         let t = text(&render(&s, &mut state, 200, 52));
         assert!(t.contains("STATE") && t.contains("C all notes"), "{t}");
+        assert!(t.contains("C 2 coverage gaps"), "{t}");
     }
 
     #[test]
@@ -11388,7 +11480,7 @@ mod tests {
         ] {
             let footer = lines(&render(&s, &mut UiState::new(), w, h)).pop().unwrap();
             let words: Vec<&str> = footer.split_whitespace().collect();
-            let expected = format!("q quit ↑↓ select w waiting {keys} ◐ 2 gaps");
+            let expected = format!("q quit ↑↓ select w waiting {keys} C 2 gaps");
             assert_eq!(words.join(" "), expected, "{w}x{h}");
         }
     }
@@ -11417,18 +11509,8 @@ mod tests {
                         assert_eq!(line, footer(&none, w), "{gaps} gaps, {w}x{h}");
                     }
                     let labels = [
-                        "select",
-                        "waiting",
-                        "filter",
-                        "clear",
-                        "open",
-                        "kill",
-                        "panes",
-                        "events",
-                        "timeline",
-                        "resources",
-                        "usage",
-                        "settings",
+                        "select", "waiting", "filter", "clear", "open", "kill", "panes", "events",
+                        "usage", "settings",
                     ];
                     let now: Vec<_> = labels.into_iter().filter(|l| line.contains(l)).collect();
                     let gone = shown.iter().find(|label| !now.contains(label));
@@ -12160,7 +12242,7 @@ mod tests {
         let pane = blocks::PlanPane::of(&accounts, w.saturating_sub(4).into(), NOW, t);
         let area = Rect::new(0, 0, w, pane.height(true) as u16);
         let mut buf = Buffer::empty(area);
-        pane.draw(&mut buf, area, true, t);
+        pane.draw(&mut buf, area, true, Line::default(), t);
         buf
     }
 
@@ -14225,7 +14307,7 @@ mod tests {
                 && t.contains("EVENTS")
                 && !t.contains("HELPERS")
                 && !t.contains("COVERAGE")
-                && t.contains("◐ 2 coverage gaps"),
+                && t.contains("C 2 coverage gaps"),
             "{t}"
         );
         key(&mut state, &s, KeyCode::Char('h'));
