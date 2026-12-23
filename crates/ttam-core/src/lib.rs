@@ -20,6 +20,7 @@ pub mod kill;
 pub mod live_usage;
 pub mod machine;
 pub mod model;
+mod pace;
 pub mod platform;
 pub mod providers;
 mod secret;
