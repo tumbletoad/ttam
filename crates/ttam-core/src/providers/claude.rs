@@ -1418,10 +1418,10 @@ impl ClaudeCollector {
         budget: &mut Budget,
         out: &mut ProviderResult,
     ) -> Option<Candidate> {
+        let transcript = child.transcript();
         let NativeChild { path, id, meta } = child;
         let id = id.as_str();
         let generation = self.generation;
-        let transcript = path.with_file_name(format!("agent-{id}.jsonl"));
         let data = self.scan(&transcript, StreamKind::Transcript, generation, budget, out);
         // The first identity-bearing transcript record is the run-start
         // evidence. The metadata mtime only affects read order.
@@ -1761,8 +1761,16 @@ impl ClaudeCollector {
             let mut group = budget.part(bytes);
             let mut units = units.into_iter().peekable();
             while units.peek().is_some() {
-                let readers = self.readers(root, &mut units, &mut group, &mut tally, out);
-                let count = readers.len();
+                let mut readers = self.readers(root, &mut units, &mut group, &mut tally, out);
+                // A new stream starts with no cursor. Let short reads return
+                // their unused bytes before a long one gets its share. On
+                // later scans file size says little about what is left.
+                if self.turn == 1 && readers.len() > 1 {
+                    readers.sort_by_cached_key(Reader::opening_bytes);
+                }
+                // Leave one share for the next batch of metadata.
+                let more = group.files_left > 0 && units.peek().is_some();
+                let count = readers.len() + usize::from(more);
                 for (index, reader) in readers.into_iter().enumerate() {
                     let given = group.remaining / (count - index);
                     let mut share = group.part(given);
@@ -2234,10 +2242,28 @@ enum Reader {
     Run(WorkflowRun),
 }
 
+impl Reader {
+    /// Scheduling only. The scan opens and checks the file itself. A
+    /// workflow's open members are known only after reading its journal.
+    fn opening_bytes(&self) -> u64 {
+        let (path, limit) = match self {
+            Self::Native(child) => (child.transcript(), STREAM_READ_BYTES),
+            Self::Run(run) => (run.dir.join("journal.jsonl"), JOURNAL_READ_BYTES),
+        };
+        fs::symlink_metadata(path).map_or(0, |m| m.len().min(limit as u64))
+    }
+}
+
 struct NativeChild {
     path: PathBuf,
     id: String,
     meta: NativeMeta,
+}
+
+impl NativeChild {
+    fn transcript(&self) -> PathBuf {
+        self.path.with_file_name(format!("agent-{}.jsonl", self.id))
+    }
 }
 
 struct WorkflowRun {
@@ -6006,12 +6032,14 @@ mod tests {
     fn finished_siblings_take_no_share_of_a_live_childs_transcript_or_journal() {
         let f = Fixture::new();
         let same = 1_700_000_000;
+        let now = 1_700_000_000_000;
         for i in 0..MAX_FILES {
             let id = format!("k{i:04}");
-            f.native(&id, None, 2000, true);
+            f.native(&id, None, now - 20_000, !(1..=7).contains(&i));
             f.date_metadata(&id, same);
         }
-        let now = 1_700_000_000_000;
+        // The two newest records need much more than an equal share.
+        // Both fit comfortably after the seven short transcripts.
         f.native("k0100x", None, now - 20 * 60_000, false);
         f.date_metadata("k0100x", same + 2);
         let path = f.session.join("subagents/agent-k0100x.jsonl");
@@ -6020,13 +6048,13 @@ mod tests {
             file,
             "{}",
             json!({"type":"user","sessionId":SESSION,"agentId":"k0100x","timestamp":now-1000,
-                "message":{"content":"x".repeat(16_000)}})
+                "message":{"content":"x".repeat(63_000)}})
         )
         .unwrap();
         drop(file);
         // A running summary needs its journal through the last unmatched
         // start, even with a large result from an earlier member.
-        let done = result("done").replace("ignored", &"x".repeat(16_000));
+        let done = result("done").replace("ignored", &"x".repeat(88_000));
         f.workflow(
             "running",
             &format!("{LAUNCHED}{}{done}{}", started("done"), started("child")),
@@ -6038,6 +6066,13 @@ mod tests {
             .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(same + 1))
             .unwrap();
         let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
+        assert_eq!(result.agents.len(), 10);
+        assert!(
+            result
+                .verdicts
+                .iter()
+                .any(|v| v.reason.starts_with("119 finished native"))
+        );
         let child = result
             .agents
             .iter()
