@@ -1733,7 +1733,8 @@
           "window_minutes": 300,
           "resets_at_ms": 1794394560000,
           "limited": null,
-          "observed_at_ms": 1794385798000
+          "observed_at_ms": 1794385798000,
+          "earlier": null
         },
         {
           "scope": null,
@@ -1743,7 +1744,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794623400000,
           "limited": null,
-          "observed_at_ms": 1794385798000
+          "observed_at_ms": 1794385798000,
+          "earlier": null
         },
         {
           "scope": "Fable",
@@ -1753,7 +1755,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794623400000,
           "limited": null,
-          "observed_at_ms": 1794385798000
+          "observed_at_ms": 1794385798000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385798000,
@@ -1796,7 +1799,8 @@
           "window_minutes": 300,
           "resets_at_ms": 1794384600000,
           "limited": null,
-          "observed_at_ms": 1794375000000
+          "observed_at_ms": 1794375000000,
+          "earlier": null
         },
         {
           "scope": null,
@@ -1806,7 +1810,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794731400000,
           "limited": null,
-          "observed_at_ms": 1794375000000
+          "observed_at_ms": 1794375000000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794375000000,
@@ -1841,7 +1846,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794871800000,
           "limited": "weekly",
-          "observed_at_ms": 1794385740000
+          "observed_at_ms": 1794385740000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385740000,
@@ -1876,11 +1882,15 @@
           "scope": "Gemini Models",
           "kind": "session",
           "label": null,
-          "used_percent": 15.0,
+          "used_percent": 40.0,
           "window_minutes": 300,
           "resets_at_ms": 1794397200000,
           "limited": null,
-          "observed_at_ms": 1794385780000
+          "observed_at_ms": 1794385780000,
+          "earlier": {
+            "used_percent": 14.0,
+            "observed_at_ms": 1794382540000
+          }
         },
         {
           "scope": "Gemini Models",
@@ -1890,7 +1900,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794904200000,
           "limited": null,
-          "observed_at_ms": 1794385780000
+          "observed_at_ms": 1794385780000,
+          "earlier": null
         },
         {
           "scope": "Claude and GPT models",
@@ -1900,7 +1911,8 @@
           "window_minutes": 300,
           "resets_at_ms": null,
           "limited": null,
-          "observed_at_ms": 1794385780000
+          "observed_at_ms": 1794385780000,
+          "earlier": null
         },
         {
           "scope": "Claude and GPT models",
@@ -1910,7 +1922,8 @@
           "window_minutes": 10080,
           "resets_at_ms": null,
           "limited": null,
-          "observed_at_ms": 1794385780000
+          "observed_at_ms": 1794385780000,
+          "earlier": null
         },
         {
           "scope": "Gemini 4 Argon",
@@ -1920,7 +1933,8 @@
           "window_minutes": 10080,
           "resets_at_ms": null,
           "limited": null,
-          "observed_at_ms": 1794385780000
+          "observed_at_ms": 1794385780000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385780000,
