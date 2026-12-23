@@ -614,17 +614,16 @@ impl Parked {
     }
 
     fn stands(&mut self, waiting: Option<&Waiting>, paused: &Paused, at_ms: u64) -> bool {
-        // Even when the lead's home is unreadable, a fresh read can
-        // disprove an old link. Reopening it needs new evidence.
+        // While the lead's home is unreadable, T3 Code can still confirm
+        // an old link or disprove it. Reopening one needs new evidence.
         if paused.fresh {
             self.refresh_delegates(waiting, paused);
         }
-        // A hidden lead may already have returned, even on another host.
-        if paused.unread.contains(&self.waiting.thread) {
-            return true;
-        }
+        // A hidden lead may already have returned on another host. Defer
+        // its end but do not renew the handoff without the original host.
+        let unread = paused.unread.contains(&self.waiting.thread);
         if waiting.is_none() && !paused.hosts.contains(&self.waiting.host) {
-            return false;
+            return unread;
         }
         let active = waiting.is_some()
             || paused.resuming.contains(&self.waiting.thread)
@@ -632,7 +631,7 @@ impl Parked {
         if paused.fresh && active {
             self.confirmed_ms = at_ms;
         }
-        active || at_ms.saturating_sub(self.confirmed_ms) < GRACE.as_millis() as u64
+        unread || active || at_ms.saturating_sub(self.confirmed_ms) < GRACE.as_millis() as u64
     }
 }
 

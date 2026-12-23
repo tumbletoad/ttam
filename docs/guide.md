@@ -271,12 +271,11 @@ to 30 seconds while the same T3 Code process runs, with a coverage note.
 If TTAM cannot read or identify a row's home, that row counts neither as a waiting thread nor
 as a running delegate. Other threads can still wait for their own verified delegates.
 
-If a delegate goes missing this way, it can extend an existing wait only while its host runs
-and each fresh read still shows it running for the same thread. A broken link needs a visible
-delegate to establish another wait, even if both homes were unreadable when the link broke.
-Without a fresh answer, a missing delegate alone cannot extend the 30 seconds. If the waiting
-thread's own home is unreadable, TTAM defers its end even if the host exits. The thread may
-already have returned on another host.
+If a delegate goes missing this way and its host still runs, the 30 seconds count from the
+last fresh read that confirmed the same running delegate, even if both homes were unreadable.
+A cached answer cannot renew that time. A broken link needs a visible delegate to establish
+another wait. If the waiting thread's own home is unreadable, TTAM defers its end even if
+the host exits. The thread may already have returned on another host.
 
 Known limits:
 
