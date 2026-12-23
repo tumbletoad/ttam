@@ -616,13 +616,17 @@ impl SettingValue {
 }
 
 /// Set or remove (`None`) one key in a configuration file's text and return
-/// the new text. `key` is the dotted path as written in the file, for example
+/// the new text and checked values. `key` is the dotted path, for example
 /// `layout.two_columns_width`. Comments, key order and formatting elsewhere
 /// are kept. A missing table is created. A removed key takes the comment
 /// lines directly above it along. Comments further up, apart from it by a
 /// blank line, stay in the file. The result is checked with the loader's
 /// rules, and their error is returned when it would not load.
-pub fn edit_config_text(text: &str, key: &str, value: Option<&SettingValue>) -> Result<String> {
+pub fn edit_config_text(
+    text: &str,
+    key: &str,
+    value: Option<&SettingValue>,
+) -> Result<(String, FileSettings)> {
     use toml_edit::{DocumentMut, Item, TableLike, Value};
     if text.len() > CONFIG_MAX_BYTES {
         bail!(TOO_LARGE);
@@ -705,8 +709,8 @@ pub fn edit_config_text(text: &str, key: &str, value: Option<&SettingValue>) -> 
         }
     }
     let text = doc.to_string();
-    FileSettings::parse(&text)?;
-    Ok(text)
+    let values = FileSettings::parse(&text)?;
+    Ok((text, values))
 }
 
 /// The part of a removed key's prefix that is not about the key: the lines
@@ -798,6 +802,8 @@ fn next_header<'a>(
 pub struct Saved {
     /// The file's new text.
     pub text: String,
+    /// Settings already checked before the write.
+    pub values: FileSettings,
     /// Whether the file exists after this change.
     pub exists: bool,
 }
@@ -820,13 +826,14 @@ pub fn save_setting(path: &Path, key: &str, value: Option<&SettingValue>) -> Res
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (String::new(), true),
         _ => (read_text(&target)?, false),
     };
-    let text = edit_config_text(&current, key, value)?;
+    let (text, values) = edit_config_text(&current, key, value)?;
     let write = text != current;
     if write {
         write_atomically(&target, &text)?;
     }
     Ok(Saved {
         text,
+        values,
         exists: !missing || write,
     })
 }
@@ -1276,7 +1283,7 @@ homes = { work = '~/.codex-synthetic' }
 ";
 
     fn set(text: &str, key: &str, value: SettingValue) -> String {
-        edit_config_text(text, key, Some(&value)).unwrap()
+        edit_config_text(text, key, Some(&value)).unwrap().0
     }
 
     #[test]
@@ -1336,7 +1343,7 @@ homes = { work = '~/.codex-synthetic' }
         );
 
         // Removing a key takes its own comment lines along and nothing else.
-        let text = edit_config_text(COMMENTED, "layout.priority", None).unwrap();
+        let (text, _) = edit_config_text(COMMENTED, "layout.priority", None).unwrap();
         assert_eq!(
             text,
             COMMENTED.replace(
@@ -1346,15 +1353,17 @@ homes = { work = '~/.codex-synthetic' }
         );
         // Removing what is not there changes nothing, and creates no table.
         assert_eq!(
-            edit_config_text(COMMENTED, "claude.binary", None).unwrap(),
+            edit_config_text(COMMENTED, "claude.binary", None)
+                .unwrap()
+                .0,
             COMMENTED
         );
-        assert_eq!(edit_config_text("", "layout.order", None).unwrap(), "");
+        assert_eq!(edit_config_text("", "layout.order", None).unwrap().0, "");
     }
 
     #[test]
     fn removing_a_key_keeps_comments_that_are_not_about_it() {
-        let remove = |text: &str, key: &str| edit_config_text(text, key, None).unwrap();
+        let remove = |text: &str, key: &str| edit_config_text(text, key, None).unwrap().0;
         // A file header above the first key stays, with the next key.
         assert_eq!(
             remove(
@@ -1489,7 +1498,7 @@ homes = { work = '~/.codex-synthetic' }
         ];
         let mut text = COMMENTED.to_owned();
         for (key, value) in &edits {
-            text = edit_config_text(&text, key, Some(value)).unwrap();
+            (text, _) = edit_config_text(&text, key, Some(value)).unwrap();
             fs::write(&path, &text).unwrap();
             load(&path).unwrap_or_else(|e| panic!("{key}: {e:#}\n{text}"));
         }
@@ -1538,7 +1547,7 @@ homes = { work = '~/.codex-synthetic' }
 
         // Removing every key returns each setting to its default.
         for (key, _) in &edits {
-            text = edit_config_text(&text, key, None).unwrap();
+            (text, _) = edit_config_text(&text, key, None).unwrap();
         }
         fs::write(&path, &text).unwrap();
         let config = load(&path).unwrap();
@@ -1566,6 +1575,8 @@ homes = { work = '~/.codex-synthetic' }
         assert_eq!(saved.text, "[panes]\nhelpers = true\n");
         let saved = save_setting(&path, "theme", Some(&SettingValue::Text("dark".into()))).unwrap();
         assert!(saved.exists);
+        assert!(saved.values.layout.panes.helpers);
+        assert_eq!(saved.values.theme.as_deref(), Some("dark"));
         assert_eq!(saved.text, "theme = \"dark\"\n[panes]\nhelpers = true\n");
         // Only the file is left: no temporary file.
         let names: Vec<_> = fs::read_dir(&dir)
