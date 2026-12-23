@@ -1731,6 +1731,9 @@ struct UiState {
     viewport: usize,
     /// Process warnings and outcomes take precedence over other notices.
     message: Option<(String, u64, Role)>,
+    /// Until when the dashboard's footer answers `w` with that no session
+    /// waits. It goes sooner once one does or another hint takes its place.
+    none_waits: Option<u64>,
     usage_hint: Option<(String, u64)>,
     /// The settings page (`s`).
     settings: SettingsPage,
@@ -2011,6 +2014,29 @@ impl UiState {
         self.select(pick.map(|(_, id)| id.into()));
     }
 
+    /// Select the next session down the table that waits for you, and after
+    /// the last one the first.
+    fn next_waiting(&mut self, snapshot: &Snapshot, at_ms: u64) {
+        let view = View::build(snapshot, &self.filter, at_ms);
+        let selected = view
+            .selectable()
+            .find(|(_, id)| self.selected_id.as_deref() == Some(id))
+            .map(|(row, _)| row);
+        let next = view
+            .waiting()
+            .find(|&(row, _)| Some(row) > selected)
+            .or_else(|| view.waiting().next());
+        if let Some((_, id)) = next {
+            self.select(Some(id.into()));
+        } else {
+            self.usage_hint = None;
+            self.pane_hint = None;
+            // An earlier key may still wait for the next frame to give its note.
+            self.fit_check = None;
+            self.none_waits = Some(at_ms + 5_000);
+        }
+    }
+
     fn open_help(&mut self) {
         self.help = true;
         self.help_scroll = PanelScroll::default();
@@ -2053,7 +2079,7 @@ impl UiState {
                 | KeyCode::PageDown
                 | KeyCode::Home
                 | KeyCode::End
-        ) || (!self.searching && matches!(key.code, KeyCode::Char('j' | 'k')))
+        ) || (!self.searching && matches!(key.code, KeyCode::Char('j' | 'k' | 'w')))
             // A held Backspace erases in the settings editors.
             || (key.code == KeyCode::Backspace && self.settings.open && self.settings.editing());
         // Windows reports releases; repeats only make sense for movement.
@@ -2164,6 +2190,7 @@ impl UiState {
             KeyCode::PageDown => self.step(snapshot, self.page(), at_ms),
             KeyCode::Home => self.jump(snapshot, false, at_ms),
             KeyCode::End => self.jump(snapshot, true, at_ms),
+            KeyCode::Char('w') => self.next_waiting(snapshot, at_ms),
             KeyCode::Char('/') => self.searching = true,
             // The filter goes first, then the selection, and DETAILS with it.
             KeyCode::Esc => {
@@ -2550,6 +2577,13 @@ impl<'a> View<'a> {
                 }
                 _ => None,
             })
+    }
+
+    /// The selectable rows shown waiting, in the table's order.
+    fn waiting(&self) -> impl Iterator<Item = (usize, &'a str)> {
+        self.selectable().filter(|&(row, _)| {
+            matches!(&self.rows[row], Row::Agent(a) if self.shown[a.index] == Shown::Waiting)
+        })
     }
 
     // Abbreviate the count first. A shorter prefix can buy a little
@@ -3441,6 +3475,19 @@ fn draw(
     state.pane_hint.take_if(|(pane, _, until)| {
         *until <= at_ms || state.placed.is_none_or(|placed| placed[*pane as usize])
     });
+    let elsewhere = state.help
+        || state.searching
+        || state.settings.open
+        || state.panel != Panel::None
+        || state.kill.is_some();
+    state.none_waits.take_if(|until| {
+        *until <= at_ms
+            || elsewhere
+            || state.message.is_some()
+            || state.usage_hint.is_some()
+            || state.pane_hint.is_some()
+            || view.waiting().next().is_some()
+    });
     // The footer says so when the window cannot show the whole dialog.
     let kill = state
         .kill
@@ -3857,23 +3904,37 @@ fn draw_footer(
     /// The rank of a key that shows only beside every other key and the whole
     /// status.
     const WITH_ROOM: u8 = 0;
-    // (key, label, keep rank: lower drops first, u8::MAX stays)
+    // (key, label, keep rank: lower drops first, of equals the first, and
+    // u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
     let mut resource_hint = None;
     let mut timeline_hint = None;
     let mut compact_panes = None;
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
-    let hint = settings_action
-        .as_ref()
-        .or_else(|| {
-            state
-                .usage_hint
-                .as_ref()
-                .filter(|(_, until)| *until > view.at_ms)
-                .map(|(text, _)| text)
-        })
-        .or_else(|| state.pane_hint.as_ref().map(|(_, text, _)| text));
+    // Its forms, the longest first.
+    let hint = if state.none_waits.is_some() {
+        let what = if state.filter.trim().is_empty() {
+            "session"
+        } else {
+            "match"
+        };
+        // Not every provider records that it waits.
+        let shown = format!("no {what} is shown waiting");
+        Some(vec![shown, format!("no {what} waiting"), "◆0".into()])
+    } else {
+        settings_action
+            .as_ref()
+            .or_else(|| {
+                state
+                    .usage_hint
+                    .as_ref()
+                    .filter(|(_, until)| *until > view.at_ms)
+                    .map(|(text, _)| text)
+            })
+            .or_else(|| state.pane_hint.as_ref().map(|(_, text, _)| text))
+            .map(|text| vec![text.clone()])
+    };
     let overlay = state.help || state.panel != Panel::None;
     let save = if state.kill.is_some() || state.searching || (state.settings.open && !state.help) {
         None
@@ -3946,6 +4007,12 @@ fn draw_footer(
         keys.push(("q".into(), "quit".into(), u8::MAX));
         if any_rows {
             keys.push(("↑↓".into(), "select".into(), 9));
+        }
+        if view.waiting().next().is_some() {
+            // Before `E events`, which ranks the same, and shorter than the
+            // keys that go before it: where it does not fit, none of them
+            // would have.
+            keys.push(("w".into(), "waiting".into(), 6));
         }
         keys.push(("/".into(), "filter".into(), 8));
         if !state.filter.is_empty() || state.selected_id.is_some() {
@@ -4084,16 +4151,20 @@ fn draw_footer(
             let spare = room.saturating_sub(tw(&text) + 3);
             let full = tw(&text) <= room;
             right = vec![seg(if full { text } else { label.to_owned() }, t.s(role))];
-            if let Some(hint) = hint
+            if let Some(forms) = hint
                 && !state.settings.quitting()
-                && let Some(hint) = [hint.as_str(), hint.split(" · ").next().unwrap_or_default()]
-                    .into_iter()
+                && let Some(hint) = forms
+                    .iter()
+                    .map(String::as_str)
+                    .chain(forms[0].split(" · ").next())
                     .find(|part| tw(part) <= spare)
             {
                 right.push(seg(format!(" · {hint}"), t.s(Role::Subtle)));
             }
-        } else if let Some(hint) = hint {
-            right = vec![seg(truncate(hint, room), t.s(Role::Subtle))];
+        } else if let Some(forms) = hint {
+            let whole = forms.iter().find(|text| tw(text) <= room);
+            let text = whole.map_or_else(|| truncate(&forms[0], room), Clone::clone);
+            right = vec![seg(text, t.s(Role::Subtle))];
         }
         right_short = right.clone();
     }
@@ -7420,6 +7491,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("↑↓ j k", "select a session; DETAILS shows it and the list scrolls with it".into()),
         Pair("PgUp PgDn", "move one page".into()),
         Pair("Home End", "first or last session".into()),
+        Pair("w", "next session shown waiting, and after the last one the first".into()),
         Pair("/", "match words across name, project, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
@@ -9105,6 +9177,17 @@ mod tests {
         snapshot_at(NOW)
     }
 
+    /// The demo with no session that waits, so its footer does not name `w`.
+    fn demo_without_waits() -> Snapshot {
+        let mut s = demo();
+        for agent in &mut s.agents {
+            if agent.activity == Activity::Waiting {
+                agent.activity = Activity::Idle;
+            }
+        }
+        s
+    }
+
     /// The demo without its Antigravity sessions, account and home: for
     /// layouts whose sizes are set by the amount of Claude and Codex content.
     fn claude_and_codex() -> Snapshot {
@@ -10493,17 +10576,22 @@ mod tests {
 
     #[test]
     fn resources_hint_stays_visible_as_the_dashboard_grows() {
-        let s = demo();
-        let view = View::build(&s, "", NOW);
-        for palette in [Palette::Dark, Palette::Mono] {
+        let (waits, calm) = (demo(), demo_without_waits());
+        for (s, palette) in [
+            (&waits, Palette::Dark),
+            (&waits, Palette::Mono),
+            (&calm, Palette::Dark),
+            (&calm, Palette::Mono),
+        ] {
+            let view = View::build(s, "", NOW);
             let context = ctx(palette, false);
             let mut state = UiState::new();
             for selected in [false, true] {
                 if selected {
-                    key(&mut state, &s, KeyCode::Down);
+                    key(&mut state, s, KeyCode::Down);
                 }
                 let mut visible = [false; 2];
-                for w in 40..=220 {
+                for w in 40..=240 {
                     for (i, compact) in [true, false].into_iter().enumerate() {
                         let area = Rect::new(0, 0, w, 1);
                         let mut buf = Buffer::empty(area);
@@ -10530,7 +10618,7 @@ mod tests {
 
     #[test]
     fn footer_turns_plain_before_it_drops_a_key() {
-        let s = demo();
+        let s = demo_without_waits();
         let squeeze = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
         let all = "q quit ↑↓ select / filter p e h c panes E events u usage ? help ◐ 2 gaps";
         let with_settings = all.replace("? help", "s settings ? help");
@@ -11108,7 +11196,7 @@ mod tests {
 
     #[test]
     fn footer_keys_are_caps_in_truecolor_and_bold_otherwise() {
-        let s = demo();
+        let s = demo_without_waits();
         for palette in [Palette::Dark, Palette::Light, Palette::Ansi, Palette::Mono] {
             let theme = Theme::new(palette);
             let buf = render_with(&s, &mut UiState::new(), &ctx(palette, false), 120, 30, NOW);
@@ -11174,6 +11262,188 @@ mod tests {
                 assert!(t.contains("CODEX · codex-p"), "{w}x{h}: group header\n{t}");
             }
         }
+    }
+
+    /// `w` goes down the sessions that wait and round again, within the
+    /// filter.
+    #[test]
+    fn w_goes_to_the_next_session_that_waits() {
+        let mut s = demo();
+        let last = s.agents.iter_mut().find(|a| a.name == "Garden planner");
+        last.unwrap().activity = Activity::Waiting;
+        let mut state = UiState::new();
+        let go = |state: &mut UiState| {
+            key(state, &s, KeyCode::Char('w'));
+            let line = selected_line(&render(&s, state, 100, 12)).unwrap_or_default();
+            assert!(line.contains("◆ waiting"), "{line}");
+            line
+        };
+        for name in ["sdk-docs-6f", "dev-72", "Garden planner", "sdk-docs-6f"] {
+            let line = go(&mut state);
+            assert!(line.contains(name), "{line}");
+        }
+        // From a row between two of them.
+        select(&mut state, &s, "Release checklist");
+        assert!(go(&mut state).contains("Garden planner"));
+        state.filter = "sdk".into();
+        assert!(go(&mut state).contains("sdk-docs-6f"));
+        assert!(go(&mut state).contains("sdk-docs-6f"));
+    }
+
+    /// While a session waits the footer names `w` in an ordinary window too:
+    /// the keys for panes and panels go first.
+    #[test]
+    fn the_footer_names_w_while_a_session_waits() {
+        let s = demo();
+        for (w, h, keys) in [
+            (68, 20, "/ filter E events ? help"),
+            (80, 24, "/ filter E events s settings ? help"),
+            (80, 12, "/ filter E events s settings ? help"),
+            (100, 24, "/ filter E events u usage s settings ? help"),
+            (
+                120,
+                30,
+                "/ filter p e h c panes E events u usage s settings ? help",
+            ),
+        ] {
+            let footer = lines(&render(&s, &mut UiState::new(), w, h)).pop().unwrap();
+            let words: Vec<&str> = footer.split_whitespace().collect();
+            let expected = format!("q quit ↑↓ select w waiting {keys} ◐ 2 gaps");
+            assert_eq!(words.join(" "), expected, "{w}x{h}");
+        }
+    }
+
+    /// No key goes for a `w` that is not there, and none goes again in a
+    /// wider window.
+    #[test]
+    fn w_takes_no_key_off_the_footer_without_showing() {
+        let (mut waits, mut none) = (demo(), demo_without_waits());
+        for gaps in [0, 1, 2, 10] {
+            for s in [&mut waits, &mut none] {
+                s.diagnostics = vec![Diagnostic::warning("codex", "A gap."); gaps];
+            }
+            for (chosen, h) in [(false, 12), (false, 24), (true, 24)] {
+                let footer = |s: &Snapshot, w| {
+                    let mut state = UiState::new();
+                    if chosen {
+                        select(&mut state, s, "Garden planner");
+                    }
+                    lines(&render(s, &mut state, w, h)).pop().unwrap()
+                };
+                let mut shown: Vec<&str> = Vec::new();
+                for w in 20..=240 {
+                    let line = footer(&waits, w);
+                    if !line.contains("waiting") {
+                        assert_eq!(line, footer(&none, w), "{gaps} gaps, {w}x{h}");
+                    }
+                    let labels = [
+                        "select",
+                        "waiting",
+                        "filter",
+                        "clear",
+                        "open",
+                        "kill",
+                        "panes",
+                        "events",
+                        "timeline",
+                        "resources",
+                        "usage",
+                        "settings",
+                    ];
+                    let now: Vec<_> = labels.into_iter().filter(|l| line.contains(l)).collect();
+                    let gone = shown.iter().find(|label| !now.contains(label));
+                    assert_eq!(gone, None, "{gaps} gaps, {w}x{h}: {line}");
+                    shown = now;
+                }
+                assert!(shown.contains(&"waiting"));
+            }
+        }
+    }
+
+    /// Where no session waits, `w` says so in what room there is, for as long
+    /// as that is so and nothing else takes its place.
+    #[test]
+    fn w_says_that_none_waits_only_while_none_does() {
+        let mut s = demo();
+        // A parent that a filter keeps only for its child is no match.
+        let parent = s.agents.iter_mut().find(|a| a.name == "API documentation");
+        parent.unwrap().activity = Activity::Waiting;
+        let mut state = UiState::new();
+        let footer = |state: &mut UiState, s: &Snapshot, width| {
+            let last = lines(&render(s, state, width, 12)).pop().unwrap();
+            last.trim_end().to_owned()
+        };
+        state.filter = "Map endpoints".into();
+        for (width, says) in [
+            (100, "no match is shown waiting"),
+            (40, "  no match waiting"),
+            (20, "  ◆0"),
+        ] {
+            key(&mut state, &s, KeyCode::Char('w'));
+            let line = footer(&mut state, &s, width);
+            assert!(line.ends_with(says), "{line}");
+            assert_eq!(state.selected_id, None);
+        }
+        // Without the filter two wait, and `w` goes to one.
+        key(&mut state, &s, KeyCode::Esc);
+        assert!(!footer(&mut state, &s, 200).contains("shown waiting"));
+        key(&mut state, &s, KeyCode::Char('w'));
+        assert!(state.selected_id.is_some());
+        assert!(!footer(&mut state, &s, 200).contains("shown waiting"));
+
+        let waits = s.clone();
+        for agent in &mut s.agents {
+            agent.activity = Activity::Idle;
+        }
+        key(&mut state, &s, KeyCode::Char('w'));
+        let line = footer(&mut state, &s, 100);
+        assert!(line.ends_with("no session is shown waiting"), "{line}");
+        // The next pass finds one.
+        assert!(!footer(&mut state, &waits, 200).contains("shown waiting"));
+        // What another key answers stays when `w` finds one.
+        key(&mut state, &s, KeyCode::Char('u'));
+        key(&mut state, &waits, KeyCode::Char('w'));
+        assert!(footer(&mut state, &waits, 200).contains("live usage is off"));
+
+        // It goes with the dashboard and gives way to another answer.
+        for (press, after) in [
+            ('E', Some(KeyCode::Esc)),
+            ('?', Some(KeyCode::Esc)),
+            ('s', Some(KeyCode::Esc)),
+            ('/', Some(KeyCode::Enter)),
+            ('u', None),
+            ('h', None),
+        ] {
+            key(&mut state, &s, KeyCode::Char('w'));
+            assert!(footer(&mut state, &s, 100).contains("shown waiting"));
+            key(&mut state, &s, KeyCode::Char(press));
+            assert!(!footer(&mut state, &s, 100).contains("waiting"), "{press}");
+            if let Some(close) = after {
+                key(&mut state, &s, close);
+            }
+            state.usage_hint = None;
+            state.pane_hint = None;
+            assert!(!footer(&mut state, &s, 100).contains("waiting"), "{press}");
+        }
+        // An earlier key that no frame was drawn for yet has no say either:
+        // the first selection and a pane turned on, where neither fits.
+        for earlier in [KeyCode::Down, KeyCode::Char('c')] {
+            for (width, height) in [(100, 24), (100, 12)] {
+                let mut state = UiState::new();
+                key(&mut state, &s, earlier);
+                key(&mut state, &s, KeyCode::Char('w'));
+                let footer = lines(&render(&s, &mut state, width, height)).pop().unwrap();
+                assert!(footer.contains("shown waiting"), "{earlier:?}: {footer}");
+            }
+        }
+        // The outcome of a process action stays.
+        state.message = Some(("synthetic outcome".into(), NOW + 1_000, Role::Yellow));
+        key(&mut state, &s, KeyCode::Char('w'));
+        let line = footer(&mut state, &s, 100);
+        assert!(line.ends_with("synthetic outcome"), "{line}");
+        // And the answer does not come late, once the outcome is gone.
+        state.message = None;
+        assert!(!footer(&mut state, &s, 100).contains("waiting"));
     }
 
     /// Between two seconds only the spinners move, so turning them gives the
@@ -14227,6 +14497,11 @@ mod tests {
             ..press(KeyCode::Down)
         };
         assert_eq!(state.key(repeat_down, &s, &keys), InputResult::Changed);
+        let repeat_w = KeyEvent {
+            kind: KeyEventKind::Repeat,
+            ..press(KeyCode::Char('w'))
+        };
+        assert_eq!(state.key(repeat_w, &s, &keys), InputResult::Changed);
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert_eq!(state.key(ctrl_c, &s, &keys), InputResult::Quit);
         assert_eq!(

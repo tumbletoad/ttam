@@ -9,4 +9,4 @@
  ❯ shell       Release checklist           ━━━━━  372k  93%     1s  shell       
  ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m 
 ›○ idle        Garden planner              ╌╌╌╌╌   80k    ?    50m  apply_patch 
- q quit  ↑↓ select  / filter  Esc clear  E events  s settings  ? help  ◐ 2 gaps 
+ q quit  ↑↓ select  w waiting  / filter  Esc clear  E events  ? help   ◐ 2 gaps 

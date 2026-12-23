@@ -39,6 +39,19 @@ export function afterKey(selection, ids, key) {
 }
 
 /**
+ * The selection after `w`: the next row down the table that waits for you is
+ * chosen, and after the last one the first. Null where none waits.
+ * @param {Selection} selection
+ * @param {readonly string[]} ids
+ * @param {readonly string[]} waiting Those of `ids` that wait, in their order.
+ */
+export function nextWaiting(selection, ids, waiting) {
+  const at = selection.focus === null ? -1 : ids.indexOf(selection.focus);
+  const id = waiting.find((id) => ids.indexOf(id) > at) ?? waiting[0];
+  return id === undefined ? null : { focus: id, chosen: id };
+}
+
+/**
  * The selection after a pointer picks a row: the row is chosen, or no longer
  * chosen when it was.
  * @param {Selection} selection
