@@ -1723,8 +1723,8 @@ struct UiState {
     viewport: usize,
     /// The footer message, when it expires, and its colour.
     message: Option<(String, u64, Role)>,
-    /// Until when the footer answers `w` with that no session waits. It goes
-    /// sooner once one does.
+    /// Until when the dashboard's footer answers `w` with that no session
+    /// waits. It goes sooner once one does or anything else takes its place.
     none_waits: Option<u64>,
     /// The settings page (`s`).
     settings: SettingsPage,
@@ -2021,6 +2021,7 @@ impl UiState {
             self.select(Some(id.into()));
         } else {
             self.message = None;
+            self.pane_hint = None;
             self.none_waits = Some(at_ms + 5_000);
         }
     }
@@ -3398,9 +3399,6 @@ fn draw(
         state.reconcile_selection(snapshot, at_ms);
     }
     let view = View::build(snapshot, &state.filter, at_ms);
-    state
-        .none_waits
-        .take_if(|until| *until <= at_ms || state.searching || view.waiting().next().is_some());
     // Below five lines no table row fits under the bars and the header.
     if area.width < 20 || area.height < 5 {
         draw_minimum(buf, area, &view, ctx);
@@ -3449,6 +3447,18 @@ fn draw(
     }
     state.pane_hint.take_if(|(pane, _, until)| {
         *until <= at_ms || state.placed.is_none_or(|placed| placed[*pane as usize])
+    });
+    let elsewhere = state.help
+        || state.searching
+        || state.settings.open
+        || state.panel != Panel::None
+        || state.kill.is_some();
+    state.none_waits.take_if(|until| {
+        *until <= at_ms
+            || elsewhere
+            || state.message.is_some()
+            || state.pane_hint.is_some()
+            || view.waiting().next().is_some()
     });
     // The footer says so when the window cannot show the whole dialog.
     let kill = state
@@ -3866,10 +3876,6 @@ fn draw_footer(
     const WITH_ROOM: u8 = 0;
     // (key, label, keep rank: lower drops first, u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
-    let mut waiting_hint = None;
-    let mut resource_hint = None;
-    let mut timeline_hint = None;
-    let mut compact_panes = None;
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
     // Its forms, the longest first.
@@ -3944,7 +3950,7 @@ fn draw_footer(
             keys.push(("↑↓".into(), "select".into(), 9));
         }
         if view.waiting().next().is_some() && !compact {
-            waiting_hint = Some(keys.len());
+            keys.push(("w".into(), "waiting".into(), WITH_ROOM));
         }
         keys.push(("/".into(), "filter".into(), 8));
         if !state.filter.is_empty() || state.selected_id.is_some() {
@@ -3954,17 +3960,12 @@ fn draw_footer(
             keys.push(("Enter".into(), "open".into(), 2));
             keys.push(("x".into(), "kill".into(), 1));
         }
-        if compact {
-            compact_panes = Some(keys.len());
-        }
         keys.push(("p e h c".into(), "panes".into(), 3));
         keys.push(("E".into(), "events".into(), 6));
         if any_rows {
-            timeline_hint = Some(keys.len());
             keys.push(("t".into(), "timeline".into(), WITH_ROOM));
         }
         if !s.resources.is_empty() || !s.helpers.is_empty() {
-            resource_hint = Some(keys.len());
             keys.push(("R".into(), "resources".into(), WITH_ROOM));
         }
         if !s.account_usage.is_empty() || ctx.live_usage.any() {
@@ -4083,30 +4084,17 @@ fn draw_footer(
         &[false]
     };
     let spacing = [(3, 0, 0), (2, 0, 0), (2, 1, 0), (2, 1, 1), (2, 1, 2)];
-    // `w` comes and goes with the waits, so it takes only room that all the
-    // others leave, and then none of them goes below.
-    if let Some(index) = waiting_hint {
-        keys.insert(index, ("w".into(), "waiting".into(), WITH_ROOM));
-        if !fits_in(&keys, 3, caps[0], 0, full_insets(false)) {
-            keys.remove(index);
+    // The keys that show only with room, the first to go first: `w` comes and
+    // goes with the waits and displaces none of the others. Each needs the
+    // full dashboard's keys and status, so that caps, scan details or the pane
+    // keys coming back on a resize never crowd it out.
+    for (hint, gap) in [("w", 3), ("R", 3), ("t", 2)] {
+        if !fits_in(&keys, gap, caps[0], 0, full_insets(false)) {
+            keys.retain(|(key, ..)| key != hint);
         }
     }
-    // Reserve room for the full dashboard before advertising R. Restoring
-    // caps, scan details or the pane keys must not crowd it out on resize.
-    if let Some(index) = resource_hint
-        && !fits_in(&keys, 3, caps[0], 0, full_insets(false))
-    {
-        keys.remove(index);
-    }
-    // Remove optional keys in reverse insertion order. The timeline
-    // needs the full status but allows a two-cell gap between keys.
-    if let Some(index) = timeline_hint
-        && (compact || !fits_in(&keys, 2, caps[0], 0, full_insets(false)))
-    {
-        keys.remove(index);
-    }
-    if let Some(index) = compact_panes {
-        keys.remove(index);
+    if compact {
+        keys.retain(|(key, ..)| key != "t" && key != "p e h c");
     }
     let fits = |keys: &[(String, String, u8)], gap, capped, choice, level| {
         fits_in(keys, gap, capped, choice, insets(level))
@@ -11103,7 +11091,7 @@ mod tests {
     }
 
     /// Where no session waits, `w` says so in what room there is, for as long
-    /// as that is so.
+    /// as that is so and nothing else takes its place.
     #[test]
     fn w_says_that_none_waits_only_while_none_does() {
         let mut s = demo();
@@ -11146,6 +11134,27 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('u'));
         key(&mut state, &waits, KeyCode::Char('w'));
         assert!(footer(&mut state, &waits, 200).contains("live usage is off"));
+
+        // It goes with the dashboard and gives way to another answer.
+        for (press, after) in [
+            ('E', Some(KeyCode::Esc)),
+            ('?', Some(KeyCode::Esc)),
+            ('s', Some(KeyCode::Esc)),
+            ('/', Some(KeyCode::Enter)),
+            ('u', None),
+            ('h', None),
+        ] {
+            key(&mut state, &s, KeyCode::Char('w'));
+            assert!(footer(&mut state, &s, 100).contains("shown waiting"));
+            key(&mut state, &s, KeyCode::Char(press));
+            assert!(!footer(&mut state, &s, 100).contains("waiting"), "{press}");
+            if let Some(close) = after {
+                key(&mut state, &s, close);
+            }
+            state.message = None;
+            state.pane_hint = None;
+            assert!(!footer(&mut state, &s, 100).contains("waiting"), "{press}");
+        }
     }
 
     /// Between two seconds only the spinners move, so turning them gives the

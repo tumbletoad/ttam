@@ -625,6 +625,12 @@ async function choose(tab, dir) {
   const other = await evaluate(tab, waits);
   await press(tab, "w");
   check(first !== null && other !== null && other !== first && (await evaluate(tab, waits)) === first, "w goes from one waiting session to the next and round again, with DETAILS");
+  const notice = `document.getElementById("notice").textContent`;
+  await rewritten(tab, (s) => s.agents.forEach((/** @type {any} */ agent) => (agent.activity = "idle")), async () => {
+    await press(tab, "w");
+    check((await evaluate(tab, notice)) === "No session is shown waiting.", "w says so where no session waits");
+  });
+  check((await evaluate(tab, notice)) === "", "and no longer once one does");
   await press(tab, "Escape");
   await helpByKey(tab, rows.map(([id]) => id), dir);
   await resize(tab, 390, 844);

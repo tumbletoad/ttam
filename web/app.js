@@ -22,6 +22,7 @@ function element(id) {
 const version = element("version");
 const status = element("status");
 const captured = element("captured");
+const notice = element("notice");
 const agents = element("agents");
 const pane = element("agents-pane");
 const draw = createDom(document, {
@@ -102,6 +103,7 @@ function render() {
   status.dataset["status"] = text.state;
   write(status, text.status);
   write(captured, text.captured);
+  if (waiting.length > 0) write(notice, "");
   draw.render(text, selection, open);
   endActions.hidden = !held.actions || text.details === null;
   endForce.hidden = held.setup === null || !held.setup.graceful;
@@ -127,11 +129,18 @@ function choose(next) {
   if (moved && next.focus !== null) draw.row(next.focus)?.focus();
 }
 
-// `w` works from anywhere on the page, as in the terminal.
+let noticeEnds = 0;
+// `w` works from anywhere on the page, as in the terminal, and says so where
+// no session waits.
 document.addEventListener("keydown", (event) => {
   if (event.key !== "w" || event.altKey || event.ctrlKey || event.metaKey || dialog.open) return;
   const next = nextWaiting(selection, ids, waiting);
-  if (next === null) return;
+  if (next === null) {
+    write(notice, "No session is shown waiting.");
+    clearTimeout(noticeEnds);
+    noticeEnds = setTimeout(() => write(notice, ""), 5000);
+    return;
+  }
   choose(next);
   draw.row(next.focus)?.focus();
 });
