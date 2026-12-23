@@ -7508,10 +7508,14 @@ mod tests {
         );
     }
 
+    /// A call, a millisecond after the one before it in the test: no two of a
+    /// session are of the same moment.
     fn assistant(id: &str, input: u64) -> String {
+        thread_local!(static AT: std::cell::Cell<u64> = const { std::cell::Cell::new(2000) });
+        let at = AT.with(|at| at.replace(at.get() + 1));
         format!(
             "{}\n",
-            json!({"type":"assistant","timestamp":2000,"message":{"id":id,"model":"synthetic-model","content":[{"type":"text","text":"ignored"}],"usage":{"input_tokens":input,"cache_read_input_tokens":20,"cache_creation_input_tokens":50,"output_tokens":10}}})
+            json!({"type":"assistant","timestamp":at,"message":{"id":id,"model":"synthetic-model","content":[{"type":"text","text":"ignored"}],"usage":{"input_tokens":input,"cache_read_input_tokens":20,"cache_creation_input_tokens":50,"output_tokens":10}}})
         )
     }
 
