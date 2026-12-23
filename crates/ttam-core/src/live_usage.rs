@@ -430,18 +430,18 @@ impl LiveUsageService {
     /// `passive` merged with every home's live state: of the passive reading
     /// and the latest live answer, the newer one for the sign-in `sign_ins`
     /// sees now, and whether a query runs or failed. A home without a passive
-    /// reading gets its own. A finished query is weighed by
-    /// [`state::transition`] only once a check made in the same poll could
-    /// read the home's sign-in, and no query starts while it cannot or the
-    /// home's directory is not there, as `looks`, the pass's looks at the
-    /// homes, says. A home that could not be looked at is held as it is: its
-    /// sign-in is not checked, a share that fails reporting the file as
-    /// missing, and what was shown is kept, not live, until a pass looks at it
-    /// again. Of a home that is gone nothing is read or kept. A home's sign-in
-    /// is checked once per poll, and read again once when an attempt saw
-    /// another one. `starts` says which queries may start, and `admission` how
-    /// many of them start in this poll; an in-flight query is never doubled.
-    /// `working` names the homes in which a session works now.
+    /// reading gets its own. A finished query is weighed by [`state`] only
+    /// once a check made in the same poll could read the home's sign-in, and
+    /// no query starts while it cannot or the home's directory is not there,
+    /// as `looks`, the pass's looks at the homes, says. A home that could not
+    /// be looked at is held as it is: its sign-in is not checked, a share that
+    /// fails reporting the file as missing, and what was shown is kept, not
+    /// live, until a pass looks at it again. Of a home that is gone nothing is
+    /// read or kept. A home's sign-in is checked once per poll, and read again
+    /// once when an attempt saw another one. `starts` says which queries may
+    /// start, and `admission` how many of them start in this poll; an
+    /// in-flight query is never doubled. `working` names the homes in which a
+    /// session works now.
     #[allow(clippy::too_many_arguments)]
     pub fn poll(
         &mut self,
