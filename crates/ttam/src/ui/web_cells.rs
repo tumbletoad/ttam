@@ -6,6 +6,7 @@
 //! forms. The page's tests format the same snapshots and must write the same
 //! text in the same roles. Refresh with `TTAM_BLESS=1 cargo test web_cells`.
 
+use super::plan::{Account, credit_balance};
 use super::*;
 use serde_json::{Value, json};
 use ttam_core::demo::{FROZEN_NOW_MS as NOW, HOME, snapshot_at, wide_at};
@@ -237,7 +238,7 @@ fn group_usage(accounts: &[Account<'_>], home_id: &str, at_ms: u64, t: Theme) ->
 /// The `U` panel's lines of an account before they are fitted: a line of
 /// its own without a label, else its label and segments.
 fn details_of(account: &Account<'_>, at_ms: u64, t: Theme) -> Vec<Value> {
-    plan::account_details(account, at_ms, t)
+    plan::account_details(account, at_ms, t, &plan::absolute_utc)
         .into_iter()
         .map(|detail| match detail {
             plan::Detail::Own(segs) => json!([null, segs_value(&segs, t)]),
