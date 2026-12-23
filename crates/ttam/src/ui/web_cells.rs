@@ -904,13 +904,18 @@ fn usage_states() -> Snapshot {
             // Longer than any account's name: cut scope lines give room back.
             window(
                 Some("Haiku with a long family name"),
-                70.0,
+                99.0,
                 300,
                 ahead(HOUR),
                 ago(2_000),
             ),
         ],
     );
+    // One point in 15 minutes gives no forecast.
+    lagging.windows[3].earlier = Some(EarlierShare {
+        used_percent: 98.0,
+        observed_at_ms: ago(15 * MIN),
+    });
     lagging.plan = Some("max".into());
     lagging.status.live = true;
     let resets = |available, next_expires_at_ms, read| Resets {

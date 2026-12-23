@@ -981,6 +981,9 @@ mod tests {
         for earlier in [79.0, 80.0, 80.4] {
             assert_eq!(used(300, 150, 80.0, earlier), None, "{earlier}");
         }
+        // A single point can be rounding, however little is left.
+        assert_eq!(used(300, 200, 99.0, 98.0), None);
+        assert_eq!(used(300, 200, 99.0, 97.0).as_deref(), Some("20m"));
         // Still not in its first tenth, or when it runs out in its last one.
         assert_eq!(used(300, 271, 40.0, 0.0), None);
         assert_eq!(used(300, 150, 40.0, 20.0), None);

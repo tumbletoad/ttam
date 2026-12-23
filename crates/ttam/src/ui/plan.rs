@@ -670,14 +670,17 @@ pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -
     let recent = window
         .earlier
         .filter(|_| window.kind == WindowKind::Session);
-    let (used, over) = match recent {
+    // Most providers give whole percents, so a point more since the earlier
+    // reading can be the rounding of next to nothing.
+    let (used, over, nothing) = match recent {
         Some(earlier) => (
             window.used_percent - earlier.used_percent,
             window.observed_at_ms.saturating_sub(earlier.observed_at_ms),
+            1.0,
         ),
-        None => (window.used_percent, used_for),
+        None => (window.used_percent, used_for, 0.0),
     };
-    if used <= 0.0 {
+    if used <= nothing {
         return None;
     }
     let left = (over as f64 * (100.0 - window.used_percent) / used).round();
