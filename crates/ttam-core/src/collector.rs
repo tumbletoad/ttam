@@ -4398,6 +4398,7 @@ mod tests {
     struct Handoff {
         home: tempfile::TempDir,
         db: std::path::PathBuf,
+        host: ProcessKey,
         unread_homes: HashSet<String>,
         state: T3Code,
         history: History,
@@ -4411,6 +4412,7 @@ mod tests {
             Self {
                 db: crate::providers::t3_code::tests::database(&folder),
                 home,
+                host: T3_HOST,
                 unread_homes: HashSet::new(),
                 state: T3Code::default(),
                 history: History::default(),
@@ -4439,8 +4441,8 @@ mod tests {
                 held.read.insert(row.home_id.clone());
             }
             let host = process(
-                T3_HOST.pid,
-                T3_HOST.started,
+                self.host.pid,
+                self.host.started,
                 None,
                 "C:/Programs/T3 Code/T3 Code (Beta).exe",
             );
@@ -4449,7 +4451,7 @@ mod tests {
                     process(
                         row.owner.pid,
                         row.owner.started,
-                        Some(T3_HOST.pid),
+                        Some(self.host.pid),
                         "claude.exe",
                     )
                 }))
@@ -4603,6 +4605,45 @@ mod tests {
                 expected.insert(0, (EventKind::Started, both[0].id.clone(), end + 1));
             }
             assert_eq!(handoff.pass(&both, None, end + 1), (vec![], expected));
+        }
+    }
+
+    #[test]
+    fn a_cached_wait_cannot_move_to_another_host_after_a_partial_pass() {
+        let both = [
+            t3_row("lead", "lead-session", 30, RowKind::Session),
+            Agent {
+                home_id: "another".into(),
+                ..t3_row("delegate", "claude-session", 20, RowKind::Session)
+            },
+        ];
+        for restarted in [false, true] {
+            let mut handoff = Handoff::new();
+            handoff.pass(&both, None, 1_000);
+            assert_eq!(handoff.pass(&both[1..], None, 2_000).0.len(), 1);
+            // The thread database still confirms the link, but this pass
+            // cannot see the delegate or verify a host for it.
+            handoff.unread_homes.insert(both[1].home_id.clone());
+            assert_eq!(handoff.pass(&[], None, 3_000), (vec![], vec![]));
+            handoff.unread_homes.clear();
+            handoff.update("PRAGMA journal_mode = DELETE");
+            if restarted {
+                handoff.host.started += 1;
+            }
+            let back = [
+                t3_row("back", "lead-session", 31, RowKind::Session),
+                Agent {
+                    home_id: both[1].home_id.clone(),
+                    ..t3_row("delegate", "claude-session", 21, RowKind::Session)
+                },
+            ];
+            let (helpers, events) = handoff.pass(&back[1..], None, 4_000);
+            assert_eq!(helpers.len(), usize::from(!restarted));
+            let ended = (EventKind::Ended, both[0].id.clone(), 4_000);
+            assert_eq!(events.contains(&ended), restarted);
+            let (_, events) = handoff.pass(&back, None, 5_000);
+            let started = (EventKind::Started, back[0].id.clone(), 5_000);
+            assert_eq!(events.contains(&started), restarted);
         }
     }
 
