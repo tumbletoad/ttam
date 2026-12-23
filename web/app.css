@@ -563,6 +563,8 @@ main {
    terminal's widths; a long value wraps where the terminal's card cuts it. */
 #details-pane {
   container: details / inline-size;
+  /* Its title stands on the border, above the pane. */
+  scroll-margin-block-start: 1lh;
 }
 
 #details {

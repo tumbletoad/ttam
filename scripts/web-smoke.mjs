@@ -465,21 +465,25 @@ async function capture(tab, file, whole = false) {
   writeFileSync(file, Buffer.from(data, "base64"));
 }
 
-/** Presses `key` as a keyboard does. @param {any} tab @param {string} key */
-async function press(tab, key) {
+/** Presses `key` as a keyboard does, and holds it for `ms`. @param {any} tab @param {string} key @param {number} [ms] */
+async function press(tab, key, ms = 0) {
   const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, " ": 32, "?": 191, w: 87 };
   const code = /** @type {Record<string, number>} */ (codes)[key];
   const name = key === " " ? "Space" : key === "?" ? "Slash" : key;
   const text = key === "Enter" ? { text: "\r" } : key.length === 1 ? { text: key } : {};
   await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: name, windowsVirtualKeyCode: code, ...text });
+  await sleep(ms);
   await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: name, windowsVirtualKeyCode: code });
   await sleep(100);
 }
 
-/** Clicks the middle of the element `selector` names, scrolled into view. @param {any} tab @param {string} selector */
-async function click(tab, selector) {
+/** Clicks the middle of the element `selector` names, scrolled into view, and holds the button for `ms`. @param {any} tab @param {string} selector @param {number} [ms] */
+async function click(tab, selector, ms = 0) {
   const box = await evaluate(tab, `(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({ block: "nearest" }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
-  for (const type of ["mousePressed", "mouseReleased"]) await tab.send("Input.dispatchMouseEvent", { type, x: box[0], y: box[1], button: "left", clickCount: 1 });
+  const mouse = (/** @type {string} */ type) => tab.send("Input.dispatchMouseEvent", { type, x: box[0], y: box[1], button: "left", clickCount: 1 });
+  await mouse("mousePressed");
+  await sleep(ms);
+  await mouse("mouseReleased");
   await sleep(100);
 }
 
@@ -768,9 +772,21 @@ async function linesByKey(tab, dir) {
       const open = await evaluate(tab, `document.getElementById("${name}").checkVisibility()`);
       check(chosen === row && same(led, [row, true]) && open && (await evaluate(tab, DETAILS)) !== null, `${width}px: Enter on a line of ${name} goes to its session with its DETAILS (${chosen}, ${led.join(", ")})`);
       await press(tab, "Escape");
-      await click(tab, `#${name} tr:has([id="${lines[1][0]}"])`);
-      const clicked = await evaluate(tab, `[document.querySelector("#agents [data-chosen]")?.dataset.rowId, document.activeElement.dataset.rowId, document.getElementById("details-pane").getBoundingClientRect().top < innerHeight]`);
-      check(same(clicked, [lines[1][1], lines[1][1], true]), `${width}px: and so does a click on it (${clicked.join(", ")})`);
+      let answers = 0;
+      const changing = (/** @type {any} */ s) => ((answers += 1), s.agents.forEach((/** @type {any} */ agent) => (agent.name += ` ${answers}`)));
+      const line = `#${name} tr:has([id="${lines[1][0]}"])`;
+      await rewritten(tab, changing, async () => {
+        await click(tab, line, 1200);
+        const clicked = await evaluate(tab, `[...document.querySelectorAll("#agents [data-chosen], #agents [data-row-id]:focus, #details-heading, #details > :first-child .d-field:first-child")].map((e) => [e.dataset.rowId ?? "", e.getBoundingClientRect()]).map(([id, { top, bottom }]) => [id, top > -1 && bottom < innerHeight + 1])`);
+        check(same([...new Set(clicked.flat())].sort(), ["", lines[1][1], true].sort()), `${width}px: a click on a line of ${name} that is new before the release shows its session's row and its DETAILS (${clicked.join(", ")})`);
+        await press(tab, "Escape");
+        const left = await evaluate(tab, stands);
+        check(same(left, [lines[1][1], true]), `${width}px: and Escape goes on from its row (${left.join(", ")})`);
+        await evaluate(tab, `document.getElementById(${JSON.stringify(lines[1][0])}).focus()`);
+        await press(tab, " ", 1200);
+        const spaced = await evaluate(tab, stands);
+        check(same(spaced, [lines[1][1], true]), `${width}px: and so does the Space key (${spaced.join(", ")})`);
+      });
       await press(tab, "Escape");
       await press(tab, key);
     }

@@ -89,6 +89,7 @@ const uses = /** @type {HTMLDetailsElement} */ (element("resources-details"));
 const filter = /** @type {HTMLInputElement} */ (element("filter"));
 const filterFound = element("filter-found");
 const filterClear = button("filter-clear");
+const detailsPane = element("details-pane");
 
 /** @type {View | null} */
 let held = null;
@@ -269,10 +270,13 @@ element("resources").addEventListener("click", (event) => {
 /** Whether a click only ended a drag that selected text. A click on a button leaves a selection elsewhere as it is. @param {MouseEvent} event */
 const dragged = (event) => event.detail > 0 && event.target instanceof Element && event.target.closest("button") === null && getSelection()?.isCollapsed === false;
 
-/** Brings DETAILS into view when it is below, for a choice made with a pointer: the keys stay on a row, and that in view. */
+/** Brings all of DETAILS into view, for a choice made with a pointer. Of one taller than the window it is the start, below the chosen row where its first field has room there. */
 function showDetails() {
-  const details = element("details-pane");
-  if (!details.hidden && details.getBoundingClientRect().top > innerHeight) details.scrollIntoView({ block: "nearest" });
+  detailsPane.scrollIntoView({ block: "nearest" });
+  const field = detailsPane.querySelector(".d-field")?.getBoundingClientRect();
+  const row = document.activeElement?.getBoundingClientRect();
+  if (field === undefined || row === undefined || detailsPane.offsetHeight < innerHeight) return;
+  if (field.bottom - row.top < innerHeight) scrollBy(0, Math.min(row.top, 0));
 }
 
 /**
@@ -345,6 +349,7 @@ agents.addEventListener("keydown", (event) => {
   if (next === null) return;
   event.preventDefault();
   choose(next);
+  intoView();
 });
 agents.addEventListener("click", (event) => {
   const id = rowOf(event.target);
@@ -523,7 +528,23 @@ endCancel.addEventListener("click", () => act(end.cancel(ending)));
 // Escape closes the dialog before this hears of it.
 dialog.addEventListener("close", () => act(end.cancel(ending)));
 
+/**
+ * When the pointer or the Space key went down that is still down. A browser
+ * makes a click of a press only where it ends on what it began on, so what is
+ * new waits for the release: the next tick draws it. A release that no event
+ * tells, as on a scrollbar, counts after `PRESS_MS`.
+ */
+let pressed = -Infinity;
+const PRESS_MS = 3000;
+const release = () => setTimeout(() => (pressed = -Infinity));
+addEventListener("pointerdown", () => (pressed = performance.now()));
+addEventListener("keydown", (event) => {
+  if (event.key === " " && !event.repeat) pressed = performance.now();
+});
+for (const type of ["pointerup", "pointercancel", "keyup", "blur"]) addEventListener(type, release);
+
 const page = startPage(window, (view) => {
   held = view;
-  render();
+  // What the dialog offers is taken back at once, also under a press.
+  if (dialog.open || performance.now() - pressed > PRESS_MS) render();
 });
