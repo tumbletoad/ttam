@@ -81,8 +81,9 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
   it hosts point to it with `↳ PID`. CPU is the average since the previous collection and shows
   `—` until a rate is known: at the first collection that sees a process, so in every one-shot
   run, and after a rest of more than a minute.
-- **`↳ shared`** marks a Claude conversation that several processes have open: one likely writer
-  carries its usage and children, and the other rows point to it.
+- When several processes have the same Claude conversation open, the likely writer carries its
+  usage and children. The other rows show `↳ shared PID`, then `↳ PID` as CONTEXT narrows.
+  If the whole PID won't fit, they show `↳ shared`.
 
 On a narrow terminal columns go in this order: PID, UP, MEM, SURFACE, PROJECT, CPU and MODEL. Then
 STATE drops its time, CONTEXT its extra space for output and then its meter, and LAST ACTIVITY
@@ -109,8 +110,7 @@ DETAILS. A cumulative total is never shown as context.
 The JSON field `usage.context_capacity_source` names where a window came from. Output since TTAM
 opened counts positive output deltas after the first collection, deduplicated by message where the
 provider allows. Output from before TTAM opened does not count. The table keeps the unit with
-the count (`k` for thousands, `M` for millions, `G` for billions). A context share too large for
-four cells reads `>9×`. DETAILS has the percentage.
+the count (`k` for thousands, `M` for millions).
 
 ### PLAN
 
