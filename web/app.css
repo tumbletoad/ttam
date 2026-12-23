@@ -334,7 +334,7 @@ main {
    long path keeps its end, where the project's name is, and its branch has
    the room it leaves, or that of a mark. */
 .c-surface { grid-column: surface; min-width: 6ch; }
-.c-agent { grid-column: agent; min-width: 18ch; }
+.c-agent { grid-column: agent; min-width: 16ch; }
 .c-project { grid-column: project; min-width: 9ch; display: grid; grid-template-columns: minmax(0, max-content); grid-auto-flow: column; grid-auto-columns: minmax(3ch, 1fr); }
 .c-project > .path { overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
 .c-project > .path > * { direction: ltr; unicode-bidi: isolate; }
@@ -422,7 +422,7 @@ main {
 /* A narrower table leaves columns out in the terminal's order, first PID,
    last LAST ACTIVITY, at widths that leave each kept column its narrowest
    width. A shared host's PID then joins its label. Below 64 cells CONTEXT
-   and LAST take their short forms, and below 36 STATE keeps its glyph, its
+   and LAST take their short forms, and below 38 STATE keeps its glyph, its
    word still heard. */
 @container agents (width < 150ch) {
   .c-pid,
@@ -460,13 +460,13 @@ main {
   }
 }
 
-@container agents (width < 48ch) {
+@container agents (width < 50ch) {
   .c-context {
     display: none;
   }
 }
 
-@container agents (width < 36ch) {
+@container agents (width < 38ch) {
   .c-last {
     display: none;
   }
