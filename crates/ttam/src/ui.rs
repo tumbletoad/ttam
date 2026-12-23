@@ -54,6 +54,7 @@ mod settings;
 mod timeline;
 #[cfg(windows)]
 mod title;
+mod tree;
 #[cfg(test)]
 mod web_cells;
 #[cfg(test)]
@@ -63,6 +64,7 @@ pub use plan::format_usage;
 use plan::{Form, GroupUsage, accounts, source_name, usage_detail_lines};
 use settings::SettingsPage;
 pub use settings::SettingsSource;
+use tree::{AgentRow, tree_prefix};
 
 const FRAME_TIME: Duration = Duration::from_millis(100);
 /// The product's name, in plain output and the help title.
@@ -2466,15 +2468,6 @@ struct GroupRow {
 }
 
 #[derive(Clone, Debug)]
-struct AgentRow {
-    index: usize,
-    depth: usize,
-    /// For ancestor levels 1..depth: whether that level's line continues.
-    lines: Vec<bool>,
-    last: bool,
-}
-
-#[derive(Clone, Debug)]
 enum Row {
     Group(GroupRow),
     /// A group's second or later shared host, on its own line under the
@@ -2530,24 +2523,11 @@ impl<'a> View<'a> {
     fn build(s: &'a Snapshot, filter: &str, at_ms: u64) -> Self {
         let query = filter.trim().to_lowercase();
         let shown: Vec<Shown> = s.agents.iter().map(|a| Shown::of(a, at_ms)).collect();
-        let by_id: HashMap<&str, usize> = s
-            .agents
+        let parents = tree::parents(&s.agents);
+        let is_root = parents.iter().map(Option::is_none).collect();
+        let parent_owner: Vec<_> = parents
             .iter()
-            .enumerate()
-            .map(|(index, agent)| (agent.id.as_str(), index))
-            .collect();
-        let parent_of = |index: usize| {
-            s.agents[index]
-                .parent_id
-                .as_deref()
-                .and_then(|id| by_id.get(id).copied())
-                .filter(|&parent| parent != index)
-        };
-        let is_root: Vec<bool> = (0..s.agents.len())
-            .map(|i| parent_of(i).is_none())
-            .collect();
-        let parent_owner: Vec<Option<ProcessKey>> = (0..s.agents.len())
-            .map(|i| parent_of(i).map(|p| s.agents[p].owner))
+            .map(|parent| parent.map(|p| s.agents[p].owner))
             .collect();
         let mut hosts = HashMap::<ProcessKey, Host<'_>>::new();
         for resource in &s.resources {
@@ -2565,7 +2545,7 @@ impl<'a> View<'a> {
         let surface: Vec<Option<String>> = (0..s.agents.len())
             .map(|i| {
                 let own = surface_text(s.agents[i].surface.as_deref())?;
-                match parent_of(i) {
+                match parents[i] {
                     Some(p)
                         if surface_text(s.agents[p].surface.as_deref()).as_ref() == Some(&own) =>
                     {
@@ -2598,91 +2578,32 @@ impl<'a> View<'a> {
                     .get(agent.home_id.as_str())
                     .copied()
                     .unwrap_or(usize::MAX),
-                agent.profile.clone(),
-                agent.home_id.clone(),
+                agent.profile.as_str(),
+                agent.home_id.as_str(),
             )
         });
         let sort_key = |&index: &usize| {
             (
                 s.agents[index].started_at_ms.unwrap_or(u64::MAX),
-                s.agents[index].id.clone(),
+                s.agents[index].id.as_str(),
             )
         };
         let mut rows = Vec::new();
-        let mut parents_only = HashSet::new();
+        let mut ordered = tree::Tree::new(&s.agents, &parents, &shown, &query);
         let mut agent_rows = 0;
         for mut members in groups {
             members.sort_by_key(sort_key);
-            let profile = s.agents[members[0]].profile.clone();
-            let members_set: HashSet<usize> = members.iter().copied().collect();
-            let mut children = HashMap::<usize, Vec<usize>>::new();
-            for &index in &members {
-                if let Some(parent) = parent_of(index).filter(|p| members_set.contains(p)) {
-                    children.entry(parent).or_default().push(index);
-                }
-            }
-            let included = if query.is_empty() {
-                members_set
-            } else {
-                let mut hits: HashSet<usize> = members
-                    .iter()
-                    .copied()
-                    .filter(|&i| matches_filter(&s.agents[i], shown[i], &query))
-                    .collect();
-                // Only ancestors added here are context. A previous visit
-                // ends the walk even on malformed parent cycles.
-                for &index in &members {
-                    if !hits.contains(&index) {
-                        continue;
-                    }
-                    let mut parent = parent_of(index);
-                    while let Some(ancestor) = parent.filter(|p| members_set.contains(p)) {
-                        if !hits.insert(ancestor) {
-                            break;
-                        }
-                        parents_only.insert(ancestor);
-                        parent = parent_of(ancestor);
-                    }
-                }
-                hits
-            };
-            if included.is_empty() {
+            let tree = ordered.group(&members);
+            if tree.is_empty() {
                 continue;
             }
-            let mut tree = Vec::new();
-            let mut visited = HashSet::new();
-            let top: Vec<usize> = members
-                .iter()
-                .copied()
-                .filter(|&i| {
-                    included.contains(&i) && !parent_of(i).is_some_and(|p| included.contains(&p))
-                })
-                .collect();
-            append_tree(&top, &children, &included, &mut visited, &mut tree);
-            // Malformed cycles stay visible as top-level rows.
-            let rest: Vec<usize> = members
-                .iter()
-                .copied()
-                .filter(|i| included.contains(i) && !visited.contains(i))
-                .collect();
-            append_tree(&rest, &children, &included, &mut visited, &mut tree);
             let provider = s.agents[members[0]].provider;
-            let sessions = tree
-                .iter()
-                .filter(|row| matches!(row, Row::Agent(a) if a.depth == 0))
-                .count();
+            let profile = s.agents[members[0]].profile.clone();
+            let sessions = tree.iter().filter(|a| a.depth == 0).count();
             let mut hosts: Vec<ProcessKey> = tree
                 .iter()
-                .filter_map(|row| match row {
-                    Row::Agent(a) => {
-                        let owner = s.agents[a.index].owner;
-                        hosts
-                            .get(&owner)
-                            .is_some_and(|host| host.threads >= 2)
-                            .then_some(owner)
-                    }
-                    _ => None,
-                })
+                .map(|a| s.agents[a.index].owner)
+                .filter(|owner| hosts.get(owner).is_some_and(|host| host.threads >= 2))
                 .collect();
             hosts.sort();
             hosts.dedup();
@@ -2701,7 +2622,7 @@ impl<'a> View<'a> {
                 hosts,
             }));
             rows.extend(more_hosts);
-            rows.extend(tree);
+            rows.extend(tree.into_iter().map(Row::Agent));
         }
         Self {
             s,
@@ -2711,7 +2632,7 @@ impl<'a> View<'a> {
             parent_owner,
             hosts,
             surface,
-            parents_only,
+            parents_only: ordered.parents_only,
             agent_rows,
             at_ms,
         }
@@ -2839,48 +2760,6 @@ struct Counts {
     unknown: usize,
 }
 
-fn append_tree(
-    roots: &[usize],
-    children: &HashMap<usize, Vec<usize>>,
-    included: &HashSet<usize>,
-    visited: &mut HashSet<usize>,
-    rows: &mut Vec<Row>,
-) {
-    // Iterative traversal bounds stack use for adversarial parent chains.
-    let mut pending: Vec<(usize, usize, Vec<bool>, bool)> = roots
-        .iter()
-        .rev()
-        .map(|&index| (index, 0, Vec::new(), true))
-        .collect();
-    while let Some((index, depth, lines, last)) = pending.pop() {
-        if !visited.insert(index) {
-            continue;
-        }
-        let kids: Vec<usize> = children
-            .get(&index)
-            .map(|kids| {
-                kids.iter()
-                    .copied()
-                    .filter(|k| included.contains(k) && !visited.contains(k))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut child_lines = lines.clone();
-        if depth > 0 {
-            child_lines.push(!last);
-        }
-        rows.push(Row::Agent(AgentRow {
-            index,
-            depth,
-            lines,
-            last,
-        }));
-        for (n, &kid) in kids.iter().enumerate().rev() {
-            pending.push((kid, depth + 1, child_lines.clone(), n + 1 == kids.len()));
-        }
-    }
-}
-
 /// Every term must belong to this agent. Keep both the recorded strings and
 /// the labels a user can copy from SURFACE, MODEL and LAST ACTIVITY.
 fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
@@ -2918,25 +2797,6 @@ fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
     .join(" ")
     .to_lowercase();
     query.split_whitespace().all(|term| labels.contains(term))
-}
-
-/// Tree connectors: `├─ └─ │`.
-fn tree_prefix(row: &AgentRow) -> String {
-    if row.depth == 0 {
-        return String::new();
-    }
-    let mut parts: Vec<&str> = row
-        .lines
-        .iter()
-        .map(|&more| if more { "│  " } else { "   " })
-        .collect();
-    parts.push(if row.last { "└─ " } else { "├─ " });
-    if row.depth > 6 {
-        // Keep the last two levels; never show a deep row at a shallow depth.
-        let keep = parts.split_off(parts.len() - 2);
-        return format!("…{}", keep.concat());
-    }
-    parts.concat()
 }
 
 // ---------------------------------------------------------------------------
@@ -16418,6 +16278,45 @@ mod tests {
     }
 
     #[test]
+    fn a_session_that_names_itself_as_parent_is_still_a_root() {
+        let mut s = overflow_at(NOW, 2);
+        let roots = format_once(&s);
+        s.agents[0].parent_id = Some(s.agents[0].id.clone());
+        assert_eq!(format_once(&s), roots);
+    }
+
+    #[test]
+    fn filtering_a_child_shows_its_parent_only_in_the_same_home() {
+        let mut s = overflow_at(NOW, 2);
+        s.agents[1].parent_id = Some(s.agents[0].id.clone());
+        let mut state = UiState::new();
+        state.filter = "session-01".into();
+        let together = text(&render(&s, &mut state, 120, 24));
+        assert!(together.contains("session-00") && together.contains("└─ session-01"));
+
+        s.agents[1].home_id = "another-home".into();
+        let apart = text(&render(&s, &mut state, 120, 24));
+        assert!(apart.contains("session-01") && !apart.contains("session-00"));
+    }
+
+    #[test]
+    fn deep_connectors_show_only_siblings_in_the_filtered_tree() {
+        let mut s = overflow_at(NOW, 11);
+        for i in 1..10 {
+            s.agents[i].parent_id = Some(s.agents[i - 1].id.clone());
+        }
+        s.agents[10].parent_id = Some(s.agents[7].id.clone());
+        assert!(format_once(&s).contains("…│  └─ session-09"));
+
+        let mut state = UiState::new();
+        state.shown.events = false;
+        state.filter = "session-09".into();
+        let page = text(&render(&s, &mut state, 160, 40));
+        assert!(page.contains("…   └─ session-09"), "{page}");
+        assert!(!page.contains("session-10"));
+    }
+
+    #[test]
     fn selection_survives_refresh_and_scroll_offset_stays_put() {
         let mut s = overflow_at(NOW, 30);
         let mut state = UiState::new();
@@ -16597,13 +16496,6 @@ mod tests {
         assert_eq!(clock(NOW, 0), "08:30:00");
         assert_eq!(clock(NOW, 3600), "09:30:00");
         assert_eq!(clock(NOW, -9 * 3600), "23:30:00");
-        let deep = AgentRow {
-            index: 0,
-            depth: 9,
-            lines: vec![true; 8],
-            last: true,
-        };
-        assert_eq!(tree_prefix(&deep), "…│  └─ ");
         assert_eq!(
             fit(vec![seg("abcdef", Style::default())], 4, Align::Left)
                 .iter()
