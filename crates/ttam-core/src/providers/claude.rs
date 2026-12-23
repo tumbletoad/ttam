@@ -3651,8 +3651,8 @@ impl Stream {
     /// search for context ends at the first compaction boundary, because
     /// everything before a boundary is older than it; the search for a model
     /// ends at one newer than the marked model. What it finds counts only
-    /// once it completes. Returns false when deferred by the shared history
-    /// budget, so the next cycle can retry from the start.
+    /// once it completes. An interrupted or deferred search retries from
+    /// the start on the next cycle.
     fn bootstrap_search(
         &mut self,
         file: &mut File,
@@ -3675,7 +3675,6 @@ impl Stream {
         // The newest piece of the next chunk continues an oversized record.
         let mut drop_last = false;
         let mut buffer = vec![0_u8; BOOTSTRAP_CHUNK];
-        let mut read_error = false;
         while end > floor && (!found_context || need_model) {
             if budget.exhausted() {
                 warn(
@@ -3690,13 +3689,15 @@ impl Stream {
                 .min(BOOTSTRAP_CHUNK)
                 .min(budget.remaining);
             let start = end - take as u64;
+            // A short read can consume most of a chunk before read_exact
+            // reports an error without saying how many bytes it read.
+            budget.remaining -= take;
             if file.seek(SeekFrom::Start(start)).is_err()
                 || file.read_exact(&mut buffer[..take]).is_err()
             {
-                read_error = true;
-                break;
+                warn(out, "bootstrap context search interrupted by a read error");
+                return false;
             }
-            budget.remaining -= take;
             let mut data = Vec::with_capacity(take + carry.len());
             data.extend_from_slice(&buffer[..take]);
             data.extend_from_slice(&carry);
@@ -3756,7 +3757,7 @@ impl Stream {
         // has been examined: the marks set at the skip are lifted. Otherwise
         // they stay, and a marked reading that is still the newest stays
         // unknown.
-        if !read_error && examined <= self.skip_covers {
+        if examined <= self.skip_covers {
             self.marks = self.marks_before_skip;
         }
         true
