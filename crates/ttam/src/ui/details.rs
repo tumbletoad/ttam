@@ -108,13 +108,14 @@ pub(super) struct Heading {
 }
 
 impl Heading {
-    /// Use the lower rule, or spare room after the name if there is no
-    /// border. The current line range has already taken its space.
+    /// Reserve the widest line range this page can show. Scrolling or
+    /// growing taller must not shorten the hint as the numbers change.
     pub(super) fn fit(
         self,
         t: Theme,
-        room: usize,
-        below: Option<usize>,
+        width: u16,
+        rows: usize,
+        bordered: bool,
     ) -> (Vec<Seg>, Option<Line<'static>>) {
         let mut title = card_title(t, "DETAILS", Some(self.name));
         if self.total < 2 {
@@ -123,7 +124,13 @@ impl Heading {
         let current = self.position;
         let total = self.total;
         let what = if self.filtered { "match" } else { "session" };
-        let spare = below.unwrap_or_else(|| room.saturating_sub(width_of(&title)));
+        let spare = if bordered {
+            let range = bottom_note(t, format!("{rows}–{rows} of {rows} ↕"));
+            (usize::from(panel_table_width(width)) + 2).saturating_sub(range.width())
+        } else {
+            let range = format!("{rows}–{rows}/{rows}");
+            usize::from(width).saturating_sub(width_of(&title) + tw(&range) + 1)
+        };
         let arrow = t.bold(Role::Bright);
         for (label, gap) in [
             (format!("{what} {current} of {total}"), " "),
@@ -143,7 +150,7 @@ impl Heading {
             if width_of(&hint) + 3 > spare {
                 continue;
             }
-            if below.is_some() {
+            if bordered {
                 let mut spans = vec![Span::raw(" ")];
                 spans.extend(hint.into_iter().map(|s| Span::styled(s.text, s.style)));
                 spans.push(Span::raw(" "));

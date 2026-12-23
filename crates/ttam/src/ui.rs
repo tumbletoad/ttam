@@ -7217,7 +7217,7 @@ fn scroll_area(
     });
     let (mut title, hints, bottom) = match title {
         ScrollTitle::Details(heading) => {
-            let (title, arrows) = heading.fit(t, room, below);
+            let (title, arrows) = heading.fit(t, body.width, rows, outer.is_some());
             (title, false, arrows)
         }
         ScrollTitle::WithHints(title) => (title, true, None),
@@ -12173,6 +12173,69 @@ mod tests {
                     assert!(frame[2].contains("branch"), "{}", frame[2]);
                 }
             }
+        }
+        key(&mut state, &s, KeyCode::End);
+        assert!(!top(&mut state).contains("IDENTITY"));
+        key(&mut state, &s, KeyCode::Esc);
+        key(&mut state, &s, KeyCode::Enter);
+        assert!(top(&mut state).contains("IDENTITY"));
+    }
+
+    #[test]
+    fn details_offers_only_available_moves_and_drops_a_lost_match() {
+        let mut s = overflow_at(NOW, 3);
+        let mut state = UiState::new();
+        state.filter = "session-00".into();
+        key(&mut state, &s, KeyCode::Home);
+        key(&mut state, &s, KeyCode::Enter);
+        let one = lines(&render(&s, &mut state, 80, 8));
+        assert!(!one[6].contains("match") && !one[6].contains('→'));
+
+        // More sessions now match, then the current one leaves the list.
+        for agent in &mut s.agents {
+            agent.project = Some("session-00".into());
+        }
+        // The blank just before ACTIVITY belongs to that heading.
+        for _ in 0..40 {
+            if lines(&render(&s, &mut state, 80, 8))[3].contains("ACTIVITY") {
+                break;
+            }
+            key(&mut state, &s, KeyCode::Down);
+        }
+        let right = |kind| event(KeyCode::Right, KeyModifiers::NONE, kind);
+        send(&mut state, &s, right(KeyEventKind::Repeat));
+        send(&mut state, &s, right(KeyEventKind::Release));
+        let next = lines(&render(&s, &mut state, 80, 8));
+        assert!(next[1].contains("session-01") && next[2].contains("ACTIVITY"));
+        s.agents[1].project = None;
+        key(&mut state, &s, KeyCode::Right);
+        assert!(state.selected_id.is_none());
+        assert_eq!(state.panel, Panel::None);
+    }
+
+    #[test]
+    fn details_hint_keeps_its_place_as_the_line_range_grows() {
+        let mut state = UiState::new();
+        let s = overflow_at(NOW, 17);
+        state.select(Some(s.agents[2].id.clone()));
+        key(&mut state, &s, KeyCode::Enter);
+        for w in [24, 25, 27, 38, 39, 40, 42, 44] {
+            let hint = |state: &mut UiState, h| {
+                let frame = lines(&render(&s, state, w, h));
+                let line = &frame[usize::from(h) - 2];
+                let (_, rest) = line.split_once('←').expect(line);
+                rest.split_once('→').expect(line).0.to_owned()
+            };
+            assert_eq!(hint(&mut state, 12), hint(&mut state, 24), "{w}");
+            key(&mut state, &s, KeyCode::End);
+            let bottom = lines(&render(&s, &mut state, w, 12));
+            let (_, rest) = bottom[10].split_once('→').expect(&bottom[10]);
+            assert!(
+                rest.contains(" ─") && rest.contains(" ↑ "),
+                "{}",
+                bottom[10]
+            );
+            key(&mut state, &s, KeyCode::Home);
         }
     }
 
