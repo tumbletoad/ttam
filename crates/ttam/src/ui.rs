@@ -626,29 +626,16 @@ fn event_loop(
         }
         let last = if dirty { last_frame } else { last_turn };
         let timeout = FRAME_TIME.saturating_sub(last.elapsed());
-        if let Some((event, received)) = input.next(timeout)? {
-            match event {
-                Event::Key(key) => {
-                    // The resize notification can still be behind this key.
-                    if key.kind != KeyEventKind::Release {
-                        dirty |= state.check_size(terminal.size()?);
-                    }
-                    let keys = KeyContext {
-                        live_usage: options.live_usage,
-                        refresh: Some(&options.refresh_usage),
-                        at_ms: now_ms(),
-                    };
-                    match state.received_key(key, &current, &keys, received) {
-                        InputResult::Quit => return Ok(()),
-                        InputResult::Changed => dirty = true,
-                        InputResult::Ignored => {}
-                    }
-                }
-                Event::Resize(_, _) => {
-                    state.resized();
-                    dirty = true;
-                }
-                _ => {}
+        if let Some(event) = input.next(timeout)? {
+            let keys = KeyContext {
+                live_usage: options.live_usage,
+                refresh: Some(&options.refresh_usage),
+                at_ms: now_ms(),
+            };
+            match state.terminal_event(terminal, event, &current, &keys)? {
+                InputResult::Quit => return Ok(()),
+                InputResult::Changed => dirty = true,
+                InputResult::Ignored => {}
             }
         }
         // A failed save can reopen an editor. Finish handling the key
@@ -2154,6 +2141,32 @@ impl UiState {
                 keys.at_ms + 8_000,
             ));
         }
+    }
+
+    fn terminal_event<B: Backend>(
+        &mut self,
+        terminal: &Terminal<B>,
+        (event, received): (Event, Instant),
+        snapshot: &Snapshot,
+        keys: &KeyContext<'_>,
+    ) -> Result<InputResult, B::Error> {
+        Ok(match event {
+            Event::Resize(_, _) => {
+                self.resized();
+                InputResult::Changed
+            }
+            Event::Key(key) => {
+                // A resize can still be behind this key. Even if the key
+                // is ignored, the change in dimensions needs a redraw.
+                let resized =
+                    key.kind != KeyEventKind::Release && self.check_size(terminal.size()?);
+                match self.received_key(key, snapshot, keys, received) {
+                    InputResult::Ignored if resized => InputResult::Changed,
+                    result => result,
+                }
+            }
+            _ => InputResult::Ignored,
+        })
     }
 
     fn resized(&mut self) {
@@ -17725,23 +17738,49 @@ mod tests {
 
     #[test]
     fn a_resize_invalidates_confirmation_even_before_the_next_frame() {
+        use ratatui::backend::TestBackend;
         let s = demo();
-        let y = press(KeyCode::Char('y'));
+        let keys = KeyContext {
+            live_usage: LiveUsage::default(),
+            refresh: None,
+            at_ms: NOW,
+        };
+        let ctx = ctx(Palette::Dark, false);
         for stop in ['x', 'X'] {
-            for signal in [false, true] {
-                let mut state = kill_state(&s, "Garden planner");
-                key(&mut state, &s, KeyCode::Char(stop));
-                render(&s, &mut state, 80, 24);
-                let ready = shown_since(&state) + crate::confirm::DWELL;
-                if signal {
-                    // The only notification may report the restored size.
-                    state.resized();
-                } else {
-                    // The key got ahead of the terminal's resize event.
-                    state.check_size(Size::new(30, 6));
+            for resize in [None, Some((30, 6)), Some((80, 24))] {
+                for ms in [299, 300] {
+                    let mut state = kill_state(&s, "Garden planner");
+                    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+                    key(&mut state, &s, KeyCode::Char(stop));
+                    draw_whole(&mut terminal, &s, &mut state, &ctx, NOW).unwrap();
+                    let read = shown_since(&state) + Duration::from_millis(ms);
+                    match resize {
+                        Some((80, 24)) => {
+                            // Only the restored size came through.
+                            let signal = (Event::Resize(80, 24), read);
+                            state.terminal_event(&terminal, signal, &s, &keys).unwrap();
+                        }
+                        Some((w, h)) => terminal.backend_mut().resize(w, h),
+                        None => {}
+                    }
+                    // The read outlived a frame. The channel can deliver y
+                    // before any resize event, and well after it was read.
+                    let (ask, _asks) = mpsc::channel();
+                    let (send, events) = mpsc::channel();
+                    let mut input = Input {
+                        ask,
+                        events,
+                        asked: false,
+                    };
+                    assert!(input.next(Duration::ZERO).unwrap().is_none());
+                    send.send(Ok((Event::Key(press(KeyCode::Char('y'))), read)))
+                        .unwrap();
+                    let event = input.next(Duration::ZERO).unwrap().unwrap();
+                    assert_eq!(event.1, read);
+                    state.terminal_event(&terminal, event, &s, &keys).unwrap();
+                    assert!(state.kill.is_none());
+                    assert_eq!(state.kill_request.is_some(), resize.is_none() && ms == 300);
                 }
-                send_at(&mut state, &s, y, ready);
-                assert!(state.kill_request.is_none() && state.kill.is_none());
             }
         }
     }
