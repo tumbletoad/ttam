@@ -20,5 +20,5 @@
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m                           │ 
  │ ○ idle          Garden planner                      ╌╌╌╌╌   80k    ?          50m  apply_patch │ 
  │ ▍ANTIGRAVITY   2 sessions             week · Gemini  30% 6d     ● 0m                           │ 
- ╰────────────────────────────────────────────────────── t timeline · R resources · 1–18 of 21 ↓ ─╯ 
-  q quit  ↑↓ select  w waiting  / filter  E events  u usage  s settings  ? help           C 2 gaps  
+ ╰──────────────────────────────────────────── t timeline · U usage · R resources · 1–18 of 21 ↓ ─╯ 
+  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  s settings  ? help     C 2 gaps  

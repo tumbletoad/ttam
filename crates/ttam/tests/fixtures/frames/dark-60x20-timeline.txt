@@ -11,10 +11,10 @@
  │ ⠏      └─ scout · sc…              ▆       4m        0 │ 
  │ ◆   sdk-docs-6f            ▆▆▆▁▆▁▆◆◆      22m      12m │ 
  │ ◆   dev-72                    ◆◆◆◆◆◆       2m      28m │ 
- │ ▍CODEX · codex-work   4 sessions · 1 subagent          │ 
+ │ ▍CODEX · codex-work           week  71%  ○ 3h00        │ 
  │ ?   Old migration pl…   ????????????        ?        ? │ 
  │ ○   Debug Bluetooth…    ▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
  │ ⠹   API documentation   ▆▆▆▆▁▁▆▁▆▁▆▆      39m        0 │ 
  │ ⠦   └─ explorer · Ma…              ▆       5m        0 │ 
- ╰───────── t hide timeline · R resources · 1–14 of 21 ↓ ─╯ 
+ ╰───────────── t hide timeline · U usage · 1–14 of 21 ↓ ─╯ 
   q quit  ↑↓ select  / filter  E events  ? help   C 2 gaps  
