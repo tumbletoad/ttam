@@ -11430,6 +11430,39 @@ mod tests {
     }
 
     #[test]
+    fn a_group_line_keeps_usage_when_a_policy_and_five_hours_are_both_reached() {
+        let mut s = claude_and_codex();
+        let claude = &mut s.account_usage[0];
+        claude.status.limited = Some("organization_policy".into());
+        claude.windows[0].limited = Some("five_hour_limit".into());
+        let mut state = UiState::new();
+        state.shown.plan = false;
+        for width in [58, 45] {
+            if width == 45 {
+                s.agents.retain(|a| a.provider == Provider::Claude);
+                s.account_usage.retain(|a| a.provider == Provider::Claude);
+            }
+            let frame = text(&render(&s, &mut state, width, 40));
+            let groups: Vec<_> = frame.lines().filter(|line| line.contains('▍')).collect();
+            assert!(state.usage_drawn, "{width}: {groups:?}");
+            assert!(
+                groups
+                    .iter()
+                    .any(|line| line.contains("36%") && line.contains("✗ account +1")),
+                "{width}: {groups:?}"
+            );
+            if width == 58 {
+                assert!(
+                    groups
+                        .iter()
+                        .any(|line| line.contains("✗ week") && line.contains("100%")),
+                    "{groups:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_group_line_keeps_the_account_restriction_beside_a_reached_scope() {
         let mut s = demo();
         let mut reading = policy_reading(true);
