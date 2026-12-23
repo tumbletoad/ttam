@@ -4,7 +4,7 @@
 // nothing is cut. app.css sizes the columns, cuts their text and leaves
 // columns out on a narrow page; CONTEXT and LAST also carry the short form a
 // narrow table shows.
-import { age, ageCells, blank, bytes, clean, f32, fixed, percent, plural, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, tokens, toolLabel, trim } from "./cells.js";
+import { age, ageCells, blank, bytes, clean, contextShare, f32, fixed, percent, plural, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, tokens, toolLabel, trim } from "./cells.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").Snapshot} Snapshot */
@@ -487,10 +487,8 @@ function contextSegs(agent, mode) {
   /** @type {Seg[]} */
   const segs = [];
   if (used !== null && capacity !== null && capacity > 0) {
-    const fraction = used / capacity;
-    if (mode.meter) segs.push(...meter(fraction, 5), blank(" "));
-    const share = fraction * 100 >= 999.5 ? ">9×" : `${fixed(fraction * 100, 0)}%`;
-    segs.push(seg(tableTokens(used), "text"), seg(` ${share.padStart(4)}`, "dim"));
+    if (mode.meter) segs.push(...meter(used / capacity, 5), blank(" "));
+    segs.push(seg(tableTokens(used), "text"), seg(` ${contextShare(used, capacity, "cell").padStart(4)}`, "dim"));
   } else if (used !== null) {
     if (mode.meter) segs.push(seg("╌╌╌╌╌", "track", "drawn"), blank(" "));
     segs.push(seg(tableTokens(used), "text"), seg("    ?", "shade"));

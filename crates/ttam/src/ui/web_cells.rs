@@ -296,7 +296,7 @@ fn details_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
         })
         .map(|index| {
             let agent = &view.s.agents[index];
-            let sections: Vec<Value> = detail_sections(view, index, ctx, at_ms)
+            let sections: Vec<Value> = detail_sections(view, index, ctx, at_ms, None)
                 .iter()
                 .map(|section| {
                     let fields: Vec<Value> = section
@@ -706,6 +706,14 @@ fn edges() -> Snapshot {
                 a.model = Some(format!("{text}-5-5"));
                 a.last_tool = Some(format!("mcp__{text}__tool"));
                 a.project = Some(format!("{HOME}/Dev/{text}/src/{surface}"));
+            }),
+        ));
+    }
+    for used in [545_000, 575_000, 999_999, 1_000_001] {
+        rows.push((
+            format!("edge-window-{used}"),
+            Box::new(move |a, _| {
+                a.usage.context_tokens = Some(used);
             }),
         ));
     }

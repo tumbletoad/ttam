@@ -37,19 +37,34 @@ fn mark(shown: Shown) -> &'static str {
     }
 }
 
-/// The states of an agent's hour before `end`, each from when until when. One
-/// that the table shows quiet is so from its last sign of life on.
-fn hour(agent: &Agent, shown: Shown, end: u64) -> Vec<(Shown, u64, u64)> {
+/// Clip at the scan. The next state distinguishes a gap from a known
+/// transition, and a state ending at the scan from one beginning then.
+pub(super) fn stretches(
+    agent: &Agent,
+    end: u64,
+) -> impl Iterator<Item = (Shown, u64, u64, Option<Activity>)> + '_ {
     let start = end.saturating_sub(HOUR_MS);
-    let ends = agent.timeline.iter().skip(1).map(|next| next.since_ms);
-    let mut hour: Vec<_> = agent
+    let ends = agent.timeline.iter().skip(1).map(Some);
+    agent
         .timeline
         .iter()
-        .zip(ends.chain([end]))
-        .map(|(stretch, to)| {
+        .zip(ends.chain([None]))
+        .filter_map(move |(stretch, next)| {
             let from = stretch.since_ms.max(start);
-            (Shown::from(stretch.activity), from, to.min(end))
+            let to = next.map_or(end, |stretch| stretch.since_ms.min(end));
+            (from < to || (next.is_none() && from == to)).then_some((
+                Shown::from(stretch.activity),
+                from,
+                to,
+                next.map(|stretch| stretch.activity),
+            ))
         })
+}
+
+/// A row that the table shows quiet is so from its last sign of life on.
+fn hour(agent: &Agent, shown: Shown, end: u64) -> Vec<(Shown, u64, u64)> {
+    let mut hour: Vec<_> = stretches(agent, end)
+        .map(|(state, from, to, _)| (state, from, to))
         .collect();
     if shown == Shown::Quiet
         && let Some((shown, from, to)) = hour.pop()

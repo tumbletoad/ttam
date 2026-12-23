@@ -106,7 +106,8 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 | `Enter` | full details of the selected session |
 | `/` | filter |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE |
-| `E` / `U` | all events / every usage window with its source |
+| `E` | all events, then Tab for the longest waits and stops in the last hour |
+| `U` | every usage window with its source |
 | `R` | agent hosts and helpers by CPU or memory, Tab to switch |
 | `C` | all coverage notes, gaps first |
 | `t` | show or hide what each session did in the last hour |

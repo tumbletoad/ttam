@@ -100,6 +100,15 @@ is cut in its middle and keeps its ends, as in `~/Projects/…/docs/reference`.
 The latest observed model call's input, cache and output tokens, with the observation's age in
 DETAILS. A cumulative total is never shown as context.
 
+With a known window, `0%` means zero tokens and `100%` means exactly the window size.
+Near those points, `<1%` and `>99%` distinguish a partial window. Just over the window
+the table shows `>1×` and full DETAILS shows `>100%`. When two different counts
+would both read `200k`, full DETAILS and plain text give both counts in full.
+The selected session’s pane can shorten `199,999 of 200,000` to `199,999/200,000`
+or omit separators to keep the share beside it. Press Enter for the full reading.
+The share compares the last observation to the window. It does not predict when
+the provider will compact the conversation.
+
 - **Claude Code.** After a compaction, Claude Code's own post-compaction count
   (`compactMetadata.postTokens`) is current until the next call. The window comes from the session's
   [status line export](account-usage.md#claude-codes-status-line-export), else from TTAM's table of
@@ -191,6 +200,16 @@ TTAM does not know, the time in which a T3 Code thread that waits for its delega
 or more than a minute in which TTAM could not read the row. With `--interval 60` that includes a
 collection that takes longer than ten seconds.
 
+Press `E`, then Tab, to see individual pauses in that hour, longest first. Two five-minute waits
+have separate lines even if the agent has gone back to work. `◆` means waiting for you and
+`‖` means the process was suspended. The list includes subagents and follows the AGENTS filter.
+Parents shown only for context stay out.
+
+TIME counts just the part in that hour. END says how long before the last scan the pause ended,
+or `open` if it was still in progress. A time with `?` marks the start of a gap in coverage.
+TTAM cannot tell when that pause ended. A wait seen again after the gap gets a separate line.
+Tab returns to all events. Press `E` or Esc to close either view.
+
 ### Resources
 
 Press `R` to see the busiest hosts and helpers, even when AGENTS is filtered. A host is a
@@ -225,7 +244,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `/` | filter sessions by one or more words |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
-| `E` | all events, newest first |
+| `E` | all events, newest first. Tab for [waits and stops](#timeline) in the last hour |
 | `R` | processes by CPU or memory, Tab to switch |
 | `C` | all coverage notes, gaps first |
 | `U` | usage details |
