@@ -1570,7 +1570,10 @@ pub fn overflow_at(now: u64, count: usize) -> Snapshot {
             agent.name = format!("session-{n:02}");
             agent.owner = key(20_000 + n as u32);
             agent.shared_with = None;
-            agent.started_at_ms = Some(now.saturating_sub((count - n) as u64 * MIN));
+            let age = (count - n) as u64 * MIN;
+            agent.started_at_ms = Some(now.saturating_sub(age));
+            agent.activity_since_ms = Some(now.saturating_sub(age / 2));
+            agent.last_activity_ms = agent.activity_since_ms;
             agent
         })
         .collect();
@@ -1658,15 +1661,25 @@ mod tests {
     #[test]
     fn a_demo_state_is_one_that_ttam_can_know() {
         let now = FROZEN_NOW_MS;
-        for s in [snapshot_at(now), with_providers_at(now), wide_at(now)] {
+        for s in [
+            snapshot_at(now),
+            with_providers_at(now),
+            wide_at(now),
+            overflow_at(now, 30),
+        ] {
             assert!(s.events.is_sorted_by(|a, b| a.at_ms >= b.at_ms));
             for agent in &s.agents {
                 let name = &agent.name;
                 let seen = s.events.iter().find(|event| {
                     event.kind == EventKind::Started && event.row_id.as_ref() == Some(&agent.id)
                 });
-                if let (Some(seen), Some(since)) = (seen, agent.activity_since_ms) {
-                    assert!(since >= seen.at_ms, "{name}");
+                let start = agent.started_at_ms.max(seen.map(|event| event.at_ms));
+                let states = agent.timeline.iter().map(|stretch| stretch.since_ms);
+                for at in states
+                    .chain(agent.activity_since_ms)
+                    .chain(agent.last_activity_ms)
+                {
+                    assert!(start.is_none_or(|start| start <= at) && at <= now, "{name}");
                 }
                 let waits = matches!(agent.provider, Provider::Claude | Provider::Grok);
                 assert!(waits || agent.activity != Activity::Waiting, "{name}");

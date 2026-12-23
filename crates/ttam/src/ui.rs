@@ -4648,6 +4648,14 @@ impl StateMode {
             Self::Mark => 1,
         }
     }
+
+    /// The cells of its time, beside what the word alone takes.
+    fn time(self) -> usize {
+        match self {
+            Self::Age(_) => self.width() - Self::Word.width(),
+            Self::Word | Self::Mark => 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4700,13 +4708,14 @@ impl ColumnPlan {
     }
 }
 
-/// Spare cells for AGENT and PROJECT, three parts to two, each up to what it
-/// still needs. What one does not need goes to the other.
+/// Spare cells for AGENT and PROJECT, three parts to two and the odd one to
+/// AGENT, each up to what it still needs. What one does not need goes to the
+/// other.
 fn share_names(spare: usize, agent_need: usize, project_need: usize) -> (usize, usize) {
     if agent_need + project_need <= spare {
         return (agent_need, project_need);
     }
-    let agent = (spare * 3 / 5).min(agent_need);
+    let agent = (spare * 3).div_ceil(5).min(agent_need);
     let project = (spare - agent).min(project_need);
     ((spare - project).min(agent_need), project)
 }
@@ -4813,7 +4822,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     let tool_natural = tool_content.clamp(4, 11);
     let ages = state_ages.into_iter().map(|ms| tw(&state_age(ms)));
     let mut state = StateMode::Age(ages.fold(3, usize::max));
-    let mut agent_w = 23usize;
+    let mut agent_w = 22usize;
     let project_natural = project_content.clamp(7, 19);
     let model_natural = model_content.clamp(5, 17);
     // Columns that go whole at their natural width, in drop order. CONTEXT
@@ -4845,7 +4854,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
                  tool: bool,
                  keep_context: bool,
                  ctx_mode: CtxMode| {
-        let mut widths = vec![state.width(), agent_w];
+        let mut widths = vec![state.width() - state.time(), agent_w];
         if keep_last {
             widths.push(last_width(tool, tool_natural));
         }
@@ -4857,7 +4866,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     };
     // Names matter more than PIDs and uptime: those two only stay while the
     // AGENT column can also have a comfortable width.
-    let agent_pref = agent_content.clamp(23, 28);
+    let agent_pref = agent_content.clamp(22, 28);
     let effective = |optional: &[(Col, usize)], agent_w: usize| {
         if optional
             .iter()
@@ -4879,14 +4888,10 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
             keep_context,
             ctx_mode,
         );
-        // What STATE's time takes comes from the names, so that it costs no
-        // other column its place.
-        let gives = match state {
-            StateMode::Age(_) => 2,
-            StateMode::Word | StateMode::Mark => 0,
-        };
-        if need <= inner + gives {
-            agent_w = effective(&optional, agent_w) - need.saturating_sub(inner);
+        if need <= inner {
+            // STATE's time is no part of the need: it costs no column its
+            // place, and the names give what the window has no cells for.
+            agent_w = effective(&optional, agent_w) - (need + state.time()).saturating_sub(inner);
             break;
         }
         match steps.next() {
@@ -4912,7 +4917,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
             }
         }
     }
-    let mut spare = inner.saturating_sub(total(
+    let need = total(
         &optional,
         agent_w,
         state,
@@ -4920,7 +4925,8 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         tool,
         keep_context,
         ctx_mode,
-    ));
+    );
+    let mut spare = inner.saturating_sub(need + state.time());
     let grow = |current: &mut usize, max: usize, spare: &mut usize| {
         let add = max.saturating_sub(*current).min(*spare);
         *current += add;
@@ -10044,7 +10050,7 @@ mod tests {
                     // PROJECT goes after SURFACE, and until both are gone
                     // AGENT gives no more than what STATE's time takes.
                     assert!(
-                        has(Col::Project) && plan.width(Col::Agent) >= 21,
+                        has(Col::Project) && plan.width(Col::Agent) >= 20,
                         "{inner}: {:?}",
                         plan.cols
                     );
@@ -10056,6 +10062,34 @@ mod tests {
             // SURFACE shows at 160 columns, where UP and PID are gone.
             let plan = plan_columns(&view, &c, 156, 0);
             assert!(plan.cols.iter().any(|(c, _)| *c == Col::Surface));
+        }
+    }
+
+    /// STATE's time costs no column its place: each shows from the width that
+    /// it had when STATE was a word alone, also with short tool names or none.
+    /// The names give at most the two cells that the time takes.
+    #[test]
+    fn a_states_time_takes_no_column_away() {
+        let s = demo();
+        let c = ctx(Palette::Dark, false);
+        for (filter, widths) in [
+            ("", [102, 117, 160, 182]),
+            ("codex", [101, 116, 157, 176]),
+            ("ttam-ui", [90, 105, 141, 156]),
+            ("antigravity", [86, 101, 138, 158]),
+        ] {
+            let view = View::build(&s, filter, NOW);
+            for (col, width) in [Col::Model, Col::Cpu, Col::Mem, Col::Pid]
+                .into_iter()
+                .zip(widths)
+            {
+                let plan = plan_columns(&view, &c, width, 1);
+                assert!(
+                    plan.cols.iter().any(|&(c, _)| c == col) && plan.width(Col::Agent) >= 20,
+                    "{filter:?} {col:?} {width}: {:?}",
+                    plan.cols
+                );
+            }
         }
     }
 
@@ -14174,7 +14208,7 @@ mod tests {
         state.reconcile(&s, NOW);
         let t = text(&render(&s, &mut state, 100, 24));
         assert_eq!(state.offset, offset);
-        assert!(t.contains("◆ waiting 12h   session-29"), "{t}");
+        assert!(t.contains("◆ waiting 30s   session-29"), "{t}");
     }
 
     /// The title says who needs you, counted as in the top bar, which keeps
