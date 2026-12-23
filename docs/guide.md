@@ -526,8 +526,6 @@ a saved sign-in, the process list or the configuration file. A step without a na
 - A long-running mode that hangs before its first view, page or line says nothing.
 - A command that hangs while it writes its output says nothing and ends nothing.
 - A laptop that slept during a read can look like a hang, so a one-shot command may give up once.
-- Saving a setting on the settings page waits for the save, so a save to a configuration folder
-  that hangs freezes the live view's input until it returns.
 
 ## Configuration
 
@@ -590,9 +588,9 @@ table, HELPERS, DETAILS, the top bar and EVENTS. `--interval SECONDS` overrides
 
 ### Settings page
 
-Press `s` in the live view. The page shows the path of the file a change is saved to and whether
-it exists yet, then every setting by section, one section per provider, with its key as written
-in the file, its value, a short description and `●` with the default when the value differs.
+Press `s` in the live view. Each setting shows its key as written in the file, its value, a short
+description and `●` with the default when the value differs. Each provider has its own section.
+Where space allows, the page also shows the file path and whether the file exists.
 
 | Key | Action |
 |---|---|
@@ -602,12 +600,20 @@ in the file, its value, a short description and `●` with the default when the 
 | `r` or Delete | reset to the default by removing the key, with the comment lines right above it |
 | `s` or Esc | close the page |
 
-The theme, `[panes]` and `[layout]` apply at once. `interval_seconds`, the `[usage]` keys and the
+The theme, `[panes]` and `[layout]` apply once saved. `interval_seconds`, the `[usage]` keys and the
 provider keys apply at the next start and are marked "restart to apply". A provider's `homes` is
 shown but edited by hand. Command-line options still win for the current run, except `--theme`,
 which a theme picked on the page replaces.
 
-Each change is saved at once and checked with the rules TTAM applies at start. The file is read
+Saving starts when you accept a change. While **Saving** shows you can browse settings or
+press Esc to return to the monitor. Wait for the save to finish before making another edit.
+Press `q` to quit after a successful save. Any other navigation resumes monitoring. Press `q`
+again or Ctrl+C to quit immediately and risk losing that change. A failed save keeps the draft.
+If you left the page, the monitor keeps the failure on the dashboard. Close Help or any
+open panel with Esc, then press `s` from the dashboard to see the error and retry.
+A failed save while quitting closes Help and any panel so you can see the error.
+
+TTAM checks each change with the rules it applies at start. The file is read
 again, the one key is set or removed, and comments, key order and formatting elsewhere stay. The
 result goes to a temporary file that is then renamed over the file, so a failed write never
 leaves a truncated file. A hand edit made since start is kept. An invalid value, or a file that
