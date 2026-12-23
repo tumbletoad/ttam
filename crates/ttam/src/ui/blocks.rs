@@ -2,15 +2,21 @@
 //! names the account and says its state; a line per limit has the same
 //! slots in every block, so the meters stand under each other.
 
-use super::plan::{
-    Account, ResetsCell, State, WindowState, account_name, accounts, credits_cell, extra_cell,
-    fold, limit_label, limit_text, own_limit, own_periods, passed, period_name, reached_reason,
-    read_age, runs_out, scopes, settled, tier_label, unusable_text, waits_until, window_for,
-    window_lag, window_state, windows_of,
+use super::{
+    dashboard::{card_block, card_inner, card_title},
+    plan::{
+        self, Account, ResetsCell, State, WindowState, account_name, accounts, credits_cell,
+        extra_cell, fold, limit_label, limit_text, own_limit, own_periods, passed, period_name,
+        reached_reason, read_age, runs_out, scopes, settled, tier_label, unusable_text,
+        waits_until, window_for, window_lag, window_state, windows_of,
+    },
+    table::{empty_track, meter, severity},
+    text::{Align, Seg, age, clean, put, seg, truncate, tw, width_of, wrap},
+    theme::{Palette, Role, Theme},
 };
-use super::*;
+use ratatui::{buffer::Buffer, layout::Rect, style::Style, text::Line, widgets::Widget};
 use std::cmp::Reverse;
-use ttam_core::model::HomeInfo;
+use ttam_core::model::{AccountUsage, HomeInfo, Provider, UsageWindow};
 
 /// The cells of a limit line beside its label: mark 2, then 1, meter 10,
 /// 1, share 4, 1 and reset 5.
@@ -607,7 +613,9 @@ impl PlanPane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Modifier;
     use ttam_core::demo::{FROZEN_NOW_MS as NOW, plan_states_at, snapshot_at, with_providers_at};
+    use ttam_core::model::Unusable;
     use ttam_core::model::{AccountStatus, Credits};
 
     const MIN: u64 = 60_000;

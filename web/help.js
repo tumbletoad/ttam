@@ -1,5 +1,5 @@
 // HELP: the page's own keys, and the terminal help's states and terms
-// (crates/ttam/src/ui.rs, Legend), which come with the setup.
+// (crates/ttam/src/ui/help.rs, Legend), which come with the setup.
 import { seg } from "./cells.js";
 import { PAGE } from "./selection.js";
 
