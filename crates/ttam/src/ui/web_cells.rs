@@ -349,11 +349,12 @@ fn pauses_value(view: &View<'_>, ctx: &ViewContext) -> Value {
         segs_value(&segs.collect::<Vec<_>>(), t)
     });
     let columns = whole.columns.iter();
+    let cells = |row: &Vec<Vec<Seg>>| row.iter().map(|cell| segs_value(cell, t)).collect();
     json!({
         "hints": segs_value(&whole.hints, t),
         "summary": summary,
         "columns": columns.map(|(label, align)| json!([label, align_id(*align)])).collect::<Vec<_>>(),
-        "rows": whole.rows.iter().map(|row| segs_value(row, t)).collect::<Vec<_>>(),
+        "rows": whole.rows.iter().map(cells).collect::<Vec<Value>>(),
     })
 }
 
@@ -404,7 +405,10 @@ fn paused() -> Snapshot {
         agent.timeline = states.iter().map(stretch).collect();
     }
     s.agents[0].project = Some(format!("{HOME}/notes"));
+    s.agents[0].worktree_of = Some(format!("{HOME}/Projects/notes"));
     s.agents[1].project = None;
+    s.agents[2].worktree_of = Some(format!("{HOME}/Projects/api"));
+    s.agents[2].branch = None;
     s
 }
 

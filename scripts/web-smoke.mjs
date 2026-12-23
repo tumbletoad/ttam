@@ -862,8 +862,14 @@ async function changed(tab, dir) {
   const whole = branches.filter((b) => b.whole).length;
   check(whole > 0 && branches.every((b) => b.wrong === ""), `1920px: each branch follows its path within the cell (${whole} of ${branches.length} whole${wrong(branches)})`);
 
+  const project = `[...document.querySelectorAll('[data-row-id="claude-ttam-ui"] .c-project > *')].filter((e) => e.checkVisibility()).map((e) => e.textContent.trim()).join(" ")`;
+  const wideProject = await evaluate(tab, project);
+  check(wideProject === "~/Projects/ttam feature/wide-layout", `1920px: a worktree goes by its repository and branch (${wideProject})`);
+
   // The keyboard's focus on a row that the next refresh moves to the top.
   await resize(tab, 1440, 900);
+  const ownProject = await evaluate(tab, project);
+  check(ownProject.includes("/worktrees/") && !ownProject.includes(" "), `1440px: without room for its branch, by its own folder (${ownProject})`);
   const moved = "claude-notes";
   await evaluate(tab, `document.querySelector('[data-row-id="${moved}"]').focus()`);
   const order = `[...document.querySelectorAll("#agents [data-row-id]")].map((row) => row.dataset.rowId).join(" ")`;

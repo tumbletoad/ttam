@@ -502,6 +502,23 @@ function contextSegs(agent, mode) {
 }
 
 /**
+ * What PROJECT says of a session. A worktree goes by the repository it is of,
+ * as its branch tells it from the others there, and where that has no room by
+ * its `own` folder.
+ * @param {Agent} agent
+ * @param {string} project
+ * @param {string | null} home
+ * @param {boolean} [dim]
+ * @returns {{ segs: Seg[], own?: Seg }}
+ */
+export function projectOf(agent, project, home, dim = false) {
+  const path = (/** @type {string} */ folder) => seg(shortPath(folder, home), dim ? "dim" : "soft");
+  if (agent.branch === null) return { segs: [path(project)] };
+  const segs = [path(agent.worktree_of ?? project), blank(" "), seg(clean(agent.branch), dim ? "dim" : "purple")];
+  return agent.worktree_of === null ? { segs } : { segs, own: path(project) };
+}
+
+/**
  * One cell of an agent row, how it aligns, and the short form of CONTEXT and
  * LAST, the terminal's narrowest, with no meter, extra output slot or tool.
  * @param {Table} table
@@ -568,10 +585,7 @@ function cellOf(table, plan, row, column, at) {
     }
     case "project": {
       if (agent.project === null || row.depth !== 0) return left([]);
-      // A worktree goes by the repository it is of: its branch tells it from the others.
-      const project = (agent.branch === null ? null : agent.worktree_of) ?? agent.project;
-      const path = seg(shortPath(project, at.home), stopped ? "dim" : "soft");
-      return left(agent.branch === null ? [path] : [path, blank(" "), seg(clean(agent.branch), stopped ? "dim" : "purple")]);
+      return { align: "left", ...projectOf(agent, agent.project, at.home, stopped) };
     }
     case "mem": {
       const owned = table.owned(row.index);
@@ -616,7 +630,7 @@ function hostParts(table, provider, host) {
  * A line of the pane. A group's or a host's parts sit in the CPU, MEM and
  * PID columns, its title and label before them.
  * @typedef {{ label?: Seg[], cpu?: Seg[], mem?: Seg[], pid?: Seg[] }} HostParts
- * @typedef {{ align: "left" | "right", segs: Seg[], short?: Seg[] }} Cell
+ * @typedef {{ align: "left" | "right", segs: Seg[], short?: Seg[], own?: Seg }} Cell
  * @typedef {({ kind: "group", provider: string, key: string, title: Seg[], usage?: GroupUsage } & HostParts)
  *   | ({ kind: "host", provider: string, key: string } & HostParts)
  *   | { kind: "agent", provider: string, key: string, row_id: string, shown: Shown, cells: Partial<Record<Column, Cell>> }} RowView

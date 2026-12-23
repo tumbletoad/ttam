@@ -162,6 +162,13 @@ export function createDom(doc, at) {
     node.replaceChildren(...segs.map((seg) => span(seg)));
     return node;
   };
+  /** A folder and its branch, and a worktree's own folder, which app.css shows where the branch has no room. @param {readonly Seg[]} segs @param {Seg | undefined} own */
+  const projectParts = ([path, ...branch], own) => {
+    const parts = [holding("span", "path", path === undefined ? [] : [path])];
+    if (own !== undefined) parts.unshift(holding("span", "path own", [own]));
+    if (branch.length > 0) parts.push(holding("span", "branch", branch));
+    return parts;
+  };
   /** A cell in its column, numbered as the header numbers it. @param {readonly Seg[]} segs @param {string} column @param {string} align @param {number} index */
   const cellAt = (segs, column, align, index) => {
     const cell = holding("div", `cell c-${column} a-${align}`, segs, "gridcell");
@@ -341,10 +348,7 @@ export function createDom(doc, at) {
           const cell = cellAt(value.segs, column, value.align, index);
           if (value.short !== undefined) forms(cell, value.segs, value.short);
           if (column === "project") {
-            const [path, ...branch] = value.segs;
-            const parts = [holding("span", "path", path === undefined ? [] : [path])];
-            if (branch.length > 0) parts.push(holding("span", "branch", branch));
-            cell.replaceChildren(...parts);
+            cell.replaceChildren(...projectParts(value.segs, value.own));
           }
           // AGENT's title is the name without its tree connectors.
           if (CUT.has(column)) cell.title = textOf(column === "agent" ? value.segs.slice(1) : value.segs).trim();
@@ -684,14 +688,19 @@ export function createDom(doc, at) {
       return node;
     };
     /** @type {Child[]} */
-    const children = (text?.rows ?? []).map(({ key, cells }) => ({
+    const children = (text?.rows ?? []).map(({ key, cells, own }) => ({
       key,
-      said: JSON.stringify(cells),
+      said: JSON.stringify([cells, own]),
       make: () =>
         row(({ id, align }, index) => {
           const segs = cells[index] ?? [];
           const node = holding(id === "agent" ? "th" : "td", `cell p-${id} a-${align}`, segs);
           if (id === "agent") node.setAttribute("scope", "row");
+          if (id === "project") {
+            const project = element("div", "c-project");
+            project.replaceChildren(...projectParts(segs, own));
+            node.replaceChildren(project);
+          }
           // The browser cuts a long name or path: the title keeps it whole.
           if (id === "agent" || id === "project") node.title = textOf(segs);
           return node;

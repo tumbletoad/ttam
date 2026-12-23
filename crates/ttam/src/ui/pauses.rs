@@ -213,9 +213,9 @@ impl List {
     pub(super) fn whole(&self, view: &View<'_>, ctx: &ViewContext) -> Whole {
         const WIDTH: usize = 1_000;
         let agents = self.rows.iter().map(|row| &view.s.agents[row.index]);
-        let table = Table::new(WIDTH, agents, false);
+        let table = Table::new(WIDTH, agents, false, ctx);
         let cells = |row: &Pause| {
-            let cell = |&(field, width)| row.cell(field, width, view, ctx);
+            let cell = |&(field, width)| row.cell(field, width, &table.folders, view, ctx);
             table.columns.iter().map(cell).collect()
         };
         Whole {
@@ -238,7 +238,7 @@ pub(super) struct Whole {
     pub hints: Vec<Seg>,
     pub summary: Option<Line<'static>>,
     pub columns: Vec<(&'static str, Align)>,
-    pub rows: Vec<Vec<Seg>>,
+    pub rows: Vec<Vec<Vec<Seg>>>,
 }
 
 pub(super) enum Heading {

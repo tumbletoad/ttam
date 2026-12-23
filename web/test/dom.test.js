@@ -182,6 +182,18 @@ test("a row keeps its element across answers, and a cell is written again only w
   assert.ok(log.writes - before < 50, `${log.writes - before} writes`);
 });
 
+test("a worktree has its repository and branch, and its own folder for where they have no room", () => {
+  const { at, show } = page();
+  show(START_MS);
+  const parts = [["path own", "~/.t3/worktrees/ttam/t3-5e1f0c2d"], ["path", "~/Projects/ttam"], ["branch", " feature/wide-layout"]];
+  const cell = cellIn(byRowId(at.agents).get("claude-ttam-ui"), "project");
+  const pause = at.pauses.children.find((row) => row.children[3]?.textContent === "ttam-ui")?.children[7];
+  for (const [node, title] of [[cell, cell?.title], [pause?.children[0], pause?.title]]) {
+    assert.deepEqual(node?.children.map((part) => [part.className, part.textContent]), parts);
+    assert.equal(title, "~/Projects/ttam feature/wide-layout");
+  }
+});
+
 test("a cell that says the same stays the same attached element across a tick, so a selection in it holds", () => {
   const { log, at, show } = page();
   show(START_MS + 1000);
