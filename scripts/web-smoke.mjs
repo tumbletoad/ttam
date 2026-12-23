@@ -451,7 +451,7 @@ async function capture(tab, file, whole = false) {
 
 /** Presses `key` as a keyboard does. @param {any} tab @param {string} key */
 async function press(tab, key) {
-  const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, " ": 32, "?": 191 };
+  const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, " ": 32, "?": 191, w: 87 };
   const code = /** @type {Record<string, number>} */ (codes)[key];
   const name = key === " " ? "Space" : key === "?" ? "Slash" : key;
   const text = key === "Enter" ? { text: "\r" } : key === " " || key === "?" ? { text: key } : {};
@@ -618,6 +618,20 @@ async function choose(tab, dir) {
   await press(tab, "Enter");
   await press(tab, "Escape");
   check((await evaluate(tab, DETAILS)) === null && (await evaluate(tab, FOCUSED)) === fourth, "Escape closes DETAILS and the focus stays on row 4");
+  const waits = `(() => { const row = document.activeElement.closest("[data-row-id]"); return row?.dataset.state === "waiting" && "chosen" in row.dataset ? row.dataset.rowId : null; })()`;
+  await press(tab, "w");
+  const first = await evaluate(tab, waits);
+  await press(tab, "w");
+  const other = await evaluate(tab, waits);
+  await press(tab, "w");
+  check(first !== null && other !== null && other !== first && (await evaluate(tab, waits)) === first, "w goes from one waiting session to the next and round again, with DETAILS");
+  const notice = `document.getElementById("notice").textContent`;
+  await rewritten(tab, (s) => s.agents.forEach((/** @type {any} */ agent) => (agent.activity = "idle")), async () => {
+    await press(tab, "w");
+    check((await evaluate(tab, notice)) === "No session is shown waiting.", "w says so where no session waits");
+  });
+  check((await evaluate(tab, notice)) === "", "and no longer once one does");
+  await press(tab, "Escape");
   await helpByKey(tab, rows.map(([id]) => id), dir);
   await resize(tab, 390, 844);
   const second = rows[1][0];
