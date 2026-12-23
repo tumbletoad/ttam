@@ -261,8 +261,15 @@ four with both. Only recorded waits count. A suspended process adds no time to e
 
 TIME counts just the part in that hour. END says how long before the last scan the pause ended, or
 `open` if it was still in progress. A time with `?` marks the start of a gap in coverage. TTAM
-cannot tell when that pause ended. A wait seen again after the gap gets a separate line. Tab
-switches between all events and pauses. Press `W` again to close pauses, or Esc to close either
+cannot tell when that pause ended. A wait seen again after the gap gets a separate line.
+
+An agent can ask again before the next scan. If the provider dates both questions and
+the second began after TTAM last saw the first, TTAM counts a new wait. Only the time
+seen up to the last scan counts for the first wait. If it appeared at that very scan,
+TTAM keeps the one millisecond it saw and shows `<1s`. Any time left until the next
+question is unknown.
+
+Tab switches between all events and pauses. Press `W` again to close pauses, or Esc to close either
 view. On the browser page PAUSES says how long sessions waited, and `W` opens the list.
 
 ### Resources
