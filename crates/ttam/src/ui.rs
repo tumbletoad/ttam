@@ -46,6 +46,8 @@ use unicode_segmentation::UnicodeSegmentation;
 mod blocks;
 mod plan;
 mod settings;
+#[cfg(windows)]
+mod title;
 #[cfg(test)]
 mod web_cells;
 pub use plan::format_usage;
@@ -356,6 +358,8 @@ impl TerminalGuard {
 
 fn restore_terminal() {
     let _ = disable_raw_mode();
+    #[cfg(windows)]
+    title::give_back();
     let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
 }
 
@@ -364,6 +368,8 @@ impl Drop for TerminalGuard {
         if self.raw {
             let _ = disable_raw_mode();
         }
+        #[cfg(windows)]
+        title::give_back();
         if self.alternate {
             let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
         }
@@ -603,6 +609,8 @@ fn event_loop(
             // Clock, ages, countdowns and the stale counter move each second.
             last_second = wall / 1000;
             dirty = true;
+            #[cfg(windows)]
+            title::show(title_text(&current, wall, options.interval));
         }
         if wall.saturating_sub(last_offset) >= 60_000 {
             ctx.utc_offset_s = local_offset_seconds(wall);
@@ -772,6 +780,25 @@ fn starts_to_wait(before: &Snapshot, now: &Snapshot) -> bool {
         .iter()
         .filter(|e| e.at_ms > before.captured_at_ms && e.at_ms <= now.captured_at_ms)
         .any(|e| e.row_id.as_ref().is_some_and(waits))
+}
+
+/// The terminal's title: how many sessions wait for you and work, as the top
+/// bar counts them, before the name, which a narrow tab cuts. Counts from a
+/// stale snapshot say so first.
+#[cfg(any(windows, test))]
+fn title_text(snapshot: &Snapshot, at_ms: u64, interval: Duration) -> String {
+    let mut text = String::new();
+    if is_stale(snapshot, at_ms, interval) {
+        text += "stale · ";
+    }
+    for state in [Shown::Waiting, Shown::Working] {
+        let of_state = |agent: &&Agent| Shown::of(agent, at_ms) == state;
+        let count = snapshot.agents.iter().filter(of_state).count();
+        if count > 0 {
+            text += &format!("{count} {} · ", state.label());
+        }
+    }
+    text + "TTAM"
 }
 
 /// What the pass waits for at `at_ms`, as the view says it.
@@ -13583,6 +13610,29 @@ mod tests {
         let t = text(&render(&s, &mut state, 100, 24));
         assert_eq!(state.offset, offset);
         assert!(t.contains("◆ waiting 12h   session-29"), "{t}");
+    }
+
+    /// The title says who needs you, counted as in the top bar, which keeps
+    /// the counts of a stale snapshot and says that they are stale.
+    #[test]
+    fn the_title_counts_who_waits_and_who_works() {
+        const SECOND: Duration = Duration::from_secs(1);
+        let mut s = demo();
+        let now = s.captured_at_ms;
+        assert_eq!(title_text(&s, now, SECOND), "2 waiting · 7 working · TTAM");
+        assert_eq!(
+            title_text(&s, now + 60_000, SECOND),
+            "stale · 2 waiting · 7 working · TTAM"
+        );
+        for agent in &mut s.agents {
+            if agent.activity == Activity::Waiting {
+                agent.activity = Activity::Idle;
+            }
+        }
+        assert_eq!(title_text(&s, now, SECOND), "7 working · TTAM");
+        s.agents.clear();
+        assert_eq!(title_text(&s, now, SECOND), "TTAM");
+        assert_eq!(title_text(&Snapshot::empty(), now, SECOND), "TTAM");
     }
 
     // ---- helpers and formats ----
