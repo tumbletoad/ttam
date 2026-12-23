@@ -7955,6 +7955,22 @@ pub mod export {
         snapshot
     }
 
+    pub(super) fn with_small_resources(mut snapshot: Snapshot) -> Snapshot {
+        for resource in &mut snapshot.resources {
+            // One process used 10 ms of CPU during a 30 s sample.
+            let active = resource.owner.pid == 41230;
+            let cpu = if active { 100.0 * 10.0 / 30_000.0 } else { 0.0 };
+            resource.cpu_percent = Some(cpu);
+            resource.cpu_history = vec![0.0, cpu];
+            resource.rss_bytes = if active { 512 } else { 0 };
+        }
+        for helper in &mut snapshot.helpers {
+            helper.cpu_percent = Some(0.0);
+            helper.rss_bytes = 0;
+        }
+        snapshot
+    }
+
     /// The standard review set, frozen at [`ttam_core::demo::FROZEN_NOW_MS`].
     pub fn scenarios() -> Vec<Scenario> {
         use KeyCode::*;
@@ -8228,6 +8244,16 @@ pub mod export {
             Scenario::new("dark-100x24-resources-mem", demo.clone(), 100, 24)
                 .with(vec![Step::Key(Char('R')), Step::Key(Tab)])
                 .review(),
+        );
+        out.push(
+            Scenario::new(
+                "dark-120x44-resources-small",
+                with_small_resources(demo.clone()),
+                120,
+                44,
+            )
+            .with(vec![Step::Key(Char('R'))])
+            .review(),
         );
         out.push(
             Scenario::new(
@@ -13390,6 +13416,38 @@ mod tests {
         );
         key(&mut state, &s, KeyCode::Char('R'));
         assert_eq!(text(&render(&s, &mut state, 120, 44)), original);
+    }
+
+    #[test]
+    fn resources_distinguish_a_trace_from_zero_in_totals_shares_and_peaks() {
+        let s = export::with_small_resources(demo());
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        let cpu = resources_text(&s, &mut state, 120, 44);
+        assert!(cpu.contains("CPU <0.1% · MEM <1K"), "{cpu}");
+        let host = cpu.lines().find(|line| line.contains("41230")).unwrap();
+        assert_eq!(host.matches("<0.1%").count(), 2, "{host}");
+        assert!(host.contains("100%") && host.contains("<1K"), "{host}");
+        let idle = cpu.lines().find(|line| line.contains("3812")).unwrap();
+        assert!(idle.contains("0.0%") && idle.contains("0M"), "{idle}");
+        let compact = resources_text(&s, &mut state, 20, 5);
+        assert!(
+            compact.contains("<0.1%") && compact.contains("<1K"),
+            "{compact}"
+        );
+        key(&mut state, &s, KeyCode::Tab);
+        let mem = resources_text(&s, &mut state, 120, 44);
+        assert!(
+            mem.lines().any(|line| line.contains("41230")
+                && line.contains("<1K")
+                && line.contains("100%")),
+            "{mem}"
+        );
+        let report = format_once(&s);
+        assert!(
+            report.contains("<0.1%") && report.contains("<1K"),
+            "{report}"
+        );
     }
 
     #[test]
