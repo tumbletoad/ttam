@@ -7203,15 +7203,23 @@ fn scroll_area(
     let height = content.height as usize;
     let win = scroll.window(rows, height);
     let note = outer.and_then(|_| scroll_note(&win, rows).map(|note| bottom_note(t, note)));
+    let history = matches!(title, ScrollTitle::History(_));
     let mut bottom = None;
     let (mut title, hints) = match title {
         ScrollTitle::Details(name) => (card_title(t, "DETAILS", name), false),
         ScrollTitle::WithHints(title) => (title, true),
         ScrollTitle::History(heading) => {
-            let below = outer.map_or(0, |rect| {
-                usize::from(rect.width).saturating_sub(2 + note.as_ref().map_or(0, Line::width))
-            });
-            let (title, switch) = heading.fit(below, t);
+            let mut room = usize::from(panel_table_width(body.width));
+            let below = if outer.is_some() {
+                (room + 2).saturating_sub(note.as_ref().map_or(0, Line::width))
+            } else {
+                if win.end - win.start < rows {
+                    room = usize::from(body.width)
+                        .saturating_sub(format!(" {}/{rows}", win.end).len());
+                }
+                0
+            };
+            let (title, switch) = heading.fit(room, below, t);
             bottom = switch;
             (title, true)
         }
@@ -7231,7 +7239,7 @@ fn scroll_area(
             let mut range = format!("{}–{}/{rows}", win.start + 1, win.end);
             // In a borderless table, prefer the sort shortcut to the first
             // row number. At the smallest size only one process fits.
-            if header.is_some()
+            if (header.is_some() || history)
                 && (win.start + 1 == win.end || width_of(&title) + tw(&range) >= width)
             {
                 range = format!("{}/{rows}", win.end);
@@ -7399,7 +7407,7 @@ fn draw_panel(
         Panel::Events => {
             let count = view.s.events.len().min(EVENTS_MAX);
             (
-                pauses::events_title(body.width, count, t),
+                ScrollTitle::History(pauses::Heading::Events(count)),
                 event_lines(view, at_ms, width, t, state.layout.spacing.into()),
             )
         }
@@ -13751,7 +13759,10 @@ mod tests {
         }
         state.filter = "notes".into();
         let one = text(&render(&s, &mut state, 100, 24));
-        let title = one.lines().find(|line| line.contains("PAUSES")).expect(&one);
+        let title = one
+            .lines()
+            .find(|line| line.contains("PAUSES"))
+            .expect(&one);
         assert!(title.contains("1 stop") && !title.contains("wait"), "{one}");
     }
 
@@ -13773,6 +13784,14 @@ mod tests {
                     assert!(frame.contains("E closes"), "{frame}");
                 }
             }
+        }
+        let short = text(&render(&s, &mut state, 42, 5));
+        let title = short
+            .lines()
+            .find(|line| line.contains("EVENTS"))
+            .expect(&short);
+        for label in ["EVENTS 22", "Tab pauses", "E closes", "22/22"] {
+            assert!(title.contains(label), "{short}");
         }
     }
 

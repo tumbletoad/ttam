@@ -71,7 +71,7 @@ impl List {
     ) {
         let t = ctx.theme;
         let filter = state.filter.trim();
-        let title = self.title(rect, filter, t);
+        let title = self.title(filter, t);
         let scroll = &mut state.panel_scroll;
         if self.rows.is_empty() {
             let empty = if view.s.generation == 0 {
@@ -114,36 +114,7 @@ impl List {
         }
     }
 
-    fn title(&self, rect: Rect, filter: &str, t: Theme) -> ScrollTitle {
-        let (outer, content) = panel_rects(rect);
-        let mut room = usize::from(panel_table_width(rect.width));
-        // A borderless table shares its title with the page number.
-        if outer.is_none() && self.height() > usize::from(content.height) {
-            let count = self.rows.len();
-            let page = format!(" {count}/{count}");
-            room = room.min(usize::from(rect.width).saturating_sub(page.len()));
-        }
-        let query = (!filter.is_empty() && room >= tw("PAUSES /… Tab")).then(|| clean(filter));
-        // Keep enough of a shortened term to show both ends.
-        let reserve = query.as_deref().map_or(0, |q| " /".len() + tw(q).min(3));
-        let name = if room >= 34 && filter.is_empty() {
-            "PAUSES · last hour"
-        } else if room >= "PAUSES 1h Tab".len() + reserve {
-            "PAUSES 1h"
-        } else {
-            "PAUSES"
-        };
-        let mut label = card_title(t, name, None);
-        if let Some(query) = query {
-            let spare = room.saturating_sub(width_of(&label) + tw(tab_key(room)));
-            let cue = if spare >= tw(" · filtered") {
-                " · filtered".to_owned()
-            } else {
-                let query = cut_middle(&query, spare.saturating_sub(2));
-                format!(" /{query}")
-            };
-            label.push(seg(cue, t.s(Role::Subtle)));
-        }
+    fn title(&self, filter: &str, t: Theme) -> ScrollTitle {
         let mut hints = Vec::new();
         if self
             .rows
@@ -164,69 +135,124 @@ impl List {
             hints.push(seg(format!(" · {}", counts.join(", ")), t.s(Role::Subtle)));
             hints.push(seg(" · longest first", t.s(Role::Dim)));
         }
-        ScrollTitle::History(Heading {
-            room,
-            label,
-            target: "events",
+        ScrollTitle::History(Heading::Pauses {
+            filter: clean(filter),
             hints,
         })
     }
 }
 
-pub(super) fn events_title(width: u16, count: usize, t: Theme) -> ScrollTitle {
-    let room = usize::from(panel_table_width(width));
-    let order = format!("{count} newest first");
-    let close = " · E closes";
-    let full = tw("EVENTS · ") + tw(&order) + tw(close);
-    let sep = if (full - 2..full).contains(&room) {
-        " "
-    } else {
-        " · "
-    };
-    ScrollTitle::History(Heading {
-        room,
-        label: card_title(t, "EVENTS", None),
-        target: "pauses",
-        hints: vec![
-            seg(format!("{sep}{order}"), t.s(Role::Dim)),
-            seg(close, t.s(Role::Dim)),
-        ],
-    })
-}
-
-pub(super) struct Heading {
-    room: usize,
-    label: Vec<Seg>,
-    target: &'static str,
-    hints: Vec<Seg>,
-}
-
-fn tab_key(room: usize) -> &'static str {
-    if room < 24 { " Tab" } else { " · Tab" }
+pub(super) enum Heading {
+    Events(usize),
+    Pauses { filter: String, hints: Vec<Seg> },
 }
 
 impl Heading {
-    /// Keep the page switch beside the title when it fits. The left end of
-    /// the lower border can carry it otherwise, clear of the scroll range.
-    pub(super) fn fit(self, below: usize, t: Theme) -> (Vec<Seg>, Option<Line<'static>>) {
-        let room = self.room;
-        let mut title = self.label;
-        let key = tab_key(room);
-        let target = format!(" {}", self.target);
-        let all = width_of(&title) + tw(key) + tw(&target) + width_of(&self.hints);
+    /// Move Tab to the lower border when that buys room for the counts.
+    /// On a short terminal it shares the top row with the page range.
+    pub(super) fn fit(
+        self,
+        room: usize,
+        below: usize,
+        t: Theme,
+    ) -> (Vec<Seg>, Option<Line<'static>>) {
+        let target = match self {
+            Self::Events(_) => " pauses",
+            Self::Pauses { .. } => " events",
+        };
         let mut bottom = None;
-        if all > room && " Tab ".len() + tw(&target) <= below {
-            bottom = Some(Line::from(vec![
-                Span::styled(" Tab", t.s(Role::Accent)),
-                Span::styled(format!("{target} "), t.s(Role::Dim)),
-            ]));
-        } else {
+        let mut key = " · Tab";
+        let mut dest = target;
+        let mut available = |full: usize| {
+            if full + tw(key) + tw(dest) > room {
+                if " Tab ".len() + tw(dest) <= below {
+                    bottom = Some(Line::from(vec![
+                        Span::styled(" Tab", t.s(Role::Accent)),
+                        Span::styled(format!("{dest} "), t.s(Role::Dim)),
+                    ]));
+                    key = "";
+                    dest = "";
+                } else {
+                    key = " Tab";
+                }
+            }
+            room.saturating_sub(tw(key) + tw(dest))
+        };
+        let (mut title, hints) = match self {
+            Self::Events(count) => {
+                let order = format!("{count} newest first");
+                let close = " · E closes";
+                let full = tw("EVENTS · ") + tw(&order) + tw(close);
+                let width = available(full);
+                let mut title = card_title(t, "EVENTS", None);
+                let mut hints = Vec::new();
+                if width >= full - 2 || (bottom.is_some() && width >= tw("EVENTS · ") + tw(&order))
+                {
+                    let sep = if (full - 2..full).contains(&width) {
+                        " "
+                    } else {
+                        " · "
+                    };
+                    hints.push(seg(format!("{sep}{order}"), t.s(Role::Dim)));
+                } else {
+                    let n = format!(" {count}");
+                    if width < tw("EVENTS") + tw(&n) {
+                        dest = "";
+                    }
+                    title.push(seg(n, t.s(Role::Dim)));
+                }
+                hints.push(seg(close, t.s(Role::Dim)));
+                (title, hints)
+            }
+            Self::Pauses { filter, hints } => {
+                let wide = if filter.is_empty() {
+                    "PAUSES · last hour"
+                } else {
+                    "PAUSES 1h · filtered"
+                };
+                let mut width = available(tw(wide) + width_of(&hints));
+                let reserve = if filter.is_empty() {
+                    0
+                } else {
+                    2 + tw(&filter).min(3)
+                };
+                if width < "PAUSES 1h".len() + reserve {
+                    width += tw(dest);
+                    dest = "";
+                }
+                let name = if filter.is_empty() && width >= tw(wide) + width_of(&hints) {
+                    wide
+                } else if width >= "PAUSES 1h".len() + reserve {
+                    "PAUSES 1h"
+                } else {
+                    "PAUSES"
+                };
+                let mut title = card_title(t, name, None);
+                if !filter.is_empty() {
+                    let spare = width.saturating_sub(tw(name));
+                    if spare >= tw(" · filtered") {
+                        title.push(seg(" · filtered", t.s(Role::Subtle)));
+                    } else if spare >= 3 {
+                        let query = cut_middle(&filter, spare - 2);
+                        title.push(seg(format!(" /{query}"), t.s(Role::Subtle)));
+                    }
+                }
+                (title, hints)
+            }
+        };
+        let switch = title.len();
+        if !key.is_empty() {
             title.push(seg(key, t.s(Role::Accent)));
-            title.push(seg(target, t.s(Role::Dim)));
+            title.push(seg(dest, t.s(Role::Dim)));
         }
-        title.extend(self.hints);
-        while title.len() > 1 && width_of(&title) > room {
-            title.pop();
+        for hint in hints {
+            if width_of(&title) + tw(&hint.text) > room {
+                break;
+            }
+            title.push(hint);
+        }
+        if key == " Tab" && width_of(&title) + 2 <= room {
+            title[switch] = seg(" · Tab", t.s(Role::Accent));
         }
         (title, bottom)
     }
