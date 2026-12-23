@@ -614,12 +614,8 @@ export function createDom(doc, at) {
       node.replaceChildren(...cells);
       return node;
     };
-    /** @param {string} name @param {string} scope */
-    const head = (name, scope) => {
-      const node = holding("th", name, []);
-      node.setAttribute("scope", scope);
-      return node;
-    };
+    /** WORKED, WAITED and WROTE, each with nothing in it where a line has none. @param {string} tag @param {readonly (readonly Seg[])[]} [totals] */
+    const totalsOf = (tag, totals = [[], [], []]) => totals.map((total, index) => holding(tag, `cell t-time a-right${index === 2 ? " t-wrote" : ""}`, total));
     /** @type {Child[]} */
     const children = [];
     if (text !== null && text.lines.length > 0) {
@@ -627,16 +623,14 @@ export function createDom(doc, at) {
         key: "head",
         said: "",
         make: () => {
-          const heads = ["AGENT", "WORKED", "WAITED"].map((label, index) => {
-            const node = head(index === 0 ? "cell t-name" : "cell t-time a-right", "col");
-            node.replaceChildren(span([label, "dim"]));
-            return node;
-          });
+          const name = holding("th", "cell t-name", [["AGENT", "dim"]]);
+          const heads = totalsOf("th", [[["WORKED", "dim"]], [["WAITED", "dim"]], [["WROTE", "dim"]]]);
           /** @param {number} cells @returns {Seg[]} */
           const axisOf = (cells) => [[axis(cells), "dim"]];
           const ticks = strip("th", { long: axisOf(STRIPS.long), full: axisOf(STRIPS.full), short: axisOf(STRIPS.short) }, "THE LAST HOUR");
-          ticks.setAttribute("scope", "col");
-          return row("t-head", [/** @type {HTMLElement} */ (heads[0]), ticks, ...heads.slice(1)]);
+          const cells = [name, ticks, ...heads];
+          for (const cell of cells) cell.setAttribute("scope", "col");
+          return row("t-head", cells);
         },
       });
       for (const line of text.lines) {
@@ -648,25 +642,25 @@ export function createDom(doc, at) {
             name.setAttribute("scope", line.strip === null ? "rowgroup" : "row");
             // The browser cuts a long name: the title keeps it whole.
             name.title = textOf(line.name.slice(1));
-            if (line.strip === null || line.worked === undefined || line.waited === undefined) {
+            const { strip: hour, worked, waited, wrote } = line;
+            if (hour === null || worked === undefined || waited === undefined || wrote === undefined) {
               // Not over the totals, which a narrow pane leaves out.
               name.setAttribute("colspan", "2");
-              return row("t-group", [name, ...[0, 1].map(() => element("td", "cell t-time"))]);
+              return row("t-group", [name, ...totalsOf("td")]);
             }
-            return row("t-row", [name, strip("td", line.strip, line.strip.spoken), holding("td", "cell t-time a-right", [line.worked]), holding("td", "cell t-time a-right", [line.waited])]);
+            return row("t-row", [name, strip("td", hour, hour.spoken), ...totalsOf("td", [[worked], [waited], [wrote]])]);
           },
         });
       }
-      const [sessions, worked, waited] = text.total;
+      const [sessions = [], ...totals] = text.total;
       children.push({
         key: "total",
         said: JSON.stringify(text.total),
         make: () => {
-          const name = holding("th", "cell t-name", sessions === undefined ? [] : [sessions]);
+          const name = holding("th", "cell t-name", sessions);
           name.setAttribute("scope", "row");
-          name.title = textOf(sessions === undefined ? [] : [sessions]);
-          const times = [worked, waited].map((time) => holding("td", "cell t-time a-right", time === undefined ? [] : [time]));
-          return row("t-total", [name, element("td", "cell t-strip"), ...times]);
+          name.title = textOf(sessions);
+          return row("t-total", [name, element("td", "cell t-strip"), ...totalsOf("td", totals.length === 0 ? undefined : totals)]);
         },
       });
     }

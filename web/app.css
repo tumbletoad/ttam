@@ -625,7 +625,7 @@ summary:focus-visible {
 }
 
 #timeline {
-  width: min(100%, 162ch);
+  width: min(100%, 170ch);
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -656,6 +656,7 @@ summary:focus-visible {
 
 #timeline :is(.t-group, .t-total) .cell {
   padding-top: 1lh;
+  vertical-align: baseline;
 }
 
 #timeline .t-head + .t-group .cell {
@@ -671,7 +672,7 @@ summary:focus-visible {
 
 @container timeline (width < 160ch) {
   #timeline {
-    width: min(100%, 122ch);
+    width: min(100%, 130ch);
   }
 
   .t-strip .long {
@@ -701,7 +702,13 @@ summary:focus-visible {
   }
 }
 
-/* As in the terminal, the totals go last. */
+/* As in the terminal, WROTE goes first and the rest of the totals last. */
+@container timeline (width < 62ch) {
+  #timeline .t-wrote {
+    display: none;
+  }
+}
+
 @container timeline (width < 46ch) {
   #timeline .t-time {
     display: none;

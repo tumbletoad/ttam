@@ -928,6 +928,8 @@ fn no_integer_in_the_output_exceeds_the_javascript_safe_range() {
             &mut u.observed_at_ms,
             &mut u.context_observed_at_ms,
             &mut u.output_since_start,
+            &mut u.output_last_hour,
+            &mut u.output_counted_since_ms,
         ] {
             *field = Some(u64::MAX);
         }

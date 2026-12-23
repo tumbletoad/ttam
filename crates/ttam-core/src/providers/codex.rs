@@ -10,6 +10,7 @@ use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, Prompt, Provider, ProviderResult,
     RowKind, SessionOwner, Usage, Verdict, VerdictStatus,
 };
+use crate::output::Written;
 use rusqlite::{Connection, OptionalExtension, Row, types::ValueRef};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -48,30 +49,44 @@ pub struct CodexCollector {
     budget: Option<Duration>,
 }
 
+/// When a cumulative output count was recorded, and the count.
+type Total = (u64, u64);
+
 #[derive(Default)]
 struct OutputCounter {
-    previous: Option<u64>,
-    observed_at_ms: Option<u64>,
+    /// The newest count.
+    last: Option<Total>,
     observed: u64,
+    /// What of `observed` no pass told yet.
+    written: Written,
 }
 
 impl OutputCounter {
-    fn observe(&mut self, usage: &mut Usage) {
-        let Some(total) = usage.output_tokens else {
-            usage.output_since_start = self.previous.map(|_| self.observed);
-            return;
-        };
-        // Re-reading the bounded tail never replays its historical totals. A
-        // decreasing counter starts a new baseline (compaction/fork/reset).
-        if !matches!((self.observed_at_ms, usage.observed_at_ms), (Some(old), Some(new)) if new < old)
-        {
-            if let Some(previous) = self.previous {
-                self.observed = self.observed.saturating_add(total.saturating_sub(previous));
+    /// Count what is new in the `totals` of the rollout's tail. The first
+    /// time that is nothing.
+    fn observe(&mut self, totals: &[Total]) {
+        let counts = self.last.is_some();
+        let known = totals.iter().position(|total| Some(*total) == self.last);
+        // Where the tail begins after the last count, nobody read some of
+        // those between the two.
+        let mut unread = known.is_none();
+        for &(at_ms, total) in &totals[known.map_or(0, |known| known + 1)..] {
+            let (last_ms, last) = self.last.unwrap_or((at_ms, total));
+            // An older record is a copy of what was counted before, and so is
+            // a lower count of the same moment. The newest never goes back.
+            if (at_ms, total) < (last_ms, last) {
+                continue;
             }
-            self.previous = Some(total);
-            self.observed_at_ms = usage.observed_at_ms;
+            self.last = Some((at_ms, total));
+            if counts {
+                // One that decreased began again (compaction/fork/reset).
+                let new = total.saturating_sub(last);
+                self.observed = self.observed.saturating_add(new);
+                let from_ms = if unread { last_ms } else { at_ms };
+                self.written.add_between(from_ms, at_ms, new);
+            }
+            unread = false;
         }
-        usage.output_since_start = Some(self.observed);
     }
 }
 
@@ -368,6 +383,7 @@ impl CodexCollector {
             Some(history) if !pending.is_empty() => history.latest_turns(&pending, deadline),
             _ => HashMap::new(),
         };
+        let mut output_written = HashMap::new();
         for (owner, process, mut agent, context) in rows {
             if let Some(context) = context {
                 let unknown =
@@ -390,12 +406,23 @@ impl CodexCollector {
                     .and_then(project_basename)
                     .unwrap_or_else(|| format!("Codex {}", short_id(&owner.session_id)));
             }
-            self.output
+            let counter = self
+                .output
                 .entry(home.path.clone())
                 .or_default()
                 .entry((owner.session_id.clone(), owner.owner))
-                .or_default()
-                .observe(&mut agent.usage);
+                .or_default();
+            // Without a count of the newest turn this pass read none.
+            if agent.usage.output_tokens.is_some()
+                && let Some(RolloutCache { reading, .. }) = rollouts.get(&owner.session_id)
+            {
+                counter.observe(&reading.totals);
+                if reading.whole {
+                    let written = std::mem::take(&mut counter.written);
+                    output_written.insert(agent.id.clone(), written);
+                }
+            }
+            agent.usage.output_since_start = counter.last.map(|_| counter.observed);
             if process.suspended {
                 agent.activity = Activity::Suspended;
                 agent.activity_source = "native process suspension state".into();
@@ -466,6 +493,7 @@ impl CodexCollector {
             unchecked_parents,
             unchecked_owners,
             unread_rows: Default::default(),
+            output_written,
             // Every bounded read stops at the deadline, inside an owner's
             // reads too, and the clock only moves on: a pass that met it
             // anywhere ends past it.
@@ -1671,6 +1699,10 @@ impl Tokens {
 #[derive(Default, Clone)]
 struct RolloutReading {
     usage: Usage,
+    /// Every output count of the tail that has a date, in its order.
+    totals: Vec<Total>,
+    /// The tail ends with a whole record.
+    whole: bool,
     /// A turn started or ended in what was read: the thread had a prompt.
     turn: bool,
 }
@@ -1708,6 +1740,7 @@ impl RolloutReading {
             self.usage.cache_write_tokens = tokens.cache_write_input_tokens;
             self.usage.stored_total_tokens = tokens.total_tokens;
             self.usage.observed_at_ms = at;
+            self.totals.extend(at.zip(tokens.output_tokens));
             self.usage.source =
                 Some("Codex token_count cumulative snapshot (historical; best effort)".into());
         }
@@ -1908,6 +1941,7 @@ fn read_tail(
     // Stop at the measured length; later appends belong to the next cycle.
     file.take(length - start).read_to_end(&mut tail)?;
     *budget = budget.saturating_sub(tail.len());
+    reading.whole = tail.last().is_none_or(|byte| *byte == b'\n');
     let skip = usize::from(start > 0);
     let mut complete = true;
     for line in tail.split(|b| *b == b'\n').skip(skip) {
@@ -2961,6 +2995,68 @@ mod tests {
         assert_eq!(result.agents[0].usage.output_since_start, Some(23));
     }
 
+    /// Its token counts date the output, however late a pass reads them. A
+    /// pass that reads none, for its budget, a new turn or a record still being
+    /// written, moves nothing.
+    #[test]
+    fn a_rollout_dates_its_output() {
+        let fixture = Fixture::new();
+        fixture.thread("session");
+        fixture.turn("session", 1, "inProgress");
+        let path = fixture.home.path.join("native.jsonl");
+        let mut owner = fixture.owner("session");
+        owner.rollout_path = Some(path.clone());
+        let mut collector = CodexCollector::new();
+        let mut row = crate::output::Output::default();
+        let date = |time: &str| format!("2026-11-11T{time}Z");
+        let at = |time: &str| parse_timestamp(&date(time)).unwrap();
+        let wrote = |time, total| append(&path, &token_line(&date(time), 42, total));
+        // The tokens of the hour, since when they are counted, and whether
+        // the row has been read twice.
+        let mut pass = |time: &str, budget| {
+            collector.budget = budget;
+            let (home, owners) = (&fixture.home, std::slice::from_ref(&owner));
+            let result = collector.collect(home, std::slice::from_ref(&fixture.process), owners);
+            let agent = &result.agents[0];
+            row.read(result.output_written.get(&agent.id), at(time));
+            let from_ms = crate::output::hour_from([&row].into_iter(), at(time));
+            let hour = row.hour(from_ms.unwrap_or(0));
+            (hour.tokens, hour.since_ms, row.is_counted())
+        };
+        fs::write(&path, rollout_with_tokens(&date("06:20:00"), 42, 500)).unwrap();
+        let first = Some(at("06:20:05"));
+        assert_eq!(pass("06:20:05", None), (0, first, false));
+        let (none, all) = (Some(Duration::ZERO), None);
+        let line = token_line(&date("06:21:00"), 42, 3_500);
+        append(&path, &line[..150]);
+        assert_eq!(pass("06:21:00", all), (0, first, false));
+        append(&path, &line[150..]);
+        assert_eq!(pass("06:22:00", none), (0, first, false));
+        assert_eq!(pass("08:20:05", all), (0, first, true));
+        // A copy of an older count.
+        wrote("06:20:30", 9_000);
+        wrote("08:20:10", 3_510);
+        assert_eq!(pass("08:20:10", all), (10, first, true));
+        let turn = |started: u64| {
+            let sql = "UPDATE thread_turns SET started_at=?1";
+            let started = i64::try_from(started / 1_000).unwrap();
+            fixture.history.execute(sql, [started]).unwrap();
+        };
+        wrote("08:21:00", 3_600);
+        turn(at("08:22:00"));
+        assert_eq!(pass("08:22:00", all), (10, first, true));
+        wrote("08:23:00", 3_607);
+        assert_eq!(pass("08:23:00", all), (107, first, true));
+        // What the bounded tail does not show has no date but the last
+        // count and the next.
+        wrote("08:24:00", 3_700);
+        append(&path, &"{}\n".repeat(MAX_ROLLOUT_TAIL / 3 + 1));
+        wrote("08:50:00", 4_000);
+        wrote("08:51:00", 4_001);
+        assert_eq!(pass("08:52:00", all), (501, first, true));
+        assert_eq!(pass("09:24:00", all), (1, Some(at("08:50:00")), true));
+    }
+
     #[test]
     fn output_since_start_restarts_when_another_process_takes_the_thread_over() {
         let fixture = Fixture::new();
@@ -3094,25 +3190,26 @@ mod tests {
     #[test]
     fn output_since_start_counts_only_positive_post_baseline_deltas_and_rebaselines_resets() {
         let mut counter = OutputCounter::default();
-        for (total, at, expected) in [
-            (500, 10, 0),
-            (500, 10, 0),
-            (520, 11, 20),
-            (490, 9, 20),
-            (5, 12, 20),
-            (8, 13, 23),
+        for (totals, expected) in [
+            (&[(10, 500)][..], 0),
+            (&[(10, 500)], 0),
+            (&[(10, 500), (11, 520)], 20),
+            // An older record is a copy, now and in every later pass.
+            (&[(11, 520), (9, 10_000)], 20),
+            (&[(11, 520), (9, 10_000), (9, 490), (12, 530)], 30),
+            (&[(12, 530), (13, 5)], 30),
+            (&[(13, 5), (14, 8)], 33),
+            // It also began again between two passes.
+            (&[(14, 8), (15, 30), (16, 2), (17, 9)], 62),
+            (&[(17, 9), (18, 12), (16, 2), (17, 9)], 65),
+            // A copy in the same millisecond, in every pass that reads it.
+            (&[(18, 12), (18, 15), (18, 12)], 68),
+            (&[(18, 12), (18, 15), (18, 12)], 68),
+            (&[], 68),
         ] {
-            let mut usage = Usage {
-                output_tokens: Some(total),
-                observed_at_ms: Some(at),
-                ..Usage::default()
-            };
-            counter.observe(&mut usage);
-            assert_eq!(usage.output_since_start, Some(expected));
+            counter.observe(totals);
+            assert_eq!(counter.observed, expected, "{totals:?}");
         }
-        let mut unavailable = Usage::default();
-        counter.observe(&mut unavailable);
-        assert_eq!(unavailable.output_since_start, Some(23));
     }
 
     #[test]

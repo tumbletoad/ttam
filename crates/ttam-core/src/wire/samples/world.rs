@@ -22,6 +22,7 @@ use crate::collector::{History, hosts, rejected, settle_order, working};
 use crate::http::{Cancel, HttpError, Request, Transport};
 use crate::live_usage::{Admission, LiveUsageService, Starts};
 use crate::model::*;
+use crate::output::Written;
 use crate::platform::{FileOwners, Holders, PidDomain, provider_for_process};
 use crate::providers::{
     Sessions,
@@ -1750,6 +1751,8 @@ pub(super) struct Pass {
     pub(super) settling: bool,
     /// Whether it came after a gap.
     gap: bool,
+    /// When each row wrote its output, by row ID.
+    written: HashMap<String, Written>,
 }
 
 /// One TTAM process watching the machine: its readers, its account readers
@@ -1912,7 +1915,8 @@ impl Monitor {
         s.diagnostics = machine.absent();
         let mut verdicts = Vec::new();
         let mut moved = HashMap::new();
-        for (place, result) in [
+        let mut written = HashMap::new();
+        for (place, mut result) in [
             (&machine.claude, claude),
             (&machine.codex, codex),
             (&machine.antigravity, antigravity),
@@ -1921,6 +1925,9 @@ impl Monitor {
         ] {
             for mut agent in result.agents {
                 let id = relocate(&mut agent, place, machine.style);
+                if let Some(output) = result.output_written.remove(&id) {
+                    written.insert(agent.id.clone(), output);
+                }
                 moved.insert(id, agent.id.clone());
                 s.agents.push(agent);
             }
@@ -2031,6 +2038,7 @@ impl Monitor {
             verdicts,
             settling: crate::collector::settles(generation, gap, incomplete),
             gap,
+            written,
         }
     }
 
@@ -2039,7 +2047,7 @@ impl Monitor {
     pub(super) fn events(&mut self, pass: &mut Pass) {
         let (held, paused) = Default::default();
         self.history
-            .record(&mut pass.snapshot, pass.gap, &held, &paused);
+            .record(&mut pass.snapshot, &pass.written, pass.gap, &held, &paused);
     }
 }
 
