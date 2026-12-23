@@ -20,7 +20,9 @@ use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
-use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
+use windows_sys::Win32::System::WindowsProgramming::{
+    SYSTEM_PROCESS_INFORMATION, SYSTEM_THREAD_INFORMATION,
+};
 
 const MAX_DIRECTORY_ENTRIES: usize = 4_096;
 const MAX_FILE_HOLDERS: usize = 128;
@@ -365,72 +367,74 @@ pub(super) fn processes() -> io::Result<Inventory> {
 }
 
 /// The entries of the process list, `length` bytes that the kernel wrote into
-/// `buffer`. One that leaves those bytes or contradicts itself is not read at
-/// all, since a part of it would pass for every process. The headers call two
-/// of the fields read here reserved: the creation FILETIME, 24 bytes into
-/// `Reserved1`, and the parent PID, `Reserved2`.
+/// `buffer`. A list that leaves those bytes or contradicts itself is not read
+/// at all, since a part of it would pass for every process.
 fn list_entries(buffer: &[u64], length: usize) -> io::Result<Inventory> {
+    // SAFETY: a u64 is eight bytes, and any address does for a byte.
+    let bytes = unsafe {
+        std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), std::mem::size_of_val(buffer))
+    };
+    let read = || {
+        let mut inventory = Inventory::new();
+        let mut rest = bytes.get(..length)?;
+        loop {
+            // An entry begins with the offset of the next one, and the last
+            // with none.
+            let next = u32::from_ne_bytes(*rest.first_chunk()?) as usize;
+            let end = if next == 0 { rest.len() } else { next };
+            let (entry, after) = rest.split_at_checked(end)?;
+            let (pid, listed) = list_entry(entry)?;
+            if inventory.insert(pid, listed).is_some() {
+                return None;
+            }
+            if next == 0 {
+                return Some(inventory);
+            }
+            rest = after;
+        }
+    };
+    read().ok_or_else(|| io::Error::other("the process list contradicts itself"))
+}
+
+/// The process of one entry: a header, a record of each thread, and after them
+/// the name that the header points to. None when the entry does not hold them.
+/// The Windows headers call two of the fields read here reserved: the creation
+/// FILETIME, 24 bytes into `Reserved1`, and the parent PID, `Reserved2`.
+fn list_entry(entry: &[u8]) -> Option<(u32, Listed)> {
     const HEADER: usize = std::mem::size_of::<SYSTEM_PROCESS_INFORMATION>();
-    let broken = || io::Error::other("the process list contradicts itself");
-    if length > std::mem::size_of_val(buffer) {
-        return Err(broken());
+    const THREAD: usize = std::mem::size_of::<SYSTEM_THREAD_INFORMATION>();
+    let (header, rest) = entry.split_at_checked(HEADER)?;
+    // SAFETY: `header` has the bytes of one, and any bytes make one.
+    let header =
+        unsafe { ptr::read_unaligned(header.as_ptr().cast::<SYSTEM_PROCESS_INFORMATION>()) };
+    let rest = rest.get((header.NumberOfThreads as usize).checked_mul(THREAD)?..)?;
+    let UNICODE_STRING {
+        Length: length,
+        MaximumLength: room,
+        Buffer: start,
+    } = header.ImageName;
+    // The idle process has no name.
+    let name = if length == 0 {
+        &[]
+    } else {
+        let at = start.addr().wrapping_sub(rest.as_ptr().addr());
+        rest.get(at..)?.get(..usize::from(length))?
+    };
+    let (units, half) = name.as_chunks::<2>();
+    if length > room || !half.is_empty() || !start.addr().is_multiple_of(2) {
+        return None;
     }
-    let within = |at: usize, size: usize| length.checked_sub(at).is_some_and(|left| size <= left);
-    let bytes = buffer.as_ptr();
-    let mut inventory = Inventory::new();
-    let mut at = 0;
-    loop {
-        if !within(at, HEADER) {
-            return Err(broken());
-        }
-        // SAFETY: the entry lies within `buffer`, and any bytes make one.
-        let entry =
-            unsafe { ptr::read_unaligned(bytes.byte_add(at).cast::<SYSTEM_PROCESS_INFORMATION>()) };
-        let UNICODE_STRING {
-            Length: name_length,
-            MaximumLength: name_room,
-            Buffer: name,
-        } = entry.ImageName;
-        let name_at = (name as usize).wrapping_sub(bytes as usize);
-        // The idle process has no name.
-        let name = if name_length == 0 {
-            String::new()
-        } else if name_length <= name_room
-            && name_length.is_multiple_of(2)
-            && name_at.is_multiple_of(2)
-            && within(name_at, name_length.into())
-        {
-            // SAFETY: the range lies within `buffer`, aligned for u16.
-            let name = unsafe {
-                std::slice::from_raw_parts(
-                    bytes.byte_add(name_at).cast::<u16>(),
-                    usize::from(name_length) / 2,
-                )
-            };
-            String::from_utf16_lossy(name)
-        } else {
-            return Err(broken());
-        };
-        let created = entry
-            .Reserved1
-            .last_chunk::<24>()
-            .and_then(|b| b.first_chunk());
-        let listed = Listed {
-            name,
-            parent: Some(entry.Reserved2 as u32).filter(|pid| *pid != 0),
-            created: created.map_or(0, |bytes| u64::from_ne_bytes(*bytes)),
-            rss_bytes: entry.WorkingSetSize as u64,
-        };
-        let twice = inventory.insert(entry.UniqueProcessId as u32, listed);
-        let next = entry.NextEntryOffset as usize;
-        if twice.is_some() || next != 0 && (next < HEADER || !within(at, next)) {
-            return Err(broken());
-        }
-        if next == 0 {
-            return Ok(inventory);
-        }
-        at += next;
-    }
+    let units = units.iter().map(|unit| u16::from_ne_bytes(*unit));
+    let created = header.Reserved1.last_chunk::<24>()?.first_chunk()?;
+    let listed = Listed {
+        name: char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+        parent: Some(header.Reserved2 as u32).filter(|pid| *pid != 0),
+        created: u64::from_ne_bytes(*created),
+        rss_bytes: header.WorkingSetSize as u64,
+    };
+    Some((header.UniqueProcessId as u32, listed))
 }
 
 /// The name of this machine, as its DNS name begins.
@@ -1148,12 +1152,14 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     const ENTRY: usize = 512;
+    const THREADS_AT: usize = std::mem::size_of::<SYSTEM_PROCESS_INFORMATION>();
+    const THREADS_END: usize = THREADS_AT + std::mem::size_of::<SYSTEM_THREAD_INFORMATION>();
     const NAME_AT: usize = 384;
     const NAME: &str = "claude.exe";
 
     /// What `list_entries` reads from the first `length` bytes of a list of
-    /// the PIDs 0 and 8, once `change` changed its entries. Room for a third
-    /// follows the list, zeroed as the scan's is.
+    /// the PIDs 0 and 8 with a thread each, once `change` changed its entries.
+    /// Room for a third follows the list, zeroed as the scan's is.
     fn listed(
         length: usize,
         change: impl Fn(&mut [SYSTEM_PROCESS_INFORMATION; 2]),
@@ -1165,6 +1171,7 @@ mod tests {
             // SAFETY: zeroes make an entry.
             let mut entry: SYSTEM_PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
             entry.NextEntryOffset = if n == 0 { ENTRY as u32 } else { 0 };
+            entry.NumberOfThreads = 1;
             entry.UniqueProcessId = ptr::without_provenance_mut(8 * n);
             entry.ImageName = UNICODE_STRING {
                 Length: 2 * name.len() as u16,
@@ -1197,7 +1204,7 @@ mod tests {
         assert_eq!(names, [(0, NAME), (8, NAME)]);
 
         type Change = fn(&mut [SYSTEM_PROCESS_INFORMATION; 2]);
-        let broken: [(&str, usize, Change); 13] = [
+        let broken: [(&str, usize, Change); 18] = [
             ("nothing", 0, |_| {}),
             ("more than the buffer holds", 3 * ENTRY + 1, |_| {}),
             ("a cut name", WHOLE - 1, |_| {}),
@@ -1209,13 +1216,30 @@ mod tests {
             ("a next entry far away", 2 * ENTRY, |e| {
                 e[1].NextEntryOffset = 0u32.wrapping_sub(ENTRY as u32);
             }),
-            ("a next entry within this one", WHOLE, |e| {
+            ("a next entry within this header", WHOLE, |e| {
                 e[0].NextEntryOffset = 8;
+            }),
+            ("a next entry within the threads", WHOLE, |e| {
+                e[0].NextEntryOffset = THREADS_END as u32 - 8;
+            }),
+            ("a next entry before the name", WHOLE, |e| {
+                e[0].NextEntryOffset = THREADS_END as u32;
+            }),
+            ("more threads than fit", WHOLE, |e| {
+                e[0].NumberOfThreads = u32::MAX;
+            }),
+            ("a name within the threads", WHOLE, |e| {
+                let name = &mut e[0].ImageName.Buffer;
+                *name = name.wrapping_byte_sub(NAME_AT - THREADS_AT);
             }),
             ("a PID twice", WHOLE, |e| {
                 e[1].UniqueProcessId = e[0].UniqueProcessId;
             }),
             ("half a character", WHOLE, |e| e[0].ImageName.Length -= 1),
+            ("a name between two characters", WHOLE, |e| {
+                let name = &mut e[0].ImageName.Buffer;
+                *name = name.wrapping_byte_add(1);
+            }),
             ("a name longer than its room", WHOLE, |e| {
                 e[0].ImageName.MaximumLength -= 2;
             }),

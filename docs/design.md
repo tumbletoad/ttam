@@ -801,7 +801,9 @@ with spawned test processes on Windows and Linux (WSL):
 - On Windows TTAM takes the process list from `NtQuerySystemInformation` with
   `SystemProcessInformation`, which gives each process's name, parent PID, creation time and working
   set. The headers call the parent and the creation time reserved; a test holds them to the
-  documented calls. sysinfo 0.40.1 takes a Toolhelp snapshot of every process for each refresh, also
+  documented calls. Windows 11 build 26300 leaves 368 bytes that no header describes between the
+  threads of each entry and its name (2026-12-23), so spare room in an entry says nothing about the
+  list. sysinfo 0.40.1 takes a Toolhelp snapshot of every process for each refresh, also
   for a few PIDs (read in its source), and one snapshot costs more than this list.
 - sysinfo 0.40.1 on macOS names a process after the file name of the path it was started by,
   from `KERN_PROCARGS2`: `claude` for Claude Code's launcher link, `codex`, `T3 Code (Beta)`. The
