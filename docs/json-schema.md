@@ -44,8 +44,8 @@ TTAM's machine-readable output is its wire contract. This page is its field refe
 - Consumers ignore fields they do not know, and treat an enum value they do not know as unknown.
   The published schemas allow both. Every enum below is an open set.
 - Every field listed here is always present. A value that is unknown is `null`, never omitted.
-- Array order carries no meaning unless stated. `events` is newest first; `cpu_history` is oldest
-  first.
+- Array order carries no meaning unless stated. `events` is newest first; `cpu_history` and
+  `timeline` are oldest first.
 - Timestamps named `*_ms` are Unix epoch milliseconds (UTC).
 
 ## Numbers
@@ -258,6 +258,7 @@ A home that is not `true` is not read in that pass.
 | `activity` | `working`, `idle`, `waiting`, `shell`, `suspended`, `unknown` | Latest persisted activity. `working` means a turn is in progress, not that tokens are being generated now. |
 | `activity_source` | string | Where `activity` came from. |
 | `activity_since_ms` | integer or null | When the present `activity` began (see below). |
+| `timeline` | Stretch[] | What the row did in the last hour, oldest first (see below). |
 | `evidence` | string | Why the row is shown. |
 | `project` | string or null | Working directory, without the Windows `\\?\` prefix (`\\?\UNC\server\share` becomes `\\server\share`). |
 | `surface` | string or null | Where the session runs (see below). null when no evidence names it. An open set. |
@@ -283,6 +284,16 @@ which TTAM saw that `activity` begin, and null where it can have begun unseen: i
 already there, after `unknown`, and after a minute in which TTAM made no collection or could not
 read the row's home. An `activity` that ends and begins again between two collections goes on
 without a break. It is null for `unknown`.
+
+**`timeline`** holds stretches of `activity` and `since_ms`. Each lasts until the next one begins,
+and the last one is the row's present `activity`. The first begins where TTAM first saw the row, or
+where the provider dates the activity it then had, though not before `started_at_ms`, so it can be
+older than the hour. More than a minute in which TTAM made no collection or could not read the row's
+home is `unknown`, and so is the time in which a T3 Code thread that waited for its delegates had no
+process. A later date of the provider's can only shorten such time, or place a change between two
+collections: it never alters what a collection read. So the last stretch can begin after
+`activity_since_ms`, where that is the start of a turn that has stopped or waited since. A row has at
+most 100 stretches: the oldest go first. The first collection of a run gives one.
 
 **`surface`** by provider:
 

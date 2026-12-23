@@ -805,6 +805,7 @@ impl CursorCollector {
                 activity: Activity::Unknown,
                 activity_source: TURN_OPEN.into(),
                 activity_since_ms: None,
+                timeline: Vec::new(),
                 evidence: held.evidence.into(),
                 project: None,
                 surface: cli.then(|| "cli".into()),
