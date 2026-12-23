@@ -238,7 +238,7 @@ fn group_usage(accounts: &[Account<'_>], home_id: &str, at_ms: u64, t: Theme) ->
 /// The `U` panel's lines of an account before they are fitted: a line of
 /// its own without a label, else its label and segments.
 fn details_of(account: &Account<'_>, at_ms: u64, t: Theme) -> Vec<Value> {
-    plan::account_details(account, at_ms, t, &plan::absolute_utc, true)
+    plan::account_details(account, at_ms, t, &plan::absolute_utc)
         .into_iter()
         .map(|detail| match detail {
             plan::Detail::Own(segs) => json!([null, segs_value(&segs, t)]),
@@ -266,7 +266,7 @@ fn plan_blocks(s: &Snapshot, at_ms: u64, t: Theme) -> Vec<Value> {
                         "mark": segs_value(std::slice::from_ref(&limit.mark), t),
                         "label": limit.label,
                         "out": limit.out,
-                        "figure": segs_value(&limit.figure, t),
+                        "figure": segs_value(&limit.figure(), t),
                     })
                 })
                 .collect();
@@ -1294,6 +1294,11 @@ fn resolved() -> Snapshot {
     let mut scoped_five = window(Some("FABLE"), 100.0, 300, ahead(HOUR), NOW - MIN);
     scoped_five.limited = Some("five_hour_limit".into());
     policy.windows.push(scoped_five);
+    // Names that share their words: each label still says which one it is.
+    let mut families = codex("families", Some(0), 40.0);
+    families.windows = ["Gemini Argon", "Gemini", "Gemini 5 Argon"]
+        .map(|scope| window(Some(scope), 40.0, 10_080, ahead(50 * HOUR), NOW))
+        .into();
     let mut scoped = account(
         Provider::Claude,
         "claude",
@@ -1355,6 +1360,7 @@ fn resolved() -> Snapshot {
         own,
         repeated,
         policy,
+        families,
     ]);
     s.homes = s
         .account_usage
