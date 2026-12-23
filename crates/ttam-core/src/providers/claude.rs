@@ -7634,6 +7634,14 @@ mod tests {
                 assert_eq!(said, (Some(tokens), Some(tokens)), "{}", burst.len());
             }
         }
+        // Nor where TTAM skipped the calls and reads on at the compaction.
+        let skipped = two("a", "b") + &filler(401 * 60_000, 40 * 1024).repeat(14);
+        let copies = boundary(402 * 60_000, 9_000) + &two("c", "d");
+        for (new, tokens) in [(String::new(), 0), (call_at("new", 403), 10)] {
+            let added = skipped.clone() + &copies + &new;
+            let said = wrote(&[first.clone(), (403, added)]);
+            assert_eq!(said, (Some(tokens), Some(tokens)));
+        }
     }
 
     /// Nor does a copy of a call that the first reading did not read, for the

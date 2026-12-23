@@ -206,9 +206,11 @@ apps' own records. A row's number includes its subagents, also those that have e
 above the table counts each token once. TTAM counts what a session writes after it first reads it.
 `wrote 12k in 23m` says that it first read one of the sessions in the line 23 minutes ago and the
 others later, however long TTAM runs. For Codex it can also say that a session wrote more between
-two collections than TTAM reads back, until 23 minutes ago. A plan limit counts input as well, so
-WROTE hints at which session uses a limit up and does not measure it. A dash is a row whose output
-TTAM has not read, or only once, or not in the last hour.
+two collections than TTAM reads back, until 23 minutes ago. Of a Claude Code session whose
+transcript grows by more than half a megabyte between two collections, as by a large picture, TTAM
+reads only the end, so WROTE can be too low. A plan limit counts input as well, so WROTE hints at
+which session uses a limit up and does not measure it. A dash is a row whose output TTAM has not
+read, or only once, or not in the last hour.
 
 A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
