@@ -6260,13 +6260,16 @@ mod tests {
         let old = now - 20 * 60_000;
         // Eight tail samples and one shorter file read in full fit together.
         // So do four tails, a large journal and its member's whole file.
-        for (native, members, padding, finished) in [
-            (9, 0, 0, 0),
-            (0, 9, 0, 0),
-            (8, 1, 0, 0),
-            (4, 1, 192_000, 0),
+        for (native, members, padding, finished, second_run) in [
+            (9, 0, 0, 0, false),
+            (0, 9, 0, 0, false),
+            // The smaller journal opens nine members. It needs the
+            // spare bytes left by a run with just one short member.
+            (0, 9, 0, 0, true),
+            (8, 1, 0, 0, false),
+            (4, 1, 192_000, 0, false),
             // The workflow and 50 large metadata records need two batches.
-            (0, 4, 0, 50),
+            (0, 4, 0, 50, false),
         ] {
             let f = Fixture::new();
             let dir = f.session.join("subagents");
@@ -6274,6 +6277,9 @@ mod tests {
                 let ids: Vec<_> = (0..members).map(|i| format!("k{i:04}")).collect();
                 let entries: Vec<_> = ids.iter().map(|id| (id.as_str(), old, old)).collect();
                 f.run_after_result("run-one", padding, &entries);
+            }
+            if second_run {
+                f.run_after_result("run-two", 6_000, &[("short", old, now - 1000)]);
             }
             for i in 0..finished {
                 fs::write(
@@ -6299,7 +6305,8 @@ mod tests {
             }
             let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
             let children = result.agents.iter().filter(|a| a.child_id.is_some());
-            assert_eq!(children.clone().count(), native + members);
+            let expected = native + members + usize::from(second_run);
+            assert_eq!(children.clone().count(), expected);
             for child in children {
                 assert_eq!(
                     child.last_activity_ms,
@@ -6441,6 +6448,8 @@ mod tests {
             (2, 13, &[0, 5, 9][..], 12_000, 30, 4_000),
             // Two records fit together if the next large metadata read waits.
             (4, 4, &[1][..], 20_000, 1, 16_000),
+            // The one remaining metadata read costs less than half the batch.
+            (1, 35, &[1][..], 12_000, 1, 45_000),
         ] {
             let f = Fixture::new();
             // The busy session is the first writer on this pass.
