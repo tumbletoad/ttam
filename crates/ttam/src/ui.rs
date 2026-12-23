@@ -15198,6 +15198,29 @@ mod tests {
     }
 
     #[test]
+    fn a_context_share_stays_whole_in_the_selected_session_pane() {
+        let mut s = demo();
+        s.agents.retain(|a| a.name == "Garden planner");
+        for (used, label, share) in [(999_999, "999,999", ">99%"), (1_000_001, "1,000,001", ">100%")] {
+            s.agents[0].usage = Usage {
+                context_tokens: Some(used),
+                context_capacity: Some(1_000_000),
+                context_source: Some("last request".into()),
+                ..Usage::default()
+            };
+            let mut state = UiState::new();
+            select(&mut state, &s, "Garden planner");
+            for width in [41, 78, 118, 160] {
+                let frame = text(&render(&s, &mut state, width, 68));
+                let context = frame.lines().find(|line| line.contains("context ")).unwrap();
+                assert!(context.contains(label) && context.contains(&format!("({share})")), "{width}: {context}");
+                let window = frame.lines().find(|line| line.contains("window ")).unwrap();
+                assert!(window.contains("1,000,000"), "{width}: {window}");
+            }
+        }
+    }
+
+    #[test]
     fn context_counts_that_look_equal_after_abbreviation_are_distinguished() {
         let mut s = demo();
         s.agents.retain(|a| a.name == "Garden planner");
