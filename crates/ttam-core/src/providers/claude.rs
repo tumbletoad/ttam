@@ -951,50 +951,7 @@ impl ClaudeCollector {
         self.listings.retain(|_, listing| recent(listing.seen));
         self.active.retain(|_, seen| recent(*seen));
         self.prompt_scans.retain(|_, scan| recent(scan.seen));
-        let mut previous = self.rows.remove(&home.path).unwrap_or_default();
-        hold_interrupted_children(&previous, unresolved, &mut out);
-        for stream in self.streams.values_mut().filter(|s| s.generation == generation) {
-            let Some(row) = &mut stream.child_output else {
-                continue;
-            };
-            let Some(observation) = previous.get_mut(&row.id) else {
-                row.saved = None;
-                continue;
-            };
-            if out.unread_rows.contains(&row.id) {
-                row.saved = row.saved.or(observation.output.take());
-            } else if let Some(saved) = row.saved.take() {
-                observation.output = Some(saved);
-            }
-        }
-        let mut rows = HashMap::new();
-        for agent in &mut out.agents {
-            let before = previous.get(&agent.id).and_then(|row| row.output);
-            let row = match agent.usage.output_since_start {
-                Some(total) => {
-                    let (row, since) = RowOutput::observe(before, total);
-                    agent.usage.output_since_start = Some(since);
-                    Some(row)
-                }
-                None => before,
-            };
-            if row.is_some() {
-                rows.insert(
-                    agent.id.clone(),
-                    Observation {
-                        output: row,
-                        parent: agent.parent_id.clone(),
-                    },
-                );
-            }
-        }
-        for id in &out.unread_rows {
-            if let Some((id, mut row)) = previous.remove_entry(id) {
-                row.output = None;
-                rows.insert(id, row);
-            }
-        }
-        self.rows.insert(home.path.clone(), rows);
+        self.observe_rows(home, unresolved, &mut out);
         // Verdict details were written before the per-row normalization above.
         let since: HashMap<&str, u64> = out
             .agents
@@ -1265,6 +1222,59 @@ impl ClaudeCollector {
             self.headers.insert(path.to_owned(), memo);
         }
         stream.data()
+    }
+
+    /// Carry counts between consecutive appearances of a row. Across a
+    /// gap, only the matching stream has a baseline. Save it when the
+    /// row is admitted, before an interruption can replace the stream.
+    fn observe_rows(&mut self, home: &Home, unresolved: Vec<String>, out: &mut ProviderResult) {
+        let mut previous = self.rows.remove(&home.path).unwrap_or_default();
+        hold_interrupted_children(&previous, unresolved, out);
+        for stream in self.streams.values() {
+            if stream.generation == self.generation
+                && let Some(child) = &stream.child_output
+                && let Some(row) = previous.get_mut(&child.id)
+                && row.output.is_none()
+            {
+                row.output = child.saved;
+            }
+        }
+        let mut rows = HashMap::new();
+        for agent in &mut out.agents {
+            let before = previous.get(&agent.id).and_then(|row| row.output);
+            let output = match agent.usage.output_since_start {
+                Some(total) => {
+                    let (row, since) = RowOutput::observe(before, total);
+                    agent.usage.output_since_start = Some(since);
+                    Some(row)
+                }
+                None => before,
+            };
+            if output.is_some() {
+                rows.insert(
+                    agent.id.clone(),
+                    Observation {
+                        output,
+                        parent: agent.parent_id.clone(),
+                    },
+                );
+            }
+        }
+        for stream in self.streams.values_mut() {
+            if stream.generation == self.generation
+                && let Some(child) = &mut stream.child_output
+                && !out.unread_rows.contains(&child.id)
+            {
+                child.saved = rows.get(&child.id).and_then(|row| row.output);
+            }
+        }
+        for id in &out.unread_rows {
+            if let Some((id, mut row)) = previous.remove_entry(id) {
+                row.output = None;
+                rows.insert(id, row);
+            }
+        }
+        self.rows.insert(home.path.clone(), rows);
     }
 
     fn bind_child_output(&mut self, path: &Path, agent: &Agent) {
@@ -1913,7 +1923,8 @@ impl ClaudeCollector {
         });
         let Some(header_start) = header else {
             if data.interrupted {
-                out.unread_rows.insert(root.child_id(home, &format!("{run}/{id}")));
+                out.unread_rows
+                    .insert(root.child_id(home, &format!("{run}/{id}")));
             }
             warn(
                 out,
@@ -2221,7 +2232,11 @@ struct Root {
 
 impl Root {
     fn conversation(&self, home: &Home) -> Conversation {
-        Conversation::new(Provider::Claude, home.id(Provider::Claude), self.session.clone())
+        Conversation::new(
+            Provider::Claude,
+            home.id(Provider::Claude),
+            self.session.clone(),
+        )
     }
 
     fn child_id(&self, home: &Home, segment: &str) -> String {
