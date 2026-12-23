@@ -1,6 +1,6 @@
   ◆    agents 12    working 7    waiting 2    idle 4    suspended 1    subagents 5    │    cpu 38.6%        ● 08:30:00  
                                                                                                                         
- ╭ last hour · 12 sessions worked 2h13 · waited 1h13 ─────────────────────────────────────────────────────────────────╮ 
+ ╭ last hour · 12 sessions worked 2h09 · waited 1h07 ─────────────────────────────────────────────────────────────────╮ 
  │ STATE         AGENT                 CONTEXT      LAST   60m       45m       30m       15m    now   WORKED   WAITED │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                     │ 
@@ -15,14 +15,14 @@
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00      host 7700 · 3 threads │ 
  │ ? unknown     Old migration plan        —          1d                ???????????????????????????        ?        ? │ 
  │ ○ idle        Debug Bluetooth pa…     50k  12%   3h57   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
- │ ⠹ working     API documentation      121k  30%     2s                ▆▆▆▁▁▁▁▆▆▆▆▆◆▆▆▆▁▁▁▁▁▆▆▆▆▆▆      26m       1m │ 
+ │ ⠹ working     API documentation      121k  30%     2s                ▆▆▁▁▁▁▆▆▆▆▆▁▁▆▆▆▁▁▁▁▁▆▆▆▆▆▆      24m        0 │ 
  │ ⠦ working     └─ explorer · Map…      33k   8%     4s                                       ▆▆▆▆       5m        0 │ 
  │ ❯ shell       Release checklist      372k  93%     1s                                      ▆▆▆❯❯       4m        0 │ 
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                     │ 
  │ ◆ waiting     Garden planner          80k    ?    50m         ◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆        0      50m │ 
  │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                     │ 
- │ ○ idle        Fix the flaky uplo…     58k    ?     6m                ▁▁▆▆▆▆▁▁▁▁▆▆▁▆▆◆▆▆▆▆▆▆▆▁▁▁▁      23m       2m │ 
- │ ⠸ working     Port the tile cach…     96k    ?    12s                ▆◆▆▆▆▁▁▁▆▆▆▆▆▆▆▆◆▆▆▆▆▆▁▁▆▆▆      29m       3m │ 
+ │ ○ idle        Fix the flaky uplo…     58k    ?     6m                ▆▆▆▆▆▁▁▁▆▆▁▁▆▆▁▁▆▆▆▆▆▆▆▁▁▁▁      23m        0 │ 
+ │ ⠸ working     Port the tile cach…     96k    ?    12s                ▆▆▁▁▁▆▆▆▆▆▆▆▆▆▁▁▁▆▆▆▆▆▁▁▆▆▆      27m        0 │ 
  │ ⠧ working     └─ Reviewer · Revi…     32k    ?     2s                                         ▆▆       3m        0 │ 
  ╰ ▆ working   ◆ waiting   ❯ shell   ▁ idle   ║ suspended   … quiet   ? unknown   blank: not seen ────────────────────╯ 
  ╭ EVENTS · 4 more · E ───────────────────────────────────────────────────────────────────────────────────────────────╮ 

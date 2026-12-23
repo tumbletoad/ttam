@@ -1618,9 +1618,9 @@ pub fn overflow_at(now: u64, count: usize) -> Snapshot {
     s
 }
 
-/// What a row did before its present state: turns, with a wait for an answer
-/// or an idle time between them. TTAM has run for 40 minutes, so a row whose
-/// provider dates nothing goes no further back.
+/// What a row did before its present state: turns, with an idle time between
+/// them or, where the provider records it, a wait for an answer. TTAM has run
+/// for 40 minutes, so a row whose provider dates nothing goes no further back.
 fn last_hour(agent: &Agent, now: u64) -> Vec<Stretch> {
     use Activity::{Idle, Waiting, Working};
     let first = agent
@@ -1630,11 +1630,12 @@ fn last_hour(agent: &Agent, now: u64) -> Vec<Stretch> {
     let mut since_ms = agent.activity_since_ms.unwrap_or(first);
     let mut activity = agent.activity;
     let mut stretches = vec![Stretch { activity, since_ms }];
+    let waits = matches!(agent.provider, Provider::Claude | Provider::Grok);
     let mut dice = fnv(&agent.id);
     while since_ms > first {
         dice = fnv(&dice.to_string());
         let (before, minutes) = match activity {
-            Working if dice.is_multiple_of(3) => (Waiting, 1 + dice / 3 % 5),
+            Working if waits && dice.is_multiple_of(3) => (Waiting, 1 + dice / 3 % 5),
             Working => (Idle, 1 + dice / 3 % 7),
             _ => (Working, 3 + dice / 3 % 11),
         };

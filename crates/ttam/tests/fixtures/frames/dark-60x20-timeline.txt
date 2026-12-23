@@ -1,5 +1,5 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
- ╭ last hour · 12 sessions worked 2h13 · waited 1h13 ─────╮ 
+ ╭ last hour · 12 sessions worked 2h09 · waited 1h07 ─────╮ 
  │     AGENT               60m      now   WORKED   WAITED │ 
  │ ────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 
@@ -14,7 +14,7 @@
  │ ▍CODEX · codex-work   4 sessions · 1 subagent          │ 
  │ ?   Old migration pl…       ????????        ?        ? │ 
  │ ○   Debug Bluetooth…    ▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
- │ ⠹   API documentation       ▆▁▆▆▆▁▆▆      26m       1m │ 
+ │ ⠹   API documentation       ▁▁▆▁▆▁▆▆      24m        0 │ 
  │ ⠦   └─ explorer · Ma…              ▆       5m        0 │ 
  ╰───────────────────────────────────────── 1–14 of 21 ↓ ─╯ 
   q quit  ↑↓ select  / filter  E events  ? help   ◐ 2 gaps  

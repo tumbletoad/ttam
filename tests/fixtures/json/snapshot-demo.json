@@ -651,15 +651,15 @@
         },
         {
           "activity": "idle",
-          "since_ms": 1794383640000
+          "since_ms": 1794383520000
         },
         {
           "activity": "working",
-          "since_ms": 1794384000000
+          "since_ms": 1794383880000
         },
         {
-          "activity": "waiting",
-          "since_ms": 1794384480000
+          "activity": "idle",
+          "since_ms": 1794384360000
         },
         {
           "activity": "working",
@@ -970,32 +970,28 @@
       "activity_since_ms": 1794385440000,
       "timeline": [
         {
-          "activity": "idle",
+          "activity": "working",
           "since_ms": 1794383400000
         },
         {
-          "activity": "working",
-          "since_ms": 1794383520000
-        },
-        {
           "activity": "idle",
-          "since_ms": 1794383940000
+          "since_ms": 1794383820000
         },
         {
           "activity": "working",
-          "since_ms": 1794384240000
+          "since_ms": 1794384120000
         },
         {
           "activity": "idle",
+          "since_ms": 1794384300000
+        },
+        {
+          "activity": "working",
           "since_ms": 1794384420000
         },
         {
-          "activity": "working",
-          "since_ms": 1794384540000
-        },
-        {
-          "activity": "waiting",
-          "since_ms": 1794384720000
+          "activity": "idle",
+          "since_ms": 1794384600000
         },
         {
           "activity": "working",
@@ -1065,24 +1061,16 @@
           "since_ms": 1794383400000
         },
         {
-          "activity": "waiting",
-          "since_ms": 1794383460000
-        },
-        {
-          "activity": "working",
+          "activity": "idle",
           "since_ms": 1794383580000
         },
         {
-          "activity": "idle",
+          "activity": "working",
           "since_ms": 1794383820000
         },
         {
-          "activity": "working",
-          "since_ms": 1794384060000
-        },
-        {
-          "activity": "waiting",
-          "since_ms": 1794384840000
+          "activity": "idle",
+          "since_ms": 1794384600000
         },
         {
           "activity": "working",
