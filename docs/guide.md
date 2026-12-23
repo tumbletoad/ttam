@@ -122,12 +122,13 @@ the provider will compact the conversation.
   documented models (`crates/ttam-core/src/claude_models.rs`, which knows the `[1m]` suffix). A
   model the table does not list leaves the window unknown. Claude Code can repeat old calls after
   compaction. When TTAM skips ahead in a long log it checks up to 4 MiB behind its sample for a
-  newer compaction. These checks and searches for missing readings share 100 ms per home and
-  scan. The searches for missing readings also share 16 MiB. Child identity checks have their
-  own allowance. While a check is pending, even a one-shot report leaves the context unknown.
-  If a read fails, TTAM retries on later scans within the same limits, even if the file has
-  not grown. An unreadable child and its descendants disappear from the list. While TTAM
-  can still track those transcripts, a failed read alone records no end or restart.
+  newer compaction. These checks, the searches for missing readings and the reading of more than 64
+  KiB that a session wrote since the scan before share 100 ms per home and scan. The last two also
+  share 16 MiB. Child identity checks have their own allowance. While a check is pending, even a
+  one-shot report leaves the context unknown. If a read fails, TTAM retries on later scans within
+  the same limits, even if the file has not grown. An unreadable child and its descendants disappear
+  from the list. While TTAM can still track those transcripts, a failed read alone records no end or
+  restart.
 - **Codex.** Context and window come from the rollout's newest token count measured at or after
   the latest turn start, so a new turn shows unknown context until its first model call ends.
 - **Antigravity.** The newest model call's input and cache-read tokens. No source records a
