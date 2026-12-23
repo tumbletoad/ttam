@@ -142,7 +142,7 @@ function page(change = () => {}) {
     change(body.snapshot);
     const line = readSnapshotAnswer(JSON.stringify(body));
     assert.ok(line.ok);
-    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection), selection, open);
+    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection, false, true), selection, open);
   };
   const blank = () => dom.render(present({ state: "connecting", line: null, setup: setup.value, now_ms: START_MS }, () => 0), NOTHING);
   return { log, at: /** @type {Record<string, Element>} */ (at), show, blank, dom, setup: setup.value };

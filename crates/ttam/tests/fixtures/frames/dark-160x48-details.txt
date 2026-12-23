@@ -45,4 +45,4 @@
  │ version   0.167.0                                    model     gpt-6.1-sol                                output    +5.1k since TTAM started               │ 
  │ surface   CLI · Codex thread row originator "cod…    effort    xhigh                                      stored    450k tokens · historical total, not c… │ 
  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
-  q  quit   ↑↓  select   /  filter   Esc  clear   Enter  open   x  kill   p e h c  panes   E  events   t  timeline   u  usage   s  settings   ?  help  ◐ 2 gaps 
+   q  quit   ↑↓  select   /  filter   Esc  clear   Enter  open   x  kill   p e h c  panes   E  events   u  usage   s  settings   ?  help              ◐ 2 gaps  

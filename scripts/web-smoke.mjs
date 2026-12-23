@@ -834,12 +834,18 @@ async function changed(tab, dir) {
   // totals, as long as the pane has room for, and a group's line leaves none
   // of a narrow pane's cells to columns that are not there.
   const open = `document.getElementById("timeline").checkVisibility()`;
-  check(!(await evaluate(tab, open)), "TIMELINE shows its title until it is asked for");
+  check(!(await evaluate(tab, open)) && (await evaluate(tab, `document.querySelectorAll("#timeline tr").length`)) === 0, "TIMELINE is only its title until it is asked for");
   await press(tab, "t");
   check((await evaluate(tab, open)) && (await evaluate(tab, `document.activeElement.id`)) === "timeline-head", "t opens TIMELINE with the focus on it");
   await press(tab, "t");
   check(!(await evaluate(tab, open)) && (await evaluate(tab, `document.activeElement === document.body`)), "and t closes it with the focus where it was");
   await press(tab, "t");
+  const read = `[${open}, document.getElementById("help").checkVisibility(), document.activeElement.id, Math.round(scrollY)].join()`;
+  const timeline = await evaluate(tab, read);
+  await press(tab, "?");
+  check((await evaluate(tab, read)).startsWith("true,true,help-head,"), "? opens HELP over it");
+  await press(tab, "Escape");
+  check((await evaluate(tab, read)) === timeline && timeline.startsWith("true,false,timeline-head,"), `and Escape goes back to it (${timeline}, ${await evaluate(tab, read)})`);
   const strips = `[...document.querySelectorAll("#timeline .t-row .t-strip")].map((c) => { const form = [...c.querySelectorAll(".long, .full, .short")].find((f) => f.checkVisibility()); return c.scrollWidth > c.clientWidth + 1 ? "cut" : form.textContent.length; })`;
   for (const [width, height, cells] of [
     [1440, 900, 100],

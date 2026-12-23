@@ -4,19 +4,10 @@
 use super::*;
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
-/// The longest strip, half a minute to a cell. It shows where the table
-/// leaves no column out for it.
-const LONGEST: usize = 120;
-/// The other strips, each with the cells it leaves the table's own columns:
-/// for STATE, AGENT, CONTEXT and LAST ACTIVITY beside the first two, for STATE
-/// and AGENT beside the next, and for the name beside the last. That is enough
-/// for what stands beside the shorter strip, so a wider window takes nothing
-/// away.
-const STRIPS: [(usize, usize); 4] = [(60, 70), (40, 50), (20, 37), (12, 19)];
-/// The strips of a table too narrow for the totals: the longest that leaves
-/// the name [`NAME_MIN`] cells, else the last.
-const NARROW: [usize; 3] = [12, 10, 6];
-const NAME_MIN: usize = 6;
+/// The shortest strip beside the totals, and the longest without them.
+const SHORT: usize = 12;
+/// The shortest strip, in a window of the smallest size.
+const SHORTEST: usize = 6;
 /// WORKED and WAITED.
 const TOTAL_W: usize = 6;
 const LEGEND_GAP: usize = 3;
@@ -229,47 +220,62 @@ impl Timeline {
     }
 }
 
+/// The cells of a strip that shares `room` with the table's columns: each gets
+/// every second cell after the `first` that are the table's. So a wider window
+/// takes none from either, and the table loses no column to a longer strip.
+fn share(room: usize, first: usize) -> usize {
+    room.saturating_sub(first) / 2
+}
+
 /// The table's columns with the last hour after them, in `width` cells. The
-/// strip takes its cells first, and the table's own columns share the rest as
-/// in a narrower table, so what matters most stays beside it.
+/// totals come before all but the mark and the name, and then the rest of the
+/// table's columns as in a narrower table.
 pub(super) fn plan_with_hour(
     view: &View<'_>,
     ctx: &ViewContext,
     width: usize,
     spacing: usize,
 ) -> ColumnPlan {
-    let gap = GAP + spacing;
-    let totals = 2 * (gap + TOTAL_W);
-    let beside = |taken: usize| {
-        let left = width.checked_sub(taken)?;
-        Some(plan_columns(view, ctx, left, spacing))
-    };
     let whole = plan_columns(view, ctx, width, spacing);
-    let longest = beside(gap + LONGEST + totals)
-        .filter(|plan| plan.cols.len() == whole.cols.len())
-        .map(|_| LONGEST);
-    let cells = longest.or_else(|| {
-        let fits = |&(cells, left): &(usize, usize)| left + gap + cells + totals <= width;
-        STRIPS.into_iter().find(fits).map(|(cells, _)| cells)
-    });
-    let narrow = |name: usize| {
-        NARROW.into_iter().find_map(|cells| {
-            let plan = beside(gap + cells)?;
-            let fits = plan.end() + gap + cells <= width && plan.width(Col::Agent) >= name;
-            fits.then_some((cells, plan))
-        })
-    };
-    let wide = cells.and_then(|cells| Some((cells, beside(gap + cells + totals)?)));
-    let has_totals = wide.is_some();
-    let found = wide.or_else(|| narrow(NAME_MIN)).or_else(|| narrow(1));
-    let Some((cells, mut plan)) = found else {
-        return whole;
-    };
-    plan.cols.push((Col::Hour, cells));
-    if has_totals {
-        let totals = [Col::Worked, Col::Waited].map(|col| (col, TOTAL_W));
-        plan.cols.extend(totals);
+    let mark = StateMode::Mark.width();
+    let gap = GAP + spacing;
+    let totals = 3 * gap + 2 * TOTAL_W;
+    // The mark, and a name as narrow as the table makes it.
+    let first = mark + gap + 16;
+    let mut plan;
+    if let Some(room) = width
+        .checked_sub(totals)
+        .filter(|room| *room >= first + SHORT)
+    {
+        // The strip also has what a table with all its columns leaves over.
+        let cells = share(room, first).max(SHORT);
+        let cells = cells.max(room.saturating_sub(whole.end()));
+        plan = plan_columns(view, ctx, room - cells, spacing);
+        // What no further column fits in keeps the hour at the window's edge.
+        let over = (room - cells).saturating_sub(plan.end());
+        let mut cols = plan.cols.iter_mut();
+        if let Some((_, name)) = cols.find(|(col, _)| *col == Col::Agent) {
+            *name += over;
+        }
+        plan.cols.push((Col::Hour, cells));
+        plan.cols
+            .extend([Col::Worked, Col::Waited].map(|col| (col, TOTAL_W)));
+    } else {
+        // Too narrow for more than a name and a strip, at the least gap.
+        let room = width.saturating_sub(2 * GAP + mark);
+        let cells = share(room, SHORTEST).clamp(SHORTEST, SHORT);
+        plan = ColumnPlan {
+            cols: vec![
+                (Col::State, mark),
+                (Col::Agent, room.saturating_sub(cells).max(1)),
+                (Col::Hour, cells),
+            ],
+            state: StateMode::Mark,
+            gap: GAP,
+            ..whole
+        };
     }
+    let cells = plan.width(Col::Hour);
     plan.hour = Some(Timeline::of(view, cells, ctx.theme));
     plan
 }
@@ -319,26 +325,51 @@ mod tests {
     }
 
     fn row(s: &Snapshot) -> String {
-        let lines = drawn(s, &mut UiState::new(), 160, 10);
+        let lines = drawn(s, &mut UiState::new(), 165, 10);
         let row = lines.iter().find(|line| line.contains("ttam-ui"));
         row.expect("the session")
             .trim_end_matches(['│', ' '])
             .to_owned()
     }
 
-    /// Once the totals have their place, nothing that the table says of itself
-    /// goes away again in a wider window.
+    /// What a plan shows of its columns, for a comparison with a wider one.
+    fn shows(plan: &ColumnPlan) -> [usize; 5] {
+        let has = |col| usize::from(plan.width(col) > 0);
+        let last = has(Col::Last) + usize::from(has(Col::Last) > 0 && plan.tool);
+        [
+            plan.width(Col::Hour),
+            has(Col::Worked) + has(Col::Waited),
+            plan.width(Col::State),
+            plan.width(Col::Context),
+            last,
+        ]
+    }
+
+    /// In a wider window the strip is no shorter and no column goes away,
+    /// whatever the spacing and the rows.
     #[test]
-    fn a_wider_table_with_the_hour_loses_no_column() {
+    fn a_wider_table_with_the_hour_shows_no_less() {
         let s = snapshot_at(NOW);
-        let mut before: Vec<String> = Vec::new();
-        for w in 60..=360 {
-            let lines = drawn(&s, &mut UiState::new(), w, 30);
-            let header = lines.iter().find(|line| line.contains("AGENT")).unwrap();
-            let words: Vec<_> = header.split_whitespace().map(str::to_owned).collect();
-            let lost = before.iter().find(|word| !words.contains(word));
-            assert_eq!(lost, None, "at {w} columns: {header}");
-            before = words;
+        let ctx = export::context(Palette::Dark, LiveUsage::default());
+        for filter in ["", "Audit renderer"] {
+            let view = View::build(&s, filter, NOW);
+            for spacing in 0..=2 {
+                let mut before = plan_with_hour(&view, &ctx, 18, spacing);
+                assert!(before.width(Col::Agent) >= 6, "{before:?}");
+                for width in 19..=440 {
+                    let plan = plan_with_hour(&view, &ctx, width, spacing);
+                    assert_eq!(plan.end(), width, "{plan:?}");
+                    let lost = before.cols.iter().find(|(col, _)| plan.width(*col) == 0);
+                    let less = shows(&before).into_iter().zip(shows(&plan));
+                    assert!(
+                        lost.is_none() && less.into_iter().all(|(was, is)| was <= is),
+                        "{filter:?} +{spacing} at {width}: {before:?} then {plan:?}"
+                    );
+                    before = plan;
+                }
+                let whole = plan_columns(&view, &ctx, 440, spacing);
+                assert_eq!(before.cols.len(), whole.cols.len() + 3);
+            }
         }
     }
 
@@ -361,7 +392,7 @@ mod tests {
             "▆".repeat(9)
         );
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
-        let lines = drawn(&s, &mut UiState::new(), 160, 10);
+        let lines = drawn(&s, &mut UiState::new(), 165, 10);
         assert!(lines[0].starts_with("╭ last hour · 1 session worked 24m · waited 15m ─"));
         let heads =
             "60m            45m            30m            15m         now   WORKED   WAITED │";
@@ -374,7 +405,7 @@ mod tests {
         let s = did(&[(Activity::Working, 20)]);
         let strip = format!("  {}{}      20m        0", " ".repeat(40), "▆".repeat(20));
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
-        let lines = drawn(&s, &mut UiState::new(), 160, 10);
+        let lines = drawn(&s, &mut UiState::new(), 165, 10);
         assert!(lines[9].contains("▆ working   blank: not seen ─"));
     }
 
@@ -382,7 +413,7 @@ mod tests {
     fn an_hour_in_a_state_not_known_has_no_total() {
         let s = did(&[(Activity::Unknown, 60)]);
         assert!(row(&s).ends_with("?????        ?        ?"), "{}", row(&s));
-        let lines = drawn(&s, &mut UiState::new(), 160, 10);
+        let lines = drawn(&s, &mut UiState::new(), 165, 10);
         assert!(lines[0].contains("1 session worked ? · waited ? ─"));
     }
 
@@ -395,35 +426,6 @@ mod tests {
         s.agents[0].last_activity_ms = Some(NOW - 30 * MIN);
         let strip = format!("{}{}      20m        0", "▆".repeat(20), "…".repeat(30));
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
-    }
-
-    /// Beside the strip the table keeps the columns it keeps longest, and
-    /// where all of them fit it leaves none out for a strip of any length.
-    #[test]
-    fn the_table_keeps_its_first_columns_beside_the_hour_at_every_width() {
-        let s = snapshot_at(NOW);
-        let view = View::build(&s, "", NOW);
-        let ctx = export::context(Palette::Dark, LiveUsage::default());
-        for (width, spacing) in (18..24).flat_map(|w| [(w, 0), (w, 1)]) {
-            let plan = plan_with_hour(&view, &ctx, width, spacing);
-            assert!(plan.end() <= width, "{width}: {plan:?}");
-            assert!(plan.width(Col::Hour) >= 6, "{width}: {plan:?}");
-        }
-        for width in 24..340 {
-            let plan = plan_with_hour(&view, &ctx, width, 0);
-            assert!(plan.end() <= width, "{width}: {plan:?}");
-            let cells = plan.width(Col::Hour);
-            assert!(
-                plan.width(Col::State) > 0 && plan.width(Col::Agent) >= 6,
-                "{width}"
-            );
-            assert_eq!(plan.width(Col::Worked) > 0, width >= 49, "{width}");
-            let whole = plan_columns(&view, &ctx, width, 0);
-            let own = plan.cols.len() - 3 * usize::from(width >= 49) - usize::from(width < 49);
-            assert!(cells < LONGEST || own == whole.cols.len(), "{width}");
-        }
-        let wide = plan_with_hour(&view, &ctx, 336, 0);
-        assert_eq!((wide.width(Col::Hour), wide.cols.len()), (LONGEST, 14));
     }
 
     #[test]

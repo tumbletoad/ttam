@@ -62,9 +62,10 @@ const STATUS = {
  * @param {(ms: number) => number} offsetMinutes The local time's offset from UTC at an instant.
  * @param {Selection} [selection]
  * @param {boolean} [still] Whether nothing moves on its own, as under reduced motion.
+ * @param {boolean} [hour] Whether TIMELINE is open.
  * @returns {Text}
  */
-export function present(view, offsetMinutes, selection = NOTHING, still = false) {
+export function present(view, offsetMinutes, selection = NOTHING, still = false, hour = false) {
   const { setup, line, now_ms } = view;
   let version = "";
   if (setup !== null) {
@@ -92,7 +93,7 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false)
     plan,
     details: chosen === undefined ? null : { rowId: chosen.row_id, title: detailsTitle(chosen), sections: detailSections(pane.table, index, setup, now_ms) },
     events: collected ? { title: cardTitle("EVENTS", null), lines: eventLines(snapshot, setup.providers, now_ms), empty: snapshot.events.length === 0 ? seg("No starts or exits since TTAM opened.", "shade") : null } : null,
-    timeline: timelinePane(pane.table),
+    timeline: timelinePane(pane.table, hour),
     helpers: collected && snapshot.helpers.length > 0 ? { title: cardTitle("HELPERS", "not counted as agents"), lines: helperLines(snapshot) } : null,
     coverage: collected ? { title: coverageTitle(snapshot), lines: coverageLines(snapshot, setup.providers, setup.interval_ms) } : null,
     ids,

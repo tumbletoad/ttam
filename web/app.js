@@ -74,6 +74,7 @@ endForce.textContent = end.LABELS.force;
 endCancel.textContent = end.LABELS.cancel;
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
+const hour = /** @type {HTMLDetailsElement} */ (element("timeline-details"));
 
 /** @type {View | null} */
 let held = null;
@@ -88,7 +89,7 @@ function render() {
   // Only the last render's time stays measured, for a check to read.
   performance.clearMeasures("render");
   const began = performance.now();
-  const text = present(held, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches);
+  const text = present(held, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, hour.open);
   ids = text.ids;
   const settled = settle(selection, ids);
   if (settled !== selection) {
@@ -108,6 +109,7 @@ function render() {
 }
 
 still.addEventListener("change", () => render());
+hour.addEventListener("toggle", () => render());
 
 /** The agent row an event happened in. @param {EventTarget | null} target */
 function rowOf(target) {
@@ -152,13 +154,17 @@ function opensOnKey(key, name) {
     if (!details.open) opened = null;
   });
   document.addEventListener("keydown", (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.repeat || dialog.open || pane.hidden) return;
+    // Closing one pane can give the focus back to another, for which the
+    // same key was not meant.
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.repeat || dialog.open || pane.hidden) return;
     // A click on its text gives the pane the focus.
     const reading = details.open && pane.contains(document.activeElement);
     if (event.key !== key && !(event.key === "Escape" && reading)) return;
+    event.preventDefault();
     if (!details.open) {
       opened = { focus: document.activeElement, y: scrollY };
       details.open = true;
+      render();
       element(`${name}-head`).focus({ preventScroll: true });
       pane.scrollIntoView();
       return;

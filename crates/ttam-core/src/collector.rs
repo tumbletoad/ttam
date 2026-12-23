@@ -472,8 +472,12 @@ struct Seen {
     activity: Activity,
     /// When `activity` began, where the provider or a pass dated it.
     since_ms: Option<u64>,
-    /// The last pass that read the row, which a held row outlives.
+    /// The last pass that read the row.
     read_ms: u64,
+    /// Whether a pass since then could not read the row, which stays held.
+    missed: bool,
+    /// When the row's agent started.
+    started_ms: Option<u64>,
     timeline: Vec<Stretch>,
     provider: Provider,
     model: Option<String>,
@@ -493,46 +497,32 @@ const TIMELINE_MS: u64 = 60 * 60 * 1000;
 const STRETCHES_MAX: usize = 100;
 
 /// What a row did up to the pass at `at_ms`, which read it as `seen`, after
-/// `old` of an earlier pass. Time in which no pass read the row is unknown,
-/// unless its provider says that its state has lasted since.
-fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, gap: bool) -> Vec<Stretch> {
+/// `old` of an earlier pass. What a pass read stays as it was read, whatever
+/// date a provider gives later: that can be the start of a turn that stopped
+/// or waited since, or of one whose process was gone for a while. Such a date
+/// only places the present state in time that no pass read. The rest of that
+/// time is unknown where it was too long, which `unread` says.
+fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, unread: bool) -> Vec<Stretch> {
     let mut timeline = old.map_or_else(Vec::new, |old| old.timeline.clone());
-    let mut since_ms = seen.since_ms.unwrap_or(at_ms);
-    // A provider can date the turn, also when the row was in another state
-    // since it began, such as stopped. Such a date does not undo that state,
-    // nor say when it ended.
-    let other = |s: &&Stretch| s.activity != seen.activity && s.activity != Activity::Unknown;
-    let other = timeline.iter().rfind(other);
-    if other.is_some_and(|other| since_ms <= other.since_ms) {
-        let last = timeline.last().filter(|s| s.activity == seen.activity);
-        since_ms = last.map_or(at_ms, |last| last.since_ms);
+    // The clock can have gone back.
+    timeline.retain(|stretch| stretch.since_ms <= at_ms);
+    let read_ms = old.map(|old| old.read_ms.min(at_ms));
+    if let Some(read_ms) = read_ms.filter(|_| unread) {
+        begin(&mut timeline, Activity::Unknown, read_ms);
     }
-    let now = Stretch {
-        activity: seen.activity,
-        since_ms,
+    // A row's first state can have begun before the first pass that read it,
+    // though not before its agent started.
+    let first = match timeline.as_slice() {
+        [] => true,
+        [only] => only.activity == seen.activity,
+        _ => false,
     };
-    let unread = old
-        .filter(|old| gap || !lately(old.read_ms, at_ms))
-        .map(|old| Stretch {
-            activity: Activity::Unknown,
-            since_ms: old.read_ms,
-        })
-        .filter(|unread| unread.since_ms < now.since_ms);
-    for next in unread.into_iter().chain([now]) {
-        // A provider's record can date a change before the pass that saw it.
-        while timeline
-            .last()
-            .is_some_and(|last| last.since_ms >= next.since_ms)
-        {
-            timeline.pop();
-        }
-        if timeline
-            .last()
-            .is_none_or(|last| last.activity != next.activity)
-        {
-            timeline.push(next);
-        }
-    }
+    let started_ms = seen.started_ms.filter(|&at| at <= at_ms).unwrap_or(0);
+    let since_ms = seen
+        .since_ms
+        .map(|at| at.max(started_ms))
+        .filter(|&at| first || read_ms.is_none_or(|read_ms| at > read_ms));
+    begin(&mut timeline, seen.activity, since_ms.unwrap_or(at_ms));
     let start = at_ms.saturating_sub(TIMELINE_MS);
     let over = timeline
         .iter()
@@ -545,17 +535,39 @@ fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, gap: bool) -> Vec<Stret
     timeline
 }
 
-/// The longest time between two passes that is no gap: a rest of
-/// [`DEFAULT_GAP`], as at the slowest pace, and the second pass itself.
-const LATELY_MS: u64 = DEFAULT_GAP.as_millis() as u64 + 10_000;
+/// Let `timeline` go on with `activity` from `since_ms`.
+fn begin(timeline: &mut Vec<Stretch>, activity: Activity, since_ms: u64) {
+    while timeline
+        .last()
+        .is_some_and(|last| last.since_ms >= since_ms)
+    {
+        timeline.pop();
+    }
+    if timeline.last().is_none_or(|last| last.activity != activity) {
+        timeline.push(Stretch { activity, since_ms });
+    }
+}
 
-/// Whether the time from `then` to `at_ms` is no gap. After the clock went
-/// back nothing is recent.
-fn lately(then: u64, at_ms: u64) -> bool {
-    at_ms.checked_sub(then).is_some_and(|ms| ms <= LATELY_MS)
+/// The longest rest between two passes that is no gap.
+const REST_MS: u64 = DEFAULT_GAP.as_millis() as u64;
+/// The time from one pass to the next that is no gap: at the slowest pace a
+/// whole rest, and the second pass itself.
+const LATELY_MS: u64 = REST_MS + 10_000;
+
+/// Whether at most `most` ms passed from `then` to `at_ms`. After the clock
+/// went back nothing is recent.
+fn within(most: u64, then: u64, at_ms: u64) -> bool {
+    at_ms.checked_sub(then).is_some_and(|ms| ms <= most)
 }
 
 impl Seen {
+    /// Whether the time since a pass read the row is no gap in what is known
+    /// of it.
+    fn read_lately(&self, at_ms: u64) -> bool {
+        let most = if self.missed { REST_MS } else { LATELY_MS };
+        within(most, self.read_ms, at_ms)
+    }
+
     fn event(&self, id: &str, kind: EventKind, at_ms: u64) -> Event {
         let name = &self.name;
         let message = match kind {
@@ -693,6 +705,8 @@ impl History {
                     activity: a.activity,
                     since_ms: a.activity_since_ms.filter(|&at| at <= at_ms),
                     read_ms: at_ms,
+                    missed: false,
+                    started_ms: a.started_at_ms,
                     timeline: Vec::new(),
                     provider: a.provider,
                     model: a.model.clone(),
@@ -769,16 +783,14 @@ impl History {
                     continue;
                 };
                 seen.since_ms = seen.since_ms.or_else(|| match previous.get(&agent.id) {
-                    Some(old)
-                        if old.activity == Activity::Unknown || !lately(old.read_ms, at_ms) =>
-                    {
+                    Some(old) if old.activity == Activity::Unknown || !old.read_lately(at_ms) => {
                         None
                     }
                     Some(old) if old.activity == seen.activity => old.since_ms,
                     Some(_) => Some(at_ms),
                     None => agent
                         .started_at_ms
-                        .is_some_and(|then| lately(then, at_ms))
+                        .is_some_and(|then| within(LATELY_MS, then, at_ms))
                         .then_some(at_ms),
                 });
             }
@@ -788,9 +800,8 @@ impl History {
             let old = previous.as_ref().and_then(|rows| rows.get(id));
             // A thread that comes back goes on with its hour, and without a
             // process it had no state that a pass could read.
-            let parked = parked(seen);
-            let away = old.is_none() && parked.is_some();
-            seen.timeline = timeline(old.or(parked), seen, at_ms, gap || away);
+            let unread = gap || old.is_none_or(|old| !old.read_lately(at_ms));
+            seen.timeline = timeline(old.or(parked(seen)), seen, at_ms, unread);
         }
         // A row often has no model yet in the pass that first shows it.
         for event in self.events.iter_mut().filter(|e| e.model.is_none()) {
@@ -829,8 +840,9 @@ impl History {
                     .push_front(seen.event(&id, EventKind::Ended, at_ms));
             }
         }
-        for (id, seen) in previous.into_iter().flatten() {
+        for (id, mut seen) in previous.into_iter().flatten() {
             if held.holds(&seen.home_id, seen.owner) {
+                seen.missed = true;
                 current.entry(id).or_insert(seen);
             }
         }
@@ -3704,41 +3716,78 @@ mod tests {
     #[test]
     fn a_timeline_joins_what_passes_saw_with_what_the_provider_records() {
         use Activity::{Idle, Unknown, Waiting, Working};
-        let mut passes = vec![
-            (100, false, Working, None),
-            (200, false, Working, None),
-            (300, false, Waiting, None),
-        ];
-        assert_eq!(timeline_of(&passes), [(Working, 100), (Waiting, 300)]);
-        // The record dates the approval request before the pass that saw it.
+        let mut passes = vec![(100, false, Working, None), (200, false, Working, Some(50))];
+        assert_eq!(
+            timeline_of(&passes),
+            [(Working, 50)],
+            "before the first pass"
+        );
+        passes.push((300, false, Waiting, None));
         passes.push((400, false, Waiting, Some(290)));
-        assert_eq!(timeline_of(&passes), [(Working, 100), (Waiting, 290)]);
+        assert_eq!(
+            timeline_of(&passes)[1..],
+            [(Waiting, 300)],
+            "as it was read"
+        );
         // One turn after another is one time of work.
         passes.push((500, false, Working, Some(450)));
         passes.push((600, false, Working, Some(590)));
         passes.push((700, false, Unknown, None));
-        passes.push((800, false, Idle, None));
-        assert_eq!(
-            timeline_of(&passes)[2..],
-            [(Working, 450), (Unknown, 700), (Idle, 800)]
-        );
-        // A date before a state that a pass read since does not undo it.
-        passes.push((900, false, Working, Some(650)));
-        passes.push((1_000, false, Working, Some(650)));
-        assert_eq!(
-            timeline_of(&passes)[2..],
-            [(Working, 450), (Unknown, 700), (Idle, 800), (Working, 900)]
-        );
-        // One that was not known is what the record says now.
-        passes.truncate(7);
         passes.push((800, false, Working, Some(650)));
-        assert_eq!(timeline_of(&passes)[2..], [(Working, 450)]);
-        // The clock went back: nothing in it lies ahead.
-        passes.push((300, false, Idle, None));
+        passes.push((900, false, Idle, Some(870)));
         assert_eq!(
-            timeline_of(&passes),
-            [(Working, 100), (Waiting, 290), (Idle, 300)]
+            timeline_of(&passes)[2..],
+            [(Working, 450), (Unknown, 700), (Working, 800), (Idle, 870)]
         );
+    }
+
+    /// A Codex thread that a new process resumed was idle, or in a turn that
+    /// its old process left open, long before.
+    #[test]
+    fn a_row_did_nothing_before_its_agent_started() {
+        let mut history = History::default();
+        let mut rows = crate::demo::snapshot().agents;
+        rows.truncate(1);
+        rows[0].activity = Activity::Idle;
+        rows[0].activity_since_ms = Some(1_000);
+        rows[0].started_at_ms = Some(50_000);
+        history.observe(&rows, 60_000, false, &Held::default(), &Paused::default());
+        history.date(&mut rows);
+        assert_eq!(rows[0].timeline[0].since_ms, 50_000);
+    }
+
+    /// Passes at any pace, with dates old and new, the clock set back and the
+    /// machine asleep: what was known up to a pass stays, and each stretch
+    /// begins after the one before it and not after the pass.
+    #[test]
+    fn no_pass_changes_what_earlier_ones_read() {
+        use Activity::{Idle, Unknown, Waiting, Working};
+        let mut random = 7_u64;
+        let mut upto = |n: u64| {
+            random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
+            (random >> 33) % n
+        };
+        let (mut passes, mut at) = (Vec::new(), 1_000_000);
+        let mut before: Vec<(Activity, u64)> = Vec::new();
+        for _ in 0..45 {
+            let read = at;
+            at = match upto(8) {
+                0 => at - upto(200),
+                _ => at + 1 + upto(100),
+            };
+            let activity = [Working, Working, Waiting, Idle, Unknown][upto(5) as usize];
+            let recorded = (upto(3) > 0).then(|| at - upto(400));
+            passes.push((at, upto(6) == 0, activity, recorded));
+            let now = timeline_of(&passes);
+            assert!(now.is_sorted_by(|a, b| a.1 < b.1), "{now:?}");
+            let last = now.last().unwrap();
+            assert!(last.0 == activity && last.1 <= at, "{now:?} at {at}");
+            let kept = read.min(at);
+            let known: Vec<_> = before.iter().filter(|s| s.1 < kept).skip(1).collect();
+            let still: Vec<_> = now.iter().filter(|s| s.1 < kept).skip(1).collect();
+            assert_eq!(still, known, "read at {read}, then {:?}", passes.last());
+            before = now;
+        }
     }
 
     /// A stopped turn that goes on keeps the date it began at.
@@ -3770,24 +3819,49 @@ mod tests {
     #[test]
     fn time_in_which_no_pass_read_a_row_is_unknown_in_its_timeline() {
         use Activity::{Idle, Unknown, Working};
-        let after = |recorded| {
+        let after = |activity, recorded| {
             let passes = [
                 (100, false, Working, None),
-                (900_000, true, Working, recorded),
+                (5_000, false, Working, None),
+                (900_000, true, activity, recorded),
+                (903_000, false, activity, recorded),
             ];
-            timeline_of(&passes)
+            timeline_of(&passes)[1..].to_vec()
         };
-        assert_eq!(after(None), [(Unknown, 100), (Working, 900_000)]);
-        assert_eq!(after(Some(90)), [(Working, 90)]);
-        let passes = [
-            (100, false, Working, None),
-            (5_000, false, Working, None),
-            (900_000, true, Idle, Some(600_000)),
-        ];
+        let unknown = [(Unknown, 5_000), (Working, 900_000)];
+        assert_eq!(after(Working, None), unknown);
+        assert_eq!(after(Working, Some(90)), unknown, "a turn's old date");
         assert_eq!(
-            timeline_of(&passes),
-            [(Working, 100), (Unknown, 5_000), (Idle, 600_000)]
+            after(Idle, Some(600_000)),
+            [(Unknown, 5_000), (Idle, 600_000)]
         );
+    }
+
+    /// A pass that cannot read a row's home holds the row, for at most a
+    /// minute.
+    #[test]
+    fn a_minute_in_which_a_home_could_not_be_read_is_unknown() {
+        use Activity::{Unknown, Working};
+        let held_until = |back: u64| {
+            let mut history = History::default();
+            let mut rows = crate::demo::snapshot().agents;
+            rows.truncate(1);
+            (rows[0].activity, rows[0].activity_since_ms) = (Working, None);
+            let (mut held, paused) = (Held::default(), Paused::default());
+            history.observe(&rows, 1_000, false, &held, &paused);
+            held.homes.insert(rows[0].home_id.clone());
+            for at_ms in (2_000..back).step_by(1_000) {
+                history.observe(&[], at_ms, false, &held, &paused);
+            }
+            history.observe(&rows, back, false, &Held::default(), &paused);
+            history.date(&mut rows);
+            let stretches = rows[0].timeline.iter();
+            stretches
+                .map(|s| (s.activity, s.since_ms))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(held_until(61_000), [(Working, 1_000)]);
+        assert_eq!(held_until(62_000), [(Unknown, 1_000), (Working, 62_000)]);
     }
 
     /// The slowest pace starts a pass each minute, and a pass takes a moment.
@@ -3964,13 +4038,23 @@ mod tests {
     #[test]
     fn a_t3_code_thread_that_waited_for_its_delegates_keeps_its_hour() {
         use Activity::{Unknown, Working};
-        let working = |id, pid| Agent {
+        let working = |id, pid, recorded| Agent {
             activity: Working,
-            activity_since_ms: None,
+            activity_since_ms: recorded,
+            started_at_ms: None,
             ..t3_row(id, "lead-session", pid, RowKind::Session)
         };
-        let lead = working("lead", 30);
-        for back in [working("lead again", 31), working("lead", 31)] {
+        let old = Some(500);
+        // The date its turn had before is no date of its return, whenever a
+        // pass reads it; a later one is.
+        for (id, dates, back) in [
+            ("lead again", [None, None], 61_000),
+            ("lead", [None, old], 61_000),
+            ("lead again", [old, old], 61_000),
+            ("lead", [old, old], 61_000),
+            ("lead", [Some(55_000), Some(55_000)], 55_000),
+        ] {
+            let lead = working("lead", 30, old);
             let delegate = t3_row("delegate", "delegate-session", 20, RowKind::Session);
             let (waiting, idle) = (lead_thread(true, false), lead_thread(false, false));
             let none = Held::default();
@@ -3981,14 +4065,15 @@ mod tests {
             }
             history.observe(alone, 41_000, false, &none, &waiting);
             history.observe(alone, 51_000, false, &none, &lead_thread(false, true));
-            let mut rows = [back, delegate.clone()];
-            for at in [61_000, 71_000] {
+            let mut rows = vec![];
+            for (at, date) in [61_000, 81_000].into_iter().zip(dates) {
+                rows = vec![working(id, 31, date), delegate.clone()];
                 history.observe(&rows, at, false, &none, &idle);
             }
             history.date(&mut rows);
             let stretches = rows[0].timeline.iter().map(|s| (s.activity, s.since_ms));
-            let hour = [(Working, 1_000), (Unknown, 31_000), (Working, 61_000)];
-            assert_eq!(stretches.collect::<Vec<_>>(), hour);
+            let hour = [(Working, 500), (Unknown, 31_000), (Working, back)];
+            assert_eq!(stretches.collect::<Vec<_>>(), hour, "{id} {dates:?}");
         }
     }
 

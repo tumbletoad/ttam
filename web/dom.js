@@ -605,7 +605,7 @@ export function createDom(doc, at) {
     };
     /** @type {Child[]} */
     const children = [];
-    if (text !== null) {
+    if (text !== null && text.lines.length > 0) {
       children.push({
         key: "head",
         said: "",

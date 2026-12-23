@@ -101,8 +101,15 @@ export function axis(cells) {
  * @property {Seg} [waited]
  */
 
-/** TIMELINE of the rows of AGENTS, or null while there is none. @param {Table} table */
-export function timelinePane(table) {
+/**
+ * TIMELINE of the rows of AGENTS, or null while there is none. A pane that
+ * shows only its title has no lines.
+ * @param {Table} table @param {boolean} [open]
+ */
+export function timelinePane(table, open = true) {
+  const title = cardTitle("TIMELINE", "the last hour");
+  if (table.snapshot.agents.length === 0) return null;
+  if (!open) return { title, lines: [], total: [], legend: [] };
   // What a pass read holds for that pass, however old it is by now.
   const end = table.snapshot.captured_at_ms;
   let [sessions, worked, waited, unsure] = [0, 0, 0, false];
@@ -138,12 +145,11 @@ export function timelinePane(table) {
       waited: timeSeg(wait, unknown, "yellow"),
     });
   }
-  if (lines.length === 0) return null;
   /** @type {Seg[][]} */
   const legend = STATES.filter((shown) => seen.has(shown)).map((shown) => [seg(markOf(shown), SHOWN[shown].role, "drawn"), seg(` ${SHOWN[shown].label}`, "dim")]);
   if (seen.has(null)) legend.push([seg("blank: not seen", "dim")]);
   return {
-    title: cardTitle("TIMELINE", "the last hour"),
+    title,
     lines,
     total: [seg(plural(sessions, "session", "sessions"), "subtle"), timeSeg(worked, unsure, "green"), timeSeg(waited, unsure, "yellow")],
     legend,

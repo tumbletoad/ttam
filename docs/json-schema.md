@@ -287,11 +287,13 @@ for `unknown`.
 
 **`timeline`** holds stretches of `activity` and `since_ms`. Each lasts until the next one begins,
 and the last one is the row's present `activity`. The first begins where TTAM first saw the row, or
-where the activity it then had began, so it can be older than the hour. More than a minute in which
-TTAM made no collection or could not read the row's home is `unknown`, except for the part that the
-provider's own record dates. The last stretch can begin after `activity_since_ms`, where that is the
-start of a turn that has stopped or waited since. A row has at most 100 stretches: the oldest go
-first. The first collection of a run gives one.
+where the provider dates the activity it then had, though not before `started_at_ms`, so it can be
+older than the hour. More than a minute in which TTAM made no collection or could not read the row's
+home is `unknown`, and so is the time in which a T3 Code thread that waited for its delegates had no
+process. A later date of the provider's can only shorten such time, or place a change between two
+collections: it never alters what a collection read. So the last stretch can begin after
+`activity_since_ms`, where that is the start of a turn that has stopped or waited since. A row has at
+most 100 stretches: the oldest go first. The first collection of a run gives one.
 
 **`surface`** by provider:
 
