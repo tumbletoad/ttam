@@ -7499,6 +7499,35 @@ mod tests {
     }
 
     #[test]
+    fn a_live_registration_survives_a_cold_scan_with_a_full_byte_budget_of_bad_records() {
+        let f = Fixture::new();
+        const RESUMED: &str = "22222222-2222-4222-8222-222222222222";
+        register(
+            &f,
+            json!({"pid":55, "procStart":"900", "sessionId":RESUMED}),
+        );
+        let malformed = vec![b'{'; MAX_RECORD];
+        for n in 0..CYCLE_BYTES / MAX_RECORD {
+            fs::write(f.home.path.join(format!("sessions/0{n}.json")), &malformed).unwrap();
+        }
+
+        let result = ClaudeCollector::new().collect_with(
+            &f.home,
+            std::slice::from_ref(&f.process),
+            &[],
+            2_000,
+        );
+        assert_eq!(result.agents.len(), 1);
+        assert_eq!(result.agents[0].conversation.session_id, RESUMED);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("collection budget exhausted"))
+        );
+    }
+
+    #[test]
     fn a_live_registration_precedes_unreadable_history_in_the_read_budget() {
         let f = Fixture::new();
         const RESUMED: &str = "22222222-2222-4222-8222-222222222222";
