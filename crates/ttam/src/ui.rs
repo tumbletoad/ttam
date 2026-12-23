@@ -12164,7 +12164,14 @@ mod tests {
         let compare = |steps: &[export::Step]| {
             let mut s = export::Scenario::new("compare", demo(), 40, 8);
             s.steps.extend("/codex".chars().map(|ch| Key(Char(ch))));
-            s.steps.extend([Key(Enter), Key(Home), Key(Enter), Key(End), Key(Right), Frame(40, 8)]);
+            s.steps.extend([
+                Key(Enter),
+                Key(Home),
+                Key(Enter),
+                Key(End),
+                Key(Right),
+                Frame(40, 8),
+            ]);
             s.steps.extend_from_slice(steps);
             s.steps.push(Key(Left));
             export::render(&s)

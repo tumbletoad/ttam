@@ -85,7 +85,8 @@ impl Page {
         }
         if !scroll.pending.is_empty()
             && scroll.advance(self.lines.len(), height)
-            && let Some((place, span)) = self.fields.iter().find(|(_, span)| span.end > scroll.start)
+            && let Some((place, span)) =
+                self.fields.iter().find(|(_, span)| span.end > scroll.start)
         {
             reading.field = Some(*place);
             reading.offset = scroll.start as isize - span.start as isize;
