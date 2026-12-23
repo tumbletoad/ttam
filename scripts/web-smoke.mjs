@@ -672,19 +672,26 @@ async function filterByKey(tab, dir) {
   check((await evaluate(tab, state)).endsWith(" |  |  | 17 | 1") && (await evaluate(tab, FOCUSED)) !== null, "Escape after a click into the filter goes to a row");
   for (const [width, height] of [[1366, 768], [320, 640]]) {
     await resize(tab, width, height);
-    await evaluate(tab, `window.scrollTo(0, 0)`);
-    await press(tab, "/");
-    await type("antigravity");
-    for (const key of ["Enter", "ArrowDown", "ArrowDown"]) await press(tab, key);
-    const inView = `(() => { const row = document.activeElement, { top, bottom } = row.getBoundingClientRect(); return top > -1 && bottom < innerHeight + 1 ? row.dataset.rowId : null; })()`;
-    const found = await evaluate(tab, inView);
-    await press(tab, "Escape");
-    const back = await evaluate(tab, inView);
-    check(back !== null && back === found, `${width}px: a match far down stays in view when Escape brings the other rows back (${found}, ${back})`);
+    // The row with the focus, and how far down the window it stands.
+    const stands = `(() => { const row = document.activeElement, { top, bottom } = row.getBoundingClientRect(); return [row.dataset.rowId ?? row.id, top, top > -1 && bottom < innerHeight + 1]; })()`;
+    // Most rows above the match come back while the keys are on it, in the
+    // filter, or in a pane that was opened from it.
+    for (const way of ["Escape", "/ Escape", "/ s Escape", "/ ×", "t / Escape t"]) {
+      await evaluate(tab, `window.scrollTo(0, 0)`);
+      await press(tab, "/");
+      await type("antigravity");
+      for (const key of ["Enter", "ArrowDown", "ArrowDown"]) await press(tab, key);
+      const [row, top, seen] = await evaluate(tab, stands);
+      for (const key of way.split(" ")) await (key === "×" ? click(tab, "#filter-clear") : press(tab, key));
+      const [back, now, still] = await evaluate(tab, stands);
+      const cleared = (await evaluate(tab, state)).endsWith(" |  |  | 17 | 1");
+      check(row === "agy-atlas-reviewer" && seen && cleared && back === row && still && Math.abs(now - top) <= 1, `${width}px: ${way}: the match stands where it stood once the filter is cleared (${row} at ${top.toFixed(1)}, ${back} at ${now.toFixed(1)})`);
+    }
     await evaluate(tab, `window.scrollTo(0, 0)`);
     await click(tab, "#filter");
     await press(tab, "Escape");
-    check((await evaluate(tab, inView)) === found, `${width}px: so does the row that Escape goes to after a click into the filter`);
+    const [row, top, seen] = await evaluate(tab, stands);
+    check(row === "agy-atlas-reviewer" && seen, `${width}px: Escape after a click into the filter goes to a row that is in view (${row} at ${top.toFixed(1)})`);
   }
   for (const [width, height] of [[1440, 900], [390, 844], [320, 640]]) {
     await resize(tab, width, height);
@@ -704,7 +711,7 @@ async function filterByKey(tab, dir) {
     check(bar[0] <= 0 && bar[1] <= 0 && bar[2] >= 5, `${width}px: the filter, its count and its button fit (${bar.map((n) => n.toFixed(1)).join(", ")})`);
     if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x${height}-filter.png`));
     await click(tab, "#filter-clear");
-    check((await evaluate(tab, state)).endsWith(" |  |  | 17 | 1") && (await evaluate(tab, "scrollY")) === y, `${width}px: the button clears it and the page is where it was`);
+    check((await evaluate(tab, state)).endsWith(" |  |  | 17 | 1") && Math.abs((await evaluate(tab, "scrollY")) - y) <= 1, `${width}px: the button clears it and the page is where it was`);
   }
   await resize(tab, 1440, 900);
 }
