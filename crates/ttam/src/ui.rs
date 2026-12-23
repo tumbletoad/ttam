@@ -13452,6 +13452,64 @@ mod tests {
     }
 
     #[test]
+    fn resources_keep_totals_in_snapshot_order_for_both_sorts() {
+        let mut s = demo();
+        for (i, host) in s.resources.iter_mut().enumerate() {
+            host.cpu_percent = Some([3.1, 3.1, 1.55].get(i).copied().unwrap_or(0.0));
+            host.rss_bytes = (i as u64 + 1) << 20;
+        }
+        for helper in &mut s.helpers {
+            helper.cpu_percent = Some(0.0);
+            helper.rss_bytes = 0;
+        }
+        // Adding these rates in reverse order would round 7.75 down to 7.7.
+        assert!(format_once(&s).contains("cpu 7.8% · mem 55M"));
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        for heading in ["CPU↓", "MEM↓", "CPU↓"] {
+            let panel = resources_text(&s, &mut state, 120, 44);
+            assert!(
+                panel.contains(heading) && panel.contains("CPU 7.8% · MEM 55M"),
+                "{panel}"
+            );
+            key(&mut state, &s, KeyCode::Tab);
+        }
+    }
+
+    #[test]
+    fn resources_keep_columns_as_the_table_widens() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        let names = [
+            "MEM",
+            "PID",
+            "SHARE",
+            "PEAK CPU",
+            "RECENT CPU",
+            "PROVIDER",
+            "PROCESS",
+            "CPU SHARE",
+        ];
+        let mut visible = HashSet::new();
+        for width in 20..=120 {
+            let panel = resources_text(&s, &mut state, width, 12);
+            let heading = panel.lines().find(|line| line.contains("CPU↓")).unwrap();
+            for name in names {
+                if heading.contains(name) {
+                    visible.insert(name);
+                } else {
+                    assert!(
+                        !visible.contains(&name),
+                        "lost {name} at {width}: {heading}"
+                    );
+                }
+            }
+        }
+        assert_eq!(visible.len(), names.len());
+    }
+
+    #[test]
     fn resources_distinguish_a_trace_from_zero_in_totals_shares_and_peaks() {
         let s = export::with_small_resources(demo());
         let mut state = UiState::new();
