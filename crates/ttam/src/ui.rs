@@ -7476,7 +7476,7 @@ const TERMS: [(&str, &str); 11] = [
     ),
     (
         "│ in PLAN",
-        "how much of the limit's time had passed when it was read; a meter filled beyond it is used faster than time passes. Yellow beside the meter (out in 1d1h, ~1d1h): when the limit runs out at its average rate so far, if well before its reset",
+        "how much of the limit's time had passed when it was read; a meter filled beyond it is used faster than time passes. Yellow beside the meter (out in 1d1h, ~1d1h): when the limit runs out at its rate so far, a five-hour limit at that of the last hour, if well before its reset",
     ),
     (
         "last hour",
@@ -7968,7 +7968,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
                 WindowState::Used(pct, Some(left)) => {
                     let out = window
                         .and_then(|w| runs_out(account, w, usage_at))
-                        .map(|at| format!(", at this rate runs out in {}", age(at - usage_at)))
+                        .map(|out| format!(", {}", out.words(usage_at)))
                         .unwrap_or_default();
                     format!("{label} {pct:.0}% (resets in {}{out})", age(left))
                 }
@@ -12057,6 +12057,7 @@ mod tests {
             resets_at_ms: Some(NOW - 2000),
             limited: None,
             observed_at_ms: NOW - 10_000,
+            earlier: None,
         }];
         s.account_usage = vec![account];
         let text = format_once(&s);
@@ -12121,7 +12122,7 @@ mod tests {
         // Every window belongs to a model family: no account-wide period.
         let live = line("Antigravity (—)");
         assert!(
-            live.contains("Gemini Models 5h 15%") && !live.contains(" 5h —"),
+            live.contains("Gemini Models 5h 40%") && !live.contains(" 5h —"),
             "{live}"
         );
         assert!(
@@ -12315,6 +12316,17 @@ mod tests {
             t.contains("│ Fable   ")
                 && t.contains("  week    58.0% used, 61% of the time passed · resets in 2d18h"),
             "{t}"
+        );
+        // What the last hour used, and the rate a forecast goes by.
+        let t = text(&render(&s, &mut state, 200, 60));
+        let line = t
+            .lines()
+            .find(|l| l.contains("40.0% used, +26.0% in 54m, 37% of"));
+        let said = " · at its rate over 54m runs out in 2h04 (";
+        assert!(line.is_some_and(|l| l.contains(said)), "{t}");
+        assert!(
+            once.contains(", at its rate over 54m runs out in 2h04)"),
+            "{once}"
         );
         // A scoped window that blocks is marked on its line, and plain
         // output says why.

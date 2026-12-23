@@ -1137,6 +1137,7 @@ impl ClaudeUtilization {
                 resets_at_ms: resets_at.0,
                 limited: limited.and_then(metadata_label),
                 observed_at_ms,
+                earlier: None,
             })
         };
         let session = (WindowKind::Session, Some(300), None);
@@ -1559,6 +1560,7 @@ impl CodexLimits {
                     .filter(|value| *value > 0),
                 limited: limited.clone(),
                 observed_at_ms,
+                earlier: None,
             })
         })
         .collect()
@@ -3078,6 +3080,7 @@ pub(crate) mod tests {
                 resets_at_ms: Some(reset),
                 limited: None,
                 observed_at_ms: written,
+                earlier: None,
             }],
         };
         let at = 200_000_000;
@@ -3092,6 +3095,7 @@ pub(crate) mod tests {
             resets_at_ms: None,
             limited: None,
             observed_at_ms: at - 7_200_000,
+            earlier: None,
         };
         let cached_week = UsageWindow {
             scope: None,
@@ -3168,6 +3172,7 @@ pub(crate) mod tests {
                     resets_at_ms: Some(reset),
                     limited: None,
                     observed_at_ms: written,
+                    earlier: None,
                 }],
             };
             merge_statusline(&mut reading, &[status], at, 0);
@@ -3216,6 +3221,7 @@ pub(crate) mod tests {
                     resets_at_ms: Some(reset),
                     limited: None,
                     observed_at_ms: written,
+                    earlier: None,
                 }],
             })
             .collect();
@@ -3248,6 +3254,7 @@ pub(crate) mod tests {
             resets_at_ms: Some(at + 10_000),
             limited: None,
             observed_at_ms: at - 100,
+            earlier: None,
         };
         let mut cache = unread(Provider::Claude, &home(temp.path(), ".claude"));
         cache.observe(
@@ -3730,6 +3737,7 @@ pub(crate) mod tests {
                 resets_at_ms: Some(reset),
                 limited: None,
                 observed_at_ms: at - 1000,
+                earlier: None,
             }],
         };
         let mut reading_now = unread(Provider::Claude, &home(temp.path(), ".claude"));
@@ -3908,6 +3916,7 @@ pub(crate) mod tests {
             resets_at_ms: None,
             limited: None,
             observed_at_ms: 0,
+            earlier: None,
         }
     }
 

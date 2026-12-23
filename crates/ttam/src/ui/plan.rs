@@ -6,6 +6,7 @@
 //! words apart lets the layout change without touching them.
 
 use super::*;
+use ttam_core::model::SHARE_ERROR;
 
 /// An account's name: the product for the default home, and the home's
 /// label for any other, after the provider unless the label begins with it
@@ -630,12 +631,35 @@ fn whole_share(share: f64) -> String {
     }
 }
 
-/// When a window runs out, if its use goes on at its average rate since the
-/// window began. A rate says nothing in a window's first tenth, and running
-/// out in its last tenth is no news. `None` too while a limit keeps the
-/// account from using it until after that time: a spent window of its own
-/// scope or of the whole account, or the account's own limit.
-pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -> Option<u64> {
+/// When a window runs out, if its use goes on at its rate.
+pub(super) struct RunsOut {
+    pub(super) at: u64,
+    /// The time its rate was taken over, where that is not all of the
+    /// window so far.
+    over: Option<u64>,
+}
+
+impl RunsOut {
+    /// `at its rate over 48m runs out in 35m`.
+    pub(super) fn words(&self, at_ms: u64) -> String {
+        let rate = match self.over {
+            Some(over) => format!("its rate over {}", age(over)),
+            None => "its average rate".into(),
+        };
+        format!("at {rate} runs out in {}", age(self.at - at_ms))
+    }
+}
+
+/// The rate is the average since the window began, and for a window of
+/// hours that of the last hour, where TTAM read it then: who works faster
+/// now than before has less time left than the average says. A week has
+/// nights in it, so an hour says nothing of its rate.
+///
+/// A rate says nothing in a window's first tenth, and running out in its
+/// last tenth is no news. `None` too while a limit keeps the account from
+/// using the window until after that time: a spent window of its own scope
+/// or of the whole account, or the account's own limit.
+pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -> Option<RunsOut> {
     let length = window.window_minutes?.checked_mul(60_000)?;
     let reset = window.resets_at_ms?;
     let start = reset.checked_sub(length)?;
@@ -644,8 +668,24 @@ pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -
     if used_for < tenth || window.used_percent >= 100.0 || own_limit(entry).is_some() {
         return None;
     }
-    let full_after = (used_for as f64 * 100.0 / window.used_percent).round();
-    let at = start.saturating_add(full_after as u64);
+    let recent = window
+        .earlier
+        .filter(|_| window.kind == WindowKind::Session);
+    // Most providers give whole percents, so half of two points more since
+    // the earlier reading can be rounding.
+    let (used, over, nothing) = match recent {
+        Some(earlier) => (
+            window.used_percent - earlier.used_percent,
+            window.observed_at_ms.saturating_sub(earlier.observed_at_ms),
+            2.0 + SHARE_ERROR,
+        ),
+        None => (window.used_percent, used_for, 0.0),
+    };
+    if used <= nothing {
+        return None;
+    }
+    let left = (over as f64 * (100.0 - window.used_percent) / used).round();
+    let at = window.observed_at_ms.saturating_add(left as u64);
     let scope = scope_of(window);
     let stops = |w: &UsageWindow| {
         let theirs = scope_of(w);
@@ -653,7 +693,22 @@ pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -
             && spent(w, at_ms)
             && w.resets_at_ms.is_none_or(|reset| reset > at)
     };
-    (at > at_ms && at < reset - tenth && !entry.windows.iter().any(stops)).then_some(at)
+    (at > at_ms && at < reset - tenth && !entry.windows.iter().any(stops)).then_some(RunsOut {
+        at,
+        over: recent.map(|_| over),
+    })
+}
+
+/// `, +18.0% in 48m`: how much of a window was used since the reading of
+/// the last hour beside it, nothing without one.
+fn recent_use(window: &UsageWindow) -> String {
+    window.earlier.map_or_else(String::new, |earlier| {
+        format!(
+            ", +{:.1}% in {}",
+            (window.used_percent - earlier.used_percent).max(0.0),
+            age(window.observed_at_ms.saturating_sub(earlier.observed_at_ms))
+        )
+    })
 }
 
 /// Whether nothing is left of a running window: its provider says it is
@@ -1239,7 +1294,7 @@ pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<
                 None => "reset since the reading · reset time unknown".to_owned(),
             },
             (WindowState::Used(pct, Some(left)), Some(w)) => {
-                let mut text = format!("{pct:.1}% used");
+                let mut text = format!("{pct:.1}% used{}", recent_use(w));
                 if let Some(passed) = passed(w) {
                     text.push_str(&format!(", {} of the time passed", whole_share(passed)));
                 }
@@ -1248,11 +1303,11 @@ pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<
                     age(left),
                     w.resets_at_ms.map(absolute_utc).unwrap_or_default()
                 ));
-                if let Some(at) = runs_out(account, w, at_ms) {
-                    let left = age(at - at_ms);
+                if let Some(out) = runs_out(account, w, at_ms) {
                     text.push_str(&format!(
-                        " · at this rate runs out in {left} ({})",
-                        absolute_utc(at)
+                        " · {} ({})",
+                        out.words(at_ms),
+                        absolute_utc(out.at)
                     ));
                 }
                 text
@@ -1458,11 +1513,11 @@ fn usage_line(
                     local_stamp(at, offset(at))
                 ));
             }
-            if let Some(at) = window.and_then(|w| runs_out(account, w, at_ms)) {
+            if let Some(out) = window.and_then(|w| runs_out(account, w, at_ms)) {
                 text.push_str(&format!(
-                    ", at this rate runs out in {} at {}",
-                    age(at - at_ms),
-                    local_stamp(at, offset(at))
+                    ", {} at {}",
+                    out.words(at_ms),
+                    local_stamp(out.at, offset(out.at))
                 ));
             }
             text
@@ -1684,7 +1739,7 @@ mod tests {
         );
         // A line per model family, and no plan: the quota summary names none.
         assert!(
-            lines[3].starts_with("Antigravity · Gemini Models 5h 15% used, 85% left")
+            lines[3].starts_with("Antigravity · Gemini Models 5h 40% used, 60% left")
                 && lines[3].contains(" · Claude and GPT models 5h 0% used, 100% left · ")
                 && lines[3].ends_with(" · live, read 20s ago"),
             "{}",
