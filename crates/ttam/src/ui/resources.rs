@@ -204,11 +204,14 @@ impl Table {
             }
         };
         let pid = take(pid);
-        let mut share = if total.is_some() { take(5) } else { 0 };
-        let peak = if high.is_some() { take(8) } else { 0 };
-        let recent = if high.is_some() { take(READINGS) } else { 0 };
+        // Keep the table still when one new process has no CPU rate yet.
+        let mut share = take(5);
+        let hosts = rows.iter().any(|row| matches!(row.source, Source::Host(_)));
+        let peak = if hosts { take(8) } else { 0 };
+        let recent = if hosts { take(READINGS) } else { 0 };
         let app = take(app);
-        if share > 0 && free >= name_min + 6 {
+        // Add bars only after every column fits, so they stay as the window grows.
+        if app > 0 && share > 0 && free >= name_min + 6 {
             let extra = (free - name_min).min(10);
             share += extra;
             free -= extra;

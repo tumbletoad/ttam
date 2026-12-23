@@ -148,10 +148,11 @@ The list includes every agent process and helper, even when AGENTS is filtered. 
 appears once with its thread count. Press `R` or Esc to return to the same selection.
 
 SHARE shows how much each process contributes to the selected total, including helpers. The
-dashboard summary counts agent processes only. A missing CPU rate hides CPU share, and a zero
-total has no share. On narrow screens, `h` marks a helper.
+dashboard summary counts agent processes only. A dash in SHARE means the total is zero or a rate is
+missing. On narrow screens, `h` marks a helper.
 
-CPU is a percentage of one core and can exceed 100%. RECENT CPU and PEAK CPU cover up to 12 known
+CPU is a percentage of one core and can exceed 100%. A small positive rate that would round to
+zero reads `<0.1%`. RECENT CPU and PEAK CPU cover up to 12 known
 readings since the last collection gap. The charts share a scale, newest reading on the right.
 The history skips missing readings and is available for agent processes only.
 

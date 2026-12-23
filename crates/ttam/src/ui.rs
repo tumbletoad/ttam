@@ -2949,7 +2949,9 @@ fn out_tokens(value: u64) -> String {
 fn bytes(value: u64) -> String {
     const MB: f64 = 1024.0 * 1024.0;
     let mb = value as f64 / MB;
-    if mb < 1.0 && value > 0 {
+    if (1..1024).contains(&value) {
+        "<1K".into()
+    } else if mb < 1.0 && value > 0 {
         format!("{}K", value / 1024)
     } else if mb < 1000.0 {
         format!("{mb:.0}M")
@@ -2960,7 +2962,11 @@ fn bytes(value: u64) -> String {
 
 fn percent(value: f32) -> String {
     let value = value.max(0.0);
-    if value < 100.0 {
+    if value == 0.0 {
+        "0.0".into()
+    } else if value < 0.05 {
+        "<0.1".into()
+    } else if value < 100.0 {
         format!("{value:.1}")
     } else {
         format!("{value:.0}")
@@ -7119,7 +7125,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("/", "match words across name, project, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
-        Pair("R", "all processes by CPU. Tab switches to memory. R or Esc returns".into()),
+        Pair("R", "hosts and helpers by CPU. Tab for memory. R or Esc returns".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
         Pair("e", "show or hide EVENTS".into()),
         Pair("h", "show or hide HELPERS, the helper processes".into()),
@@ -13471,10 +13477,14 @@ mod tests {
         s.resources[0].cpu_history.clear();
         state.reconcile(&s, NOW);
         let after = resources_text(&s, &mut state, 100, 46);
-        assert!(
-            !after.contains("SHARE") && after.contains("CPU —"),
-            "{after}"
-        );
+        assert!(after.contains("CPU —"), "{after}");
+        let columns = before
+            .lines()
+            .find(|line| line.contains("CPU SHARE"))
+            .unwrap();
+        assert!(after.lines().any(|line| line == columns), "{after}");
+        let first = resources_text(&export::without_cpu_rates(demo()), &mut state, 100, 46);
+        assert!(first.lines().any(|line| line == columns), "{first}");
         assert!(
             after.find("41230").unwrap() > after.find("3812").unwrap(),
             "{after}"
@@ -13488,7 +13498,7 @@ mod tests {
         assert!(
             after
                 .lines()
-                .any(|l| l.contains("3812") && l.contains("0.0%")),
+                .any(|l| l.contains("3812") && l.contains("0.0%") && l.contains('—')),
             "{after}"
         );
         s.agents.clear();
@@ -13510,7 +13520,11 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('R'));
         let idle = resources_text(&s, &mut state, 120, 44);
         assert!(
-            idle.contains("CPU 0.0%") && !idle.contains("SHARE"),
+            idle.contains("CPU 0.0%")
+                && idle.contains("CPU SHARE")
+                && idle
+                    .lines()
+                    .any(|l| l.contains("41230") && l.contains('—') && !l.contains(" 0%")),
             "{idle}"
         );
         assert!(!idle.contains("900%") && idle.contains("40.0%"), "{idle}");
