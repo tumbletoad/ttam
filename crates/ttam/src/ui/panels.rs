@@ -6,7 +6,7 @@ use super::{
     dashboard::{bottom_note, card_block, card_inner, card_title},
     details, pauses,
     plan::usage_detail_lines,
-    resources,
+    projects, resources,
     session::{header_rows, panel_split},
     state::{Panel, PanelScroll, UiState},
     table::{Window, draw_table, scroll_note},

@@ -2,7 +2,26 @@
 //! across agent apps and accounts. A worktree counts for its repository. Like
 //! the resource panel it leaves out the filter.
 
-use super::{project::Folders, resources::Joint, timeline::Together, *};
+use super::{
+    ViewContext,
+    dashboard::card_title,
+    panels::{ScrollTitle, draw_scroll_panel, panel_table_width, scroll_area},
+    project::{self, Folders},
+    resources::{self, Joint},
+    state::PanelScroll,
+    text::{Align, Seg, fit, plural, put_line, seg, width_of},
+    theme::{Role, Theme},
+    timeline::Together,
+    tree,
+    view::View,
+};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    text::{Line, Span},
+};
+use std::collections::HashMap;
+use ttam_core::model::Agent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Order {

@@ -4,7 +4,7 @@
 use super::{
     ViewContext,
     dashboard::key_note,
-    details, pauses, resources,
+    details, pauses, projects, resources,
     settings::SettingsPage,
     start_kill,
     table::Window,

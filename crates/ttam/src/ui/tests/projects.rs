@@ -11,9 +11,11 @@ fn panel(s: &Snapshot, state: &mut UiState, w: u16, h: u16) -> Vec<String> {
     panel.lines().map(words).collect()
 }
 
-/// The demo's agents of these names, each in this folder, with these states
-/// since so many minutes ago and this output.
-fn placed(rows: &[(&str, Option<&str>, &[(Activity, u64)], Option<u64>)]) -> Snapshot {
+/// A session of the demo by name, its folder, its states since so many minutes
+/// ago and its output.
+type Placed<'a> = (&'a str, Option<&'a str>, &'a [(Activity, u64)], Option<u64>);
+
+fn placed(rows: &[Placed<'_>]) -> Snapshot {
     let mut s = demo();
     s.agents
         .retain(|agent| rows.iter().any(|row| row.0 == agent.name));
