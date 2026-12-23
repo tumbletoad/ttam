@@ -8676,7 +8676,7 @@ pub mod export {
         }
         out.push(
             Scenario::new("dark-118x46-context-pane", windows.clone(), 118, 46)
-                .with(vec![Step::Select("ttam-ui")])
+                .with(vec![Step::Select("ttam-ui"), Step::Key(Char('p'))])
                 .review(),
         );
         for (w, h, name) in [(60, 22, "ttam-ui"), (100, 36, "dev-72")] {
