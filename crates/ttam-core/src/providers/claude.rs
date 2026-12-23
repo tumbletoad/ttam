@@ -235,18 +235,16 @@ enum Parsed {
     Summary(Workflow),
 }
 
-/// A child transcript's original-header result. It stays valid while the
-/// file keeps its identity (Linux device and inode, Windows creation time)
-/// and does not shrink.
-#[derive(Clone)]
+/// A child transcript's original-header result. A new stream checks these
+/// observations against the open file just as a retained stream would.
 struct HeaderMemo {
     file: FileIdentity,
     len: u64,
+    modified: Option<std::time::SystemTime>,
     outcome: HeaderOutcome,
     seen: u64,
 }
 
-#[derive(Clone)]
 enum HeaderOutcome {
     Found {
         at: u64,
@@ -1158,10 +1156,6 @@ impl ClaudeCollector {
         budget: &mut Budget,
         out: &mut ProviderResult,
     ) -> StreamData {
-        let memo = match kind {
-            StreamKind::Transcript => self.header_memo(path),
-            _ => None,
-        };
         if !self.streams.contains_key(path) && self.streams.len() >= MAX_FILES {
             // Make room from a stream this cycle has not used yet, so streams
             // that earlier cycles keep alive cannot lock new paths out.
@@ -1209,28 +1203,13 @@ impl ClaudeCollector {
             unkept.insert(Stream::new(kind))
         };
         stream.generation = generation;
-        // A new stream (first use or after eviction) starts from the known
-        // header result instead of probing again.
-        if let Some(outcome) = memo
-            && stream.state.first_at.is_none()
-            && !stream.identity_unknown
-            && stream.identity_unknown_len.is_none()
+        // A retained stream owns its result. Take the backup out before
+        // every scan so a reset or failed recheck cannot resurrect it.
+        if matches!(kind, StreamKind::Transcript)
+            && let Some(memo) = self.headers.remove(path)
+            && stream.identity.is_none()
         {
-            match outcome {
-                HeaderOutcome::Found {
-                    at,
-                    session,
-                    agent,
-                    parent,
-                } => {
-                    stream.state.first_at = Some(at);
-                    stream.state.session = session;
-                    stream.state.agent_id = agent;
-                    stream.state.parent_agent_id = parent;
-                }
-                HeaderOutcome::Never => stream.identity_unknown = true,
-                HeaderOutcome::ShortAt(len) => stream.identity_unknown_len = Some(len),
-            }
+            stream.restore_header(memo);
         }
         let allowance = budget.remaining.min(match kind {
             StreamKind::Journal => JOURNAL_READ_BYTES,
@@ -1243,31 +1222,13 @@ impl ClaudeCollector {
         };
         stream.update_scoped(path, &mut stream_budget, &mut self.startup, out);
         budget.remaining -= allowance - stream_budget.remaining;
-        let data = stream.data();
-        let header = match kind {
-            StreamKind::Transcript => stream.header(generation),
-            _ => None,
-        };
-        if let Some(memo) = header
-            && (self.headers.len() < MAX_PARSED || self.headers.contains_key(path))
+        if matches!(kind, StreamKind::Transcript)
+            && self.headers.len() < MAX_PARSED
+            && let Some(memo) = stream.header(generation)
         {
             self.headers.insert(path.to_owned(), memo);
         }
-        data
-    }
-
-    /// The header result for `path` while the file keeps its identity and
-    /// has not shrunk; a stale result is dropped.
-    fn header_memo(&mut self, path: &Path) -> Option<HeaderOutcome> {
-        let memo = self.headers.get_mut(path)?;
-        let valid = fs::symlink_metadata(path)
-            .is_ok_and(|meta| file_identity(&meta) == memo.file && meta.len() >= memo.len);
-        if !valid {
-            self.headers.remove(path);
-            return None;
-        }
-        memo.seen = self.generation;
-        Some(memo.outcome.clone())
+        stream.data()
     }
 
     /// One native child's unit of work within its share: its metadata
@@ -3359,10 +3320,41 @@ impl Stream {
         Some(HeaderMemo {
             file: self.identity?,
             len: self.previous_len,
+            modified: self.modified,
             outcome,
             seen: generation,
         })
     }
+    fn restore_header(&mut self, memo: HeaderMemo) {
+        self.identity = Some(memo.file);
+        self.previous_len = memo.len;
+        self.modified = memo.modified;
+        match memo.outcome {
+            HeaderOutcome::Found {
+                at,
+                session,
+                agent,
+                parent,
+            } => {
+                self.state.first_at = Some(at);
+                self.state.session = session;
+                self.state.agent_id = agent;
+                self.state.parent_agent_id = parent;
+            }
+            HeaderOutcome::Never => self.identity_unknown = true,
+            HeaderOutcome::ShortAt(len) => self.identity_unknown_len = Some(len),
+        }
+    }
+
+    fn read_failed(&mut self) {
+        // An interrupted rewrite can leave the file identity unchanged
+        // and the new length larger. Recheck before admitting a child.
+        if matches!(self.kind, StreamKind::Transcript) && !self.identity_unknown {
+            self.reset();
+        }
+        self.state.invalid = true;
+    }
+
     fn reset(&mut self) {
         self.offset = 0;
         self.partial.clear();
@@ -3492,18 +3484,19 @@ impl Stream {
     ) {
         self.state.complete = false;
         let Ok(mut file) = open_regular(path) else {
-            self.state.invalid = true;
+            self.read_failed();
             warn(out, "stream unreadable; coverage is partial");
             return;
         };
         let Ok(meta) = file.metadata() else {
-            self.state.invalid = true;
+            self.read_failed();
             return;
         };
         let identity = file_identity(&meta);
         let modified = meta.modified().ok();
         let replaced = self.identity.as_ref().is_some_and(|i| *i != identity)
             || meta.len() < self.offset
+            || (matches!(self.kind, StreamKind::Transcript) && meta.len() < self.previous_len)
             || (meta.len() == self.previous_len
                 && self.modified.is_some()
                 && self.modified != modified);
@@ -3552,7 +3545,7 @@ impl Stream {
             }
         }
         if file.seek(SeekFrom::Start(self.offset)).is_err() {
-            self.state.invalid = true;
+            self.read_failed();
             return;
         }
         let record_limit = match self.kind {
@@ -3566,13 +3559,12 @@ impl Stream {
                 .min(budget.remaining)
                 .min((meta.len() - self.offset) as usize);
             let n = match file.read(&mut buffer[..take]) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(_) => {
-                    self.state.invalid = true;
+                Ok(0) | Err(_) => {
+                    self.read_failed();
                     warn(out, "stream read failed");
                     break;
                 }
+                Ok(n) => n,
             };
             budget.remaining -= n;
             let chunk_start = self.offset;
