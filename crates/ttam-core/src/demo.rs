@@ -558,8 +558,8 @@ fn demo_evidence(row: &Row) -> &'static str {
 }
 
 /// The terminal demo's pass after `last`, at `now`: the fixture made again
-/// at `now`, so that every age it shows stays as the demo intends, as each
-/// pass of `ttam web --demo` does.
+/// at `now`, so that each pass begins with the ages that the demo intends, as
+/// each pass of `ttam web --demo` does.
 pub fn next_at(last: &Snapshot, now: u64) -> Snapshot {
     let mut snapshot = snapshot_at(now);
     snapshot.generation = last.generation + 1;
