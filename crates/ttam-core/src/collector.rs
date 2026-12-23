@@ -4061,7 +4061,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let folder = home.path().join(".t3/userdata");
         std::fs::create_dir_all(&folder).unwrap();
-        database(&folder);
+        let path = database(&folder);
         let lead = t3_row("lead", "lead-session", 30, RowKind::Session);
         let delegate = t3_row("delegate", "claude-session", 20, RowKind::Session);
         let other = t3_row("other", "other-session", 40, RowKind::Session);
@@ -4105,7 +4105,78 @@ mod tests {
         // counts as a helper without a verified delegate nor ends.
         let late = 3 + GRACE.as_millis() as u64;
         assert!(pass(&all[2..], Some(&all[1]), late).is_empty());
-        assert!(pass(&all, None, late + 1).is_empty());
+        // A lead turn can come and go without a visible lead row. It
+        // does not finish the running delegate.
+        let sql = |statement| {
+            crate::providers::database::fixture(&path)
+                .execute_batch(statement)
+                .unwrap()
+        };
+        sql("INSERT INTO orchestration_v2_projection_runs VALUES ('r9', 'lead', 'queued')");
+        assert!(pass(&all[2..], Some(&all[1]), late + 1).is_empty());
+        sql("UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='r9'");
+        assert!(pass(&all[2..], Some(&all[1]), late * 2).is_empty());
+        assert!(pass(&all, None, late * 2 + 1).is_empty());
+    }
+
+    #[test]
+    fn a_finished_handoff_ends_even_while_the_delegate_is_unreadable() {
+        use crate::providers::t3_code::tests::{database, process};
+        let both = [
+            t3_row("lead", "lead-session", 30, RowKind::Session),
+            t3_row("delegate", "claude-session", 20, RowKind::Session),
+        ];
+        let host = process(10, 1, None, "C:/Programs/T3 Code/T3 Code (Beta).exe");
+        let child = |index: usize| {
+            let key = both[index].owner;
+            process(key.pid, key.started, Some(10), "claude.exe")
+        };
+        let processes = [host, child(1), child(0)];
+        let held = Held {
+            processes: HashSet::from([both[1].owner]),
+            read: HashSet::from([both[1].home_id.clone()]),
+            ..Held::default()
+        };
+        for finish in [
+            "UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='r1'",
+            "UPDATE orchestration_v2_projection_subagents SET status='completed' WHERE subagent_id='s1'",
+            "UPDATE orchestration_v2_projection_threads SET archived_at='now' WHERE thread_id='lead'",
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let folder = home.path().join(".t3/userdata");
+            std::fs::create_dir_all(&folder).unwrap();
+            let path = database(&folder);
+            let (mut t3, mut history) = (T3Code::default(), History::default());
+            let mut pass = |agents: &[Agent], held: &Held, at| {
+                let processes = if agents.len() == 2 {
+                    &processes[..]
+                } else {
+                    &processes[..2]
+                };
+                let mut helpers = t3_pass(
+                    &mut t3,
+                    &mut history,
+                    home.path(),
+                    agents,
+                    processes,
+                    held,
+                    at,
+                );
+                helpers.retain(|label| label.starts_with("T3 Code thread"));
+                (helpers, lifecycle(&history))
+            };
+            let none = Held::default();
+            assert_eq!(pass(&both, &none, 1), (vec![], vec![]));
+            let waiting = "T3 Code thread · waiting for 1 delegate".to_owned();
+            assert_eq!(pass(&both[1..], &none, 2), (vec![waiting], vec![]));
+            crate::providers::database::fixture(&path)
+                .execute_batch(finish)
+                .unwrap();
+            let end = 2 + GRACE.as_millis() as u64;
+            assert_eq!(pass(&[], &held, end - 1), (vec![], vec![]));
+            let ended = (EventKind::Ended, both[0].id.clone(), end);
+            assert_eq!(pass(&[], &held, end), (vec![], vec![ended]), "{finish}");
+        }
     }
 
     /// The threads a T3 Code process hosts are one helper of it, with its
