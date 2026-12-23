@@ -178,6 +178,28 @@ struct Pass {
 }
 
 #[derive(Default)]
+struct RegistrationCache {
+    /// Only complete reads. None means malformed, never evidence of absence.
+    files: HashMap<PathBuf, (Stamp, Option<Registration>)>,
+    retry: usize,
+}
+
+impl RegistrationCache {
+    /// Recheck one malformed file in turn, even if a repair kept its stamp.
+    fn retry_one(&mut self, paths: &[PathBuf]) {
+        if self.files.values().all(|(_, reg)| reg.is_some()) {
+            return;
+        }
+        let start = self.retry.min(paths.len());
+        let mut order = (start..paths.len()).chain(0..start);
+        if let Some(i) = order.find(|&i| matches!(self.files.get(&paths[i]), Some((_, None)))) {
+            self.files.remove(&paths[i]);
+            self.retry = i + 1;
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct ClaudeCollector {
     streams: HashMap<PathBuf, Stream>,
     /// Processes [`ClaudeCollector::place`] left without a home this cycle,
@@ -187,10 +209,8 @@ pub struct ClaudeCollector {
     /// Per home: this cycle's registration pass, read before the homes are
     /// reconciled and continued by the home's collection.
     passes: HashMap<PathBuf, Pass>,
-    /// Per home: registrations by path, with the length and mtime they were
-    /// read at. An unchanged one is not read again, so a home with more
-    /// registrations than one cycle reads is covered over cycles.
-    registration_cache: HashMap<PathBuf, HashMap<PathBuf, (Stamp, Registration)>>,
+    /// Per home, so even a busy home cannot keep another from advancing.
+    registration_cache: HashMap<PathBuf, RegistrationCache>,
     /// Per unplaced process: stale registrations of its PID, as details for
     /// the collector's one decision on it.
     stale: HashMap<ProcessKey, Vec<String>>,
@@ -344,38 +364,42 @@ impl ClaudeCollector {
 
     fn registration_pass(&mut self, home: &Home, processes: &[ProcessInfo]) -> Pass {
         let mut pass = Pass::default();
-        let mut cache = self
+        let paths = registration_paths(home, processes, &mut pass);
+        let cache = self
             .registration_cache
-            .remove(&home.path)
-            .unwrap_or_default();
-        let mut kept = HashMap::new();
-        for path in registration_paths(home, processes, &mut pass) {
+            .entry(home.path.clone())
+            .or_default();
+        cache.retry_one(&paths);
+        let mut previous = std::mem::take(&mut cache.files);
+        for path in paths {
             let name = path.file_name().unwrap_or_default().to_owned();
             let stamp = file_stamp(&path);
-            let reg = match cache.remove(&path) {
-                Some((old, reg)) if Some(old) == stamp => reg,
-                _ => match read_metadata::<Registration>(&path, &mut pass.budget, &mut pass.out) {
-                    Ok(reg) => reg,
-                    Err(reason) => {
-                        pass.complete = false;
-                        pass.out.verdict(Verdict::new(
-                            Provider::Claude,
-                            registration_subject(&name),
-                            VerdictStatus::Unknown,
-                            format!("registration not usable: {reason}"),
-                        ));
-                        continue;
-                    }
-                },
+            let record = match previous.remove(&path) {
+                Some((old, parsed)) if Some(old) == stamp => Ok(parsed),
+                _ => metadata_bytes(&path, &mut pass.budget, &mut pass.out)
+                    .map(|bytes| serde_json::from_slice(&bytes).ok()),
             };
-            if let Some(stamp) = stamp {
-                kept.insert(path, (stamp, reg.clone()));
+            let result = record.and_then(|parsed| {
+                if let Some(stamp) = stamp {
+                    cache.files.insert(path, (stamp, parsed.clone()));
+                }
+                parsed.ok_or_else(|| malformed_metadata(&mut pass.out))
+            });
+            match result {
+                Ok(reg) => pass.read.push((name, reg)),
+                Err(reason) => {
+                    pass.complete = false;
+                    pass.out.verdict(Verdict::new(
+                        Provider::Claude,
+                        registration_subject(&name),
+                        VerdictStatus::Unknown,
+                        format!("registration not usable: {reason}"),
+                    ));
+                }
             }
-            pass.read.push((name, reg));
         }
         // Read priority must not change the order of the evidence.
         pass.read.sort_by(|a, b| a.0.cmp(&b.0));
-        self.registration_cache.insert(home.path.clone(), kept);
         pass
     }
 
@@ -3128,6 +3152,20 @@ fn read_metadata<T: for<'de> Deserialize<'de>>(
     budget: &mut Budget,
     out: &mut ProviderResult,
 ) -> Result<T, &'static str> {
+    let bytes = metadata_bytes(path, budget, out)?;
+    serde_json::from_slice(&bytes).map_err(|_| malformed_metadata(out))
+}
+
+fn malformed_metadata(out: &mut ProviderResult) -> &'static str {
+    warn(out, "metadata is incomplete or has an unknown schema");
+    "invalid JSON or an unknown schema"
+}
+
+fn metadata_bytes(
+    path: &Path,
+    budget: &mut Budget,
+    out: &mut ProviderResult,
+) -> Result<Vec<u8>, &'static str> {
     let fail = |out: &mut ProviderResult, diagnostic: &str, reason: &'static str| {
         warn(out, diagnostic);
         Err(reason)
@@ -3180,13 +3218,7 @@ fn read_metadata<T: for<'de> Deserialize<'de>>(
             "changed during read or unreadable",
         );
     }
-    serde_json::from_slice(&bytes).or_else(|_| {
-        fail(
-            out,
-            "metadata is incomplete or has an unknown schema",
-            "invalid JSON or an unknown schema",
-        )
-    })
+    Ok(bytes)
 }
 
 /// Unchanged terminal history (finished child metadata, terminal workflow
@@ -8509,6 +8541,85 @@ mod tests {
         f.process.suspended = false;
         f.process.key.started += 1;
         assert!(f.collect(&mut ClaudeCollector::new()).agents.is_empty());
+    }
+
+    #[test]
+    fn unchanged_bad_registrations_leave_room_to_discover_a_new_child() {
+        for (count, bytes) in [(MAX_FILES, 1), (CYCLE_BYTES / MAX_RECORD, MAX_RECORD)] {
+            let f = Fixture::new();
+            register(&f, json!({"pid":55,"procStart":"900","sessionId":SESSION}));
+            let malformed = vec![b'{'; bytes];
+            for i in 0..count {
+                fs::write(f.home.path.join(format!("sessions/z{i}.json")), &malformed).unwrap();
+            }
+            let mut collector = ClaudeCollector::new();
+            let processes = std::slice::from_ref(&f.process);
+            let first = collector.collect_with(&f.home, processes, &[], 2_000);
+            assert_eq!(first.agents.len(), 1);
+            f.native("arrived", None, 1500, false);
+            let result = collector.collect_with(&f.home, processes, &[], 3_000);
+            assert!(
+                result
+                    .agents
+                    .iter()
+                    .any(|a| a.child_id.as_deref() == Some("arrived")),
+                "{count} bad registrations consumed the child's allowance"
+            );
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("unknown schema"))
+            );
+            let bad = result.verdicts.iter().filter(|v| {
+                v.status == VerdictStatus::Unknown && v.reason.contains("invalid JSON")
+            });
+            assert_eq!(bad.count(), count);
+        }
+    }
+
+    #[test]
+    fn repairing_a_bad_registration_replaces_uncertainty_even_with_the_same_stamp() {
+        let f = Fixture::new();
+        let resumed = "22222222-2222-4222-8222-222222222222";
+        let fixed = json!({"pid":55,"procStart":"900","sessionId":resumed}).to_string();
+        let dir = f.home.path.join("sessions");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("55.json");
+        fs::write(&path, vec![b'{'; fixed.len()]).unwrap();
+        fs::write(dir.join("0.json"), "{").unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let mut collector = ClaudeCollector::new();
+        for _ in 0..2 {
+            // The bad registration keeps even the startup session uncertain.
+            let result = f.collect(&mut collector);
+            assert!(result.agents.is_empty());
+            assert!(
+                result
+                    .verdicts
+                    .iter()
+                    .any(|v| v.subject == "registration 55.json"
+                        && v.status == VerdictStatus::Unknown
+                        && v.reason.contains("invalid JSON"))
+            );
+        }
+
+        fs::write(&path, &fixed).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        for _ in 0..2 {
+            let result = f.collect(&mut collector);
+            if let Some(row) = result.agents.first() {
+                assert_eq!(row.conversation.session_id, resumed);
+                assert_eq!(result.agents.len(), 1);
+                return;
+            }
+        }
+        panic!("the repaired registration was never reconsidered");
     }
 
     #[test]
