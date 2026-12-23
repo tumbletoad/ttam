@@ -209,8 +209,7 @@ pub struct ClaudeCollector {
     /// Per home and row ID: where each row's output count started.
     row_output: HashMap<PathBuf, HashMap<String, RowOutput>>,
     /// Child transcript header results by path, kept apart from streams so
-    /// an evicted stream neither forgets a header that must stay skipped nor
-    /// needs probing again.
+    /// an evicted stream can reuse a checked identity or a permanent skip.
     headers: HashMap<PathBuf, HeaderMemo>,
     /// Child discovery state per directory.
     listings: HashMap<PathBuf, Listing>,
@@ -241,6 +240,7 @@ struct HeaderMemo {
     file: FileIdentity,
     len: u64,
     modified: Option<std::time::SystemTime>,
+    tail: ConsumedTail,
     outcome: HeaderOutcome,
     seen: u64,
 }
@@ -1209,6 +1209,11 @@ impl ClaudeCollector {
             && let Some(memo) = self.headers.remove(path)
             && stream.identity.is_none()
         {
+            if budget.remaining < memo.tail.bytes.len() {
+                self.headers.insert(path.to_owned(), memo);
+                warn(out, NOT_READ_BUDGET);
+                return StreamData::default();
+            }
             stream.restore_header(memo);
         }
         let allowance = budget.remaining.min(match kind {
@@ -3149,6 +3154,29 @@ struct StartEvent {
     at: Option<u64>,
 }
 
+/// Eviction loses the parser's position but must not lose the check for
+/// an in-place rewrite. Keep the end of the checked bytes with the bytes.
+#[derive(Clone, Default)]
+struct ConsumedTail {
+    end: u64,
+    bytes: Vec<u8>,
+}
+
+impl ConsumedTail {
+    fn extend(&mut self, start: u64, chunk: &[u8]) {
+        const KEEP: usize = 128;
+        if self.end != start || chunk.len() >= KEEP {
+            self.bytes.clear();
+        }
+        self.end = start + chunk.len() as u64;
+        self.bytes
+            .extend_from_slice(&chunk[chunk.len().saturating_sub(KEEP)..]);
+        if self.bytes.len() > KEEP {
+            self.bytes.drain(..self.bytes.len() - KEEP);
+        }
+    }
+}
+
 struct Stream {
     kind: StreamKind,
     generation: u64,
@@ -3158,7 +3186,7 @@ struct Stream {
     previous_len: u64,
     partial: Vec<u8>,
     skipping: bool,
-    tail: Vec<u8>,
+    tail: ConsumedTail,
     state: StreamData,
     messages: HashMap<String, MessageUsage>,
     baseline_end: Option<u64>,
@@ -3284,7 +3312,7 @@ impl Stream {
             previous_len: 0,
             partial: vec![],
             skipping: false,
-            tail: vec![],
+            tail: ConsumedTail::default(),
             state: StreamData::default(),
             messages: HashMap::new(),
             baseline_end: None,
@@ -3323,6 +3351,7 @@ impl Stream {
             file: self.identity?,
             len: self.previous_len,
             modified: self.modified,
+            tail: self.tail.clone(),
             outcome,
             seen: generation,
         })
@@ -3331,6 +3360,7 @@ impl Stream {
         self.identity = Some(memo.file);
         self.previous_len = memo.len;
         self.modified = memo.modified;
+        self.tail = memo.tail;
         match memo.outcome {
             HeaderOutcome::Found {
                 at,
@@ -3361,7 +3391,7 @@ impl Stream {
         self.offset = 0;
         self.partial.clear();
         self.skipping = false;
-        self.tail.clear();
+        self.tail = ConsumedTail::default();
         self.state = StreamData::default();
         self.messages.clear();
         self.baseline_end = None;
@@ -3511,16 +3541,14 @@ impl Stream {
         self.previous_len = meta.len();
         // Check the last consumed bytes as well as file identity. This catches
         // truncate/rewrite on the same inode without rescanning a whole file.
-        if self.offset > 0 && !self.tail.is_empty() {
-            if budget.remaining < self.tail.len() {
+        if !self.tail.bytes.is_empty() {
+            if budget.remaining < self.tail.bytes.len() {
                 return;
             }
-            let mut check = vec![0; self.tail.len()];
-            let seek = file.seek(SeekFrom::Start(
-                self.offset.saturating_sub(check.len() as u64),
-            ));
+            let mut check = vec![0; self.tail.bytes.len()];
+            let seek = file.seek(SeekFrom::Start(self.tail.end - check.len() as u64));
             budget.remaining -= check.len();
-            if seek.is_err() || file.read_exact(&mut check).is_err() || check != self.tail {
+            if seek.is_err() || file.read_exact(&mut check).is_err() || check != self.tail.bytes {
                 self.reset();
                 warn(out, "stream consumed bytes changed; parser restarted");
             }
@@ -3598,14 +3626,7 @@ impl Stream {
                     }
                 }
             }
-            if n >= 128 {
-                self.tail = buffer[n - 128..n].to_vec();
-            } else {
-                self.tail.extend_from_slice(&buffer[..n]);
-                if self.tail.len() > 128 {
-                    self.tail.drain(..self.tail.len() - 128);
-                }
-            }
+            self.tail.extend(chunk_start, &buffer[..n]);
         }
         self.state.complete =
             self.offset == meta.len() && self.partial.is_empty() && !self.skipping;
@@ -3966,7 +3987,7 @@ impl Stream {
         // next newline without decoding or retaining the skipped bytes.
         self.skipping = true;
         self.jump_skip = true;
-        self.tail.clear();
+        self.tail = ConsumedTail::default();
         self.state.history_omitted = true;
         if file.seek(SeekFrom::Start(start)).is_err() {
             self.state.invalid = true;
@@ -6679,7 +6700,11 @@ mod tests {
         fs::rename(&path, &parked).unwrap();
         assert_eq!(scan(2).first_at, None);
         // Same file, increased length, last 128 previously consumed bytes intact.
-        fs::write(&parked, before.replace("child", "other") + &filler(2300, 128)).unwrap();
+        fs::write(
+            &parked,
+            before.replace("child", "other") + &filler(2300, 128),
+        )
+        .unwrap();
         fs::rename(parked, &path).unwrap();
         assert_eq!(scan(3).agent_id.as_deref(), Some("other"));
     }
@@ -7502,7 +7527,7 @@ mod tests {
         assert!(CYCLE_BYTES - budget.remaining <= RECENT_BYTES);
         assert!(stream.partial.is_empty());
         assert!(stream.partial.capacity() <= MAX_RECORD);
-        assert!(stream.tail.len() <= 128);
+        assert!(stream.tail.bytes.len() <= 128);
         assert_eq!(stream.messages.len(), 1);
         let mut next_startup = StartupBudget::default();
         stream.update_scoped(&path, &mut Budget::default(), &mut next_startup, &mut out);
