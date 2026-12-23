@@ -4802,8 +4802,14 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
             keep_context,
             ctx_mode,
         );
-        if need <= inner {
-            agent_w = effective(&optional, agent_w);
+        // What STATE's time takes comes from the names, so that it costs no
+        // other column its place.
+        let gives = match state {
+            StateMode::Age(_) => 2,
+            StateMode::Word | StateMode::Mark => 0,
+        };
+        if need <= inner + gives {
+            agent_w = effective(&optional, agent_w) - need.saturating_sub(inner);
             break;
         }
         match steps.next() {
@@ -9835,10 +9841,10 @@ mod tests {
                     assert!(has(Col::Surface), "{inner}: {:?}", plan.cols);
                 }
                 if has(Col::Surface) {
-                    // PROJECT goes after SURFACE, and AGENT is narrowed
-                    // below its natural width only once both are gone.
+                    // PROJECT goes after SURFACE, and until both are gone
+                    // AGENT gives no more than what STATE's time takes.
                     assert!(
-                        has(Col::Project) && plan.width(Col::Agent) >= 22,
+                        has(Col::Project) && plan.width(Col::Agent) >= 21,
                         "{inner}: {:?}",
                         plan.cols
                     );
@@ -12093,6 +12099,7 @@ mod tests {
         let row = |s: &Snapshot, name: &str| s.agents.iter().position(|a| a.name == name).unwrap();
         let notes = row(&s, "notes");
         s.agents[notes].last_activity_ms = Some(NOW - 35 * HOUR);
+        s.events.truncate(6);
         s.events[0].at_ms = NOW - 36 * HOUR;
         s.events.sort_by_key(|e| std::cmp::Reverse(e.at_ms));
         let t = text(&render(&s, &mut UiState::new(), 200, 50));
@@ -12143,8 +12150,11 @@ mod tests {
         };
         let wide = open(100, 24);
         let t = text(&wide);
-        assert!(t.contains("Claude · opus-5.5·high · dev-72 started"), "{t}");
-        let (x, y) = find(&wide, "opus-5.5·high · dev-72").unwrap();
+        assert!(
+            t.contains("Claude · opus-5.5·high · Check resize behaviour started"),
+            "{t}"
+        );
+        let (x, y) = find(&wide, "opus-5.5·high · Check resize").unwrap();
         let role = Theme::new(Palette::Dark).role_of(wide[(x as u16, y as u16)].fg);
         assert_eq!(role, Some(Role::Accent), "{t}");
         let t = text(&open(60, 20));
@@ -12178,7 +12188,7 @@ mod tests {
         );
         let once = format_once(&s);
         assert!(
-            once.find("1s ago").unwrap() < once.find("2h18 ago").unwrap(),
+            once.find("3m ago").unwrap() < once.find("2h18 ago").unwrap(),
             "{once}"
         );
         s.events = (0..40)
@@ -14316,7 +14326,7 @@ mod tests {
                 "{bar}"
             );
             assert!(
-                events.contains(&format!("1s{0}▲{0}Claude", " ".repeat(1 + extra))),
+                events.contains(&format!("4m{0}▲{0}Claude", " ".repeat(1 + extra))),
                 "{events}"
             );
             // HELPERS: the gap between the label and the detail.
@@ -14549,7 +14559,7 @@ mod tests {
         let after = View::build(&s, "", NOW).selected_row(chosen.as_ref());
         assert_eq!(state.selected_id, chosen);
         assert_ne!(before, after, "the groups moved");
-        assert!(t.contains("›◆ waiting     Garden planner"), "{t}");
+        assert!(t.contains("›○ idle        Garden planner"), "{t}");
     }
 
     #[test]
@@ -14635,7 +14645,7 @@ mod tests {
                 .count(),
             2
         );
-        assert_eq!(s.events.len(), 10);
+        assert_eq!(s.events.len(), 20);
         assert_eq!(s.host, "demo-host");
         // Scenario exports are frozen: the same input renders the same frame.
         let a = export::render(&Scenario::new("x", demo(), 80, 24));
