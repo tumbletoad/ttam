@@ -29,7 +29,9 @@ impl Page {
     fn new(view: &View<'_>, index: usize, ctx: &ViewContext, width: u16) -> Self {
         let mut lines = Vec::new();
         let mut fields = Vec::new();
-        for section in detail_sections(view, index, ctx, view.at_ms, None) {
+        let mut sections = detail_sections(view, index, ctx, view.at_ms, None);
+        sections.push(timeline::details(view, index));
+        for section in sections {
             if !lines.is_empty() {
                 lines.push(Line::default());
             }

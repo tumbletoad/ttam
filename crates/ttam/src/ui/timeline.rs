@@ -77,7 +77,10 @@ fn hour(agent: &Agent, shown: Shown, end: u64) -> Vec<(Shown, u64, u64)> {
         let silent = agent.last_activity_ms.unwrap_or(from).max(from).min(to);
         hour.extend([(shown, from, silent), (Shown::Quiet, silent, to)]);
     }
-    hour.retain(|(_, from, to)| from < to);
+    // Keep an open pause even on the first scan, when it has no length yet.
+    hour.retain(|(shown, from, to)| {
+        from < to || matches!(shown, Shown::Waiting | Shown::Suspended)
+    });
     hour
 }
 
@@ -104,6 +107,96 @@ fn strip(hour: &[(Shown, u64, u64)], end: u64, cells: usize) -> Vec<Option<Shown
 fn time_in(hour: &[(Shown, u64, u64)], state: Shown) -> u64 {
     let of = hour.iter().filter(|(shown, ..)| *shown == state);
     of.map(|(_, from, to)| to - from).sum()
+}
+
+/// Durations in PAUSES and full DETAILS, to the second.
+pub(super) fn elapsed(ms: u64, width: usize) -> String {
+    let seconds = ms / 1_000;
+    match seconds {
+        0 if ms > 0 => "<1s".into(),
+        60..3600 if !seconds.is_multiple_of(60) => {
+            // In a five-cell column, 59m59 follows the table's 3h57.
+            let unit = if width == 5 && seconds >= 600 {
+                ""
+            } else {
+                "s"
+            };
+            format!("{}m{:02}{unit}", seconds / 60, seconds % 60)
+        }
+        _ => state_age(ms),
+    }
+}
+
+/// Time belongs to this row alone. Output can include children whose rows
+/// have gone away, and its first reading can differ from the first state.
+pub(super) fn details(view: &View<'_>, index: usize) -> Section {
+    let agent = &view.s.agents[index];
+    let end = view.s.captured_at_ms;
+    let spans = hour(agent, view.shown[index], end);
+    let duration = |ms| elapsed(ms, usize::MAX);
+    let history = spans.first().map_or(0, |(_, from, _)| end - from);
+    let mut fields = Vec::new();
+    if spans.is_empty() {
+        fields.push(field("history", "none yet", Role::Shade));
+    } else if history < HOUR_MS {
+        fields.push(field(
+            "history",
+            format!("{} of 1h", duration(history)),
+            Role::Subtle,
+        ));
+    }
+    for state in STATES {
+        let times = spans
+            .iter()
+            .filter(|(s, ..)| *s == state)
+            .map(|(_, from, to)| to - from);
+        let (count, total, longest) = times.fold((0, 0, 0), |(n, sum, max), time| {
+            (n + 1, sum + time, max.max(time))
+        });
+        if count == 0 {
+            continue;
+        }
+        let mut value = duration(total);
+        let label = match state {
+            Shown::Working => "worked",
+            Shown::Waiting | Shown::Suspended => {
+                let waiting = state == Shown::Waiting;
+                if count > 1 {
+                    let kind = if waiting { "waits" } else { "stops" };
+                    value.push_str(&format!(" · {count} {kind} · max {}", duration(longest)));
+                }
+                if view.shown[index] == state
+                    && let Some(&(_, from, to)) = spans.last()
+                {
+                    value.push_str(" · open");
+                    if count > 1 {
+                        value.push(' ');
+                        value.push_str(&duration(to - from));
+                    }
+                }
+                if waiting { "waited" } else { "suspended" }
+            }
+            state => state.label(),
+        };
+        fields.push(field(label, value, state.role()));
+    }
+    fields.push(match agent.usage.output_last_hour {
+        Some(count) => {
+            let mut value = grouped_digits(&count.to_string());
+            value.push_str(if count == 1 { " token" } else { " tokens" });
+            if let Some(since) = agent.usage.output_counted_since_ms {
+                let counted = duration(end.saturating_sub(since).min(HOUR_MS));
+                value.push_str(&format!(" in {counted}"));
+            }
+            value.push_str(" · includes subagents");
+            field("wrote", value, Role::Text)
+        }
+        None => field("wrote", "—", Role::Shade),
+    });
+    Section {
+        title: "LAST HOUR",
+        fields,
+    }
 }
 
 /// The minutes ago that a strip of `cells` begins at, a quarter apart where
@@ -445,6 +538,69 @@ mod tests {
             .to_owned()
     }
 
+    fn last_hour(s: Snapshot) -> String {
+        use KeyCode::*;
+        use export::Step::Key;
+        let mut page = export::Scenario::new("hour", s, 100, 24);
+        page.at_ms = NOW + 5_000;
+        page.steps.extend([Key(Home), Key(Enter), Key(End)]);
+        let frame = export::text(&export::render(&page));
+        frame.split_once("LAST HOUR").expect(&frame).1.to_owned()
+    }
+
+    #[test]
+    fn details_measures_each_recorded_pause_inside_the_hour() {
+        use Activity::*;
+        let page = last_hour(did(&[
+            (Waiting, 75),
+            (Unknown, 54),
+            (Waiting, 51),
+            (Working, 47),
+            (Suspended, 13),
+            (Shell, 9),
+            (Suspended, 7),
+            (Waiting, 0),
+        ]));
+        for value in [
+            "worked    34m",
+            "waited    10m · 3 waits · max 6m · open 0s",
+            "unknown   3m",
+            "suspended 11m · 2 stops · max 7m",
+            "shell     2m",
+            "wrote     1900 tokens in 23m · includes subagents",
+        ] {
+            assert!(page.contains(value), "{value}\n{page}");
+        }
+        assert!(!page.contains("history"));
+        let resumed = last_hour(did(&[(Waiting, 3), (Working, 0)]));
+        assert!(resumed.contains("waited    3m"));
+        assert!(!resumed.contains("open"));
+        let paused = last_hour(did(&[(Waiting, 8), (Working, 3), (Waiting, 2)]));
+        assert!(paused.contains("waited    7m · 2 waits · max 5m · open 2m"));
+    }
+
+    #[test]
+    fn details_distinguishes_unseen_time_and_unmeasured_output_from_zero() {
+        let fresh = last_hour(did(&[(Activity::Suspended, 0)]));
+        assert!(fresh.contains("history   0s of 1h"));
+        assert!(fresh.contains("suspended 0s · open"));
+        let mut s = did(&[(Activity::Unknown, 7), (Activity::Waiting, 0)]);
+        s.agents[0].usage.output_last_hour = None;
+        let page = last_hour(s.clone());
+        assert!(page.contains("history   7m of 1h"), "{page}");
+        assert!(page.contains("unknown   7m"));
+        assert!(page.contains("waited    0s · open"));
+        assert!(!page.contains("worked"));
+        assert!(page.contains("wrote     —"));
+        let agent = &mut s.agents[0];
+        agent.timeline[1].since_ms -= 1;
+        agent.usage.output_last_hour = Some(0);
+        agent.usage.output_counted_since_ms = Some(NOW - 125 * MIN);
+        let page = last_hour(s);
+        assert!(page.contains("waited    <1s · open"));
+        assert!(page.contains("wrote     0 tokens in 1h · includes subagents"));
+    }
+
     /// What a plan shows of its columns, for a comparison with a wider one.
     fn shows(plan: &ColumnPlan) -> [usize; 6] {
         let has = |col| usize::from(plan.width(col) > 0);
@@ -604,6 +760,9 @@ mod tests {
             "…".repeat(30)
         );
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
+        let page = last_hour(s);
+        assert!(page.contains("worked    20m"));
+        assert!(page.contains("quiet     30m"));
     }
 
     /// The sum has each session once, with the subagents that its own count

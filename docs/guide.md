@@ -213,6 +213,14 @@ the sessions, without their subagents, and with a filter only those that match. 
 room for it a group's heading line adds up the sessions of its home the same way. Two homes of one
 account have a line each. On the browser page `t` opens the same as a pane.
 
+In the terminal, select a session and press Enter, then End for **LAST HOUR**.
+It lists how long the session spent in each state it showed, including short waits that
+do not fill a cell. For repeated waits or stops it also shows the count, the longest
+one and the length of any still open.
+A wait seen again after a gap counts separately, as it does in `W`. **history** says how
+much of the hour the strip covers when it starts late. That includes time marked **unknown**.
+**wrote** gives the output count and its own time span, even in a narrow window.
+
 WROTE, in a window with room for it, is the output tokens of that hour, by the times in the agent
 apps' own records. A row's number includes its subagents, also those that have ended, so the line
 above the table counts each token once. TTAM counts what a session writes after it first reads it.

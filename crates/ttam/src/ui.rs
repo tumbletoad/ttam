@@ -7626,7 +7626,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("W", "pauses in the last hour and time waiting together. Pick a pause with ↑↓, then Enter to select its session".into()),
         Pair("/", "match words across name, project, branch, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
-        Pair("Enter", "full details for the selected session".into()),
+        Pair("Enter", "full details for the selected session. End shows its last hour".into()),
         Pair("← →", "in full DETAILS, compare the previous or next matching session".into()),
         Pair("R", "hosts and helpers by CPU. Tab for memory. R or Esc returns".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
@@ -8671,6 +8671,17 @@ pub mod export {
                 Step::Key(Enter),
             ]),
         );
+        for (w, h) in [(40, 12), (100, 24), (160, 48)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-details-hour"), demo.clone(), w, h)
+                    .with(vec![
+                        Step::Select("ttam-ui"),
+                        Step::Key(Enter),
+                        Step::Key(End),
+                    ])
+                    .review(),
+            );
+        }
         let mut windows = demo.clone();
         for a in &mut windows.agents {
             let used = match a.id.as_str() {
@@ -12475,8 +12486,12 @@ mod tests {
         use KeyCode::*;
         use export::Step::{Frame, Key};
         let compare = |steps: &[export::Step]| {
-            let mut s = export::Scenario::new("compare", demo(), 40, 8);
-            s.steps.extend("/codex".chars().map(|ch| Key(Char(ch))));
+            // The first page ends in a wrapped output value, the second in a dash.
+            let mut rows = overflow_at(NOW, 2);
+            rows.agents[0].usage.output_last_hour = Some(12_000);
+            rows.agents[1].usage.output_last_hour = None;
+            let mut s = export::Scenario::new("compare", rows, 40, 8);
+            s.steps.extend("/session".chars().map(|ch| Key(Char(ch))));
             s.steps.extend([
                 Key(Enter),
                 Key(Home),
