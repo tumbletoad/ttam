@@ -798,11 +798,11 @@ with spawned test processes on Windows and Linux (WSL):
 - sysinfo 0.40.1 drops empty arguments on Linux and keeps an earlier list when a read gives none, so
   TTAM reads an agy, a native codex or a Cursor CLI process's arguments itself from
   `/proc/<pid>/cmdline`, and takes them only when a second read gives the same list.
-- On Windows TTAM takes the process list from one kernel call, `NtQuerySystemInformation` with
+- On Windows TTAM takes the process list from `NtQuerySystemInformation` with
   `SystemProcessInformation`, which gives each process's name, parent PID, creation time and working
   set. The headers call the parent and the creation time reserved; a test holds them to the
   documented calls. sysinfo 0.40.1 takes a Toolhelp snapshot of every process for each refresh, also
-  for a few PIDs (read in its source), and one snapshot costs more than this call.
+  for a few PIDs (read in its source), and one snapshot costs more than this list.
 - sysinfo 0.40.1 on macOS names a process after the file name of the path it was started by,
   from `KERN_PROCARGS2`: `claude` for Claude Code's launcher link, `codex`, `T3 Code (Beta)`. The
   kernel's 16-byte name plays no part. It drops empty arguments there too, so TTAM reads the

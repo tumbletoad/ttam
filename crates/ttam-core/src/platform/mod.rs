@@ -2749,8 +2749,9 @@ pub(crate) mod tests {
         assert_eq!(snapshot.missed, Missed::Pids([earlier.pid].into()));
     }
 
-    /// The list's fields are read at offsets that no header documents, so
-    /// they are held to what the documented calls say of the same process.
+    /// The parent and the creation time are read from fields that the headers
+    /// call reserved, so they are held to what the documented calls say of the
+    /// same process.
     #[cfg(windows)]
     #[test]
     fn the_process_list_says_what_the_documented_calls_say() {
@@ -2761,6 +2762,7 @@ pub(crate) mod tests {
         assert_eq!(Some(listed.name.as_ref()), exe.file_name());
         assert_eq!(listed.parent, Some(std::process::id()));
         assert_eq!(listed.created, sleeper.key().started);
+        // The header names this field, so a size in the right unit will do.
         let mib = listed.rss_bytes / (1024 * 1024);
         assert!((1..1024).contains(&mib), "{mib} MiB");
     }

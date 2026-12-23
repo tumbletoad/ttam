@@ -323,19 +323,23 @@ fn copy_path(memory: &(impl Memory + ?Sized), length: u16, at: usize) -> io::Res
 /// 1.3 MiB with 470 processes.
 const PROCESS_LIST_MAX: usize = 64 * 1024 * 1024;
 
-/// Every process, from one call. Toolhelp's snapshot asks the kernel for the
+/// The room to ask for after a list that takes `length` bytes, so that the
+/// next one seldom asks twice.
+fn room_for(length: usize) -> usize {
+    length.saturating_add(length / 4).min(PROCESS_LIST_MAX)
+}
+
+/// Every process, from one list. Toolhelp's snapshot asks the kernel for the
 /// same list and copies it again for each process.
 pub(super) fn processes() -> io::Result<Inventory> {
     use windows_sys::Wdk::System::SystemInformation::{
         NtQuerySystemInformation, SystemProcessInformation,
     };
-    /// What the last list took and room for more, so that the next one
-    /// seldom asks twice.
     static ROOM: AtomicUsize = AtomicUsize::new(1024 * 1024);
     loop {
-        let size = ROOM.load(Ordering::Relaxed);
         // Whole u64s keep every entry aligned.
-        let mut buffer = vec![0u64; size.div_ceil(8)];
+        let mut buffer = vec![0u64; ROOM.load(Ordering::Relaxed).div_ceil(8)];
+        let size = std::mem::size_of_val(buffer.as_slice());
         let mut length = 0;
         // SAFETY: `buffer` is writable for `size` bytes.
         let status = unsafe {
@@ -348,48 +352,59 @@ pub(super) fn processes() -> io::Result<Inventory> {
         };
         let length = length as usize;
         if status == STATUS_INFO_LENGTH_MISMATCH && size < PROCESS_LIST_MAX {
-            let more = length.max(size) + length.max(size) / 4;
-            ROOM.store(more.min(PROCESS_LIST_MAX), Ordering::Relaxed);
+            ROOM.store(room_for(length.max(size)), Ordering::Relaxed);
             continue;
         }
         if status < 0 {
             return Err(io::Error::other("the process list is not readable"));
         }
-        return list_entries(&buffer);
+        return list_entries(&buffer, length);
     }
 }
 
-/// The entries of the process list the kernel wrote into `buffer`. The
-/// headers call two of the fields read here reserved: the creation FILETIME,
-/// 24 bytes into `Reserved1`, and the parent PID, `Reserved2`.
-fn list_entries(buffer: &[u64]) -> io::Result<Inventory> {
-    let start = buffer.as_ptr() as usize;
-    let size = std::mem::size_of_val(buffer);
-    let within = |at: usize, length: usize| at.checked_add(length).is_some_and(|end| end <= size);
-    let broken = || io::Error::other("the process list is out of range");
+/// The entries of the process list, `length` bytes that the kernel wrote into
+/// `buffer`. One that leaves those bytes or contradicts itself is not read at
+/// all, since a part of it would pass for every process. The headers call two
+/// of the fields read here reserved: the creation FILETIME, 24 bytes into
+/// `Reserved1`, and the parent PID, `Reserved2`.
+fn list_entries(buffer: &[u64], length: usize) -> io::Result<Inventory> {
+    const HEADER: usize = std::mem::size_of::<SYSTEM_PROCESS_INFORMATION>();
+    let broken = || io::Error::other("the process list contradicts itself");
+    if length > std::mem::size_of_val(buffer) {
+        return Err(broken());
+    }
+    let within = |at: usize, size: usize| length.checked_sub(at).is_some_and(|left| size <= left);
+    let bytes = buffer.as_ptr();
     let mut inventory = Inventory::new();
     let mut at = 0;
     loop {
-        if !within(at, std::mem::size_of::<SYSTEM_PROCESS_INFORMATION>()) {
+        if !within(at, HEADER) {
             return Err(broken());
         }
         // SAFETY: the entry lies within `buffer`, and any bytes make one.
-        let entry = unsafe {
-            ptr::read_unaligned(
-                buffer
-                    .as_ptr()
-                    .byte_add(at)
-                    .cast::<SYSTEM_PROCESS_INFORMATION>(),
-            )
-        };
+        let entry =
+            unsafe { ptr::read_unaligned(bytes.byte_add(at).cast::<SYSTEM_PROCESS_INFORMATION>()) };
+        let UNICODE_STRING {
+            Length: name_length,
+            MaximumLength: name_room,
+            Buffer: name,
+        } = entry.ImageName;
+        let name_at = (name as usize).wrapping_sub(bytes as usize);
         // The idle process has no name.
-        let units = usize::from(entry.ImageName.Length) / 2;
-        let name_at = (entry.ImageName.Buffer as usize).wrapping_sub(start);
-        let name = if units == 0 {
+        let name = if name_length == 0 {
             String::new()
-        } else if within(name_at, 2 * units) && name_at.is_multiple_of(2) {
+        } else if name_length <= name_room
+            && name_length.is_multiple_of(2)
+            && name_at.is_multiple_of(2)
+            && within(name_at, name_length.into())
+        {
             // SAFETY: the range lies within `buffer`, aligned for u16.
-            let name = unsafe { std::slice::from_raw_parts(entry.ImageName.Buffer, units) };
+            let name = unsafe {
+                std::slice::from_raw_parts(
+                    bytes.byte_add(name_at).cast::<u16>(),
+                    usize::from(name_length) / 2,
+                )
+            };
             String::from_utf16_lossy(name)
         } else {
             return Err(broken());
@@ -404,11 +419,15 @@ fn list_entries(buffer: &[u64]) -> io::Result<Inventory> {
             created: created.map_or(0, |bytes| u64::from_ne_bytes(*bytes)),
             rss_bytes: entry.WorkingSetSize as u64,
         };
-        inventory.insert(entry.UniqueProcessId as u32, listed);
-        if entry.NextEntryOffset == 0 {
+        let twice = inventory.insert(entry.UniqueProcessId as u32, listed);
+        let next = entry.NextEntryOffset as usize;
+        if twice.is_some() || next != 0 && (next < HEADER || !within(at, next)) {
+            return Err(broken());
+        }
+        if next == 0 {
             return Ok(inventory);
         }
-        at += entry.NextEntryOffset as usize;
+        at += next;
     }
 }
 
@@ -1125,6 +1144,98 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
     use std::sync::atomic::AtomicUsize;
+
+    const ENTRY: usize = 512;
+    const NAME_AT: usize = 384;
+    const NAME: &str = "claude.exe";
+
+    /// What `list_entries` reads from the first `length` bytes of a list of
+    /// the PIDs 0 and 8, once `change` changed its entries. Room for a third
+    /// follows the list, zeroed as the scan's is.
+    fn listed(
+        length: usize,
+        change: impl Fn(&mut [SYSTEM_PROCESS_INFORMATION; 2]),
+    ) -> io::Result<Inventory> {
+        let mut buffer = vec![0u64; 3 * ENTRY / 8];
+        let start = buffer.as_mut_ptr();
+        let name: Vec<u16> = NAME.encode_utf16().collect();
+        let mut entries = [0, 1].map(|n| {
+            // SAFETY: zeroes make an entry.
+            let mut entry: SYSTEM_PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+            entry.NextEntryOffset = if n == 0 { ENTRY as u32 } else { 0 };
+            entry.UniqueProcessId = ptr::without_provenance_mut(8 * n);
+            entry.ImageName = UNICODE_STRING {
+                Length: 2 * name.len() as u16,
+                MaximumLength: 2 * name.len() as u16,
+                Buffer: start.wrapping_byte_add(n * ENTRY + NAME_AT).cast(),
+            };
+            entry
+        });
+        change(&mut entries);
+        for (n, entry) in entries.into_iter().enumerate() {
+            // SAFETY: both lie within `buffer`, which has room for three.
+            unsafe {
+                let at = start.byte_add(n * ENTRY);
+                at.cast::<SYSTEM_PROCESS_INFORMATION>()
+                    .write_unaligned(entry);
+                let at = at.byte_add(NAME_AT).cast::<u16>();
+                ptr::copy_nonoverlapping(name.as_ptr(), at, name.len());
+            }
+        }
+        list_entries(&buffer, length)
+    }
+
+    #[test]
+    fn a_process_list_is_read_whole_or_not_at_all() {
+        // Its last byte is the end of the last name.
+        const WHOLE: usize = ENTRY + NAME_AT + 2 * NAME.len();
+        let inventory = listed(WHOLE, |_| {}).unwrap();
+        let mut names: Vec<_> = inventory.iter().map(|(pid, l)| (*pid, &*l.name)).collect();
+        names.sort_unstable();
+        assert_eq!(names, [(0, NAME), (8, NAME)]);
+
+        type Change = fn(&mut [SYSTEM_PROCESS_INFORMATION; 2]);
+        let broken: [(&str, usize, Change); 13] = [
+            ("nothing", 0, |_| {}),
+            ("more than the buffer holds", 3 * ENTRY + 1, |_| {}),
+            ("a cut name", WHOLE - 1, |_| {}),
+            ("a cut entry", ENTRY + 8, |_| {}),
+            ("no second entry", ENTRY, |_| {}),
+            ("a next entry after the end", 2 * ENTRY, |e| {
+                e[1].NextEntryOffset = ENTRY as u32;
+            }),
+            ("a next entry far away", 2 * ENTRY, |e| {
+                e[1].NextEntryOffset = 0u32.wrapping_sub(ENTRY as u32);
+            }),
+            ("a next entry within this one", WHOLE, |e| {
+                e[0].NextEntryOffset = 8;
+            }),
+            ("a PID twice", WHOLE, |e| {
+                e[1].UniqueProcessId = e[0].UniqueProcessId;
+            }),
+            ("half a character", WHOLE, |e| e[0].ImageName.Length -= 1),
+            ("a name longer than its room", WHOLE, |e| {
+                e[0].ImageName.MaximumLength -= 2;
+            }),
+            ("a name nowhere", WHOLE, |e| {
+                e[0].ImageName.Buffer = ptr::null_mut();
+            }),
+            ("a name after the end", 2 * ENTRY, |e| {
+                let name = &mut e[0].ImageName.Buffer;
+                *name = name.wrapping_byte_add(2 * ENTRY - NAME_AT);
+            }),
+        ];
+        for (what, length, change) in broken {
+            assert!(listed(length, change).is_err(), "{what}");
+        }
+    }
+
+    #[test]
+    fn the_room_for_a_process_list_grows_up_to_its_limit() {
+        assert_eq!(room_for(1 << 20), 5 << 18);
+        assert_eq!(room_for(PROCESS_LIST_MAX - 1), PROCESS_LIST_MAX);
+        assert_eq!(room_for(usize::MAX), PROCESS_LIST_MAX);
+    }
 
     /// A process's memory as a test arranges it: a PEB at 0x1000, process
     /// parameters at 0x2000, and environment blocks. `on_read` runs before
