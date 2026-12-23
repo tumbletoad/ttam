@@ -169,7 +169,7 @@ fn rows() -> Vec<Row> {
             activity: Working,
             activity_source: claude,
             since: Some(26 * MIN),
-            project: "~/Projects/ttam",
+            project: WORKTREE,
             surface: Some("t3-code"),
             model: "claude-opus-5-5",
             effort: Some("high"),
@@ -190,7 +190,7 @@ fn rows() -> Vec<Row> {
             activity: Working,
             activity_source: child,
             since: Some(10 * MIN),
-            project: "~/Projects/ttam",
+            project: WORKTREE,
             surface: None,
             model: "claude-opus-5-5",
             effort: Some("high"),
@@ -211,7 +211,7 @@ fn rows() -> Vec<Row> {
             activity: Working,
             activity_source: child,
             since: Some(4 * MIN),
-            project: "~/Projects/ttam",
+            project: WORKTREE,
             surface: None,
             model: "claude-haiku-5-5",
             effort: Some("low"),
@@ -232,7 +232,7 @@ fn rows() -> Vec<Row> {
             activity: Working,
             activity_source: child,
             since: Some(25 * MIN),
-            project: "~/Projects/ttam",
+            project: WORKTREE,
             surface: None,
             model: "claude-opus-5-5",
             effort: Some("high"),
@@ -525,7 +525,7 @@ fn rows() -> Vec<Row> {
 /// The branch that the demo's repository around `path` has checked out.
 fn demo_branch(path: &str) -> Option<String> {
     let repositories = [
-        ("~/Projects/ttam", "feature/wide-layout"),
+        (WORKTREE, "feature/wide-layout"),
         ("~/Projects/garden", "main"),
         ("~/Projects/atlas", "rust-tile-cache"),
         ("~/Dev/Bookstore", "main"),
@@ -539,6 +539,9 @@ fn demo_branch(path: &str) -> Option<String> {
     let mut of = repositories.iter().filter(|(top, _)| path.starts_with(top));
     of.next().map(|&(_, branch)| branch.into())
 }
+
+/// The folder of a session that T3 Code runs in a worktree of its own.
+const WORKTREE: &str = "~/.t3/worktrees/ttam/t3-5e1f0c2d";
 
 /// The evidence a provider records for a demo row's surface, worded as the
 /// providers do.
@@ -680,6 +683,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             evidence: demo_evidence(row).into(),
             project: Some(row.project.into()),
             branch: demo_branch(row.project),
+            worktree_of: (row.project == WORKTREE).then(|| "~/Projects/ttam".into()),
             surface: row.surface.map(str::to_owned),
             surface_source: row
                 .surface
@@ -1154,6 +1158,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         evidence: "open chat store and exact process start identity (synthetic)".into(),
         project: Some("~/Dev/billing".into()),
         branch: demo_branch("~/Dev/billing"),
+        worktree_of: None,
         surface: Some("cli".into()),
         surface_source: Some(
             "Cursor CLI process with a chat: no subcommand, or agent, ls or resume".into(),
@@ -1254,6 +1259,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         evidence: "open session events file and exact process start identity (synthetic)".into(),
         project: Some("~/Dev/atlas".into()),
         branch: demo_branch("~/Dev/atlas"),
+        worktree_of: None,
         surface: Some("cli".into()),
         surface_source: Some("grok process without a subcommand".into()),
         model: Some("grok-build".into()),
@@ -1452,22 +1458,11 @@ pub fn plan_states_at(now: u64) -> Snapshot {
 /// a second Codex host with two threads, and a fractional credit balance.
 pub fn wide_at(now: u64) -> Snapshot {
     let mut s = snapshot_at(now);
-    for agent in &mut s.agents {
-        match agent.id.as_str() {
-            "claude-ttam-ui" => {
-                agent.project = Some(
-                    "~/Projects/ttam/.worktrees/feature-wide-layout-0a1b2c3d-4e5f6a7b8c9d0e1f"
-                        .into(),
-                );
-            }
-            "codex-personal-garden" => {
-                agent.name =
-                    "Garden planner: compare the spring and autumn sowing schedules".into();
-                agent.project = Some("~/Projects/garden/plans/2027/raised-beds/north-side".into());
-            }
-            _ => {}
-        }
-    }
+    let mut agents = s.agents.iter_mut();
+    let garden = agents.find(|agent| agent.id == "codex-personal-garden");
+    let garden = garden.expect("demo row");
+    garden.name = "Garden planner: compare the spring and autumn sowing schedules".into();
+    garden.project = Some("~/Projects/garden/plans/2027/raised-beds/north-side".into());
     let template = s
         .agents
         .iter()

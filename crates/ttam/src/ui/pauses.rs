@@ -416,7 +416,7 @@ impl Pause {
             Field::App => seg(agent.provider.label(), t.s(provider)),
             Field::Host => seg(agent.owner.pid.to_string(), t.s(Role::Subtle)),
             Field::Project => {
-                let path = agent.project.as_ref().map_or_else(
+                let path = project_of(agent).map_or_else(
                     || "—".into(),
                     |path| short_path(path, ctx.home.as_deref(), width),
                 );

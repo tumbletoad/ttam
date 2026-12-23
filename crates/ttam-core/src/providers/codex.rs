@@ -250,6 +250,7 @@ impl CodexCollector {
                 evidence: owner.evidence.clone(),
                 project: process.cwd.as_deref().map(crate::wire::display_path),
                 branch: None,
+                worktree_of: None,
                 surface: None,
                 surface_source: None,
                 model: None,

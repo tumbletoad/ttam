@@ -2413,6 +2413,7 @@ fn session_agent(home: &Home, root: &Root, started: u64, evidence: &str) -> Agen
             .map(crate::wire::strip_verbatim)
             .or_else(|| root.process.cwd.as_deref().map(crate::wire::display_path)),
         branch: None,
+        worktree_of: None,
         surface: None,
         surface_source: None,
         model: None,

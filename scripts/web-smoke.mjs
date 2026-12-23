@@ -693,6 +693,7 @@ function longest(s) {
   for (const agent of s.agents) {
     agent.name = long("A session someone named at great length, ", 240);
     agent.project = `/home/demo/${long("a-directory-with-a-long-name/", 220)}end`;
+    if (agent.worktree_of !== null) agent.worktree_of = agent.project;
     if (agent.branch !== null) agent.branch = long("a-branch-with-a-long-name/", 120);
     agent.model = long("a-model-with-a-very-long-identifier-", 120);
     agent.effort = long("effort", 40);

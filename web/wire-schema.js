@@ -394,6 +394,7 @@ export const documents = {
           "evidence",
           "project",
           "branch",
+          "worktree_of",
           "surface",
           "surface_source",
           "model",
@@ -483,6 +484,9 @@ export const documents = {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableString"
           },
           "branch": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableString"
+          },
+          "worktree_of": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableString"
           },
           "surface": {

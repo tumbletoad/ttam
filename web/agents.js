@@ -568,7 +568,9 @@ function cellOf(table, plan, row, column, at) {
     }
     case "project": {
       if (agent.project === null || row.depth !== 0) return left([]);
-      const path = seg(shortPath(agent.project, at.home), stopped ? "dim" : "soft");
+      // A worktree goes by the repository it is of: its branch tells it from the others.
+      const project = (agent.branch === null ? null : agent.worktree_of) ?? agent.project;
+      const path = seg(shortPath(project, at.home), stopped ? "dim" : "soft");
       return left(agent.branch === null ? [path] : [path, blank(" "), seg(clean(agent.branch), stopped ? "dim" : "purple")]);
     }
     case "mem": {

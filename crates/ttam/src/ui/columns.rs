@@ -311,7 +311,7 @@ impl Content {
             self.surface = self.surface.max(tw(surface));
         }
         if row.depth == 0
-            && let Some(project) = &agent.project
+            && let Some(project) = project_of(agent)
         {
             let path = tw(&short_path(project, ctx.home.as_deref(), usize::MAX));
             self.project = self.project.max(path);

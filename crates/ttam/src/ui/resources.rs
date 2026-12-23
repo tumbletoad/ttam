@@ -84,7 +84,7 @@ impl Process<'_> {
                 }
                 let room = width.saturating_sub(width_of(&name) + 3);
                 if room >= 12
-                    && let Some(project) = &agent.project
+                    && let Some(project) = project_of(agent)
                 {
                     let path = short_path(project, ctx.home.as_deref(), room);
                     name.push(seg(format!(" · {path}"), t.s(Role::Subtle)));

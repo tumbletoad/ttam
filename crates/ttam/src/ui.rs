@@ -2800,6 +2800,7 @@ fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
         &agent.conversation.session_id,
         agent.project.as_deref().unwrap_or_default(),
         agent.branch.as_deref().unwrap_or_default(),
+        agent.worktree_of.as_deref().unwrap_or_default(),
         agent.model.as_deref().unwrap_or_default(),
         agent.effort.as_deref().unwrap_or_default(),
         agent.agent_type.as_deref().unwrap_or_default(),
@@ -3318,6 +3319,14 @@ fn tool_label(tool: &str) -> String {
         "collabAgentToolCall" => "agent".into(),
         other => clean(other),
     }
+}
+
+/// What PROJECT names: a worktree by the repository it is of, as its branch
+/// tells it from the others, and every other folder by itself.
+fn project_of(agent: &Agent) -> Option<&str> {
+    let of = agent.worktree_of.as_deref();
+    of.filter(|_| agent.branch.is_some())
+        .or(agent.project.as_deref())
 }
 
 /// Home-shortened path, cut in the middle to fit `width`, so its beginning
@@ -6007,7 +6016,7 @@ fn cell(
             Owned::InParent => (vec![], Align::Left),
         },
         Col::Project if row.depth == 0 => {
-            let Some(project) = &agent.project else {
+            let Some(project) = project_of(agent) else {
                 return (vec![], Align::Left);
             };
             let role = |role| t.s(if stopped { Role::Dim } else { role });
@@ -6706,6 +6715,10 @@ fn detail_sections(
     ));
     if let Some(branch) = &agent.branch {
         activity.push(field("branch", clean(branch), Role::Purple));
+    }
+    if let Some(main) = &agent.worktree_of {
+        let main = short_path(main, ctx.home.as_deref(), usize::MAX);
+        activity.push(field("worktree", format!("of {main}"), Role::Subtle));
     }
     if let Some(parent) = agent
         .parent_id
@@ -8037,7 +8050,7 @@ fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -
         parts.push(format!("up {}", age(at_ms.saturating_sub(start))));
     }
     if row.depth == 0
-        && let Some(project) = &agent.project
+        && let Some(project) = project_of(agent)
     {
         parts.push(short_path(project, home, 60));
         if let Some(branch) = &agent.branch {
@@ -16537,6 +16550,44 @@ mod tests {
             .find(|l| l.contains("API documentation"))
             .unwrap();
         assert!(line.contains("~/Dev/api · branch docs/openapi"), "{line}");
+    }
+
+    /// The folder of a worktree can have any name, which says nothing of the
+    /// project.
+    #[test]
+    fn a_worktree_goes_by_its_repository() {
+        let mut s = demo();
+        let row = |s: &Snapshot| {
+            let drawn = lines(&render(s, &mut UiState::new(), 280, 50));
+            drawn
+                .into_iter()
+                .find(|line| line.contains("ttam-ui"))
+                .unwrap()
+        };
+        let agent = &s.agents[0];
+        assert_eq!(agent.worktree_of.as_deref(), Some("~/Projects/ttam"));
+        let folder = agent.project.clone().unwrap();
+        let line = row(&s);
+        assert!(
+            line.contains(" ~/Projects/ttam feature/wide-layout "),
+            "{line}"
+        );
+        let mut state = UiState::new();
+        state.selected_id = Some(agent.id.clone());
+        let details = text(&render(&s, &mut state, 200, 70));
+        for says in [&folder, "of ~/Projects/ttam"] {
+            assert!(details.contains(says), "{details}");
+        }
+        for named in ["Projects/ttam", &folder] {
+            assert!(
+                View::build(&s, named, NOW).selectable().count() > 0,
+                "{named}"
+            );
+        }
+        // On no branch nothing else tells it from the repository's own folder.
+        s.agents[0].branch = None;
+        let line = row(&s);
+        assert!(line.contains(&format!(" {folder} ")), "{line}");
     }
 
     /// The column just after the first occurrence of `needle` in `line`.

@@ -144,6 +144,8 @@ export type Agent = {
   readonly project: NullableString;
   /** The Git branch that project has checked out. */
   readonly branch: NullableString;
+  /** Where project is in a linked Git worktree: the same folder in the main checkout of its repository. */
+  readonly worktree_of: NullableString;
   /** Where the session runs, for example cli, t3-code, exec or app-server. */
   readonly surface: NullableString;
   /** The evidence that named surface. null while surface is unknown. */
