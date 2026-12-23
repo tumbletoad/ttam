@@ -2814,11 +2814,18 @@ mod tests {
             Instant::now(),
             UsageMode::Live,
         );
-        let into = snapshot.captured_at_ms - before;
-        let left = now_ms() - snapshot.captured_at_ms;
+        let after = now_ms();
+        let took = after - before;
+        let left = after - snapshot.captured_at_ms;
+        // A pass so short that all of it fits in the 20 ms is told by the half.
         assert!(
-            into > left,
-            "dated {into} ms into a pass, {left} before its end"
+            left <= 20 && left < took - left,
+            "dated {left} ms before the end of a pass of {took} ms"
+        );
+        assert!(
+            took.abs_diff(snapshot.collection_ms) <= 20,
+            "a pass of {took} ms is said to take {} ms",
+            snapshot.collection_ms
         );
     }
 
