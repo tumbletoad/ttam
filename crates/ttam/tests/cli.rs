@@ -477,3 +477,96 @@ fn provider_options_name_the_provider_and_an_unknown_key_is_refused() {
         "{homes:?}"
     );
 }
+
+/// Raw mode leaves Ctrl+Break to Windows, which ends a program that does not
+/// handle it. The view runs in a console without a window, which a child of
+/// this test has to itself, and it alone gets the key.
+#[cfg(windows)]
+#[test]
+fn ctrl_break_ends_the_view_and_gives_the_terminal_back() {
+    use std::fs::File;
+    use std::os::windows::{io::AsRawHandle, process::CommandExt};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::System::Console::{
+        CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, GetConsoleMode, GetConsoleProcessList,
+        GetConsoleScreenBufferInfo, GetConsoleTitleW,
+    };
+    use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+
+    const OWN_CONSOLE: &str = "TTAM_TEST_OWN_CONSOLE";
+    // SAFETY: the list has room for the one entry it is said to have.
+    let sharing = unsafe { GetConsoleProcessList(&mut 0, 1) };
+    if sharing != 1 {
+        assert!(
+            std::env::var_os(OWN_CONSOLE).is_none(),
+            "{sharing} processes in what should be the test's own console"
+        );
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "ctrl_break_ends_the_view_and_gives_the_terminal_back",
+            ])
+            .env(OWN_CONSOLE, "1")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+        return;
+    }
+
+    let console = |name: &str| File::options().read(true).write(true).open(name).unwrap();
+    // The input mode, which raw mode changes, the height of the screen
+    // buffer, which the alternate screen changes, and the title.
+    let state = || {
+        let (keys, screen) = (console("CONIN$"), console("CONOUT$"));
+        let (mut mode, mut buffer) = Default::default();
+        let mut title = [0; 1024];
+        // SAFETY: the handles are open, and all three are writable.
+        let read = unsafe {
+            GetConsoleMode(keys.as_raw_handle(), &mut mode) != 0
+                && GetConsoleScreenBufferInfo(screen.as_raw_handle(), &mut buffer) != 0
+                && GetConsoleTitleW(title.as_mut_ptr(), title.len() as u32) != 0
+        };
+        assert!(read, "{}", std::io::Error::last_os_error());
+        let end = title.iter().position(|&unit| unit == 0).unwrap();
+        let title = String::from_utf16_lossy(&title[..end]);
+        (mode, buffer.dwSize.Y, title)
+    };
+    let before = state();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut view = ttam(tmp.path())
+        .arg("--demo")
+        .stdin(console("CONIN$"))
+        .stdout(console("CONOUT$"))
+        .creation_flags(CREATE_NEW_PROCESS_GROUP)
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    // The title comes after raw mode and the alternate screen. The height says
+    // nothing here: a console's buffer can be as high as its window.
+    let drawn = |(mode, _, title): &(u32, i16, String)| *mode != before.0 && *title != before.2;
+    while !drawn(&state()) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let during = state();
+    // SAFETY: the event reaches the view's own process group only.
+    let pressed = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, view.id()) };
+    let ended = loop {
+        match view.try_wait().unwrap() {
+            None if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+            None => {
+                view.kill().unwrap();
+                break None;
+            }
+            ended => break ended,
+        }
+    };
+    assert!(drawn(&during), "before {before:?}, during {during:?}");
+    assert_ne!(pressed, 0, "the key was not sent");
+    assert!(ended.is_some_and(|status| status.success()), "{ended:?}");
+    assert_eq!(state(), before);
+}
