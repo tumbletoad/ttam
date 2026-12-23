@@ -14,6 +14,7 @@ use serde::{
     de::{IgnoredAny, SeqAccess, Visitor},
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -166,8 +167,8 @@ pub enum Unplaced {
 struct Pass {
     budget: Budget,
     out: ProviderResult,
-    /// Registrations by subject, in name order.
-    read: Vec<(String, Registration)>,
+    /// Registrations in native filename order.
+    read: Vec<(OsString, Registration)>,
     /// Whether `read` is every registration of the home: the listing was
     /// whole and each file could be read. An incomplete pass proves nothing
     /// by absence, so placement and the startup-argument fallback consult it.
@@ -264,14 +265,14 @@ enum HeaderOutcome {
 #[derive(Default)]
 struct Listing {
     /// Sorted entry names of the last directory read, at most `MAX_LISTING`.
-    names: Vec<std::ffi::OsString>,
+    names: Vec<OsString>,
     /// The directory's mtime at that read.
     stamp: Option<std::time::SystemTime>,
     loaded: bool,
     /// The directory had more than `MAX_LISTING` entries at that read.
     overflow: bool,
     /// The last entry selected in the current pass; `None` at a pass start.
-    after: Option<std::ffi::OsString>,
+    after: Option<OsString>,
     seen: u64,
 }
 
@@ -337,12 +338,7 @@ impl ClaudeCollector {
             .unwrap_or_default();
         let mut kept = HashMap::new();
         for path in registration_paths(home, processes, &mut pass) {
-            let subject = format!(
-                "registration {}",
-                path.file_name()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            );
+            let name = path.file_name().unwrap_or_default().to_owned();
             let stamp = file_stamp(&path);
             let reg = match cache.remove(&path) {
                 Some((old, reg)) if Some(old) == stamp => reg,
@@ -352,7 +348,7 @@ impl ClaudeCollector {
                         pass.complete = false;
                         pass.out.verdict(Verdict::new(
                             Provider::Claude,
-                            subject,
+                            registration_subject(&name),
                             VerdictStatus::Unknown,
                             format!("registration not usable: {reason}"),
                         ));
@@ -363,7 +359,7 @@ impl ClaudeCollector {
             if let Some(stamp) = stamp {
                 kept.insert(path, (stamp, reg.clone()));
             }
-            pass.read.push((subject, reg));
+            pass.read.push((name, reg));
         }
         // Read priority must not change the order of the evidence.
         pass.read.sort_by(|a, b| a.0.cmp(&b.0));
@@ -516,7 +512,7 @@ impl ClaudeCollector {
         let mut roots: HashMap<(String, ProcessKey), Root> = HashMap::new();
         let mut rejected: HashMap<u32, String> = HashMap::new();
         let by_pid: HashMap<_, _> = processes.iter().map(|p| (p.key.pid, p)).collect();
-        for (subject, reg) in read {
+        for (name, reg) in read {
             let process = by_pid.get(&reg.pid).copied();
             match match_registration(&reg, process, &self.domain) {
                 // The collector records the one decision on such a process.
@@ -526,7 +522,7 @@ impl ClaudeCollector {
                 Ok(p) if p.provider_home.is_some() && !uses_home(p, home) => {
                     let mut verdict = Verdict::new(
                         Provider::Claude,
-                        subject,
+                        registration_subject(&name),
                         VerdictStatus::Rejected,
                         "registration names a process that belongs to another home",
                     )
@@ -550,6 +546,7 @@ impl ClaudeCollector {
                     );
                 }
                 Err(mismatch) => {
+                    let subject = registration_subject(&name);
                     if let Some(message) = mismatch.diagnostic() {
                         warn(&mut out, message);
                     }
@@ -2854,6 +2851,10 @@ fn warn(out: &mut ProviderResult, message: &str) {
     if out.diagnostics.len() < 64 && !out.diagnostics.iter().any(|d| d.message == message) {
         out.diagnostics.push(Diagnostic::warning("claude", message));
     }
+}
+
+fn registration_subject(name: &OsStr) -> String {
+    format!("registration {}", name.to_string_lossy())
 }
 
 /// Claude writes `sessions/<pid>.json`. Use that name only to schedule reads:
