@@ -1,4 +1,5 @@
 use crate::live_usage::{Admission, Starts, Working};
+use crate::pace::Paces;
 use crate::providers::t3_code::{
     GRACE, Paused, SURFACE as T3_CODE, T3Code, Thread, Waiting, may_be_hosted,
 };
@@ -46,9 +47,10 @@ impl From<UsageMode> for UsagePass {
 }
 
 /// The account rows a snapshot shows: `readings` as they stand at `at_ms`,
-/// once nothing can change them any more.
-fn show_usage(snapshot: &mut Snapshot, readings: &[AccountReading], at_ms: u64) {
+/// once nothing can change them any more, beside those of the last hour.
+fn show_usage(snapshot: &mut Snapshot, readings: &[AccountReading], paces: &mut Paces, at_ms: u64) {
     snapshot.account_usage = readings.iter().map(|r| r.resolve(at_ms)).collect();
+    paces.record(&mut snapshot.account_usage, at_ms);
     snapshot.usage_at_ms = Some(at_ms);
 }
 
@@ -64,6 +66,7 @@ pub struct Collector {
     sign_ins: crate::sign_in::SignIns,
     account_usage: crate::account_usage::AccountUsageCollector,
     live_usage: Option<crate::live_usage::LiveUsageService>,
+    paces: Paces,
     /// How many due usage queries a pass that does not wait for them starts.
     admission: Admission,
     /// The passive account readings of the latest collection, before the
@@ -122,6 +125,7 @@ impl Collector {
             sign_ins,
             account_usage: crate::account_usage::AccountUsageCollector::new(),
             live_usage,
+            paces: Paces::default(),
             admission,
             passive_usage: Vec::new(),
             refresh_usage: Arc::new(AtomicBool::new(false)),
@@ -357,7 +361,7 @@ impl Collector {
         settle_order(&mut snapshot);
         let readings = self.poll_usage(passive, usage, &mut looks, &working(&snapshot.agents));
         let captured = now_ms();
-        show_usage(&mut snapshot, &readings, captured);
+        show_usage(&mut snapshot, &readings, &mut self.paces, captured);
         self.sign_ins
             .same_accounts(&homes, &mut looks, &mut snapshot.account_usage);
         snapshot.captured_at_ms = captured;
@@ -1231,9 +1235,10 @@ mod tests {
                 resets_at_ms: Some(now - 2000),
                 limited: None,
                 observed_at_ms: now - 10_000,
+                earlier: None,
             }],
         );
-        show_usage(&mut snapshot, &[reading], now);
+        show_usage(&mut snapshot, &[reading], &mut Paces::default(), now);
         assert_eq!(snapshot.usage_at_ms, Some(now));
         let row = &snapshot.account_usage[0];
         let five_hours = row.own(WindowKind::Session).unwrap();
@@ -2091,7 +2096,7 @@ mod tests {
                 &Working::new(),
             );
             let mut snapshot = Snapshot::empty();
-            show_usage(&mut snapshot, &readings, shown_ms);
+            show_usage(&mut snapshot, &readings, &mut collector.paces, shown_ms);
             snapshot
                 .account_usage
                 .into_iter()
@@ -2189,6 +2194,26 @@ mod tests {
                 "service {service}, {row:?}"
             );
             assert_eq!(session(&row), Some(81.0));
+            // A later record of that window has the earlier one beside it.
+            let temp = tempfile::tempdir().unwrap();
+            let wrote = Wrote::Statusline(BASE, None);
+            let (mut collector, _) = wrote_in(temp.path(), service, wrote);
+            let earlier = |row: AccountUsage| row.own(WindowKind::Session).unwrap().earlier;
+            assert_eq!(earlier(pass(&mut collector, BASE, BASE)), None);
+            let file = temp
+                .path()
+                .join(".cache/ttam/claude-statusline/session.json");
+            let record = std::fs::read_to_string(&file).unwrap();
+            let later = BASE + 20 * 60 * 1000;
+            let record = record
+                .replace(&BASE.to_string(), &later.to_string())
+                .replace("81", "90");
+            std::fs::write(&file, record).unwrap();
+            let before = EarlierShare {
+                used_percent: 81.0,
+                observed_at_ms: BASE,
+            };
+            assert_eq!(earlier(pass(&mut collector, later, later)), Some(before));
             // Another account's saved answer is not this sign-in's reading.
             let temp = tempfile::tempdir().unwrap();
             let (mut collector, _) = wrote_in(temp.path(), service, Wrote::Saved(OTHER, BASE));

@@ -4096,6 +4096,7 @@ pub(crate) mod tests {
             resets_at_ms: None,
             limited: None,
             observed_at_ms: at_ms,
+            earlier: None,
         }]
     }
 
@@ -6741,6 +6742,7 @@ pub(crate) mod tests {
             resets_at_ms: None,
             limited: None,
             observed_at_ms: at_ms,
+            earlier: None,
         }
     }
 

@@ -833,7 +833,8 @@
           "window_minutes": 300,
           "resets_at_ms": 1794394560000,
           "limited": null,
-          "observed_at_ms": 1794385798000
+          "observed_at_ms": 1794385798000,
+          "earlier": null
         },
         {
           "scope": "Synthetic model",
@@ -843,7 +844,8 @@
           "window_minutes": null,
           "resets_at_ms": 1794558600000,
           "limited": null,
-          "observed_at_ms": 1794385500000
+          "observed_at_ms": 1794385500000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385798000,
@@ -900,7 +902,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794645000000,
           "limited": "weekly",
-          "observed_at_ms": 1794385750000
+          "observed_at_ms": 1794385750000,
+          "earlier": null
         },
         {
           "scope": "synthetic-bucket",
@@ -910,7 +913,8 @@
           "window_minutes": 300,
           "resets_at_ms": null,
           "limited": "rate_limit_reached",
-          "observed_at_ms": 1794385680000
+          "observed_at_ms": 1794385680000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385750000,

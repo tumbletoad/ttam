@@ -428,10 +428,11 @@ function wholeShare(share) {
 }
 
 /**
- * When a window runs out at its average rate so far, where that is well
- * before its reset and no limit stops its use until later
- * (crates/ttam/src/ui/plan.rs, runs_out).
+ * When a window runs out at its rate, where that is well before its reset
+ * and no limit stops its use until later, and the time the rate was taken
+ * over, null for its average so far (crates/ttam/src/ui/plan.rs, runs_out).
  * @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs
+ * @returns {{ at: number, over: number | null } | null}
  */
 function runsOut(entry, window, atMs) {
   const { window_minutes: minutes, resets_at_ms: reset, used_percent: used } = window;
@@ -439,12 +440,22 @@ function runsOut(entry, window, atMs) {
   const tenth = minutes * 6_000;
   const start = reset - 10 * tenth;
   const usedFor = window.observed_at_ms - start;
-  const at = start + Math.round((usedFor * 100) / used);
-  if (usedFor < tenth || at <= atMs || at >= reset - tenth) return null;
+  const earlier = kindOf(window.kind) === "session" ? window.earlier : null;
+  const over = earlier === null ? null : window.observed_at_ms - earlier.observed_at_ms;
+  const gained = used - (earlier?.used_percent ?? 0);
+  const at = window.observed_at_ms + Math.round(((over ?? usedFor) * (100 - used)) / gained);
+  if (usedFor < tenth || gained <= 0 || at <= atMs || at >= reset - tenth) return null;
   const scope = scopeOf(window);
   const stops = (/** @type {UsageWindow} */ w) =>
     (scopeOf(w) === null || sameScope(scopeOf(w), scope)) && spent(entry, w, atMs) && (w.resets_at_ms === null || w.resets_at_ms > at);
-  return entry.windows.some(stops) ? null : at;
+  return entry.windows.some(stops) ? null : { at, over };
+}
+
+/** `, +18.0% in 48m`: how much was used since the reading of the last hour (crates/ttam/src/ui/plan.rs, recent_use). @param {UsageWindow} window */
+function recentUse(window) {
+  if (window.earlier === null) return "";
+  const gained = Math.max(window.used_percent - window.earlier.used_percent, 0);
+  return `, +${fixed(gained, 1)}% in ${age(window.observed_at_ms - window.earlier.observed_at_ms)}`;
 }
 
 /** Whether nothing is left of a running window: reached, or all of it used. @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs */
@@ -533,7 +544,7 @@ function limitOf(entry, label, title, window, atMs) {
     mark: shown?.kind === "reached" ? seg("✗ ", "red", "bold") : shown?.kind === "older" ? seg("○ ", "dim") : blank("  "),
     label,
     title,
-    out: out === null ? null : age(out - atMs),
+    out: out === null ? null : age(out.at - atMs),
     figure: [blank(" "), ...parts[0], blank(" "), parts[1], blank(" "), parts[2]],
   };
 }
@@ -754,8 +765,11 @@ function detailsOf(account, providers, atMs) {
     else {
       const passed = passedOf(window);
       const out = runsOut(entry, window, atMs);
-      text = `${fixed(shown.percent, 1)}% used${passed === null ? "" : `, ${wholeShare(passed)} of the time passed`} · resets in ${age(shown.resetIn)} (${at})`;
-      if (out !== null) text += ` · at this rate runs out in ${age(out - atMs)} (${absoluteUtc(out)})`;
+      text = `${fixed(shown.percent, 1)}% used${recentUse(window)}${passed === null ? "" : `, ${wholeShare(passed)} of the time passed`} · resets in ${age(shown.resetIn)} (${at})`;
+      if (out !== null) {
+        const rate = out.over === null ? "its average rate" : `its rate over ${age(out.over)}`;
+        text += ` · at ${rate} runs out in ${age(out.at - atMs)} (${absoluteUtc(out.at)})`;
+      }
     }
     const mark = window === null ? null : markOf(entry, window, atMs);
     if (mark?.kind === "reached") text += ` · limited: ${limitText(mark.reason)}`;

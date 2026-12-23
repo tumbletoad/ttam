@@ -99,6 +99,7 @@ pub fn window(
         resets_at_ms,
         limited: None,
         observed_at_ms,
+        earlier: None,
     }
 }
 
@@ -967,13 +968,20 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             same_account: None,
             plan: None,
             windows: vec![
-                window(
-                    Some("Gemini Models"),
-                    15.0,
-                    300,
-                    Some(now + 3 * HOUR + 10 * MIN),
-                    ago(20 * S),
-                ),
+                // Used faster over the last hour than before it.
+                UsageWindow {
+                    earlier: Some(EarlierShare {
+                        used_percent: 14.0,
+                        observed_at_ms: ago(54 * MIN + 20 * S),
+                    }),
+                    ..window(
+                        Some("Gemini Models"),
+                        40.0,
+                        300,
+                        Some(now + 3 * HOUR + 10 * MIN),
+                        ago(20 * S),
+                    )
+                },
                 window(
                     Some("Gemini Models"),
                     30.0,

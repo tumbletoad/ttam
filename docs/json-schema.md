@@ -496,7 +496,13 @@ Without a length the kind comes from what the provider calls the window.
 | `resets_at_ms` | integer or null | When the window resets, when the provider says. A past value means the reading is from an earlier window. |
 | `limited` | string or null | Why this window blocks usage, when the provider says so (see below). The account's own reached limit is `status.limited`. |
 | `observed_at_ms` | integer | When this window was read. Can be older than the account's `observed_at_ms` (see below). |
+| `earlier` | object or null | An earlier reading of the same window, with its own `used_percent` and `observed_at_ms` (see below). |
 
+- **`earlier`**: the oldest reading of the last hour that this TTAM took of the window, 15 minutes or
+  more before `observed_at_ms`, so the two say how fast the window fills now. null when it took none:
+  in one-shot output, in the first 15 minutes of a stream, after a reset of the usage and for a
+  sign-in TTAM cannot tell. Two sources can round one share differently, so its share can be up to
+  one point above the window's.
 - **`limited`**: Codex marks a whole extra bucket, so each of its windows carries the mark. A
   reason the provider gives for the whole account that names this window's period, such as
   Claude's `weekly_limit` for its weekly window, is this window's, so it ends with the window's

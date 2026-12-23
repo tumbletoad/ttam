@@ -640,7 +640,8 @@ export const documents = {
           "window_minutes",
           "resets_at_ms",
           "limited",
-          "observed_at_ms"
+          "observed_at_ms",
+          "earlier"
         ],
         "properties": {
           "scope": {
@@ -667,6 +668,31 @@ export const documents = {
           },
           "limited": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableString"
+          },
+          "observed_at_ms": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/SafeUInt"
+          },
+          "earlier": {
+            "anyOf": [
+              {
+                "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/EarlierShare"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "EarlierShare": {
+        "type": "object",
+        "required": [
+          "used_percent",
+          "observed_at_ms"
+        ],
+        "properties": {
+          "used_percent": {
+            "type": "number"
           },
           "observed_at_ms": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/SafeUInt"
@@ -1349,6 +1375,7 @@ export const refs = {
   "Diagnostic": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Diagnostic",
   "Event": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Event",
   "UsageWindow": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/UsageWindow",
+  "EarlierShare": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/EarlierShare",
   "AccountUsage": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/AccountUsage",
   "ResetCredits": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/ResetCredits",
   "Resets": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Resets",

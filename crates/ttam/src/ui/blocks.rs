@@ -110,7 +110,7 @@ impl Limit {
             label,
             out: window
                 .and_then(|w| runs_out(entry, w, at_ms))
-                .map(|at| age(at - at_ms)),
+                .map(|out| age(out.at - at_ms)),
             figure,
         }
     }
@@ -954,6 +954,39 @@ mod tests {
         entry.windows[0].observed_at_ms -= 22 * 60 * MIN;
         entry.windows[0].resets_at_ms = entry.windows[0].resets_at_ms.map(|at| at - 22 * 60 * MIN);
         assert_eq!(out(&entry), None);
+    }
+
+    #[test]
+    fn a_limit_of_hours_runs_out_at_the_rate_of_the_last_hour() {
+        let used = |minutes: u64, reset: u64, used: f64, earlier: f64| {
+            let mut entry = week(used, 50);
+            entry.windows = vec![ttam_core::demo::window(
+                None,
+                used,
+                minutes,
+                Some(NOW + reset * MIN),
+                NOW,
+            )];
+            entry.windows[0].earlier = Some(ttam_core::model::EarlierShare {
+                used_percent: earlier,
+                observed_at_ms: NOW - 40 * MIN,
+            });
+            block(&entry).limits.into_iter().find_map(|limit| limit.out)
+        };
+        // Near half of its five hours with 40% used it would last at its
+        // average rate, but not at 20% in 40 minutes.
+        assert_eq!(used(300, 151, 40.0, 20.0).as_deref(), Some("2h00"));
+        assert_eq!(used(300, 150, 40.0, 0.0).as_deref(), Some("1h00"));
+        // And 80% used would not, but does at 1% in 40 minutes, or none.
+        for earlier in [79.0, 80.0, 80.4] {
+            assert_eq!(used(300, 150, 80.0, earlier), None, "{earlier}");
+        }
+        // Still not in its first tenth, or when it runs out in its last one.
+        assert_eq!(used(300, 271, 40.0, 0.0), None);
+        assert_eq!(used(300, 150, 40.0, 20.0), None);
+        // An hour says nothing of a week's rate.
+        assert_eq!(used(10_080, 5_040, 80.0, 40.0).as_deref(), Some("21h"));
+        assert_eq!(used(10_080, 5_040, 40.0, 0.0), None);
     }
 
     #[test]
