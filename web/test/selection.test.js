@@ -56,16 +56,15 @@ test("a pointer chooses a row, and picking it again lets it go", () => {
   assert.deepEqual(afterPick(picked, "row-6"), { focus: "row-6", chosen: "row-6" });
 });
 
-test("a chosen row stays chosen across answers while it exists, and goes with it", () => {
+test("a chosen row stays chosen across answers while it is shown, and the keys find it again", () => {
   const chosen = { focus: "row-4", chosen: "row-4" };
   assert.equal(settle(chosen, IDS), chosen, "the same selection, so nothing renders again");
-  assert.deepEqual(
-    settle(
-      chosen,
-      IDS.filter((id) => id !== "row-4"),
-    ),
-    NOTHING,
-  );
+  const others = IDS.filter((id) => id !== "row-4");
+  const without = settle(chosen, others);
+  assert.deepEqual(without, { focus: "row-4", chosen: null });
+  assert.deepEqual([tabStop(without, others), tabStop(without, []), tabStop(without, IDS)], ["row-1", null, "row-4"]);
+  assert.equal(tabStop({ focus: "row-4", chosen: "row-6" }, others), "row-6");
+  assert.deepEqual(press({ focus: "gone", chosen: null }, "ArrowDown"), { focus: "row-1", chosen: null });
 });
 
 test("the keys go on at the next row down when theirs is gone, else at the next one up", () => {

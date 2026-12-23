@@ -157,7 +157,7 @@ export function labelRest(label, name) {
 
 /**
  * Whether every word of `query` is somewhere in what an agent's record or its
- * row says (crates/ttam/src/ui.rs, matches_filter).
+ * row says (crates/ttam/src/ui/view.rs, matches_filter).
  * @param {Agent} agent @param {Shown} shown @param {string} provider Its label. @param {readonly string[]} words
  */
 function matches(agent, shown, provider, words) {

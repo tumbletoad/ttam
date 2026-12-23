@@ -3,7 +3,8 @@
 // it sends nothing and is kept nowhere but in the page's memory.
 
 /**
- * `focus` is the row the keys move from, `chosen` the row DETAILS shows.
+ * `focus` is the row the keys move from, also while the filter leaves it out,
+ * `chosen` the row DETAILS shows.
  * @typedef {{ readonly focus: string | null, readonly chosen: string | null }} Selection
  */
 
@@ -63,16 +64,13 @@ export function afterPick(selection, id) {
 }
 
 /**
- * The selection over a new answer's rows: a row that is gone is neither
- * focused nor chosen.
+ * The selection over a new answer's rows: one that is gone is not chosen.
  * @param {Selection} selection
  * @param {readonly string[]} ids
  * @returns {Selection}
  */
 export function settle(selection, ids) {
-  const keep = (/** @type {string | null} */ id) => (id !== null && ids.includes(id) ? id : null);
-  const next = { focus: keep(selection.focus), chosen: keep(selection.chosen) };
-  return next.focus === selection.focus && next.chosen === selection.chosen ? selection : next;
+  return selection.chosen === null || ids.includes(selection.chosen) ? selection : { ...selection, chosen: null };
 }
 
 /**
@@ -89,10 +87,11 @@ export function goOn(row, before, ids) {
 }
 
 /**
- * The row that Tab lands on: the focused one, the chosen one, else the first.
+ * The row that Tab lands on: of those shown the focused one, the chosen one,
+ * else the first.
  * @param {Selection} selection
  * @param {readonly string[]} ids
  */
 export function tabStop(selection, ids) {
-  return selection.focus ?? selection.chosen ?? ids[0] ?? null;
+  return [selection.focus, selection.chosen, ...ids].find((id) => id !== null && ids.includes(id)) ?? null;
 }
