@@ -6680,7 +6680,11 @@ mod tests {
         assert!(stream.data().first_at.is_none());
         drop(denied);
 
-        stream.update(&path, &mut Budget::default(), &mut ProviderResult::default());
+        stream.update(
+            &path,
+            &mut Budget::default(),
+            &mut ProviderResult::default(),
+        );
         let data = stream.data();
         assert_eq!(data.first_at, Some(1600));
         assert_eq!(data.session.as_deref(), Some(SESSION));
