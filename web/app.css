@@ -869,12 +869,11 @@ summary:focus-visible {
   text-decoration: underline;
 }
 
-/* A sign that the page's font lacks comes from another one, in its width. It
-   has its cells all the same: a longer bar is cut and a mark laps the space
-   after it, so that no figure moves out of its column. */
+/* A sign that the page's font lacks comes from another one, in its width. Its
+   run keeps the cells dom.js gives it: a longer bar is cut and a mark laps the
+   space after it, so that no figure moves out of its column. */
 #resources [aria-hidden] {
   display: inline-block;
-  width: calc(var(--cells) * 1ch);
   vertical-align: top;
 }
 

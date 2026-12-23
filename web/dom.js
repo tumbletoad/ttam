@@ -156,10 +156,7 @@ export function createDom(doc, at) {
     if (spoken !== undefined) return speak(node, text, spoken);
     // Meters, sparklines and lines: the numbers and the rows' order say it.
     // So does the word after a state's mark in HELP.
-    if (flags.includes("drawn")) {
-      node.setAttribute("aria-hidden", "true");
-      node.style.setProperty("--cells", String(text.length));
-    }
+    if (flags.includes("drawn")) node.setAttribute("aria-hidden", "true");
     // A screen reader says what the mark means.
     else if (role === "shade" && UNKNOWN.test(text)) return speak(node, text, "unknown");
     node.textContent = text;
@@ -757,12 +754,19 @@ export function createDom(doc, at) {
         row(
           columns.map(({ id, align }, index) => {
             const segs = cells[index] ?? [];
-            const node = holding(id === "name" ? "th" : "td", `cell u-${id} a-${align}`, segs);
+            const node = element(id === "name" ? "th" : "td", `cell u-${id} a-${align}`);
             if (id === "name") {
               node.setAttribute("scope", "row");
               node.replaceChildren(holding("span", "u-lines", segs));
               // The browser cuts a long name: the title keeps it whole.
               node.title = textOf(whole);
+              return node;
+            }
+            for (const seg of segs) {
+              const part = span(seg);
+              // app.css keeps a drawn run to its cells in any font.
+              if (seg.slice(2).includes("drawn")) part.style.width = `${seg[0].length}ch`;
+              node.append(part);
             }
             return node;
           }),

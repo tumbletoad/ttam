@@ -24,8 +24,7 @@ class Element {
     this.title = "";
     this.hidden = false;
     /** @type {Record<string, string>} */
-    const drawn = {};
-    this.style = { drawn, setProperty: (/** @type {string} */ name, /** @type {string} */ value) => void (drawn[name] = value) };
+    this.style = {};
     /** @type {Record<string, string | undefined>} */
     this.dataset = new Proxy(
       {},
@@ -712,9 +711,9 @@ test("RESOURCES names its columns, says which one sorts it, and keeps the lines 
   assert.equal(at.resources.children.length, 16);
   assert.deepEqual(first?.children.map((cell) => cell.textContent), ["23.4%", "━━━━━━━━━━  61%", "412M", "▂▂▃▆▅▄▆█▆▅▄▅", "40.0%", "41230", "⠹ working  26m", "Claude", "ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout"]);
   assert.deepEqual([first?.children[8]?.attributes["scope"], first?.children[8]?.title], ["row", "ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout  ~/.t3/worktrees/ttam/t3-5e1f0c2d"]);
-  // A drawn run says how many cells it has, for app.css to give it those in any font.
-  const cellsOf = (/** @type {number} */ index) => first?.children[index]?.children.map((part) => part.style.drawn["--cells"]);
-  assert.deepEqual([cellsOf(1), cellsOf(3), cellsOf(6)], [["6", "4", undefined], Array(12).fill("1"), ["1", undefined]]);
+  // A drawn run has its cells in any font.
+  const widths = (/** @type {number} */ index) => first?.children[index]?.children.map((part) => part.style["width"]);
+  assert.deepEqual([widths(1), widths(3), widths(6)], [["6ch", "4ch", undefined], Array(12).fill("1ch"), ["1ch", undefined]]);
   show(START_MS, 2);
   assert.deepEqual([at.resources.children[0], at.resources.children[1]], [head, first]);
   show(START_MS, 3, NOTHING, new Set(), "mem");

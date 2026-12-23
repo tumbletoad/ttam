@@ -1013,7 +1013,7 @@ async function changed(tab, dir) {
       const [head, ...rows] = [...document.querySelectorAll("#resources tr")].map((row) => [...row.children].filter((cell) => cell.checkVisibility()));
       const id = (cell) => cell.classList[1].slice(2);
       const cut = [head, ...rows].flat().filter((cell) => id(cell) !== "name" && cell.scrollWidth > cell.clientWidth + (cell.scope === "col" ? ${CELL} : 1)).map((cell) => cell.textContent);
-      const moved = [...document.querySelectorAll("#resources [aria-hidden]")].filter((run) => run.checkVisibility() && Math.abs(run.getBoundingClientRect().width / ${CELL} - Number(run.style.getPropertyValue("--cells") || NaN)) > 0.1).map((run) => run.textContent);
+      const moved = [...document.querySelectorAll("#resources [aria-hidden]")].filter((run) => run.checkVisibility() && Math.abs(run.getBoundingClientRect().width / ${CELL} - parseFloat(run.style.width)) > 0.1).map((run) => run.textContent);
       sheet.deleteRule(wider);
       return { columns: head.map(id).join(" "), rows: rows.length, same: rows.every((row) => row.length === head.length), cut: [...cut, ...moved], name: head.at(-1).getBoundingClientRect().width / ${CELL} };
     })()`);
