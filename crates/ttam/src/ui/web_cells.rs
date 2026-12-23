@@ -121,7 +121,7 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
         .cols
         .iter()
         .map(|&(col, width)| {
-            let (_, align) = column_header(col, width, plan.state_word);
+            let (_, align) = column_header(col, width, plan.state);
             json!({ "id": col_id(col), "align": align_id(align) })
         })
         .collect();
@@ -468,7 +468,7 @@ fn bare() -> Snapshot {
 type Set = Box<dyn Fn(&mut Agent, &mut ResourceUsage)>;
 
 /// Rows copied from the demo's `template`, each in a process of its own with
-/// the CPU and memory `set` gives it.
+/// the CPU, the memory and the time in its state that `set` gives it.
 fn rows_like(template: &str, rows: Vec<(String, Set)>) -> Snapshot {
     let mut s = snapshot_at(NOW);
     let base = agent(&mut s, template).clone();
@@ -494,6 +494,7 @@ fn rows_like(template: &str, rows: Vec<(String, Set)>) -> Snapshot {
         a.agent_type = None;
         a.started_at_ms = Some(NOW - 3_600_000);
         a.last_activity_ms = Some(NOW - 30_000);
+        a.activity_since_ms = None;
         set(&mut a, &mut r);
         s.agents.push(a);
         s.resources.push(r);
@@ -508,9 +509,11 @@ fn edges() -> Snapshot {
     let ago = |ms: u64| NOW - ms;
     let mut rows: Vec<(String, Set)> = vec![
         (
+            // Carries a state of a later build, which can date it.
             "edge-thinking".into(),
             Box::new(move |a, _| {
                 a.activity = Activity::Unknown;
+                a.activity_since_ms = Some(ago(60_000));
                 a.liveness = Liveness::Reported;
                 a.last_activity_ms = Some(ago(QUIET_AFTER_MS));
             }),
@@ -527,6 +530,7 @@ fn edges() -> Snapshot {
             "edge-working-quiet".into(),
             Box::new(move |a, _| {
                 a.activity = Activity::Working;
+                a.activity_since_ms = Some(ago(QUIET_AFTER_MS));
                 a.liveness = Liveness::Reported;
                 a.last_activity_ms = Some(ago(QUIET_AFTER_MS));
             }),
@@ -570,6 +574,28 @@ fn edges() -> Snapshot {
             a.started_at_ms = Some(ago(1_000 * 86_400_000));
         }),
     ));
+    // STATE's time at each step, beside words of each length, as wide as its
+    // widest, and none beside a state that LAST ACTIVITY dates.
+    let since: [(Activity, u64); 9] = [
+        (Activity::Working, 59_999),
+        (Activity::Waiting, 60_000),
+        (Activity::Shell, 3_599_999),
+        (Activity::Working, 3_600_000),
+        (Activity::Waiting, 86_399_999),
+        (Activity::Shell, 86_400_000),
+        (Activity::Working, 100 * 86_400_000),
+        (Activity::Idle, 60_000),
+        (Activity::Suspended, 60_000),
+    ];
+    for (n, (activity, ms)) in since.into_iter().enumerate() {
+        rows.push((
+            format!("edge-since-{n}"),
+            Box::new(move |a, _| {
+                a.activity = activity;
+                a.activity_since_ms = Some(ago(ms));
+            }),
+        ));
+    }
     // CONTEXT at each rounding of its share, its colour and its meter, with
     // token counts and output deltas at each unit's edge.
     let contexts: [(u64, u64, u64); 14] = [

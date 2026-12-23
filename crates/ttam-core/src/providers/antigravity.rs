@@ -1425,6 +1425,7 @@ impl AntigravityCollector {
                 shared_with: None,
                 activity: Activity::Unknown,
                 activity_source: String::new(),
+                activity_since_ms: None,
                 evidence: owner.evidence.clone(),
                 // An ACP server's folder is its host's, not its sessions'.
                 project: summary

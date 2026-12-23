@@ -2,7 +2,7 @@
 // detail_sections): its identity, its activity, and its resources and usage,
 // each a list of labelled values in a role.
 import { age, bytes, clean, cpuText, fixed, outTokens, plural, seg, shortPath, surfaceText, takeWidth, tokens, toolLabel, trim, truncate, width } from "./cells.js";
-import { SHOWN } from "./agents.js";
+import { SHOWN, stateText } from "./agents.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./agents.js").Table} Table */
@@ -61,9 +61,9 @@ export function detailSections(table, index, setup, atMs) {
   identity.push(["evidence", clean(agent.evidence), "subtle"]);
 
   const shown = /** @type {import("./agents.js").Shown} */ (table.shown[index]);
-  const { label, role } = SHOWN[shown];
+  const { role } = SHOWN[shown];
   /** @type {Field[]} */
-  const activity = [["state", shown === "quiet" ? `quiet · reported ${agent.activity} with no activity for ${Math.round(setup.quiet_after_ms / 60_000)} min` : label, role]];
+  const activity = [["state", shown === "quiet" ? `quiet · reported ${agent.activity} with no activity for ${Math.round(setup.quiet_after_ms / 60_000)} min` : stateText(shown, agent, atMs), role]];
   activity.push(["source", clean(agent.activity_source), "subtle"]);
   const { last_activity_ms: at, last_tool: tool } = agent;
   activity.push(["last", at !== null && tool !== null ? `${ago(at)} · ${toolLabel(tool)}` : at !== null ? ago(at) : tool !== null ? toolLabel(tool) : "—", "text"]);
