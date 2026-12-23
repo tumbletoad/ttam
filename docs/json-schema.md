@@ -303,9 +303,11 @@ collections: it never alters what a collection read. So the last stretch can beg
 most 100 stretches: the oldest go first. The first collection of a run gives one.
 
 If two collections both see `waiting`, the provider may date the second question after
-the last collection that saw the first. With dates for both, TTAM marks the intervening
-time `unknown` and starts another `waiting` stretch at the new date. That question also
-counts as entering `waiting` for `events`.
+the last collection that saw the first. With dates for both, TTAM starts another
+`waiting` stretch at the new date. If the first stretch began at that last collection,
+it keeps that one millisecond. Any remaining time in between is `unknown`. Two
+`waiting` stretches can therefore be adjacent. The second question also counts as
+entering `waiting` for `events`.
 
 **`surface`** by provider:
 
