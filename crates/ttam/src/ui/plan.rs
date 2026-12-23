@@ -624,15 +624,20 @@ pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -
 }
 
 /// `, +18.0% in 48m`: how much of a window was used since the reading of
-/// the last hour beside it, nothing without one.
+/// the last hour beside it, nothing without one. Rounding makes it neither
+/// nothing nor all of the window.
 fn recent_use(window: &UsageWindow) -> String {
-    window.earlier.map_or_else(String::new, |earlier| {
-        format!(
-            ", +{:.1}% in {}",
-            (window.used_percent - earlier.used_percent).max(0.0),
-            age(window.observed_at_ms.saturating_sub(earlier.observed_at_ms))
-        )
-    })
+    let Some(earlier) = window.earlier else {
+        return String::new();
+    };
+    let gained = (window.used_percent - earlier.used_percent).max(0.0);
+    let said = match format!("{gained:.1}").as_str() {
+        "0.0" if gained > SHARE_ERROR => "under 0.1%".into(),
+        "100.0" if gained < 100.0 - SHARE_ERROR => "over 99.9%".into(),
+        gained => format!("+{gained}%"),
+    };
+    let over = window.observed_at_ms.saturating_sub(earlier.observed_at_ms);
+    format!(", {said} in {}", age(over))
 }
 
 /// Whether nothing is left of a running window: its provider says it is

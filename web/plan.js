@@ -454,11 +454,13 @@ function runsOut(entry, window, atMs) {
   return entry.windows.some(stops) ? null : { at, over };
 }
 
-/** `, +18.0% in 48m`: how much was used since the reading of the last hour (crates/ttam/src/ui/plan.rs, recent_use). @param {UsageWindow} window */
+/** `, +18.0% in 48m`: how much was used since the reading of the last hour, never rounded to nothing or all (crates/ttam/src/ui/plan.rs, recent_use). @param {UsageWindow} window */
 function recentUse(window) {
   if (window.earlier === null) return "";
   const gained = Math.max(window.used_percent - window.earlier.used_percent, 0);
-  return `, +${fixed(gained, 1)}% in ${age(window.observed_at_ms - window.earlier.observed_at_ms)}`;
+  const percent = fixed(gained, 1);
+  const said = percent === "0.0" && gained > SHARE_ERROR ? "under 0.1%" : percent === "100.0" && gained < 100 - SHARE_ERROR ? "over 99.9%" : `+${percent}%`;
+  return `, ${said} in ${age(window.observed_at_ms - window.earlier.observed_at_ms)}`;
 }
 
 /** Whether nothing is left of a running window. @param {UsageWindow} window @param {number} atMs */

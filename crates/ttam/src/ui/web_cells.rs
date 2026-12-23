@@ -928,6 +928,11 @@ fn usage_states() -> Snapshot {
         used_percent: (1.0 - 0.048) * 100.0,
         observed_at_ms: ago(15 * MIN + 2_000),
     });
+    // Some use in the last hour, though it rounds to none.
+    lagging.windows[0].earlier = Some(EarlierShare {
+        used_percent: 39.96,
+        observed_at_ms: ago(30 * MIN + 2_000),
+    });
     lagging.plan = Some("max".into());
     lagging.status.live = true;
     let resets = |available, next_expires_at_ms, read| Resets {
@@ -993,6 +998,11 @@ fn usage_states() -> Snapshot {
             window(None, 80.0, 10_080, ahead(30 * HOUR), ago(HOUR)),
         ],
     );
+    // Not all of it, though it rounds to that.
+    limited.windows[0].earlier = Some(EarlierShare {
+        used_percent: 0.02,
+        observed_at_ms: ago(HOUR + 40 * MIN),
+    });
     limited.status.limited = Some("five_hour".into());
     limited.plan = Some("Team annual prepaid".into());
     limited.status.credits = Some(Credits {
