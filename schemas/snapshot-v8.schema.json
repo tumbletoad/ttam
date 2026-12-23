@@ -401,7 +401,7 @@
     "UsageWindow": {
       "type": "object",
       "description": "One limit on an account's plan usage: on the whole account, or on the part its scope names.",
-      "required": ["scope", "kind", "label", "used_percent", "window_minutes", "resets_at_ms", "limited", "observed_at_ms"],
+      "required": ["scope", "kind", "label", "used_percent", "window_minutes", "resets_at_ms", "limited", "observed_at_ms", "earlier"],
       "properties": {
         "scope": {
           "type": ["string", "null"],
@@ -429,7 +429,19 @@
         "observed_at_ms": {
           "$ref": "#/$defs/SafeUInt",
           "description": "When this window was read. Can be older than the account's observed_at_ms."
+        },
+        "earlier": {
+          "anyOf": [{ "$ref": "#/$defs/EarlierShare" }, { "type": "null" }],
+          "description": "The oldest reading of the last hour that this TTAM took of the same window, 15 minutes or more before observed_at_ms: how fast the window filled since then. null when it took none, as in one-shot output, after a reset of the usage, for a window without resets_at_ms and for a sign-in TTAM cannot tell."
         }
+      }
+    },
+    "EarlierShare": {
+      "type": "object",
+      "required": ["used_percent", "observed_at_ms"],
+      "properties": {
+        "used_percent": { "type": "number", "description": "Share of the window used then. Two sources can round one share differently, so it can be up to one point above the window's." },
+        "observed_at_ms": { "$ref": "#/$defs/SafeUInt" }
       }
     },
     "AccountUsage": {

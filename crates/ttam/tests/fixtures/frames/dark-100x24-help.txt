@@ -20,5 +20,5 @@
  │ p            show or hide PLAN, the account usage                                              │ 
  │ e            show or hide EVENTS                                                               │ 
  │ h            show or hide HELPERS, the helper processes                                        │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 77 ↓ ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 78 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  
