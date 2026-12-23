@@ -948,6 +948,11 @@ async function changed(tab, dir) {
   await resize(tab, 390, 844);
   await press(tab, "W");
   check(!(await evaluate(tab, pauses)), "and W closes it");
+  // The browser opens it itself on a click, and the page then draws the rows.
+  await click(tab, "#pauses-head");
+  const listed = await evaluate(tab, `document.querySelectorAll("#pauses tr").length`);
+  check((await evaluate(tab, pauses)) && listed > 1, `a click opens PAUSES with its rows (${listed} lines)`);
+  await click(tab, "#pauses-head");
 
   const cut = await evaluate(tab, `[...document.querySelectorAll("#helpers td")].filter((c) => c.scrollWidth > c.clientWidth + 1).length`);
   check(cut === 0, `390px: HELPERS wraps its labels and details rather than cut them (${cut} cut)`);

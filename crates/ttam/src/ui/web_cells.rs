@@ -358,7 +358,8 @@ fn pauses_value(view: &View<'_>, ctx: &ViewContext) -> Value {
 }
 
 /// Pauses of every kind: open and over, before the hour and at the scan, one
-/// that a gap ended, shorter than a second, and several at once.
+/// that a gap ended, shorter than a second, several at once, and three alike
+/// in length and end.
 fn paused() -> Snapshot {
     use Activity::{Idle, Suspended, Unknown, Waiting, Working};
     use ttam_core::model::Stretch;
@@ -368,8 +369,8 @@ fn paused() -> Snapshot {
         &[
             (4_000_000, Waiting),
             (3_000_000, Unknown),
-            (900_000, Waiting),
-            (600_000, Working),
+            (700_000, Waiting),
+            (400_000, Unknown),
         ],
         &[(5_000_000, Suspended)],
         &[
@@ -386,8 +387,13 @@ fn paused() -> Snapshot {
             (100_000, Idle),
         ],
         &[(60_000, Working), (0, Waiting)],
-        &[(3_600_000, Waiting), (3_600_000, Working)],
-        &[(700_000, Waiting), (400_000, Unknown)],
+        &[
+            (3_600_000, Waiting),
+            (3_600_000, Working),
+            (900_000, Waiting),
+            (600_000, Working),
+        ],
+        &[(700_000, Waiting), (400_000, Idle)],
     ];
     s.agents.truncate(states.len());
     for (agent, states) in s.agents.iter_mut().zip(states) {
