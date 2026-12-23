@@ -9,4 +9,4 @@
  ⠼ working     └─ Explore · Audit rende…   ━━━━━   64k   6%     1s  Read        
  ⠏ working        └─ scout · scan fixtu…   ━━━━━   18k   9%     1s  Grep        
  ◆ waiting     sdk-docs-6f                 ━━━━━  185k  18%    12m  playwright… 
- q quit  ↑↓ select  / filter  E events  u usage  s settings  ? help    ◐ 2 gaps 
+ q quit  ↑↓ select  w waiting  / filter  E events  s settings  ? help  ◐ 2 gaps 

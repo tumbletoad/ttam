@@ -7,7 +7,7 @@
 import { createDom } from "./dom.js";
 import * as end from "./end.js";
 import { startPage } from "./page.js";
-import { NOTHING, afterKey, afterPick, settle } from "./selection.js";
+import { NOTHING, afterKey, afterPick, nextWaiting, settle } from "./selection.js";
 import { present } from "./view.js";
 
 /** @typedef {import("./client.js").View} View */
@@ -22,6 +22,7 @@ function element(id) {
 const version = element("version");
 const status = element("status");
 const captured = element("captured");
+const notice = element("notice");
 const agents = element("agents");
 const pane = element("agents-pane");
 const draw = createDom(document, {
@@ -81,6 +82,8 @@ let held = null;
 let selection = NOTHING;
 /** @type {readonly string[]} */
 let ids = [];
+/** @type {readonly string[]} */
+let waiting = [];
 /** The PLAN blocks open to their account's details, by their keys. @type {Set<string>} */
 const open = new Set();
 
@@ -90,7 +93,7 @@ function render() {
   performance.clearMeasures("render");
   const began = performance.now();
   const text = present(held, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, hour.open);
-  ids = text.ids;
+  ({ ids, waiting } = text);
   const settled = settle(selection, ids);
   if (settled !== selection) {
     selection = settled;
@@ -100,6 +103,7 @@ function render() {
   status.dataset["status"] = text.state;
   write(status, text.status);
   write(captured, text.captured);
+  if (waiting.length > 0) write(notice, "");
   draw.render(text, selection, open);
   endActions.hidden = !held.actions || text.details === null;
   endForce.hidden = held.setup === null || !held.setup.graceful;
@@ -124,6 +128,22 @@ function choose(next) {
   render();
   if (moved && next.focus !== null) draw.row(next.focus)?.focus();
 }
+
+let noticeEnds = 0;
+// `w` works from anywhere on the page, as in the terminal, and says so where
+// no session waits.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "w" || event.altKey || event.ctrlKey || event.metaKey || dialog.open) return;
+  const next = nextWaiting(selection, ids, waiting);
+  if (next === null) {
+    write(notice, "No session is shown waiting.");
+    clearTimeout(noticeEnds);
+    noticeEnds = setTimeout(() => write(notice, ""), 5000);
+    return;
+  }
+  choose(next);
+  draw.row(next.focus)?.focus();
+});
 
 /** Gives `target` the focus again, or the page's start where it is gone or was nothing. @param {Element | null} target */
 function focusAgain(target) {

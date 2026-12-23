@@ -87,4 +87,4 @@
  │ 2h30  ▲  Claude · haiku-5.5·low · notes started                                                          │ 
  │ 2h40  ▲  Antigravity · gemini-4-pro · Fix the flaky upload test started                                  │ 
  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit   ↑↓  select   /  filter   p e h c  panes   E  events   u  usage   s  settings   ?  help  ◐ 2 gaps 
+  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  u usage  s settings  ? help      ◐ 2 gaps  
