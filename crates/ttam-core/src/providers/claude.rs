@@ -3902,7 +3902,7 @@ impl Stream {
     /// the start on the next cycle.
     fn bootstrap_search(
         &mut self,
-        file: &mut File,
+        file: &mut (impl Read + Seek),
         before: u64,
         budget: &mut TimedRead,
         out: &mut ProviderResult,
@@ -9289,6 +9289,45 @@ mod tests {
             assert_eq!(again.bytes_read(), 0);
             assert_eq!(stream.data().usage.context_tokens, Some(20));
         }
+    }
+
+    #[test]
+    fn a_replay_check_reads_the_first_skipped_record_but_not_earlier_history() {
+        use std::io::{self, Cursor};
+
+        struct Log {
+            bytes: Cursor<Vec<u8>>,
+            first_allowed: u64,
+        }
+        impl Seek for Log {
+            fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+                self.bytes.seek(pos)
+            }
+        }
+        impl Read for Log {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                assert!(self.bytes.position() >= self.first_allowed);
+                self.bytes.read(buf)
+            }
+        }
+
+        let prior = filler(1000, 40 * 1024);
+        let skipped = boundary(3000, 20) + &filler(1500, 24 * 1024).repeat(4);
+        let start = prior.len() as u64;
+        let before = start + skipped.len() as u64;
+        let mut file = Log {
+            first_allowed: start - 1, // The separating newline.
+            bytes: Cursor::new((prior + &skipped).into_bytes()),
+        };
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut out = ProviderResult::default();
+        stream.skip_history(start, before);
+        stream.record(sized_call("old", 100, 2000).as_bytes(), true, &mut out);
+        let complete = history_budget(0)
+            .history
+            .spend(|budget| stream.bootstrap_search(&mut file, before, budget, &mut out));
+        assert!(complete);
+        assert_eq!(stream.current_context().unwrap().tokens, 20);
     }
 
     #[test]
