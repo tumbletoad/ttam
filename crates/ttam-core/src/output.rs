@@ -4,10 +4,9 @@
 
 const MINUTE_MS: u64 = 60_000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;
-/// More than an hour of records in their order can need.
-const MAX_PARTS: usize = 256;
 
-/// Tokens written in one minute, or between two that are further apart.
+/// Tokens written in one minute, or in a gap: the time between two minutes
+/// further apart, when nobody knows where in it they were written.
 #[derive(Clone, Copy, Debug)]
 struct Part {
     from_ms: u64,
@@ -15,10 +14,44 @@ struct Part {
     tokens: u64,
 }
 
-/// What a session wrote in the hour before its newest record, in the order
-/// in which a reader found it.
+impl Part {
+    fn is_gap(&self) -> bool {
+        self.from_ms < self.to_ms
+    }
+}
+
+/// Each minute once, and gaps that do not overlap, so an hour has few.
 #[derive(Clone, Debug, Default)]
-pub struct Written(Vec<Part>);
+struct Parts(Vec<Part>);
+
+impl Parts {
+    /// Add `part` to the known one of its minute, or make it one gap with
+    /// those that it overlaps. It is the last then.
+    fn add(&mut self, mut part: Part) {
+        if part.tokens == 0 {
+            return;
+        }
+        self.0.retain(|known| {
+            let apart = if part.is_gap() && known.is_gap() {
+                known.to_ms <= part.from_ms || part.to_ms <= known.from_ms
+            } else {
+                (known.from_ms, known.to_ms) != (part.from_ms, part.to_ms)
+            };
+            if !apart {
+                part.from_ms = part.from_ms.min(known.from_ms);
+                part.to_ms = part.to_ms.max(known.to_ms);
+                part.tokens = part.tokens.saturating_add(known.tokens);
+            }
+            apart
+        });
+        self.0.push(part);
+    }
+}
+
+/// What a session wrote in the hour before its newest record, the newest
+/// last.
+#[derive(Clone, Debug, Default)]
+pub struct Written(Parts);
 
 impl Written {
     /// Add the `tokens` that a record of `at_ms` reports.
@@ -31,16 +64,14 @@ impl Written {
     pub(crate) fn add_between(&mut self, from_ms: u64, to_ms: u64, tokens: u64) {
         let (from_ms, to_ms) = (minute(from_ms.min(to_ms)), minute(to_ms));
         let near = to_ms - from_ms <= MINUTE_MS;
-        let part = Part {
+        self.0.add(Part {
             from_ms,
             to_ms: if near { from_ms } else { to_ms },
             tokens,
-        };
-        let last = self.0.len().saturating_sub(1);
-        add(&mut self.0, last, part);
-        let over = self.0.iter().take_while(|part| is_over(part.to_ms, to_ms));
-        let over = over.count().max(self.0.len().saturating_sub(MAX_PARTS));
-        self.0.drain(..over);
+        });
+        // The clock can have gone back.
+        let parts = &mut self.0.0;
+        parts.retain(|part| !is_over(part.to_ms, to_ms) && !is_over(to_ms, part.to_ms));
     }
 }
 
@@ -52,7 +83,7 @@ pub(crate) struct Output {
     /// When a pass first read it, or the count of a subagent that ended.
     since_ms: Option<u64>,
     /// With what its subagents wrote that ended.
-    parts: Vec<Part>,
+    parts: Parts,
 }
 
 impl Output {
@@ -64,16 +95,16 @@ impl Output {
             // A row that begins again counts from zero.
             let mut new = count.checked_sub(before).unwrap_or(count);
             // The rest is older than the hour of its reader.
-            for part in written.0.iter().rev() {
+            for part in written.0.0.iter().rev() {
                 let tokens = part.tokens.min(new);
                 new -= tokens;
-                add(&mut self.parts, 0, Part { tokens, ..*part });
+                self.parts.add(Part { tokens, ..*part });
             }
             self.since_ms = earlier(self.since_ms, Some(at_ms));
         }
         // The clock can have gone back.
-        self.parts
-            .retain(|part| part.from_ms <= at_ms && !is_over(part.to_ms, at_ms));
+        let parts = &mut self.parts.0;
+        parts.retain(|part| part.from_ms <= at_ms && !is_over(part.to_ms, at_ms));
     }
 
     /// Go on in a new process, whose count is another one.
@@ -86,26 +117,15 @@ impl Output {
 
     /// Take over what a subagent that ended wrote.
     pub(crate) fn absorb(&mut self, ended: &Self) {
-        for part in &ended.parts {
-            add(&mut self.parts, 0, *part);
+        for part in &ended.parts.0 {
+            self.parts.add(*part);
         }
         self.since_ms = earlier(self.since_ms, ended.since_ms);
     }
 
-    /// Since when the hour before `at_ms` can be counted, if not from its
-    /// begin. Nobody knows what of a part that is only partly in the hour
-    /// belongs to it, so the hour begins after that.
-    pub(crate) fn hour_from(&self, at_ms: u64) -> Option<u64> {
-        let over = self
-            .parts
-            .iter()
-            .filter(|part| is_over(part.from_ms, at_ms));
-        over.map(|part| part.to_ms).max()
-    }
-
     /// Its part of an hour's sum, which counts from `from_ms`.
     pub(crate) fn hour(&self, from_ms: u64) -> Hour {
-        let counted = self.parts.iter().filter(|part| part.from_ms >= from_ms);
+        let counted = self.parts.0.iter().filter(|part| part.from_ms >= from_ms);
         Hour {
             tokens: counted.fold(0, |sum, part| sum.saturating_add(part.tokens)),
             since_ms: self.since_ms.map(|since_ms| since_ms.max(from_ms)),
@@ -116,6 +136,21 @@ impl Output {
     pub(crate) fn is_read(&self) -> bool {
         self.count.is_some()
     }
+}
+
+/// Since when the hour before `at_ms` can be counted for all `rows`, if not
+/// from its begin. Nobody knows what of a gap that is only partly in the hour
+/// belongs to it, so the hour begins after that. Gaps that overlap, of any
+/// rows, are joined first, so that it begins in none.
+pub(crate) fn hour_from<'a>(rows: impl Iterator<Item = &'a Output>, at_ms: u64) -> Option<u64> {
+    let mut gaps = Parts::default();
+    for part in rows.flat_map(|row| &row.parts.0) {
+        if part.is_gap() {
+            gaps.add(*part);
+        }
+    }
+    let begun = gaps.0.iter().filter(|gap| is_over(gap.from_ms, at_ms));
+    begun.map(|gap| gap.to_ms).max()
 }
 
 /// The tokens of the last hour, to the minute, of one or more rows.
@@ -130,18 +165,6 @@ impl Hour {
     pub(crate) fn add(&mut self, other: Self) {
         self.tokens = self.tokens.saturating_add(other.tokens);
         self.since_ms = earlier(self.since_ms, other.since_ms);
-    }
-}
-
-/// Add `part` to the one of `parts` from `index` on with the same time.
-fn add(parts: &mut Vec<Part>, index: usize, part: Part) {
-    if part.tokens == 0 {
-        return;
-    }
-    let time = |part: &Part| (part.from_ms, part.to_ms);
-    match parts[index..].iter_mut().find(|p| time(p) == time(&part)) {
-        Some(known) => known.tokens = known.tokens.saturating_add(part.tokens),
-        None => parts.push(part),
     }
 }
 
@@ -170,7 +193,7 @@ pub(crate) mod tests {
             let mut row = Output::default();
             row.read(Some(0), &Self::default(), 0);
             row.read(Some(u64::MAX), self, at_ms);
-            let from_ms = row.hour_from(at_ms);
+            let from_ms = hour_from([&row].into_iter(), at_ms);
             let ago = from_ms.map(|from_ms| (at_ms - from_ms) / MINUTE_MS);
             (row.hour(from_ms.unwrap_or(0)).tokens, ago)
         }
@@ -237,7 +260,7 @@ pub(crate) mod tests {
                 last_ms = minute * MIN;
                 row.read(count, &written, last_ms);
             }
-            let from_ms = row.hour_from(last_ms);
+            let from_ms = hour_from([&row].into_iter(), last_ms);
             assert_eq!(from_ms, from.map(|from| from * MIN), "{passes:?}");
             let hour = row.hour(from_ms.unwrap_or(0));
             assert_eq!(hour.tokens, tokens, "{passes:?}");
@@ -252,12 +275,39 @@ pub(crate) mod tests {
             written.add(minute * MIN, 1);
             written.add(minute * MIN + 59_999, 1);
         }
-        assert_eq!(written.0.len(), 61);
+        assert_eq!(written.0.0.len(), 61);
         assert_eq!(written.hour(499 * MIN), (122, None));
-        // Records whose times go back and forth are bounded too.
-        for n in 0..5_000 {
-            written.add((499 - n % 2) * MIN, 1);
+        // Those of a clock that goes back are bounded too.
+        for minute in (0..499).rev() {
+            written.add(minute * MIN, 1);
         }
-        assert_eq!(written.0.len(), MAX_PARTS);
+        assert_eq!(written.0.0.len(), 61);
+    }
+
+    /// Gaps that overlap are one, whose tokens count while all of it is in
+    /// the hour. So a row with many subagents keeps few, and no other gap is
+    /// partly in an hour that begins after one.
+    #[test]
+    fn gaps_that_overlap_are_one() {
+        let minutes = |all: std::ops::Range<u64>| all.map(|minute| minute * MIN);
+        let pairs = minutes(0..24).flat_map(|from| minutes(30..43).map(move |to| (from, to)));
+        let chain = minutes(0..40).map(|from| (from, from + 3 * MIN));
+        for (gaps, tokens) in [(pairs.collect::<Vec<_>>(), 312), (chain.collect(), 40)] {
+            let mut row = Output::default();
+            for (from_ms, to_ms) in gaps {
+                let mut ended = Output::default();
+                let mut written = Written::default();
+                written.add_between(from_ms, to_ms, 1);
+                ended.read(Some(0), &Written::default(), 0);
+                ended.read(Some(1), &written, 43 * MIN);
+                row.absorb(&ended);
+            }
+            assert_eq!(row.parts.0.len(), 1);
+            for (minute, from, tokens) in [(60, None, tokens), (61, Some(42), 0)] {
+                let from_ms = hour_from([&row].into_iter(), minute * MIN);
+                assert_eq!(from_ms, from.map(|from| from * MIN));
+                assert_eq!(row.hour(from_ms.unwrap_or(0)).tokens, tokens);
+            }
+        }
     }
 }

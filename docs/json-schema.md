@@ -378,7 +378,8 @@ time since `output_counted_since_ms`: that of the row or of the subagent that wa
 The provider's records say when the tokens were written, however late a pass reads them. Only a
 Codex session that recorded more between two passes than TTAM reads back leaves a time in which
 nobody can place them. They count while all of that time is in the hour. After that the hour of
-every row begins at its end, and `output_counted_since_ms` says so.
+every row begins at its end, and `output_counted_since_ms` says so. Such times of several sessions
+that overlap are one.
 
 ### Helper
 

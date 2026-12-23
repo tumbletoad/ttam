@@ -1,5 +1,5 @@
 use crate::live_usage::{Admission, Starts, Working};
-use crate::output::{Hour, Output, Written};
+use crate::output::{Hour, Output, Written, hour_from};
 use crate::pace::Paces;
 use crate::providers::t3_code::{Delegates, GRACE, Paused, T3Code, Thread, Waiting, may_be_hosted};
 use crate::watch::Subject;
@@ -946,10 +946,8 @@ impl History {
                 current.entry(id).or_insert(seen);
             }
         }
-        let from_ms = current
-            .values()
-            .filter_map(|seen| seen.output.hour_from(at_ms));
-        self.hour_from_ms = from_ms.max().unwrap_or(0);
+        let outputs = current.values().map(|seen| &seen.output);
+        self.hour_from_ms = hour_from(outputs, at_ms).unwrap_or(0);
         self.events.truncate(30);
         self.rows = Some(current);
     }
@@ -4361,14 +4359,15 @@ mod tests {
     }
 
     /// Where the records of one row do not say when it wrote something that
-    /// is partly in the hour, the hour of every row begins after that.
+    /// is partly in the hour, the hour of every row begins after that, and
+    /// after what another row wrote at a time not known that overlaps it.
     #[test]
     fn the_hour_of_all_rows_begins_after_a_time_that_nobody_can_place() {
         use crate::kill::test_support::{NOW, row};
         let at = |minute: u64| NOW + minute * 60_000;
         let mut history = History::default();
         let mut told = Vec::new();
-        for (minute, a, b) in [(0, 0, 0), (45, 9, 50), (70, 9, 50)] {
+        for (minute, a, b) in [(0, 0, 0), (50, 16, 50), (70, 16, 50)] {
             let new = |id: &str, count| {
                 let mut row = row(id, id, 30, None, RowKind::Session);
                 row.usage.output_since_start = Some(count);
@@ -4377,6 +4376,8 @@ mod tests {
             let mut rows = [new("a", a), new("b", b)];
             rows[0].usage.output_written.add(at(5), 7);
             rows[0].usage.output_written.add(at(44), 2);
+            rows[0].usage.output_written.add_between(at(30), at(48), 3);
+            rows[0].usage.output_written.add(at(49), 4);
             rows[1].usage.output_written.add_between(at(0), at(40), 50);
             let (held, idle) = (Held::default(), Paused::default());
             history.observe(&rows, at(minute), false, &held, &idle);
@@ -4390,8 +4391,8 @@ mod tests {
             told.push(rows.each_ref().map(hour));
         }
         let hour = |tokens, minute| (Some(tokens), Some(at(minute)));
-        assert_eq!(told[1], [hour(9, 0), hour(50, 0)]);
-        assert_eq!(told[2], [hour(2, 40), hour(0, 40)]);
+        assert_eq!(told[1], [hour(16, 0), hour(50, 0)]);
+        assert_eq!(told[2], [hour(4, 48), hour(0, 48)]);
     }
 
     #[test]

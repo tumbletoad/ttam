@@ -3017,7 +3017,8 @@ mod tests {
             let result = collector.collect(home, std::slice::from_ref(&fixture.process), owners);
             let usage = &result.agents[0].usage;
             row.read(usage.output_since_start, &usage.output_written, at(time));
-            let hour = row.hour(row.hour_from(at(time)).unwrap_or(0));
+            let from_ms = crate::output::hour_from([&row].into_iter(), at(time));
+            let hour = row.hour(from_ms.unwrap_or(0));
             (hour.tokens, hour.since_ms)
         };
         fs::write(&path, rollout_with_tokens(&date("06:20:00"), 42, 500)).unwrap();
