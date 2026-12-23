@@ -25,7 +25,7 @@ use ratatui::{
 };
 use serde::Serialize;
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     io::{self, IsTerminal, Write},
     panic::{self, AssertUnwindSafe, PanicHookInfo},
     sync::{
@@ -48,6 +48,7 @@ mod blocks;
 mod columns;
 mod pauses;
 mod plan;
+mod project;
 mod resources;
 mod settings;
 mod timeline;
@@ -56,7 +57,7 @@ mod title;
 #[cfg(test)]
 mod web_cells;
 #[cfg(test)]
-use columns::{COLUMN_ORDER, PROJECT_MAX};
+use columns::COLUMN_ORDER;
 use columns::{Col, ColumnPlan, CtxMode, StateMode, ctx_width, plan_columns};
 pub use plan::format_usage;
 use plan::{Form, GroupUsage, accounts, source_name, usage_detail_lines};
@@ -3350,53 +3351,6 @@ fn short_path(path: &str, home: Option<&str>, width: usize) -> String {
     cut_path(&path, width)
 }
 
-/// The end of a folder's path that no other of the table's `folders` has: its
-/// name, or with parents where two have the same.
-fn folder_name<'a>(path: &'a str, folders: &BTreeSet<String>) -> &'a str {
-    let path = path.trim_end_matches(['/', '\\']);
-    let shared = |end: &str| {
-        folders
-            .iter()
-            .any(|other| other != path && other.ends_with(end))
-    };
-    let mut ends = path.rmatch_indices(['/', '\\']);
-    let own = ends.find(|&(at, _)| !shared(&path[at..]));
-    own.map_or(path, |(at, _)| &path[at + 1..])
-}
-
-/// The least cells of a branch that is not whole. PROJECT has them and as many
-/// for the folder in its [`columns::PROJECT_MAX`].
-const BRANCH_MIN: usize = 9;
-
-/// A folder and its branch in at most `width` cells with the space between
-/// them. Where the whole path does not fit, the folder has its `name` alone.
-/// Then neither gets less than half for the other: a worktree's folder can
-/// have a long name. A branch with too few cells to know it is not shown.
-fn project_text(path: &str, name: &str, branch: &str, width: usize) -> (String, String) {
-    let room = width.saturating_sub(1);
-    let cells = room.saturating_sub(tw(name)).max(room / 2);
-    if cells < tw(&clean(branch)).min(BRANCH_MIN) {
-        return (cut_path(path, width), String::new());
-    }
-    let branch = branch_text(branch, cells);
-    let room = room - tw(&branch);
-    let folder = match tw(path) <= room {
-        true => path.to_owned(),
-        false => cut_middle(name, room),
-    };
-    (folder, branch)
-}
-
-/// A branch in at most `width` cells, or its last part, `…/fix-login`, cut at
-/// its end if that is too long as well.
-fn branch_text(branch: &str, width: usize) -> String {
-    let branch = clean(branch);
-    match branch.rsplit_once('/') {
-        Some((_, last)) if tw(&branch) > width => truncate(&format!("…/{last}"), width),
-        _ => truncate(&branch, width),
-    }
-}
-
 /// A path in at most `width` cells. One that does not fit loses components
 /// from its middle, replaced by `…`: it keeps the first component (`~` or the
 /// root), then adds components from the start and from the end in turn while
@@ -6048,14 +6002,9 @@ fn cell(
             };
             let role = |role| t.s(if stopped { Role::Dim } else { role });
             let path = short_path(project, ctx.home.as_deref(), usize::MAX);
-            let Some(branch) = &agent.branch else {
-                let path = cut_path(&path, width);
-                return (vec![seg(path, role(Role::Soft))], Align::Left);
-            };
-            let name = folder_name(&path, &plan.folders);
-            let (path, branch) = project_text(&path, name, branch, width);
-            let mut segs = vec![seg(path, role(Role::Soft))];
-            if !branch.is_empty() {
+            let (folder, branch) = plan.folders.text(&path, agent.branch.as_deref(), width);
+            let mut segs = vec![seg(folder, role(Role::Soft))];
+            if let Some(branch) = branch {
                 segs.push(seg(" ", Style::default()));
                 segs.push(seg(branch, role(Role::Purple)));
             }
@@ -16437,92 +16386,61 @@ mod tests {
     }
 
     /// A branch has only the cells that every other text leaves, at any width.
-    /// Beside a short path it has a part of what the names would grow by, and
-    /// then too no column leaves for it.
     #[test]
-    fn a_branch_takes_no_cell_that_another_column_needs() {
+    fn a_branch_takes_no_cell_from_another_column() {
+        let mut s = ttam_core::demo::wide_at(NOW);
+        // Make MODEL compete with the branch for spare cells too.
+        s.agents[0].model = Some("local-reviewer-with-a-long-label".into());
+        let mut without = s.clone();
+        for agent in &mut without.agents {
+            agent.branch = None;
+        }
         let c = ctx(Palette::Dark, false);
-        for short in [false, true] {
-            let mut s = ttam_core::demo::wide_at(NOW);
-            // MODEL competes with the branch for spare cells too.
-            s.agents[0].model = Some("local-reviewer-with-a-long-label".into());
-            for agent in s.agents.iter_mut().filter(|_| short) {
-                agent.project = Some("~/app".into());
-            }
-            let mut without = s.clone();
-            for agent in &mut without.agents {
-                agent.branch = None;
-            }
-            let mut wider = 0;
-            for inner in 60..=330 {
-                let plan = |s| plan_columns(&View::build(s, "", NOW), &c, inner, 1);
-                let (with, without) = (plan(&s), plan(&without));
-                assert_eq!(with.cols.len(), without.cols.len(), "{inner}");
-                for ((col, width), (same, before)) in with.cols.iter().zip(&without.cols) {
-                    assert_eq!(col, same, "{inner}");
-                    match col {
-                        Col::Project => {
-                            assert!(width >= before, "{inner}");
-                            wider += usize::from(width > before);
-                        }
-                        Col::Agent if short => assert!(*width >= 22.min(*before), "{inner}"),
-                        _ if short => {}
-                        _ => assert_eq!(width, before, "{inner}: {col:?}"),
-                    }
+        let mut wider = 0;
+        for inner in 60..=330 {
+            let plan = |s| plan_columns(&View::build(s, "", NOW), &c, inner, 1);
+            let (with, without) = (plan(&s), plan(&without));
+            assert_eq!(with.cols.len(), without.cols.len(), "{inner}");
+            for ((col, width), (same, before)) in with.cols.iter().zip(&without.cols) {
+                assert_eq!(col, same, "{inner}");
+                if *col == Col::Project {
+                    assert!(width >= before, "{inner}");
+                    wider += usize::from(width > before);
+                } else {
+                    assert_eq!(width, before, "{inner}: {col:?}");
                 }
             }
-            assert!(wider > 0, "PROJECT grows for a branch");
         }
+        assert!(wider > 0, "PROJECT grows for a branch");
     }
 
-    #[test]
-    fn a_folder_gives_its_parents_up_for_its_branch() {
-        let paths = [
-            "~/Dev/api",
-            "~/Dev/app/web",
-            "~/Dev/firmware",
-            "~/Dev/shop/web",
-            "~/Dev/shop/web/docs",
-            "~/w/project-5a557ee-c1416",
-        ];
-        let folders = paths.map(str::to_owned).into();
-        for (index, branch, width, shown) in [
-            (0, "docs/openapi", 12, "~/Dev/api "),
-            (0, "docs/openapi", 22, "~/Dev/api docs/openapi"),
-            (0, "docs/openapi", 21, "api docs/openapi"),
-            (0, "docs/openapi", 15, "api …/openapi"),
-            (2, "fix/pairing-timeout", 19, "firmware …/pairing…"),
-            (4, "main", 19, "docs main"),
-            // Two folders with one name.
-            (1, "main", 17, "app/web main"),
-            (3, "main", 17, "shop/web main"),
-            // Neither takes more than half from the other.
-            (5, "fix/pairing", 19, "proj…1416 …/pairing"),
-            (5, "main", 19, "projec…e-c1416 main"),
-        ] {
-            let name = folder_name(paths[index], &folders);
-            let (path, branch) = project_text(paths[index], name, branch, width);
-            assert_eq!(format!("{path} {branch}"), shown, "{width}");
-        }
-        assert_eq!(folder_name("/", &folders), "");
-        assert_eq!(folder_name(r"C:\api\", &folders), "api");
-    }
-
-    /// A row with a branch has it whole, or its last part, or enough of that
-    /// to know it. Only a PROJECT narrowed to short paths can have no room.
+    /// A row with a branch has it whole, or its last part, or that in as many
+    /// cells as tell it. Only beside short paths, once every column that goes
+    /// before PROJECT has gone, it is a mark until the table is wide enough.
     #[test]
     fn a_branch_is_told_at_any_width() {
         let c = ctx(Palette::Dark, false);
-        let mut long = demo();
-        let mut short = demo();
-        for agent in &mut long.agents {
-            agent.project = Some(format!("/work/{}", "project-".repeat(8)));
+        let at = |folder: &dyn Fn(usize) -> String| {
+            let mut s = demo();
+            for (index, agent) in s.agents.iter_mut().enumerate() {
+                agent.project = Some(folder(index));
+            }
+            s
+        };
+        let mut wide = at(&|index| format!("~/文書/プロジェクト{index}"));
+        for agent in wide.agents.iter_mut().filter(|a| a.branch.is_some()) {
+            agent.branch = Some("task/a日本語文字列".into());
         }
-        for agent in &mut short.agents {
-            agent.project = Some("/a".into());
-        }
-        for s in [demo(), ttam_core::demo::wide_at(NOW), long, short] {
+        for s in [
+            demo(),
+            ttam_core::demo::wide_at(NOW),
+            at(&|index| format!("/work/{index}{}", "project-".repeat(8))),
+            at(&|index| format!("~/app{index}")),
+            at(&|_| "/a".into()),
+            wide,
+        ] {
             let view = View::build(&s, "", NOW);
+            let mut told = HashSet::new();
             for (spacing, inner) in (0..=2).flat_map(|s| (20..=360).map(move |w| (s, w))) {
                 let plan = plan_columns(&view, &c, inner, spacing);
                 let width = plan.width(Col::Project);
@@ -16536,19 +16454,47 @@ mod tests {
                         assert_eq!(said, None, "{inner} {spacing}");
                         continue;
                     };
-                    let Some(said) = said else {
-                        assert!(width < PROJECT_MAX, "{inner} {spacing}: {segs:?}");
+                    let said = said.unwrap_or_default();
+                    if said == "…" && !told.contains(&(row.index, spacing)) {
+                        assert!(
+                            plan.width(Col::Surface) == 0 && width < 19,
+                            "{inner} {spacing}"
+                        );
                         continue;
-                    };
-                    let part = said
-                        .strip_prefix('…')
-                        .is_some_and(|end| branch.ends_with(end));
+                    }
+                    told.insert((row.index, spacing));
+                    let part = said.strip_prefix('…').filter(|end| !end.is_empty());
+                    let part = part.is_some_and(|end| branch.ends_with(end));
+                    // A character of two cells can leave the ninth empty.
+                    let cells = 9 - usize::from(!said.is_ascii() && branch.contains('日'));
                     assert!(
-                        said == branch || part || tw(said) >= BRANCH_MIN,
-                        "{inner}: {segs:?}"
+                        said == branch || part || tw(said) >= cells,
+                        "{inner} {spacing}: {segs:?}"
                     );
                 }
             }
+        }
+    }
+
+    /// Beside short paths PROJECT has the cells its branches use, and no more.
+    #[test]
+    fn short_paths_leave_room_for_their_branches() {
+        let c = ctx(Palette::Dark, false);
+        for (branch, cells) in [
+            ("main", 10),
+            ("fix/pairing", 17),
+            ("feature/very-long-prefix/x", 9),
+            ("feature/very-long-name", 19),
+        ] {
+            let mut s = demo();
+            for agent in &mut s.agents {
+                agent.project = Some("~/app".into());
+                agent.branch = Some(branch.into());
+            }
+            let view = View::build(&s, "", NOW);
+            let plans = (60..=330).map(|inner| plan_columns(&view, &c, inner, 1));
+            let mut plans = plans.skip_while(|plan| plan.width(Col::Surface) == 0);
+            assert_eq!(plans.next().unwrap().width(Col::Project), cells, "{branch}");
         }
     }
 

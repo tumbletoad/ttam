@@ -79,8 +79,9 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
 - **PROJECT** is the folder the session runs in, and after it the Git branch that is checked out
   there: `~/Dev/api docs/openapi`. Where both do not fit, the folder has its name alone, with the
   parents that tell it from another folder in the table: `api docs/openapi`. Then the branch is its
-  last part, as in `api …/openapi`. DETAILS has both whole. A folder with nothing after it is on no
-  branch, as in the middle of a rebase, or TTAM cannot tell, or the column is too narrow.
+  last part, as in `api …/openapi`, or only `…` where the folder could not be told with it. DETAILS
+  has both whole. A folder with nothing after it is on no branch, as in the middle of a rebase, or
+  TTAM cannot tell.
 - **CONTEXT** shows the latest model call's footprint alongside the output since TTAM opened,
   for example `59k 6% +3.4k`. With a measured footprint but no known window the share is `?`
   and the meter, if shown, is dashed. A new turn can show `— +725` while context is unknown.

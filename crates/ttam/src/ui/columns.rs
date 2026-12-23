@@ -1,9 +1,9 @@
 //! Column widths and placement for the AGENTS table.
 
-use super::*;
+use super::{project::Folders, *};
 
 const AGENT_BASE: usize = 22;
-/// The cells that PROJECT gets before it shares what the table has to spare.
+/// The most cells PROJECT has before it shares what the table has to spare.
 pub(super) const PROJECT_MAX: usize = 19;
 
 /// Session table columns, in display order. Whatever the width, visible
@@ -45,6 +45,8 @@ pub(super) const COLUMN_ORDER: [Col; 11] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shrink {
     Drop(Col),
+    /// PROJECT loses the room it has beside short paths for their branches.
+    Branches,
     /// CONTEXT loses its output delta.
     ContextDelta,
     /// CONTEXT loses its meter.
@@ -59,13 +61,14 @@ enum Shrink {
 
 /// How the session table gives up width, first step first, until the rest
 /// fits. STATE and AGENT always stay.
-const SHRINK_ORDER: [Shrink; 14] = [
+const SHRINK_ORDER: [Shrink; 15] = [
     Shrink::Drop(Col::Pid),
     Shrink::Drop(Col::Up),
     Shrink::Drop(Col::Mem),
     // SURFACE goes before PROJECT and long before AGENT is narrowed: DETAILS
     // still names the surface.
     Shrink::Drop(Col::Surface),
+    Shrink::Branches,
     Shrink::Drop(Col::Project),
     Shrink::Drop(Col::Cpu),
     Shrink::Drop(Col::Model),
@@ -115,8 +118,8 @@ pub(super) struct ColumnPlan {
     pub(super) tool: bool,
     /// The cells of LAST's age.
     pub(super) last_age: usize,
-    /// The folders that PROJECT shows, without a separator at their end.
-    pub(super) folders: BTreeSet<String>,
+    /// The folders that PROJECT tells apart.
+    pub(super) folders: Folders,
     /// Cells between two columns: [`GAP`] plus the layout's spacing.
     pub(super) gap: usize,
     pub(super) hour: Option<timeline::Timeline>,
@@ -135,7 +138,7 @@ impl ColumnPlan {
         self.resize(Col::State, state.width());
     }
 
-    fn shrink(&mut self, inner: usize) {
+    fn shrink(&mut self, inner: usize, content: &Content) {
         for step in SHRINK_ORDER {
             let excess = self.end().saturating_sub(inner);
             // Borrow the state time from the name before giving up any
@@ -156,6 +159,7 @@ impl ColumnPlan {
                         self.resize(Col::Agent, AGENT_BASE);
                     }
                 }
+                Shrink::Branches => self.resize(Col::Project, content.paths()),
                 Shrink::ContextDelta => {
                     self.ctx.delta = false;
                     self.resize(Col::Context, ctx_width(self.ctx));
@@ -195,9 +199,7 @@ impl ColumnPlan {
         let path_need = if path == 0 {
             0
         } else {
-            // A short path shares with its branch.
-            let need = content.project.max(content.branch.min(PROJECT_MAX));
-            need.saturating_sub(path)
+            content.project.saturating_sub(path)
         };
         let (agent, project) = share_names(spare, content.agent.saturating_sub(name), path_need);
         self.resize(Col::Agent, name + agent);
@@ -268,7 +270,7 @@ struct Content {
     state_age: usize,
     agent: usize,
     project: usize,
-    folders: BTreeSet<String>,
+    folders: Folders,
     branch: usize,
     surface: usize,
     model: usize,
@@ -323,8 +325,7 @@ impl Content {
             if let Some(branch) = &agent.branch {
                 self.branch = self.branch.max(cells + 1 + tw(&clean(branch)));
             }
-            self.folders
-                .insert(path.trim_end_matches(['/', '\\']).to_owned());
+            self.folders.add(&path, agent.branch.as_deref());
         }
         if let Some(model) = &agent.model {
             self.model = self.model.max(tw(&model_text(agent, model)));
@@ -360,6 +361,11 @@ impl Content {
         }
     }
 
+    /// PROJECT's cells for its paths.
+    fn paths(&self) -> usize {
+        self.project.clamp(7, PROJECT_MAX)
+    }
+
     fn natural(&self, gap: usize) -> ColumnPlan {
         let state = StateMode::Age(self.state_age.max(3));
         let tool = self.tool > 0;
@@ -374,7 +380,12 @@ impl Content {
             Col::State => Some(state.width()),
             Col::Surface => (self.surface > 0).then_some(self.surface.max(4)),
             Col::Agent => Some(agent),
-            Col::Project => (self.project > 0).then_some(self.project.clamp(7, PROJECT_MAX)),
+            Col::Project => (self.project > 0).then(|| match self.paths() {
+                PROJECT_MAX => PROJECT_MAX,
+                // Room for the branches too, or they would leave where a
+                // wider table gets another column.
+                short => short.max(self.folders.least(PROJECT_MAX)),
+            }),
             Col::Model => (self.model > 0).then_some(self.model.clamp(5, 17)),
             Col::Context => self.has_context.then(|| ctx_width(self.ctx)),
             Col::Last => (last > 0).then_some(last),
@@ -393,7 +404,7 @@ impl Content {
             ctx: self.ctx,
             tool,
             last_age: self.last.max(AGE_MIN),
-            folders: BTreeSet::new(),
+            folders: Folders::default(),
             gap,
             hour: None,
         }
@@ -404,7 +415,6 @@ impl Content {
 /// The table gives up width by [`SHRINK_ORDER`] until the rest fits at its
 /// natural widths. Spare cells then go to AGENT and PROJECT, three parts to
 /// two, up to their longest value, then to the tool, model and branches.
-/// Beside short paths a branch has a part in PROJECT's share.
 pub(super) fn plan_columns(
     view: &View<'_>,
     ctx: &ViewContext,
@@ -413,7 +423,7 @@ pub(super) fn plan_columns(
 ) -> ColumnPlan {
     let content = Content::measure(view, ctx);
     let mut plan = content.natural(GAP + spacing);
-    plan.shrink(inner);
+    plan.shrink(inner, &content);
     plan.grow(inner, &content);
     plan.folders = content.folders;
     plan

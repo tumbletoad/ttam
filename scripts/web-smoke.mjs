@@ -774,17 +774,19 @@ const AGENTS_ROOM = `(() => {
   return short.length === 0 ? "ok" : short.slice(0, 4).join(" | ");
 })()`;
 
-/** Of each branch in AGENTS whether it and its path are whole, and what is wrong with their places, if anything: the branch follows the path within the cell, and one that is cut has at least half of the two. */
+/** Of each branch in AGENTS whether it and its path are whole, and what is wrong with their places, if anything: the branch follows the path within the cell, and where one is cut they fill the cell, the cut one at least half of it. */
 const BRANCHES = `(() => {
   const whole = (e) => e.scrollWidth <= e.clientWidth;
   return [...document.querySelectorAll("#agents .branch")].filter((e) => e.checkVisibility()).map((e) => {
     const path = e.previousElementSibling;
     const [cell, before, own] = [e.parentElement, path, e].map((box) => box.getBoundingClientRect());
+    const room = cell.width - parseFloat(getComputedStyle(e.parentElement).paddingInlineStart);
     const placed = before.right <= own.left + 0.5 && own.right <= cell.right + 0.5 && Math.abs(before.top - own.top) < 1;
-    const half = (before.width + own.width) / 2 - 0.5;
-    const right = placed && (whole(path) || before.width >= half) && (whole(e) || own.width >= half);
+    const cut = [[path, before], [e, own]].filter(([part]) => !whole(part));
+    const filled = cut.length === 0 || before.width + own.width >= room - 1;
+    const wrong = !placed || !filled || cut.some(([, r]) => r.width < room / 2 - 0.5);
     const box = (r) => [r.left, r.right, r.top].map((n) => n.toFixed(1)).join(" ");
-    return { whole: whole(path) && whole(e), wrong: right ? "" : "cell " + box(cell) + ", path " + box(before) + " for " + path.scrollWidth + ", branch " + box(own) + " for " + e.scrollWidth };
+    return { whole: cut.length === 0, wrong: wrong ? "cell " + box(cell) + ", path " + box(before) + " for " + path.scrollWidth + ", branch " + box(own) + " for " + e.scrollWidth : "" };
   });
 })()`;
 
