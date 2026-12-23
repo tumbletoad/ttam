@@ -64,22 +64,19 @@ fn hour(agent: &Agent, shown: Shown, end: u64) -> Vec<(Shown, u64, u64)> {
 /// The state that took most of each of `cells` equal parts of the hour
 /// before `end`, and none where TTAM knows of nothing.
 fn strip(hour: &[(Shown, u64, u64)], end: u64, cells: usize) -> Vec<Option<Shown>> {
-    let start = end.saturating_sub(HOUR_MS);
-    let part = HOUR_MS / cells as u64;
-    let mut spent = vec![[0; STATES.len()]; cells];
-    for &(shown, from, to) in hour {
-        let state = STATES.iter().position(|&state| state == shown);
-        let (first, last) = ((from - start) / part, (to - 1 - start) / part);
-        for cell in first..=last.min(cells as u64 - 1) {
-            let (begins, ends) = (start + cell * part, start + (cell + 1) * part);
-            spent[cell as usize][state.expect("every state")] += to.min(ends) - from.max(begins);
+    // Each edge is rounded by itself, so no part of the hour is left out.
+    let edge = |cell: usize| end.saturating_sub(HOUR_MS * (cells - cell) as u64 / cells as u64);
+    let most = |cell| {
+        let (begins, ends) = (edge(cell), edge(cell + 1));
+        let mut spent = STATES.map(|state| (state, 0));
+        for &(shown, from, to) in hour {
+            let state = spent.iter_mut().find(|(state, _)| *state == shown);
+            state.expect("every state").1 += to.min(ends).saturating_sub(from.max(begins));
         }
-    }
-    let most = |spent: [u64; STATES.len()]| {
-        let states = STATES.into_iter().zip(spent).filter(|(_, ms)| *ms > 0);
-        states.max_by_key(|(_, ms)| *ms).map(|(state, _)| state)
+        let some = spent.into_iter().filter(|(_, ms)| *ms > 0);
+        some.max_by_key(|(_, ms)| *ms).map(|(state, _)| state)
     };
-    spent.into_iter().map(most).collect()
+    (0..cells).map(most).collect()
 }
 
 fn time_in(hour: &[(Shown, u64, u64)], state: Shown) -> u64 {
@@ -431,6 +428,26 @@ mod tests {
             "60m            45m            30m            15m         now   WORKED   WAITED │";
         assert!(lines[1].ends_with(heads), "{}", lines[1]);
         assert!(lines[9].starts_with("╰ ▆ working   ◆ waiting   ▁ idle   ? unknown ─"));
+    }
+
+    /// Also where the hour does not divide by the cells: each millisecond is
+    /// in one of them, and the last one ends now.
+    #[test]
+    fn a_strip_of_any_length_shows_the_whole_hour() {
+        use Shown::{Idle, Waiting};
+        for cells in SHORTEST..=400 {
+            for ago in [1, 14, 20 * MIN, HOUR_MS] {
+                let strip = strip(&[(Waiting, NOW - ago, NOW - ago + 1)], NOW, cells);
+                let shown = strip.iter().filter(|cell| cell.is_some()).count();
+                assert_eq!(shown, 1, "{ago} ms ago in {cells} cells");
+                assert!(ago > 14 || strip[cells - 1] == Some(Waiting), "{cells}");
+            }
+        }
+        // Most of the last 138461 ms, by 15.
+        let from = NOW - 69_238;
+        let hour = [(Idle, NOW - HOUR_MS, from), (Waiting, from, NOW)];
+        let strip = strip(&hour, NOW, 26);
+        assert_eq!((strip[24], strip[25]), (Some(Idle), Some(Waiting)));
     }
 
     #[test]
