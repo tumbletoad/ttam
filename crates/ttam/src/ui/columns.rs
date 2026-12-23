@@ -1,7 +1,7 @@
 //! Column widths and placement for the AGENTS table.
 
 use super::{
-    project::{Folders, project_path},
+    project::{Folders, paths},
     *,
 };
 
@@ -49,8 +49,7 @@ pub(super) const COLUMN_ORDER: [Col; 11] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shrink {
     Drop(Col),
-    /// PROJECT loses the room it has beside short paths for their branches,
-    /// but not where those are all that tells two rows apart.
+    /// PROJECT loses the room it has beside short paths for their branches.
     Branches,
     /// CONTEXT loses its output delta.
     ContextDelta,
@@ -164,9 +163,7 @@ impl ColumnPlan {
                         self.resize(Col::Agent, AGENT_BASE);
                     }
                 }
-                Shrink::Branches => {
-                    self.resize(Col::Project, content.folders.room(content.paths()));
-                }
+                Shrink::Branches => self.resize(Col::Project, content.paths()),
                 Shrink::ContextDelta => {
                     self.ctx.delta = false;
                     self.resize(Col::Context, ctx_width(self.ctx));
@@ -277,6 +274,7 @@ struct Content {
     state_age: usize,
     agent: usize,
     project: usize,
+    own: usize,
     folders: Folders,
     branch: usize,
     surface: usize,
@@ -324,14 +322,15 @@ impl Content {
             self.surface = self.surface.max(tw(surface));
         }
         if row.depth == 0
-            && let Some(path) = project_path(agent, ctx)
+            && let Some([named, own]) = paths(agent, ctx)
         {
-            let cells = tw(&path);
+            let cells = tw(&named);
             self.project = self.project.max(cells);
+            self.own = self.own.max(tw(&own));
             if let Some(branch) = &agent.branch {
                 self.branch = self.branch.max(cells + 1 + tw(&clean(branch)));
             }
-            self.folders.add(&path, agent.branch.as_deref());
+            self.folders.add(agent, ctx);
         }
         if let Some(model) = &agent.model {
             self.model = self.model.max(tw(&model_text(agent, model)));
@@ -367,9 +366,9 @@ impl Content {
         }
     }
 
-    /// PROJECT's cells for its paths.
+    /// PROJECT's cells for its paths. A worktree can go by its own.
     fn paths(&self) -> usize {
-        self.project.clamp(7, PROJECT_MAX)
+        self.own.clamp(7, PROJECT_MAX)
     }
 
     fn natural(&self, gap: usize) -> ColumnPlan {

@@ -77,13 +77,12 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
   `app-server`, or `—` while unknown (see [Surface](#surface)). A subagent shows one only when it
   differs from its parent's. The column is left out when no row has a surface.
 - **PROJECT** is the folder the session runs in, and after it the Git branch that is checked out
-  there: `~/Dev/api docs/openapi`. A worktree on a branch goes by the repository it is of, whatever
-  its own folder is called. Where folder and branch do not both fit, the folder has its name alone,
-  with the parents that tell it from another folder in the table: `api docs/openapi`. Then the branch
-  is its last part, as in `api …/openapi`, or only `…` where the folder could not be told with it.
-  Two branches of one folder, as two worktrees have, read apart, or the column is left out. DETAILS
-  has all of them whole. A folder with nothing after it is on no branch, as in the middle of a
-  rebase, or TTAM cannot tell.
+  there: `~/Dev/api docs/openapi`. A worktree on a branch goes by the repository it is of, or by its
+  own folder where that branch would read like another one of the repository. Where folder and
+  branch do not both fit, the folder has its name alone, with the parents that tell it from another
+  folder in the table: `api docs/openapi`. Then the branch is its last part, as in `api …/openapi`,
+  or only `…` where the folder could not be told with it. DETAILS has all of them whole. A folder
+  with nothing after it is on no branch, as in the middle of a rebase, or TTAM cannot tell.
 - **CONTEXT** shows the latest model call's footprint alongside the output since TTAM opened,
   for example `59k 6% +3.4k`. With a measured footprint but no known window the share is `?`
   and the meter, if shown, is dashed. A new turn can show `— +725` while context is unknown.

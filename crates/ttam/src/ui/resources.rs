@@ -1,10 +1,7 @@
 //! The resource panel ranks processes, including helpers. It uses the
 //! unfiltered snapshot, just as the summary above the table does.
 
-use super::{
-    project::{Folders, project_path},
-    *,
-};
+use super::{project::Folders, *};
 use ttam_core::model::Helper;
 
 const READINGS: usize = 12;
@@ -95,7 +92,7 @@ impl Process<'_> {
                 }
                 let room = width.saturating_sub(width_of(&name) + 3);
                 let styles = [Role::Subtle, Role::Purple].map(|role| t.s(role));
-                if room >= table.project
+                if room >= 12
                     && let Some(project) = table.folders.segs(agent, room, ctx, styles)
                 {
                     name.push(seg(" · ", t.s(Role::Subtle)));
@@ -171,8 +168,6 @@ struct Table {
     gap: usize,
     columns: Vec<(Column, usize)>,
     folders: Folders,
-    /// The cells below which PROCESS leaves the project out.
-    project: usize,
 }
 
 impl Table {
@@ -261,9 +256,7 @@ impl Table {
         let columns = columns.into_iter().filter(|(_, n)| *n > 0).collect();
         let mut folders = Folders::default();
         for agent in rows.iter().filter_map(Process::agent) {
-            if let Some(path) = project_path(agent, ctx) {
-                folders.add(&path, agent.branch.as_deref());
-            }
+            folders.add(agent, ctx);
         }
         Self {
             order,
@@ -271,7 +264,6 @@ impl Table {
             scale: high.unwrap_or_default().max(25.0),
             gap,
             columns,
-            project: folders.room(12),
             folders,
         }
     }

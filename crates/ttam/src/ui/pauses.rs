@@ -1,10 +1,7 @@
 //! Pauses in the last hour. A strip can hide a short pause and the
 //! WAITED total cannot distinguish one long wait from several short ones.
 
-use super::{
-    project::{Folders, project_path},
-    *,
-};
+use super::{project::Folders, *};
 
 struct Pause {
     index: usize,
@@ -369,9 +366,7 @@ impl Table {
         let (mut app, mut pid) = (3, 0);
         let mut folders = Folders::default();
         for agent in agents {
-            if let Some(path) = project_path(agent, ctx) {
-                folders.add(&path, agent.branch.as_deref());
-            }
+            folders.add(agent, ctx);
             app = app.max(agent.provider.label().len());
             pid = pid.max(agent.owner.pid);
         }
@@ -391,7 +386,7 @@ impl Table {
         let now = take(10, 14).saturating_sub(1);
         let app = take(app + 1, 16).saturating_sub(1);
         let host = take(pid.to_string().len().max(8) + 1, 16).saturating_sub(1);
-        let mut project = take(folders.room(14) + 1, 18).saturating_sub(1);
+        let mut project = take(15, 18).saturating_sub(1);
         let gap = if project > 0 && free >= 18 + 7 {
             free -= 7;
             2
