@@ -10,6 +10,7 @@
  │ ↑↓ j k       select a session; DETAILS shows it and the list scrolls with it                   │ 
  │ PgUp PgDn    move one page                                                                     │ 
  │ Home End     first or last session                                                             │ 
+ │ w            next session shown waiting, and after the last one the first                      │ 
  │ /            match words across name, project, branch, model, effort, state, provider,         │ 
  │              profile, surface, tool, agent type, liveness, session ID or PID. Try /codex       │ 
  │              working                                                                           │ 
@@ -19,6 +20,5 @@
  │ p            show or hide PLAN, the account usage                                              │ 
  │ e            show or hide EVENTS                                                               │ 
  │ h            show or hide HELPERS, the helper processes                                        │ 
- │ c / C        show or hide COVERAGE / read all notes, gaps first                                │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 76 ↓ ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 77 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  

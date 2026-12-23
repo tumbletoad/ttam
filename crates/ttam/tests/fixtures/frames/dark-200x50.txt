@@ -47,4 +47,4 @@
  │  15m  ▼  Claude · sonnet-5.5·med · Lint the workspace ended                                                                                                                                        │ 
  │  25m  ▲  Claude · opus-5.5·high · Check resize behaviour started                                                                                                                                   │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit    ↑↓  select    /  filter    p e h c  panes    E  events    t  timeline    R  resources    u  usage    s  settings    ?  help                               ◐ 2 coverage gaps · scan 38 ms  
+   q  quit    ↑↓  select    w  waiting    /  filter    p e h c  panes    E  events    t  timeline    R  resources    u  usage    s  settings    ?  help                 ◐ 2 coverage gaps · scan 38 ms  
