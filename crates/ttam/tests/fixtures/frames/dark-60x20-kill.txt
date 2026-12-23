@@ -8,13 +8,13 @@
  │ │ Agent      Garden planner                          │ │ 
  │ │ Provider   Codex                                   │ │ 
  │ │ Project    ~/Projects/garden                       │ │ 
- │ │ PID        9001, up 50m                            │ │ 
+ │ │ PID        9001, up 1h20                           │ │ 
  │ │ Also ends  nothing else                            │ │ 
  │ │ Stop       SIGTERM (graceful)                      │ │ 
  │ │                                                    │ │ 
  │ │  y  kill    any other key  cancel                  │ │ 
  │ ╰────────────────────────────────────────────────────╯ │ 
  │ ▍CODEX · codex-personal     ✗ week 100%  ● 1m          │ 
- │›◆ waiting     Garden planner           80k    ?    40s │ 
+ │›◆ waiting     Garden planner           80k    ?    50m │ 
  ╰───────────────────────────────────────── 5–17 of 21 ↕ ─╯ 
    y  kill   any other key  cancel                ◐ 2 gaps  

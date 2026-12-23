@@ -11,7 +11,7 @@
  │ ⠦ working     └─ explorer · Map e…     33k   8%     4s │ 
  │ ❯ shell       Release checklist       372k  93%     1s │ 
  │ ▍CODEX · codex-personal     ✗ week 100%  ● 1m          │ 
- │ ◆ waiting     Garden planner           80k    ?    40s │ 
+ │ ◆ waiting     Garden planner           80k    ?    50m │ 
  │ ▍ANTIGRAVITY               week ·…  30%  ● 0m          │ 
  │ ○ idle        Fix the flaky uploa…     58k    ?     6m │ 
  │ ⠸ working     Port the tile cache…     96k    ?    12s │ 

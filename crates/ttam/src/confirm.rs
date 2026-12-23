@@ -29,6 +29,17 @@ pub const NOT_STARTED: &str = "could not start the kill, nothing was ended";
 pub const OUTCOME_UNKNOWN: &str =
     "the kill failed inside TTAM, whether the process ended is not known";
 
+/// The start estimate only dates the uptime. Compare every other fact,
+/// including the native process identity and the IDs of all affected rows.
+pub(crate) fn same_offer(shown: &Target, now: &Target) -> bool {
+    if shown.started_at_ms == now.started_at_ms {
+        return shown == now;
+    }
+    let mut comparable = now.clone();
+    comparable.started_at_ms = shown.started_at_ms;
+    shown == &comparable
+}
+
 /// What a view says when it opens no confirmation, with the refusal's brief.
 pub fn cannot(brief: &str) -> String {
     format!("cannot kill: {brief}")
