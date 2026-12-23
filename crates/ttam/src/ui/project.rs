@@ -421,7 +421,8 @@ mod tests {
     }
 
     /// The own folder of a worktree does not count against the name of its
-    /// repository, also where both end alike.
+    /// repository, also where both end alike. Another folder of that name
+    /// still does.
     #[test]
     fn a_worktrees_folder_takes_nothing_from_its_repository() {
         for (repository, own, branch) in [
@@ -436,13 +437,17 @@ mod tests {
                 "release/1.2",
             ),
         ] {
-            let [with, without] = [own, repository].map(|own| {
-                let mut table = Folders::default();
-                table.put([repository, own].map(str::to_owned), Some(branch));
-                let said = (12..=60).map(|n| table.text([repository, own], Some(branch), n));
-                (said.collect::<Vec<_>>(), table.least(19))
-            });
-            assert_eq!(with, without);
+            // The first one stands between the two by its end.
+            let namesake = repository.replace("Projects", "work");
+            for others in [&[][..], &[namesake.as_str()]] {
+                let [with, without] = [own, repository].map(|own| {
+                    let mut table = folders(others);
+                    table.put([repository, own].map(str::to_owned), Some(branch));
+                    let said = (12..=60).map(|n| table.text([repository, own], Some(branch), n));
+                    (said.collect::<Vec<_>>(), table.least(19))
+                });
+                assert_eq!(with, without);
+            }
         }
     }
 
