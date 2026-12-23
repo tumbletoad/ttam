@@ -2,9 +2,16 @@
 //! unfiltered snapshot, just as the summary above the table does.
 
 use super::*;
+use std::cmp::Ordering;
 use ttam_core::model::Helper;
 
 const READINGS: usize = 12;
+
+/// `⠹ working 26m`.
+const STATE: usize = 13;
+
+/// Hosts idle for this long are added up in the title.
+const LONG_IDLE_MS: u64 = 3_600_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Order {
@@ -44,7 +51,57 @@ struct Process<'a> {
     key: ProcessKey,
     cpu: Option<f32>,
     memory: u64,
+    /// Nothing for a helper.
+    state: Option<HostState>,
     source: Source<'a>,
+}
+
+/// What the agents of one process do together: what the busiest does, so a
+/// host is idle only where each of them is.
+#[derive(Clone, Copy)]
+struct HostState {
+    shown: Shown,
+    /// How long it has been so, where that is known. A busy host may have
+    /// been longer, by a turn that has ended since.
+    lasted: Option<u64>,
+}
+
+impl HostState {
+    fn join(self, other: Self) -> Self {
+        let busy = |state: Self| match state.shown {
+            Shown::Idle => 0,
+            Shown::Suspended => 1,
+            Shown::Quiet => 2,
+            Shown::Unknown => 3,
+            Shown::Waiting => 4,
+            Shown::Shell => 5,
+            Shown::Working => 6,
+        };
+        let lasted = match busy(self).cmp(&busy(other)) {
+            Ordering::Less => return other,
+            Ordering::Greater => return self,
+            Ordering::Equal if self.shown == Shown::Idle => {
+                self.lasted.zip(other.lasted).map(|(a, b)| a.min(b))
+            }
+            Ordering::Equal => self.lasted.max(other.lasted),
+        };
+        Self { lasted, ..self }
+    }
+
+    fn long_idle(self) -> bool {
+        self.shown == Shown::Idle && self.lasted >= Some(LONG_IDLE_MS)
+    }
+
+    /// As in STATE, and how long an idle host has been so.
+    fn segs(self, t: Theme) -> Vec<Seg> {
+        let style = t.s(self.shown.role());
+        let word = self.shown.label();
+        let dated = !matches!(self.shown, Shown::Quiet | Shown::Suspended);
+        let lasted = self.lasted.filter(|_| dated).map(state_age);
+        let (lasted, cells) = (lasted.unwrap_or_default(), STATE - 2 - tw(word));
+        let text = format!("{} {word}{lasted:>cells$}", self.shown.glyph());
+        vec![seg(text, style)]
+    }
 }
 
 impl Process<'_> {
@@ -111,16 +168,27 @@ impl Process<'_> {
 }
 
 fn processes<'a>(view: &View<'a>) -> Vec<Process<'a>> {
+    let mut states = HashMap::<ProcessKey, HostState>::new();
+    for (agent, &shown) in view.s.agents.iter().zip(&view.shown) {
+        let lasted = lasted(view.s, agent, view.at_ms);
+        let state = HostState { shown, lasted };
+        states
+            .entry(agent.owner)
+            .and_modify(|host| *host = host.join(state))
+            .or_insert(state);
+    }
     let hosts = view.s.resources.iter().map(|r| Process {
         key: r.owner,
         cpu: r.cpu_percent,
         memory: r.rss_bytes,
+        state: states.get(&r.owner).copied(),
         source: Source::Host(view.host(r.owner)),
     });
     let helpers = view.s.helpers.iter().map(|h| Process {
         key: h.owner,
         cpu: h.cpu_percent,
         memory: h.rss_bytes,
+        state: None,
         source: Source::Helper(h),
     });
     hosts.chain(helpers).collect()
@@ -148,6 +216,7 @@ enum Column {
     Recent,
     Peak,
     Pid,
+    State,
     App,
     Name,
 }
@@ -215,9 +284,11 @@ impl Table {
         let name_min = 17;
         let recent = if hosts { take(READINGS, name_min) } else { 0 };
         let app = take(app, name_min);
+        let state = if hosts { take(STATE, name_min) } else { 0 };
         // Widen gaps only after the last column arrives. Otherwise every
         // added column can pull the previous ones back to the left.
-        let gap = if app > 0 && free >= name_min + gaps {
+        let last = if hosts { state } else { app };
+        let gap = if last > 0 && free >= name_min + gaps {
             free -= gaps;
             2
         } else {
@@ -235,6 +306,7 @@ impl Table {
             (Column::Recent, recent),
             (Column::Peak, peak),
             (Column::Pid, pid),
+            (Column::State, state),
             (Column::App, app),
             (Column::Name, free),
         ];
@@ -260,7 +332,7 @@ impl Table {
                 line.push(Span::raw(" ".repeat(self.gap)));
             }
             let align = match col {
-                Column::App | Column::Name => Align::Left,
+                Column::State | Column::App | Column::Name => Align::Left,
                 _ => Align::Right,
             };
             let cells = match process {
@@ -286,6 +358,7 @@ impl Table {
             Column::Recent => "RECENT CPU",
             Column::Peak => "PEAK CPU",
             Column::Pid => "PID",
+            Column::State => "STATE",
             Column::App => "PROVIDER",
             Column::Name if width < 4 => "",
             Column::Name if width < 7 => "NAME",
@@ -329,6 +402,7 @@ impl Table {
                 t.s(Role::Dim),
             ),
             Column::Pid => seg(p.key.pid.to_string(), t.s(Role::Subtle)),
+            Column::State => return p.state.map_or_else(Vec::new, |state| state.segs(t)),
             Column::App => seg(p.provider().map_or("—", Provider::label), t.s(tone)),
             Column::Name => return p.name(width, ctx),
         };
@@ -379,9 +453,14 @@ pub(super) fn draw(
         .saturating_sub(width_of(&title));
     if rect.width >= 48 && tw(&counts) <= room {
         let total = total_cpu(rows.iter().map(|p| p.cpu));
-        let mem = rows
-            .iter()
-            .fold(0u64, |sum, p| sum.saturating_add(p.memory));
+        let (mut mem, mut idle, mut idle_mem) = (0u64, 0, 0u64);
+        for row in &rows {
+            mem = mem.saturating_add(row.memory);
+            if row.state.is_some_and(HostState::long_idle) {
+                idle += 1;
+                idle_mem = idle_mem.saturating_add(row.memory);
+            }
+        }
         let totals = format!(" · CPU {} · MEM {}", cpu_text(total), bytes(mem));
         // The dashboard sums hosts alone. Make the wider scope explicit
         // where both totals can appear on the same screen.
@@ -393,9 +472,15 @@ pub(super) fn draw(
         } else {
             counts
         };
+        let room = room.saturating_sub(tw(&counts) + tw(&totals));
         title.push(seg(counts, t.s(Role::Subtle)));
         if show_totals {
             title.push(seg(totals, t.s(Role::Dim)));
+            let hosts = plural(idle, "host", "hosts");
+            let idles = format!(" · idle over 1h: {hosts}, {}", bytes(idle_mem));
+            if idle > 0 && tw(&idles) <= room {
+                title.push(seg(idles, t.s(Role::Dim)));
+            }
         }
     } else {
         title.push(seg(

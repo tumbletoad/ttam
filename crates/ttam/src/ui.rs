@@ -15421,6 +15421,55 @@ mod tests {
         assert_eq!(text(&render(&s, &mut state, 120, 44)), original);
     }
 
+    /// A host is idle only where all its agents are, and since the last of
+    /// them was. What the long idle ones hold is added up.
+    #[test]
+    fn resources_say_what_each_host_does() {
+        let mut s = demo();
+        let panel = |s: &Snapshot| {
+            let mut state = UiState::new();
+            key(&mut state, s, KeyCode::Char('R'));
+            resources_text(s, &mut state, 140, 44)
+        };
+        let state = |panel: &str, pid: &str| {
+            let line = panel.lines().find(|line| line.contains(pid));
+            let (_, rest) = line.unwrap().split_once(pid).unwrap();
+            let words = rest.split_whitespace().take(3);
+            words.collect::<Vec<_>>().join(" ")
+        };
+        let shown = panel(&s);
+        for (pid, said) in [
+            ("3812 ", "○ idle 12h"),
+            // It works itself, and so do two of its subagents.
+            ("41230 ", "⠹ working 26m"),
+            ("5120 ", "‖ suspended Claude"),
+            // Three threads: an unknown, an idle and a busy one.
+            ("7700 ", "❯ shell 3m"),
+            ("7802 ", "Codex helper ·"),
+        ] {
+            assert_eq!(state(&shown, pid), said, "{shown}");
+        }
+        assert!(shown.contains("idle over 1h: 1 host, 380M"), "{shown}");
+
+        let hour = 3_600_000;
+        let threads = |s: &mut Snapshot, since: [Option<u64>; 3]| {
+            let hosted = s.agents.iter_mut().filter(|a| a.owner.pid == 7700);
+            for (agent, since) in hosted.zip(since) {
+                agent.activity = Activity::Idle;
+                agent.activity_since_ms = since.map(|hours| NOW - hours * hour);
+            }
+        };
+        threads(&mut s, [Some(5), Some(2), Some(9)]);
+        let shown = panel(&s);
+        assert_eq!(state(&shown, "7700 "), "○ idle 2h", "{shown}");
+        assert!(shown.contains("idle over 1h: 2 hosts, 720M"), "{shown}");
+        // Any of them can have gone idle just now.
+        threads(&mut s, [Some(5), None, Some(9)]);
+        let shown = panel(&s);
+        assert_eq!(state(&shown, "7700 "), "○ idle Codex", "{shown}");
+        assert!(shown.contains("idle over 1h: 1 host, 380M"), "{shown}");
+    }
+
     #[test]
     fn resources_keep_totals_in_snapshot_order_for_both_sorts() {
         let mut s = demo();
@@ -15502,6 +15551,7 @@ mod tests {
                 "RECENT CPU",
                 "PROVIDER",
                 "PROCESS",
+                "STATE",
                 "CPU SHARE",
             ];
             let mut visible = HashSet::new();
@@ -15626,7 +15676,7 @@ mod tests {
         let mut s = demo();
         let mut state = UiState::new();
         key(&mut state, &s, KeyCode::Char('R'));
-        let before = resources_text(&s, &mut state, 100, 46);
+        let before = resources_text(&s, &mut state, 120, 46);
         assert!(before.find("41230").unwrap() < before.find("3812").unwrap());
         assert!(
             before.contains("CPU SHARE") && before.contains("CPU 38.6%"),
@@ -15641,14 +15691,14 @@ mod tests {
         s.resources[0].cpu_percent = None;
         s.resources[0].cpu_history.clear();
         state.reconcile(&s, NOW);
-        let after = resources_text(&s, &mut state, 100, 46);
+        let after = resources_text(&s, &mut state, 120, 46);
         assert!(after.contains("CPU —"), "{after}");
         let columns = before
             .lines()
             .find(|line| line.contains("CPU SHARE"))
             .unwrap();
         assert!(after.lines().any(|line| line == columns), "{after}");
-        let first = resources_text(&export::without_cpu_rates(demo()), &mut state, 100, 46);
+        let first = resources_text(&export::without_cpu_rates(demo()), &mut state, 120, 46);
         assert!(first.lines().any(|line| line == columns), "{first}");
         assert!(
             after.find("41230").unwrap() > after.find("3812").unwrap(),
