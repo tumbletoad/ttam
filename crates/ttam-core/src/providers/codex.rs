@@ -246,6 +246,7 @@ impl CodexCollector {
                 activity: Activity::Unknown,
                 activity_source: "exact live owner; turn state unavailable".into(),
                 activity_since_ms: None,
+                timeline: Vec::new(),
                 evidence: owner.evidence.clone(),
                 project: process.cwd.as_deref().map(crate::wire::display_path),
                 surface: None,

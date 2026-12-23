@@ -107,6 +107,7 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 | `E` / `U` | all events / every usage window with its source |
 | `R` | agent hosts and helpers by CPU or memory, Tab to switch |
 | `C` | all coverage notes, gaps first |
+| `t` | show or hide what each session did in the last hour |
 | `u` | refresh account usage now |
 | `s` | settings page |
 | `x` / `X` | end the selected session's process / force it |

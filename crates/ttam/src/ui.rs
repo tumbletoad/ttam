@@ -16,8 +16,8 @@ use crossterm::{
 };
 use ratatui::{
     Terminal,
-    backend::CrosstermBackend,
-    buffer::{Buffer, CellWidth},
+    backend::{Backend, CrosstermBackend},
+    buffer::{Buffer, Cell, CellWidth},
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
@@ -29,7 +29,7 @@ use std::{
     io::{self, IsTerminal, Write},
     panic::{self, AssertUnwindSafe, PanicHookInfo},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
@@ -47,6 +47,7 @@ mod blocks;
 mod plan;
 mod resources;
 mod settings;
+mod timeline;
 #[cfg(windows)]
 mod title;
 #[cfg(test)]
@@ -478,10 +479,20 @@ impl Drop for PanicGuard {
 }
 
 fn snapshot(shared: &Mutex<Snapshot>) -> Result<Snapshot> {
-    Ok(shared
+    Ok(lock(shared)?.clone())
+}
+
+/// The collector's snapshot, when it is another than `current`.
+fn fresh(shared: &Mutex<Snapshot>, current: &Snapshot) -> Result<Option<Snapshot>> {
+    let of = |s: &Snapshot| (s.generation, s.captured_at_ms);
+    let latest = lock(shared)?;
+    Ok((of(&latest) != of(current)).then(|| latest.clone()))
+}
+
+fn lock(shared: &Mutex<Snapshot>) -> Result<MutexGuard<'_, Snapshot>> {
+    shared
         .lock()
-        .map_err(|_| anyhow::anyhow!("collector snapshot lock poisoned"))?
-        .clone())
+        .map_err(|_| anyhow::anyhow!("collector snapshot lock poisoned"))
 }
 
 fn run_plain(
@@ -557,6 +568,7 @@ fn event_loop(
     let mut last_frame = Instant::now()
         .checked_sub(FRAME_TIME)
         .unwrap_or_else(Instant::now);
+    let mut last_turn = last_frame;
     let mut last_read = last_frame;
     let mut last_second = 0;
     let mut last_offset = now_ms();
@@ -566,10 +578,7 @@ fn event_loop(
         // A confirmation can arrive between frames. Use the latest published
         // pass for it even if the next screen refresh is not due.
         if state.kill_request.is_some() || now.duration_since(last_read) >= FRAME_TIME {
-            let fresh = snapshot(shared)?;
-            if (fresh.generation, fresh.captured_at_ms)
-                != (current.generation, current.captured_at_ms)
-            {
+            if let Some(fresh) = fresh(shared, &current)? {
                 current = fresh;
                 state.reconcile(&current, now_ms());
                 dirty = true;
@@ -610,30 +619,20 @@ fn event_loop(
             ctx.utc_offset_s = local_offset_seconds(wall);
             last_offset = wall;
         }
-        if current
-            .agents
-            .iter()
-            .any(|agent| agent.activity == Activity::Working)
-        {
-            // The working spinner animates at the frame rate.
-            dirty = true;
-        }
         if dirty && last_frame.elapsed() >= FRAME_TIME {
-            terminal.draw(|frame| {
-                let area = frame.area();
-                draw(frame.buffer_mut(), area, &current, &mut state, &ctx, wall);
-            })?;
+            draw_whole(terminal, &current, &mut state, &ctx, wall)?;
             options
                 .usage_drawn
                 .store(state.usage_drawn, Ordering::Release);
             dirty = false;
             last_frame = Instant::now();
+            last_turn = last_frame;
+        } else if last_turn.elapsed() >= FRAME_TIME {
+            turn(terminal.backend_mut(), &mut state.spinners, wall)?;
+            last_turn = Instant::now();
         }
-        let timeout = if dirty {
-            FRAME_TIME.saturating_sub(last_frame.elapsed())
-        } else {
-            FRAME_TIME
-        };
+        let last = if dirty { last_frame } else { last_turn };
+        let timeout = FRAME_TIME.saturating_sub(last.elapsed());
         if let Some(event) = input.next(timeout)? {
             match event {
                 Event::Key(key) => {
@@ -1710,10 +1709,14 @@ struct UiState {
     /// Whether the last frame drew account usage: PLAN, a group line with
     /// usage or USAGE. Each place that draws usage sets it.
     usage_drawn: bool,
+    /// The spinners that the last frame shows.
+    spinners: Vec<Spinner>,
     help: bool,
     help_scroll: PanelScroll,
     panel: Panel,
     panel_scroll: PanelScroll,
+    /// Whether the table shows what its rows did in the last hour.
+    timeline: bool,
     /// First visible table row (group rows count).
     offset: usize,
     /// Visible table data lines in the last frame.
@@ -2157,6 +2160,7 @@ impl UiState {
             KeyCode::Char('u') => self.request_refresh(keys),
             KeyCode::Char('U') => self.open_panel(Panel::Usage),
             KeyCode::Char('C') => self.open_panel(Panel::Coverage),
+            KeyCode::Char('t') => self.timeline = !self.timeline,
             KeyCode::Char('R') => self.open_panel(Panel::Resources(resources::Order::Cpu)),
             KeyCode::Char('s') => self.open_settings(),
             KeyCode::Char('x') => self.open_kill(snapshot, Stop::Graceful, at_ms),
@@ -2183,6 +2187,19 @@ enum Shown {
     Unknown,
 }
 
+impl From<Activity> for Shown {
+    fn from(activity: Activity) -> Self {
+        match activity {
+            Activity::Working => Self::Working,
+            Activity::Waiting => Self::Waiting,
+            Activity::Shell => Self::Shell,
+            Activity::Idle => Self::Idle,
+            Activity::Suspended => Self::Suspended,
+            Activity::Unknown => Self::Unknown,
+        }
+    }
+}
+
 impl Shown {
     fn of(agent: &Agent, at_ms: u64) -> Self {
         let silent = agent
@@ -2195,12 +2212,7 @@ impl Shown {
             {
                 Self::Quiet
             }
-            Activity::Working => Self::Working,
-            Activity::Waiting => Self::Waiting,
-            Activity::Shell => Self::Shell,
-            Activity::Idle => Self::Idle,
-            Activity::Suspended => Self::Suspended,
-            Activity::Unknown => Self::Unknown,
+            activity => activity.into(),
         }
     }
     fn label(self) -> &'static str {
@@ -3228,11 +3240,54 @@ fn cut_middle(text: &str, width: usize) -> String {
     format!("{head}…{tail}")
 }
 
-fn spinner(agent: &Agent, at_ms: u64) -> &'static str {
-    let hash = agent.id.bytes().fold(0u64, |h, b| {
+/// The mark of a working row, in the cell that a frame drew it in.
+#[derive(Debug)]
+struct Spinner {
+    x: u16,
+    y: u16,
+    cell: Cell,
+    phase: u64,
+}
+
+/// Where in its turn a row's spinner is, so that rows do not turn as one.
+fn spinner_phase(agent: &Agent) -> u64 {
+    agent.id.bytes().fold(0u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    SPINNER[((at_ms / 100).wrapping_add(hash) % SPINNER.len() as u64) as usize]
+    })
+}
+
+fn spinner(phase: u64, at_ms: u64) -> &'static str {
+    SPINNER[((at_ms / 100).wrapping_add(phase) % SPINNER.len() as u64) as usize]
+}
+
+/// Draw the whole window. The spinners are written once more after it: ratatui
+/// leaves out a cell that is as in its last frame, and does not know that the
+/// spinner has turned since.
+fn draw_whole<B: Backend>(
+    terminal: &mut Terminal<B>,
+    snapshot: &Snapshot,
+    state: &mut UiState,
+    ctx: &ViewContext,
+    at_ms: u64,
+) -> Result<(), B::Error> {
+    terminal.draw(|frame| {
+        let area = frame.area();
+        draw(frame.buffer_mut(), area, snapshot, state, ctx, at_ms);
+    })?;
+    turn(terminal.backend_mut(), &mut state.spinners, at_ms)
+}
+
+/// Turn the spinners of the last frame. Nothing else in it moves within a
+/// second, so a session at work costs its one cell and not a whole frame.
+fn turn<B: Backend>(backend: &mut B, spinners: &mut [Spinner], at_ms: u64) -> Result<(), B::Error> {
+    if spinners.is_empty() {
+        return Ok(());
+    }
+    for s in &mut *spinners {
+        s.cell.set_symbol(spinner(s.phase, at_ms));
+    }
+    backend.draw(spinners.iter().map(|s| (s.x, s.y, &s.cell)))?;
+    backend.flush()
 }
 
 /// CPU history, newest on the right, scaled to at least 25%. Cells above the
@@ -3296,6 +3351,7 @@ fn draw(
     // Before the first collection no frame can show what it brings, so the
     // first pass asks as if its usage were shown.
     state.usage_drawn = snapshot.generation == 0;
+    state.spinners.clear();
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -3379,6 +3435,11 @@ fn draw(
     if let Some((rect, lines)) = kill {
         draw_kill(buf, area, rect, &lines, ctx);
     }
+    // A dialog may stand on rows, and a selected one has another ground.
+    state.spinners.retain_mut(|s| {
+        s.cell = buf[(s.x, s.y)].clone();
+        s.cell.symbol() == spinner(s.phase, at_ms)
+    });
 }
 
 fn draw_minimum(buf: &mut Buffer, area: Rect, view: &View<'_>, ctx: &ViewContext) {
@@ -3766,9 +3827,13 @@ fn draw_footer(
     let t = ctx.theme;
     let s = view.s;
     let width = rect.width as usize;
+    /// The rank of a key that shows only beside every other key and the whole
+    /// status.
+    const WITH_ROOM: u8 = 0;
     // (key, label, keep rank: lower drops first, u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
     let mut resource_hint = None;
+    let mut timeline_hint = None;
     let mut compact_panes = None;
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
@@ -3848,9 +3913,13 @@ fn draw_footer(
         }
         keys.push(("p e h c".into(), "panes".into(), 3));
         keys.push(("E".into(), "events".into(), 6));
+        if any_rows {
+            timeline_hint = Some(keys.len());
+            keys.push(("t".into(), "timeline".into(), WITH_ROOM));
+        }
         if !s.resources.is_empty() || !s.helpers.is_empty() {
             resource_hint = Some(keys.len());
-            keys.push(("R".into(), "resources".into(), 0));
+            keys.push(("R".into(), "resources".into(), WITH_ROOM));
         }
         if !s.account_usage.is_empty() || ctx.live_usage.any() {
             keys.push((
@@ -3970,6 +4039,13 @@ fn draw_footer(
     // caps, scan details or the pane keys must not crowd it out on resize.
     if let Some(index) = resource_hint
         && !fits_in(&keys, 3, caps[0], 0, full_insets(false))
+    {
+        keys.remove(index);
+    }
+    // Remove optional keys in reverse insertion order. The timeline
+    // needs the full status but allows a two-cell gap between keys.
+    if let Some(index) = timeline_hint
+        && (compact || !fits_in(&keys, 2, caps[0], 0, full_insets(false)))
     {
         keys.remove(index);
     }
@@ -4547,6 +4623,11 @@ enum Col {
     Cpu,
     Mem,
     Pid,
+    /// The strip of the timeline, which with its totals stands after the
+    /// table's own columns.
+    Hour,
+    Worked,
+    Waited,
 }
 
 const COLUMN_ORDER: [Col; 11] = [
@@ -4655,10 +4736,10 @@ struct ColumnPlan {
     last_age: usize,
     /// Cells between two columns: [`GAP`] plus the layout's spacing.
     gap: usize,
+    hour: Option<timeline::Timeline>,
 }
 
 impl ColumnPlan {
-    #[cfg(test)]
     fn width(&self, col: Col) -> usize {
         self.cols
             .iter()
@@ -4816,6 +4897,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         Col::Cpu => has_cpu.then_some(12),
         Col::Model => (model_content > 0).then_some(model_natural),
         Col::State | Col::Agent | Col::Context | Col::Last => None,
+        Col::Hour | Col::Worked | Col::Waited => None,
     };
     let mut optional: Vec<(Col, usize)> = DROP_ORDER
         .into_iter()
@@ -4945,6 +5027,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         tool,
         last_age,
         gap,
+        hour: None,
     }
 }
 
@@ -5107,6 +5190,24 @@ fn draw_table(
         title.push(seg(suffix, t.s(Role::Dim)));
     }
     let stale = is_stale(s, at_ms, ctx.interval);
+    let spacing = state.layout.spacing.into();
+    let width = rect.width.saturating_sub(if bordered { 4 } else { 2 }) as usize;
+    let plan = if state.timeline {
+        // The border's own two cells, and the two beside it.
+        let borderless = if bordered { 0 } else { 4 };
+        timeline::plan_with_hour(view, ctx, width, borderless, spacing)
+    } else {
+        plan_columns(view, ctx, width, spacing)
+    };
+    if let Some(hour) = &plan.hour {
+        // Without a border the scroll note needs its room on the same rule.
+        let taken = width_of(&title) + if bordered { 5 } else { 22 };
+        let summary = hour.summary(width.saturating_sub(taken), t);
+        if !title.is_empty() && !summary.is_empty() {
+            title.push(seg(" · ", t.s(Role::Dim)));
+        }
+        title.extend(summary);
+    }
     let title_width = width_of(&title);
     // Without a border, the rule under the header carries the title, the
     // scroll note and the stale colour, and the cell left of the table the
@@ -5127,9 +5228,7 @@ fn draw_table(
     } else {
         Rect::new(inner.x, inner.y + 1, inner.width, 1)
     };
-    let width = inner.width as usize;
     let data_lines = inner.height.saturating_sub(2) as usize;
-    let plan = plan_columns(view, ctx, width, state.layout.spacing.into());
 
     // Header and rule.
     if inner.height >= 1 {
@@ -5252,6 +5351,16 @@ fn draw_table(
             Row::Agent(a) => {
                 let line = Line::from(agent_cells(view, a, &plan, ctx, at_ms));
                 put_line(buf, inner.x, y, width, &line);
+                if view.shown[a.index] == Shown::Working
+                    && let Some((x, _)) = plan.span(Col::State)
+                {
+                    state.spinners.push(Spinner {
+                        x: inner.x + x as u16,
+                        y,
+                        cell: Cell::default(),
+                        phase: spinner_phase(&s.agents[a.index]),
+                    });
+                }
                 if Some(pos) == selected {
                     let row_rect = Rect::new(inner.x - 1, y, inner.width + 2, 1);
                     buf.set_style(row_rect, t.selected());
@@ -5279,7 +5388,17 @@ fn draw_table(
         y += 1;
     }
     let total = rows.len();
-    if let Some(note) = scroll_note(&win, total) {
+    let note = scroll_note(&win, total);
+    if bordered && let Some(hour) = &plan.hour {
+        let taken = note.as_deref().map_or(0, |note| tw(note) + 4);
+        let legend = hour.legend_line(width.saturating_sub(taken));
+        if !legend.is_empty() {
+            let marks = legend.into_iter().map(|s| Span::styled(s.text, s.style));
+            let marks = std::iter::once(Span::raw(" ")).chain(marks);
+            block = block.title_bottom(Line::from_iter(marks.chain([Span::raw(" ")])));
+        }
+    }
+    if let Some(note) = note {
         let note = bottom_note(t, note);
         block = if bordered {
             block.title_bottom(note)
@@ -5294,8 +5413,8 @@ fn draw_table(
 }
 
 /// A column's header in `width` cells, and how the column aligns.
-fn column_header(col: Col, width: usize, state: StateMode) -> (&'static str, Align) {
-    match col {
+fn column_header(col: Col, width: usize, state: StateMode) -> (String, Align) {
+    let (label, align) = match col {
         Col::State => (
             if state == StateMode::Mark {
                 ""
@@ -5316,7 +5435,11 @@ fn column_header(col: Col, width: usize, state: StateMode) -> (&'static str, Ali
         Col::Mem => ("MEM", Align::Right),
         Col::Up => ("UP", Align::Right),
         Col::Pid => ("PID", Align::Right),
-    }
+        Col::Hour => return (timeline::axis(width), Align::Left),
+        Col::Worked => ("WORKED", Align::Right),
+        Col::Waited => ("WAITED", Align::Right),
+    };
+    (label.to_owned(), align)
 }
 
 /// `▍CODEX · codex-work   4 sessions · 1 subagent`, the counts only with
@@ -5696,7 +5819,7 @@ fn state_segs(view: &View<'_>, index: usize, mode: StateMode, t: Theme, at_ms: u
         t.s(shown.role())
     };
     let glyph = if shown == Shown::Working {
-        spinner(agent, at_ms)
+        spinner(spinner_phase(agent), at_ms)
     } else {
         shown.glyph()
     };
@@ -5875,6 +5998,15 @@ fn cell(
             ),
             _ => (vec![], Align::Right),
         },
+        Col::Hour | Col::Worked | Col::Waited => {
+            let hour = plan.hour.as_ref().and_then(|t| t.rows.get(&row.index));
+            match (hour, col) {
+                (Some(hour), Col::Hour) => (hour.strip.clone(), Align::Left),
+                (Some(hour), Col::Worked) => (vec![hour.worked.clone()], Align::Right),
+                (Some(hour), _) => (vec![hour.waited.clone()], Align::Right),
+                (None, _) => (vec![], Align::Left),
+            }
+        }
     }
 }
 
@@ -7107,7 +7239,7 @@ const STATES: [(Shown, &str); 7] = [
 ];
 
 /// The help's terms.
-const TERMS: [(&str, &str); 10] = [
+const TERMS: [(&str, &str); 11] = [
     ("12m", "beside a state: how long the session has been in it"),
     ("verified", "an exact live process owns the row"),
     (
@@ -7138,6 +7270,10 @@ const TERMS: [(&str, &str); 10] = [
     (
         "│ in PLAN",
         "how much of the limit's time had passed when it was read; a meter filled beyond it is used faster than time passes. Yellow beside the meter (out in 1d1h, ~1d1h): when the limit runs out at its average rate so far, if well before its reset",
+    ),
+    (
+        "last hour",
+        "each cell of the timeline has the state that took most of it: ▆ is working, ▁ idle and ║ suspended, and the other marks are STATE's. A shorter wait counts in WAITED all the same. Codex and Antigravity record no wait for an approval, so theirs counts as work. A strip is blank where TTAM has no history of the row, and ? where TTAM does not know. TTAM keeps it in memory, so it begins anew with TTAM",
     ),
 ];
 
@@ -7208,6 +7344,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
             },
         ),
         Pair("U", "usage details: every window with its scope, reset and read time, sources and notes".into()),
+        Pair("t", "show or hide the timeline: what each session did in the last hour, how long it worked and how long it waited for you. The table leaves out columns to make room".into()),
         Pair("s", "settings: every option with its file key, edited in place and saved to the configuration file at once".into()),
         Pair("x", "end the selected session's process. A dialog shows what ends. Only y confirms, any other key cancels. Unix sends SIGTERM. Windows always ends the process forcibly".into()),
         Pair("X", "the same with SIGKILL on Unix".into()),
@@ -8291,6 +8428,17 @@ pub mod export {
             Scenario::new("dark-60x20-events", demo.clone(), 60, 20)
                 .with(vec![Step::Key(Char('E'))]),
         );
+        for (w, h) in [(240, 50), (160, 40), (100, 24), (60, 20)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-timeline"), demo.clone(), w, h)
+                    .with(vec![Step::Key(Char('t'))]),
+            );
+        }
+        out.push(
+            Scenario::new("mono-120x36-timeline", demo.clone(), 120, 36)
+                .palette(Palette::Mono)
+                .with(vec![Step::Key(Char('t'))]),
+        );
         out.push(
             Scenario::new("dark-100x24-usage", demo.clone(), 100, 24)
                 .with(vec![Step::Key(Char('U'))]),
@@ -9174,6 +9322,7 @@ mod tests {
                         vec![KeyCode::Char('?')],
                         vec![KeyCode::Char('E')],
                         vec![KeyCode::Char('U')],
+                        vec![KeyCode::Char('t')],
                         vec![KeyCode::Char('C')],
                         vec![KeyCode::Down],
                         vec![KeyCode::Down, KeyCode::Enter],
@@ -10870,6 +11019,50 @@ mod tests {
             if h > 5 {
                 let t = text(&buf);
                 assert!(t.contains("CODEX · codex-p"), "{w}x{h}: group header\n{t}");
+            }
+        }
+    }
+
+    /// Between two seconds only the spinners move, so turning them gives the
+    /// frame that drawing it all again would, also where a dialog or the help
+    /// covers rows. A whole draw then finds them turned: one that comes a full
+    /// turn after the last has each spinner as ratatui remembers it.
+    #[test]
+    fn turned_spinners_give_the_frame_of_a_whole_draw() {
+        use ratatui::backend::TestBackend;
+        let s = demo();
+        let ctx = ctx(Palette::Dark, false);
+        for (w, h) in [(160, 40), (60, 20), (40, 16), (24, 6)] {
+            let mut uncovered = 0;
+            for open in ["", "row", "kill", "help"] {
+                let mut state = kill_state(&s, "ttam-ui");
+                match open {
+                    "" => state = UiState::new(),
+                    "kill" => {
+                        key(&mut state, &s, KeyCode::Char('x'));
+                        assert!(state.kill.is_some());
+                    }
+                    "help" => state.help = true,
+                    _ => {}
+                }
+                let (first, later) = (NOW + 500, NOW + 800);
+                let again = first + SPINNER.len() as u64 * 100;
+                let mut screen = Terminal::new(TestBackend::new(w, h)).unwrap();
+                draw_whole(&mut screen, &s, &mut state, &ctx, first).unwrap();
+                turn(screen.backend_mut(), &mut state.spinners, later).unwrap();
+                let turned = state.spinners.len();
+                let whole = render_with(&s, &mut state, &ctx, w, h, later);
+                assert_eq!(screen.backend().buffer(), &whole, "{w}x{h} {open}");
+                draw_whole(&mut screen, &s, &mut state, &ctx, again).unwrap();
+                let whole = render_with(&s, &mut state, &ctx, w, h, again);
+                assert_eq!(screen.backend().buffer(), &whole, "{w}x{h} {open}, again");
+                match (w, open) {
+                    (160, "" | "row") => assert_eq!(turned, 7),
+                    (60, "row") => uncovered = turned,
+                    (60, "kill") => assert!((1..uncovered).contains(&turned)),
+                    (_, "help") => assert_eq!(turned, 0, "{w}x{h} {open}"),
+                    _ => {}
+                }
             }
         }
     }
@@ -15664,7 +15857,7 @@ mod tests {
                 .count(),
             2
         );
-        assert_eq!(s.events.len(), 10);
+        assert_eq!(s.events.len(), 12);
         assert_eq!(s.host, "demo-host");
         // Scenario exports are frozen: the same input renders the same frame.
         let a = export::render(&Scenario::new("x", demo(), 80, 24));
