@@ -6659,6 +6659,34 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_header_read_retries_without_waiting_for_more_bytes() {
+        let f = Fixture::new();
+        let journal = f.workflow("running", &started("child"));
+        let path = journal.with_file_name("agent-child.jsonl");
+        let mut stream = Stream::new(StreamKind::Transcript);
+        let mut out = ProviderResult::default();
+        // A write-only handle gives a read error on every platform.
+        let mut denied = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let len = denied.metadata().unwrap().len();
+        roomy_startup().headers.spend(|budget| {
+            stream.probe_identity(&mut denied, len, budget, &mut out);
+        });
+        assert!(stream.data().first_at.is_none());
+        drop(denied);
+
+        stream.update(&path, &mut Budget::default(), &mut ProviderResult::default());
+        let data = stream.data();
+        assert_eq!(data.first_at, Some(1600));
+        assert_eq!(data.session.as_deref(), Some(SESSION));
+        assert_eq!(data.agent_id.as_deref(), Some("child"));
+        assert!(
+            out.diagnostics
+                .iter()
+                .any(|d| d.message.contains("header read failed"))
+        );
+    }
+
+    #[test]
     fn deferred_workflow_member_header_is_a_coverage_diagnostic() {
         // Two 8.5 MiB original headers exceed the shared 16 MiB startup
         // allowance: one member waits for the next cycle, and the snapshot
