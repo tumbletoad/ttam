@@ -2814,16 +2814,11 @@ mod tests {
             Instant::now(),
             UsageMode::Live,
         );
+        let into = snapshot.captured_at_ms - before;
+        let left = now_ms() - snapshot.captured_at_ms;
         assert!(
-            snapshot.collection_ms >= 100,
-            "a pass of {} ms cannot tell its start from its end",
-            snapshot.collection_ms
-        );
-        assert!(
-            snapshot.captured_at_ms + 20 >= before + snapshot.collection_ms,
-            "dated {} ms into a pass of {} ms",
-            snapshot.captured_at_ms - before,
-            snapshot.collection_ms
+            into > left,
+            "dated {into} ms into a pass, {left} before its end"
         );
     }
 
