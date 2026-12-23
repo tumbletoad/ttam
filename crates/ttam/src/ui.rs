@@ -16435,9 +16435,10 @@ mod tests {
         }
     }
 
-    /// A branch has only the cells that every other text leaves, at any width.
+    /// Beside paths that fill PROJECT's cells a branch has only those that
+    /// every other text leaves, at any width.
     #[test]
-    fn a_branch_takes_no_cell_from_another_column() {
+    fn a_branch_beside_a_long_path_takes_no_cell_from_another_column() {
         let mut s = ttam_core::demo::wide_at(NOW);
         // Make MODEL compete with the branch for spare cells too.
         s.agents[0].model = Some("local-reviewer-with-a-long-label".into());
@@ -16477,17 +16478,22 @@ mod tests {
             }
             s
         };
-        let mut wide = at(&|index| format!("~/文書/プロジェクト{index}"));
-        for agent in wide.agents.iter_mut().filter(|a| a.branch.is_some()) {
-            agent.branch = Some("task/a日本語文字列".into());
-        }
+        let wide = |folder: &dyn Fn(usize) -> String| {
+            let mut s = at(folder);
+            for agent in s.agents.iter_mut().filter(|a| a.branch.is_some()) {
+                agent.branch = Some("task/a日本語文字列".into());
+            }
+            s
+        };
         for s in [
             demo(),
             ttam_core::demo::wide_at(NOW),
             at(&|index| format!("/work/{index}{}", "project-".repeat(8))),
             at(&|index| format!("~/app{index}")),
             at(&|_| "/a".into()),
-            wide,
+            wide(&|index| format!("~/文書/プロジェクト{index}")),
+            // Its cut texts leave a cell empty that the branch needs.
+            wide(&|_| "~/プロジェクト一覧".into()),
         ] {
             let view = View::build(&s, "", NOW);
             let mut told = HashSet::new();
