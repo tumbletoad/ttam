@@ -11048,6 +11048,74 @@ mod tests {
     }
 
     #[test]
+    fn output_stays_visible_when_filtering_to_agents_without_capacity() {
+        let s = demo();
+        let mut state = UiState::new();
+        for ch in "/Antigravity".chars() {
+            key(&mut state, &s, KeyCode::Char(ch));
+        }
+        key(&mut state, &s, KeyCode::Enter);
+        for width in [140, 100] {
+            let frame = text(&render(&s, &mut state, width, 46));
+            let line = frame.lines().find(|l| l.contains("Fix the flaky")).unwrap();
+            assert!(line.contains("58k    ? +2.6k"), "{line}");
+        }
+    }
+
+    #[test]
+    fn output_since_open_does_not_depend_on_the_current_context() {
+        for mixed in [false, true] {
+            for used in [None, Some(80_000)] {
+                let mut s = demo();
+                if !mixed {
+                    s.agents.retain(|a| a.id == "codex-personal-garden");
+                }
+                let row = s
+                    .agents
+                    .iter_mut()
+                    .find(|a| a.id == "codex-personal-garden")
+                    .unwrap();
+                row.usage = ttam_core::model::Usage {
+                    context_tokens: used,
+                    output_since_start: Some(725),
+                    stored_total_tokens: Some(9_000_000),
+                    ..Default::default()
+                };
+                let screen = text(&render(&s, &mut UiState::new(), 200, 46));
+                let line = screen
+                    .lines()
+                    .find(|l| l.contains("Garden planner"))
+                    .unwrap();
+                assert!(line.contains("+725"), "{line}");
+                assert!(
+                    line.contains(if used.is_some() { "80k    ?" } else { "—" }),
+                    "{line}"
+                );
+                assert!(!line.contains("9.00M"), "{line}");
+                assert!(format_once(&s).contains("+725 out"));
+            }
+        }
+    }
+
+    #[test]
+    fn output_deltas_keep_their_unit_in_the_context_column() {
+        let mut s = demo();
+        for (out, expected) in [
+            (999_499, "+999k"),
+            (999_500, "+1.0M"),
+            (1_000_000, "+1.0M"),
+            (12_000_000, "+12M"),
+            (100_000_000, "+100M"),
+            (1_000_000_000, "+1.0G"),
+        ] {
+            s.agents[0].usage.output_since_start = Some(out);
+            let screen = text(&render(&s, &mut UiState::new(), 200, 50));
+            let line = screen.lines().find(|l| l.contains("ttam-ui")).unwrap();
+            assert!(line.contains(expected), "{out}: {line}");
+        }
+    }
+
+    #[test]
     fn context_cells_use_fixed_slots() {
         let t = text(&render(&demo(), &mut UiState::new(), 200, 50));
         let row = |name: &str| t.lines().find(|l| l.contains(name)).unwrap().to_owned();
