@@ -475,6 +475,14 @@ impl<'a> Account<'a> {
         self.homes[self.shown].1
     }
 
+    /// The state in full words, with the age of a reading that is not live.
+    pub(super) fn said(&self, at_ms: u64, t: Theme) -> Vec<Seg> {
+        let read_at = self.entry().observed_at_ms;
+        let read_at = read_at.filter(|_| self.state() != State::Live);
+        let read_ms = read_at.map(|at| at_ms.saturating_sub(at));
+        self.state().segs(read_ms, true, t)
+    }
+
     /// Whether `◌` stands before the state: a query runs for any of its
     /// homes, and the state does not say so itself.
     pub(super) fn asking(&self) -> bool {
@@ -709,25 +717,30 @@ pub(super) fn limit_label(entry: &AccountUsage, window: &UsageWindow) -> String 
     }
 }
 
-/// A scope's first word, or its last where an earlier scope of the account
-/// begins with the same word: `Gemini Models` and `Gemini 4 Argon` read
-/// `Gemini` and `Argon`.
+/// A scope's first word, or else its last, or else all of it: the first that
+/// no other scope of the account is called and none before it has. `Gemini
+/// Models` and `Gemini 4 Argon` read `Gemini` and `Argon`.
 fn scope_word(entry: &AccountUsage, scope: &str) -> String {
-    let first = |scope: &str| {
-        scope
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let taken = scopes(entry)
-        .iter()
-        .take_while(|other| !same_scope(Some(other), Some(scope)))
-        .any(|other| first(other) == first(scope));
-    match scope.split_whitespace().last() {
-        Some(last) if taken => last.to_owned(),
-        _ => first(scope),
+    let same = |a: &str, b: &str| same_scope(Some(a), Some(b));
+    let all = scopes(entry);
+    let mut had: Vec<&str> = Vec::new();
+    for own in &all {
+        let mut words = own.split_whitespace();
+        let ends = [words.next(), words.next_back()].into_iter().flatten();
+        let free = |word: &&str| {
+            let others = all.iter().filter(|other| *other != own);
+            !others
+                .map(String::as_str)
+                .chain(had.iter().copied())
+                .any(|other| same(other, word))
+        };
+        let word = ends.into_iter().find(free).unwrap_or(own);
+        if same(own, scope) {
+            return word.to_owned();
+        }
+        had.push(word);
     }
+    scope.to_owned()
 }
 
 /// Which parts of the usage a group line keeps: a short line gives them up
@@ -1134,18 +1147,15 @@ fn note_of(entry: &AccountUsage) -> Option<String> {
 }
 
 /// What the `U` panel says of one account: its name and plan, its state,
-/// each limit with its figure, reset and mark, where the reading comes from
-/// if `origin`, each home's own state, and its extras. `moment` writes a
-/// time.
+/// each limit with its figure, reset and mark, where the reading comes from,
+/// each home's own state, and its extras. `moment` writes a time.
 pub(super) fn account_details(
     joint: &Account<'_>,
     at_ms: u64,
     t: Theme,
     moment: &dyn Fn(u64) -> String,
-    origin: bool,
 ) -> Vec<Detail> {
     let account = joint.entry();
-    let state = joint.state();
     let stamp = |at: u64| format!("{} ago ({})", age(at_ms.saturating_sub(at)), moment(at));
     let mut lines = vec![Detail::Own(vec![
         seg(joint.name(), t.s(Role::Bright)),
@@ -1158,12 +1168,7 @@ pub(super) fn account_details(
     if joint.asking() {
         status.push(seg("◌ ", t.s(Role::Dim)));
     }
-    // The `read` line gives a live reading's age.
-    let read_ms = account
-        .observed_at_ms
-        .filter(|_| state != State::Live)
-        .map(|at| at_ms.saturating_sub(at));
-    status.extend(state.segs(read_ms, true, t));
+    status.extend(joint.said(at_ms, t));
     status.extend(limit_segs(&reached(&account.windows, at_ms), t));
     lines.push(Detail::Cut("status", status));
     let field = |label: &str, text: String, role: Role| Detail::Field(label.into(), text, role);
@@ -1241,14 +1246,10 @@ pub(super) fn account_details(
             ));
         }
     }
-    if origin {
-        if let Some(at) = account.observed_at_ms {
-            lines.push(field("read", stamp(at), Role::Subtle));
-        }
-        lines.push(field("source", clean(&account.source), Role::Subtle));
+    if let Some(at) = account.observed_at_ms {
+        lines.push(field("read", stamp(at), Role::Subtle));
     }
-    // A note beside a reading only describes it.
-    let read = |state| matches!(state, State::Live | State::Cached);
+    lines.push(field("source", clean(&account.source), Role::Subtle));
     // Each home of a shared account, with its own state, time and source, and
     // what the lines of the home shown leave out.
     if joint.homes.len() > 1 {
@@ -1258,19 +1259,16 @@ pub(super) fn account_details(
             Some((count, resets.error, resets.unavailable))
         };
         for (index, &(home, home_state)) in joint.homes.iter().enumerate() {
-            let read_at = home.observed_at_ms;
-            let cached = read_at.filter(|_| !origin && home_state != State::Live);
-            let cached = cached.map(|at| at_ms.saturating_sub(at));
-            let said = home_state.segs(cached, true, t);
+            let said = home_state.segs(None, true, t);
             let mut parts = vec![account_name(home)];
             parts.push(said.into_iter().map(|s| s.text).collect());
-            if origin {
-                parts.extend(read_at.map(|at| format!("read {}", stamp(at))));
-                parts.push(clean(&home.source));
-            }
+            parts.extend(home.observed_at_ms.map(|at| format!("read {}", stamp(at))));
+            parts.push(clean(&home.source));
             if index != joint.shown {
                 parts.extend(trouble(home, at_ms, moment).map(|(_, text)| text));
-                parts.extend(note_of(home).filter(|_| !read(home_state)));
+                // A note beside a reading only describes it.
+                let read = matches!(home_state, State::Live | State::Cached);
+                parts.extend(note_of(home).filter(|_| !read));
                 // The same answer from two homes is said once.
                 if answer(home) != answer(account) {
                     let resets = resets_text(home, at_ms, moment);
@@ -1295,7 +1293,7 @@ pub(super) fn account_details(
     }
     // Why an account without a reading has none, which the status line only
     // names.
-    if let Some(note) = note_of(account).filter(|_| origin || !read(state)) {
+    if let Some(note) = note_of(account) {
         lines.push(field("note", note, Role::Dim));
     }
     lines
@@ -1324,7 +1322,7 @@ pub(super) fn usage_detail_lines(
         if n > 0 {
             lines.push(Line::default());
         }
-        for detail in account_details(joint, at_ms, t, &absolute_utc, true) {
+        for detail in account_details(joint, at_ms, t, &absolute_utc) {
             match detail {
                 Detail::Own(segs) => lines.push(Line::from(fit(segs, width, Align::Left))),
                 Detail::Cut(label, segs) => {
@@ -1362,16 +1360,21 @@ pub(super) fn usage_detail_lines(
     lines
 }
 
-/// The accounts as plain text, each as the `U` panel shows it, with local
-/// times: `ttam usage`, and without the `origin` of a reading the usage in
-/// `--once`.
-pub fn format_usage(
-    entries: &[AccountUsage],
-    homes: &[HomeInfo],
-    at_ms: u64,
-    origin: bool,
-) -> String {
-    format_usage_with(entries, homes, at_ms, origin, &local_offset_seconds)
+/// The accounts for `ttam usage`, each as the `U` panel shows it, with local
+/// times.
+pub fn format_usage(entries: &[AccountUsage], homes: &[HomeInfo], at_ms: u64) -> String {
+    format_usage_with(entries, homes, at_ms, &local_offset_seconds)
+}
+
+/// `entries` once a one-shot command prints: nothing asks on then.
+pub(super) fn settled(entries: &[AccountUsage]) -> Vec<AccountUsage> {
+    let mut entries = entries.to_vec();
+    for status in entries.iter_mut().map(|entry| &mut entry.status) {
+        if std::mem::take(&mut status.refreshing) && !status.live && status.error.is_none() {
+            status.error = Some("The live query did not finish.".into());
+        }
+    }
+    entries
 }
 
 /// [`format_usage`] with the UTC offset, in seconds, that applies at a given
@@ -1380,32 +1383,29 @@ pub(super) fn format_usage_with(
     entries: &[AccountUsage],
     homes: &[HomeInfo],
     at_ms: u64,
-    origin: bool,
     offset: &dyn Fn(u64) -> i32,
 ) -> String {
     if entries.is_empty() {
         let providers = ttam_core::providers::joined(|spec| spec.label, "or");
         return format!("No {providers} home was found.\n");
     }
-    let mut entries = entries.to_vec();
-    for status in entries.iter_mut().map(|entry| &mut entry.status) {
-        // Nothing asks on once a one-shot command prints.
-        if std::mem::take(&mut status.refreshing) && !status.live && status.error.is_none() {
-            status.error = Some("The live query did not finish.".into());
-        }
-    }
+    let entries = settled(entries);
     let t = Theme::new(Palette::Mono);
     let moment = |at| local_stamp(at, offset(at));
     let words = |segs: Vec<Seg>| segs.into_iter().map(|s| s.text).collect::<String>();
     let block = |joint: &Account<'_>| {
-        let details = account_details(joint, at_ms, t, &moment, origin);
+        let details = account_details(joint, at_ms, t, &moment);
         let lines = details.into_iter().map(|detail| match detail {
             Detail::Own(segs) => words(segs) + "\n",
-            Detail::Cut(label, segs) => format!("{label:<LABEL_W$}{}\n", folded(&words(segs))),
+            Detail::Cut(label, segs) => {
+                format!("{label:<LABEL_W$}{}\n", folded(&words(segs)))
+            }
             Detail::Field(label, text, _) if tw(&label) >= LABEL_W => {
                 format!("{label}\n{:LABEL_W$}{}\n", "", folded(&text))
             }
-            Detail::Field(label, text, _) => format!("{label:<LABEL_W$}{}\n", folded(&text)),
+            Detail::Field(label, text, _) => {
+                format!("{label:<LABEL_W$}{}\n", folded(&text))
+            }
         });
         lines.collect::<String>()
     };
@@ -1413,21 +1413,27 @@ pub(super) fn format_usage_with(
     blocks.join("\n")
 }
 
-/// `text` beside its label, on as many lines as keep it within 80 columns
-/// with the indent of `--once`. A line breaks only between two facts, so one
-/// that is longer stays whole and can be copied and searched for.
+/// `text` after its label, folded between two facts.
 fn folded(text: &str) -> String {
-    const WIDTH: usize = 78 - LABEL_W;
+    fold(text.split(" · ").map(|fact| (" · ", fact)), LABEL_W)
+}
+
+/// Each part after what stands between it and the one before, from the cell
+/// `label` on, on as many lines as keep them within 80 columns with the indent
+/// of `--once`. A line breaks only between two parts, so one that is longer
+/// stays whole and can be copied and searched for.
+pub(super) fn fold<'a>(parts: impl Iterator<Item = (&'a str, &'a str)>, label: usize) -> String {
     const INDENT: usize = 2;
+    let width = 78 - label;
     let mut lines = String::new();
     let mut used = 0;
-    for fact in text.split(" · ") {
-        if used > 0 && used + 3 + tw(fact) > WIDTH {
-            lines.push_str(&format!("\n{:1$}", "", LABEL_W + INDENT));
+    for (between, fact) in parts {
+        if used > 0 && used + tw(between) + tw(fact) > width {
+            lines.push_str(&format!("\n{:1$}", "", label + INDENT));
             used = INDENT;
         } else if used > 0 {
-            lines.push_str(" · ");
-            used += 3;
+            lines.push_str(between);
+            used += tw(between);
         }
         lines.push_str(fact);
         used += tw(fact);
@@ -1495,7 +1501,7 @@ mod tests {
 
     /// The blocks of `rows` in UTC, in the homes of the demo.
     fn usage_text(rows: &[AccountUsage]) -> String {
-        format_usage_with(rows, &demo().homes, NOW, true, &|_| 0)
+        format_usage_with(rows, &demo().homes, NOW, &|_| 0)
     }
 
     /// A whole block, as `ttam usage` prints it: the `U` panel's lines with
@@ -1536,11 +1542,11 @@ mod tests {
         // Each time in the offset of its own day: the clocks change in between.
         let change = NOW + 24 * 60 * MIN;
         let offset = |at| if at < change { 3600 } else { 7200 };
-        let east = format_usage_with(&s.account_usage, &s.homes, NOW, true, &offset);
+        let east = format_usage_with(&s.account_usage, &s.homes, NOW, &offset);
         assert!(east.contains("resets in 2h26 (Nov 11 11:56)"), "{east}");
         assert!(east.contains("resets in 2d18h (Nov 14 04:30)"), "{east}");
         assert_eq!(
-            format_usage_with(&[], &[], NOW, true, &|_| 0),
+            format_usage_with(&[], &[], NOW, &|_| 0),
             format!(
                 "No {} home was found.\n",
                 ttam_core::providers::joined(|spec| spec.label, "or")
@@ -1564,26 +1570,6 @@ mod tests {
         row.status.error = Some("synthetic failure".into());
         let text = usage_text(&[row]);
         assert!(text.contains("\nerror     synthetic failure\n"), "{text}");
-    }
-
-    /// `--once` leaves out when and where a reading was taken, and what only
-    /// describes one, not why a home has none.
-    #[test]
-    fn usage_text_without_origins_says_what_the_readings_say() {
-        let s = demo();
-        let brief = |rows: &[AccountUsage]| format_usage_with(rows, &s.homes, NOW, false, &|_| 0);
-        let text = brief(&s.account_usage);
-        for label in ["read ", "source ", "note "] {
-            let named = |text: &str| text.lines().any(|line| line.starts_with(label));
-            assert!(named(&usage_text(&s.account_usage)), "{label}");
-            assert!(!named(&text), "{label}\n{text}");
-        }
-        assert!(text.contains("\nresets    2 available · "), "{text}");
-        let mut expired = s.account_usage[1].clone();
-        expired.status.unusable = Some(Unusable::Expired);
-        expired.note = Some("Start the app to renew it.".into());
-        let text = brief(&[expired]);
-        assert!(text.contains("\nnote      Start the app"), "{text}");
     }
 
     /// The home that shows does not hide what the others say of their own
@@ -1647,13 +1633,6 @@ mod tests {
         // One answer is said once.
         rows[0].reset_credits = Some(read(1, 70_000));
         assert_eq!(usage_text(&rows).matches("1 available").count(), 1);
-        // Without origins a home has its state and what it needs.
-        let brief = format_usage_with(&rows, &[], NOW, false, &|_| 0);
-        assert!(
-            brief.contains("\n          Codex · b · ○ cached 1m\n"),
-            "{brief}"
-        );
-        assert!(!brief.contains("invented"), "{brief}");
     }
 
     const MIN: u64 = 60_000;
@@ -1692,6 +1671,39 @@ mod tests {
             label: entry.profile.clone(),
             path: format!("/invented/{}", entry.profile),
             present,
+        }
+    }
+
+    /// No two scopes of an account have one label, whatever their order.
+    #[test]
+    fn a_scope_reads_as_a_word_that_only_it_has() {
+        for (names, words) in [
+            (
+                &["Gemini Models", "Gemini 4 Argon"][..],
+                &["Gemini", "Argon"][..],
+            ),
+            (&["Gemini Argon", "Gemini"], &["Argon", "Gemini"]),
+            (&["Gemini", "gemini argon"], &["Gemini", "argon"]),
+            (
+                &["Gemini 4 Argon", "Gemini 5 Argon", "Gemini 6 Argon"],
+                &["Gemini", "Argon", "Gemini 6 Argon"],
+            ),
+            (
+                &["Argon", "Gemini", "Gemini Argon"],
+                &["Argon", "Gemini", "Gemini Argon"],
+            ),
+        ] {
+            let mut entry = demo().account_usage[0].clone();
+            let week = entry.windows.pop().unwrap();
+            entry.windows = names
+                .iter()
+                .map(|name| UsageWindow {
+                    scope: Some((*name).into()),
+                    ..week.clone()
+                })
+                .collect();
+            let said: Vec<String> = names.iter().map(|name| scope_word(&entry, name)).collect();
+            assert_eq!(said, words);
         }
     }
 

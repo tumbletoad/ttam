@@ -3,12 +3,13 @@
 //! slots in every block, so the meters stand under each other.
 
 use super::plan::{
-    Account, ResetsCell, State, WindowState, account_name, credits_cell, extra_cell, limit_label,
-    limit_text, own_limit, own_periods, passed, period_name, reached_reason, read_age, runs_out,
-    scopes, tier_label, unusable_text, waits_until, window_for, window_lag, window_state,
-    windows_of,
+    Account, ResetsCell, State, WindowState, account_name, accounts, credits_cell, extra_cell,
+    fold, limit_label, limit_text, own_limit, own_periods, passed, period_name, reached_reason,
+    read_age, runs_out, scopes, settled, tier_label, unusable_text, waits_until, window_for,
+    window_lag, window_state, windows_of,
 };
 use super::*;
+use ttam_core::model::HomeInfo;
 
 /// The cells of a limit line beside its label: mark 2, then 1, meter 10,
 /// 1, share 4, 1 and reset 5.
@@ -38,8 +39,10 @@ pub(super) struct Limit {
     /// The time until the limit runs out at its rate so far, where that is
     /// well before its reset.
     pub(super) out: Option<String>,
-    /// The meter, the share and the reset, with a cell before each.
-    pub(super) figure: Vec<Seg>,
+    /// Ten cells, four and five.
+    meter: Vec<Seg>,
+    share: Seg,
+    reset: Seg,
 }
 
 impl Limit {
@@ -51,9 +54,8 @@ impl Limit {
         t: Theme,
     ) -> Self {
         let reached = window.is_some_and(|w| reached_reason(w, at_ms).is_some());
-        let gap = || seg(" ", Style::default());
         let dashed = || seg("╌".repeat(METER), t.s(Role::Track));
-        let (meter_segs, share, reset, marked) = match window_state(window, at_ms) {
+        let (meter, share, reset, marked) = match window_state(window, at_ms) {
             WindowState::Used(pct, reset_in) => {
                 let style = if reached {
                     t.bold(Role::Text)
@@ -98,17 +100,25 @@ impl Limit {
             Some(w) if window_lag(entry, w).is_some() => seg("○ ", t.s(Role::Dim)),
             _ => seg("  ", Style::default()),
         };
-        let mut figure = vec![gap()];
-        figure.extend(meter_segs);
-        figure.extend([gap(), share, gap(), reset]);
         Self {
             mark,
             label,
             out: window
                 .and_then(|w| runs_out(entry, w, at_ms))
                 .map(|out| age(out.at - at_ms)),
-            figure,
+            meter,
+            share,
+            reset,
         }
+    }
+
+    /// The meter, the share and the reset, with a cell before each.
+    pub(super) fn figure(&self) -> Vec<Seg> {
+        let gap = || seg(" ", Style::default());
+        let mut figure = vec![gap()];
+        figure.extend_from_slice(&self.meter);
+        figure.extend([gap(), self.share.clone(), gap(), self.reset.clone()]);
+        figure
     }
 }
 
@@ -294,7 +304,7 @@ impl Block {
                 seg(label + &pad, t.s(Role::Subtle)),
                 seg(out, t.s(Role::Yellow)),
             ];
-            line.extend(limit.figure.iter().cloned());
+            line.extend(limit.figure());
             lines.push(line);
         }
         if let Some(own) = &self.own {
@@ -320,6 +330,43 @@ impl Block {
         }
         lines
     }
+}
+
+/// The accounts for `--once`, a line for each where it fits: its homes, plan
+/// and state, and what PLAN says below them, but for its meters and reasons.
+pub(super) fn once_usage(entries: &[AccountUsage], homes: &[HomeInfo], at_ms: u64) -> String {
+    let t = Theme::new(Palette::Mono);
+    let text = |segs: &[Seg]| segs.iter().map(|s| s.text.as_str()).collect::<String>();
+    // One fact, without the padding and the dots that part it in PLAN.
+    let words = |fact: &str| {
+        let words = fact.split_whitespace().filter(|word| *word != "·");
+        words.collect::<Vec<_>>().join(" ")
+    };
+    let mut lines = String::new();
+    for account in accounts(&settled(entries), homes) {
+        let block = Block::of(&account, at_ms, t);
+        let mut names = block.names;
+        for name in names.iter_mut().skip(1) {
+            name.insert_str(0, "+ ");
+        }
+        if let (Some(last), Some(plan)) = (names.last_mut(), block.plan) {
+            *last += &format!("  {plan}");
+        }
+        let mut facts = vec![text(&account.said(at_ms, t))];
+        facts.extend(block.limits.iter().map(|limit| {
+            let [mark, share, reset] = [&limit.mark, &limit.share, &limit.reset];
+            let fact = [&mark.text, &limit.label, &share.text, &reset.text].map(String::as_str);
+            let out = limit.out.as_ref().map(|out| format!(", out in {out}"));
+            words(&fact.join(" ")) + &out.unwrap_or_default()
+        }));
+        facts.extend(block.own.map(|own| words(&format!("✗ {own}"))));
+        facts.extend(block.extras.iter().map(|extra| words(&text(extra))));
+        let names = names.iter().map(|name| (" ", name.as_str()));
+        let facts = facts.iter().flat_map(|fact| fact.split(" · "));
+        lines += &fold(names.chain(facts.map(|fact| (" · ", fact))), 0);
+        lines.push('\n');
+    }
+    lines
 }
 
 /// The meter with `│` in the cell its window had reached when it was read: a
@@ -618,7 +665,7 @@ mod tests {
                     }
                     // The label slot is the block's width less the figures.
                     for line in &block.limits {
-                        assert_eq!(width_of(&line.figure), LINE - 2);
+                        assert_eq!(width_of(&line.figure()), LINE - 2);
                     }
                     assert_eq!(slot(width), width.saturating_sub(LINE).max(8));
                 }
@@ -818,7 +865,7 @@ mod tests {
         let block = block(&entry);
         let week = &block.limits[1];
         assert_eq!(words(std::slice::from_ref(&week.mark)), "✗ ");
-        let share = week.figure.iter().find(|s| s.text.contains('%')).unwrap();
+        let share = &week.share;
         assert!(share.style.add_modifier.contains(Modifier::BOLD));
         // The account's own reached limit has a line after the limits.
         entry.status.limited = Some("spend_cap".into());
