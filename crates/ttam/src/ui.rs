@@ -78,6 +78,8 @@ pub struct UiOptions {
     pub plain: bool,
     pub layout: LayoutSettings,
     pub theme: String,
+    /// Ring the terminal's bell when a session starts to wait.
+    pub bell: bool,
     pub live_usage: LiveUsage,
     pub refresh_usage: Arc<AtomicBool>,
     /// Whether the last frame drew account usage. While it did not, the
@@ -550,6 +552,7 @@ fn event_loop(
     let mut state = UiState::with_layout(options.layout.clone());
     state.settings = SettingsPage::new(options.settings.clone());
     state.demo = options.demo;
+    state.bell = options.bell;
     state.lineage = monitor_lineage(options.demo, crate::confirm::spawn);
     // Confirmed kills run on their own thread and report here.
     let (kill_done, kill_results) = std::sync::mpsc::channel::<(String, bool)>();
@@ -557,6 +560,7 @@ fn event_loop(
     // auto again.
     let mut auto = (options.theme == "auto").then_some(detected);
     let mut current = snapshot(shared)?;
+    state.ring(&current, &mut io::stdout())?;
     state.reconcile(&current, now_ms());
     let mut dirty = true;
     let mut last_frame = Instant::now()
@@ -573,6 +577,7 @@ fn event_loop(
         // pass for it even if the next screen refresh is not due.
         if state.kill_request.is_some() || now.duration_since(last_read) >= FRAME_TIME {
             if let Some(fresh) = fresh(shared, &current)? {
+                state.ring(&fresh, &mut io::stdout())?;
                 current = fresh;
                 state.reconcile(&current, now_ms());
                 dirty = true;
@@ -1755,6 +1760,10 @@ struct UiState {
     kill_running: bool,
     /// Synthetic data: confirming a kill does nothing.
     demo: bool,
+    /// Ring the terminal's bell when a session starts to wait.
+    bell: bool,
+    /// That of the last snapshot.
+    waits_begun: u64,
     /// This monitor's PID and ancestors. They are never kill targets.
     /// Unset until read, or when the process tree could not be read.
     lineage: Arc<OnceLock<Vec<u32>>>,
@@ -1813,6 +1822,17 @@ impl UiState {
                 .take_if(|(pane, _, _)| *pane == Pane::Details);
         }
         self.selected_id = id;
+    }
+
+    /// Ring the `terminal`'s bell, if it is on, once when a session began to
+    /// wait for you between the last snapshot and the new one, `now`.
+    fn ring(&mut self, now: &Snapshot, terminal: &mut impl Write) -> io::Result<()> {
+        let before = std::mem::replace(&mut self.waits_begun, now.waits_begun);
+        if self.bell && now.waits_begun > before {
+            terminal.write_all(b"\x07")?;
+            terminal.flush()?;
+        }
+        Ok(())
     }
 
     /// `x` and `X`: open the confirmation for the selected row, or say why
@@ -9091,7 +9111,7 @@ pub mod export {
             out.push(
                 Scenario::new(format!("dark-{w}x{h}-settings-saving"), demo.clone(), w, h)
                     .settings(file.clone())
-                    .with(open(4, &[Step::Key(Enter)]))
+                    .with(open(5, &[Step::Key(Enter)]))
                     .review(),
             );
         }
@@ -9099,7 +9119,7 @@ pub mod export {
             out.push(
                 Scenario::new(format!("dark-{w}x{h}-saving-dashboard"), demo.clone(), w, h)
                     .settings(file.clone())
-                    .with(open(4, &[Step::Key(Enter), Step::Key(Esc)]))
+                    .with(open(5, &[Step::Key(Enter), Step::Key(Esc)]))
                     .review(),
             );
         }
@@ -9111,13 +9131,13 @@ pub mod export {
         out.push(
             Scenario::new("dark-80x24-settings", demo.clone(), 80, 24)
                 .settings(file.clone())
-                .with(open(4, &[])),
+                .with(open(5, &[])),
         );
         out.push(
             Scenario::new("dark-80x24-settings-number", demo.clone(), 80, 24)
                 .settings(file)
                 .with(open(
-                    8,
+                    9,
                     &[
                         Step::Key(Enter),
                         Step::Key(Backspace),
@@ -9130,17 +9150,17 @@ pub mod export {
         // The demo saves nothing, so these may change settings.
         out.push(
             Scenario::new("dark-60x20-settings", demo.clone(), 60, 20)
-                .with(open(5, &[Step::Key(Enter)])),
+                .with(open(6, &[Step::Key(Enter)])),
         );
         out.push(
             Scenario::new("dark-80x24-settings-order", demo.clone(), 80, 24).with(open(
-                6,
+                7,
                 &[Step::Key(Enter), Step::Key(Down), Step::Key(Char('K'))],
             )),
         );
         out.push(
             Scenario::new("dark-80x24-settings-usage", demo.clone(), 80, 24)
-                .with(open(12, &[Step::Key(Enter), Step::Key(Enter)])),
+                .with(open(13, &[Step::Key(Enter), Step::Key(Enter)])),
         );
         // Homes added by hand, beside the ones found.
         out.push(
@@ -9155,7 +9175,7 @@ pub mod export {
                     save_path: Some("/home/demo/.ttam/config.toml".into()),
                     exists: true,
                 })
-                .with(open(23, &[])),
+                .with(open(24, &[])),
         );
         // The kill confirmation over the dashboard: a session with three
         // subagents, a lone CLI session, and a forced stop.
@@ -11622,6 +11642,29 @@ mod tests {
                 let t = text(&buf);
                 assert!(t.contains("CODEX · codex-p"), "{w}x{h}: group header\n{t}");
             }
+        }
+    }
+
+    /// Once for all the waits that began since the last snapshot, and none for
+    /// those that began while it was off.
+    #[test]
+    fn the_bell_rings_when_a_session_starts_to_wait() {
+        let mut state = UiState::new();
+        for (bell, waits_begun, rings) in [
+            (true, 0, 0),
+            (true, 1, 1),
+            (true, 1, 0),
+            (true, 4, 1),
+            (false, 5, 0),
+            (true, 5, 0),
+            (true, 6, 1),
+        ] {
+            state.bell = bell;
+            let mut now = Snapshot::empty();
+            now.waits_begun = waits_begun;
+            let mut terminal = Vec::new();
+            state.ring(&now, &mut terminal).unwrap();
+            assert_eq!(terminal, vec![7; rings], "{bell} {waits_begun}");
         }
     }
 

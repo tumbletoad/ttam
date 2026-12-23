@@ -379,6 +379,10 @@ pub struct Snapshot {
     /// never part of the JSON output.
     #[serde(skip)]
     pub usage_at_ms: Option<u64>,
+    /// How many times a pass after the first saw a row begin to wait for you.
+    /// Internal: never part of the JSON output.
+    #[serde(skip)]
+    pub waits_begun: u64,
     /// What kill knows of each row owner. Kill refuses a process that hosts
     /// more than one session's work. Internal: never part of the JSON output.
     #[serde(skip)]
@@ -439,6 +443,7 @@ impl Snapshot {
             events: vec![],
             account_usage: vec![],
             usage_at_ms: None,
+            waits_begun: 0,
             owners: Default::default(),
             unobserved_parents: Default::default(),
             unchecked_parents: Default::default(),

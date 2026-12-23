@@ -271,6 +271,18 @@ The live view also ends when its terminal closes, and on SIGTERM, SIGHUP or, on 
 `NO_COLOR` turns colours off. `--plain` prints a plain stream in an interactive terminal, and
 redirected output is one plain snapshot.
 
+### Bell
+
+With `bell = true`, in the file or on the [settings page](#settings-page), the live view rings the
+terminal's bell when a session starts to wait for you: once for all that start in the same
+collection, and also for a session that the filter hides. What you notice is the terminal's own
+choice, such as a sound, a flash or a mark on its tab, and tmux can mark the window.
+
+It rings for a session that TTAM sees start to wait, for a new one that waits when TTAM first sees
+it, and for a second question that the agent app dates later than the first. It is silent for
+sessions that already waited when TTAM started, for Codex, Antigravity and Cursor sessions, which
+record no wait, and in the demo.
+
 ## Sessions
 
 ### What counts as a session
@@ -593,6 +605,7 @@ are errors. Every key is optional; this shows the defaults, and the other keys c
 ```toml
 # interval_seconds = 3  # 0.25 to 60; the default is 3 on Windows and 1 elsewhere
 theme = "auto"          # auto, dark, light or ansi
+bell = false            # true rings the terminal's bell when a session starts to wait for you
 
 [panes]                # shown at start; AGENTS always shows, DETAILS while a session is selected
 plan = true
@@ -657,10 +670,10 @@ Where space allows, the page also shows the file path and whether the file exist
 | `r` or Delete | reset to the default by removing the key, with the comment lines right above it |
 | `s` or Esc | close the page |
 
-The theme, `[panes]` and `[layout]` apply once saved. `interval_seconds`, the `[usage]` keys and the
-provider keys apply at the next start and are marked "restart to apply". A provider's `homes` is
-shown but edited by hand. Command-line options still win for the current run, except `--theme`,
-which a theme picked on the page replaces.
+The theme, `bell`, `[panes]` and `[layout]` apply once saved. `interval_seconds`, the `[usage]` keys
+and the provider keys apply at the next start and are marked "restart to apply". A provider's
+`homes` is shown but edited by hand. Command-line options still win for the current run, except
+`--theme`, which a theme picked on the page replaces.
 
 Saving starts when you accept a change. While **Saving** shows you can browse settings or
 press Esc to return to the monitor. Wait for the save to finish before making another edit.
