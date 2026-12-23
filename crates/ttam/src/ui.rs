@@ -3571,8 +3571,8 @@ fn draw(
         Rect::new(area.x, area.y, area.width, 1),
         &view,
         ctx,
-        at_ms,
-        (compact, state.layout.spacing.into()),
+        state,
+        compact,
     );
     let body = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
     let mut settings_action = None;
@@ -3704,10 +3704,10 @@ struct Stat {
 }
 
 /// What the summary bar gives up, in order, until it fits. Agents, working,
-/// waiting and the status dot always stay. `gap` narrows the spacing between
+/// waiting and collection status always stay. `gap` narrows the spacing between
 /// groups from 3 to 2 when the layout adds no spacing, and `tight` to 1, `clock` shortens it to HH:MM, `short`
 /// abbreviates the count labels from the right, and `dot` keeps only the
-/// status dot. Rarely nonzero counts go before the machine's CPU and memory.
+/// status dot for a fresh snapshot. Rarely nonzero counts go before CPU and memory.
 /// The last resort for very narrow bars or long counts: `mark` drops the ◆
 /// and `glyphs` replaces `work` and `wait` with the state glyphs (`⠹5 ◆2`).
 const SUMMARY_DROPS: [&str; 18] = [
@@ -3746,11 +3746,39 @@ fn draw_summary(
     rect: Rect,
     view: &View<'_>,
     ctx: &ViewContext,
-    at_ms: u64,
-    layout: (bool, usize),
+    state: &UiState,
+    compact: bool,
 ) {
     let width = rect.width as usize;
-    let (l, r, _) = summary(view, ctx, at_ms, layout, width);
+    let layout = (compact, usize::from(state.layout.spacing));
+    let (mut l, mut r, gap) = summary(view, ctx, view.at_ms, layout, width);
+    if width_of(&l) + gap + width_of(&r) > width {
+        // The labels have already shrunk to glyphs. Give up the two
+        // insets before losing a count to a long wait or stale age.
+        let mut inset = bar_margin(width, compact);
+        let mut room = width.saturating_sub(width_of(&l) + gap + inset);
+        if room < 6 {
+            l[0].text.clear();
+            inset = 0;
+            room = width.saturating_sub(width_of(&l) + gap);
+        }
+        let status = if let Some(stall) = &ctx.waiting {
+            seg(
+                short_wait(stall, view.at_ms, room, state),
+                ctx.theme.bold(Role::Yellow),
+            )
+        } else if is_stale(view.s, view.at_ms, ctx.interval) {
+            let elapsed = view.at_ms.saturating_sub(view.s.captured_at_ms);
+            let text = format!("stale {}", age(elapsed));
+            seg(
+                if tw(&text) <= room { &text } else { "stale" },
+                ctx.theme.bold(Role::Red),
+            )
+        } else {
+            seg("●", ctx.theme.s(Role::Green))
+        };
+        r = vec![status, seg(" ".repeat(inset), Style::default())];
+    }
     let rw = width_of(&r).min(width);
     let lw = width.saturating_sub(rw + 1);
     put(buf, rect.x, rect.y, lw, l, Align::Left);
@@ -3764,8 +3792,39 @@ fn draw_summary(
     );
 }
 
-/// The top bar's left and right parts in `width` cells, and the gap between
-/// its items.
+/// A read that no longer fits beside the smallest counts. Keep its elapsed
+/// time and point to the full subject when the dashboard accepts C.
+fn short_wait(stall: &ttam_core::watch::Stall, at_ms: u64, room: usize, state: &UiState) -> String {
+    let elapsed = at_ms.saturating_sub(stall.since_ms);
+    let time = format!("◌ {}s", elapsed / 1000);
+    let subject = clean(&stall.subject);
+    if tw(&time) + 1 + tw(&subject) <= room {
+        return format!("{time} {subject}");
+    }
+    let dashboard = state.panel == Panel::None
+        && !state.help
+        && !state.settings.open
+        && !state.searching
+        && state.kill.is_none();
+    let key = if dashboard { " · C" } else { "" };
+    let name = room.saturating_sub(tw(&time) + 1 + tw(key));
+    if name >= 5 {
+        return format!("{time} {}{key}", cut_middle(&subject, name));
+    }
+    if tw(&time) + tw(key) <= room {
+        return format!("{time}{key}");
+    }
+    let key = if dashboard { " C" } else { "" };
+    let small = format!("◌{}{key}", state_age(elapsed));
+    if tw(&small) <= room {
+        small
+    } else {
+        format!("◌{key}")
+    }
+}
+
+/// The top bar's left and right parts and the gap between its items. The
+/// terminal can shorten a collection warning further at the smallest size.
 fn summary(
     view: &View<'_>,
     ctx: &ViewContext,
@@ -3902,21 +3961,19 @@ fn summary(
     }
     let host = truncate(&clean(s.host.trim()), 30);
     let stale = is_stale(s, at_ms, ctx.interval);
-    // 0: full clock, 1: HH:MM, 2: the dot alone.
+    let stalled = ctx
+        .waiting
+        .as_ref()
+        .map(|stall| seg(format!("◌ {}", waiting(stall, at_ms)), t.bold(Role::Yellow)));
+    // Only the live clock can shrink to a dot. Keep stale legible in mono.
     let status = |mode: u8| -> Vec<Seg> {
-        if let Some(stall) = &ctx.waiting {
-            // Whatever else the bar drops, it says what the pass waits for.
-            let room = width.saturating_sub(2 * margin + 4);
-            let text = truncate(&format!("◌ {}", waiting(stall, at_ms)), room);
-            vec![seg(text, t.bold(Role::Yellow))]
+        if let Some(stall) = &stalled {
+            vec![stall.clone()]
         } else if collecting {
             vec![seg("◌ collecting…", t.s(Role::Dim))]
         } else if stale {
             let text = format!("● stale {}", age(at_ms.saturating_sub(s.captured_at_ms)));
-            vec![seg(
-                if mode == 2 { "●".to_owned() } else { text },
-                t.bold(Role::Red),
-            )]
+            vec![seg(text, t.bold(Role::Red))]
         } else {
             let mut segs = vec![seg("●", t.s(Role::Green))];
             let time = clock(at_ms, ctx.utc_offset_s);
@@ -4008,15 +4065,14 @@ fn summary(
     loop {
         let (l, r, gap) = render(level, shortened);
         if width_of(&l) + gap + width_of(&r) <= width {
-            break;
+            return (l, r, gap);
         }
         match SUMMARY_DROPS.get(level) {
             Some(&"short") if shortened < counts.len() => shortened += 1,
             Some(_) => level += 1,
-            None => break,
+            None => return (l, r, gap),
         }
     }
-    render(level, shortened)
 }
 
 // ---------------------------------------------------------------------------
@@ -7532,7 +7588,7 @@ fn draw_panel(
             title.push(seg(" · C closes", t.s(Role::Dim)));
             (
                 ScrollTitle::WithHints(title),
-                coverage_detail_lines(view.s, ctx, width),
+                coverage_detail_lines(view, ctx, width),
             )
         }
         Panel::Resources(order) => {
@@ -7557,12 +7613,22 @@ fn coverage_label(severity: Severity) -> &'static str {
     }
 }
 
-fn coverage_detail_lines(s: &Snapshot, ctx: &ViewContext, width: usize) -> Vec<Line<'static>> {
+fn coverage_detail_lines(view: &View<'_>, ctx: &ViewContext, width: usize) -> Vec<Line<'static>> {
     let t = ctx.theme;
+    let s = view.s;
+    let mut lines = Vec::new();
+    if let Some(stall) = &ctx.waiting {
+        for part in wrap(&waiting(stall, view.at_ms), width) {
+            lines.push(Line::styled(part, t.bold(Role::Yellow)));
+        }
+        if s.generation == 0 {
+            return lines;
+        }
+        lines.push(Line::default());
+    }
     if s.generation == 0 {
         return vec![Line::styled("Collecting…", t.s(Role::Dim))];
     }
-    let mut lines = Vec::new();
     if s.diagnostics.is_empty() {
         lines.push(Line::styled("No coverage notes.", t.s(Role::Subtle)));
     }
