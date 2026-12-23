@@ -1,5 +1,5 @@
 use crate::live_usage::{Admission, Starts, Working};
-use crate::output::{Hour, Output};
+use crate::output::{Hour, Output, Rests};
 use crate::pace::Paces;
 use crate::providers::t3_code::{Delegates, GRACE, Paused, T3Code, Thread, Waiting, may_be_hosted};
 use crate::watch::Subject;
@@ -598,7 +598,7 @@ fn hand_on(rows: &mut HashMap<String, Seen>, stays: impl Fn(&str, &Seen) -> bool
 const REST_MS: u64 = DEFAULT_GAP.as_millis() as u64;
 /// The time from one pass to the next that is no gap: at the slowest pace a
 /// whole rest, and the second pass itself.
-const LATELY_MS: u64 = REST_MS + 10_000;
+pub(crate) const LATELY_MS: u64 = REST_MS + 10_000;
 
 /// Whether at most `most` ms passed from `then` to `at_ms`. After the clock
 /// went back nothing is recent.
@@ -704,6 +704,7 @@ pub(crate) struct History {
     /// A lead can first disappear during a failed read. Date its grace
     /// from the answer used to recognize the wait, not from this gap.
     last_answer_ms: u64,
+    rests: Rests,
     events: VecDeque<Event>,
 }
 
@@ -885,15 +886,19 @@ impl History {
             // A thread that comes back goes on with its hour, and without a
             // process it had no state that a pass could read.
             let unread = gap || old.is_none_or(|old| !old.read_lately(at_ms));
+            seen.output = match (old, parked(seen)) {
+                (Some(old), _) => old.output.clone(),
+                (None, Some(parked)) => parked.output.resumed(),
+                (None, None) => Output::default(),
+            };
             let old = old.or(parked(seen));
-            seen.output = old.map_or_else(Output::default, |old| old.output.clone());
             seen.timeline = timeline(old, seen, at_ms, unread);
         }
-        for agent in agents {
-            if let Some(seen) = current.get_mut(&agent.id) {
-                seen.output.read(agent.usage.output_since_start, at_ms);
-            }
-        }
+        let undated = agents.iter().filter_map(|agent| {
+            let seen = current.get_mut(&agent.id)?;
+            seen.output.read(agent.usage.output_since_start, at_ms)
+        });
+        self.rests.pass(undated.min(), at_ms);
         // A row often has no model yet in the pass that first shows it.
         for event in self.events.iter_mut().filter(|e| e.model.is_none()) {
             if let Some(seen) = event.row_id.as_ref().and_then(|id| current.get(id))
@@ -945,13 +950,14 @@ impl History {
     /// Date the state of each row of the pass just observed, and tell its
     /// last hour. Nothing dates an unknown state.
     pub(crate) fn date(&self, agents: &mut [Agent]) {
+        let from_ms = self.rests.hour_from();
         let mut wrote: HashMap<&str, Hour> = HashMap::new();
         for (rows, id) in self
             .rows
             .iter()
             .flat_map(|rows| rows.keys().map(move |id| (rows, id)))
         {
-            let hour = rows[id].output.hour();
+            let hour = rows[id].output.hour(from_ms);
             for id in std::iter::once(id.as_str()).chain(ancestors(rows, id).map(|(id, _)| id)) {
                 wrote.entry(id).or_default().add(hour);
             }
@@ -4235,7 +4241,9 @@ mod tests {
     }
 
     /// What a row wrote before the first pass is unknown, and the rest leaves
-    /// the hour as it ages. A count that begins again counts from zero.
+    /// the hour as it ages. A count that begins again counts from zero. What
+    /// it wrote between two passes counts as long as all of that time is in
+    /// the hour, and then the hour begins after it.
     #[test]
     fn a_row_tells_what_it_wrote_in_the_last_hour() {
         let pass = |minute, output| (minute, vec![("a", None, output)]);
@@ -4256,9 +4264,34 @@ mod tests {
                     pass(0, Some(900)),
                     pass(5, Some(999)),
                     pass(30, Some(1_019)),
+                    pass(60, Some(3)),
+                ],
+                (Some(122), Some(0)),
+            ),
+            (
+                vec![
+                    pass(0, Some(900)),
+                    pass(5, Some(999)),
+                    pass(30, Some(1_019)),
                     pass(70, Some(3)),
                 ],
-                (Some(23), Some(0)),
+                (Some(3), Some(30)),
+            ),
+            (
+                vec![pass(0, Some(500)), pass(120, Some(3_500))],
+                (Some(0), Some(120)),
+            ),
+            (
+                vec![
+                    pass(0, Some(500)),
+                    pass(120, Some(3_500)),
+                    pass(121, Some(3_510)),
+                ],
+                (Some(10), Some(120)),
+            ),
+            (
+                vec![pass(0, Some(500)), pass(120, Some(500))],
+                (Some(0), Some(120)),
             ),
         ] {
             assert_eq!(
@@ -4314,6 +4347,16 @@ mod tests {
             let passes = [vec![(0, unread(500))], passes].concat();
             assert_eq!(wrote(&passes, &none, "a"), expected, "{passes:?}");
         }
+        // The hour of all rows begins after a time that nobody can place.
+        let asleep = [
+            (0, vec![a(0), b(0)]),
+            (1, vec![a(7), b(0)]),
+            (40, vec![a(7), b(50)]),
+            (41, vec![a(8), b(50)]),
+        ];
+        assert_eq!(wrote(&asleep, &none, "a"), (Some(58), Some(0)));
+        let later = [&asleep[..], &[(70, vec![a(8), b(50)])]].concat();
+        assert_eq!(wrote(&later, &none, "a"), (Some(1), Some(40)));
         // One that comes back counts anew, so nothing counts twice.
         let back = [
             (2, vec![a(1)]),
@@ -4520,6 +4563,41 @@ mod tests {
             let stretches = rows[0].timeline.iter().map(|s| (s.activity, s.since_ms));
             let hour = [(Working, 500), (Unknown, 31_000), (Working, back)];
             assert_eq!(stretches.collect::<Vec<_>>(), hour, "{id} {dates:?}");
+        }
+    }
+
+    /// Nothing was written while it had no process, so the hour of the rows
+    /// has no hole.
+    #[test]
+    fn a_t3_code_thread_that_comes_back_goes_on_with_what_it_wrote() {
+        let row = |id, session, pid, output| {
+            let mut row = t3_row(id, session, pid, RowKind::Session);
+            row.usage.output_since_start = Some(output);
+            row
+        };
+        let mut history = History::default();
+        for minute in 0..=70 {
+            let mut rows = vec![row("delegate", "delegate-session", 20, 7)];
+            match minute {
+                0..15 => rows.push(row("lead", "lead-session", 30, 100 * minute)),
+                45.. => rows.push(row("lead again", "lead-session", 31, minute)),
+                _ => {}
+            }
+            let thread = lead_thread((15..45).contains(&minute), false);
+            let at_ms = 60_000 * minute;
+            history.observe(&rows, at_ms, false, &Held::default(), &thread);
+            history.date(&mut rows);
+            let lead = rows.iter().find(|row| row.id != "delegate");
+            let lead = lead.map(|row| &row.usage);
+            let usage = lead.map(|u| (u.output_last_hour, u.output_counted_since_ms));
+            let wrote = match minute {
+                0..15 => 100 * minute,
+                15..45 => continue,
+                45..61 => 1_400 + minute - 45,
+                // What it wrote in the first minutes leaves the hour.
+                _ => 1_400 - 100 * (minute - 60) + minute - 45,
+            };
+            assert_eq!(usage, Some((Some(wrote), Some(0))), "{minute}");
         }
     }
 

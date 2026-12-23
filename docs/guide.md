@@ -182,8 +182,9 @@ the sessions, without their subagents, and with a filter only those that match. 
 WROTE, in a window with room for it, is the output tokens of that hour. A row's number includes its
 subagents, also those that have ended, so the line above the table counts each token once. TTAM
 counts from when it first reads a session: `wrote 12k in 23m` is a TTAM that has counted for 23
-minutes. A plan limit counts input as well, so WROTE hints at which session uses a limit up and does
-not measure it. A dash is a row whose output TTAM has not read.
+minutes, since it began or since the machine woke up. A plan limit counts input as well, so WROTE
+hints at which session uses a limit up and does not measure it. A dash is a row whose output TTAM
+has not read.
 
 A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
