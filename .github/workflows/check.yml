@@ -76,10 +76,10 @@ jobs:
       # Cargo.lock is committed, and a build that would change it fails.
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
-      # The app depends on the core. The core's tests read no app source.
-      # Only a pull request changing just the app's Rust files can omit them.
-      # Keep every app target, including the integration tests that build the
-      # binary for the smoke checks. Count both sides of a rename.
+      # Only app Rust changes can skip core tests. The core reads neither
+      # the app's golden frames nor these Markdown files. The app tests
+      # check the frames and README and build the binary for smoke checks.
+      # Check both sides of renames and keep the workspace on any doubt.
       - name: Test all targets in the affected packages
         shell: bash
         env:
@@ -93,11 +93,15 @@ jobs:
             files=$(git diff --no-renames --name-only --ignore-submodules=none HEAD^1 HEAD) &&
             [ -n "$files" ]
           then
-            packages=(-p ttam)
+            frame='^crates/ttam/tests/fixtures/frames/(ansi|dark|light|mono)-[0-9]+x[0-9]+(-[a-z0-9]+)*\.(txt|styles)$'
             while IFS= read -r path; do
+              if [[ "$path" =~ $frame ]]; then continue; fi
               case "$path" in
+                README.md|docs/guide.md|docs/planning/roadmap.md) continue ;;
                 */fixtures/*) ;;
-                crates/ttam/src/*.rs|crates/ttam/tests/*.rs|crates/ttam/examples/*.rs) continue ;;
+                crates/ttam/src/*.rs|crates/ttam/tests/*.rs|crates/ttam/examples/*.rs)
+                  packages=(-p ttam)
+                  continue ;;
               esac
               packages=(--workspace)
               break
