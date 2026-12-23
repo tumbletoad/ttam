@@ -97,7 +97,7 @@ function Stop-ReviewEdge {
 function Save-Frames([string]$From, [string]$To) {
     New-Item -ItemType Directory -Force $To | Out-Null
     $count = 0
-    foreach ($file in Get-ChildItem $From -Filter '*.html') {
+    foreach ($file in Get-ChildItem -LiteralPath $From -Filter '*.html') {
         if ($file.BaseName -notmatch '-(\d+)x(\d+)') { continue }
         $cols = [int]$Matches[1]; $rows = [int]$Matches[2]
         # Headless Edge can stall on tiny windows; those frames are text-reviewed.
@@ -110,25 +110,28 @@ function Save-Frames([string]$From, [string]$To) {
     return $count
 }
 
-# Two screenshots next to each other with a caption above each.
-function Save-Pair([string]$Left, [string]$LeftLabel, [string]$Right, [string]$RightLabel, [string]$Page, [string]$Png) {
+# Share one caption line. A long scenario name must never move or stretch either screenshot.
+function Save-Pair([string]$Left, [string]$Right, [string]$Page, [string]$Png) {
     $a = Get-PngSize $Left
     $b = Get-PngSize $Right
-    $leftUrl = ConvertTo-FileUrl $Left
-    $rightUrl = ConvertTo-FileUrl $Right
+    $leftUrl = [Net.WebUtility]::HtmlEncode((ConvertTo-FileUrl $Left))
+    $rightUrl = [Net.WebUtility]::HtmlEncode((ConvertTo-FileUrl $Right))
+    $name = [Net.WebUtility]::HtmlEncode([IO.Path]::GetFileNameWithoutExtension($Left))
     $light = (Split-Path $Png -Leaf) -like 'light-*'
     $pageBg = if ($light) { '#e4e4e4' } else { '#101012' }
     $pageFg = if ($light) { '#444444' } else { '#9e9e9e' }
     @"
 <!doctype html><html><head><meta charset="utf-8"><style>
-html,body{margin:0;background:$pageBg;color:$pageFg;font:13px 'Fira Code',Consolas,monospace}
-.row{display:flex;gap:16px;padding:12px}.col{display:flex;flex-direction:column;gap:6px}
-img{display:block}
-</style></head><body><div class="row">
-<div class="col"><div>$LeftLabel</div><img src="$leftUrl"></div>
-<div class="col"><div>$RightLabel</div><img src="$rightUrl"></div>
-</div></body></html>
-"@ | Set-Content -Encoding utf8 $Page
+html,body{margin:0;background:$pageBg;color:$pageFg;font:13px/18px 'Fira Code',Consolas,monospace}
+figure{margin:12px;width:max-content}
+figcaption{display:flex;justify-content:space-between;gap:12px;contain:inline-size;margin-bottom:6px}
+span{overflow:hidden;text-overflow:ellipsis;white-space:pre}
+div{display:flex;gap:16px;align-items:start}
+</style></head><body><figure>
+<figcaption>before<span>$name</span>after</figcaption>
+<div><img src="$leftUrl" alt="before"><img src="$rightUrl" alt="after"></div>
+</figure></body></html>
+"@ | Set-Content -LiteralPath $Page -Encoding utf8
     $width = $a[0] + $b[0] + 16 + 24
     $height = [math]::Max($a[1], $b[1]) + 24 + 24
     Save-Screenshot $Page $Png $width $height
@@ -145,10 +148,10 @@ if ($Compare) {
     New-Item -ItemType Directory -Force $compareDir | Out-Null
     $before = Save-Frames $Compare $beforePng
     $matched = 0
-    foreach ($old in Get-ChildItem $beforePng -Filter '*.png') {
+    foreach ($old in Get-ChildItem -LiteralPath $beforePng -Filter '*.png') {
         $new = Join-Path $png $old.Name
-        if (-not (Test-Path $new)) { continue }
-        Save-Pair $old.FullName "before · $($old.BaseName)" $new "after · $($old.BaseName)" `
+        if (-not (Test-Path -LiteralPath $new)) { continue }
+        Save-Pair $old.FullName $new `
             (Join-Path $compareDir "$($old.BaseName).html") (Join-Path $compareDir $old.Name)
         $matched++
     }
