@@ -16,8 +16,8 @@ use crossterm::{
 };
 use ratatui::{
     Terminal,
-    backend::CrosstermBackend,
-    buffer::{Buffer, CellWidth},
+    backend::{Backend, CrosstermBackend},
+    buffer::{Buffer, Cell, CellWidth},
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
@@ -29,7 +29,7 @@ use std::{
     io::{self, IsTerminal, Write},
     panic::{self, AssertUnwindSafe, PanicHookInfo},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
@@ -478,10 +478,20 @@ impl Drop for PanicGuard {
 }
 
 fn snapshot(shared: &Mutex<Snapshot>) -> Result<Snapshot> {
-    Ok(shared
+    Ok(lock(shared)?.clone())
+}
+
+/// The collector's snapshot, when it is another than `current`.
+fn fresh(shared: &Mutex<Snapshot>, current: &Snapshot) -> Result<Option<Snapshot>> {
+    let of = |s: &Snapshot| (s.generation, s.captured_at_ms);
+    let latest = lock(shared)?;
+    Ok((of(&latest) != of(current)).then(|| latest.clone()))
+}
+
+fn lock(shared: &Mutex<Snapshot>) -> Result<MutexGuard<'_, Snapshot>> {
+    shared
         .lock()
-        .map_err(|_| anyhow::anyhow!("collector snapshot lock poisoned"))?
-        .clone())
+        .map_err(|_| anyhow::anyhow!("collector snapshot lock poisoned"))
 }
 
 fn run_plain(
@@ -557,6 +567,7 @@ fn event_loop(
     let mut last_frame = Instant::now()
         .checked_sub(FRAME_TIME)
         .unwrap_or_else(Instant::now);
+    let mut last_turn = last_frame;
     let mut last_read = last_frame;
     let mut last_second = 0;
     let mut last_offset = now_ms();
@@ -566,10 +577,7 @@ fn event_loop(
         // A confirmation can arrive between frames. Use the latest published
         // pass for it even if the next screen refresh is not due.
         if state.kill_request.is_some() || now.duration_since(last_read) >= FRAME_TIME {
-            let fresh = snapshot(shared)?;
-            if (fresh.generation, fresh.captured_at_ms)
-                != (current.generation, current.captured_at_ms)
-            {
+            if let Some(fresh) = fresh(shared, &current)? {
                 current = fresh;
                 state.reconcile(&current, now_ms());
                 dirty = true;
@@ -610,30 +618,20 @@ fn event_loop(
             ctx.utc_offset_s = local_offset_seconds(wall);
             last_offset = wall;
         }
-        if current
-            .agents
-            .iter()
-            .any(|agent| agent.activity == Activity::Working)
-        {
-            // The working spinner animates at the frame rate.
-            dirty = true;
-        }
         if dirty && last_frame.elapsed() >= FRAME_TIME {
-            terminal.draw(|frame| {
-                let area = frame.area();
-                draw(frame.buffer_mut(), area, &current, &mut state, &ctx, wall);
-            })?;
+            draw_whole(terminal, &current, &mut state, &ctx, wall)?;
             options
                 .usage_drawn
                 .store(state.usage_drawn, Ordering::Release);
             dirty = false;
             last_frame = Instant::now();
+            last_turn = last_frame;
+        } else if last_turn.elapsed() >= FRAME_TIME {
+            turn(terminal.backend_mut(), &mut state.spinners, wall)?;
+            last_turn = Instant::now();
         }
-        let timeout = if dirty {
-            FRAME_TIME.saturating_sub(last_frame.elapsed())
-        } else {
-            FRAME_TIME
-        };
+        let last = if dirty { last_frame } else { last_turn };
+        let timeout = FRAME_TIME.saturating_sub(last.elapsed());
         if let Some(event) = input.next(timeout)? {
             match event {
                 Event::Key(key) => {
@@ -1709,6 +1707,8 @@ struct UiState {
     /// Whether the last frame drew account usage: PLAN, a group line with
     /// usage or USAGE. Each place that draws usage sets it.
     usage_drawn: bool,
+    /// The spinners that the last frame shows.
+    spinners: Vec<Spinner>,
     help: bool,
     help_scroll: PanelScroll,
     panel: Panel,
@@ -3207,11 +3207,54 @@ fn cut_middle(text: &str, width: usize) -> String {
     format!("{head}…{tail}")
 }
 
-fn spinner(agent: &Agent, at_ms: u64) -> &'static str {
-    let hash = agent.id.bytes().fold(0u64, |h, b| {
+/// The mark of a working row, in the cell that a frame drew it in.
+#[derive(Debug)]
+struct Spinner {
+    x: u16,
+    y: u16,
+    cell: Cell,
+    phase: u64,
+}
+
+/// Where in its turn a row's spinner is, so that rows do not turn as one.
+fn spinner_phase(agent: &Agent) -> u64 {
+    agent.id.bytes().fold(0u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    SPINNER[((at_ms / 100).wrapping_add(hash) % SPINNER.len() as u64) as usize]
+    })
+}
+
+fn spinner(phase: u64, at_ms: u64) -> &'static str {
+    SPINNER[((at_ms / 100).wrapping_add(phase) % SPINNER.len() as u64) as usize]
+}
+
+/// Draw the whole window. The spinners are written once more after it: ratatui
+/// leaves out a cell that is as in its last frame, and does not know that the
+/// spinner has turned since.
+fn draw_whole<B: Backend>(
+    terminal: &mut Terminal<B>,
+    snapshot: &Snapshot,
+    state: &mut UiState,
+    ctx: &ViewContext,
+    at_ms: u64,
+) -> Result<(), B::Error> {
+    terminal.draw(|frame| {
+        let area = frame.area();
+        draw(frame.buffer_mut(), area, snapshot, state, ctx, at_ms);
+    })?;
+    turn(terminal.backend_mut(), &mut state.spinners, at_ms)
+}
+
+/// Turn the spinners of the last frame. Nothing else in it moves within a
+/// second, so a session at work costs its one cell and not a whole frame.
+fn turn<B: Backend>(backend: &mut B, spinners: &mut [Spinner], at_ms: u64) -> Result<(), B::Error> {
+    if spinners.is_empty() {
+        return Ok(());
+    }
+    for s in &mut *spinners {
+        s.cell.set_symbol(spinner(s.phase, at_ms));
+    }
+    backend.draw(spinners.iter().map(|s| (s.x, s.y, &s.cell)))?;
+    backend.flush()
 }
 
 /// CPU history, newest on the right, scaled to at least 25%. Cells above the
@@ -3271,6 +3314,7 @@ fn draw(
     // Before the first collection no frame can show what it brings, so the
     // first pass asks as if its usage were shown.
     state.usage_drawn = snapshot.generation == 0;
+    state.spinners.clear();
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -3354,6 +3398,11 @@ fn draw(
     if let Some((rect, lines)) = kill {
         draw_kill(buf, area, rect, &lines, ctx);
     }
+    // A dialog may stand on rows, and a selected one has another ground.
+    state.spinners.retain_mut(|s| {
+        s.cell = buf[(s.x, s.y)].clone();
+        s.cell.symbol() == spinner(s.phase, at_ms)
+    });
 }
 
 fn draw_minimum(buf: &mut Buffer, area: Rect, view: &View<'_>, ctx: &ViewContext) {
@@ -5233,6 +5282,16 @@ fn draw_table(
             Row::Agent(a) => {
                 let line = Line::from(agent_cells(view, a, &plan, ctx, at_ms));
                 put_line(buf, inner.x, y, width, &line);
+                if view.shown[a.index] == Shown::Working
+                    && let Some((x, _)) = plan.span(Col::State)
+                {
+                    state.spinners.push(Spinner {
+                        x: inner.x + x as u16,
+                        y,
+                        cell: Cell::default(),
+                        phase: spinner_phase(&s.agents[a.index]),
+                    });
+                }
                 if Some(pos) == selected {
                     let row_rect = Rect::new(inner.x - 1, y, inner.width + 2, 1);
                     buf.set_style(row_rect, t.selected());
@@ -5691,7 +5750,7 @@ fn state_segs(view: &View<'_>, index: usize, mode: StateMode, t: Theme, at_ms: u
         t.s(shown.role())
     };
     let glyph = if shown == Shown::Working {
-        spinner(agent, at_ms)
+        spinner(spinner_phase(agent), at_ms)
     } else {
         shown.glyph()
     };
@@ -10756,6 +10815,50 @@ mod tests {
             if h > 5 {
                 let t = text(&buf);
                 assert!(t.contains("CODEX · codex-p"), "{w}x{h}: group header\n{t}");
+            }
+        }
+    }
+
+    /// Between two seconds only the spinners move, so turning them gives the
+    /// frame that drawing it all again would, also where a dialog or the help
+    /// covers rows. A whole draw then finds them turned: one that comes a full
+    /// turn after the last has each spinner as ratatui remembers it.
+    #[test]
+    fn turned_spinners_give_the_frame_of_a_whole_draw() {
+        use ratatui::backend::TestBackend;
+        let s = demo();
+        let ctx = ctx(Palette::Dark, false);
+        for (w, h) in [(160, 40), (60, 20), (40, 16), (24, 6)] {
+            let mut uncovered = 0;
+            for open in ["", "row", "kill", "help"] {
+                let mut state = kill_state(&s, "ttam-ui");
+                match open {
+                    "" => state = UiState::new(),
+                    "kill" => {
+                        key(&mut state, &s, KeyCode::Char('x'));
+                        assert!(state.kill.is_some());
+                    }
+                    "help" => state.help = true,
+                    _ => {}
+                }
+                let (first, later) = (NOW + 500, NOW + 800);
+                let again = first + SPINNER.len() as u64 * 100;
+                let mut screen = Terminal::new(TestBackend::new(w, h)).unwrap();
+                draw_whole(&mut screen, &s, &mut state, &ctx, first).unwrap();
+                turn(screen.backend_mut(), &mut state.spinners, later).unwrap();
+                let turned = state.spinners.len();
+                let whole = render_with(&s, &mut state, &ctx, w, h, later);
+                assert_eq!(screen.backend().buffer(), &whole, "{w}x{h} {open}");
+                draw_whole(&mut screen, &s, &mut state, &ctx, again).unwrap();
+                let whole = render_with(&s, &mut state, &ctx, w, h, again);
+                assert_eq!(screen.backend().buffer(), &whole, "{w}x{h} {open}, again");
+                match (w, open) {
+                    (160, "" | "row") => assert_eq!(turned, 7),
+                    (60, "row") => uncovered = turned,
+                    (60, "kill") => assert!((1..uncovered).contains(&turned)),
+                    (_, "help") => assert_eq!(turned, 0, "{w}x{h} {open}"),
+                    _ => {}
+                }
             }
         }
     }
