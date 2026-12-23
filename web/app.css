@@ -28,6 +28,22 @@ body {
 /* A reported row's state keeps its hue here: the terminal's paler blend
    falls under 4.5:1 on the light page, and the italic word still marks it. */
 
+/* A sign that the page's font lacks comes from another one, in its width. A
+   drawn run keeps its cells all the same, so that nothing after it moves: a
+   longer line or bar is cut, and a mark laps the space after it. In a strip
+   the next run follows at once. */
+.drawn {
+  display: inline-block;
+  vertical-align: top;
+  /* Its line's own indent moves the line already. */
+  text-indent: 0;
+}
+
+.drawn.bar,
+.strip .drawn {
+  overflow-x: clip;
+}
+
 /* The top bar's items in order, on as many lines as they need, the host and
    the clock together at the right end of the last. A narrow bar leaves out
    the title's words, the machine's figures and the host, and cuts an item
@@ -867,18 +883,6 @@ summary:focus-visible {
 
 #resources button:hover {
   text-decoration: underline;
-}
-
-/* A sign that the page's font lacks comes from another one, in its width. Its
-   run keeps the cells dom.js gives it: a longer bar is cut and a mark laps the
-   space after it, so that no figure moves out of its column. */
-#resources [aria-hidden] {
-  display: inline-block;
-  vertical-align: top;
-}
-
-#resources :is(.u-share, .u-recent) > [aria-hidden] {
-  overflow-x: clip;
 }
 
 #resources .u-cpu {
