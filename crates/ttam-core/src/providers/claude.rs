@@ -309,7 +309,6 @@ impl RowOutput {
 /// eviction. A hidden row can keep its count, never its live status.
 struct ChildRow {
     id: String,
-    owner: ProcessKey,
     parent: Option<String>,
     saved: Option<RowOutput>,
 }
@@ -944,7 +943,7 @@ impl ClaudeCollector {
         self.active.retain(|_, seen| recent(*seen));
         self.prompt_scans.retain(|_, scan| recent(scan.seen));
         let mut previous = self.row_output.remove(&home.path).unwrap_or_default();
-        self.keep_interrupted_children(&writers, &mut previous, &mut out);
+        self.keep_interrupted_children(&mut previous, &mut out);
         let mut rows = HashMap::new();
         for agent in &mut out.agents {
             let before = previous.get(&agent.id).copied();
@@ -1239,60 +1238,51 @@ impl ClaudeCollector {
     /// replaced stream or a change of writer must break that chain.
     fn keep_interrupted_children(
         &mut self,
-        writers: &HashMap<String, (ProcessKey, WriterRank)>,
         previous: &mut HashMap<String, RowOutput>,
         out: &mut ProviderResult,
     ) {
-        let parents: HashMap<_, _> = out
+        let live: HashMap<_, _> = out
             .agents
             .iter()
-            .filter_map(|a| Some((a.id.as_str(), a.parent_id.as_ref()?)))
+            .filter(|a| a.shared_with.is_none())
+            .map(|a| (a.id.as_str(), &a.parent_id))
             .collect();
         let mut missing = Vec::new();
         for stream in self.streams.values_mut() {
             if stream.generation != self.generation {
                 continue;
             }
-            let writer = stream.state.session.as_ref().and_then(|id| writers.get(id));
-            if stream.recheck && stream.child_row.as_ref().is_some_and(|row| {
-                writer.is_none_or(|(key, _)| *key != row.owner)
-            }) {
-                stream.child_row = None;
-            }
             let Some(row) = &mut stream.child_row else {
                 continue;
             };
-            if let Some(&parent) = parents.get(row.id.as_str()) {
-                row.parent.get_or_insert_default().clone_from(parent);
+            if let Some(&parent) = live.get(row.id.as_str()) {
+                row.parent.clone_from(parent);
                 if let Some(saved) = row.saved.take() {
                     previous.entry(row.id.clone()).or_insert(saved);
                 }
-            } else if row.parent.is_some() {
-                if stream.recheck {
-                    out.unread_rows.insert(row.id.clone());
-                }
-                missing.push(row);
+            } else if let Some(parent) = &row.parent {
+                let interrupted = stream.recheck && live.contains_key(parent.as_str());
+                missing.push((row, interrupted));
             }
         }
         let held = &mut out.unread_rows;
-        for _ in 0..MAX_DEPTH {
+        while !missing.is_empty() {
             let before = held.len();
-            for row in &missing {
-                if row.parent.as_ref().is_some_and(|p| held.contains(p)) && !held.contains(&row.id) {
-                    held.insert(row.id.clone());
+            missing.retain_mut(|(row, interrupted)| {
+                if !*interrupted && !row.parent.as_ref().is_some_and(|p| held.contains(p)) {
+                    return true;
                 }
-            }
+                held.insert(row.id.clone());
+                row.saved = row.saved.or_else(|| previous.remove(&row.id));
+                false
+            });
             if held.len() == before {
                 break;
             }
         }
-        for row in missing {
-            if held.contains(&row.id) {
-                row.saved = row.saved.or_else(|| previous.remove(&row.id));
-            } else {
-                row.saved = None;
-                row.parent = None;
-            }
+        for (row, _) in missing {
+            row.saved = None;
+            row.parent = None;
         }
     }
 
@@ -1305,7 +1295,6 @@ impl ClaudeCollector {
         {
             stream.child_row = Some(ChildRow {
                 id: agent.id.clone(),
-                owner: agent.owner,
                 parent: None,
                 saved: None,
             });

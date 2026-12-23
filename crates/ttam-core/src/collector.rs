@@ -456,7 +456,7 @@ impl Held {
         }
     }
 
-    /// Whether the row of `home_id` owned by `owner` is held. A process
+    /// A hold can cover a row, a home or a process. A process
     /// holds only a row of a home the pass read: a row of a home known to be
     /// gone ends, wherever its process may be now.
     fn holds(&self, id: &str, seen: &Seen) -> bool {
@@ -1994,7 +1994,11 @@ mod tests {
         cli.1.started_at_ms = 1000;
         cli.register(&home, S);
         prompted(&home, S);
-        let dir = home.path.join("projects/-synthetic").join(S).join("subagents");
+        let dir = home
+            .path
+            .join("projects/-synthetic")
+            .join(S)
+            .join("subagents");
         fs::create_dir_all(&dir).unwrap();
         for (id, parent) in [("one", None), ("two", Some("one")), ("other", None)] {
             let meta = serde_json::json!({"finished":false, "parentAgentId":parent});
@@ -2031,6 +2035,9 @@ mod tests {
         assert_eq!(events_of(&back, id("two")), []);
 
         fs::rename(&path, &parked).unwrap();
+        // A different identity ends the branch even when the nested
+        // transcript itself is still unreadable.
+        fs::rename(dir.join("agent-two.jsonl"), dir.join("held")).unwrap();
         pass(&mut collector, &[&cli]);
         let changed = fs::read_to_string(parked).unwrap().replace("one", "new");
         fs::write(path, changed).unwrap();

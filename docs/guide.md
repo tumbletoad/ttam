@@ -103,7 +103,8 @@ DETAILS. A cumulative total is never shown as context.
   model the table does not list leaves the window unknown. Searching older records for the model
   and context has its own read limit, separate from checking the identities of child agents.
   If a read fails, TTAM retries on later scans within the same limits, even if the file has
-  not grown. A child whose identity cannot be verified stays out of the list.
+  not grown. An unreadable child and its descendants disappear from the list. While TTAM
+  can still track those transcripts, a failed read alone records no end or restart.
 - **Codex.** Context and window come from the rollout's newest token count measured at or after
   the latest turn start, so a new turn shows unknown context until its first model call ends.
 - **Antigravity.** The newest model call's input and cache-read tokens. No source records a
