@@ -25,6 +25,7 @@ pub(super) enum Col {
     Hour,
     Worked,
     Waited,
+    Wrote,
 }
 
 pub(super) const COLUMN_ORDER: [Col; 11] = [
@@ -393,7 +394,7 @@ impl Content {
             Col::Cpu => self.has_cpu.then_some(12),
             Col::Mem => self.has_mem.then_some(5),
             Col::Pid => (self.pid > 0).then_some(self.pid.max(3)),
-            Col::Hour | Col::Worked | Col::Waited => None,
+            Col::Hour | Col::Worked | Col::Waited | Col::Wrote => None,
         };
         ColumnPlan {
             cols: COLUMN_ORDER
