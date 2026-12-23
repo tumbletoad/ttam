@@ -46,6 +46,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod blocks;
 mod columns;
+mod details;
 mod pauses;
 mod plan;
 mod project;
@@ -1641,6 +1642,8 @@ enum Scroll {
 #[derive(Debug, Default)]
 struct PanelScroll {
     shown: Option<Window>,
+    /// Where the reader's field landed after reflow, before queued keys.
+    anchor: Option<usize>,
     pending: Vec<Scroll>,
 }
 
@@ -1670,7 +1673,10 @@ impl PanelScroll {
     // the last line the reader saw. Page Up ends with the first.
     fn window(&mut self, total: usize, height: usize) -> Window {
         let last = total.saturating_sub(height);
-        let mut start = self.shown.map_or(0, |w| w.start);
+        let mut start = match self.anchor.take() {
+            Some(line) => line.min(last),
+            None => self.shown.map_or(0, |w| w.start),
+        };
         let mut previous = self.shown.map_or(height, |w| w.end - w.start);
         for step in self.pending.drain(..) {
             start = match step {
@@ -1724,6 +1730,7 @@ struct UiState {
     help_scroll: PanelScroll,
     panel: Panel,
     panel_scroll: PanelScroll,
+    details: details::Reading,
     other_events_page: PanelScroll,
     /// Whether the table shows what its rows did in the last hour.
     timeline: bool,
@@ -2052,7 +2059,13 @@ impl UiState {
                 .rposition(|(row, _)| *row < self.offset + self.viewport.max(1))
                 .unwrap_or(ids.len() - 1),
         };
-        self.select(Some(ids[next].1.into()));
+        let id = ids[next].1;
+        if self.selected_id.as_deref() != Some(id) {
+            if self.panel == Panel::Details {
+                self.details.switch();
+            }
+            self.select(Some(id.into()));
+        }
     }
 
     fn jump(&mut self, snapshot: &Snapshot, last: bool, at_ms: u64) {
@@ -2116,6 +2129,7 @@ impl UiState {
     }
 
     fn open_panel(&mut self, panel: Panel) {
+        self.details = details::Reading::default();
         if matches!(
             (self.panel, panel),
             (Panel::Events, Panel::Pauses) | (Panel::Pauses, Panel::Events)
@@ -2217,7 +2231,8 @@ impl UiState {
                 | KeyCode::PageDown
                 | KeyCode::Home
                 | KeyCode::End
-        ) || (!self.searching && matches!(key.code, KeyCode::Char('j' | 'k' | 'w')))
+        ) || (self.panel == Panel::Details && matches!(key.code, KeyCode::Left | KeyCode::Right))
+            || (!self.searching && matches!(key.code, KeyCode::Char('j' | 'k' | 'w')))
             // A held Backspace erases in the settings editors.
             || (key.code == KeyCode::Backspace && self.settings.open && self.settings.editing());
         // Windows reports releases; repeats only make sense for movement.
@@ -2309,6 +2324,14 @@ impl UiState {
                 KeyCode::Char('q') => return InputResult::Quit,
                 KeyCode::Char('?') => self.open_help(),
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
+                KeyCode::Left | KeyCode::Right if self.panel == Panel::Details => {
+                    // A time-dependent filter can lose its selection between frames.
+                    self.reconcile_selection(snapshot, at_ms);
+                    if self.panel == Panel::Details {
+                        let step = if key.code == KeyCode::Left { -1 } else { 1 };
+                        self.step(snapshot, step, at_ms);
+                    }
+                }
                 KeyCode::Char('E') if matches!(self.panel, Panel::Events | Panel::Pauses) => {
                     self.panel = Panel::None;
                 }
@@ -2719,30 +2742,37 @@ impl<'a> View<'a> {
 
     /// Only direct matches are selectable. A visible ancestor may own
     /// other work and can be selected again after clearing the filter.
-    fn selectable(&self) -> impl DoubleEndedIterator<Item = (usize, &'a str)> {
+    fn selectable_agents(&self) -> impl DoubleEndedIterator<Item = (usize, &AgentRow)> {
         self.rows
             .iter()
             .enumerate()
             .filter_map(|(pos, row)| match row {
-                Row::Agent(a) if !self.parents_only.contains(&a.index) => {
-                    Some((pos, self.s.agents[a.index].id.as_str()))
-                }
+                Row::Agent(a) if !self.parents_only.contains(&a.index) => Some((pos, a)),
                 _ => None,
             })
     }
 
+    fn selectable(&self) -> impl DoubleEndedIterator<Item = (usize, &'a str)> {
+        self.selectable_agents()
+            .map(|(pos, a)| (pos, self.s.agents[a.index].id.as_str()))
+    }
+
+    fn match_count(&self) -> usize {
+        self.agent_rows - self.parents_only.len()
+    }
+
     /// The selectable rows shown waiting, in the table's order.
     fn waiting(&self) -> impl Iterator<Item = (usize, &'a str)> {
-        self.selectable().filter(|&(row, _)| {
-            matches!(&self.rows[row], Row::Agent(a) if self.shown[a.index] == Shown::Waiting)
-        })
+        self.selectable_agents()
+            .filter(|(_, a)| self.shown[a.index] == Shown::Waiting)
+            .map(|(pos, a)| (pos, self.s.agents[a.index].id.as_str()))
     }
 
     // Abbreviate the count first. A shorter prefix can buy a little
     // more room for the parent count before we have to drop it.
     fn filter_count(&self, preferred: usize, available: usize) -> String {
         let parents = self.parents_only.len();
-        let hits = self.agent_rows - parents;
+        let hits = self.match_count();
         let total = self.s.agents.len();
         let extra = if parents > 0 {
             format!(" + {}", plural(parents, "parent", "parents"))
@@ -7133,7 +7163,7 @@ fn panel_table_width(width: u16) -> u16 {
 /// A session name identifies the content. Other panels can drop their
 /// hints to make room for a page range.
 enum ScrollTitle {
-    Details(Option<String>),
+    Details(details::Heading),
     WithHints(Vec<Seg>),
     History(pauses::Heading),
 }
@@ -7167,26 +7197,25 @@ fn scroll_area(
     let note = outer.and_then(|_| scroll_note(&win, rows).map(|note| bottom_note(t, note)));
     let range = (outer.is_none() && win.end - win.start < rows)
         .then(|| format!("{}–{}/{rows}", win.start + 1, win.end));
-    let mut bottom = None;
-    let (mut title, hints) = match title {
-        ScrollTitle::Details(name) => (card_title(t, "DETAILS", name), false),
-        ScrollTitle::WithHints(title) => (title, true),
+    let width = usize::from(panel_table_width(body.width));
+    let below = outer.map(|_| (width + 2).saturating_sub(note.as_ref().map_or(0, Line::width)));
+    let room = range.as_ref().map_or(width, |range| {
+        let cells = if !headers.is_empty() {
+            format!("{}/{rows}", win.end).len()
+        } else {
+            tw(range)
+        };
+        usize::from(body.width).saturating_sub(cells + 1)
+    });
+    let (mut title, hints, bottom) = match title {
+        ScrollTitle::Details(heading) => {
+            let (title, arrows) = heading.fit(t, room, below);
+            (title, false, arrows)
+        }
+        ScrollTitle::WithHints(title) => (title, true, None),
         ScrollTitle::History(heading) => {
-            let width = usize::from(panel_table_width(body.width));
-            let below = outer.map_or(0, |_| {
-                (width + 2).saturating_sub(note.as_ref().map_or(0, Line::width))
-            });
-            let room = range.as_ref().map_or(width, |range| {
-                let cells = if !headers.is_empty() {
-                    format!("{}/{rows}", win.end).len()
-                } else {
-                    tw(range)
-                };
-                usize::from(body.width).saturating_sub(cells + 1)
-            });
-            let (title, switch) = heading.fit(room, below, t);
-            bottom = switch;
-            (title, true)
+            let (title, switch) = heading.fit(room, below.unwrap_or(0), t);
+            (title, true, switch)
         }
     };
     if let Some(outer) = outer {
@@ -7233,7 +7262,7 @@ fn draw_scroll_panel(
     lines: &[Line<'_>],
     scroll: &mut PanelScroll,
     t: Theme,
-) {
+) -> Window {
     let (content, win) = scroll_area(buf, body, title, &[], lines.len(), scroll, t);
     for (row, line) in lines[win.start..win.end].iter().enumerate() {
         put_line(
@@ -7244,41 +7273,7 @@ fn draw_scroll_panel(
             line,
         );
     }
-}
-
-fn details_full_lines(
-    view: &View<'_>,
-    state: &UiState,
-    ctx: &ViewContext,
-    at_ms: u64,
-    width: usize,
-) -> Vec<Line<'static>> {
-    let t = ctx.theme;
-    let selected = state
-        .selected_id
-        .as_ref()
-        .and_then(|id| view.s.agents.iter().position(|a| &a.id == id));
-    // The view closes when its session goes, so this is a moment's gap.
-    let Some(index) = selected else {
-        return Vec::new();
-    };
-    let mut lines = Vec::new();
-    for (n, section) in detail_sections(view, index, ctx, at_ms, None)
-        .iter()
-        .enumerate()
-    {
-        if n > 0 {
-            lines.push(Line::default());
-        }
-        lines.push(Line::from(vec![Span::styled(
-            section.title,
-            t.bold(Role::Subtle),
-        )]));
-        for f in &section.fields {
-            lines.extend(wrapped_field(f, width, t));
-        }
-    }
-    lines
+    win
 }
 
 /// Share the screen if the table can keep six rows or show all its rows.
@@ -7363,17 +7358,7 @@ fn draw_panel(
     let t = ctx.theme;
     let (title, lines) = match state.panel {
         Panel::None => return,
-        Panel::Details => {
-            let name = state
-                .selected_id
-                .as_ref()
-                .and_then(|id| view.s.agents.iter().find(|a| &a.id == id))
-                .map(|agent| truncate(&clean(&agent.name), 40));
-            (
-                ScrollTitle::Details(name),
-                details_full_lines(view, state, ctx, at_ms, width),
-            )
-        }
+        Panel::Details => return details::draw(buf, body, view, state, ctx),
         Panel::Events => {
             let count = view.s.events.len().min(EVENTS_MAX);
             (
@@ -7420,11 +7405,7 @@ fn draw_panel(
             return resources::draw(buf, rect, view, order, &mut state.panel_scroll, ctx);
         }
     };
-    let rect = if state.panel == Panel::Details {
-        body
-    } else {
-        panel_area(buf, body, view, state, ctx, compact, lines.len(), false)
-    };
+    let rect = panel_area(buf, body, view, state, ctx, compact, lines.len(), false);
     draw_scroll_panel(buf, rect, title, &lines, &mut state.panel_scroll, t);
 }
 
@@ -7604,6 +7585,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("/", "match words across name, project, branch, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
+        Pair("← →", "in full DETAILS, compare the previous or next matching session".into()),
         Pair("R", "hosts and helpers by CPU. Tab for memory. R or Esc returns".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
         Pair("e", "show or hide EVENTS".into()),
@@ -11871,13 +11853,18 @@ mod tests {
         );
     }
 
-    #[test]
-    fn paging_a_filtered_tree_shows_every_matching_child_in_both_directions() {
+    fn matching_children() -> Snapshot {
         let mut s = overflow_at(NOW, 24);
         for (i, [parent, child]) in s.agents.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             child.parent_id = Some(parent.id.clone());
             child.name = format!("hit-{i:02}");
         }
+        s
+    }
+
+    #[test]
+    fn paging_a_filtered_tree_shows_every_matching_child_in_both_directions() {
+        let s = matching_children();
         for (width, height) in [(40, 12), (60, 18), (100, 24)] {
             for (start, page, last) in [
                 (KeyCode::Home, KeyCode::PageDown, 23),
@@ -12101,6 +12088,78 @@ mod tests {
         assert!(state.filter.is_empty());
         let t = text(&render(&s, &mut state, 100, 24));
         assert!(t.contains("ttam-ui"), "{t}");
+    }
+
+    #[test]
+    fn details_browses_the_matching_sessions_in_table_order() {
+        let s = matching_children();
+        let mut state = UiState::new();
+        for ch in "/hit-".chars() {
+            key(&mut state, &s, KeyCode::Char(ch));
+        }
+        for code in [KeyCode::Enter, KeyCode::Home, KeyCode::Enter, KeyCode::Left] {
+            key(&mut state, &s, code);
+        }
+        for i in 0..12 {
+            let frame = lines(&render(&s, &mut state, 60, 12));
+            assert!(frame[1].contains(&format!("DETAILS · hit-{i:02}")));
+            let hint = &frame[10];
+            assert!(hint.contains(&format!("match {} of 12", i + 1)), "{hint}");
+            assert_eq!(hint.contains('←'), i > 0);
+            assert_eq!(hint.contains('→'), i < 11);
+            let narrow = lines(&render(&s, &mut state, 24, 7));
+            assert_eq!(narrow[5].contains('←'), i > 0);
+            assert_eq!(narrow[5].contains('→'), i < 11);
+            key(&mut state, &s, KeyCode::Right);
+        }
+        // No wrap at the end. Esc returns to the last row seen in DETAILS.
+        key(&mut state, &s, KeyCode::Left);
+        key(&mut state, &s, KeyCode::Esc);
+        let frame = render(&s, &mut state, 60, 12);
+        assert!(selected_line(&frame).unwrap().contains("hit-10"));
+        assert_eq!(state.filter, "hit-");
+    }
+
+    #[test]
+    fn details_compares_the_same_field_across_wraps_and_missing_values() {
+        let mut s = overflow_at(NOW, 3);
+        s.agents[0].branch = Some("feature/first".into());
+        s.agents[1].branch = None;
+        s.agents[2].branch = Some("feature/last".into());
+        for session in &mut s.agents {
+            session.project = Some("demo".into());
+        }
+        s.agents[2].evidence = "many words ".repeat(20);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Home);
+        key(&mut state, &s, KeyCode::Enter);
+        let top = |state: &mut UiState| lines(&render(&s, state, 48, 8))[2].clone();
+        for _ in 0..60 {
+            if top(&mut state).contains("branch") {
+                break;
+            }
+            key(&mut state, &s, KeyCode::Down);
+        }
+        assert!(top(&mut state).contains("feature/first"));
+        for (code, expected) in [
+            (KeyCode::Right, "ACTIVITY"),
+            (KeyCode::Right, "feature/last"),
+            (KeyCode::Up, "project"),
+            (KeyCode::Left, "project"),
+            (KeyCode::Home, "IDENTITY"),
+            (KeyCode::Left, "IDENTITY"),
+        ] {
+            key(&mut state, &s, code);
+            let line = top(&mut state);
+            assert!(line.contains(expected), "{code:?} {line}");
+            if expected == "feature/last" {
+                // Reflow while comparing, then resume scrolling at this field.
+                for w in [28, 80] {
+                    let frame = lines(&render(&s, &mut state, w, 8));
+                    assert!(frame[2].contains("branch"), "{}", frame[2]);
+                }
+            }
+        }
     }
 
     #[test]

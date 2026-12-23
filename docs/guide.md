@@ -266,6 +266,7 @@ an open confirmation takes the key.
 | `w` | select the next session shown waiting |
 | `W` | [waits and stops](#timeline) in the last hour, including waits that overlap |
 | `Enter` | full details of the selected session |
+| `←` `→` | in full DETAILS, move to the previous or next matching session |
 | `/` | filter sessions by one or more words |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
@@ -285,6 +286,10 @@ project, branch, model, effort, state, provider, profile, surface, tool, agent t
 (reported or verified), session ID or PID, in any order and without regard to case. Enter keeps
 the filter and Esc clears it. Parents that do not match stay visible with dim names. Selection
 skips them and the count lists them separately when there is room.
+
+To compare sessions, scroll a field such as **context** to the top of full DETAILS.
+Use Left and Right to see that field in other sessions. When the field is missing,
+TTAM shows its section. Esc returns to the table with the last session selected.
 
 The live view also ends when its terminal closes, and on SIGTERM, SIGHUP or, on Windows, Ctrl+Break.
 

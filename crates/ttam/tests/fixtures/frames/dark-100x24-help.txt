@@ -17,8 +17,8 @@
  │              working                                                                           │ 
  │ Esc          clear the filter, close a panel, or clear the selection, which hides DETAILS      │ 
  │ Enter        full details for the selected session                                             │ 
+ │ ← →          in full DETAILS, compare the previous or next matching session                    │ 
  │ R            hosts and helpers by CPU. Tab for memory. R or Esc returns                        │ 
  │ p            show or hide PLAN, the account usage                                              │ 
- │ e            show or hide EVENTS                                                               │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 79 ↓ ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 80 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  
