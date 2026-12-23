@@ -3675,10 +3675,16 @@ fn draw_minimum(buf: &mut Buffer, area: Rect, view: &View<'_>, ctx: &ViewContext
     let tag = format!("{}·{}▸", counts.agents, counts.working);
     let room = width.saturating_sub(tw(&tag) + 1);
     let counts_fit = view.s.generation > 0 && room >= 5;
-    let available = if counts_fit { room } else { width };
+    // A read can shorten its subject. Leave the age of a stale scan
+    // intact before spending the rest of the line on counts.
+    let available = if counts_fit && ctx.waiting.is_some() {
+        room
+    } else {
+        width
+    };
     let mut parts = Vec::new();
     if let Some(status) = short_status(view, ctx, available, false) {
-        if counts_fit {
+        if counts_fit && tw(&status.text) <= room {
             parts.push(seg(format!("{tag} "), ctx.theme.s(Role::Bright)));
         }
         parts.push(status);
@@ -3733,9 +3739,9 @@ struct Stat {
 /// groups from 3 to 2 when the layout adds no spacing, and `tight` to 1, `clock` shortens it to HH:MM, `short`
 /// abbreviates the count labels from the right, and `dot` keeps only the
 /// status dot for a fresh snapshot. Rarely nonzero counts go before CPU and memory.
-/// The last resort for very narrow bars or long counts: `mark` drops the ◆
-/// and `glyphs` replaces `work` and `wait` with the state glyphs (`⠹5 ◆2`).
-const SUMMARY_DROPS: [&str; 18] = [
+/// Before replacing `work` and `wait` with glyphs (`⠹5 ◆2`), lose the ◆
+/// mark and shorten a stalled read to its time and subject.
+const SUMMARY_DROPS: [&str; 19] = [
     "brand",
     "host",
     "load",
@@ -3753,6 +3759,7 @@ const SUMMARY_DROPS: [&str; 18] = [
     "dot",
     "tight",
     "mark",
+    "brief",
     "glyphs",
 ];
 
@@ -3840,7 +3847,7 @@ fn short_wait(stall: &ttam_core::watch::Stall, at_ms: u64, room: usize, show_key
     }
     let key = if show_key { " · C" } else { "" };
     let name = room.saturating_sub(tw(&time) + 1 + tw(key));
-    if name >= 5 {
+    if name >= 8 {
         return format!("{time} {}{key}", cut_middle(&subject, name));
     }
     if tw(&time) + tw(key) <= room {
@@ -4088,7 +4095,14 @@ fn summary(
         } else {
             0
         };
-        r.extend(status(mode));
+        if dropped("brief")
+            && let Some(stall) = &ctx.waiting
+        {
+            let text = short_wait(stall, at_ms, usize::MAX, false);
+            r.push(seg(text, t.bold(Role::Yellow)));
+        } else {
+            r.extend(status(mode));
+        }
         r.push(seg(" ".repeat(inset), Style::default()));
         (l, r, gap)
     };
@@ -15184,6 +15198,23 @@ mod tests {
     }
 
     #[test]
+    fn a_short_stall_keeps_the_count_labels_when_the_subject_fits() {
+        let s = demo();
+        let mut state = UiState::new();
+        state.layout.spacing = 2;
+        let mut context = ctx(Palette::Mono, false);
+        context.waiting = Some(ttam_core::watch::Stall::told("codex:spare", NOW));
+        for width in [35, 39, 40, 48] {
+            let buf = render_with(&s, &mut state, &context, width, 10, NOW + 9_000);
+            let top = lines(&buf).remove(0);
+            assert!(
+                top.contains("work 7 wait 2") && top.contains("codex:spare"),
+                "{width}: {top}"
+            );
+        }
+    }
+
+    #[test]
     fn the_smallest_view_still_warns_about_last_scan_counts() {
         let s = demo();
         let context = ctx(Palette::Mono, false);
@@ -15191,7 +15222,7 @@ mod tests {
             let buf = render_with(&s, &mut UiState::new(), &context, w, h, NOW + 9_000);
             let top = lines(&buf).remove(0);
             assert!(
-                top.contains(if w == 1 { "!" } else { "stale" }),
+                top.contains(if w == 1 { "!" } else { "stale 9s" }),
                 "{w}: {top}"
             );
         }
