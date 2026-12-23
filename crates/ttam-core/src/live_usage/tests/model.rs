@@ -2,7 +2,7 @@
 //! itself with the home's saved sign-in. Random events replace, lock or
 //! remove the saved sign-in, poll the service, and move the one worker
 //! through its own read of the sign-in and its request. After every poll
-//! the row must keep the rule of [`transition`].
+//! the row must keep the rule of [`crate::live_usage::state::State::take`].
 
 use super::*;
 use std::sync::{Condvar, Mutex};

@@ -451,6 +451,8 @@ fn an_explicitly_selected_default_claude_home_is_known_by_the_account_file_insid
 
 /// An account file of [`ACCOUNT`] in `organization`, whose usage cache
 /// was fetched a second before this.
+///
+/// [`ACCOUNT`]: crate::claude_sign_in::tests::ACCOUNT
 fn organization_file(file: &Path, organization: &str, cached: bool) {
     use crate::claude_sign_in::tests::ACCOUNT;
     let fetched_ms = now_ms() - 1000;

@@ -368,7 +368,7 @@ fn settle(service: &mut Live, at_ms: u64, passive: &[AccountUsage]) -> Vec<Accou
     rows
 }
 
-// Re-executed only with a synthetic CODEX_HOME by the tests above. The
+// Re-executed only with a synthetic CODEX_HOME, through `mock_launcher`. The
 // ignored entry is not a real account integration test.
 #[test]
 #[ignore = "synthetic child-process protocol fixture"]
@@ -1034,7 +1034,7 @@ fn claude_home(user: &Path, account: &str) -> Home {
     home
 }
 
-/// [`claude_service_on`] for `homes`, asked as `queries` say.
+/// `claude_service_on` for `homes`, asked as `queries` say.
 fn claude_service_queried(
     user: &Path,
     homes: PerProvider<Vec<Home>>,
