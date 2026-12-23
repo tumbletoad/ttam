@@ -4407,7 +4407,12 @@ impl Stream {
                 let (Some(id), Some(counts)) = (message.id, message.usage) else {
                     return;
                 };
+                let copy = at.is_some() && at <= self.newest_at;
                 if self.messages.len() >= MAX_MESSAGES && !self.messages.contains_key(&id) {
+                    // The sum of the forgotten calls can have it already.
+                    if copy {
+                        return;
+                    }
                     self.forget_oldest();
                 }
                 // Streaming may repeat one message ID (including all 16 content
@@ -4416,7 +4421,7 @@ impl Stream {
                     counts: Counts::default(),
                     at,
                     order,
-                    copy: at.is_some() && at <= self.newest_at,
+                    copy,
                 });
                 self.newest_at = self.newest_at.max(at);
                 let before = old.counts.output.unwrap_or(0);
@@ -7747,7 +7752,8 @@ mod tests {
     }
 
     /// However many calls a session makes while TTAM runs, each counts, and
-    /// once, also one that another began before its last record.
+    /// once, also one that another began before its last record, and the
+    /// oldest that a compaction writes again.
     #[test]
     fn a_call_counts_after_thousands_of_others() {
         let calls = MAX_MESSAGES as u64 + 10;
@@ -7761,15 +7767,29 @@ mod tests {
             append(&path, &lines);
             let out = &mut ProviderResult::default();
             stream.update(&path, &mut Budget::default(), out);
-            let usage = stream.data().usage;
-            (usage.output_since_start, usage.output_tokens)
+            assert!(stream.messages.len() <= MAX_MESSAGES);
+            stream.data().usage
         };
+        let output = |usage: &Usage| (usage.output_since_start, usage.output_tokens);
         fs::write(&path, "").unwrap();
-        assert_eq!(update(call_at("first", 398)), (Some(0), Some(10)));
+        assert_eq!(output(&update(call_at("first", 398))), (Some(0), Some(10)));
         let all = update(part(0) + &rest.collect::<String>());
         let tokens = 10 * calls + 4;
-        assert_eq!(all, (Some(tokens), Some(10 + tokens)));
-        assert_eq!(stream.messages.len(), MAX_MESSAGES);
+        assert_eq!(output(&all), (Some(tokens), Some(10 + tokens)));
+        let again: String = (1..4).map(whole).collect();
+        let compacted = update(boundary(500 * 60_000, 9_000) + &again);
+        let totals = |usage: &Usage| {
+            [
+                usage.input_tokens,
+                usage.output_tokens,
+                usage.cache_read_tokens,
+                usage.cache_write_tokens,
+            ]
+        };
+        assert_eq!(totals(&compacted), totals(&all));
+        assert_eq!(output(&compacted), output(&all));
+        let next = update(call_at("next", 501));
+        assert_eq!(output(&next), (Some(tokens + 10), Some(20 + tokens)));
     }
 
     /// A tool can return more between two passes than a stream's share of
