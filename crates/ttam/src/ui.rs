@@ -15272,6 +15272,36 @@ mod tests {
     }
 
     #[test]
+    fn a_context_pair_survives_the_last_visible_line_of_details() {
+        let mut s = demo();
+        s.agents.retain(|a| a.name == "Garden planner");
+        for (used, capacity, share) in [
+            (199_999, 200_000, ">99%"),
+            (200_001, 200_000, ">100%"),
+            (1_234_568, 1_234_567, ">100%"),
+        ] {
+            s.agents[0].usage = Usage {
+                context_tokens: Some(used),
+                context_capacity: Some(capacity),
+                context_source: Some("last request".into()),
+                ..Usage::default()
+            };
+            let mut state = UiState::new();
+            select(&mut state, &s, "Garden planner");
+            for (width, height) in [(114, 20), (118, 33), (120, 33)] {
+                let frame = text(&render(&s, &mut state, width, height));
+                assert!(!frame.contains("window    "), "{frame}");
+                let context = frame.lines().find(|line| line.contains("context   ")).expect(&frame);
+                let counts = context.replace(',', "").replace(" of ", "/");
+                assert!(
+                    counts.contains(&format!("{used}/{capacity}")) && context.contains(share),
+                    "{width}×{height}: {context}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn context_counts_that_look_equal_after_abbreviation_are_distinguished() {
         let mut s = demo();
         s.agents.retain(|a| a.name == "Garden planner");
