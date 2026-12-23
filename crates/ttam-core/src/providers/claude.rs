@@ -2459,8 +2459,10 @@ impl crate::providers::Sessions for ClaudeCollector {
     fn withheld(&self) -> Vec<ProcessKey> {
         self.unplaced
             .iter()
-            .filter(|(_, why)| **why == Unplaced::HomeNotLookedAt)
-            .map(|(key, _)| *key)
+            .filter_map(|(key, why)| match why {
+                Unplaced::HomeNotLookedAt | Unplaced::Incomplete => Some(*key),
+                Unplaced::Several(_) => None,
+            })
             .collect()
     }
 
