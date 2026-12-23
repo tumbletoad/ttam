@@ -1965,6 +1965,7 @@ mod tests {
         for (run, turn) in [
             (None, 1),
             (Some(Run::new(1, Some(1), None)), 2),
+            (run(1, 1, 5_000), 2),
             (Some(prompted), 2),
             (Some(Run::new(2, Some(1), None)), 0),
             (Some(Run::new(2, None, Some(5_000))), 0),
