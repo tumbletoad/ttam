@@ -17,21 +17,21 @@ TTAM is an early alpha (0.x): see [Versioning](#versioning).
 ```text
   ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00
  ╭────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ STATE         AGENT                                CONTEXT                  LAST ACTIVITY      │
+ │ STATE           AGENT                               CONTEXT                  LAST ACTIVITY     │
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │
- │ ○ idle        dev-72                               ━━━━━  646k  65%          12h  Bash         │
- │ ‖ suspended   notes                                ━━━━━   12k   6%         2h00  Write        │
- │ ⠦ working     ttam-ui                              ━━━━━  182k  18% +12k      3s  Edit         │
- │ … quiet       ├─ general-purpose · Check resize…   ━━━━━   41k   4%          18m  Bash         │
- │ ⠼ working     └─ Explore · Audit renderer parity   ━━━━━   64k   6% +3.1k     1s  Read         │
- │ ◆ waiting     sdk-docs-6f                          ━━━━━  185k  18% +2.2k     8s  playwright·… │
+ │ ○ idle          dev-72                              ━━━━━  646k  65%          12h  Bash        │
+ │ ‖ suspended     notes                               ━━━━━   12k   6%         2h00  Write       │
+ │ ⠦ working 26m   ttam-ui                             ━━━━━  182k  18% +12k      3s  Edit        │
+ │ … quiet         ├─ general-purpose · Check resiz…   ━━━━━   41k   4%          18m  Bash        │
+ │ ⠼ working 10m   └─ Explore · Audit renderer pari…   ━━━━━   64k   6% +3.1k     1s  Read        │
+ │ ◆ waiting 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │
  │ ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ 3h00   host 7700 · 3 threads │
- │ ○ idle        Debug Bluetooth pairing              ━━━━━   50k  12% +5.1k   3h57  shell        │
- │ ⠹ working     API documentation                    ━━━━━  121k  30% +8.7k     2s  edit         │
- │ ❯ shell       Release checklist                    ━━━━━  372k  93%           1s  shell        │
+ │ ○ idle          Debug Bluetooth pairing             ━━━━━   50k  12% +5.1k   3h57  shell       │
+ │ ⠹ working  9m   API documentation                   ━━━━━  121k  30% +8.7k     2s  edit        │
+ │ ❯ shell    3m   Release checklist                   ━━━━━  372k  93%           1s  shell       │
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m                           │
- │ ◆ waiting     Garden planner                       ╌╌╌╌╌   80k    ?          40s  apply_patch  │
+ │ ◆ waiting 50m   Garden planner                      ╌╌╌╌╌   80k    ?          50m  apply_patch │
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯
   q quit  ↑↓ select  / filter  p e h c panes  E events  u usage  s settings  ? help       ◐ 2 gaps
 ```

@@ -2033,18 +2033,12 @@ impl Monitor {
         }
     }
 
-    /// The lifecycle events of `pass` against the passes before, by the
-    /// collector's own rule.
+    /// What `pass` says against the passes before, by the collector's own
+    /// rule: its events, and when the state of each row began.
     pub(super) fn events(&mut self, pass: &mut Pass) {
-        let s = &mut pass.snapshot;
-        self.history.observe(
-            &s.agents,
-            s.captured_at_ms,
-            pass.gap,
-            &crate::collector::Held::default(),
-            &Default::default(),
-        );
-        s.events = self.history.events();
+        let (held, paused) = Default::default();
+        self.history
+            .record(&mut pass.snapshot, pass.gap, &held, &paused);
     }
 }
 

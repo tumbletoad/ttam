@@ -10,7 +10,7 @@
  │ evidence  exact process start identity and session registration (synthetic)                    │ 
  │                                                                                                │ 
  │ ACTIVITY                                                                                       │ 
- │ state     idle                                                                                 │ 
+ │ state     idle for 3h57                                                                        │ 
  │ source    rollout turn events                                                                  │ 
  │ last      3h57 ago · shell                                                                     │ 
  │ model     gpt-6.1-sol                                                                          │ 
