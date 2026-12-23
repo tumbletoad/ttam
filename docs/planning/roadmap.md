@@ -49,8 +49,8 @@ program before it is claimed.
 
 - In a session with hundreds of child files not read yet, a cold one-shot can omit a child that
   the live view shows some cycles later.
-- After a compaction, a cold start whose re-appended history fills the 48 KiB recent sample can
-  show the pre-compaction context until the next call.
+- After compaction, a replay so long that the new count falls outside the
+  [history search](../guide.md#context) can leave the old count showing until the next call.
 - Outside the first 512 entries in a Claude home's `sessions` folder, only the usual registration
   names for up to 128 live processes known to use that home are checked. Malformed or changing
   files can use up the read budget every pass. A process whose environment does not say its home
