@@ -11,8 +11,8 @@
  │ ❯ shell    3m   Release checklist             ━━━━━  372k  93%           1s  shell             │ 
  │ ▍CODEX · codex-personal   1 session   ✗ week 100% 5d15h  ● 1m                                  │ 
  │ ○ idle          Garden planner                ╌╌╌╌╌   80k    ?          50m  apply_patch       │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ EVENTS · 15 more · E ──────────────────────────────────────────────────────────────────────────╮ 
+ ╰───────────────────────────────────────────────────────────────────── t timeline · R resources ─╯ 
+ ╭ EVENTS · 15 more ──────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                        │ 
  │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                       │ 
@@ -20,5 +20,5 @@
  │   9m  ▼  Antigravity · Draft the tile format notes ended                                       │ 
  │  10m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                │ 
  │  12m  ◆  Claude · sonnet-5.5·med · sdk-docs-6f waiting                                         │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  q quit  ↑↓ select  / filter  Esc clear  E events  u usage  s settings  ? help           ◐ 2 gaps  
+ ╰───────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
+  q quit  ↑↓ select  / filter  Esc clear  E events  u usage  s settings  ? help           C 2 gaps  
