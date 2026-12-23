@@ -158,12 +158,42 @@ function rowOf(target) {
   return row instanceof HTMLElement ? row.dataset["rowId"] ?? null : null;
 }
 
-/** @param {import("./selection.js").Selection} next */
-function choose(next) {
-  const moved = next.focus !== selection.focus;
+const sections = () => [...detailsPane.querySelectorAll("section")];
+/** @param {Element} part */
+const boxOf = (part) => part.getBoundingClientRect();
+/** The sections of DETAILS that a person can be reading: the middle of each is in the window. */
+function inWindow() {
+  const middles = sections().map(boxOf).map(({ top, bottom }) => (top + bottom) / 2);
+  return middles.flatMap((middle, index) => (middle > 0 && middle < innerHeight ? [index] : []));
+}
+
+/**
+ * Chooses, and is the one place that says what is in the window after that.
+ * A key goes over the rows, so its row is. A click asks for DETAILS: all of
+ * it is, or its first section where it is higher than the window. `w` works
+ * from anywhere: the sections of DETAILS that were in the window stay there,
+ * and where none was, its row is. The other of the row and DETAILS is there
+ * too where both have room.
+ * @param {import("./selection.js").Selection} next @param {"key" | "click" | "w"} by
+ */
+function choose(next, by) {
+  const read = by === "w" ? inWindow() : [];
   selection = next;
   render();
-  if (moved && next.focus !== null) draw.row(next.focus)?.focus();
+  const row = next.focus === null ? null : draw.row(next.focus);
+  if (row === null) return;
+  const all = sections();
+  const kept = all.filter((_, index) => read.includes(index)).reverse();
+  // Each comes into view in this order, and the last one stays there.
+  /** @type {Element[]} */
+  let parts = [row];
+  if (kept.length > 0) {
+    const room = Math.max(...kept.map((section) => boxOf(section).bottom)) - boxOf(row).top <= innerHeight;
+    parts = room ? [row, ...kept] : kept;
+  } else if (by === "click") parts = [row, detailsPane.offsetHeight > innerHeight ? all[0] ?? row : detailsPane];
+  else if (by === "w") parts = [detailsPane, row];
+  row.focus({ preventScroll: parts.at(-1) !== row });
+  for (const part of parts) part.scrollIntoView({ block: "nearest" });
 }
 
 let noticeEnds = 0;
@@ -178,12 +208,7 @@ document.addEventListener("keydown", (event) => {
     noticeEnds = setTimeout(() => write(notice, ""), 5000);
     return;
   }
-  // DETAILS stays in view for whoever goes through the sessions to read it.
-  const { top, bottom } = detailsPane.getBoundingClientRect();
-  const read = top + bottom > 0 && top + bottom < 2 * innerHeight;
-  choose(next);
-  draw.row(next.focus)?.focus();
-  if (read) detailsPane.scrollIntoView({ block: "nearest" });
+  choose(next, "w");
 });
 
 /** Gives `target` the focus again, or the page's start where it is gone or was nothing. @param {Element | null} target */
@@ -303,14 +328,11 @@ agents.addEventListener("keydown", (event) => {
   const next = afterKey(from === null ? selection : { ...selection, focus: from }, ids, event.key);
   if (next === null) return;
   event.preventDefault();
-  choose(next);
+  choose(next, "key");
 });
 agents.addEventListener("click", (event) => {
   const id = rowOf(event.target);
-  if (id === null) return;
-  // A choice made with a pointer brings all of DETAILS into view.
-  choose(afterPick(selection, id));
-  detailsPane.scrollIntoView({ block: "nearest" });
+  if (id !== null) choose(afterPick(selection, id), "click");
 });
 // A block opens and closes by a click or tap anywhere outside its details,
 // whose text stays free to select, and by its head's button from the

@@ -723,19 +723,32 @@ async function filterByKey(tab, dir) {
   await resize(tab, 1440, 900);
 }
 
-/** A click shows all of DETAILS, and `w` keeps it in view from one waiting session to the next. @param {any} tab */
-async function detailsInView(tab) {
-  const whole = `(() => { const { top, bottom } = document.getElementById("details-pane").getBoundingClientRect(); return top > -1 && bottom < innerHeight + 1; })()`;
-  for (const [width, height] of [[1440, 900], [1366, 768], [1280, 800], [1024, 768], [820, 1180]]) {
+/** What is in the window after a choice, by a click, `w` and Escape: the row, or what a person reads of DETAILS. @param {any} tab */
+async function inWindow(tab) {
+  // DETAILS' heading and each section, then the row with the focus.
+  const seen = `[...document.querySelectorAll("#details-heading, #details > *"), document.activeElement].map((part) => part.getBoundingClientRect()).map(({ top, bottom }) => top > -1 && bottom < innerHeight + 1)`;
+  for (const [width, height] of [[1440, 900], [1366, 768], [1280, 720], [1024, 768], [820, 1180], [390, 844], [320, 640]]) {
+    const at = `${width}x${height}`;
     await resize(tab, width, height);
     await evaluate(tab, "window.scrollTo(0, 0)");
     await click(tab, '[data-row-id="claude-sdk-docs"]');
-    const seen = [await evaluate(tab, whole)];
+    let before = await evaluate(tab, seen);
+    const high = await evaluate(tab, `document.getElementById("details-pane").offsetHeight > innerHeight`);
+    check(before.slice(0, high ? 2 : 5).every(Boolean), `${at}: a click shows ${high ? "the start" : "all"} of DETAILS (${before.join(", ")})`);
     for (let n = 0; n < 3; n += 1) {
       await press(tab, "w");
-      seen.push(await evaluate(tab, whole));
+      const now = await evaluate(tab, seen);
+      check(now.slice(0, 5).every((/** @type {boolean} */ shown, /** @type {number} */ part) => shown || !before[part]), `${at}: w keeps what was in view of it (${now.join(", ")})`);
+      before = now;
     }
-    check(seen.every(Boolean), `${width}x${height}: a click shows all of DETAILS, and w keeps it in view (${seen.join(", ")})`);
+    await press(tab, "Escape");
+    check((await evaluate(tab, seen)).at(-1) && (await evaluate(tab, DETAILS)) === null, `${at}: Escape shows the row that has the focus`);
+    await click(tab, '[data-row-id="claude-sdk-docs"]');
+    for (let n = 0; n < 3; n += 1) await press(tab, "w");
+    await evaluate(tab, `scrollBy(0, document.querySelector("#details > :last-child").getBoundingClientRect().top - 6)`);
+    await press(tab, "w");
+    const [, , , , last] = await evaluate(tab, seen);
+    check(last, `${at}: w keeps LAST HOUR alone in view`);
     await press(tab, "Escape");
   }
   await resize(tab, 1440, 900);
@@ -790,7 +803,7 @@ async function choose(tab, dir) {
   });
   check((await evaluate(tab, notice)) === "", "and no longer once one does");
   await press(tab, "Escape");
-  await detailsInView(tab);
+  await inWindow(tab);
   await filterByKey(tab, dir);
   await helpByKey(tab, rows.map(([id]) => id), dir);
   await resize(tab, 390, 844);
