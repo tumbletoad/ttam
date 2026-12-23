@@ -12482,11 +12482,38 @@ mod tests {
     }
 
     #[test]
+    fn details_compares_the_last_hour_from_the_bottom_until_you_scroll_up() {
+        use KeyCode::*;
+        let s = demo();
+        for (w, h) in [(20, 5), (40, 12), (100, 24), (100, 70)] {
+            let mut state = UiState::new();
+            key(&mut state, &s, Home);
+            key(&mut state, &s, Enter);
+            render(&s, &mut state, w, h);
+            key(&mut state, &s, End);
+            for _ in 1..s.agents.len() {
+                key(&mut state, &s, Right);
+                let page = render(&s, &mut state, w, h);
+                key(&mut state, &s, End);
+                assert_eq!(text(&page), text(&render(&s, &mut state, w, h)), "{w}×{h}");
+            }
+            state.resized();
+            let small = text(&render(&s, &mut state, 40, 12));
+            assert!(small.contains("wrote"), "{small}");
+            key(&mut state, &s, Home);
+            key(&mut state, &s, Left);
+            let first = text(&render(&s, &mut state, 40, 12));
+            assert!(first.contains("IDENTITY"), "{first}");
+        }
+    }
+
+    #[test]
     fn details_keeps_the_compared_field_when_a_shorter_page_cannot_move() {
         use KeyCode::*;
         use export::Step::{Frame, Key};
         let compare = |steps: &[export::Step]| {
-            // The first page ends in a wrapped output value, the second in a dash.
+            // One line above the end on the first page, the same field
+            // is at the bottom on the second, where output does not wrap.
             let mut rows = overflow_at(NOW, 2);
             rows.agents[0].usage.output_last_hour = Some(12_000);
             rows.agents[1].usage.output_last_hour = None;
@@ -12497,6 +12524,7 @@ mod tests {
                 Key(Home),
                 Key(Enter),
                 Key(End),
+                Key(Up),
                 Key(Right),
                 Frame(40, 8),
             ]);
@@ -12507,7 +12535,7 @@ mod tests {
         let original = compare(&[]);
         assert_eq!(compare(&[Key(Down)]), original);
         assert_eq!(compare(&[Key(PageDown), Frame(40, 8)]), original);
-        // Moving away and back picks the shorter page's last field, as does End.
+        // Moving away and back picks the bottom, as does End.
         let last = compare(&[Key(End)]);
         assert_ne!(last, original);
         assert_eq!(compare(&[Key(Up), Key(Down)]), last);

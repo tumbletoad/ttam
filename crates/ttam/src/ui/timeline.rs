@@ -188,7 +188,7 @@ pub(super) fn details(view: &View<'_>, index: usize) -> Section {
                 let counted = duration(end.saturating_sub(since).min(HOUR_MS));
                 value.push_str(&format!(" in {counted}"));
             }
-            value.push_str(" · includes subagents");
+            value.push_str(" · with any subagents");
             field("wrote", value, Role::Text)
         }
         None => field("wrote", "—", Role::Shade),
@@ -567,7 +567,7 @@ mod tests {
             "unknown   3m",
             "suspended 11m · 2 stops · max 7m",
             "shell     2m",
-            "wrote     1900 tokens in 23m · includes subagents",
+            "wrote     1900 tokens in 23m · with any subagents",
         ] {
             assert!(page.contains(value), "{value}\n{page}");
         }
@@ -598,7 +598,7 @@ mod tests {
         agent.usage.output_counted_since_ms = Some(NOW - 125 * MIN);
         let page = last_hour(s);
         assert!(page.contains("waited    <1s · open"));
-        assert!(page.contains("wrote     0 tokens in 1h · includes subagents"));
+        assert!(page.contains("wrote     0 tokens in 1h · with any subagents"));
     }
 
     /// What a plan shows of its columns, for a comparison with a wider one.
