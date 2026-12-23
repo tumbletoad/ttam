@@ -1,7 +1,9 @@
 //! The session tree in display order. Every link is an index in the
 //! snapshot. Filtering and walking a tree both visit each link at most once.
 
-use super::{Agent, HashMap, HashSet, Shown, matches_filter};
+use super::view::{Shown, matches_filter};
+use std::collections::{HashMap, HashSet};
+use ttam_core::model::Agent;
 
 /// Parentage for counting, process ownership and inherited surfaces. A
 /// parent in a different home still counts here but lives in another tree.

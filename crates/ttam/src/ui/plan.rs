@@ -5,8 +5,25 @@
 //! ([`super::blocks`]) and the AGENTS group lines lay these out; keeping the
 //! words apart lets the layout change without touching them.
 
-use super::*;
-use ttam_core::model::{HomeInfo, SHARE_ERROR};
+use super::{
+    ViewContext,
+    detect::local_offset_seconds,
+    session::{LABEL_W, field, wrapped_field},
+    table::severity,
+    text::{
+        Align, Seg, age, clean, fit, grouped_digits, seg, truncate, tw, whole_percent, width_of,
+    },
+    theme::{Palette, Role, Theme},
+    view::View,
+};
+use ratatui::{
+    style::Style,
+    text::{Line, Span},
+};
+use ttam_core::model::{
+    AccountUsage, HomeInfo, Period, Provider, SHARE_ERROR, Unusable, UsageWindow, WindowKind,
+    same_scope,
+};
 
 /// An account's name: the product for the default home, and the home's
 /// label for any other, after the provider unless the label begins with it
@@ -1470,6 +1487,7 @@ mod tests {
     use super::*;
     use ttam_core::demo::{FROZEN_NOW_MS as NOW, snapshot_at};
     use ttam_core::model::AccountStatus;
+    use ttam_core::model::Snapshot;
 
     fn demo() -> Snapshot {
         snapshot_at(NOW)

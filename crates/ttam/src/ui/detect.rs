@@ -1,6 +1,14 @@
 //! Which palette fits the terminal, asked once at the start.
 
-use super::*;
+use super::{
+    ViewContext,
+    theme::{Palette, Theme},
+};
+#[cfg(unix)]
+use std::{
+    io::{self, Write},
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Detected {

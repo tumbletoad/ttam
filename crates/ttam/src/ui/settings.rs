@@ -3,9 +3,28 @@
 //! where it can once saved through [`config::save_setting`], which
 //! keeps the file's comments and layout.
 
-use super::*;
-use crate::config::{self, Config, ConfigFile, ConfigOrigin, FileSettings, SettingValue};
-use std::path::PathBuf;
+use super::{
+    ViewContext,
+    cards::interval_text,
+    dashboard::{bottom_note, card_block, card_title},
+    panels::panel_rects,
+    state::{InputResult, Panel, UiState},
+    table::{Window, scroll_note},
+    text::{
+        Align, Seg, clean, fit, put, put_line, seg, take_width, take_width_end, truncate, tw,
+        width_of, wrap,
+    },
+    theme::{Role, Theme},
+};
+use crate::config::{self, Config, ConfigFile, ConfigOrigin, FileSettings, Pane, SettingValue};
+use anyhow::{Context as _, Result};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{buffer::Buffer, layout::Rect, style::Style, text::Line, widgets::Widget};
+use std::{
+    path::PathBuf,
+    sync::mpsc::{self, Receiver, Sender},
+};
+use ttam_core::model::Provider;
 
 /// What the settings page starts from.
 #[derive(Clone, Debug, Default)]
@@ -1545,10 +1564,25 @@ pub(super) fn draw_settings(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{
+        LiveUsage,
+        dashboard::draw,
+        detect::{Detected, apply_theme},
+        export,
+        state::KeyContext,
+        theme::Palette,
+    };
     use super::*;
+    use crate::config::LayoutSettings;
     use crate::ui::help::help_lines;
     use KeyCode::*;
+    use crossterm::event::KeyEventKind;
     use std::fs;
+    use std::{
+        io,
+        time::{Duration, Instant},
+    };
+    use ttam_core::model::Snapshot;
 
     fn press_with(state: &mut UiState, code: KeyCode, modifiers: KeyModifiers) -> InputResult {
         press_at(state, KeyEvent::new(code, modifiers), Instant::now())

@@ -1,7 +1,31 @@
 //! What the user did to the view: the selection, the filter, the panels and the
 //! keys that change them.
 
-use super::*;
+use super::{
+    ViewContext,
+    dashboard::key_note,
+    details, pauses, resources,
+    settings::SettingsPage,
+    start_kill,
+    table::Window,
+    text::Spinner,
+    theme::{Role, Theme},
+    view::{View, matching_agent},
+};
+use crate::config::{LayoutSettings, Pane, Panes};
+use anyhow::Result;
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::{Terminal, backend::Backend, layout::Size, text::Line};
+use std::{
+    io::{self, Write},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
+use ttam_core::model::Snapshot;
+use ttam_core::platform::Stop;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Panel {

@@ -1,7 +1,31 @@
 //! The terminal while the live view has it: raw mode and the alternate screen,
 //! given back on every way out, and the thread that reads the keys.
 
-use super::*;
+#[cfg(windows)]
+use super::title;
+#[cfg(any(windows, test))]
+use super::{is_stale, view::Shown};
+use anyhow::{Context as _, Result};
+use crossterm::{
+    cursor::{Hide, Show},
+    event::{self, Event},
+    execute,
+    terminal::{
+        ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    },
+};
+use std::{
+    io::{self, Write},
+    panic::{self, PanicHookInfo},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
+    time::{Duration, Instant},
+};
+#[cfg(any(windows, test))]
+use ttam_core::model::Agent;
+use ttam_core::model::Snapshot;
 
 type PanicHook = Box<dyn Fn(&PanicHookInfo<'_>) + Send + Sync + 'static>;
 

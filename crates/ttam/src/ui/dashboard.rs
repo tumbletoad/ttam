@@ -1,6 +1,30 @@
 //! The frame: which panes a window has room for, and where they stand.
 
-use super::*;
+use super::{
+    APP_TITLE, COVERAGE_MAX, EVENTS_DEFAULT, EVENTS_MAX, HELPERS_MAX, ViewContext, blocks,
+    cards::{draw_coverage_card, draw_events_card, draw_helpers_card},
+    footer::draw_footer,
+    help::draw_help,
+    kill::{draw_kill, kill_layout},
+    panels::draw_panel,
+    plan::accounts,
+    session::DetailsCard,
+    settings,
+    state::{Exposure, Panel, UiState, minimum, pane_title},
+    summary::{draw_summary, short_status},
+    table::draw_table,
+    text::{Align, Seg, put, seg, spinner, tw},
+    theme::{Role, Theme},
+    view::View,
+};
+use crate::config::{LayoutSettings, Pane};
+use ratatui::{
+    buffer::Buffer,
+    layout::{Rect, Size},
+    text::{Line, Span},
+    widgets::{Block, BorderType},
+};
+use ttam_core::model::Snapshot;
 
 pub(super) fn panel_body(area: Rect) -> Rect {
     Rect::new(area.x, area.y + 1, area.width, area.height - 2)

@@ -1,6 +1,32 @@
 //! The session table: its columns, its scroll window and its rows.
 
-use super::*;
+use super::{
+    ViewContext,
+    columns::{Col, ColumnPlan, CtxMode, StateMode, ctx_width, plan_columns},
+    dashboard::{card_block, card_inner, key_note, noted},
+    is_stale,
+    plan::{Form, GroupUsage, accounts},
+    state::{Panel, UiState},
+    text::{
+        Align, ContextForm, Seg, Spinner, age, bytes, clean, context_share, cut_middle, fit,
+        group_title, no_sessions, percent, plural, put, put_line, seg, short_effort, short_model,
+        sparkline, spinner, spinner_phase, state_age, tokens, tool_label, truncate, tw, width_of,
+    },
+    theme::{Palette, Role, Theme},
+    timeline,
+    tree::{AgentRow, tree_prefix},
+    view::{GroupRow, Owned, Row, Shown, View},
+};
+use crate::config::Pane;
+use ratatui::{
+    buffer::{Buffer, Cell},
+    layout::Rect,
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{Borders, Widget},
+};
+use std::collections::HashMap;
+use ttam_core::model::{Agent, Liveness, ProcessKey, Provider, ResourceUsage};
 
 pub(super) fn model_text(agent: &Agent, model: &str) -> String {
     match agent.effort.as_deref().filter(|e| !e.trim().is_empty()) {

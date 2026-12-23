@@ -1,6 +1,27 @@
 //! The EVENTS, HELPERS and COVERAGE cards.
 
-use super::*;
+use super::{
+    COVERAGE_MAX, EVENTS_MAX, GAP, HELPERS_MAX, ViewContext,
+    dashboard::{card_block, card_inner, card_title},
+    plan::source_name,
+    state::UiState,
+    text::{
+        Align, Seg, age, age_cells, bytes, clean, fit, plural, put, put_line, seg, short_effort,
+        short_model, tw, width_of, wrap, wrap_words,
+    },
+    theme::{Role, Theme},
+    view::View,
+    waiting,
+};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::Style,
+    text::{Line, Span},
+    widgets::Widget,
+};
+use std::time::Duration;
+use ttam_core::model::{Diagnostic, EventKind, Severity, Snapshot};
 
 /// Events newest first, even if a producer stored them in another order.
 pub(super) fn sorted_events(snapshot: &Snapshot) -> Vec<&ttam_core::model::Event> {

@@ -3,7 +3,26 @@
 //! Used by `examples/render_frames.rs` and the golden-frame tests. Every
 //! frame here is drawn by the same `draw` function as the live view.
 
-use super::*;
+use super::{
+    LiveUsage, Versions, ViewContext,
+    dashboard::draw,
+    detect::apply_theme,
+    settings::{SettingsPage, SettingsSource},
+    state::{KeyContext, UiState, minimum},
+    theme::{Ground, Palette, Role, Theme},
+};
+use crate::config::LayoutSettings;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{
+    buffer::Buffer,
+    layout::{Rect, Size},
+    style::{Color, Modifier},
+};
+use std::{
+    sync::{Arc, OnceLock, atomic::AtomicBool},
+    time::Duration,
+};
+use ttam_core::model::{Severity, Snapshot, UsageWindow};
 
 /// One scripted interaction step before the final frame.
 #[derive(Clone, Debug)]

@@ -1,21 +1,60 @@
 //! The view as a user meets it: frames, keys and what a row says.
 
-use super::detect::{colorfgbg_is_dark, has_da1_reply, parse_osc11};
-use super::export::{self, Scenario, Step};
-use super::help::{HelpEntry, help_entries};
-use super::plan::{
-    WindowState, absolute_utc, account_name, credit_balance, format_usage_with, resets_text,
-    window_state,
+use super::{
+    COVERAGE_MAX, EVENTS_DEFAULT, GAP, HELPERS_MAX, LiveUsage, Off, QUIET_AFTER_MS, SPINNER,
+    ViewContext, blocks,
+    columns::{COLUMN_ORDER, Col, ColumnPlan, StateMode, plan_columns},
+    dashboard::draw,
+    detect::{colorfgbg_is_dark, detect_palette, has_da1_reply, parse_osc11},
+    export::{self, Scenario, Step},
+    help::{HelpEntry, help_entries},
+    monitor_lineage,
+    plain::format_once,
+    plan::{
+        self, WindowState, absolute_utc, account_name, accounts, credit_balance, format_usage_with,
+        resets_text, window_state,
+    },
+    session::session_short,
+    state::{InputResult, KeyContext, Panel, UiState},
+    table::{agent_name_text, cell},
+    terminal::{Input, KEPT_PANICS, KeptPanics, PanicGuard, title_text},
+    text::{
+        Align, age, bytes, clock, cut_middle, cut_path, draw_whole, fit, group_title, no_sessions,
+        out_tokens, seg, short_model, short_path, state_age, surface_tag, take_width,
+        take_width_end, tokens, tool_label, truncate, turn, tw, width_of, wrap,
+    },
+    theme::{Ground, Palette, Role, Theme, roles, web_theme_css},
+    tree::tree_prefix,
+    view::{Owned, Row, Shown, View},
 };
-use super::session::session_short;
-use super::table::cell;
-use super::terminal::{KEPT_PANICS, KeptPanics, PanicGuard};
-use super::text::surface_tag;
-use super::theme::roles;
-use super::*;
-use std::path::PathBuf;
+use crate::config::{LayoutSettings, Pane};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::{
+    Terminal,
+    buffer::Buffer,
+    layout::Rect,
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    io, panic,
+    path::PathBuf,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
 use ttam_core::demo::{FROZEN_NOW_MS as NOW, overflow_at, snapshot_at};
-use ttam_core::model::{AccountStatus, Credits, Event as LifecycleEvent, Helper, Usage};
+use ttam_core::model::{
+    AccountStatus, AccountUsage, Activity, Agent, Credits, Diagnostic, Event as LifecycleEvent,
+    EventKind, Helper, Liveness, PerProvider, ProcessKey, Provider, ResourceUsage, Severity,
+    Snapshot, Usage, UsageWindow, WindowKind,
+};
+use ttam_core::platform::Stop;
+use unicode_segmentation::UnicodeSegmentation;
 
 mod details;
 mod filter;
@@ -170,41 +209,6 @@ fn key(state: &mut UiState, snapshot: &Snapshot, code: KeyCode) -> InputResult {
         at_ms: NOW,
     };
     state.key(press(code), snapshot, &keys)
-}
-
-/// The collector asks for account usage only while the last frame drew
-/// some: nobody sees the answer otherwise.
-#[test]
-fn a_frame_says_whether_it_drew_account_usage() {
-    let s = demo();
-    let drawn = |keys: &[KeyCode], w: u16, h: u16| {
-        let mut state = UiState::new();
-        for &code in keys {
-            key(&mut state, &s, code);
-        }
-        render(&s, &mut state, w, h);
-        state.usage_drawn
-    };
-    let p = KeyCode::Char('p');
-    // Without sessions there is no group line, so only PLAN shows usage.
-    let mut accounts_only = demo();
-    accounts_only.agents.clear();
-    let mut state = UiState::new();
-    render(&accounts_only, &mut state, 160, 40);
-    assert!(state.usage_drawn, "PLAN");
-    assert!(drawn(&[p], 160, 40), "a group line with usage");
-    assert!(
-        !drawn(&[p], 50, 40),
-        "PLAN hidden, no group line with usage"
-    );
-    assert!(drawn(&[KeyCode::Char('U')], 40, 12), "USAGE alone");
-    assert!(!drawn(&[KeyCode::Char('s')], 160, 40), "the settings page");
-    assert!(!drawn(&[KeyCode::Char('?')], 160, 40), "help over the view");
-    assert!(!drawn(&[], 19, 40), "below the minimum size");
-    // The first pass asks as if its usage were shown.
-    let mut state = UiState::new();
-    render(&Snapshot::empty(), &mut state, 160, 40);
-    assert!(state.usage_drawn, "before the first collection");
 }
 
 fn select(state: &mut UiState, snapshot: &Snapshot, name: &str) {

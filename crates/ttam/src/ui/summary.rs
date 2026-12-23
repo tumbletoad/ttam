@@ -1,6 +1,17 @@
 //! The top bar.
 
-use super::*;
+use super::{
+    APP_TITLE, ViewContext, is_stale,
+    state::UiState,
+    text::{
+        Align, Seg, age, bytes, clean, clock, cpu_text, cut_middle, put, seg, state_age, total_cpu,
+        truncate, tw, width_of,
+    },
+    theme::Role,
+    view::{Shown, View},
+    waiting,
+};
+use ratatui::{buffer::Buffer, layout::Rect, style::Style};
 
 /// One `label value` pair in the summary bar.
 struct Stat {

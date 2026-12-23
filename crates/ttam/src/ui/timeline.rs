@@ -2,8 +2,17 @@
 //! strip of cells, with the time it worked, the time it waited for you and
 //! the tokens it wrote.
 
-use super::*;
-use ttam_core::model::Stretch;
+use super::{
+    GAP, ViewContext,
+    columns::{Col, ColumnPlan, StateMode, plan_columns},
+    session::{Section, field},
+    text::{Seg, age, grouped_digits, plural, seg, state_age, tokens, width_of},
+    theme::{Role, Theme},
+    view::{Row, Shown, View},
+};
+use ratatui::style::Style;
+use std::collections::HashMap;
+use ttam_core::model::{Activity, Agent, Stretch};
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
 /// The shortest strip beside the totals, and the longest without them.
@@ -493,9 +502,15 @@ pub(super) fn plan_with_hour(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{
+        LiveUsage, dashboard::draw, export, state::UiState, table::draw_table, theme::Palette,
+    };
     use super::*;
+    use crossterm::event::KeyCode;
+    use ratatui::{buffer::Buffer, layout::Rect};
     use ttam_core::demo::{FROZEN_NOW_MS as NOW, snapshot_at};
     use ttam_core::model::Stretch;
+    use ttam_core::model::{Liveness, Snapshot};
 
     const MIN: u64 = 60_000;
 

@@ -1,6 +1,19 @@
 //! The dialog that confirms the end of a session.
 
-use super::*;
+use super::{
+    ViewContext,
+    dashboard::{card_block, card_inner, card_title},
+    state::KillDialog,
+    text::{Align, clean, fit, put_line, seg, short_path, truncate, wrap},
+    theme::Role,
+};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    text::{Line, Span},
+    widgets::{Clear, Widget},
+};
+use ttam_core::platform::Stop;
 
 /// The kill confirmation's rectangle and lines: a small centred modal over
 /// the dashboard, with the facts `ttam kill` prints. `None` when the window

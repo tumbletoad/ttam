@@ -1,6 +1,20 @@
 //! The panels that show one thing in full over the table, and how they scroll.
 
-use super::*;
+use super::{
+    EVENTS_MAX, ViewContext,
+    cards::{coverage_detail_lines, coverage_title, event_lines},
+    dashboard::{bottom_note, card_block, card_inner, card_title},
+    details, pauses,
+    plan::usage_detail_lines,
+    resources,
+    session::{header_rows, panel_split},
+    state::{Panel, PanelScroll, UiState},
+    table::{Window, draw_table, scroll_note},
+    text::{Align, Seg, put, put_line, seg, tw, width_of},
+    theme::{Role, Theme},
+    view::View,
+};
+use ratatui::{buffer::Buffer, layout::Rect, text::Line, widgets::Widget};
 
 const PANEL_BORDER_AT: u16 = 24;
 const PANEL_MARGIN_AT: u16 = 40;

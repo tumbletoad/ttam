@@ -1,6 +1,15 @@
 //! The footer: the keys, the message and the coverage note.
 
-use super::*;
+use super::{
+    ViewContext,
+    state::{Panel, UiState},
+    summary::bar_margin,
+    text::{Align, Seg, clean, cut_middle, plural, put, seg, truncate, tw, width_of},
+    theme::Role,
+    view::View,
+};
+use ratatui::{buffer::Buffer, layout::Rect, style::Style};
+use ttam_core::model::Severity;
 
 pub(super) fn draw_footer(
     buf: &mut Buffer,

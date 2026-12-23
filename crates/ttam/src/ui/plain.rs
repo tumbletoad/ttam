@@ -1,6 +1,19 @@
 //! Plain output: `--once` and redirected streams.
 
-use super::*;
+use super::{
+    EVENTS_MAX, PRODUCT_NAME, blocks,
+    cards::{coverage_label, event_segs, sorted_events},
+    plan::source_name,
+    table::{agent_name_text, model_text},
+    text::{
+        ContextForm, age, bytes, clean, context_counts, context_share, cpu_text, group_title,
+        no_sessions, out_tokens, plural, project_of, short_path, tokens, tool_label, total_cpu,
+    },
+    theme::{Palette, Theme},
+    tree::{AgentRow, tree_prefix},
+    view::{Owned, Row, Shown, View},
+};
+use ttam_core::model::{Agent, Liveness, Snapshot};
 
 /// The most helpers and coverage notes `--once` lists.
 const ONCE_MAX: usize = 32;
