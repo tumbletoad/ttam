@@ -353,6 +353,7 @@ impl Turn {
                 (2, Field::Varint(n)) => status = n,
                 (3, Field::Varint(at)) => start = at,
                 (4, Field::Varint(at)) => end = at,
+                (2..=4, _) => return Self::Unread,
                 _ => {}
             }
         }
@@ -406,7 +407,12 @@ fn varint(bytes: &[u8], at: &mut usize) -> Option<u64> {
     for shift in (0..64).step_by(7) {
         let byte = *bytes.get(*at)?;
         *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
+        let bits = u64::from(byte & 0x7f);
+        // Of the tenth byte only one bit fits.
+        if bits << shift >> shift != bits {
+            return None;
+        }
+        value |= bits << shift;
         if byte < 0x80 {
             return Some(value);
         }
@@ -419,7 +425,11 @@ fn fields(bytes: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
     let mut at = 0;
     let mut out = Vec::new();
     while at < bytes.len() {
-        let key = varint(bytes, &mut at)?;
+        let key = u32::try_from(varint(bytes, &mut at)?).ok()?;
+        let number = u64::from(key >> 3);
+        if number == 0 {
+            return None;
+        }
         let value = match key & 7 {
             0 => Field::Varint(varint(bytes, &mut at)?),
             1 | 5 => {
@@ -435,7 +445,7 @@ fn fields(bytes: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
             }
             _ => return None,
         };
-        out.push((key >> 3, value));
+        out.push((number, value));
     }
     (at == bytes.len()).then_some(out)
 }
@@ -1020,8 +1030,8 @@ impl super::Sessions for CursorCollector {
     }
 }
 
-/// Chats written as the CLI 2026.11.22 writes them, from invented values, for
-/// the tests and the JSON samples.
+/// Chats as the CLI writes them, from invented values, for the tests and the
+/// JSON samples. The CLI 2026.12.15 also records the newest run.
 #[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
@@ -1954,10 +1964,20 @@ mod tests {
         let resumed = (Activity::Idle, 3, Some((START, 500)));
         assert_eq!(state(run(2, 1, 500), true), resumed);
         let later = now_ms() + 3_600_000;
-        let torn = Run {
-            record: vec![0x10, 0x02, 0x18, 0x01, 0x20, 0x80],
+        // A completed run from 1 to 5,000, then what no message can hold, and
+        // an end that is cut off, too large by 2^64 and no number.
+        let damaged = [
+            &[0x20, 0x88, 0x27, 0x00, 0x00][..],
+            &[0x20, 0x88],
+            &[
+                0x20, 0x88, 0xa7, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02,
+            ],
+            &[0x20, 0x88, 0x27, 0x22, 0x00],
+        ]
+        .map(|end| Run {
+            record: [&[0x10, 0x02, 0x18, 0x01], end].concat(),
             ..Run::default()
-        };
+        });
         let prompted = Run {
             prompted: true,
             ..Run::new(2, Some(1), Some(5_000))
@@ -1975,9 +1995,13 @@ mod tests {
             (run(2, 1, u64::MAX), 0),
             (run(0, 1, 5_000), 0),
             (run(9, 1, 5_000), 0),
-            (Some(torn), 0),
         ] {
             assert_eq!(state(run, true), (Activity::Unknown, turn, None));
+        }
+        for run in damaged {
+            let record = run.record.clone();
+            let shown = state(Some(run), true);
+            assert_eq!(shown, (Activity::Unknown, 0, None), "{record:x?}");
         }
         let unread = (Activity::Unknown, 0, None);
         assert_eq!(state(run(2, 1, 5_000), false), unread);
