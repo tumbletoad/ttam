@@ -5455,14 +5455,14 @@ fn draw_table(
         );
         (lefts, width)
     };
-    // What a wider or narrower line can lose of a group: the end of its
-    // heading, its usage, the reset, and its shared host's label.
-    let kept = |(lefts, width): &(HashMap<&str, GroupLeft>, usize)| {
-        let groups = rows.iter().filter_map(|row| match row {
+    // Whether every group line has its heading, its usage with the reset and
+    // its shared host's label.
+    let whole = |(lefts, width): &(HashMap<&str, GroupLeft>, usize)| {
+        let mut groups = rows.iter().filter_map(|row| match row {
             Row::Group(group) => Some(group),
             _ => None,
         });
-        let kept = groups.map(|group| {
+        groups.all(|group| {
             let left = &lefts[group.home_id.as_str()];
             let host = group.hosts.first().copied().filter(|_| left.label);
             let host = (group.provider, host);
@@ -5471,19 +5471,19 @@ fn draw_table(
                 let placed = placed.iter().find(|placed| placed.piece == piece);
                 placed.map_or(0, |placed| placed.width)
             };
-            let whole = cells(Piece::Title) >= width_of(&left.segs);
-            [whole, left.usage, left.reset, cells(Piece::Label) > 0]
-        });
-        kept.collect::<Vec<_>>()
+            let labelled = group.hosts.is_empty() || cells(Piece::Label) > 0;
+            left.whole && labelled && cells(Piece::Title) >= width_of(&left.segs)
+        })
     };
     // In a window with WROTE the totals of a group's hour stand under WORKED,
-    // WAITED and WROTE, where that costs no group line any of this.
-    let full = lefts(width);
+    // WAITED and WROTE. They take no line's room where the table has CPU, MEM
+    // or PID, before which a shared host's line ends. Else they need whole
+    // lines beside them.
     let before = plan.span(Col::Wrote).and(plan.span(Col::Worked));
     let beside = before.map(|(x, _)| lefts(x.saturating_sub(plan.gap)));
-    let beside = beside.filter(|beside| kept(beside) == kept(&full));
+    let beside = beside.filter(|beside| !labels_go || whole(beside));
     let totals = plan.hour.as_ref().filter(|_| beside.is_some());
-    let (lefts, left_width) = beside.unwrap_or(full);
+    let (lefts, left_width) = beside.unwrap_or_else(|| lefts(width));
     let mut draw_group = |buf: &mut Buffer, y: u16, g: &GroupRow| {
         let left = lefts[g.home_id.as_str()].clone();
         state.usage_drawn |= left.usage;
@@ -5649,8 +5649,8 @@ struct GroupLeft {
     segs: Vec<Seg>,
     /// It has the usage of its home's account.
     usage: bool,
-    /// And the time until that resets.
-    reset: bool,
+    /// It has that, if any, with the time until the reset.
+    whole: bool,
     /// The label of its shared host stands after it, where there is room.
     label: bool,
 }
@@ -5726,10 +5726,10 @@ fn group_lefts<'v>(
             ..names
         });
     }
-    let without = |group: &GroupRow| GroupLeft {
+    let without = |group: &GroupRow, usage: &Option<_>| GroupLeft {
         segs: heading(group, &full),
         usage: false,
-        reset: false,
+        whole: usage.is_none(),
         label: true,
     };
     let lay = |form: &Form, host: HostLine| {
@@ -5752,7 +5752,7 @@ fn group_lefts<'v>(
                     let left = GroupLeft {
                         segs: left,
                         usage: true,
-                        reset: form.reset,
+                        whole: form.reset,
                         label: host != HostLine::NoLabel,
                     };
                     lines.push((group.home_id.as_str(), left));
@@ -5762,7 +5762,7 @@ fn group_lefts<'v>(
                     return None;
                 }
             }
-            lines.push((group.home_id.as_str(), without(group)));
+            lines.push((group.home_id.as_str(), without(group, usage)));
         }
         // A note crowded out by a shared host must not lower the threshold
         // for ordinary usage on other lines. It also governs live queries.
@@ -5783,9 +5783,9 @@ fn group_lefts<'v>(
             .or_else(|| first(&forms, HostLine::NoUsage))
     });
     laid.unwrap_or_else(|| {
-        groups
-            .iter()
-            .map(|group| (group.home_id.as_str(), without(group)))
+        let lines = groups.iter().zip(&usages);
+        lines
+            .map(|(group, usage)| (group.home_id.as_str(), without(group, usage)))
             .collect()
     })
     .into_iter()
