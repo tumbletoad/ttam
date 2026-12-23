@@ -9,4 +9,4 @@
  ⠼ working     └─ Explore · Aud…     1s 
  ⠏ working        └─ scout · sc…     1s 
  ◆ waiting     sdk-docs-6f          12m 
- q quit  ↑↓ select  ? help     ◐ 2 gaps 
+ q quit  ↑↓ select  ? help     C 2 gaps 

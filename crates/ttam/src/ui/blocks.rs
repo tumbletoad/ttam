@@ -457,9 +457,12 @@ impl PlanPane {
 
     /// Draw the pane in `rect`, with the rules between bands while `rules`.
     /// A rule between columns stands only between two blocks.
-    pub(super) fn draw(&self, buf: &mut Buffer, rect: Rect, rules: bool, t: Theme) {
+    /// `more` goes on the lower border.
+    pub(super) fn draw(&self, buf: &mut Buffer, rect: Rect, rules: bool, more: Line<'_>, t: Theme) {
         let inner = card_inner(rect);
-        card_block(t, card_title(t, "PLAN", None), Role::Track).render(rect, buf);
+        card_block(t, card_title(t, "PLAN", None), Role::Track)
+            .title_bottom(more)
+            .render(rect, buf);
         let step = self.width + GAP;
         let bottom = inner.y + inner.height;
         // Each band's first row, height and number of blocks.
@@ -515,8 +518,12 @@ impl PlanPane {
             }
         }
         if let Some(&(_, _, count)) = bands.last() {
-            for c in 1..count {
-                set(rule(c), rect.y + rect.height.saturating_sub(1), "┴");
+            let y = rect.y + rect.height.saturating_sub(1);
+            for x in (1..count).map(rule) {
+                // Not over the note.
+                if x < right && buf[(x, y)].symbol() == "─" {
+                    buf[(x, y)].set_symbol("┴").set_style(style);
+                }
             }
         }
     }
@@ -586,7 +593,7 @@ mod tests {
                 let pane = PlanPane::of(&accounts, inner, NOW, t());
                 let area = Rect::new(0, 0, terminal as u16 - 2, pane.height(true) as u16);
                 let mut buf = Buffer::empty(area);
-                pane.draw(&mut buf, area, true, t());
+                pane.draw(&mut buf, area, true, Line::default(), t());
                 let (columns, width) = (pane.columns, pane.width);
                 let widest = widest(&pane.blocks);
                 let used = columns * width + GAP * (columns - 1);

@@ -9,4 +9,4 @@
  ⠼ working 10m   └─ Explore · Audit renderer parity      ━━━━━   64k   6% +3.1k     1s  Read        
  ⠏ working  4m      └─ scout · scan fixtures             ━━━━━   18k   9% +900      1s  Grep        
  ◆ waiting 12m   sdk-docs-6f                             ━━━━━  185k  18% +2.2k    12m  playwright… 
- q quit  ↑↓ select  w waiting  / filter  E events  u usage  s settings  ? help             ◐ 2 gaps 
+ q quit  ↑↓ select  w waiting  / filter  E events  u usage  s settings  ? help             C 2 gaps 

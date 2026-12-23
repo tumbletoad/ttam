@@ -11,7 +11,7 @@
  │   week · Gemini out in 2d7h ━│━━━━━━━━  30% 6d                                                                                                             │ 
  │   week · Claude             ━━━━━━━━━━   0%                                                                                                                │ 
  │   week · Argon              ━━━━━━━━━━   0%                                                                                                                │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── U all details ─╯ 
  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ STATE           SURFACE      AGENT                     PROJECT               MODEL               CONTEXT                  LAST ACTIVITY       CPU          │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
@@ -36,7 +36,7 @@
  │ ○ idle          CLI          Fix the flaky upload t…   ~/Dev/uploader        gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command      ▁▁▁▁  0.0 │ 
  │ ⠸ working  4m   T3 Code      Port the tile cache to…   ~/Projects/atlas      gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command    ▁▂▃▂▃▂  4.6 │ 
  │ ⠧ working  3m                └─ Reviewer · Review t…                         gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command                │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources ─╯ 
  ╭ DETAILS · Debug Bluetooth pairing ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                             ACTIVITY                                             RESOURCES AND USAGE                              │ 
  │ liveness  verified · exact live process identity     state     idle for 3h57                              cpu/mem   host 7700 · 1.2% · 340M · counted onc… │ 
@@ -45,4 +45,4 @@
  │ version   0.167.0                                    model     gpt-6.1-sol                                output    +5.1k since TTAM started               │ 
  │ surface   CLI · Codex thread row originator "cod…    effort    xhigh                                      stored    450k tokens · historical total, not c… │ 
  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
-   q  quit   ↑↓  select   w  waiting   /  filter   Esc  clear   Enter  open   x  kill   p e h c  panes   E  events   u  usage   s  settings   ?  help  ◐ 2 gaps 
+   q  quit   ↑↓  select   w  waiting   /  filter   Esc  clear   Enter  open   x  kill   p e h c  panes   E  events   u  usage   s  settings   ?  help  C 2 gaps 

@@ -25,12 +25,12 @@
  │ ⠸ working     Port the tile cache to…     96k    ?    12s   ▁▁▁▁▆▆▆▆▆▆▁▆▆▆▁▁▆▆▆▆▆▆▆▆▁▁▁▆▆▆▆▁▁▁▆▆      38m        0 │ 
  │ ⠧ working     └─ Reviewer · Review t…     32k    ?     2s                                     ▆▆       3m        0 │ 
  ╰ ▆ working   ◆ waiting   ❯ shell   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ──────────────────╯ 
- ╭ EVENTS · 16 more · E ──────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ ╭ EVENTS · 16 more ──────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                          │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                            │ 
  │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                                           │ 
  │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                                       │ 
  │   9m  ▼  Antigravity · Draft the tile format notes ended                                                           │ 
  │  10m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                                    │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  u usage  s settings  ? help                ◐ 2 gaps  
+ ╰───────────────────────────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
+  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  u usage  s settings  ? help                C 2 gaps  
