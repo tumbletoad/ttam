@@ -1725,6 +1725,7 @@ struct UiState {
     help_scroll: PanelScroll,
     panel: Panel,
     panel_scroll: PanelScroll,
+    other_events_page: PanelScroll,
     /// Whether the table shows what its rows did in the last hour.
     timeline: bool,
     /// First visible table row (group rows count).
@@ -2045,8 +2046,16 @@ impl UiState {
     }
 
     fn open_panel(&mut self, panel: Panel) {
+        if matches!(
+            (self.panel, panel),
+            (Panel::Events, Panel::Pauses) | (Panel::Pauses, Panel::Events)
+        ) {
+            std::mem::swap(&mut self.panel_scroll, &mut self.other_events_page);
+        } else {
+            self.panel_scroll = PanelScroll::default();
+            self.other_events_page = PanelScroll::default();
+        }
         self.panel = panel;
-        self.panel_scroll = PanelScroll::default();
     }
 
     fn request_refresh(&mut self, keys: &KeyContext<'_>) {
@@ -13706,7 +13715,10 @@ mod tests {
         let (_, panel) = frame.split_once("PAUSES").expect(&frame);
         let rows: Vec<_> = panel.lines().filter(|l| l.contains("boundary")).collect();
         assert_eq!(rows.len(), 4, "{frame}");
-        assert!(rows[0].contains("56m?") && rows[2].contains("0s ago"), "{frame}");
+        assert!(
+            rows[0].contains("56m?") && rows[2].contains("0s ago"),
+            "{frame}"
+        );
         for (row, duration) in rows.iter().zip(["4m", "2m09s", "<1s", "0s"]) {
             assert!(row.contains(duration), "{frame}");
         }
@@ -13718,6 +13730,66 @@ mod tests {
             !panel.contains("sdk-docs") && !panel.contains("notes"),
             "{frame}"
         );
+    }
+
+    #[test]
+    fn events_and_pauses_keep_their_own_places_until_closed() {
+        let s = demo();
+        let mut state = UiState::new();
+        let mut act = |code| {
+            key(&mut state, &s, code);
+            text(&render(&s, &mut state, 20, 5))
+        };
+        let start = act(KeyCode::Char('E'));
+        let end = act(KeyCode::End);
+        let first = act(KeyCode::Tab);
+        let last = act(KeyCode::End);
+        assert!(first.contains("1/5") && first.contains("notes"), "{first}");
+        assert!(last.contains("5/5") && last.contains("ttam-ui"), "{last}");
+        assert_ne!(start, end);
+        assert_eq!(act(KeyCode::Tab), end);
+        assert_eq!(act(KeyCode::BackTab), last);
+        act(KeyCode::Esc);
+        assert_eq!(act(KeyCode::Char('E')), start);
+        assert_eq!(act(KeyCode::Tab), first);
+    }
+
+    #[test]
+    fn filtered_pauses_include_the_matching_child_without_its_context_parent() {
+        use ttam_core::model::Stretch;
+        let mut s = demo();
+        let parent = s.agents[0].id.clone();
+        let child = s
+            .agents
+            .iter_mut()
+            .find(|a| a.parent_id.as_ref() == Some(&parent))
+            .unwrap();
+        child.name = "only-child".into();
+        child.activity = Activity::Working;
+        child.timeline = vec![
+            Stretch {
+                activity: Activity::Waiting,
+                since_ms: NOW - 180_000,
+            },
+            Stretch {
+                activity: Activity::Working,
+                since_ms: NOW - 60_000,
+            },
+        ];
+        let mut state = UiState::new();
+        state.filter = "only-child".into();
+        key(&mut state, &s, KeyCode::Down);
+        let selected = state.selected_id.clone().unwrap();
+        key(&mut state, &s, KeyCode::Char('E'));
+        key(&mut state, &s, KeyCode::Tab);
+        let frame = text(&render(&s, &mut state, 100, 24));
+        let (_, panel) = frame.split_once("PAUSES").expect(&frame);
+        assert!(panel.contains("1 wait, 0 stops") && panel.contains("2m"));
+        assert!(panel.contains("↳ only-child") && !panel.contains("ttam-ui"));
+        key(&mut state, &s, KeyCode::Enter);
+        assert_eq!(state.panel, Panel::None);
+        assert_eq!(state.filter, "only-child");
+        assert_eq!(state.selected_id, Some(selected));
     }
 
     #[test]

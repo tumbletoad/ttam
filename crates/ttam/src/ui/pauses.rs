@@ -112,8 +112,12 @@ impl List {
 
     fn title(&self, width: u16, filtered: bool, t: Theme) -> ScrollTitle {
         let room = panel_table_width(width) as usize;
+        // Keep Tab visible on the last page of a long borderless table.
+        let page = format!("{}/{}", self.rows.len(), self.rows.len());
         let name = if room >= 34 && !filtered {
             "PAUSES · last hour"
+        } else if usize::from(width) < page.len() + 1 + "PAUSES 1h Tab".len() {
+            "PAUSES"
         } else {
             "PAUSES 1h"
         };
@@ -170,7 +174,11 @@ fn elapsed(ms: u64, width: usize) -> String {
         0 if ms > 0 => "<1s".into(),
         60..3600 if !seconds.is_multiple_of(60) => {
             // In a five-cell column, 59m59 follows the table's 3h57.
-            let unit = if width == 5 && seconds >= 600 { "" } else { "s" };
+            let unit = if width == 5 && seconds >= 600 {
+                ""
+            } else {
+                "s"
+            };
             format!("{}m{:02}{unit}", seconds / 60, seconds % 60)
         }
         _ => state_age(ms),
