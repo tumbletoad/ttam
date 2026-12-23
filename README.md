@@ -89,7 +89,7 @@ cargo install --path crates/ttam --locked
 ttam                 # the live view
 ttam --demo          # the live view with synthetic sessions, reading no agent data
 ttam --once          # one plain snapshot
-ttam usage           # how much of each account's plan is left
+ttam usage           # how much of each account's plan is used
 ttam explain [ID]    # why each session is shown, left out or unknown
 ttam doctor          # what TTAM can detect here, and its coverage gaps
 ttam kill ID         # end one session's process, after you confirm
