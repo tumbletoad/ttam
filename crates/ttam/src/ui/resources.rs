@@ -514,7 +514,7 @@ pub(super) fn draw(
         ScrollTitle::WithHints(title),
         &[table.line(None, ctx)],
         rows.len(),
-        scroll,
+        |n, h| scroll.window(n, h),
         t,
     );
     for (row, p) in rows[win.start..win.end].iter().enumerate() {
