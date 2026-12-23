@@ -2269,6 +2269,33 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_deferred_quit_reveals_the_save_error_from_another_panel() {
+        let tmp = tempfile::tempdir().unwrap();
+        for keys in ["?", "E", "U?", "C"] {
+            let mut state = file_page(&tmp.path().join("config.toml"));
+            press(&mut state, Enter);
+            press(&mut state, Esc);
+            for key in keys.chars() {
+                press(&mut state, Char(key));
+            }
+            assert!(state.help || state.panel != Panel::None);
+            assert_eq!(press(&mut state, Char('q')), InputResult::Changed);
+            state
+                .settings
+                .start_save(|_, _| Err(io::Error::other("no threads")));
+            assert_eq!(state.poll_save(0), InputResult::Changed);
+            let frame = render(&mut state, 120, 40);
+            assert!(
+                frame.contains("Not saved. Press s") && !frame.contains("no threads"),
+                "{frame}"
+            );
+            assert!(render(&mut state, 20, 5).contains("Not saved"));
+            press(&mut state, Char('s'));
+            assert!(state.settings.open && status(&state).contains("no threads"));
+        }
+    }
+
+    #[test]
     fn a_lost_write_result_does_not_claim_success_or_quit() {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = file_page(&tmp.path().join("config.toml"));
