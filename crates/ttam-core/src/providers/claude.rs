@@ -6659,6 +6659,62 @@ mod tests {
     }
 
     #[test]
+    fn a_rewrite_with_a_matching_tail_after_a_failed_read_rechecks_the_child_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("child.jsonl");
+        let parked = tmp.path().join("parked");
+        let before = header_line() + &filler(2200, 256);
+        fs::write(&path, &before).unwrap();
+        let mut reader = ClaudeCollector::new();
+        let mut scan = |generation| {
+            reader.scan(
+                &path,
+                StreamKind::Transcript,
+                generation,
+                &mut Budget::default(),
+                &mut ProviderResult::default(),
+            )
+        };
+        assert_eq!(scan(1).agent_id.as_deref(), Some("child"));
+        fs::rename(&path, &parked).unwrap();
+        assert_eq!(scan(2).first_at, None);
+        // Same file, increased length, last 128 previously consumed bytes intact.
+        fs::write(&parked, before.replace("child", "other") + &filler(2300, 128)).unwrap();
+        fs::rename(parked, &path).unwrap();
+        assert_eq!(scan(3).agent_id.as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn a_changed_original_record_is_checked_even_after_stream_eviction() {
+        for grew in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("child.jsonl");
+            let mut reader = observed_then_evicted(&path, "");
+            let observed = fs::metadata(&path).unwrap().modified().unwrap();
+            let mut new = header_line().replace("child", "other");
+            if grew {
+                new.push_str(&filler(2300, 128));
+            }
+            fs::write(&path, new).unwrap();
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(observed)
+                .unwrap();
+
+            let data = reader.scan(
+                &path,
+                StreamKind::Transcript,
+                2,
+                &mut Budget::default(),
+                &mut ProviderResult::default(),
+            );
+            assert_eq!(data.agent_id.as_deref(), Some("other"), "grew = {grew}");
+        }
+    }
+
+    #[test]
     fn a_deferred_header_recheck_cannot_restore_an_identity_from_before_a_rewrite() {
         for initially_valid in [false, true] {
             let f = Fixture::new();
