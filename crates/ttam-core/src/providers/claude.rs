@@ -3377,6 +3377,10 @@ struct Stream {
     tail: ConsumedTail,
     state: StreamData,
     messages: HashMap<String, MessageUsage>,
+    /// When the newest call or compaction so far was. A call with a new ID
+    /// that is no newer is a copy: a compaction writes calls again after its
+    /// boundary, with their old times and perhaps other IDs.
+    newest_at: Option<u64>,
     baseline_end: Option<u64>,
     output_since_start: u64,
     /// What of it was counted since the pass that last told it.
@@ -3512,6 +3516,7 @@ impl Stream {
             tail: ConsumedTail::default(),
             state: StreamData::default(),
             messages: HashMap::new(),
+            newest_at: None,
             baseline_end: None,
             output_since_start: 0,
             output_written: Written::default(),
@@ -3605,6 +3610,7 @@ impl Stream {
         self.tail = ConsumedTail::default();
         self.state = StreamData::default();
         self.messages.clear();
+        self.newest_at = None;
         self.baseline_end = None;
         self.message_order = 0;
         self.identity_unknown_len = None;
@@ -4300,6 +4306,7 @@ impl Stream {
                 // A compaction replaces the conversation: the newest assistant
                 // call before it no longer describes the current context.
                 if let Some(post) = record.compaction_tokens() {
+                    self.newest_at = self.newest_at.max(at);
                     self.message_order = self.message_order.saturating_add(1);
                     self.compaction = Some(Reading {
                         tokens: post,
@@ -4358,14 +4365,16 @@ impl Stream {
                     counts: Counts::default(),
                     at,
                     order,
+                    copy: at.is_some() && at <= self.newest_at,
                 });
+                self.newest_at = self.newest_at.max(at);
                 let before = old.counts.output.unwrap_or(0);
                 old.counts.merge(counts);
                 old.at = old.at.max(at);
                 if old.counts.total().is_some() && !replayed {
                     self.sample_context = true;
                 }
-                if after_baseline {
+                if after_baseline && !old.copy {
                     let new = old.counts.output.unwrap_or(0).saturating_sub(before);
                     self.output_since_start = self.output_since_start.saturating_add(new);
                     self.output_written.add(at, new);
@@ -4583,6 +4592,8 @@ struct MessageUsage {
     counts: Counts,
     at: Option<u64>,
     order: u64,
+    /// Its output was counted under another ID, or before the first read.
+    copy: bool,
 }
 #[derive(Clone, Default, Deserialize)]
 struct Counts {
@@ -7504,21 +7515,23 @@ mod tests {
         )
     }
 
-    /// What a row wrote in the hour before the last of `passes`, each with
-    /// its minute and what was appended before it.
-    fn wrote(passes: &[(u64, String)]) -> Option<u64> {
+    /// What a row wrote in the hour before the last of `passes`, and in all
+    /// since the first. Each has its minute and what was appended before it.
+    fn wrote(passes: &[(u64, String)]) -> (Option<u64>, Option<u64>) {
         let f = Fixture::new();
         let path = transcript(&f, &[]);
         let mut collector = ClaudeCollector::new();
         let mut row = crate::output::Output::default();
+        let mut since_start = None;
         for (minute, lines) in passes {
             let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
             file.write_all(lines.as_bytes()).unwrap();
             let result = f.collect(&mut collector);
             let written = result.output_written.get(&result.agents[0].id);
             row.read(written, minute * 60_000);
+            since_start = result.agents[0].usage.output_since_start;
         }
-        row.is_counted().then(|| row.hour(0).tokens)
+        (row.is_counted().then(|| row.hour(0).tokens), since_start)
     }
 
     fn call_at(id: &str, minute: u64) -> String {
@@ -7543,7 +7556,7 @@ mod tests {
             (vec![(191, half(&new)), (192, new[40..].into())], Some(10)),
         ] {
             let passes = [vec![(100, call_at("first", 10))], passes].concat();
-            assert_eq!(wrote(&passes), tokens, "{passes:?}");
+            assert_eq!(wrote(&passes).0, tokens, "{passes:?}");
         }
     }
 
@@ -7568,10 +7581,44 @@ mod tests {
             };
             let first = (399, old("a") + &filler(398 * 60_000, 52 * 1024));
             let compacted = boundary(401 * 60_000, 9_000) + &old(name) + &new;
+            let ten = (Some(10), Some(10));
             let once = [first.clone(), (402, new.clone() + &compacted)];
-            assert_eq!(wrote(&once), Some(10), "{calls} {name}");
+            assert_eq!(wrote(&once), ten, "{calls} {name}");
             let twice = [first, (400, new.clone()), (402, compacted)];
-            assert_eq!(wrote(&twice), Some(10), "{calls} {name}");
+            assert_eq!(wrote(&twice), ten, "{calls} {name}");
+        }
+    }
+
+    /// A call counts once, also where a compaction writes it again under
+    /// another ID, whether or not a pass read it before, and where so much
+    /// came at once that no pass read the compaction's boundary.
+    #[test]
+    fn a_copy_under_another_id_counts_nothing() {
+        let first = (399, call_at("first", 398));
+        let two = |a, b| call_at(a, 400) + &call_at(b, 401);
+        for burst in [0, CYCLE_BYTES] {
+            let burst: String = (0..burst / (40 * 1024) + 1)
+                .map(|_| filler(402 * 60_000, burst.min(40 * 1024)))
+                .collect();
+            let copies = boundary(402 * 60_000, 9_000) + &burst + &two("c", "d");
+            let new = call_at("new", 403);
+            for (passes, tokens) in [
+                (vec![(401, two("a", "b")), (403, copies.clone())], 20),
+                (vec![(401, two("a", "b")), (403, copies.clone() + &new)], 30),
+                (
+                    vec![
+                        (401, two("a", "b")),
+                        (402, copies.clone()),
+                        (403, copies.clone() + &new),
+                    ],
+                    30,
+                ),
+                (vec![(403, two("a", "b") + &copies + &new)], 30),
+            ] {
+                let passes = [vec![first.clone()], passes].concat();
+                let said = wrote(&passes);
+                assert_eq!(said, (Some(tokens), Some(tokens)), "{}", burst.len());
+            }
         }
     }
 

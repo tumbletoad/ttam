@@ -72,8 +72,9 @@ impl OutputCounter {
         let mut unread = known.is_none();
         for &(at_ms, total) in &totals[known.map_or(0, |known| known + 1)..] {
             let (last_ms, last) = self.last.unwrap_or((at_ms, total));
-            // An older record is a copy of what was counted before.
-            if at_ms < last_ms {
+            // An older record is a copy of what was counted before, and so is
+            // a lower count of the same moment. The newest never goes back.
+            if (at_ms, total) < (last_ms, last) {
                 continue;
             }
             self.last = Some((at_ms, total));
@@ -3201,7 +3202,10 @@ mod tests {
             // It also began again between two passes.
             (&[(14, 8), (15, 30), (16, 2), (17, 9)], 62),
             (&[(17, 9), (18, 12), (16, 2), (17, 9)], 65),
-            (&[], 65),
+            // A copy in the same millisecond, in every pass that reads it.
+            (&[(18, 12), (18, 15), (18, 12)], 68),
+            (&[(18, 12), (18, 15), (18, 12)], 68),
+            (&[], 68),
         ] {
             counter.observe(totals);
             assert_eq!(counter.observed, expected, "{totals:?}");
