@@ -129,7 +129,7 @@ function choose(next) {
 
 // `w` works from anywhere on the page, as in the terminal.
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "w" || event.repeat || event.altKey || event.ctrlKey || event.metaKey || dialog.open) return;
+  if (event.key !== "w" || event.altKey || event.ctrlKey || event.metaKey || dialog.open) return;
   const next = nextWaiting(selection, ids, waiting);
   if (next === null) return;
   choose(next);

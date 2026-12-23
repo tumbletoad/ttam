@@ -1721,6 +1721,9 @@ struct UiState {
     viewport: usize,
     /// The footer message, when it expires, and its colour.
     message: Option<(String, u64, Role)>,
+    /// Until when the footer answers `w` with that no session waits. It goes
+    /// sooner once one does.
+    none_waits: Option<u64>,
     /// The settings page (`s`).
     settings: SettingsPage,
     /// The kill confirmation (`x`), while it is open.
@@ -2015,13 +2018,8 @@ impl UiState {
         if let Some((_, id)) = next {
             self.select(Some(id.into()));
         } else {
-            // Not every provider records that it waits.
-            let text = if self.filter.trim().is_empty() {
-                "no session is shown waiting"
-            } else {
-                "no session that matches the filter is shown waiting"
-            };
-            self.message = Some((text.into(), at_ms + 5_000, Role::Subtle));
+            self.message = None;
+            self.none_waits = Some(at_ms + 5_000);
         }
     }
 
@@ -2072,7 +2070,7 @@ impl UiState {
                 | KeyCode::PageDown
                 | KeyCode::Home
                 | KeyCode::End
-        ) || (!self.searching && matches!(key.code, KeyCode::Char('j' | 'k')))
+        ) || (!self.searching && matches!(key.code, KeyCode::Char('j' | 'k' | 'w')))
             // A held Backspace erases in the settings editors.
             || (key.code == KeyCode::Backspace && self.settings.open && self.settings.editing());
         // Windows reports releases; repeats only make sense for movement.
@@ -3363,6 +3361,9 @@ fn draw(
         state.reconcile_selection(snapshot, at_ms);
     }
     let view = View::build(snapshot, &state.filter, at_ms);
+    state
+        .none_waits
+        .take_if(|until| *until <= at_ms || state.searching || view.waiting().next().is_some());
     // Below five lines no table row fits under the bars and the header.
     if area.width < 20 || area.height < 5 {
         draw_minimum(buf, area, &view, ctx);
@@ -3830,20 +3831,28 @@ fn draw_footer(
     let mut keys: Vec<(String, String, u8)> = Vec::new();
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
-    let mut message = state
-        .message
-        .as_ref()
-        .map(|(text, _, role)| (clean(text), *role))
-        .or_else(|| {
-            state
-                .pane_hint
-                .as_ref()
-                .map(|(_, text, _)| (text.clone(), Role::Subtle))
-        });
+    // Its forms, the longest first.
+    let mut message = if let Some((text, _, role)) = &state.message {
+        Some((vec![clean(text)], *role))
+    } else if state.none_waits.is_some() {
+        let what = if state.filter.trim().is_empty() {
+            "session"
+        } else {
+            "match"
+        };
+        // Not every provider records that it waits.
+        let shown = format!("no {what} is shown waiting");
+        let forms = vec![shown, format!("no {what} waiting"), "◆0".into()];
+        Some((forms, Role::Subtle))
+    } else {
+        let hint = state.pane_hint.as_ref();
+        hint.map(|(_, text, _)| (vec![text.clone()], Role::Subtle))
+    };
     if state.kill.is_some() && state.kill_shown.is_none() {
         // The dialog is not on screen, so y cannot confirm.
         keys.push(("any key".into(), "cancel".into(), u8::MAX));
-        message = Some(("window too small to confirm a kill".into(), Role::Yellow));
+        let text = "window too small to confirm a kill";
+        message = Some((vec![text.into()], Role::Yellow));
     } else if state.kill.is_some() {
         keys.push(("y".into(), "kill".into(), u8::MAX));
         keys.push(("any other key".into(), "cancel".into(), u8::MAX));
@@ -3985,14 +3994,16 @@ fn draw_footer(
         }
         segs
     };
-    if let Some((text, role)) = &message {
+    if let Some((forms, role)) = &message {
         // A message is never dropped. The other keys go first, then the
         // message is shortened to what the keys that always stay leave.
         let kept: Vec<_> = keys.iter().filter(|k| k.2 == u8::MAX).cloned().collect();
         let (_, before, after) = insets(2);
         let room =
             width.saturating_sub(width_of(&render_keys(&kept, 2, false, 2)) + before + after);
-        right = vec![seg(truncate(text, room), t.s(*role))];
+        let whole = forms.iter().find(|text| tw(text) <= room);
+        let text = whole.map_or_else(|| truncate(&forms[0], room), Clone::clone);
+        right = vec![seg(text, t.s(*role))];
         right_short = right.clone();
     }
     // 0 full status, 1 short, 2 none.
@@ -10861,46 +10872,71 @@ mod tests {
     }
 
     /// `w` goes down the sessions that wait and round again, within the
-    /// filter, and says so when none waits.
+    /// filter.
     #[test]
     fn w_goes_to_the_next_session_that_waits() {
-        let mut s = demo();
+        let s = demo();
         let mut state = UiState::new();
-        let go = |state: &mut UiState, s: &Snapshot| {
-            key(state, s, KeyCode::Char('w'));
-            let frame = render(s, state, 100, 12);
-            selected_line(&frame).unwrap_or_else(|| text(&frame))
+        let go = |state: &mut UiState| {
+            key(state, &s, KeyCode::Char('w'));
+            selected_line(&render(&s, state, 100, 12)).unwrap_or_default()
         };
         for name in ["sdk-docs-6f", "Garden planner", "sdk-docs-6f"] {
-            let line = go(&mut state, &s);
+            let line = go(&mut state);
             assert!(line.contains(name), "{line}");
         }
         // From a row between the two.
         select(&mut state, &s, "Release checklist");
-        assert!(go(&mut state, &s).contains("Garden planner"));
+        assert!(go(&mut state).contains("Garden planner"));
         state.filter = "sdk".into();
-        assert!(go(&mut state, &s).contains("sdk-docs-6f"));
-        assert!(go(&mut state, &s).contains("sdk-docs-6f"));
-        state.filter = "river".into();
-        state.select(None);
-        let none = go(&mut state, &s);
-        assert!(none.contains("no session that matches"), "{none}");
-        assert_eq!(state.selected_id, None);
-        assert!(!none.contains("w  waiting"), "{none}");
+        assert!(go(&mut state).contains("sdk-docs-6f"));
+        assert!(go(&mut state).contains("sdk-docs-6f"));
+    }
+
+    /// Where no session waits, `w` says so in what room there is, for as long
+    /// as that is so.
+    #[test]
+    fn w_says_that_none_waits_only_while_none_does() {
+        let mut s = demo();
         // A parent that a filter keeps only for its child is no match.
         let parent = s.agents.iter_mut().find(|a| a.name == "API documentation");
         parent.unwrap().activity = Activity::Waiting;
+        let mut state = UiState::new();
+        let footer = |state: &mut UiState, s: &Snapshot, width| {
+            let last = lines(&render(s, state, width, 12)).pop().unwrap();
+            last.trim_end().to_owned()
+        };
         state.filter = "Map endpoints".into();
-        let none = go(&mut state, &s);
-        assert!(none.contains("no session that matches"), "{none}");
-        assert_eq!(state.selected_id, None);
-        state.filter.clear();
+        for (width, says) in [
+            (100, "no match is shown waiting"),
+            (40, "  no match waiting"),
+            (20, "  ◆0"),
+        ] {
+            key(&mut state, &s, KeyCode::Char('w'));
+            let line = footer(&mut state, &s, width);
+            assert!(line.ends_with(says), "{line}");
+            assert_eq!(state.selected_id, None);
+        }
+        // Without the filter two wait, and `w` goes to one.
+        key(&mut state, &s, KeyCode::Esc);
+        assert!(!footer(&mut state, &s, 200).contains("shown waiting"));
+        key(&mut state, &s, KeyCode::Char('w'));
+        assert!(state.selected_id.is_some());
+        assert!(!footer(&mut state, &s, 200).contains("shown waiting"));
+
+        let waits = s.clone();
         for agent in &mut s.agents {
             agent.activity = Activity::Idle;
         }
-        let none = go(&mut state, &s);
-        assert!(none.contains("no session is shown waiting"), "{none}");
-        assert!(!none.contains("w  waiting"), "{none}");
+        key(&mut state, &s, KeyCode::Char('w'));
+        let line = footer(&mut state, &s, 100);
+        assert!(line.ends_with("no session is shown waiting"), "{line}");
+        // The next pass finds one.
+        assert!(!footer(&mut state, &waits, 200).contains("shown waiting"));
+        // What another key answers stays when `w` finds one.
+        key(&mut state, &s, KeyCode::Char('u'));
+        key(&mut state, &waits, KeyCode::Char('w'));
+        assert!(footer(&mut state, &waits, 200).contains("live usage is off"));
     }
 
     /// Between two seconds only the spinners move, so turning them gives the
@@ -13938,6 +13974,11 @@ mod tests {
             ..press(KeyCode::Down)
         };
         assert_eq!(state.key(repeat_down, &s, &keys), InputResult::Changed);
+        let repeat_w = KeyEvent {
+            kind: KeyEventKind::Repeat,
+            ..press(KeyCode::Char('w'))
+        };
+        assert_eq!(state.key(repeat_w, &s, &keys), InputResult::Changed);
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert_eq!(state.key(ctrl_c, &s, &keys), InputResult::Quit);
         assert_eq!(
