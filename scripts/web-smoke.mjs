@@ -470,7 +470,7 @@ async function press(tab, key) {
   const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, " ": 32, "?": 191, w: 87 };
   const code = /** @type {Record<string, number>} */ (codes)[key];
   const name = key === " " ? "Space" : key === "?" ? "Slash" : key;
-  const text = key === "Enter" ? { text: "\r" } : key === " " || key === "?" ? { text: key } : {};
+  const text = key === "Enter" ? { text: "\r" } : key.length === 1 ? { text: key } : {};
   await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: name, windowsVirtualKeyCode: code, ...text });
   await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: name, windowsVirtualKeyCode: code });
   await sleep(100);
@@ -601,6 +601,51 @@ async function helpByKey(tab, ids, dir) {
   }
 }
 
+/** The filter by keys and by pointer, from the row `from` and back; shots with `dir`. @param {any} tab @param {string} from @param {string} [dir] */
+async function filterByKey(tab, from, dir) {
+  const state = `(() => {
+    const rows = [...document.querySelectorAll("#agents > .agent")];
+    return [document.activeElement?.id || document.activeElement?.dataset.rowId, document.getElementById("filter").value, document.getElementById("filter-found").textContent, rows.length, rows.filter((row) => row.tabIndex >= 0).length].join(" | ");
+  })()`;
+  const type = async (/** @type {string} */ text) => {
+    for (const key of text) await press(tab, key);
+  };
+  await evaluate(tab, `document.querySelector('[data-row-id="${from}"]').focus()`);
+  await press(tab, "/");
+  // Keys that open a pane elsewhere are only letters here.
+  await type("tRW?");
+  const typed = await evaluate(tab, state);
+  check(typed === "filter | tRW? | 0 of 17 | 0 | 0" && !(await evaluate(tab, `[...document.querySelectorAll("details")].some((pane) => pane.open)`)), `/ goes to the filter, where a key is a letter (${typed})`);
+  await press(tab, "Escape");
+  check((await evaluate(tab, state)) === `${from} |  |  | 17 | 1`, `Escape clears the filter and goes back to the row (${await evaluate(tab, state)})`);
+  await press(tab, "/");
+  await type("scout");
+  if (dir !== undefined) await capture(tab, join(dir, "web-dark-1440x900-filter.png"));
+  await press(tab, "Enter");
+  const found = await evaluate(tab, state);
+  check(found === "claude-ttam-ui-scout | scout | 1 of 17 + 2 parents | 3 | 1", `Enter goes to the match, below two parents that are not to choose (${found})`);
+  await press(tab, "Enter");
+  const details = await evaluate(tab, DETAILS);
+  await press(tab, "Escape");
+  check(details !== null && (await evaluate(tab, DETAILS)) === details && (await evaluate(tab, state)) === "claude-ttam-ui-scout |  |  | 17 | 1", "Escape on a row clears the filter first and keeps DETAILS");
+  await press(tab, "Escape");
+  check((await evaluate(tab, DETAILS)) === null, "and then hides DETAILS");
+  for (const [width, height] of [[390, 844], [320, 640]]) {
+    await resize(tab, width, height);
+    await evaluate(tab, `window.scrollTo(0, 0)`);
+    await press(tab, "/");
+    await type("scout");
+    const room = await evaluate(tab, `[document.getElementById("filter-bar").getBoundingClientRect().top, innerHeight - document.querySelector('[data-row-id="claude-ttam-ui-scout"]').getBoundingClientRect().bottom]`);
+    check(Math.min(...room) >= 2, `${width}px: the filter and what it finds are in view (${room.map((n) => n.toFixed(1)).join(", ")})`);
+    const bar = await evaluate(tab, `(() => { const bar = document.getElementById("filter-bar"); return [bar.scrollWidth - bar.clientWidth, document.documentElement.scrollWidth - innerWidth, document.getElementById("filter").clientWidth / ${CELL}]; })()`);
+    check(bar[0] <= 0 && bar[1] <= 0 && bar[2] >= 5, `${width}px: the filter, its count and its button fit (${bar.map((n) => n.toFixed(1)).join(", ")})`);
+    if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x${height}-filter.png`));
+    await click(tab, "#filter-clear");
+    check((await evaluate(tab, state)).endsWith(" |  |  | 17 | 1") && (await evaluate(tab, "scrollY")) === 0, `${width}px: the button clears it and the page is where it was`);
+  }
+  await resize(tab, 1440, 900);
+}
+
 /** Choosing a row by keys and by pointer, and what it shows; shots with `dir`. */
 async function choose(tab, dir) {
   await resize(tab, 1440, 900);
@@ -611,7 +656,9 @@ async function choose(tab, dir) {
   // PLAN's blocks come first, a button each.
   await evaluate(tab, `document.querySelector("#plan .block:last-child .b-head").focus(), window.scrollTo(0, 0)`);
   await press(tab, "Tab");
-  check((await evaluate(tab, FOCUSED)) === rows[0][0], `Tab from PLAN's last block lands on the first row (${await evaluate(tab, FOCUSED)})`);
+  const stop = await evaluate(tab, "document.activeElement?.id");
+  await press(tab, "Tab");
+  check(stop === "filter" && (await evaluate(tab, FOCUSED)) === rows[0][0], `Tab from PLAN's last block goes to the filter and then to the first row (${stop}, ${await evaluate(tab, FOCUSED)})`);
   for (let n = 0; n < 3; n += 1) await press(tab, "ArrowDown");
   await press(tab, "Enter");
   const shown = await evaluate(tab, DETAILS);
@@ -648,6 +695,7 @@ async function choose(tab, dir) {
   });
   check((await evaluate(tab, notice)) === "", "and no longer once one does");
   await press(tab, "Escape");
+  await filterByKey(tab, fourth, dir);
   await helpByKey(tab, rows.map(([id]) => id), dir);
   await resize(tab, 390, 844);
   const second = rows[1][0];

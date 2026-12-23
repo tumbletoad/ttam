@@ -263,7 +263,50 @@ main {
    narrows give way down to the narrowest width their cells allow, and the
    browser cuts their text. A column with no cell shown takes no room. */
 #agents-pane {
+  scroll-margin-block-start: 1lh;
+  padding-block-start: 0.25lh;
   container: agents / inline-size;
+}
+
+/* The filter, in the pane's border as a card's title is. Its room grows
+   once it is in use. */
+#filter-bar {
+  display: flex;
+  gap: 1ch;
+  color: var(--fg-dim);
+}
+
+#filter {
+  width: 6ch;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-bright);
+  font: inherit;
+  outline: none;
+}
+
+#filter:is(:focus, :not(:placeholder-shown)) {
+  width: 24ch;
+}
+
+#filter::placeholder {
+  color: var(--fg-dim);
+  opacity: 1;
+}
+
+#filter-bar:has(:focus-visible) {
+  outline: 2px dashed var(--fg-accent);
+}
+
+#filter-clear {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-text);
+  font: inherit;
+  cursor: pointer;
 }
 
 #agents {

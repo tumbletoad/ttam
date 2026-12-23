@@ -7,7 +7,7 @@
 import { createDom } from "./dom.js";
 import * as end from "./end.js";
 import { startPage } from "./page.js";
-import { NOTHING, afterKey, afterPick, nextWaiting, settle } from "./selection.js";
+import { NOTHING, afterKey, afterPick, nextWaiting, settle, tabStop } from "./selection.js";
 import { present } from "./view.js";
 
 /** @typedef {import("./client.js").View} View */
@@ -86,6 +86,9 @@ const still = matchMedia("(prefers-reduced-motion: reduce)");
 const hour = /** @type {HTMLDetailsElement} */ (element("timeline-details"));
 const pauses = /** @type {HTMLDetailsElement} */ (element("pauses-details"));
 const uses = /** @type {HTMLDetailsElement} */ (element("resources-details"));
+const filter = /** @type {HTMLInputElement} */ (element("filter"));
+const filterFound = element("filter-found");
+const filterClear = button("filter-clear");
 
 /** @type {View | null} */
 let held = null;
@@ -104,7 +107,7 @@ function render() {
   // Only the last render's time stays measured, for a check to read.
   performance.clearMeasures("render");
   const began = performance.now();
-  const text = present(held, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open, resources: uses.open, order });
+  const text = present(held, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open, resources: uses.open, order, filter: filter.value });
   ({ ids, waiting } = text);
   const settled = settle(selection, ids);
   if (settled !== selection) {
@@ -115,6 +118,8 @@ function render() {
   status.dataset["status"] = text.state;
   write(status, text.status);
   write(captured, text.captured);
+  write(filterFound, text.found);
+  filterClear.hidden = filter.value === "";
   if (waiting.length > 0) write(notice, "");
   draw.render(text, selection, open);
   endActions.hidden = !held.actions || text.details === null;
@@ -145,10 +150,10 @@ let noticeEnds = 0;
 // `w` works from anywhere on the page, as in the terminal, and says so where
 // no session waits.
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "w" || event.altKey || event.ctrlKey || event.metaKey || dialog.open) return;
+  if (event.key !== "w" || event.altKey || event.ctrlKey || event.metaKey || dialog.open || event.target === filter) return;
   const next = nextWaiting(selection, ids, waiting);
   if (next === null) {
-    write(notice, "No session is shown waiting.");
+    write(notice, `No ${filter.value.trim() === "" ? "session" : "match"} is shown waiting.`);
     clearTimeout(noticeEnds);
     noticeEnds = setTimeout(() => write(notice, ""), 5000);
     return;
@@ -188,7 +193,7 @@ function opensOnKey(key, name) {
   document.addEventListener("keydown", (event) => {
     // Closing one pane can give the focus back to another, for which the
     // same key was not meant.
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.repeat || dialog.open || pane.hidden) return;
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.repeat || dialog.open || pane.hidden || event.target === filter) return;
     // A click on its text gives the pane the focus.
     const reading = details.open && pane.contains(document.activeElement);
     if (event.key !== key && !(event.key === "Escape" && reading)) return;
@@ -221,8 +226,47 @@ element("resources").addEventListener("click", (event) => {
   // The line of its button is written anew.
   /** @type {HTMLElement | null} */ (document.querySelector(`#resources [data-order="${order}"]`))?.focus();
 });
+
+/** What had the focus when `/` asked for the filter, and how far down the page was. @type {{ focus: Element | null, y: number } | null} */
+let filteredFrom = null;
+/** Clears the filter. Whoever was typing in it goes back to where they were. */
+function clearFilter() {
+  const typing = document.activeElement === filter || document.activeElement === filterClear;
+  filter.value = "";
+  render();
+  const focus = filteredFrom?.focus ?? null;
+  // A row that the filter hid is drawn anew.
+  if (typing) focusAgain(focus?.isConnected === false ? draw.row(rowOf(focus) ?? "") : focus);
+  if (typing && filteredFrom !== null) scrollTo(scrollX, filteredFrom.y);
+  filteredFrom = null;
+}
+filter.addEventListener("input", () => render());
+// What it finds stands below it, where a phone's keyboard can be.
+filter.addEventListener("focus", () => {
+  if (filter.getBoundingClientRect().top > innerHeight / 2) pane.scrollIntoView();
+});
+filterClear.addEventListener("click", clearFilter);
+filter.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" && event.key !== "ArrowDown") return;
+  const first = tabStop(selection, ids);
+  if (first === null || event.isComposing) return;
+  event.preventDefault();
+  draw.row(first)?.focus();
+});
+// As in the terminal, Escape clears the filter before it hides DETAILS.
+document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || dialog.open || pane.hidden) return;
+  if (event.key === "/" && event.target !== filter) {
+    event.preventDefault();
+    filteredFrom = { focus: document.activeElement, y: scrollY };
+    filter.select();
+  } else if (event.key === "Escape" && (filter.value !== "" || event.target === filter)) {
+    event.preventDefault();
+    clearFilter();
+  }
+});
 agents.addEventListener("keydown", (event) => {
-  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.altKey || event.ctrlKey || event.metaKey || (event.key === "Escape" && filter.value !== "")) return;
   const from = rowOf(event.target);
   const next = afterKey(from === null ? selection : { ...selection, focus: from }, ids, event.key);
   if (next === null) return;

@@ -155,6 +155,37 @@ export function labelRest(label, name) {
   return kept === "" ? name : kept;
 }
 
+/**
+ * Whether every word of `query` is somewhere in what an agent's record or its
+ * row says (crates/ttam/src/ui.rs, matches_filter).
+ * @param {Agent} agent @param {Shown} shown @param {string} provider Its label. @param {readonly string[]} words
+ */
+function matches(agent, shown, provider, words) {
+  const { model, last_tool: tool, surface } = agent;
+  const said = [
+    agent.name,
+    provider,
+    agent.profile,
+    agent.conversation.session_id,
+    agent.project,
+    agent.branch,
+    agent.worktree_of,
+    model,
+    agent.effort,
+    agent.agent_type,
+    surface,
+    tool,
+    SHOWN[shown].label,
+    agent.liveness === "reported" ? "reported" : "verified",
+    agent.owner.pid,
+    surfaceText(surface),
+    model === null ? null : modelText(agent, model),
+    tool === null ? null : toolLabel(tool),
+  ];
+  const text = said.map((part) => part ?? "").join(" ").toLowerCase();
+  return words.every((word) => text.includes(word));
+}
+
 /** Strings in the byte order of their UTF-8, as Rust sorts them. @param {string} a @param {string} b */
 export function byCodePoint(a, b) {
   const x = Array.from(a, (c) => /** @type {number} */ (c.codePointAt(0)));
@@ -232,8 +263,9 @@ function appendTree(roots, children, visited, rows) {
  * @param {readonly ProviderInfo[]} providers
  * @param {number} atMs
  * @param {number} quietAfterMs
+ * @param {string} [filter] Words that a row must match, or a row below it.
  */
-export function tableOf(snapshot, providers, atMs, quietAfterMs) {
+export function tableOf(snapshot, providers, atMs, quietAfterMs, filter = "") {
   const agents = snapshot.agents;
   const shown = agents.map((agent) => shownOf(agent, atMs, quietAfterMs));
   const byId = new Map(agents.map((agent, index) => [agent.row_id, index]));
@@ -270,6 +302,15 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs) {
     return own !== null && parent !== undefined && surfaceText(agentAt(parent).surface) === own ? null : own;
   });
 
+  const words = filter.toLowerCase().split(/\p{White_Space}+/u).filter((word) => word !== "");
+  const found = new Set(agents.flatMap((agent, index) => (words.length === 0 || matches(agent, /** @type {Shown} */ (shown[index]), providerOf(providers, agent.provider).label, words) ? [index] : [])));
+  /** Those above a match in its home's tree, which show where it belongs. @type {Set<number>} */
+  const parentsOnly = new Set();
+  for (const index of found) {
+    const home = agentAt(index).home_id;
+    for (let i = parentOf(index); i !== undefined && agentAt(i).home_id === home && !found.has(i) && !parentsOnly.has(i); i = parentOf(i)) parentsOnly.add(i);
+  }
+
   // A group per home, in the order of `homes`, where PLAN lists the accounts.
   // A home that is not listed follows its provider's listed homes, by label.
   const listed = new Map(snapshot.homes.map((home, at) => [home.id, at]));
@@ -292,10 +333,11 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs) {
   /** @type {Line[]} */
   const lines = [];
   for (const group of ordered) {
-    const members = group.members.sort((a, b) => {
+    const members = group.members.filter((index) => found.has(index) || parentsOnly.has(index)).sort((a, b) => {
       const [x, y] = [agentAt(a).started_at_ms ?? Infinity, agentAt(b).started_at_ms ?? Infinity];
       return x !== y ? (x < y ? -1 : 1) : byCodePoint(agentAt(a).row_id, agentAt(b).row_id);
     });
+    if (members.length === 0) continue;
     const inGroup = new Set(members);
     /** @type {Map<number, number[]>} */
     const children = new Map();
@@ -355,7 +397,7 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs) {
     }
   }
 
-  return { snapshot, providers, shown, silent, isRoot, hostRoots, resources, surface, lines, alike, owned };
+  return { snapshot, providers, shown, silent, isRoot, hostRoots, resources, surface, lines, filtered: words.length > 0, found, parentsOnly, alike, owned };
 }
 
 /** The cells that a folder and a branch each have at least where PROJECT shows both (app.css). */
@@ -445,7 +487,10 @@ function nameText(agent, depth) {
   return depth > 0 && kind !== null && kind !== "" && kind !== name ? `${clean(kind)} · ${name}` : name;
 }
 
-/** The agent's name behind its place in the tree; a stopped one's recedes. @param {Table} table @param {TreeRow} row @returns {Seg[]} */
+/** A model and its effort. @param {Agent} agent @param {string} model */
+const modelText = ({ effort }, model) => (effort === null || trim(effort) === "" ? shortModel(model) : `${shortModel(model)}·${shortEffort(effort)}`);
+
+/** The agent's name behind its place in the tree; it recedes for a stopped one, and for one that only shows where a match belongs. @param {Table} table @param {TreeRow} row @returns {Seg[]} */
 export function nameSegs(table, row) {
   const agent = /** @type {Agent} */ (table.snapshot.agents[row.index]);
   const segs = [seg(treePrefix(row), "track", "drawn")];
@@ -454,7 +499,7 @@ export function nameSegs(table, row) {
   if (text !== name) {
     segs.push(seg(text.slice(0, -name.length - " · ".length), providerRole(agent.provider)), seg(" · ", "dim"));
   }
-  segs.push(table.shown[row.index] === "suspended" ? seg(name, "dim") : row.depth === 0 ? seg(name, "bright", "bold") : seg(name, "text"));
+  segs.push(table.shown[row.index] === "suspended" || table.parentsOnly.has(row.index) ? seg(name, "dim") : row.depth === 0 ? seg(name, "bright", "bold") : seg(name, "text"));
   return segs;
 }
 
@@ -684,7 +729,7 @@ function hostParts(table, provider, host) {
  * @typedef {{ path: Seg, always: boolean }} Own A worktree's own folder, and whether it always shows.
  * @typedef {({ kind: "group", provider: string, key: string, title: Seg[], usage?: GroupUsage } & HostParts)
  *   | ({ kind: "host", provider: string, key: string } & HostParts)
- *   | { kind: "agent", provider: string, key: string, row_id: string, shown: Shown, cells: Partial<Record<Column, Cell>> }} RowView
+ *   | { kind: "agent", provider: string, key: string, row_id: string, shown: Shown, found: boolean, cells: Partial<Record<Column, Cell>> }} RowView `found` where the row itself matches the filter.
  */
 
 /**
@@ -695,9 +740,10 @@ function hostParts(table, provider, host) {
  * @param {number} atMs
  * @param {boolean} [still] Whether a working row's spinner stays still.
  * @param {ReadonlyMap<string, GroupUsage>} [usages] What each home's group line says of its account (plan.js, groupUsages).
+ * @param {string} [filter]
  */
-export function agentsPane(snapshot, setup, atMs, still = false, usages = new Map()) {
-  const table = tableOf(snapshot, setup.providers, atMs, setup.quiet_after_ms);
+export function agentsPane(snapshot, setup, atMs, still = false, usages = new Map(), filter = "") {
+  const table = tableOf(snapshot, setup.providers, atMs, setup.quiet_after_ms, filter);
   const plan = planOf(table, atMs);
   const at = { atMs, home: setup.home, still };
   /** @type {RowView[]} */
@@ -708,7 +754,7 @@ export function agentsPane(snapshot, setup, atMs, still = false, usages = new Ma
       const cells = {};
       for (const column of plan.columns) cells[column] = cellOf(table, plan, line.row, column, at);
       const shown = /** @type {Shown} */ (table.shown[line.row.index]);
-      return { kind: "agent", provider: agent.provider, key: `agent ${agent.row_id}`, row_id: agent.row_id, shown, cells };
+      return { kind: "agent", provider: agent.provider, key: `agent ${agent.row_id}`, row_id: agent.row_id, shown, found: table.found.has(line.row.index), cells };
     }
     if (line.kind === "host") {
       // Two homes can share a host: each group draws its own line for it.
@@ -732,11 +778,15 @@ export function agentsPane(snapshot, setup, atMs, still = false, usages = new Ma
   });
   const labels = setup.providers.map((p) => p.label);
   const named = labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`;
+  const none = snapshot.agents.length === 0 ? `No ${named} session found.` : `No sessions match "${clean(trim(filter))}".`;
+  const parents = table.parentsOnly.size;
   return {
     table,
     plan,
     columns: plan.columns.map((id) => ({ id, ...HEADERS[id] })),
     rows,
-    empty: snapshot.agents.length === 0 ? `No ${named} session found.` : null,
+    empty: rows.length === 0 ? none : null,
+    /** How many rows the filter finds, and how many show where those belong. */
+    found: !table.filtered ? null : `${table.found.size} of ${snapshot.agents.length}${parents === 0 ? "" : ` + ${plural(parents, "parent", "parents")}`}`,
   };
 }

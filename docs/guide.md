@@ -884,6 +884,10 @@ has none, and PLAN above shows it.
 
 Choose a session with the pointer, or with the arrow keys, PgUp, PgDn, Home and End and then Enter
 or Space, to see its DETAILS; `w` chooses the next one shown waiting, and Escape hides DETAILS.
+The filter stands above the sessions, and `/` goes to it. It finds what the live view's filter
+finds. TIMELINE and PAUSES follow it, and the other panes stay about every session. Enter goes on
+to the matches, and Escape clears the filter before it hides DETAILS.
+
 A pass runs only while a visible page asks for one, at `--interval`: a hidden or closed tab asks
 nothing, and open pages share each pass. Ending a session is the page's one action: it cannot change
 a setting or refresh usage. After Ctrl-C an open page says it cannot reach `ttam web` and keeps its

@@ -16,7 +16,7 @@ import { CELLS, plain, setupOf, snapshotOf } from "./oracle.js";
 function paneOf(at) {
   const snapshot = snapshotOf(at.snapshot);
   const setup = setupOf(at);
-  return { snapshot, setup, pane: agentsPane(snapshot, setup, at.now_ms) };
+  return { snapshot, setup, pane: agentsPane(snapshot, setup, at.now_ms, false, undefined, at.filter) };
 }
 
 for (const at of CELLS.cases) {

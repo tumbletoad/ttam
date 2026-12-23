@@ -16,7 +16,7 @@ function rowsOf(pane) {
   return pane.rows.map((row) => {
     if (row.kind === "agent") {
       const cells = Object.fromEntries(Object.entries(row.cells).map(([id, cell]) => [id, { align: cell.align, segs: plain(cell.segs) }]));
-      return { kind: row.kind, row_id: row.row_id, cells };
+      return { kind: row.kind, row_id: row.row_id, cells, ...(row.found ? {} : { parent_only: true }) };
     }
     const { key, usage, ...parts } = row;
     const said = Object.fromEntries(Object.entries(parts).map(([name, value]) => [name, Array.isArray(value) ? plain(value) : value]));
@@ -28,7 +28,7 @@ for (const at of CELLS.cases) {
   test(`the page writes the terminal's cells: ${at.name}`, () => {
     const snapshot = snapshotOf(at.snapshot);
     const setup = setupOf(at);
-    const pane = agentsPane(snapshot, setup, at.now_ms, false, groupUsages(snapshot, setup.providers, at.now_ms));
+    const pane = agentsPane(snapshot, setup, at.now_ms, false, groupUsages(snapshot, setup.providers, at.now_ms), at.filter);
     // The terminal shortens a header to its column's width; the page keeps it whole.
     const columns = (/** @type {readonly { id: string, align: string }[]} */ list) => list.map(({ id, align }) => ({ id, align }));
     assert.deepEqual(columns(pane.columns), columns(at.columns));
@@ -37,7 +37,8 @@ for (const at of CELLS.cases) {
     assert.equal(pane.rows.length, at.rows.length);
     // The page draws a row per key: two homes under one label are two groups.
     assert.equal(new Set(pane.rows.map((row) => row.key)).size, pane.rows.length);
-    assert.equal(pane.empty, at.empty);
+    assert.equal(pane.empty, at.rows.length > 0 || at.empty !== null ? at.empty : `No sessions match "${at.filter}".`);
+    assert.equal(pane.found, at.found);
     const bar = topBar(pane.table, setup, at.now_ms, () => at.utc_offset_s / 60, at.waiting);
     // The fixture leaves out the blank runs between the bar's items, which
     // the page draws as gaps.
@@ -45,6 +46,14 @@ for (const at of CELLS.cases) {
     assert.deepEqual({ left: shown(bar.left), right: shown(bar.right) }, at.bar);
   });
 }
+
+test("a filter finds the rows that the terminal's finds", () => {
+  const at = CELLS.cases[0];
+  for (const [filter, ids] of CELLS.filters) {
+    const { rows } = agentsPane(snapshotOf(at.snapshot), setupOf(at), at.now_ms, false, undefined, filter);
+    assert.deepEqual(rows.flatMap((row) => (row.kind === "agent" && row.found ? [row.row_id] : [])), ids, filter);
+  }
+});
 
 test("the page shortens a path by the home as the terminal does", () => {
   for (const { path, home, text } of CELLS.paths) assert.equal(shortPath(path, home), text, path);
@@ -79,7 +88,7 @@ function compactOf(row) {
 
 for (const at of CELLS.cases) {
   test(`the short forms of CONTEXT and LAST say what the terminal's narrowest say: ${at.name}`, () => {
-    const pane = agentsPane(snapshotOf(at.snapshot), setupOf(at), at.now_ms);
+    const pane = agentsPane(snapshotOf(at.snapshot), setupOf(at), at.now_ms, false, undefined, at.filter);
     assert.deepEqual(pane.rows.flatMap(compactOf), at.compact);
   });
 }

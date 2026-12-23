@@ -45,8 +45,9 @@ import { timelinePane } from "./timeline.js";
  * @property {HelpersText | null} helpers Null without a helper process.
  * @property {CoverageText | null} coverage
  * @property {HelpText | null} help
- * @property {readonly string[]} ids The agent rows in the table's order.
+ * @property {readonly string[]} ids The agent rows in the table's order, of those that match the filter.
  * @property {readonly string[]} waiting Those that wait for you.
+ * @property {string} found How many rows match the filter. Empty without one.
  * @property {boolean} stale Whether the snapshot is older than the setup's bound, as the terminal draws it red.
  */
 
@@ -67,10 +68,10 @@ const STATUS = {
  * @param {(ms: number) => number} offsetMinutes The local time's offset from UTC at an instant.
  * @param {Selection} [selection]
  * @param {boolean} [still] Whether nothing moves on its own, as under reduced motion.
- * @param {{ timeline?: boolean, pauses?: boolean, resources?: boolean, order?: import("./resources.js").Order }} [open] Which of these panes show more than their title, and what RESOURCES is sorted by.
+ * @param {{ timeline?: boolean, pauses?: boolean, resources?: boolean, order?: import("./resources.js").Order, filter?: string }} [asked] Which of these panes show more than their title, what RESOURCES is sorted by, and the words that AGENTS is filtered by.
  * @returns {Text}
  */
-export function present(view, offsetMinutes, selection = NOTHING, still = false, open = {}) {
+export function present(view, offsetMinutes, selection = NOTHING, still = false, asked = {}) {
   const { setup, line, now_ms } = view;
   let version = "";
   if (setup !== null) {
@@ -80,14 +81,14 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
   // The status says what the pass waits for, also before the first snapshot.
   const waiting = view.waiting ? ` The pass is ${waitingText(view.waiting, now_ms)}.` : "";
   /** @type {Text} */
-  const text = { version, state: view.state, status: `${STATUS[view.state]}${waiting}`, captured: "", bar: null, pane: null, plan: null, details: null, events: null, timeline: null, pauses: null, resources: null, helpers: null, coverage: null, help: null, ids: [], waiting: [], stale: false };
+  const text = { version, state: view.state, status: `${STATUS[view.state]}${waiting}`, captured: "", bar: null, pane: null, plan: null, details: null, events: null, timeline: null, pauses: null, resources: null, helpers: null, coverage: null, help: null, ids: [], waiting: [], found: "", stale: false };
   if (setup !== null) text.help = { title: cardTitle("HELP", null), sections: helpSections(setup.legend) };
   if (line === null || setup === null) return text;
   const { snapshot } = line;
   const collected = snapshot.generation > 0;
   const plan = collected ? { ...planPane(snapshot, setup.providers, now_ms), live: setup.live_usage } : null;
-  const pane = agentsPane(snapshot, setup, now_ms, still, groupUsages(snapshot, setup.providers, now_ms));
-  const ids = pane.rows.flatMap((row) => (row.kind === "agent" ? [row.row_id] : []));
+  const pane = agentsPane(snapshot, setup, now_ms, still, groupUsages(snapshot, setup.providers, now_ms), asked.filter);
+  const ids = pane.rows.flatMap((row) => (row.kind === "agent" && row.found ? [row.row_id] : []));
   const index = selection.chosen === null ? -1 : snapshot.agents.findIndex((agent) => agent.row_id === selection.chosen);
   const chosen = snapshot.agents[index];
   return {
@@ -98,13 +99,14 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
     plan,
     details: chosen === undefined ? null : { rowId: chosen.row_id, title: detailsTitle(chosen), sections: detailSections(pane.table, index, setup, now_ms) },
     events: collected ? { title: cardTitle("EVENTS", null), lines: eventLines(snapshot, setup.providers, now_ms), empty: snapshot.events.length === 0 ? seg("No starts or exits since TTAM opened.", "shade") : null } : null,
-    timeline: timelinePane(pane.table, open.timeline === true),
-    pauses: pausesPane(pane.table, setup, open.pauses === true),
-    resources: collected ? resourcesPane(pane.table, setup.home, now_ms, open.order, open.resources === true) : null,
+    timeline: timelinePane(pane.table, asked.timeline === true),
+    pauses: pausesPane(pane.table, setup, asked.pauses === true),
+    resources: collected ? resourcesPane(pane.table, setup.home, now_ms, asked.order, asked.resources === true) : null,
     helpers: collected && snapshot.helpers.length > 0 ? { title: cardTitle("HELPERS", "not counted as agents"), lines: helperLines(snapshot) } : null,
     coverage: collected ? { title: coverageTitle(snapshot), lines: coverageLines(snapshot, setup.providers, setup.interval_ms) } : null,
     ids,
-    waiting: pane.rows.flatMap((row) => (row.kind === "agent" && row.shown === "waiting" ? [row.row_id] : [])),
+    found: pane.found ?? "",
+    waiting: pane.rows.flatMap((row) => (row.kind === "agent" && row.found && row.shown === "waiting" ? [row.row_id] : [])),
     stale: collected && now_ms - snapshot.captured_at_ms > setup.stale_after_ms,
   };
 }
