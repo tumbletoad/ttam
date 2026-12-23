@@ -10,7 +10,7 @@
  │ ⠼ working 10m   └─ Explore · Audit renderer pari…   ━━━━━   64k   6% +3.1k     1s  Read        │ 
  │ ⠏ working  4m      └─ scout · scan fixtures         ━━━━━   18k   9% +900      1s  Grep        │ 
  │ ◆ waiting 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │ 
- │ ○ idle          dev-72                              ↳ shared 3812               —              │ 
+ │ ◆ waiting 28m   dev-72                              ↳ shared 3812               —              │ 
  │ ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ 3h00   host 7700 · 3 threads │ 
  │ ? unknown       Old migration plan                            —                1d              │ 
  │ ○ idle          Debug Bluetooth pairing             ━━━━━   50k  12% +5.1k   3h57  shell       │ 
@@ -18,7 +18,7 @@
  │ ⠦ working  5m   └─ explorer · Map endpoints         ━━━━━   33k   8%           4s  shell       │ 
  │ ❯ shell    3m   Release checklist                   ━━━━━  372k  93%           1s  shell       │ 
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m                           │ 
- │ ◆ waiting 50m   Garden planner                      ╌╌╌╌╌   80k    ?          50m  apply_patch │ 
+ │ ○ idle          Garden planner                      ╌╌╌╌╌   80k    ?          50m  apply_patch │ 
  │ ▍ANTIGRAVITY   2 sessions             week · Gemini  30% 6d     ● 0m                           │ 
  ╰───────────────────────────────────────────────────────────────────────────────── 1–18 of 21 ↓ ─╯ 
   q quit  ↑↓ select  / filter  p e h c panes  E events  u usage  s settings  ? help       ◐ 2 gaps  
