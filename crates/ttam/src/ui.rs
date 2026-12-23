@@ -1724,8 +1724,9 @@ struct UiState {
     offset: usize,
     /// Visible table data lines in the last frame.
     viewport: usize,
-    /// The footer message, when it expires, and its colour.
+    /// Process warnings and outcomes take precedence over other notices.
     message: Option<(String, u64, Role)>,
+    usage_hint: Option<(String, u64)>,
     /// The settings page (`s`).
     settings: SettingsPage,
     /// The kill confirmation (`x`), while it is open.
@@ -2021,16 +2022,11 @@ impl UiState {
                 // Never block: the collector picks this up on its next pass.
                 flag.store(true, Ordering::Release);
             }
-            self.message = Some((
-                "◌ live usage refresh requested".into(),
-                keys.at_ms + 5_000,
-                Role::Subtle,
-            ));
+            self.usage_hint = Some(("◌ live usage refresh requested".into(), keys.at_ms + 5_000));
         } else {
-            self.message = Some((
+            self.usage_hint = Some((
                 format!("live usage is off · {}", keys.live_usage.off_hint()),
                 keys.at_ms + 8_000,
-                Role::Subtle,
             ));
         }
     }
@@ -2068,10 +2064,25 @@ impl UiState {
             return InputResult::Quit;
         }
         if !self.searching
-            && let Some(result) = self.settings.quit_during_save(key.code)
+            && key.code == KeyCode::Char('q')
+            && let Some(result) = self.settings.quit_during_save()
         {
             return result;
         }
+        let result = self.view_key(key, snapshot, keys);
+        if result == InputResult::Changed {
+            self.settings.cancel_quit();
+        }
+        result
+    }
+
+    fn view_key(
+        &mut self,
+        key: KeyEvent,
+        snapshot: &Snapshot,
+        keys: &KeyContext<'_>,
+    ) -> InputResult {
+        let at_ms = keys.at_ms;
         if self.help {
             if key.code == KeyCode::Char('q') {
                 return InputResult::Quit;
@@ -2159,7 +2170,7 @@ impl UiState {
             KeyCode::Char('u') => self.request_refresh(keys),
             KeyCode::Char('U') => self.open_panel(Panel::Usage),
             KeyCode::Char('C') => self.open_panel(Panel::Coverage),
-            KeyCode::Char('s') => self.open_settings(),
+            KeyCode::Char('s') => self.open_settings(at_ms),
             KeyCode::Char('x') => self.open_kill(snapshot, Stop::Graceful, at_ms),
             KeyCode::Char('X') => self.open_kill(snapshot, Stop::Forced, at_ms),
             KeyCode::Char('?') => self.open_help(),
@@ -3746,34 +3757,25 @@ fn draw_footer(
     let mut keys: Vec<(String, String, u8)> = Vec::new();
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
-    let mut save_label = None;
-    let mut message = state
-        .message
+    let hint = state
+        .usage_hint
         .as_ref()
-        .map(|(text, _, role)| (clean(text), *role))
-        .or_else(|| {
-            let hint = state
-                .pane_hint
-                .as_ref()
-                .map(|(_, text, _)| (text.clone(), Role::Subtle));
-            if state.kill.is_some()
-                || (!state.settings.quitting()
-                    && (state.searching || state.help || state.panel != Panel::None))
-            {
-                return hint;
-            }
-            let Some((text, role, label)) = state.settings.dashboard_notice(view.at_ms) else {
-                return hint;
-            };
-            save_label = Some(label);
-            if let Some((hint, _)) = hint
-                && !state.settings.quitting()
-            {
-                Some((format!("{hint} · {text}"), role))
-            } else {
-                Some((text, role))
-            }
-        });
+        .filter(|(_, until)| *until > view.at_ms)
+        .map(|(text, _)| text)
+        .or_else(|| state.pane_hint.as_ref().map(|(_, text, _)| text));
+    let mut save_label = None;
+    let mut message = if let Some((text, _, role)) = &state.message {
+        Some((clean(text), *role))
+    } else if state.kill.is_none()
+        && !state.searching
+        && (!state.settings.open || state.help)
+        && let Some((text, role, label)) = state.settings.dashboard_notice(view.at_ms)
+    {
+        save_label = Some(label);
+        Some((text, role))
+    } else {
+        hint.map(|text| (text.clone(), Role::Subtle))
+    };
     if state.kill.is_some() && state.kill_shown.is_none() {
         // The dialog is not on screen, so y cannot confirm.
         keys.push(("any key".into(), "cancel".into(), u8::MAX));
@@ -3924,10 +3926,17 @@ fn draw_footer(
         let (_, before, after) = insets(2);
         let room =
             width.saturating_sub(width_of(&render_keys(&kept, 2, false, 2)) + before + after);
-        let text = if let Some(label) = save_label
-            && tw(text) > room
-        {
-            label.to_owned()
+        let text = if let Some(label) = save_label {
+            if let Some(hint) = hint
+                && !state.settings.quitting()
+                && tw(text) + 3 + tw(hint) <= room
+            {
+                format!("{text} · {hint}")
+            } else if tw(text) <= room {
+                text.clone()
+            } else {
+                label.to_owned()
+            }
         } else {
             truncate(text, room)
         };
@@ -10183,11 +10192,11 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_hint_never_displaces_a_process_warning() {
+    fn pane_and_usage_hints_never_displace_a_process_warning() {
         let s = demo();
         let mut state = kill_state(&s, "API documentation");
         key(&mut state, &s, KeyCode::Char('x'));
-        for c in ['c', 'C'] {
+        for c in ['c', 'C', 'u'] {
             key(&mut state, &s, KeyCode::Char(c));
             let t = text(&render(&s, &mut state, 100, 24));
             assert!(t.contains("cannot kill: Codex app server"), "{t}");

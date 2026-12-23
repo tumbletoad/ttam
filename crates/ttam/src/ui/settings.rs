@@ -564,9 +564,6 @@ impl SettingsPage {
     }
 
     pub(super) fn dashboard_notice(&self, at_ms: u64) -> Option<(String, Role, &'static str)> {
-        if self.open {
-            return None;
-        }
         if let Some(save) = &self.saving {
             return Some((save.notice(), Role::Yellow, "Saving"));
         }
@@ -586,18 +583,20 @@ impl SettingsPage {
     }
 
     /// A fast q after accepting an edit should leave the change on disk.
-    /// Another q need never wait for the disk, and other keys resume use.
-    pub(super) fn quit_during_save(&mut self, code: KeyCode) -> Option<InputResult> {
+    /// Another q need never wait for the disk.
+    pub(super) fn quit_during_save(&mut self) -> Option<InputResult> {
         let save = self.saving.as_mut()?;
-        if code != KeyCode::Char('q') {
-            save.quit = false;
-            return None;
-        }
         Some(if std::mem::replace(&mut save.quit, true) {
             InputResult::Quit
         } else {
             InputResult::Changed
         })
+    }
+
+    pub(super) fn cancel_quit(&mut self) {
+        if let Some(save) = &mut self.saving {
+            save.quit = false;
+        }
     }
 
     fn select(&mut self, delta: isize) {
@@ -610,8 +609,13 @@ impl SettingsPage {
 }
 
 impl UiState {
-    pub(super) fn open_settings(&mut self) {
+    pub(super) fn open_settings(&mut self, at_ms: u64) {
         self.settings.open = true;
+        if self.settings.report_until <= at_ms
+            && matches!(self.settings.status, Some(Notice::Saved(_)))
+        {
+            self.settings.status = None;
+        }
         self.settings.report_until = 0;
     }
 
@@ -1196,11 +1200,13 @@ impl SettingsPage {
         pairs
     }
 
-    fn list_lines(&self, ctx: &ViewContext, width: usize) -> SettingLines {
+    fn list_lines(&self, ctx: &ViewContext, content: Rect) -> SettingLines {
         let t = ctx.theme;
+        let width = content.width as usize;
         let defaults = FileSettings::default();
         let mut lines = Vec::new();
         let mut focus = 0..0;
+        let mut field = 0..0;
         let mut marked = Vec::new();
         let mut starts = Vec::new();
         let rest = width.saturating_sub(INDENT);
@@ -1222,13 +1228,16 @@ impl SettingsPage {
                     Align::Left,
                 )));
             }
-            let key_w = DEFS
-                .iter()
-                .filter(|other| other.section == def.section)
-                .map(|other| tw(&other.key))
-                .max()
-                .unwrap_or(0)
-                + 2;
+            // A one-field view has no neighbours to align values with.
+            let key_w = if content.height < 4 {
+                tw(&def.key)
+            } else {
+                DEFS.iter()
+                    .filter(|other| other.section == def.section)
+                    .map(|other| tw(&other.key))
+                    .max()
+                    .unwrap_or(0)
+            } + 2;
             // Four cells mark the selection and a non-default value.
             let key_w = key_w.min(width.saturating_sub(4));
             let selected = index == self.selected;
@@ -1260,10 +1269,12 @@ impl SettingsPage {
                     },
                 ),
             ];
+            let inline = width_of(&head) + tw(&value_text) <= width;
             if selected {
                 marked.push(lines.len());
+                field = lines.len()..lines.len() + if inline { 1 } else { 2 };
             }
-            if width_of(&head) + tw(&value_text) <= width {
+            if inline {
                 head.push(seg(value_text, value_style));
                 lines.push(Line::from(fit(head, width, Align::Left)));
             } else {
@@ -1276,6 +1287,7 @@ impl SettingsPage {
                 for (n, item) in items.iter().enumerate() {
                     if n == *cursor {
                         marked.push(lines.len());
+                        field = lines.len()..lines.len() + 1;
                     }
                     lines.push(indented(
                         vec![
@@ -1331,6 +1343,7 @@ impl SettingsPage {
         SettingLines {
             lines,
             focus,
+            field,
             marked,
             starts,
         }
@@ -1341,6 +1354,8 @@ struct SettingLines {
     lines: Vec<Line<'static>>,
     /// The selected setting's lines, kept in view.
     focus: std::ops::Range<usize>,
+    /// The key and first value line, or the reorder cursor.
+    field: std::ops::Range<usize>,
     /// Lines to highlight.
     marked: Vec<usize>,
     /// The first line of each setting.
@@ -1385,13 +1400,14 @@ pub(super) fn draw_settings(buf: &mut Buffer, body: Rect, state: &mut UiState, c
     let SettingLines {
         lines,
         focus,
+        field,
         marked,
         starts,
-    } = page.list_lines(ctx, width);
+    } = page.list_lines(ctx, content);
     // Room for the selected setting first: drop the file note, the path's
     // extra lines and the rule above the keys. Then keep at least three
     // setting lines: also drop the status and the second line of keys. The
-    // first path line stays unless it would hide the field itself.
+    // first path line gives way to the field and the first edit hint.
     for need in [focus.len().max(3), 3] {
         while path.len() + notes.len() + status.len() + usize::from(rule) + hints.len() + need
             > height
@@ -1410,8 +1426,9 @@ pub(super) fn draw_settings(buf: &mut Buffer, body: Rect, state: &mut UiState, c
         }
     }
     if height < 4 {
-        hints.clear();
-        path.truncate(height.saturating_sub(2));
+        let spare = height.saturating_sub(field.len());
+        hints.truncate(spare);
+        path.truncate(spare - hints.len());
     }
     let heading = if page.saving() {
         "Saving…"
@@ -1449,13 +1466,8 @@ pub(super) fn draw_settings(buf: &mut Buffer, body: Rect, state: &mut UiState, c
     let total = lines.len();
     let mut scroll = page.scroll.min(total.saturating_sub(list_h));
     if focus.len() > list_h || focus.start < scroll {
-        scroll = focus.start;
-        // A list being reordered keeps its cursor in view.
-        if let Some(&cursor) = marked.last()
-            && cursor >= scroll + list_h
-        {
-            scroll = cursor + 1 - list_h.max(1);
-        }
+        // The value or reorder cursor takes precedence over a section heading.
+        scroll = focus.start.max(field.end.saturating_sub(list_h));
     } else if focus.end > scroll + list_h {
         scroll = focus.end - list_h;
         // Start the view at a setting rather than in the middle of one.
@@ -2133,9 +2145,7 @@ mod tests {
         for (w, h) in [(20, 5), (24, 7), (40, 6), (40, 7)] {
             let frame = render(&mut state, w, h);
             assert!(frame.contains("theme") && frame.contains("auto"), "{frame}");
-            if h >= 6 {
-                assert!(frame.contains("Enter next: dark"), "{frame}");
-            }
+            assert!(frame.contains("Enter next: dark"), "{frame}");
         }
         press(&mut state, Down);
         press(&mut state, Enter);
@@ -2356,6 +2366,21 @@ mod tests {
         for (w, h) in [(20, 5), (100, 24)] {
             let frame = render(&mut state, w, h);
             assert!(frame.contains("Saved"), "{frame}");
+        }
+    }
+
+    #[test]
+    fn opening_settings_keeps_a_new_success_but_not_an_expired_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        for elapsed in [4_999, 5_000] {
+            let mut state = file_page(&tmp.path().join("config.toml"));
+            press(&mut state, Enter);
+            press(&mut state, Esc);
+            state.settings.start_save(run_worker);
+            state.poll_save(ttam_core::demo::FROZEN_NOW_MS - elapsed);
+            press(&mut state, Char('s'));
+            let frame = render(&mut state, 120, 40);
+            assert_eq!(frame.contains("Saved:"), elapsed < 5_000, "{frame}");
         }
     }
 
