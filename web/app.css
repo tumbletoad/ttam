@@ -498,8 +498,8 @@ main {
   }
 }
 
-/* DETAILS: three columns when wide, two at medium widths, else one, at the
-   terminal's widths; a long value wraps where the terminal's card cuts it. */
+/* DETAILS: a column for each of its four sections when wide, two at medium
+   widths, else one; a long value wraps where the terminal's card cuts it. */
 #details-pane {
   container: details / inline-size;
 }
@@ -509,19 +509,15 @@ main {
   gap: 1lh 3ch;
 }
 
-@container details (width >= 112ch) {
-  #details {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@container details (76ch <= width < 112ch) {
+@container details (width >= 76ch) {
   #details {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
 
-  #details > :nth-child(3) {
-    grid-column: 2;
+@container details (width >= 160ch) {
+  #details {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 

@@ -215,7 +215,7 @@ account have a line each. On the browser page `t` opens the same as a pane.
 
 In the terminal, select a session and press Enter, then End for **LAST HOUR**.
 Use Left and Right to compare sessions. If the section is taller than the window,
-scroll up to see the rest.
+scroll up to see the rest. On the browser page it is part of a chosen session's DETAILS.
 It lists how long the session spent in each state it showed, including short waits that
 do not fill a cell. For repeated waits or stops it also shows the count, the longest
 one and the length of any still open.

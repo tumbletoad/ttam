@@ -1,8 +1,9 @@
 // DETAILS of a chosen row as the terminal writes it (crates/ttam/src/ui.rs,
-// detail_sections): its identity, its activity, and its resources and usage,
-// each a list of labelled values in a role.
+// detail_sections, and timeline.rs, details): its identity, its activity, its
+// resources and usage, and its last hour, each a list of labelled values in a role.
 import { age, bytes, clean, contextShare, cpuText, groupedDigits, outTokens, plural, seg, shortPath, surfaceText, takeWidth, tokens, toolLabel, trim, truncate, width } from "./cells.js";
 import { SHOWN, stateText } from "./agents.js";
+import { lastHour } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./agents.js").Table} Table */
@@ -112,6 +113,7 @@ export function detailSections(table, index, setup, atMs) {
     { title: "IDENTITY", fields: identity },
     { title: "ACTIVITY", fields: activity },
     { title: "RESOURCES AND USAGE", fields: resources },
+    lastHour(table, index),
   ];
 }
 

@@ -5,7 +5,7 @@
 import { SHOWN, projectOf, providerOf, providerRole, shortAge, shownOf, stateOf } from "./agents.js";
 import { cardTitle } from "./cards.js";
 import { clean, plural, seg, trim } from "./cells.js";
-import { stretchesOf } from "./timeline.js";
+import { lasted, stretchesOf } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").Agent} Agent */
@@ -23,13 +23,6 @@ export const COLUMNS = /** @type {const} */ ([
   { id: "host", label: "HOST PID", align: "right" },
   { id: "project", label: "PROJECT", align: "left" },
 ]);
-
-/** A time of up to an hour, to the second. @param {number} ms */
-function lasted(ms) {
-  const s = Math.floor(ms / 1000);
-  if (s === 0 && ms > 0) return "<1s";
-  return s > 60 && s < 3600 && s % 60 > 0 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : shortAge(ms);
-}
 
 /** Every pause of the table's rows in the hour before `end`, the longest first and then the last to end. @param {Table} table @param {number} end */
 function pausesOf(table, end) {
