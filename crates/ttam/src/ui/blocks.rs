@@ -540,15 +540,12 @@ impl PlanPane {
             c if c < self.columns.len() => inner.x + (c * step - 2) as u16,
             _ => right,
         };
-        for x in (1..self.columns.len()).map(edge).filter(|&x| x < right) {
+        for x in (1..self.columns.len()).map(edge) {
             buf[(x, rect.y)].set_symbol("┬").set_style(style);
             for y in inner.y..bottom {
                 buf[(x, y)].set_symbol("│").set_style(style);
             }
-            // Not over the note.
-            if buf[(x, bottom)].symbol() == "─" {
-                buf[(x, bottom)].set_symbol("┴").set_style(style);
-            }
+            buf[(x, bottom)].set_symbol("┴").set_style(style);
         }
         for (c, blocks) in self.columns.iter().enumerate() {
             let x = inner.x + (c * step) as u16;
