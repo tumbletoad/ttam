@@ -1154,6 +1154,9 @@ fn resolved() -> Snapshot {
         }
     };
     let mut older = codex("older", Some(10 * MIN), 20.0);
+    let mut partial = codex("partial", Some(MIN), 99.99);
+    partial.windows[0].used_percent = 0.01;
+    partial.windows[0].resets_at_ms = None;
     let mut newer = codex("newer", Some(MIN), 30.0);
     newer.status.live = true;
     joined(&mut [&mut older, &mut newer]);
@@ -1327,6 +1330,7 @@ fn resolved() -> Snapshot {
     scoped.status.live = true;
     let mut s = accounts_only(vec![
         scoped,
+        partial,
         older,
         tie_a,
         unread,

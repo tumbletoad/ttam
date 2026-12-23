@@ -1,4 +1,4 @@
-  12 ⠹7 ◆2     ◌ waiting 12 s for a step after codex:spare  
+  12 work 7 wait 2          ◌ 12s a step after codex:spare  
  ╭────────────────────────────────────────────────────────╮ 
  │ STATE         AGENT                  CONTEXT      LAST │ 
  │ ────────────────────────────────────────────────────── │ 
