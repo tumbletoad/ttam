@@ -52,9 +52,9 @@ program before it is claimed.
 - After compaction, a replay so long that the new count falls outside the
   [history search](../guide.md#context) can leave the old count showing until the next call.
 - Outside the first 512 entries in a Claude home's `sessions` folder, only the usual registration
-  names for up to 128 live processes known to use that home are checked. Continually changing
-  files can use up the read budget every pass. A process whose environment does not say its home
-  can still be missing whenever a scan is incomplete.
+  names for up to 128 live processes known to use that home are checked. Malformed files can
+  exhaust a single scan, including `--once`. Files that keep changing can do so on every scan.
+  A process whose environment does not say its home can still be missing when a scan is incomplete.
 
 ## Waiting for something
 

@@ -8579,6 +8579,36 @@ mod tests {
     }
 
     #[test]
+    fn a_cached_bad_registration_alone_keeps_startup_arguments_in_doubt() {
+        let f = Fixture::new();
+        let dir = f.home.path.join("sessions");
+        register(&f, json!({}));
+        fs::write(dir.join("0.json"), "{").unwrap();
+        let mut collector = ClaudeCollector::new();
+        assert!(f.collect(&mut collector).agents.is_empty());
+
+        // The retry reads the repaired first file. Only the cached failure remains.
+        let other = json!({"pid":66,"procStart":"901","sessionId":SESSION});
+        fs::write(dir.join("0.json"), other.to_string()).unwrap();
+        let partial = f.collect(&mut collector);
+        assert!(partial.agents.is_empty());
+        assert!(partial.verdicts.iter().any(|v| {
+            v.subject == "registration 55.json" && v.status == VerdictStatus::Unknown
+        }));
+        assert!(
+            partial
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("unknown schema"))
+        );
+
+        fs::remove_file(dir.join("55.json")).unwrap();
+        let complete = f.collect(&mut collector);
+        assert_eq!(complete.agents.len(), 1);
+        assert_eq!(complete.agents[0].conversation.session_id, SESSION);
+    }
+
+    #[test]
     fn repairing_a_bad_registration_replaces_uncertainty_even_with_the_same_stamp() {
         let f = Fixture::new();
         let resumed = "22222222-2222-4222-8222-222222222222";
