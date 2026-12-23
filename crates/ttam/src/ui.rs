@@ -44,6 +44,7 @@ use ttam_core::platform::Stop;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod blocks;
+mod pauses;
 mod plan;
 mod resources;
 mod settings;
@@ -1622,6 +1623,7 @@ enum Panel {
     None,
     Details,
     Events,
+    Pauses,
     Usage,
     Coverage,
     Resources(resources::Order),
@@ -1727,6 +1729,7 @@ struct UiState {
     help_scroll: PanelScroll,
     panel: Panel,
     panel_scroll: PanelScroll,
+    other_events_page: PanelScroll,
     /// Whether the table shows what its rows did in the last hour.
     timeline: bool,
     /// First visible table row (group rows count).
@@ -2068,8 +2071,16 @@ impl UiState {
     }
 
     fn open_panel(&mut self, panel: Panel) {
+        if matches!(
+            (self.panel, panel),
+            (Panel::Events, Panel::Pauses) | (Panel::Pauses, Panel::Events)
+        ) {
+            std::mem::swap(&mut self.panel_scroll, &mut self.other_events_page);
+        } else {
+            self.panel_scroll = PanelScroll::default();
+            self.other_events_page = PanelScroll::default();
+        }
         self.panel = panel;
-        self.panel_scroll = PanelScroll::default();
     }
 
     fn request_refresh(&mut self, keys: &KeyContext<'_>) {
@@ -2189,17 +2200,21 @@ impl UiState {
                 KeyCode::Char('q') => return InputResult::Quit,
                 KeyCode::Char('?') => self.open_help(),
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
-                KeyCode::Char('E') if self.panel == Panel::Events => self.panel = Panel::None,
+                KeyCode::Char('E') if matches!(self.panel, Panel::Events | Panel::Pauses) => {
+                    self.panel = Panel::None;
+                }
                 KeyCode::Char('U') if self.panel == Panel::Usage => self.panel = Panel::None,
                 KeyCode::Char('C') if self.panel == Panel::Coverage => self.panel = Panel::None,
                 KeyCode::Char('R') if matches!(self.panel, Panel::Resources(_)) => {
                     self.panel = Panel::None;
                 }
                 KeyCode::Tab | KeyCode::BackTab => {
-                    let Panel::Resources(order) = self.panel else {
-                        return InputResult::Ignored;
-                    };
-                    self.open_panel(Panel::Resources(order.other()));
+                    self.open_panel(match self.panel {
+                        Panel::Events => Panel::Pauses,
+                        Panel::Pauses => Panel::Events,
+                        Panel::Resources(order) => Panel::Resources(order.other()),
+                        _ => return InputResult::Ignored,
+                    });
                 }
                 KeyCode::Char('u') => self.request_refresh(keys),
                 code if self.panel_scroll.key(code) => {}
@@ -4020,6 +4035,8 @@ fn draw_footer(
         if let Panel::Resources(order) = state.panel {
             keys.push(("Tab".into(), format!("by {}", order.other().label()), 7));
             keys.push(("?".into(), "help".into(), 8));
+        } else if matches!(state.panel, Panel::Events | Panel::Pauses) {
+            keys.push(("?".into(), "help".into(), 9));
         } else {
             keys.push(("?".into(), "help".into(), u8::MAX));
         }
@@ -7162,6 +7179,7 @@ fn panel_table_width(width: u16) -> u16 {
 enum ScrollTitle {
     Details(Option<String>),
     WithHints(Vec<Seg>),
+    History(pauses::Heading),
 }
 
 /// Frame a scrolling list. A column heading stays in place and the
@@ -7187,20 +7205,43 @@ fn scroll_area(
     }
     let height = content.height as usize;
     let win = scroll.window(rows, height);
+    let note = outer.and_then(|_| scroll_note(&win, rows).map(|note| bottom_note(t, note)));
+    let range = (outer.is_none() && win.end - win.start < rows)
+        .then(|| format!("{}–{}/{rows}", win.start + 1, win.end));
+    let mut bottom = None;
     let (mut title, hints) = match title {
         ScrollTitle::Details(name) => (card_title(t, "DETAILS", name), false),
         ScrollTitle::WithHints(title) => (title, true),
+        ScrollTitle::History(heading) => {
+            let width = usize::from(panel_table_width(body.width));
+            let below = outer.map_or(0, |_| {
+                (width + 2).saturating_sub(note.as_ref().map_or(0, Line::width))
+            });
+            let room = range.as_ref().map_or(width, |range| {
+                let cells = if header.is_some() {
+                    format!("{}/{rows}", win.end).len()
+                } else {
+                    tw(range)
+                };
+                usize::from(body.width).saturating_sub(cells + 1)
+            });
+            let (title, switch) = heading.fit(room, below, t);
+            bottom = switch;
+            (title, true)
+        }
     };
     if let Some(outer) = outer {
         let mut block = card_block(t, title, Role::Track);
-        if let Some(note) = scroll_note(&win, rows) {
-            block = block.title_bottom(bottom_note(t, note));
+        if let Some(switch) = bottom {
+            block = block.title_bottom(switch);
+        }
+        if let Some(note) = note {
+            block = block.title_bottom(note);
         }
         block.render(outer, buf);
     } else {
         let mut width = body.width as usize;
-        if win.end - win.start < rows {
-            let mut range = format!("{}–{}/{rows}", win.start + 1, win.end);
+        if let Some(mut range) = range {
             // In a borderless table, prefer the sort shortcut to the first
             // row number. At the smallest size only one process fits.
             if header.is_some()
@@ -7371,13 +7412,14 @@ fn draw_panel(
         Panel::Events => {
             let count = view.s.events.len().min(EVENTS_MAX);
             (
-                ScrollTitle::WithHints(card_title(
-                    t,
-                    "EVENTS",
-                    Some(format!("{count} newest first · E closes")),
-                )),
+                ScrollTitle::History(pauses::Heading::Events(count)),
                 event_lines(view, at_ms, width, t, state.layout.spacing.into()),
             )
+        }
+        Panel::Pauses => {
+            let list = pauses::List::of(view);
+            let rect = panel_area(buf, body, view, state, ctx, at_ms, compact, list.height());
+            return list.draw(buf, rect, view, state, ctx);
         }
         Panel::Usage => {
             state.usage_drawn = true;
@@ -7579,7 +7621,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("h", "show or hide HELPERS, the helper processes".into()),
         Pair("c / C", "show or hide COVERAGE / read all notes, gaps first".into()),
         Pair("", "Toggles last for this session. [panes] and [layout] in the configuration file set the defaults, the order, which panes stay longest when space is short and the spacing. s edits them".into()),
-        Pair("E", "all events, newest first".into()),
+        Pair("E", "all events. Tab for waits and stops in the last hour".into()),
         Pair(
             "u",
             if ctx.live_usage.any() {
@@ -8604,6 +8646,25 @@ pub mod export {
             Scenario::new("dark-60x20-events", demo.clone(), 60, 20)
                 .with(vec![Step::Key(Char('E'))]),
         );
+        for (w, h) in [(20, 5), (40, 12), (60, 20), (100, 24), (160, 40)] {
+            let mut pauses = Scenario::new(format!("dark-{w}x{h}-pauses"), demo.clone(), w, h)
+                .with(vec![Step::Key(Char('E')), Step::Key(Tab)]);
+            pauses.golden = w == 100;
+            out.push(pauses);
+        }
+        for (w, h) in [(32, 8), (60, 12)] {
+            let pauses = "/ttam-ui"
+                .chars()
+                .map(|ch| Step::Key(Char(ch)))
+                .chain([Step::Key(Enter), Step::Key(Char('E')), Step::Key(Tab)])
+                .collect();
+            let mut filtered =
+                Scenario::new(format!("mono-{w}x{h}-pauses-filtered"), demo.clone(), w, h)
+                    .with(pauses)
+                    .palette(Palette::Mono);
+            filtered.golden = w == 32;
+            out.push(filtered);
+        }
         for (w, h) in [(240, 50), (160, 40), (100, 24), (60, 20)] {
             out.push(
                 Scenario::new(format!("dark-{w}x{h}-timeline"), demo.clone(), w, h)
@@ -13528,6 +13589,293 @@ mod tests {
             &keys,
         );
         assert_eq!(state.panel, Panel::Events);
+    }
+
+    #[test]
+    fn events_show_individual_pauses_even_after_work_resumes() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('E'));
+        let events = text(&render(&s, &mut state, 100, 24));
+        assert!(events.contains("Tab pauses"), "{events}");
+        key(&mut state, &s, KeyCode::Tab);
+        let frame = text(&render(&s, &mut state, 100, 24));
+        let (_, pauses) = frame.split_once("PAUSES").expect(&frame);
+        let waits: Vec<_> = pauses.lines().filter(|l| l.contains("ttam-ui")).collect();
+        assert_eq!(waits.len(), 2, "{frame}");
+        for (wait, end) in waits.iter().zip(["26m", "47m"]) {
+            assert!(wait.contains("5m") && wait.contains(end), "{wait}");
+            assert!(
+                wait.contains("waiting") && wait.contains("working"),
+                "{wait}"
+            );
+        }
+        let stopped = pauses.lines().find(|l| l.contains("notes")).unwrap();
+        assert!(
+            stopped.contains("1h") && stopped.contains("suspended"),
+            "{stopped}"
+        );
+        let at = |name| pauses.find(name).unwrap();
+        assert!(at("notes") < at("dev-72") && at("dev-72") < at("ttam-ui"));
+        key(&mut state, &s, KeyCode::BackTab);
+        assert!(text(&render(&s, &mut state, 100, 24)).contains("newest first"));
+        key(&mut state, &s, KeyCode::Tab);
+        key(&mut state, &s, KeyCode::Char('E'));
+        assert_eq!(state.panel, Panel::None);
+    }
+
+    #[test]
+    fn pauses_stop_at_the_snapshot_and_do_not_join_across_unknowns() {
+        use ttam_core::model::Stretch;
+        let mut s = demo();
+        let agent = &mut s.agents[0];
+        agent.name = "boundary".into();
+        agent.activity = Activity::Waiting;
+        agent.timeline = [
+            (Activity::Waiting, 68 * 60_000),
+            (Activity::Unknown, 56 * 60_000),
+            (Activity::Waiting, 133_000),
+            (Activity::Working, 4_000),
+            (Activity::Suspended, 800),
+            (Activity::Waiting, 0),
+        ]
+        .map(|(activity, age)| Stretch {
+            activity,
+            since_ms: NOW - age,
+        })
+        .to_vec();
+        let mut state = UiState::new();
+        state.filter = "boundary".into();
+        key(&mut state, &s, KeyCode::Char('E'));
+        key(&mut state, &s, KeyCode::Tab);
+        let frame = text(&render_with(
+            &s,
+            &mut state,
+            &ctx(Palette::Mono, false),
+            100,
+            24,
+            NOW + 700_000,
+        ));
+        let (_, panel) = frame.split_once("PAUSES").expect(&frame);
+        let (_, body) = panel.split_once('\n').expect(&frame);
+        let rows: Vec<_> = body.lines().filter(|l| l.contains("boundary")).collect();
+        assert_eq!(rows.len(), 4, "{frame}");
+        assert!(
+            rows[0].contains("56m?") && rows[2].contains("0s ago"),
+            "{frame}"
+        );
+        for (row, duration) in rows.iter().zip(["4m", "2m09s", "<1s", "0s"]) {
+            assert!(row.contains(duration), "{frame}");
+        }
+        assert!(
+            !rows[2].contains("open") && rows[3].contains("open"),
+            "{frame}"
+        );
+        assert!(
+            !panel.contains("sdk-docs") && !panel.contains("notes"),
+            "{frame}"
+        );
+    }
+
+    #[test]
+    fn events_and_pauses_keep_their_own_places_until_closed() {
+        let s = demo();
+        let mut state = UiState::new();
+        let mut act = |code| {
+            key(&mut state, &s, code);
+            text(&render(&s, &mut state, 20, 5))
+        };
+        let start = act(KeyCode::Char('E'));
+        let end = act(KeyCode::End);
+        let first = act(KeyCode::Tab);
+        let last = act(KeyCode::End);
+        assert!(first.contains("1/5") && first.contains("notes"), "{first}");
+        assert!(last.contains("5/5") && last.contains("ttam-ui"), "{last}");
+        assert_ne!(start, end);
+        assert_eq!(act(KeyCode::Tab), end);
+        assert_eq!(act(KeyCode::BackTab), last);
+        act(KeyCode::Esc);
+        assert_eq!(act(KeyCode::Char('E')), start);
+        assert_eq!(act(KeyCode::Tab), first);
+    }
+
+    #[test]
+    fn filtered_pauses_keep_the_scope_beside_tab_and_the_page() {
+        let s = demo();
+        let mut state = UiState::new();
+        for ch in "/ttam-ui".chars() {
+            key(&mut state, &s, KeyCode::Char(ch));
+        }
+        key(&mut state, &s, KeyCode::Enter);
+        key(&mut state, &s, KeyCode::Char('E'));
+        key(&mut state, &s, KeyCode::Tab);
+        for (width, height) in [(32, 8), (20, 5), (60, 12)] {
+            let frame = text(&render(&s, &mut state, width, height));
+            let title = frame.lines().find(|l| l.contains("PAUSES")).expect(&frame);
+            assert!(
+                title.contains("filtered") || title.contains(" /"),
+                "{title}"
+            );
+            assert!(frame.contains("Tab"), "{frame}");
+            if width == 20 {
+                assert!(title.contains("1/2"), "{title}");
+            }
+        }
+        for width in 26..=34 {
+            let frame = text(&render(&s, &mut state, width, 5));
+            let title = frame.lines().find(|l| l.contains("PAUSES")).expect(&frame);
+            assert!(
+                title.contains(" /ttam-ui") && title.contains(" Tab"),
+                "{title}"
+            );
+        }
+        key(&mut state, &s, KeyCode::Tab);
+        let all = text(&render(&s, &mut state, 32, 8));
+        let title = all.lines().find(|l| l.contains("EVENTS")).expect(&all);
+        assert!(
+            !title.contains("filtered") && !title.contains(" /"),
+            "{title}"
+        );
+    }
+
+    #[test]
+    fn filtered_pauses_keep_tab_at_the_last_row_of_a_long_list() {
+        let mut s = ttam_core::demo::overflow_at(NOW, 20);
+        for agent in &mut s.agents {
+            agent.activity = Activity::Working;
+            agent.timeline = (0..100)
+                .map(|n| ttam_core::model::Stretch {
+                    activity: if n % 2 == 0 {
+                        Activity::Waiting
+                    } else {
+                        Activity::Working
+                    },
+                    since_ms: NOW - (99 - n) * 500,
+                })
+                .collect();
+        }
+        let mut state = UiState::new();
+        state.filter = "session".into();
+        for code in [KeyCode::Char('E'), KeyCode::Tab, KeyCode::End] {
+            key(&mut state, &s, code);
+        }
+        let frame = text(&render(&s, &mut state, 20, 5));
+        for label in ["PAUSES", "MATCHES", "Tab", "1000/1000"] {
+            assert!(frame.contains(label), "{frame}");
+        }
+    }
+
+    #[test]
+    fn pauses_keep_the_tally_as_the_title_grows() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('E'));
+        key(&mut state, &s, KeyCode::Tab);
+        for width in [31, 37, 38, 40, 42, 60, 100] {
+            let frame = text(&render(&s, &mut state, width, 12));
+            assert!(frame.contains("4 waits, 1 stop"), "{frame}");
+        }
+        state.filter = "notes".into();
+        let one = text(&render(&s, &mut state, 100, 24));
+        let title = one
+            .lines()
+            .find(|line| line.contains("PAUSES"))
+            .expect(&one);
+        assert!(title.contains("1 stop") && !title.contains("wait"), "{one}");
+    }
+
+    #[test]
+    fn events_keep_both_shortcuts_when_the_whole_list_fits() {
+        for (count, height) in [(0, 12), (1, 12), (3, 12), (8, 24), (22, 40)] {
+            let mut s = demo();
+            s.events.truncate(count);
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char('E'));
+            for width in [24, 26, 27, 28, 32, 35, 36, 37, 40, 60] {
+                let frame = text(&render(&s, &mut state, width, height));
+                assert!(
+                    frame.contains("Tab pauses") && frame.contains("E closes"),
+                    "{frame}"
+                );
+                if width == 60 {
+                    assert_eq!(frame.contains("newest first"), count > 1, "{frame}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn events_keep_the_switch_clear_of_counts_and_page_ranges() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('E'));
+        for width in 37..=41 {
+            let frame = text(&render(&s, &mut state, width, 12));
+            let title = frame.lines().find(|l| l.contains("EVENTS")).expect(&frame);
+            assert!(title.contains("E closes"), "{frame}");
+        }
+        for width in [30, 40, 60] {
+            for position in [KeyCode::Home, KeyCode::PageDown, KeyCode::End] {
+                key(&mut state, &s, position);
+                let frame = text(&render(&s, &mut state, width, 8));
+                assert!(frame.contains("22 newest first"), "{frame}");
+                assert!(
+                    frame.contains("Tab pauses") && frame.contains("of 22"),
+                    "{frame}"
+                );
+                if width >= 40 {
+                    assert!(frame.contains("E closes"), "{frame}");
+                }
+            }
+        }
+        render(&s, &mut state, 42, 5);
+        key(&mut state, &s, KeyCode::End);
+        let short = text(&render(&s, &mut state, 42, 5));
+        let title = short
+            .lines()
+            .find(|line| line.contains("EVENTS"))
+            .expect(&short);
+        for label in ["EVENTS 22", "Tab pauses", "E closes", "22/22"] {
+            assert!(title.contains(label), "{short}");
+        }
+    }
+
+    #[test]
+    fn filtered_pauses_include_the_matching_child_without_its_context_parent() {
+        use ttam_core::model::Stretch;
+        let mut s = demo();
+        let parent = s.agents[0].id.clone();
+        let child = s
+            .agents
+            .iter_mut()
+            .find(|a| a.parent_id.as_ref() == Some(&parent))
+            .unwrap();
+        child.name = "only-child".into();
+        child.activity = Activity::Working;
+        child.timeline = vec![
+            Stretch {
+                activity: Activity::Waiting,
+                since_ms: NOW - 180_000,
+            },
+            Stretch {
+                activity: Activity::Working,
+                since_ms: NOW - 60_000,
+            },
+        ];
+        let mut state = UiState::new();
+        state.filter = "only-child".into();
+        key(&mut state, &s, KeyCode::Down);
+        let selected = state.selected_id.clone().unwrap();
+        key(&mut state, &s, KeyCode::Char('E'));
+        key(&mut state, &s, KeyCode::Tab);
+        let frame = text(&render(&s, &mut state, 100, 24));
+        let (_, panel) = frame.split_once("PAUSES").expect(&frame);
+        assert!(panel.contains("1 wait") && !panel.contains("0 stops") && panel.contains("2m"));
+        assert!(panel.contains("↳ only-child") && !panel.contains("ttam-ui"));
+        key(&mut state, &s, KeyCode::Enter);
+        assert_eq!(state.panel, Panel::None);
+        assert_eq!(state.filter, "only-child");
+        assert_eq!(state.selected_id, Some(selected));
     }
 
     #[test]

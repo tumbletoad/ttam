@@ -375,9 +375,10 @@ the row and in every row below it. A row that ends leaves its part to its parent
 rows below a row to it. It is null while TTAM has read no count of the row itself and none of its
 subagents wrote. In the first hour of a TTAM process, and for a row that began since, it covers the
 time since `output_counted_since_ms`: that of the row or of the subagent that was counted first.
-Tokens that a pass finds after a long rest, such as a machine asleep or a consumer that did not ask,
-have no date within it. They count while the whole rest is in the hour. After that the hour of every
-row begins at the end of the rest, and `output_counted_since_ms` says so.
+The provider's records say when the tokens were written, however late a pass reads them. Only a
+Codex session that recorded more between two passes than TTAM reads back leaves a time in which
+nobody can place them. They count while all of that time is in the hour. After that the hour of
+every row begins at its end, and `output_counted_since_ms` says so.
 
 ### Helper
 

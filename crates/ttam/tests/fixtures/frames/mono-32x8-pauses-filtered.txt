@@ -1,0 +1,8 @@
+ ◆ 12 work 7 wait 2           ● 
+╭ PAUSES 1h /ttam-ui · 2 waits ╮
+│ TIME↓    END MATCHES         │
+│    5m ◆  26m ttam-ui         │
+│    5m ◆  47m ttam-ui         │
+│                              │
+╰ Tab events ──────────────────╯
+ q quit  Esc back  ? help       

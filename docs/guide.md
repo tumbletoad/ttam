@@ -179,12 +179,14 @@ room, as in a narrower window, and a second `t` brings them back. The line above
 the sessions, without their subagents, and with a filter only those that match. On the browser page
 `t` opens the same as a pane.
 
-WROTE, in a window with room for it, is the output tokens of that hour. A row's number includes its
-subagents, also those that have ended, so the line above the table counts each token once. TTAM
-counts from when it first reads a session: `wrote 12k in 23m` is a TTAM that has counted for 23
-minutes, since it began or since the machine woke up. A plan limit counts input as well, so WROTE
-hints at which session uses a limit up and does not measure it. A dash is a row whose output TTAM
-has not read.
+WROTE, in a window with room for it, is the output tokens of that hour, by the times in the agent
+apps' own records. A row's number includes its subagents, also those that have ended, so the line
+above the table counts each token once. TTAM counts what a session writes after it first reads it.
+`wrote 12k in 23m` says that it first read one of the sessions in the line 23 minutes ago and the
+others later, however long TTAM runs. For Codex it can also say that a session wrote more between
+two collections than TTAM reads back, until 23 minutes ago. A plan limit counts input as well, so
+WROTE hints at which session uses a limit up and does not measure it. A dash is a row whose output
+TTAM has not read.
 
 A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
@@ -193,6 +195,16 @@ missed, and a row keeps its last 100 changes. `?` in the strip, which counts in 
 TTAM does not know, the time in which a T3 Code thread that waits for its delegates has no process,
 or more than a minute in which TTAM could not read the row. With `--interval 60` that includes a
 collection that takes longer than ten seconds.
+
+Press `E`, then Tab, to see individual pauses in that hour, longest first. Two five-minute waits
+have separate lines even if the agent has gone back to work. `◆` means waiting for you and
+`‖` means the process was suspended. The list includes subagents and follows the AGENTS filter.
+Parents shown only for context stay out.
+
+TIME counts just the part in that hour. END says how long before the last scan the pause ended,
+or `open` if it was still in progress. A time with `?` marks the start of a gap in coverage.
+TTAM cannot tell when that pause ended. A wait seen again after the gap gets a separate line.
+Tab returns to all events. Press `E` or Esc to close either view.
 
 ### Resources
 
@@ -228,7 +240,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `/` | filter sessions by one or more words |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
-| `E` | all events, newest first |
+| `E` | all events, newest first. Tab for [waits and stops](#timeline) in the last hour |
 | `R` | processes by CPU or memory, Tab to switch |
 | `C` | all coverage notes, gaps first |
 | `U` | usage details |

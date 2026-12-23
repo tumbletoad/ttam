@@ -1,5 +1,5 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
- ╭ EVENTS · 22 newest first · E closes ───────────────────╮ 
+ ╭ EVENTS · Tab pauses · 22 newest first · E closes ──────╮ 
  │   3m  ▲  Antigravity · Review the cache eviction star… │ 
  │   4m  ▲  Claude · scan fixtures started                │ 
  │   5m  ▲  Codex · Map endpoints started                 │ 
