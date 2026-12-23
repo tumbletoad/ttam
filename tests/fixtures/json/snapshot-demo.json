@@ -271,7 +271,7 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "provider-reported subagent transcript",
-      "activity_since_ms": null,
+      "activity_since_ms": 1794384300000,
       "timeline": [
         {
           "activity": "working",
@@ -538,13 +538,17 @@
         "pid": 3812,
         "started": "10812"
       },
-      "activity": "idle",
+      "activity": "waiting",
       "activity_source": "persisted session registration status",
-      "activity_since_ms": 1794384000000,
+      "activity_since_ms": 1794384120000,
       "timeline": [
         {
-          "activity": "idle",
+          "activity": "working",
           "since_ms": 1794384000000
+        },
+        {
+          "activity": "waiting",
+          "since_ms": 1794384120000
         }
       ],
       "evidence": "exact process start identity and session registration (synthetic)",
@@ -598,8 +602,8 @@
         "started": "16001"
       },
       "shared_with": null,
-      "activity": "waiting",
-      "activity_source": "rollout approval request",
+      "activity": "idle",
+      "activity_source": "rollout turn events",
       "activity_since_ms": 1794382800000,
       "timeline": [
         {
@@ -607,7 +611,7 @@
           "since_ms": 1794382200000
         },
         {
-          "activity": "waiting",
+          "activity": "idle",
           "since_ms": 1794382800000
         }
       ],
@@ -1493,16 +1497,6 @@
   ],
   "events": [
     {
-      "at_ms": 1794385799000,
-      "message": "Observed scan fixtures",
-      "kind": "started",
-      "provider": "claude",
-      "label": "scan fixtures",
-      "row_id": "claude-ttam-ui-scout",
-      "model": "claude-haiku-5-5",
-      "effort": "low"
-    },
-    {
       "at_ms": 1794385620000,
       "message": "Observed Review the cache eviction",
       "kind": "started",
@@ -1514,13 +1508,23 @@
     },
     {
       "at_ms": 1794385560000,
-      "message": "Observed Audit renderer parity",
+      "message": "Observed scan fixtures",
       "kind": "started",
       "provider": "claude",
-      "label": "Audit renderer parity",
-      "row_id": "claude-ttam-ui-explore",
-      "model": "claude-opus-5-5",
-      "effort": "high"
+      "label": "scan fixtures",
+      "row_id": "claude-ttam-ui-scout",
+      "model": "claude-haiku-5-5",
+      "effort": "low"
+    },
+    {
+      "at_ms": 1794385500000,
+      "message": "Observed Map endpoints",
+      "kind": "started",
+      "provider": "codex",
+      "label": "Map endpoints",
+      "row_id": "codex-work-api-explorer",
+      "model": "gpt-6.1-sol",
+      "effort": "medium"
     },
     {
       "at_ms": 1794385380000,
@@ -1543,6 +1547,16 @@
       "effort": null
     },
     {
+      "at_ms": 1794385200000,
+      "message": "Observed Audit renderer parity",
+      "kind": "started",
+      "provider": "claude",
+      "label": "Audit renderer parity",
+      "row_id": "claude-ttam-ui-explore",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
       "at_ms": 1794385080000,
       "message": "sdk-docs-6f: waiting",
       "kind": "state",
@@ -1563,12 +1577,32 @@
       "effort": "medium"
     },
     {
+      "at_ms": 1794384300000,
+      "message": "Observed Check resize behaviour",
+      "kind": "started",
+      "provider": "claude",
+      "label": "Check resize behaviour",
+      "row_id": "claude-ttam-ui-general",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
+      "at_ms": 1794384120000,
+      "message": "dev-72: waiting",
+      "kind": "state",
+      "provider": "claude",
+      "label": "dev-72",
+      "row_id": "claude-dev-72-reader",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
       "at_ms": 1794384000000,
       "message": "Observed dev-72",
       "kind": "started",
       "provider": "claude",
       "label": "dev-72",
-      "row_id": "claude-dev-72",
+      "row_id": "claude-dev-72-reader",
       "model": "claude-opus-5-5",
       "effort": "high"
     },
@@ -1583,13 +1617,13 @@
       "effort": "high"
     },
     {
-      "at_ms": 1794382800000,
-      "message": "Garden planner: waiting",
-      "kind": "state",
-      "provider": "codex",
-      "label": "Garden planner",
-      "row_id": "codex-personal-garden",
-      "model": "gpt-6.1",
+      "at_ms": 1794383100000,
+      "message": "Observed sdk-docs-6f",
+      "kind": "started",
+      "provider": "claude",
+      "label": "sdk-docs-6f",
+      "row_id": "claude-sdk-docs",
+      "model": "claude-sonnet-5-5",
       "effort": "medium"
     },
     {
@@ -1603,6 +1637,46 @@
       "effort": "high"
     },
     {
+      "at_ms": 1794381480000,
+      "message": "Observed ttam-ui",
+      "kind": "started",
+      "provider": "claude",
+      "label": "ttam-ui",
+      "row_id": "claude-ttam-ui",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
+      "at_ms": 1794381000000,
+      "message": "Observed Garden planner",
+      "kind": "started",
+      "provider": "codex",
+      "label": "Garden planner",
+      "row_id": "codex-personal-garden",
+      "model": "gpt-6.1",
+      "effort": "medium"
+    },
+    {
+      "at_ms": 1794380400000,
+      "message": "Observed API documentation",
+      "kind": "started",
+      "provider": "codex",
+      "label": "API documentation",
+      "row_id": "codex-work-api",
+      "model": "gpt-6.1-sol",
+      "effort": "high"
+    },
+    {
+      "at_ms": 1794378600000,
+      "message": "notes: suspended",
+      "kind": "state",
+      "provider": "claude",
+      "label": "notes",
+      "row_id": "claude-notes",
+      "model": "claude-haiku-5-5",
+      "effort": "low"
+    },
+    {
       "at_ms": 1794377520000,
       "message": "No longer observed: Nightly import",
       "kind": "ended",
@@ -1611,6 +1685,36 @@
       "row_id": null,
       "model": "gpt-6.1-sol",
       "effort": "high"
+    },
+    {
+      "at_ms": 1794376800000,
+      "message": "Observed notes",
+      "kind": "started",
+      "provider": "claude",
+      "label": "notes",
+      "row_id": "claude-notes",
+      "model": "claude-haiku-5-5",
+      "effort": "low"
+    },
+    {
+      "at_ms": 1794376200000,
+      "message": "Observed Fix the flaky upload test",
+      "kind": "started",
+      "provider": "antigravity",
+      "label": "Fix the flaky upload test",
+      "row_id": "agy-uploader",
+      "model": "gemini-4-pro",
+      "effort": null
+    },
+    {
+      "at_ms": 1794370800000,
+      "message": "Observed Debug Bluetooth pairing",
+      "kind": "started",
+      "provider": "codex",
+      "label": "Debug Bluetooth pairing",
+      "row_id": "codex-work-bluetooth",
+      "model": "gpt-6.1-sol",
+      "effort": "xhigh"
     }
   ],
   "account_usage": [
