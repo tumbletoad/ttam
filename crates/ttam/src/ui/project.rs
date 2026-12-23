@@ -7,15 +7,26 @@ use std::collections::{BTreeMap, BTreeSet};
 /// them for both in its [`columns::PROJECT_MAX`].
 const PART_MIN: usize = 9;
 
-/// The folders of the table's rows, each with the branches checked out there.
-/// What is shown of a folder never fits another one of them too.
+/// The folders of the table's rows. What is shown of one never fits another
+/// one of them too.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Folders(BTreeMap<String, BTreeSet<String>>);
+pub(super) struct Folders {
+    /// Each with the branches checked out there.
+    all: BTreeMap<String, BTreeSet<String>>,
+    /// How many of them end in these last parts of a path.
+    ends: HashMap<String, usize>,
+}
 
 impl Folders {
     /// Adds a folder by its [`short_path`].
     pub(super) fn add(&mut self, path: &str, branch: Option<&str>) {
-        let branches = self.0.entry(plain(path)).or_default();
+        let path = plain(path);
+        if !self.all.contains_key(&path) {
+            for end in ends(&path) {
+                *self.ends.entry(end.to_owned()).or_default() += 1;
+            }
+        }
+        let branches = self.all.entry(path).or_default();
         branches.extend(branch.map(clean));
     }
 
@@ -50,7 +61,7 @@ impl Folders {
     /// The fewest cells in which each branch reads as it does in `width`.
     pub(super) fn least(&self, width: usize) -> usize {
         let said = |width| {
-            let rows = self.0.iter().flat_map(|(path, branches)| {
+            let rows = self.all.iter().flat_map(|(path, branches)| {
                 branches
                     .iter()
                     .map(move |branch| self.text(path, Some(branch), width))
@@ -68,7 +79,7 @@ impl Folders {
     /// A path that has `room` cells for itself.
     fn alone(&self, path: &str, room: usize) -> String {
         let cut = cut_path(path, room);
-        match self.shared(path, &cut) {
+        match cut != path && self.shared(path, &cut) {
             true => self.beside(path, room).unwrap_or(cut),
             false => cut,
         }
@@ -78,42 +89,44 @@ impl Folders {
     /// middle or at its start.
     fn beside(&self, path: &str, room: usize) -> Option<String> {
         let name = self.name(path);
+        if let Some(whole) = [path, name].into_iter().find(|text| tw(text) <= room) {
+            return Some(whole.to_owned());
+        }
         let (end, _) = take_width_end(name, room.saturating_sub(1));
-        let forms = [path.into(), cut_middle(name, room), format!("…{end}")];
-        forms
-            .into_iter()
-            .find(|form| tw(form) <= room && !self.shared(path, form))
+        let mut cuts = [cut_middle(name, room), format!("…{end}")].into_iter();
+        cuts.find(|cut| !self.shared(path, cut))
     }
 
     /// The end of a path that no other folder has: its last part, or with
     /// parents where two have the same.
     fn name<'a>(&self, path: &'a str) -> &'a str {
         let path = path.trim_end_matches(['/', '\\']);
-        let mut ends = path
-            .rmatch_indices(['/', '\\'])
-            .map(|(at, _)| &path[at + 1..]);
-        ends.find(|end| !self.shared(path, end)).unwrap_or(path)
+        let shared = |end: &&str| self.ends.get(&plain(end)).is_some_and(|count| *count > 1);
+        ends(path).find(|end| !shared(end)).unwrap_or(path)
     }
 
-    /// Whether `text`, with anything in the place of its `…`, is the end of
-    /// another folder's path too.
-    fn shared(&self, path: &str, text: &str) -> bool {
-        let (path, text) = (plain(path), plain(text));
-        let (start, end) = match text.split_once('…') {
-            Some((start, end)) => (start, Some(end)),
-            None => (text.as_str(), None),
+    /// Whether the end of another folder's path reads as this `cut` too, with
+    /// anything in the place of its `…`.
+    fn shared(&self, path: &str, cut: &str) -> bool {
+        let (path, cut) = (plain(path), plain(cut));
+        let Some((start, end)) = cut.split_once('…') else {
+            return false;
         };
-        let fits = |part: &str| {
-            part.strip_prefix(start)
-                .is_some_and(|rest| end.map_or(rest.is_empty(), |end| rest.ends_with(end)))
-        };
-        self.0.keys().filter(|other| **other != path).any(|other| {
-            fits(other)
-                || other
-                    .match_indices('/')
-                    .any(|(at, _)| fits(&other[at + 1..]))
+        let others = self.all.keys().filter(|other| **other != path);
+        let mut others = others.filter_map(|other| other.strip_suffix(end));
+        others.any(|other| {
+            let mut parts = other.match_indices('/').map(|(at, _)| &other[at + 1..]);
+            other.starts_with(start) || parts.any(|part| part.starts_with(start))
         })
     }
+}
+
+/// The last part of a path, the last two, and so on up to all of it.
+fn ends(path: &str) -> impl Iterator<Item = &str> {
+    let parts = path.rmatch_indices(['/', '\\']);
+    parts
+        .map(|(at, _)| &path[at + 1..])
+        .chain(std::iter::once(path))
 }
 
 /// A path by which two folders are compared: Windows takes both separators.
