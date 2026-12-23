@@ -51,10 +51,10 @@ program before it is claimed.
   the live view shows some cycles later.
 - After a compaction, a cold start whose re-appended history fills the 48 KiB recent sample can
   show the pre-compaction context until the next call.
-- Registrations beyond the 512-entry sessions listing are never visited, and a malformed
-  registration, or one rewritten every cycle, is read again each cycle. Each leaves the home's
-  registration pass incomplete, with a diagnostic, so a Claude CLI whose environment does not say
-  its home, or that has no registration read, stays unknown there.
+- Outside the first 512 entries in a Claude home's `sessions` folder, only the usual registration
+  names for up to 128 live processes known to use that home are checked. Malformed or changing
+  files can use up the read budget every pass. A process whose environment does not say its home
+  can still be missing whenever a scan is incomplete.
 
 ## Waiting for something
 

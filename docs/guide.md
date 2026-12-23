@@ -477,6 +477,9 @@ TTAM finds them without configuration:
 
 Provider specifics:
 
+- **Claude Code** writes `sessions/<pid>.json`. In a crowded folder TTAM checks these files
+  first for running processes whose environment identifies the home. The registration still has
+  to match the process ID and start time. An incomplete scan cannot rule out another home.
 - **Antigravity** has no variable that selects a home. The `agy` CLI always uses the default home.
   A host that runs `agy acp --gemini-dir <profile> --app-data-dir <dir>`, as T3 Code does, gives
   it the home `<dir>` beneath `<profile>`, a relative `<profile>` being in the process's home.
