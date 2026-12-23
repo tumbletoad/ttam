@@ -358,7 +358,9 @@ pub(super) fn processes() -> io::Result<Inventory> {
         if status < 0 {
             return Err(io::Error::other("the process list is not readable"));
         }
-        return list_entries(&buffer, length);
+        let inventory = list_entries(&buffer, length)?;
+        ROOM.store(room_for(length), Ordering::Relaxed);
+        return Ok(inventory);
     }
 }
 

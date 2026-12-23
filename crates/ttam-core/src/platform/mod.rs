@@ -2767,6 +2767,47 @@ pub(crate) mod tests {
         assert!((1..1024).contains(&mib), "{mib} MiB");
     }
 
+    /// A scan of every process, of which it looks at twelve: this test's own.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    #[ignore = "measures the scan of this machine's processes: run it on the release build"]
+    fn cost_of_a_scan() {
+        const RUNS: usize = 200;
+        let sleepers: [Sleeper; 12] = std::array::from_fn(|_| Sleeper::start());
+        let own = sleepers.each_ref().map(|sleeper| sleeper.key().pid);
+        let mut platform = Platform::new();
+        let mut scan = || {
+            let mut inventory = inventory();
+            let all = inventory.len();
+            inventory.retain(|pid, _| own.contains(pid) || *pid == std::process::id());
+            for pid in own {
+                inventory.get_mut(&pid).unwrap().name = "claude".into();
+            }
+            let seen = platform.scan_listed(&inventory);
+            assert_eq!(seen.processes.len(), own.len());
+            all
+        };
+        let cpu_ms = || {
+            let (_, reading) = identity(std::process::id()).unwrap().unwrap();
+            reading.unwrap().cpu_ms
+        };
+        let all = scan();
+        let before = cpu_ms();
+        let mut times = [(); RUNS].map(|()| {
+            let start = Instant::now();
+            scan();
+            start.elapsed().as_secs_f64() * 1_000.0
+        });
+        let used = cpu_ms() - before;
+        times.sort_unstable_by(f64::total_cmp);
+        println!(
+            "{all} processes, {RUNS} scans: median {:.1} ms, 90th percentile {:.1} ms, CPU {:.1} ms a scan",
+            times[RUNS / 2],
+            times[RUNS * 9 / 10],
+            used as f64 / RUNS as f64,
+        );
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_busy_process_shows_about_one_core_and_an_idle_one_about_none() {
