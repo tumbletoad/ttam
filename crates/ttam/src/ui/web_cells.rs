@@ -448,7 +448,7 @@ fn paused() -> Snapshot {
             (900_000, Waiting),
             (600_000, Working),
         ],
-        &[(700_000, Waiting), (400_000, Idle)],
+        &[(700_000, Waiting), (400_000, Idle), (0, Working)],
         &[(900_000, Waiting), (600_000, Working), (61_000, Waiting)],
         &[(600_500, Suspended), (600_000, Working), (300, Suspended)],
         &[],

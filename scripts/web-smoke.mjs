@@ -723,6 +723,24 @@ async function filterByKey(tab, dir) {
   await resize(tab, 1440, 900);
 }
 
+/** A click shows all of DETAILS, and `w` keeps it in view from one waiting session to the next. @param {any} tab */
+async function detailsInView(tab) {
+  const whole = `(() => { const { top, bottom } = document.getElementById("details-pane").getBoundingClientRect(); return top > -1 && bottom < innerHeight + 1; })()`;
+  for (const [width, height] of [[1440, 900], [1366, 768], [1280, 800], [1024, 768], [820, 1180]]) {
+    await resize(tab, width, height);
+    await evaluate(tab, "window.scrollTo(0, 0)");
+    await click(tab, '[data-row-id="claude-sdk-docs"]');
+    const seen = [await evaluate(tab, whole)];
+    for (let n = 0; n < 3; n += 1) {
+      await press(tab, "w");
+      seen.push(await evaluate(tab, whole));
+    }
+    check(seen.every(Boolean), `${width}x${height}: a click shows all of DETAILS, and w keeps it in view (${seen.join(", ")})`);
+    await press(tab, "Escape");
+  }
+  await resize(tab, 1440, 900);
+}
+
 /** Choosing a row by keys and by pointer, and what it shows; shots with `dir`. */
 async function choose(tab, dir) {
   await resize(tab, 1440, 900);
@@ -772,6 +790,7 @@ async function choose(tab, dir) {
   });
   check((await evaluate(tab, notice)) === "", "and no longer once one does");
   await press(tab, "Escape");
+  await detailsInView(tab);
   await filterByKey(tab, dir);
   await helpByKey(tab, rows.map(([id]) => id), dir);
   await resize(tab, 390, 844);

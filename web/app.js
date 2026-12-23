@@ -89,6 +89,7 @@ const uses = /** @type {HTMLDetailsElement} */ (element("resources-details"));
 const filter = /** @type {HTMLInputElement} */ (element("filter"));
 const filterFound = element("filter-found");
 const filterClear = button("filter-clear");
+const detailsPane = element("details-pane");
 
 /** @type {View | null} */
 let held = null;
@@ -177,8 +178,12 @@ document.addEventListener("keydown", (event) => {
     noticeEnds = setTimeout(() => write(notice, ""), 5000);
     return;
   }
+  // DETAILS stays in view for whoever goes through the sessions to read it.
+  const { top, bottom } = detailsPane.getBoundingClientRect();
+  const read = top + bottom > 0 && top + bottom < 2 * innerHeight;
   choose(next);
   draw.row(next.focus)?.focus();
+  if (read) detailsPane.scrollIntoView({ block: "nearest" });
 });
 
 /** Gives `target` the focus again, or the page's start where it is gone or was nothing. @param {Element | null} target */
@@ -303,10 +308,9 @@ agents.addEventListener("keydown", (event) => {
 agents.addEventListener("click", (event) => {
   const id = rowOf(event.target);
   if (id === null) return;
-  // A choice made with a pointer brings DETAILS into view when it is below.
+  // A choice made with a pointer brings all of DETAILS into view.
   choose(afterPick(selection, id));
-  const details = element("details-pane");
-  if (!details.hidden && details.getBoundingClientRect().top > innerHeight) details.scrollIntoView({ block: "nearest" });
+  detailsPane.scrollIntoView({ block: "nearest" });
 });
 // A block opens and closes by a click or tap anywhere outside its details,
 // whose text stays free to select, and by its head's button from the

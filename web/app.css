@@ -559,10 +559,13 @@ main {
   }
 }
 
-/* DETAILS: a column for each of its four sections when wide, two at medium
-   widths, else one; a long value wraps where the terminal's card cuts it. */
+/* DETAILS: a column for each of its four sections when wide, then three with
+   the short LAST HOUR under ACTIVITY, then two, else one; a long value wraps
+   where the terminal's card cuts it. */
 #details-pane {
   container: details / inline-size;
+  /* Its title stands on the border, above the pane. */
+  scroll-margin-block-start: 1lh;
 }
 
 #details {
@@ -573,6 +576,24 @@ main {
 @container details (width >= 76ch) {
   #details {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container details (112ch <= width < 160ch) {
+  #details {
+    grid-template: auto 1fr / repeat(3, minmax(0, 1fr));
+  }
+
+  #details > :nth-child(1) {
+    grid-area: 1 / 1 / span 2;
+  }
+
+  #details > :nth-child(3) {
+    grid-area: 1 / 3 / span 2;
+  }
+
+  #details > :nth-child(4) {
+    grid-area: 2 / 2;
   }
 }
 
