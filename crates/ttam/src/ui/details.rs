@@ -10,12 +10,19 @@ struct Place {
     occurrence: usize,
 }
 
+/// What to keep in view across a shorter page or a missing field.
+#[derive(Clone, Copy, Debug, Default)]
+enum Anchor {
+    #[default]
+    Top,
+    Bottom,
+    /// A wrapped line, or -1 on the blank before a section heading.
+    Field(Place, isize),
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Reading {
-    /// Keep the requested field across a shorter page or a missing field.
-    field: Option<Place>,
-    /// A wrapped line, or -1 on the blank before a section heading.
-    offset: isize,
+    anchor: Anchor,
     /// A resize can arrive before a scroll key gets its first draw.
     pub(super) queued_at: Option<Size>,
 }
@@ -29,7 +36,9 @@ impl Page {
     fn new(view: &View<'_>, index: usize, ctx: &ViewContext, width: u16) -> Self {
         let mut lines = Vec::new();
         let mut fields = Vec::new();
-        for section in detail_sections(view, index, ctx, view.at_ms, None) {
+        let mut sections = detail_sections(view, index, ctx, view.at_ms, None);
+        sections.push(timeline::details(view, index));
+        for section in sections {
             if !lines.is_empty() {
                 lines.push(Line::default());
             }
@@ -61,11 +70,15 @@ impl Page {
     }
 
     fn anchor(&self, reading: &Reading) -> Option<usize> {
-        let target = reading.field?;
+        let (target, offset) = match reading.anchor {
+            Anchor::Top => return Some(0),
+            Anchor::Bottom => return Some(self.lines.len()),
+            Anchor::Field(place, offset) => (place, offset),
+        };
         if let Some((_, span)) = self.fields.iter().find(|(place, _)| *place == target) {
             return Some(
                 span.start
-                    .saturating_add_signed(reading.offset)
+                    .saturating_add_signed(offset)
                     .min(span.end.saturating_sub(1)),
             );
         }
@@ -83,13 +96,18 @@ impl Page {
         if let Some(line) = self.anchor(reading) {
             scroll.start = line.min(self.lines.len().saturating_sub(height));
         }
-        if !scroll.pending.is_empty()
-            && scroll.advance(self.lines.len(), height)
-            && let Some((place, span)) =
-                self.fields.iter().find(|(_, span)| span.end > scroll.start)
+        // On a page that fits, only End chooses the bottom. A field that
+        // was clamped there by the layout still belongs to the reader.
+        let end = matches!(scroll.pending.first(), Some(Scroll::End));
+        if scroll.pending.is_empty() || !scroll.advance(self.lines.len(), height) {
+            return;
+        }
+        if scroll.start + height >= self.lines.len() && (end || scroll.start > 0) {
+            reading.anchor = Anchor::Bottom;
+        } else if let Some((place, span)) =
+            self.fields.iter().find(|(_, span)| span.end > scroll.start)
         {
-            reading.field = Some(*place);
-            reading.offset = scroll.start as isize - span.start as isize;
+            reading.anchor = Anchor::Field(*place, scroll.start as isize - span.start as isize);
         }
     }
 }
@@ -108,7 +126,9 @@ pub(super) fn switch(state: &mut UiState, view: &View<'_>, index: usize, ctx: &V
     finish_scroll(state, view, index, ctx);
     // A different session starts at the field's label, even if its value
     // wraps differently. Page keys now use the new session's dimensions.
-    state.details.offset = 0;
+    if let Anchor::Field(_, offset) = &mut state.details.anchor {
+        *offset = 0;
+    }
     state.panel_scroll = PanelScroll::default();
 }
 

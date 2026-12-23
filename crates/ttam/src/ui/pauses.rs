@@ -150,9 +150,9 @@ impl Waiting {
         let line = |one: &'static str, two: &'static str, cells| {
             Line::from(vec![
                 Span::styled(one, t.s(Role::Dim)),
-                Span::styled(elapsed(self.any, cells), t.s(Role::Yellow)),
+                Span::styled(timeline::elapsed(self.any, cells), t.s(Role::Yellow)),
                 Span::styled(two, t.s(Role::Dim)),
-                Span::styled(elapsed(self.together, cells), t.s(Role::Yellow)),
+                Span::styled(timeline::elapsed(self.together, cells), t.s(Role::Yellow)),
             ])
         };
         [
@@ -508,23 +508,6 @@ impl Heading {
     }
 }
 
-fn elapsed(ms: u64, width: usize) -> String {
-    let seconds = ms / 1_000;
-    match seconds {
-        0 if ms > 0 => "<1s".into(),
-        60..3600 if !seconds.is_multiple_of(60) => {
-            // In a five-cell column, 59m59 follows the table's 3h57.
-            let unit = if width == 5 && seconds >= 600 {
-                ""
-            } else {
-                "s"
-            };
-            format!("{}m{:02}{unit}", seconds / 60, seconds % 60)
-        }
-        _ => state_age(ms),
-    }
-}
-
 #[derive(Clone, Copy)]
 enum Field {
     Time,
@@ -659,7 +642,7 @@ impl Pause {
         let provider = t.provider_detail(agent.provider);
         let kind = Shown::from(self.stretch.activity);
         let cell = match field {
-            Field::Time => seg(elapsed(self.duration, width), t.bold(kind.role())),
+            Field::Time => seg(timeline::elapsed(self.duration, width), t.bold(kind.role())),
             Field::Kind if width == 1 => seg(kind.glyph(), t.s(kind.role())),
             Field::Kind => seg(
                 format!("{} {}", kind.glyph(), kind.label()),
