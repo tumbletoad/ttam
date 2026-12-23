@@ -250,13 +250,13 @@ impl ColumnPlan {
     }
 }
 
-/// Spare cells for AGENT and PROJECT, three parts to two, each up to what it
-/// still needs. What one does not need goes to the other.
+/// Spare cells for AGENT and PROJECT, three parts to two, rounding in
+/// AGENT's favour. What one does not need goes to the other.
 fn share_names(spare: usize, agent_need: usize, project_need: usize) -> (usize, usize) {
     if agent_need + project_need <= spare {
         return (agent_need, project_need);
     }
-    let agent = (spare * 3 / 5).min(agent_need);
+    let agent = (spare * 3).div_ceil(5).min(agent_need);
     let project = (spare - agent).min(project_need);
     ((spare - project).min(agent_need), project)
 }
@@ -429,6 +429,7 @@ mod tests {
 
     #[test]
     fn spare_cells_go_three_to_two_then_to_the_name_that_still_needs_them() {
+        assert_eq!(share_names(1, 20, 20), (1, 0));
         assert_eq!(share_names(10, 20, 20), (6, 4));
         assert_eq!(share_names(10, 2, 20), (2, 8));
         assert_eq!(share_names(10, 20, 1), (9, 1));
