@@ -376,7 +376,7 @@ fn cards_value(s: &Snapshot, ctx: &ViewContext, at_ms: u64) -> Value {
 /// in a narrow table.
 fn compact_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
     let plan = ColumnPlan {
-        ctx: CtxMode::NoMeter,
+        ctx: CtxMode::default(),
         tool: false,
         ..plan_columns(view, ctx, UNLIMITED, 0)
     };
@@ -428,6 +428,7 @@ fn unknowns() -> Snapshot {
         a.last_activity_ms = None;
         a.last_tool = None;
         a.usage.context_tokens = None;
+        a.usage.output_since_start = Some(725);
         a.effort = Some("minimal".into());
     }
     {
@@ -1335,6 +1336,16 @@ fn every_provider() -> Snapshot {
 /// The snapshots the cases draw, but the demo, which is the JSON sample.
 /// Those for the agents table leave out the parts no cell reads.
 fn snapshots() -> Vec<(&'static str, Snapshot)> {
+    let mut output = lone();
+    output.agents[0].usage = ttam_core::model::Usage {
+        output_since_start: Some(725),
+        stored_total_tokens: Some(9_000_000),
+        ..Default::default()
+    };
+    let mut no_capacity = shared_without_window();
+    agent(&mut no_capacity, "claude-dev-72")
+        .usage
+        .output_since_start = Some(12_000_000);
     let mut named = vec![
         ("wide", wide_at(NOW)),
         ("unknowns", unknowns()),
@@ -1347,6 +1358,8 @@ fn snapshots() -> Vec<(&'static str, Snapshot)> {
         ("one label", one_label()),
         ("shared without a window", shared_without_window()),
         ("lone", lone()),
+        ("output only", output),
+        ("output without capacity", no_capacity),
         ("cli row", cli_row()),
         // A Cursor CLI session among the other providers' rows.
         ("more providers", ttam_core::demo::with_providers_at(NOW)),
@@ -1414,6 +1427,8 @@ fn cases() -> Vec<Case> {
         case("one label", "one label", NOW, 0),
         case("shared without a window", "shared without a window", NOW, 0),
         case("lone", "lone", NOW, 0),
+        case("output only", "output only", NOW, 0),
+        case("output without capacity", "output without capacity", NOW, 0),
         case("cli row", "cli row", NOW, 0),
         case("more providers", "more providers", NOW, 0),
         case("providers", "providers", NOW, 0),
