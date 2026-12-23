@@ -42,6 +42,10 @@ const draw = createDom(document, {
   timelineTitle: element("timeline-heading"),
   timeline: element("timeline"),
   timelineLegend: element("timeline-legend"),
+  pausesPane: element("pauses-pane"),
+  pausesTitle: element("pauses-heading"),
+  pausesHead: element("pauses-head"),
+  pauses: element("pauses"),
   helpersPane: element("helpers-pane"),
   helpersTitle: element("helpers-heading"),
   helpers: element("helpers"),
@@ -76,6 +80,7 @@ endCancel.textContent = end.LABELS.cancel;
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 const hour = /** @type {HTMLDetailsElement} */ (element("timeline-details"));
+const pauses = /** @type {HTMLDetailsElement} */ (element("pauses-details"));
 
 /** @type {View | null} */
 let held = null;
@@ -92,7 +97,7 @@ function render() {
   // Only the last render's time stays measured, for a check to read.
   performance.clearMeasures("render");
   const began = performance.now();
-  const text = present(held, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, hour.open);
+  const text = present(held, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open });
   ({ ids, waiting } = text);
   const settled = settle(selection, ids);
   if (settled !== selection) {
@@ -113,7 +118,7 @@ function render() {
 }
 
 still.addEventListener("change", () => render());
-hour.addEventListener("toggle", () => render());
+for (const pane of [hour, pauses]) pane.addEventListener("toggle", () => render());
 
 /** The agent row an event happened in. @param {EventTarget | null} target */
 function rowOf(target) {
@@ -199,6 +204,7 @@ function opensOnKey(key, name) {
 }
 opensOnKey("?", "help");
 opensOnKey("t", "timeline");
+opensOnKey("W", "pauses");
 agents.addEventListener("keydown", (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   const from = rowOf(event.target);

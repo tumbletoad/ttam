@@ -234,10 +234,11 @@ of that time had two or more waiting at once (`1+` and `2+` for short). If two s
 for ten minutes each and overlap for four, that makes sixteen minutes with someone waiting,
 four with both. Only recorded waits count. A suspended process adds no time to either figure.
 
-TIME counts just the part in that hour. END says how long before the last scan the pause ended,
-or `open` if it was still in progress. A time with `?` marks the start of a gap in coverage.
-TTAM cannot tell when that pause ended. A wait seen again after the gap gets a separate line.
-Tab switches between all events and pauses. Press `W` again to close pauses, or Esc to close either view.
+TIME counts just the part in that hour. END says how long before the last scan the pause ended, or
+`open` if it was still in progress. A time with `?` marks the start of a gap in coverage. TTAM
+cannot tell when that pause ended. A wait seen again after the gap gets a separate line. Tab
+switches between all events and pauses. Press `W` again to close pauses, or Esc to close either
+view. On the browser page PAUSES says how long sessions waited, and `W` opens the list.
 
 ### Resources
 
@@ -841,13 +842,14 @@ serves the synthetic demo, whose page ends nothing.
 
 ### The page
 
-The page shows every pane, one under the other: PLAN, AGENTS, DETAILS while a session is chosen,
-EVENTS, TIMELINE, which opens to the last hour, HELPERS and COVERAGE, and HELP, which opens to the
-page's keys and the live view's states and terms. `[panes]`, `[layout]` and the live view's keys do not change it. Each line says
-what the live view says; the browser sizes the panes, and a narrow table leaves columns out in the
-live view's order. A cut name, path or label shows in full when you point at it. When a limit would
-run out goes under its label where the live view shortens it or leaves it out. The page is dark or
-light as the browser asks.
+The page shows every pane but RESOURCES, one under the other: PLAN, AGENTS, DETAILS while a session
+is chosen, EVENTS, TIMELINE, which opens to the last hour, PAUSES, which opens to each pause in it,
+HELPERS and COVERAGE, and HELP, which opens to the page's keys and the live view's states and terms.
+`[panes]`, `[layout]` and the live view's keys do not change it. Each line says what the live view
+says; the browser sizes the panes, and a narrow table leaves columns out in the live view's order. A
+cut name, path or label shows in full when you point at it. When a limit would run out goes under
+its label where the live view shortens it or leaves it out. The page is dark or light as the browser
+asks.
 
 A click or tap on a PLAN block, or Enter or Space on its head, opens it to what the live view's
 `U` panel says of that account and of live usage, and closes it again. A group line of the session
