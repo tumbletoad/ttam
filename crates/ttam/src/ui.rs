@@ -8004,9 +8004,11 @@ pub fn format_once(snapshot: &Snapshot) -> String {
 }
 
 /// How long the row has been in its state, where that is known. It had lasted
-/// until the pass, also when the clock went back since.
+/// until the pass, also when the clock went back since. A session that was
+/// resumed can have gone idle before it started here.
 fn lasted(s: &Snapshot, agent: &Agent, at_ms: u64) -> Option<u64> {
     let since = agent.activity_since_ms?;
+    let since = since.max(agent.started_at_ms.unwrap_or(0));
     Some(at_ms.max(s.captured_at_ms).saturating_sub(since))
 }
 
@@ -16811,7 +16813,7 @@ mod tests {
         let mut s = demo();
         let since = Some(s.captured_at_ms - 12 * 60_000);
         for a in &mut s.agents {
-            a.activity_since_ms = since;
+            (a.activity_since_ms, a.started_at_ms) = (since, since);
         }
         let frame = text(&render(&s, &mut UiState::new(), 200, 60));
         for cell in ["◆ waiting 12m ", " working 12m ", "❯ shell   12m "] {
@@ -16834,6 +16836,15 @@ mod tests {
         for cell in ["◆ waiting 12m ", "waiting for 12m"] {
             assert!(frame.contains(cell), "{cell:?}\n{frame}");
         }
+        // One that was resumed a minute ago has done nothing before that here.
+        for a in &mut s.agents {
+            a.started_at_ms = Some(s.captured_at_ms - 60_000);
+        }
+        let frame = text(&render(&s, &mut state, 200, 60));
+        for cell in ["◆ waiting  1m ", "waiting for 1m"] {
+            assert!(frame.contains(cell), "{cell:?}\n{frame}");
+        }
+        assert!(format_once(&s).contains("idle for 1m"));
         for a in &mut s.agents {
             a.activity_since_ms = None;
         }

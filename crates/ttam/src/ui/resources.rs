@@ -177,13 +177,9 @@ impl Process<'_> {
 }
 
 fn processes<'a>(view: &View<'a>) -> Vec<Process<'a>> {
-    let at_ms = view.at_ms.max(view.s.captured_at_ms);
     let mut states = HashMap::<ProcessKey, HostState>::new();
     for (agent, &shown) in view.s.agents.iter().zip(&view.shown) {
-        // A session that was resumed can have gone idle before it started here.
-        let started = agent.started_at_ms.unwrap_or(0);
-        let since = agent.activity_since_ms.map(|since| since.max(started));
-        let lasted = since.map(|since| at_ms.saturating_sub(since));
+        let lasted = lasted(view.s, agent, view.at_ms);
         let state = HostState { shown, lasted };
         states
             .entry(agent.owner)
