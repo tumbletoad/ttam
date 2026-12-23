@@ -49,67 +49,42 @@ pub struct CodexCollector {
     budget: Option<Duration>,
 }
 
-/// A cumulative output count and when it was recorded.
+/// When a cumulative output count was recorded, and the count.
 type Total = (u64, u64);
 
 #[derive(Default)]
 struct OutputCounter {
-    previous: Option<u64>,
-    observed_at_ms: Option<u64>,
+    /// The newest count.
+    last: Option<Total>,
     observed: u64,
+    /// What of `observed` no pass told yet.
+    written: Written,
 }
 
 impl OutputCounter {
-    /// Take the reading of `usage`, which is one of the `totals` that the
-    /// rollout's tail holds, and tell what is new. `None` if it has no count.
-    fn observe(&mut self, usage: &mut Usage, totals: &[Total]) -> Option<Written> {
-        let mut written = None;
-        // Re-reading the bounded tail never replays its historical totals. A
-        // decreasing counter starts a new baseline (compaction/fork/reset).
-        if let Some(total) = usage.output_tokens
-            && !matches!((self.observed_at_ms, usage.observed_at_ms), (Some(old), Some(new)) if new < old)
-        {
-            let written = written.insert(Written::default());
-            if let Some(previous) = self.previous {
-                match self.observed_at_ms.zip(usage.observed_at_ms) {
-                    Some((old, new)) => self.date((old, previous), (new, total), totals, written),
-                    None => self.count(None, total.saturating_sub(previous), written),
-                }
+    /// Count what is new in the `totals` of the rollout's tail. The first
+    /// time that is nothing.
+    fn observe(&mut self, totals: &[Total]) {
+        let counts = self.last.is_some();
+        let known = totals.iter().position(|total| Some(*total) == self.last);
+        // Where the tail begins after the last count, nobody read some of
+        // those between the two.
+        let mut unread = known.is_none();
+        for &(at_ms, total) in &totals[known.map_or(0, |known| known + 1)..] {
+            let (last_ms, last) = self.last.unwrap_or((at_ms, total));
+            // An older record is a copy of what was counted before.
+            if at_ms < last_ms {
+                continue;
             }
-            self.previous = Some(total);
-            self.observed_at_ms = usage.observed_at_ms;
-        }
-        usage.output_since_start = self.previous.map(|_| self.observed);
-        written
-    }
-
-    /// Date what was written from the total `old` to `new` by the ones
-    /// between them. Where the tail begins after `old`, nobody read some of
-    /// them.
-    fn date(&mut self, old: Total, new: Total, totals: &[Total], written: &mut Written) {
-        let place = |total| totals.iter().rposition(|known| *known == total);
-        let alone = [new];
-        let read = place(new).map_or(&alone[..], |end| &totals[..=end]);
-        let known = read.iter().rposition(|known| *known == old);
-        let next = known.map_or_else(|| read.partition_point(|t| t.0 < old.0), |at| at + 1);
-        let mut unread_ms = known.is_none().then_some(old.0);
-        let mut before = old.1;
-        for &(at_ms, total) in &read[next..] {
-            let from_ms = unread_ms.take().unwrap_or(at_ms);
-            self.count(
-                Some((from_ms, at_ms)),
-                total.saturating_sub(before),
-                written,
-            );
-            before = total;
-        }
-    }
-
-    fn count(&mut self, between: Option<(u64, u64)>, tokens: u64, written: &mut Written) {
-        self.observed = self.observed.saturating_add(tokens);
-        match between {
-            Some((from_ms, to_ms)) => written.add_between(from_ms, to_ms, tokens),
-            None => written.add(None, tokens),
+            self.last = Some((at_ms, total));
+            if counts {
+                // One that decreased began again (compaction/fork/reset).
+                let new = total.saturating_sub(last);
+                self.observed = self.observed.saturating_add(new);
+                let from_ms = if unread { last_ms } else { at_ms };
+                self.written.add_between(from_ms, at_ms, new);
+            }
+            unread = false;
         }
     }
 }
@@ -430,19 +405,23 @@ impl CodexCollector {
                     .and_then(project_basename)
                     .unwrap_or_else(|| format!("Codex {}", short_id(&owner.session_id)));
             }
-            let written = self
+            let counter = self
                 .output
                 .entry(home.path.clone())
                 .or_default()
                 .entry((owner.session_id.clone(), owner.owner))
-                .or_default()
-                .observe(
-                    &mut agent.usage,
-                    rollouts
-                        .get(&owner.session_id)
-                        .map_or(&[], |cached| &cached.reading.totals),
-                );
-            output_written.extend(written.map(|written| (agent.id.clone(), written)));
+                .or_default();
+            // Without a count of the newest turn this pass read none.
+            if agent.usage.output_tokens.is_some()
+                && let Some(RolloutCache { reading, .. }) = rollouts.get(&owner.session_id)
+            {
+                counter.observe(&reading.totals);
+                if reading.whole {
+                    let written = std::mem::take(&mut counter.written);
+                    output_written.insert(agent.id.clone(), written);
+                }
+            }
+            agent.usage.output_since_start = counter.last.map(|_| counter.observed);
             if process.suspended {
                 agent.activity = Activity::Suspended;
                 agent.activity_source = "native process suspension state".into();
@@ -1719,8 +1698,10 @@ impl Tokens {
 #[derive(Default, Clone)]
 struct RolloutReading {
     usage: Usage,
-    /// Every output count of the tail that has a date, oldest first.
+    /// Every output count of the tail that has a date, in its order.
     totals: Vec<Total>,
+    /// The tail ends with a whole record.
+    whole: bool,
     /// A turn started or ended in what was read: the thread had a prompt.
     turn: bool,
 }
@@ -1959,6 +1940,7 @@ fn read_tail(
     // Stop at the measured length; later appends belong to the next cycle.
     file.take(length - start).read_to_end(&mut tail)?;
     *budget = budget.saturating_sub(tail.len());
+    reading.whole = tail.last().is_none_or(|byte| *byte == b'\n');
     let skip = usize::from(start > 0);
     let mut complete = true;
     for line in tail.split(|b| *b == b'\n').skip(skip) {
@@ -3013,7 +2995,8 @@ mod tests {
     }
 
     /// Its token counts date the output, however late a pass reads them. A
-    /// pass that reads none, for its budget or a new turn, moves nothing.
+    /// pass that reads none, for its budget, a new turn or a record still being
+    /// written, moves nothing.
     #[test]
     fn a_rollout_dates_its_output() {
         let fixture = Fixture::new();
@@ -3042,10 +3025,15 @@ mod tests {
         fs::write(&path, rollout_with_tokens(&date("06:20:00"), 42, 500)).unwrap();
         let first = Some(at("06:20:05"));
         assert_eq!(pass("06:20:05", None), (0, first, false));
-        wrote("06:21:00", 3_500);
         let (none, all) = (Some(Duration::ZERO), None);
+        let line = token_line(&date("06:21:00"), 42, 3_500);
+        append(&path, &line[..150]);
+        assert_eq!(pass("06:21:00", all), (0, first, false));
+        append(&path, &line[150..]);
         assert_eq!(pass("06:22:00", none), (0, first, false));
         assert_eq!(pass("08:20:05", all), (0, first, true));
+        // A copy of an older count.
+        wrote("06:20:30", 9_000);
         wrote("08:20:10", 3_510);
         assert_eq!(pass("08:20:10", all), (10, first, true));
         let turn = |started: u64| {
@@ -3201,33 +3189,23 @@ mod tests {
     #[test]
     fn output_since_start_counts_only_positive_post_baseline_deltas_and_rebaselines_resets() {
         let mut counter = OutputCounter::default();
-        for (total, at, expected) in [
-            (500, 10, 0),
-            (500, 10, 0),
-            (520, 11, 20),
-            (490, 9, 20),
-            (5, 12, 20),
-            (8, 13, 23),
+        for (totals, expected) in [
+            (&[(10, 500)][..], 0),
+            (&[(10, 500)], 0),
+            (&[(10, 500), (11, 520)], 20),
+            // An older record is a copy, now and in every later pass.
+            (&[(11, 520), (9, 10_000)], 20),
+            (&[(11, 520), (9, 10_000), (9, 490), (12, 530)], 30),
+            (&[(12, 530), (13, 5)], 30),
+            (&[(13, 5), (14, 8)], 33),
+            // It also began again between two passes.
+            (&[(14, 8), (15, 30), (16, 2), (17, 9)], 62),
+            (&[(17, 9), (18, 12), (16, 2), (17, 9)], 65),
+            (&[], 65),
         ] {
-            let mut usage = Usage {
-                output_tokens: Some(total),
-                observed_at_ms: Some(at),
-                ..Usage::default()
-            };
-            counter.observe(&mut usage, &[]);
-            assert_eq!(usage.output_since_start, Some(expected));
+            counter.observe(totals);
+            assert_eq!(counter.observed, expected, "{totals:?}");
         }
-        // It also began again between two passes: what came before counts.
-        let mut usage = Usage {
-            output_tokens: Some(9),
-            observed_at_ms: Some(16),
-            ..Usage::default()
-        };
-        counter.observe(&mut usage, &[(13, 8), (14, 30), (15, 2), (16, 9)]);
-        assert_eq!(usage.output_since_start, Some(52));
-        let mut unavailable = Usage::default();
-        assert!(counter.observe(&mut unavailable, &[]).is_none());
-        assert_eq!(unavailable.output_since_start, Some(52));
     }
 
     #[test]

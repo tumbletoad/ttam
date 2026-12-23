@@ -533,6 +533,8 @@ struct Transcript {
     output: u64,
     /// Those that no pass told yet.
     written: Written,
+    /// The last read ended with a whole record.
+    whole: bool,
     /// A read skipped records, so `output` misses some.
     skipped: bool,
     /// The row's earlier reading was let go while the row was not shown,
@@ -572,13 +574,15 @@ impl Transcript {
     fn update(&mut self, path: &Path, budget: &mut u64) -> Result<bool, std::io::Error> {
         // The reads of the file before this one answered.
         crate::watch::progress();
+        self.whole = false;
         let mut file = match File::open(path) {
             Ok(file) => file,
             Err(error) => {
                 // Before the first prompt there is none: all it will hold is
                 // new.
-                if error.kind() == std::io::ErrorKind::NotFound && self.offset.is_none() {
-                    self.offset = Some(0);
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    self.offset.get_or_insert(0);
+                    self.whole = true;
                 }
                 return Err(error);
             }
@@ -608,6 +612,7 @@ impl Transcript {
         let want = len - start;
         if want == 0 {
             self.offset = Some(start);
+            self.whole = true;
             return Ok(true);
         }
         // A first read that starts past the first record reads that record
@@ -670,6 +675,7 @@ impl Transcript {
             }
         }
         self.offset = Some(start + end as u64 + 1);
+        self.whole = end + 1 == bytes.len();
         Ok(true)
     }
 
@@ -1539,8 +1545,8 @@ impl AntigravityCollector {
                     }
                     None => {
                         transcript.show(&mut agent, tool);
-                        let written = std::mem::take(&mut transcript.written);
-                        if !transcript.lost {
+                        if transcript.whole && !transcript.lost {
+                            let written = std::mem::take(&mut transcript.written);
                             out.output_written.insert(agent.id.clone(), written);
                         }
                     }
@@ -2640,6 +2646,17 @@ mod tests {
         let written = &later.output_written[&later.agents[0].id];
         let at_ms = timestamp("2026-11-22T05:46:00Z").unwrap();
         assert_eq!(written.hour(at_ms), (0, Some(0)));
+        // Half a record is no reading, which waits for the rest.
+        let path = brain(&f.home.path, ROOT).join("logs/transcript.jsonl");
+        let line = planner("2026-11-22T05:47:00Z", 2_000, 0, 9, None).to_string() + "\n";
+        for (part, tokens) in [(&line[..50], None), (&line[50..], Some(9))] {
+            let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            std::io::Write::write_all(&mut file, part.as_bytes()).unwrap();
+            let pass = collector.collect(&f.home, processes, &Missed::default(), &owners);
+            let written = pass.output_written.get(&pass.agents[0].id);
+            let at_ms = timestamp("2026-11-22T05:47:00Z").unwrap();
+            assert_eq!(written.map(|written| written.hour(at_ms).0), tokens);
+        }
     }
 
     #[test]

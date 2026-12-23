@@ -374,7 +374,8 @@ one of its rows.
 **`output_last_hour`** adds up what `output_since_start` grew by in the last hour, to the minute, in
 the row and in every row below it. A row that ends leaves its part to its parent. So do not add the
 rows below a row to it. It is null until TTAM has read the count of the row itself twice or one of
-its subagents wrote, so also in one-shot output. In the first hour of a TTAM process, and for a row
+its subagents wrote, so also in one-shot output, and again once TTAM could read no count for an
+hour. In the first hour of a TTAM process, and for a row
 that began since, it covers the time since `output_counted_since_ms`: that of the row or of the
 subagent that was counted first.
 The provider's records say when the tokens were written, however late a pass reads them. Only a

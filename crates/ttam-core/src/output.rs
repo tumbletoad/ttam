@@ -100,7 +100,8 @@ impl Written {
 pub(crate) struct Output {
     /// When a pass last read the row's own records.
     read_ms: Option<u64>,
-    /// A second pass read them, so they tell what is new.
+    /// A second pass read them, so they tell what is new, and one did in the
+    /// last hour.
     counted: bool,
     /// When a pass first read them, or those of a subagent that ended.
     since_ms: Option<u64>,
@@ -122,6 +123,8 @@ impl Output {
             self.read_ms = Some(at_ms);
             self.since_ms = earlier(self.since_ms, Some(at_ms));
         }
+        let read_ms = self.read_ms.map(minute);
+        self.counted &= read_ms.is_none_or(|read_ms| !is_over(read_ms, at_ms));
         // The clock can have gone back.
         let stays = |from_ms, to_ms| from_ms <= at_ms && !is_over(to_ms, at_ms);
         self.parts.minutes.retain(|&at_ms, _| stays(at_ms, at_ms));
@@ -132,6 +135,7 @@ impl Output {
     pub(crate) fn resumed(&self) -> Self {
         Self {
             read_ms: None,
+            counted: false,
             ..self.clone()
         }
     }
@@ -257,7 +261,7 @@ pub(crate) mod tests {
     fn records_date_what_was_written_and_passes_do_not() {
         let at = |minute| Some((minute, minute));
         let first: Pass = (0, Some(&[(500, Some((0, 0)))]));
-        let cases: [(&[Pass], _, _, _); 11] = [
+        let cases: [(&[Pass], _, _, _); 14] = [
             // One reading says nothing of what is new, whatever came after it.
             (&[], 0, None, false),
             (&[(1, None)], 0, None, false),
@@ -265,6 +269,15 @@ pub(crate) mod tests {
             (&[(120, Some(&[(3_000, at(119))]))], 3_000, None, true),
             (
                 &[(120, None), (121, Some(&[(3_000, at(1)), (10, at(121))]))],
+                10,
+                None,
+                true,
+            ),
+            // No pass read any of the last hour.
+            (&[(1, Some(&[])), (61, None)], 0, None, true),
+            (&[(1, Some(&[])), (62, None)], 0, None, false),
+            (
+                &[(1, Some(&[])), (62, None), (63, Some(&[(10, at(40))]))],
                 10,
                 None,
                 true,
@@ -311,6 +324,7 @@ pub(crate) mod tests {
             assert_eq!(hour.tokens, tokens, "{passes:?}");
             assert_eq!(hour.since_ms, from_ms.or(Some(0)), "{passes:?}");
             assert_eq!(row.is_counted(), counted, "{passes:?}");
+            assert!(!row.resumed().is_counted());
         }
     }
 

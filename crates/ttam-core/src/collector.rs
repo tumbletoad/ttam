@@ -4767,8 +4767,12 @@ mod tests {
             let mut row = |id: &'static str, session, pid, output| {
                 let mut row = t3_row(id, session, pid, RowKind::Session);
                 let records = records.entry(id).or_default();
-                let new = records.count(&mut row.usage, Some(output), at_ms);
-                written.extend(new.map(|new| (id.to_owned(), new)));
+                let mut new = records.count(&mut row.usage, Some(output), at_ms).unwrap();
+                if (id, minute) == ("lead again", 45) {
+                    // What a reader counted before it first told is not the row's.
+                    new.add(Some(at_ms), 500);
+                }
+                written.insert(id.to_owned(), new);
                 row
             };
             let mut rows = vec![row("delegate", "delegate-session", 20, 7)];
