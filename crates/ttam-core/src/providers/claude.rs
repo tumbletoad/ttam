@@ -3914,12 +3914,23 @@ impl Stream {
             return true;
         }
         let mut floor = before.saturating_sub(BOOTSTRAP_SEARCH_BYTES);
-        // When the sample supplied both readings, only the skipped interval
-        // can hide a newer boundary. Include the newline before its first row.
+        // A complete sample only needs a marker check, not older calls.
+        // Share the history deadline, but reserve the decoder's byte budget
+        // for samples missing a reading. Otherwise four ordinary long logs
+        // can leave every later session without context in a one-shot.
         let boundary_only = !need_model && has_context;
-        if boundary_only {
+        let mut check;
+        let budget = if boundary_only {
+            // Include the newline before the first skipped record.
             floor = floor.max(self.skip_covers.saturating_sub(1));
-        }
+            check = TimedRead {
+                remaining: BOOTSTRAP_SEARCH_BYTES as usize,
+                deadline: budget.deadline,
+            };
+            &mut check
+        } else {
+            budget
+        };
         let mut staged = Staged::default();
         // File order while reading backwards: larger is later in the file.
         let mut seq = u64::MAX;
@@ -3935,7 +3946,7 @@ impl Stream {
             if budget.exhausted() {
                 warn(
                     out,
-                    "bootstrap context search deferred by the 16 MiB/100 ms history budget. Context or model may remain unknown",
+                    "bootstrap context search deferred by the history budget. Context or model may remain unknown",
                 );
                 // What it found is dropped: an unfinished search exports
                 // nothing.
@@ -7989,10 +8000,7 @@ mod tests {
             STARTUP_BYTES - collector.startup.headers.remaining < 1024,
             "only small child identity headers use the identity allowance"
         );
-        assert!(
-            STARTUP_BYTES - collector.startup.history.remaining <= 4 * 1024 * 1024,
-            "at most one bounded check behind the root call"
-        );
+        assert_eq!(collector.startup.history.remaining, STARTUP_BYTES);
     }
 
     #[test]
@@ -8011,7 +8019,7 @@ mod tests {
         assert_eq!(stream.state.first_at, Some(2000));
         assert_eq!(stream.data().usage.input_tokens, Some(75));
         assert!(STARTUP_BYTES - startup.headers.remaining < 9 * 1024 * 1024);
-        assert!(STARTUP_BYTES - startup.history.remaining <= 4 * 1024 * 1024);
+        assert_eq!(startup.history.remaining, STARTUP_BYTES);
         assert!(CYCLE_BYTES - budget.remaining <= RECENT_BYTES);
         assert!(stream.partial.is_empty());
         assert!(stream.partial.capacity() <= MAX_RECORD);
@@ -9234,6 +9242,24 @@ mod tests {
     }
 
     #[test]
+    fn a_complete_sample_checks_for_replay_after_the_last_history_byte() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("transcript.jsonl");
+        let filler = filler(2100, 40 * 1024).repeat(3);
+        let call = sized_call("last", 200, 3000);
+        // Another stream took the last decoder byte in this pass.
+        let mut startup = history_budget(0);
+        let mut out = ProviderResult::default();
+        for (marker, expected) in [(String::new(), 201), (boundary(4000, 20), 20)] {
+            fs::write(&path, format!("{call}{marker}{filler}{call}")).unwrap();
+            let mut stream = Stream::new(StreamKind::RootTranscript);
+            stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
+            assert!(stream.data().history_omitted);
+            assert_eq!(stream.data().usage.context_tokens, Some(expected));
+        }
+    }
+
+    #[test]
     fn a_deferred_cold_search_withholds_replayed_context_until_the_retry() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("transcript.jsonl");
@@ -9246,10 +9272,15 @@ mod tests {
         for kind in [StreamKind::Transcript, StreamKind::RootTranscript] {
             let mut stream = Stream::new(kind);
             let mut out = ProviderResult::default();
-            let mut short = history_budget(64 * 1024);
-            stream.update_scoped(&path, &mut small_share(), &mut short, &mut out);
+            let mut expired = roomy_startup();
+            expired.history.time = Duration::ZERO;
+            stream.update_scoped(&path, &mut small_share(), &mut expired, &mut out);
             assert_eq!(stream.data().usage.context_tokens, None);
-            assert_eq!(short.history.remaining, 0);
+            assert!(
+                out.diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("deferred"))
+            );
 
             stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
             assert_eq!(stream.data().usage.context_tokens, Some(20));
@@ -9273,15 +9304,16 @@ mod tests {
         append(&path, &boundary(5000, 20));
         append(&path, &filler(1500, 40 * 1024).repeat(3));
         append(&path, &sized_call("one", 100, 2000));
-        stream.update_scoped(&path, &mut small_share(), &mut history_budget(0), &mut out);
+        let mut expired = roomy_startup();
+        expired.history.time = Duration::ZERO;
+        stream.update_scoped(&path, &mut small_share(), &mut expired, &mut out);
         assert_eq!(stream.data().usage.context_tokens, None);
 
         append(&path, &filler(2200, 40 * 1024).repeat(3));
         append(&path, &sized_call("two", 200, 3000));
-        let mut retry = history_budget(256 * 1024);
+        let mut retry = history_budget(0);
         stream.update_scoped(&path, &mut small_share(), &mut retry, &mut out);
         assert_eq!(stream.data().usage.context_tokens, Some(20));
-        assert!(retry.history.remaining > 0);
     }
 
     #[test]
