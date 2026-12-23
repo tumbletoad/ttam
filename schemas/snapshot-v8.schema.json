@@ -13,6 +13,7 @@
     "load_average",
     "homes",
     "agents",
+    "ended_sessions",
     "helpers",
     "resources",
     "diagnostics",
@@ -50,6 +51,12 @@
       "type": "array",
       "items": { "$ref": "#/$defs/Agent" },
       "description": "Agent rows. Order is not significant."
+    },
+    "ended_sessions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/EndedSession" },
+      "maxItems": 100,
+      "description": "Sessions that this TTAM process saw end in the last hour, the latest first."
     },
     "helpers": {
       "type": "array",
@@ -355,6 +362,28 @@
         "started_at_ms": { "$ref": "#/$defs/NullableSafeUInt" },
         "usage": { "$ref": "#/$defs/Usage" },
         "notes": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "EndedSession": {
+      "type": "object",
+      "description": "A session that had a session row in the last hour. Its last hour adds to those of the session rows.",
+      "required": ["row_id", "provider", "home_id", "name", "project", "worktree_of", "last_seen_ms", "timeline", "output_last_hour", "output_counted_since_ms"],
+      "properties": {
+        "row_id": { "type": "string", "minLength": 1, "description": "The row it had. A session that came back can have that row again." },
+        "provider": { "$ref": "#/$defs/Provider" },
+        "home_id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "project": { "$ref": "#/$defs/NullableString" },
+        "worktree_of": { "$ref": "#/$defs/NullableString" },
+        "last_seen_ms": { "$ref": "#/$defs/SafeUInt", "description": "When a collection last read it. Its last stretch lasts until then." },
+        "timeline": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Stretch" },
+          "maxItems": 100,
+          "description": "As the row's."
+        },
+        "output_last_hour": { "$ref": "#/$defs/NullableSafeUInt", "description": "As the row's, with its subagents." },
+        "output_counted_since_ms": { "$ref": "#/$defs/NullableSafeUInt" }
       }
     },
     "Helper": {

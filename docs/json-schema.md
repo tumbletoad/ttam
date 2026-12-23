@@ -199,6 +199,7 @@ system.
 | `load_average` | `[number, number, number]` or null | 1, 5 and 15 minute load averages on Linux; null elsewhere. |
 | `homes` | array of Home | Every home. |
 | `agents` | array of Agent | Agent rows. |
+| `ended_sessions` | array of EndedSession | Sessions that this TTAM process saw end in the last hour, the latest first, at most 100. |
 | `helpers` | array of Helper | Provider processes that own no row, among them the processes of sessions with no prompt seen, and each T3 Code process with threads that wait for their delegates. |
 | `resources` | array of ResourceUsage | CPU and memory, exactly once per process that owns rows. |
 | `diagnostics` | array of Diagnostic | Coverage gaps and limits of this observation. |
@@ -395,6 +396,20 @@ hour. After that the hour of every row begins at its end, and `output_counted_si
 Such times of several sessions that overlap are one. When a Claude Code session recorded more
 between two passes than TTAM reads back, it is not known how many tokens were skipped, so the hour
 of every row begins at the later pass at once.
+
+### EndedSession
+
+A session whose row ended in the last hour. For what all sessions did in the hour, add these to the
+session rows. Subagents that ended are not listed: what they wrote is in their session's
+`output_last_hour`, here or in its row.
+
+| Field | Type | Notes |
+|---|---|---|
+| `row_id` | string | The row it had. A session that comes back can have that row again: what it did before is then here, and what it does since in the row. |
+| `provider`, `home_id`, `name`, `project`, `worktree_of` | | As the [row](#agent) had them. |
+| `last_seen_ms` | integer | When a collection last read it. The last stretch of its `timeline` lasts until then. |
+| `timeline` | Stretch[] | As the row's. |
+| `output_last_hour`, `output_counted_since_ms` | integer or null | As the row's, in its [usage](#usage). |
 
 ### Helper
 

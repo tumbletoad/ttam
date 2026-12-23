@@ -12,7 +12,7 @@ use super::{
 };
 use ratatui::style::Style;
 use std::collections::HashMap;
-use ttam_core::model::{Activity, Agent, Stretch};
+use ttam_core::model::{Activity, Agent, EndedSession, Stretch};
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
 /// The shortest strip beside the totals, and the longest without them.
@@ -57,10 +57,16 @@ pub(super) fn stretches(
     agent: &Agent,
     end: u64,
 ) -> impl Iterator<Item = (Stretch, u64, u64, Option<Activity>)> + '_ {
-    let start = end.saturating_sub(HOUR_MS);
-    let ends = agent.timeline.iter().skip(1).map(Some);
-    agent
-        .timeline
+    between(&agent.timeline, end.saturating_sub(HOUR_MS), end)
+}
+
+fn between(
+    timeline: &[Stretch],
+    start: u64,
+    end: u64,
+) -> impl Iterator<Item = (Stretch, u64, u64, Option<Activity>)> + '_ {
+    let ends = timeline.iter().skip(1).map(Some);
+    timeline
         .iter()
         .zip(ends.chain([None]))
         .filter_map(move |(stretch, next)| {
@@ -297,13 +303,36 @@ impl Together {
         self.add_hour(&hour(agent, view.shown[index], end), agent, end);
     }
 
+    /// Adds a session that ended, until a pass last saw it.
+    pub(super) fn add_ended(&mut self, session: &EndedSession, end: u64) {
+        let (start, last) = (end.saturating_sub(HOUR_MS), session.last_seen_ms.min(end));
+        let hour: Vec<_> = between(&session.timeline, start, last)
+            .map(|(stretch, from, to, _)| (Shown::from(stretch.activity), from, to))
+            .collect();
+        self.add_time(&hour);
+        self.add_tokens(
+            session.output_last_hour,
+            session.output_counted_since_ms,
+            end,
+        );
+    }
+
     fn add_hour(&mut self, hour: &[(Shown, u64, u64)], agent: &Agent, end: u64) {
+        self.add_time(hour);
+        let usage = &agent.usage;
+        self.add_tokens(usage.output_last_hour, usage.output_counted_since_ms, end);
+    }
+
+    fn add_time(&mut self, hour: &[(Shown, u64, u64)]) {
         self.worked += time_in(hour, Shown::Working);
         self.waited += time_in(hour, Shown::Waiting);
         self.unsure |= time_in(hour, Shown::Unknown) > 0;
-        if let Some(tokens) = agent.usage.output_last_hour {
+    }
+
+    fn add_tokens(&mut self, tokens: Option<u64>, since_ms: Option<u64>, end: u64) {
+        if let Some(tokens) = tokens {
             self.wrote = Some(tokens.saturating_add(self.wrote.unwrap_or(0)));
-            let since = agent.usage.output_counted_since_ms.unwrap_or(end);
+            let since = since_ms.unwrap_or(end);
             self.counted = self.counted.max(end.saturating_sub(since));
         }
     }

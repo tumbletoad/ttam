@@ -498,6 +498,8 @@ struct Seen {
     provider: Provider,
     model: Option<String>,
     effort: Option<String>,
+    project: Option<String>,
+    worktree_of: Option<String>,
     home_id: String,
     owner: ProcessKey,
     /// Only a possible T3 Code session row can park or resume a thread.
@@ -535,6 +537,8 @@ impl Wait {
 const TIMELINE_MS: u64 = 60 * 60 * 1000;
 /// At most this many stretches of a row are kept and sent.
 const STRETCHES_MAX: usize = 100;
+/// At most this many sessions that ended are kept and sent.
+const ENDED_MAX: usize = 100;
 
 /// What happened between the previous scan of a row and this one.
 #[derive(Clone, Copy)]
@@ -761,6 +765,34 @@ impl Parked {
     }
 }
 
+/// A session that ended, as the last pass that read it saw it.
+struct Past {
+    id: String,
+    seen: Seen,
+    /// What it did is known until then.
+    end_ms: u64,
+}
+
+impl Past {
+    fn told(&self, hour_from_ms: u64) -> EndedSession {
+        let seen = &self.seen;
+        let hour = seen.output.hour(hour_from_ms);
+        let known = hour.tokens > 0 || seen.output.is_counted();
+        EndedSession {
+            row_id: self.id.clone(),
+            provider: seen.provider,
+            home_id: seen.home_id.clone(),
+            name: seen.name.clone(),
+            project: seen.project.clone(),
+            worktree_of: seen.worktree_of.clone(),
+            last_seen_ms: self.end_ms,
+            timeline: seen.timeline.clone(),
+            output_last_hour: known.then_some(hour.tokens),
+            output_counted_since_ms: hour.since_ms.filter(|_| known),
+        }
+    }
+}
+
 /// The verified rows of the latest complete pass, and the lifecycle events of
 /// one process's passes, newest first: a row first observed, no longer
 /// observed, or entering `waiting` or `suspended`. A kept row has shown a
@@ -777,6 +809,9 @@ pub(crate) struct History {
     last_answer_ms: u64,
     /// Since when the last hour of the rows can be counted.
     hour_from_ms: u64,
+    /// The sessions that ended in the last hour, the latest at the end. What
+    /// a subagent wrote has gone on to the row above it.
+    ended: VecDeque<Past>,
     events: VecDeque<Event>,
     /// See [`Snapshot::waits_begun`].
     waits_begun: u64,
@@ -850,6 +885,8 @@ impl History {
         self.date(&mut snapshot.agents);
         snapshot.events = self.events();
         snapshot.waits_begun = self.waits_begun;
+        let ended = self.ended.iter().rev();
+        snapshot.ended_sessions = ended.map(|past| past.told(self.hour_from_ms)).collect();
     }
 
     /// Compare the verified rows of a complete pass, observed at `at_ms`,
@@ -887,6 +924,8 @@ impl History {
                     provider: a.provider,
                     model: a.model.clone(),
                     effort: a.effort.clone(),
+                    project: a.project.clone(),
+                    worktree_of: a.worktree_of.clone(),
                     home_id: a.home_id.clone(),
                     owner: a.owner,
                     thread: may_be_hosted(a)
@@ -997,28 +1036,49 @@ impl History {
                 self.events.push_front(seen.event(id, kind, at_ms));
             }
         }
-        if let Some(previous) = previous.as_ref().filter(|_| !gap) {
-            let gone = previous
-                .iter()
-                .filter(|(id, seen)| {
-                    !current.contains_key(*id)
-                        && !held.holds(id, seen)
-                        && !self.parked.contains_key(*id)
-                })
-                .map(|(id, seen)| (id.clone(), seen.clone()));
-            for (id, seen) in gone.chain(ended) {
+        let mut gone = Vec::new();
+        for (id, mut seen) in previous.into_iter().flatten() {
+            if current.contains_key(&id) || self.parked.contains_key(&id) {
+                continue;
+            }
+            if held.holds(&id, &seen) {
+                seen.missed = true;
+                current.insert(id, seen);
+            } else {
+                gone.push((id, seen));
+            }
+        }
+        for (id, seen) in gone.into_iter().chain(ended) {
+            if !gap {
                 self.events
                     .push_front(seen.event(&id, EventKind::Ended, at_ms));
             }
-        }
-        for (id, mut seen) in previous.into_iter().flatten() {
-            if held.holds(&id, &seen) {
-                seen.missed = true;
-                current.entry(id).or_insert(seen);
+            if seen.parent.is_none() {
+                let end_ms = seen.read_ms;
+                self.ended.push_back(Past { id, seen, end_ms });
             }
         }
+        self.keep_ended(&current, at_ms);
         self.events.truncate(30);
         self.rows = Some(current);
+    }
+
+    /// Forget the sessions that ended over an hour ago. One that comes back
+    /// can have a state that began before it was gone: that is the row's own.
+    fn keep_ended(&mut self, current: &HashMap<String, Seen>, at_ms: u64) {
+        for past in &mut self.ended {
+            let back = current.get(&past.id).and_then(|row| row.timeline.first());
+            if let Some(back) = back {
+                let end_ms = past.end_ms.min(back.since_ms);
+                past.end_ms = end_ms;
+                past.seen.timeline.retain(|s| s.since_ms <= end_ms);
+            }
+        }
+        self.ended.retain(|past| {
+            !past.seen.timeline.is_empty() && within(TIMELINE_MS, past.end_ms, at_ms)
+        });
+        let over = self.ended.len().saturating_sub(ENDED_MAX);
+        self.ended.drain(..over);
     }
 
     /// Add what is new in the rows of the pass just observed, at `at_ms`:
@@ -1028,7 +1088,11 @@ impl History {
         for (id, seen) in &mut *rows {
             seen.output.read(written.get(id), at_ms);
         }
-        let outputs = rows.values().map(|seen| &seen.output);
+        for past in &mut self.ended {
+            past.seen.output.read(None, at_ms);
+        }
+        let ended = self.ended.iter().map(|past| &past.seen);
+        let outputs = rows.values().chain(ended).map(|seen| &seen.output);
         self.hour_from_ms = hour_from(outputs, at_ms).unwrap_or(0);
     }
 
@@ -4622,6 +4686,84 @@ mod tests {
         let hour = |tokens, minute| (Some(tokens), Some(at(minute)));
         assert_eq!(told[1], [hour(16, 0), hour(50, 0)]);
         assert_eq!(told[2], [hour(4, 48), hour(0, 48)]);
+    }
+
+    /// With the rows, the sessions that ended tell the whole hour. What one
+    /// did is known until a pass last read it, also where that pass is long
+    /// ago, and a row that comes back takes over from where its state began.
+    #[test]
+    fn a_session_that_ended_keeps_its_hour() {
+        use crate::kill::test_support::{NOW, row};
+        use Activity::{Idle, Working};
+        let at = |minute: u64| NOW + minute * 60_000;
+        let session = |id, parent, activity, since| {
+            let mut agent = row(id, id, 30, parent, RowKind::Session);
+            agent.home_id = "home".into();
+            (agent.activity, agent.activity_since_ms) = (activity, Some(at(since)));
+            agent.started_at_ms = Some(at(0));
+            agent
+        };
+        let rows = |minute| {
+            let a = match minute {
+                0..20 => Some(session("a", None, Working, 0)),
+                20 => Some(session("a", None, Idle, 20)),
+                30.. => Some(session("a", None, Idle, 18)),
+                _ => None,
+            };
+            let b = (minute <= 10).then(|| session("b", Some("a"), Working, 0));
+            let c = (minute <= 40).then(|| session("c", None, Idle, 0));
+            [a, b, c].into_iter().flatten().collect()
+        };
+        let mut history = History::default();
+        let mut told = HashMap::new();
+        for minute in 0..=110 {
+            let mut snapshot = Snapshot::empty();
+            snapshot.captured_at_ms = at(minute);
+            snapshot.agents = rows(minute);
+            let wrote = |tokens| {
+                let mut written = Written::default();
+                written.add(Some(at(minute)), if minute == 10 { tokens } else { 0 });
+                written
+            };
+            let written = HashMap::from([("a".into(), wrote(5)), ("b".into(), wrote(40))]);
+            let mut held = Held::default();
+            if minute == 41 {
+                held.homes.insert("home".into());
+            }
+            history.record(
+                &mut snapshot,
+                &written,
+                minute == 42,
+                &held,
+                &Paused::default(),
+            );
+            let ended = snapshot.ended_sessions.into_iter().map(|past| {
+                let ago = |ms: u64| (ms - NOW) / 60_000;
+                let did = past.timeline.iter().map(|s| (s.activity, ago(s.since_ms)));
+                (
+                    past.row_id,
+                    ago(past.last_seen_ms),
+                    did.collect::<Vec<_>>(),
+                    past.output_last_hour,
+                )
+            });
+            told.insert(minute, ended.collect::<Vec<_>>());
+        }
+        let a = |last, did: &[_], tokens| ("a".to_owned(), last, did.to_vec(), Some(tokens));
+        let c = || ("c".to_owned(), 40, vec![(Idle, 0)], None);
+        for (minute, expected) in [
+            (11, vec![]),
+            (21, vec![a(20, &[(Working, 0), (Idle, 20)], 45)]),
+            (30, vec![a(18, &[(Working, 0)], 45)]),
+            (41, vec![a(18, &[(Working, 0)], 45)]),
+            (42, vec![c(), a(18, &[(Working, 0)], 45)]),
+            (78, vec![c(), a(18, &[(Working, 0)], 0)]),
+            (79, vec![c()]),
+            (100, vec![c()]),
+            (101, vec![]),
+        ] {
+            assert_eq!(told[&minute], expected, "{minute}");
+        }
     }
 
     #[test]

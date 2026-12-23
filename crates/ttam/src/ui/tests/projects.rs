@@ -1,5 +1,5 @@
 use super::*;
-use ttam_core::model::Stretch;
+use ttam_core::model::{EndedSession, Stretch};
 
 const MIN: u64 = 60_000;
 
@@ -15,8 +15,17 @@ fn panel(s: &Snapshot, state: &mut UiState, w: u16, h: u16) -> Vec<String> {
 /// ago and its output.
 type Placed<'a> = (&'a str, Option<&'a str>, &'a [(Activity, u64)], Option<u64>);
 
+fn stretches(states: &[(Activity, u64)]) -> Vec<Stretch> {
+    let stretch = |&(activity, ago)| Stretch {
+        activity,
+        since_ms: NOW - ago * MIN,
+    };
+    states.iter().map(stretch).collect()
+}
+
 fn placed(rows: &[Placed<'_>]) -> Snapshot {
     let mut s = demo();
+    s.ended_sessions.clear();
     s.agents
         .retain(|agent| rows.iter().any(|row| row.0 == agent.name));
     for (name, folder, states, wrote) in rows {
@@ -24,11 +33,7 @@ fn placed(rows: &[Placed<'_>]) -> Snapshot {
         let agent = agent.expect(name);
         agent.project = folder.map(Into::into);
         (agent.worktree_of, agent.branch) = (None, None);
-        let stretch = |&(activity, ago)| Stretch {
-            activity,
-            since_ms: NOW - ago * MIN,
-        };
-        agent.timeline = states.iter().map(stretch).collect();
+        agent.timeline = stretches(states);
         let (activity, ago) = *states.last().unwrap();
         (agent.activity, agent.activity_since_ms) = (activity, Some(NOW - ago * MIN));
         agent.usage.output_last_hour = *wrote;
@@ -180,6 +185,52 @@ fn projects_count_a_subagent_with_its_session() {
     assert!(shown[2].contains(" 1 /elsewhere"), "{shown:?}");
 }
 
+/// What a session did in the hour counts until a pass last saw it, also where
+/// its project has no other. One that is back counts as the session it is.
+#[test]
+fn projects_keep_the_sessions_that_ended_in_the_hour() {
+    use Activity::*;
+    let states: &[(Activity, u64)] = &[(Working, 20), (Idle, 10)];
+    let mut s = placed(&[("ttam-ui", Some("/src/app"), states, Some(3_000))]);
+    let agent = s.agents[0].clone();
+    let ended = |id: &str, folder: &str, states: &[_], last, wrote| EndedSession {
+        row_id: id.into(),
+        provider: agent.provider,
+        home_id: agent.home_id.clone(),
+        name: id.into(),
+        project: Some("/worktree".into()),
+        worktree_of: Some(folder.into()),
+        last_seen_ms: NOW - last * MIN,
+        timeline: stretches(states),
+        output_last_hour: Some(wrote),
+        output_counted_since_ms: Some(NOW - 50 * MIN),
+    };
+    s.ended_sessions = vec![
+        ended("one", "/src/gone", &[(Working, 70), (Idle, 45)], 12, 500),
+        ended("two", "/src/gone", &[(Idle, 45)], 14, 0),
+        ended(
+            "three",
+            "/src/app",
+            &[(Working, 50), (Waiting, 34)],
+            30,
+            1_000,
+        ),
+        ended(&agent.id, "/src/app", &[(Working, 56)], 55, 0),
+    ];
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('P'));
+    let shown = panel(&s, &mut state, 120, 44);
+    assert!(
+        shown[0].starts_with("· 2 projects · worked 42m · waited 4m · wrote 4.5k in 50m"),
+        "{shown:?}"
+    );
+    let rows = [
+        "│ 27m ━━━━━━━━━━ 64% 4.0k 4m ○ idle 10m 1 +1 /src/app │",
+        "│ 15m ━━━━━━━━━━ 36% 500 0 ▼ ended 12m +2 /src/gone │",
+    ];
+    assert_eq!(shown[2..4], rows, "{shown:?}");
+}
+
 #[test]
 fn projects_with_equal_sums_go_on_by_the_next_one() {
     use Activity::*;
@@ -255,8 +306,7 @@ fn the_projects_key_stays_on_the_border_as_the_window_widens() {
 
 #[test]
 fn projects_say_when_there_is_no_session() {
-    let mut s = demo();
-    s.agents.clear();
+    let mut s = placed(&[]);
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('P'));
     assert!(panel(&s, &mut state, 60, 20)[1].contains("No sessions to show"));

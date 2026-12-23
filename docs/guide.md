@@ -304,7 +304,9 @@ repository, and a folder below another one has its own line. Tab sorts by tokens
 follows the column marked ↓. Press `P` or Esc to return.
 
 AGENTS says what the project's agents do now, as in [resources](#resources). The times and tokens are
-those of the [timeline](#timeline): a session that has ended is no longer in them.
+those of the [timeline](#timeline), and here a session that ended in the hour still counts, up to when
+TTAM last saw it. `2 +1` in SESSIONS is two sessions and one that ended. Where all have ended, AGENTS
+says how long ago the last one did. TTAM keeps the latest hundred.
 
 ### Layout
 
