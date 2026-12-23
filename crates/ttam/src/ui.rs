@@ -12197,7 +12197,7 @@ mod tests {
         s.account_usage[0].windows[2].limited = Some("synthetic_lock".into());
         let card = plan_pane(&s, 200).join("\n");
         assert!(card.contains("│ ✗ week · Fable "), "{card}");
-        assert!(usage_text(&s, NOW).contains(" · limited: synthetic lock\n"));
+        assert!(usage_text(&s, NOW).contains("\n            limited: synthetic lock\n"));
         // Not once that window has reset.
         s.account_usage[0].windows[2].resets_at_ms = Some(NOW - 1);
         let usage = usage_text(&s, NOW);
@@ -12929,16 +12929,22 @@ mod tests {
     fn usage_resets_say_what_is_known_and_since_when() {
         use ttam_core::model::{ResetCredits, Resets};
         let stamp = |at: u64| absolute_utc(at);
+        let mut s = demo();
+        let account = &mut s.account_usage[0];
         let reading = Resets {
             available: 2,
             next_expires_at_ms: Some(NOW + 4 * 86_400_000),
             observed_at_ms: NOW - 40_000,
         };
-        let text = |resets: &ResetCredits| resets_text(resets, NOW, &stamp);
-        let current = ResetCredits {
+        let text = |account: &AccountUsage| resets_text(account, NOW, &stamp);
+        let with = |resets: ResetCredits| AccountUsage {
+            reset_credits: Some(resets),
+            ..account.clone()
+        };
+        let current = with(ResetCredits {
             reading: Some(reading),
             ..ResetCredits::default()
-        };
+        });
         assert_eq!(
             text(&current).unwrap(),
             format!(
@@ -12946,23 +12952,23 @@ mod tests {
                 stamp(NOW + 4 * 86_400_000)
             )
         );
-        let ended = ResetCredits {
+        let ended = with(ResetCredits {
             reading: Some(Resets {
                 next_expires_at_ms: Some(NOW - 1),
                 ..reading
             }),
             ..ResetCredits::default()
-        };
+        });
         assert_eq!(
             text(&ended).unwrap(),
             "2 available when read, one has expired since, read 40s ago"
         );
         assert!(plan::ResetsCell::of(&ended, NOW).is_none());
-        let failed = ResetCredits {
+        let failed = with(ResetCredits {
             reading: Some(reading),
             error: Some("Claude's usage service could not be reached.".into()),
             unavailable: None,
-        };
+        });
         assert!(
             text(&failed).unwrap().ends_with(
                 "read 40s ago; refresh failed: Claude's usage service could not be reached."
@@ -12971,26 +12977,28 @@ mod tests {
             text(&failed)
         );
         assert!(plan::ResetsCell::of(&failed, NOW).unwrap().kept);
-        let outside = ResetCredits {
+        let outside = with(ResetCredits {
             unavailable: Some(ttam_core::claude_usage::NOT_ELIGIBLE.into()),
             ..ResetCredits::default()
-        };
+        });
         assert_eq!(
             text(&outside).as_deref(),
             Some(ttam_core::claude_usage::NOT_ELIGIBLE)
         );
         assert!(plan::ResetsCell::of(&outside, NOW).is_none());
-        let unknown = ResetCredits {
+        let unknown = with(ResetCredits {
             error: Some("synthetic failure".into()),
             ..ResetCredits::default()
-        };
+        });
         assert_eq!(
             text(&unknown).as_deref(),
             Some("unknown: synthetic failure")
         );
+        account.reset_credits = None;
+        assert_eq!(text(account), None);
         // An account outside the programme has no resets item.
         let mut s = demo();
-        s.account_usage[1].reset_credits = Some(outside);
+        s.account_usage[1].reset_credits = outside.reset_credits.clone();
         let card = plan_pane(&s, 200).join("\n");
         assert_eq!(card.matches("resets ").count(), 1, "{card}");
         assert!(card.contains("resets 2 · 4d6h"), "{card}");

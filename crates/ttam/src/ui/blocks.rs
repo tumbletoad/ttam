@@ -164,8 +164,7 @@ impl Block {
             segs
         };
         let mut extras = Vec::new();
-        let resets = account.resets();
-        if let Some(cell) = resets.and_then(|resets| ResetsCell::of(resets, at_ms)) {
+        if let Some(cell) = ResetsCell::of(entry, at_ms) {
             extras.push(item("resets", cell.segs(t)));
         }
         if let Some(text) = extra_cell(entry) {

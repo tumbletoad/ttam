@@ -1127,7 +1127,7 @@ fn resolved() -> Snapshot {
     let mut read = codex("read", Some(2 * MIN), 50.0);
     joined(&mut [&mut unread, &mut read]);
     // Beside the home that shows: a refusal, a sign-in that has expired, and
-    // the only reading of the usage resets, whose latest read failed.
+    // of the usage resets a reading, a reason and an error.
     let resets = |reading, error: Option<&str>| {
         Some(ResetCredits {
             reading,
@@ -1152,6 +1152,10 @@ fn resolved() -> Snapshot {
     ended.windows.clear();
     ended.status.unusable = Some(ttam_core::model::Unusable::Expired);
     ended.note = Some("A synthetic sign-in expired: start the app.".into());
+    ended.reset_credits = Some(ResetCredits {
+        unavailable: Some("not asked: a synthetic sign-in expired".into()),
+        ..ResetCredits::default()
+    });
     joined(&mut [&mut turned_away, &mut shown, &mut ended]);
     let mut apart = codex("apart", Some(4 * MIN), 70.0);
     apart.same_account = Some("codex:elsewhere".into());

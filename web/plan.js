@@ -7,7 +7,6 @@ import { byCodePoint, homeName, meter, providerOf, severity } from "./agents.js"
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").AccountUsage} AccountUsage */
-/** @typedef {NonNullable<AccountUsage["reset_credits"]>} ResetCredits */
 /** @typedef {import("./wire.js").UsageWindow} UsageWindow */
 /** @typedef {import("./wire.js").ProviderInfo} ProviderInfo */
 /** @typedef {import("./wire.js").Snapshot} Snapshot */
@@ -257,10 +256,11 @@ const canSpend = (account) => account.status.credits !== null && (account.status
  * A Claude account's resets item (crates/ttam/src/ui/plan.rs, ResetsCell): the resets it can
  * use and how long until the first ends, while the count read still holds.
  * `kept` when the latest read failed or asked nothing.
- * @param {ResetCredits | null} resets @param {number} atMs
+ * @param {AccountUsage} account @param {number} atMs
  * @returns {{ count: number, ends: string | null, kept: boolean } | null}
  */
-function resetsCell(resets, atMs) {
+function resetsCell(account, atMs) {
+  const resets = account.reset_credits;
   const reading = resets?.reading ?? null;
   if (resets === null || reading === null) return null;
   const end = reading.next_expires_at_ms;
@@ -370,23 +370,6 @@ const readAge = (ms) => (ms < 60_000 ? "0m" : age(ms));
 
 /** @param {Account} account */
 const shownOf = (account) => /** @type {{ entry: AccountUsage, state: State }} */ (account.homes[account.shown]);
-
-/**
- * What is known of an account's usage resets (crates/ttam/src/ui/plan.rs, Account::resets): what
- * the home that read them last says, or without a reading the home shown.
- * @param {Account} account @returns {ResetCredits | null}
- */
-function resetsOf(account) {
-  const all = account.homes.flatMap((home) => (home.entry.reset_credits === null ? [] : [home.entry.reset_credits]));
-  /** @type {ResetCredits | null} */
-  let latest = null;
-  for (const resets of all) {
-    const failed = (/** @type {ResetCredits} */ r) => r.error !== null || r.unavailable !== null;
-    const later = (resets.reading?.observed_at_ms ?? -1) - (latest?.reading?.observed_at_ms ?? -1);
-    if (later > 0 || (later === 0 && latest !== null && failed(latest) && !failed(resets))) latest = resets;
-  }
-  return latest ?? shownOf(account).entry.reset_credits ?? all[0] ?? null;
-}
 
 /** Entries with the same `same_account` are one account, at the place of the first. @param {readonly AccountUsage[]} entries @param {readonly Home[]} homes @returns {Account[]} */
 function accountsOf(entries, homes) {
@@ -569,7 +552,7 @@ function blockOf(account, providers, atMs) {
   }
   /** @type {Seg[][]} */
   const extras = [];
-  const resets = resetsCell(resetsOf(account), atMs);
+  const resets = resetsCell(entry, atMs);
   if (resets !== null) extras.push([seg("resets ", "dim"), ...resetsSegs(resets)]);
   const extra = extraCell(entry);
   if (extra !== null) extras.push([seg("extra ", "dim"), seg(extra, extraRole(extra))]);
@@ -685,9 +668,10 @@ function absoluteUtc(ms) {
 /**
  * What is known of a Claude account's usage resets, in words (crates/ttam/src/ui/plan.rs,
  * resets_text, as the `U` panel asks it).
- * @param {ResetCredits | null} resets @param {number} atMs
+ * @param {AccountUsage} account @param {number} atMs
  */
-function resetsText(resets, atMs) {
+function resetsText(account, atMs) {
+  const resets = account.reset_credits;
   if (resets === null) return null;
   const words = (/** @type {string} */ t) => clean(trim(t));
   const { reading, error, unavailable } = resets;
@@ -743,6 +727,14 @@ function troubleOf(entry, atMs) {
   return again === null ? null : ["retry", again];
 }
 
+/** Whether two homes have the same answer about their account's usage resets. @param {AccountUsage} a @param {AccountUsage} b */
+function sameResets(a, b) {
+  const [x, y] = [a.reset_credits, b.reset_credits];
+  if (x === null || y === null) return x === y;
+  const count = x.reading?.available === y.reading?.available && x.reading?.next_expires_at_ms === y.reading?.next_expires_at_ms;
+  return count && x.error === y.error && x.unavailable === y.unavailable;
+}
+
 /** What a home's reading has to add, or why there is none. @param {AccountUsage} entry */
 function noteOf(entry) {
   const note = entry.note ?? entry.status.unavailable;
@@ -779,7 +771,7 @@ function detailsOf(account, providers, atMs) {
     let text;
     if (shown.kind === "missing") text = "no reading";
     else if (shown.kind === "invalid") text = "unreadable percentage";
-    else if (shown.kind === "reset") text = resetAt === null ? "reset since the reading · reset time unknown" : `window restarted at ${at}; the cached figure no longer applies`;
+    else if (shown.kind === "reset") text = resetAt === null ? "reset since the reading · reset time unknown" : `window restarted at ${at} · the cached figure no longer applies`;
     else if (window === null || shown.resetIn === null) text = `${fixed(shown.percent, 1)}% used · reset time unknown`;
     else {
       const passed = passedOf(window);
@@ -805,7 +797,6 @@ function detailsOf(account, providers, atMs) {
   }
   if (read !== null) field("read", stamp(read), "subtle");
   field("source", clean(entry.source), "subtle");
-  const resets = resetsOf(account);
   // Each home of a shared account, with its own state, time and source, and what the lines of the
   // home shown leave out.
   if (account.homes.length > 1) {
@@ -821,16 +812,17 @@ function detailsOf(account, providers, atMs) {
         const note = noteOf(home.entry);
         // A note beside a reading only describes it.
         if (note !== null && home.state !== "live" && home.state !== "cached") parts.push(note);
+        // The same answer from two homes is said once.
+        const resets = resetsText(home.entry, atMs);
+        if (resets !== null && !sameResets(home.entry, entry)) parts.push(`resets: ${resets}`);
       }
-      const own = home.entry.reset_credits;
-      if (own !== null && own !== resets && own.error !== null) parts.push(`resets not read: ${clean(trim(own.error))}`);
       field(index === 0 ? "homes" : "", parts.join(" · "), "subtle");
     });
   }
   const credits = creditsCell(entry);
   if (credits !== null) field("credits", credits, "subtle");
-  const held = resetsText(resets, atMs);
-  if (held !== null) field("resets", held, "subtle");
+  const resets = resetsText(entry, atMs);
+  if (resets !== null) field("resets", resets, "subtle");
   if (entry.status.extra_usage !== null) {
     const extra = clean(trim(entry.status.extra_usage));
     field("extra", extra.startsWith("extra usage ") ? extra.slice("extra usage ".length) : extra, "subtle");

@@ -6,7 +6,7 @@
 //! words apart lets the layout change without touching them.
 
 use super::*;
-use ttam_core::model::{HomeInfo, ResetCredits};
+use ttam_core::model::HomeInfo;
 
 /// An account's name: the product for the default home, and the home's
 /// label for any other, after the provider unless the label begins with it
@@ -479,24 +479,6 @@ impl<'a> Account<'a> {
         self.state() != State::Asking && self.homes.iter().any(|(entry, _)| entry.status.refreshing)
     }
 
-    /// What is known of its usage resets, a fact with a time of its own: what
-    /// the home that read them last says (the first on a tie), or without a
-    /// reading the home shown.
-    pub(super) fn resets(&self) -> Option<&'a ResetCredits> {
-        let all = self.homes.iter();
-        let all = all.filter_map(|(entry, _)| entry.reset_credits.as_ref());
-        let known = |resets: &&ResetCredits| {
-            let failed = resets.error.is_some() || resets.unavailable.is_some();
-            resets.reading.map(|r| (r.observed_at_ms, !failed))
-        };
-        all.clone()
-            .rev()
-            .filter(|resets| resets.reading.is_some())
-            .max_by_key(known)
-            .or(self.entry().reset_credits.as_ref())
-            .or_else(|| all.clone().next())
-    }
-
     /// `first + other`: its homes' names in listed order.
     pub(super) fn name(&self) -> String {
         let names: Vec<String> = self.homes.iter().map(|(e, _)| account_name(e)).collect();
@@ -948,7 +930,8 @@ pub(super) struct ResetsCell {
 }
 
 impl ResetsCell {
-    pub(super) fn of(resets: &ResetCredits, at_ms: u64) -> Option<Self> {
+    pub(super) fn of(account: &AccountUsage, at_ms: u64) -> Option<Self> {
+        let resets = account.reset_credits.as_ref()?;
         let reading = resets.reading?;
         let count = reading.at(at_ms)?;
         Some(Self {
@@ -974,12 +957,13 @@ impl ResetsCell {
 }
 
 /// What is known of a Claude account's usage resets, in words, with `stamp`
-/// for when the next one ends.
+/// for when the next one ends. `None` where they are not asked.
 pub(super) fn resets_text(
-    resets: &ResetCredits,
+    account: &AccountUsage,
     at_ms: u64,
     stamp: &dyn Fn(u64) -> String,
 ) -> Option<String> {
+    let resets = account.reset_credits.as_ref()?;
     let why = resets
         .error
         .as_deref()
@@ -1147,7 +1131,7 @@ pub(super) fn account_details(
             (WindowState::Invalid, _) => "unreadable percentage".to_owned(),
             (WindowState::Reset, Some(w)) => match w.resets_at_ms {
                 Some(at) => format!(
-                    "window restarted at {}; the cached figure no longer applies",
+                    "window restarted at {} · the cached figure no longer applies",
                     moment(at)
                 ),
                 None => "reset since the reading · reset time unknown".to_owned(),
@@ -1213,43 +1197,43 @@ pub(super) fn account_details(
     }
     // A note beside a reading only describes it.
     let read = |state| matches!(state, State::Live | State::Cached);
-    let resets = joint.resets();
     // Each home of a shared account, with its own state, time and source, and
     // what the lines of the home shown leave out.
     if joint.homes.len() > 1 {
+        let answer = |entry: &AccountUsage| {
+            let resets = entry.reset_credits.clone()?;
+            let count = resets.reading.map(|r| (r.available, r.next_expires_at_ms));
+            Some((count, resets.error, resets.unavailable))
+        };
         for (index, &(home, home_state)) in joint.homes.iter().enumerate() {
-            let state: String = home_state
-                .segs(None, true, t)
-                .into_iter()
-                .map(|s| s.text)
-                .collect();
-            let mut text = format!("{} · {state}", account_name(home));
-            if let Some(at) = home.observed_at_ms {
-                text.push_str(&format!(" · read {}", stamp(at)));
+            let read_at = home.observed_at_ms;
+            let cached = read_at.filter(|_| !origin && home_state != State::Live);
+            let cached = cached.map(|at| at_ms.saturating_sub(at));
+            let said = home_state.segs(cached, true, t);
+            let mut parts = vec![account_name(home)];
+            parts.push(said.into_iter().map(|s| s.text).collect());
+            if origin {
+                parts.extend(read_at.map(|at| format!("read {}", stamp(at))));
+                parts.push(clean(&home.source));
             }
-            let mut parts = vec![clean(&home.source)];
             if index != joint.shown {
                 parts.extend(trouble(home, at_ms, moment).map(|(_, text)| text));
                 parts.extend(note_of(home).filter(|_| !read(home_state)));
+                // The same answer from two homes is said once.
+                if answer(home) != answer(account) {
+                    let resets = resets_text(home, at_ms, moment);
+                    parts.extend(resets.map(|resets| format!("resets: {resets}")));
+                }
             }
-            let own = home.reset_credits.as_ref();
-            let own = own.filter(|own| !resets.is_some_and(|said| std::ptr::eq(*own, said)));
-            if let Some(error) = own.and_then(|own| own.error.as_deref()) {
-                parts.push(format!("resets not read: {}", clean(error.trim())));
-            }
-            text.push_str(&format!(" · {}", parts.join(" · ")));
-            lines.push(field(
-                if index == 0 { "homes" } else { "" },
-                text,
-                Role::Subtle,
-            ));
+            let label = if index == 0 { "homes" } else { "" };
+            lines.push(field(label, parts.join(" · "), Role::Subtle));
         }
     }
     // The field label already names them.
     if let Some(credits) = credits_cell(account) {
         lines.push(field("credits", credits, Role::Subtle));
     }
-    if let Some(resets) = resets.and_then(|resets| resets_text(resets, at_ms, moment)) {
+    if let Some(resets) = resets_text(account, at_ms, moment) {
         lines.push(field("resets", resets, Role::Subtle));
     }
     if let Some(extra) = &account.status.extra_usage {
@@ -1365,16 +1349,38 @@ pub(super) fn format_usage_with(
         let details = account_details(joint, at_ms, t, &moment, origin);
         let lines = details.into_iter().map(|detail| match detail {
             Detail::Own(segs) => words(segs) + "\n",
-            Detail::Cut(label, segs) => format!("{label:<LABEL_W$}{}\n", words(segs)),
+            Detail::Cut(label, segs) => format!("{label:<LABEL_W$}{}\n", folded(&words(segs))),
             Detail::Field(label, text, _) if tw(&label) >= LABEL_W => {
-                format!("{label}\n{:LABEL_W$}{text}\n", "")
+                format!("{label}\n{:LABEL_W$}{}\n", "", folded(&text))
             }
-            Detail::Field(label, text, _) => format!("{label:<LABEL_W$}{text}\n"),
+            Detail::Field(label, text, _) => format!("{label:<LABEL_W$}{}\n", folded(&text)),
         });
         lines.collect::<String>()
     };
     let blocks: Vec<String> = accounts(&entries, homes).iter().map(block).collect();
     blocks.join("\n")
+}
+
+/// `text` beside its label, on as many lines as keep it within 80 columns
+/// with the indent of `--once`. A line breaks only between two facts, so one
+/// that is longer stays whole and can be copied and searched for.
+fn folded(text: &str) -> String {
+    const WIDTH: usize = 78 - LABEL_W;
+    const INDENT: usize = 2;
+    let mut lines = String::new();
+    let mut used = 0;
+    for fact in text.split(" · ") {
+        if used > 0 && used + 3 + tw(fact) > WIDTH {
+            lines.push_str(&format!("\n{:1$}", "", LABEL_W + INDENT));
+            used = INDENT;
+        } else if used > 0 {
+            lines.push_str(" · ");
+            used += 3;
+        }
+        lines.push_str(fact);
+        used += tw(fact);
+    }
+    lines
 }
 
 /// A local date and time, for example `Nov 18 02:30`.
@@ -1417,7 +1423,7 @@ mod tests {
     }
 
     /// A whole block, as `ttam usage` prints it: the `U` panel's lines with
-    /// local times and unwrapped.
+    /// local times, broken between two facts where they pass 80 columns.
     #[test]
     fn usage_text_is_a_block_per_account_with_local_times() {
         let s = demo();
@@ -1442,6 +1448,14 @@ mod tests {
             blocks[1].contains("window restarted at") && !blocks[1].contains("88.0%"),
             "{text}"
         );
+        assert!(
+            blocks[1].contains(
+                "\nweek      71.0% used, 41% of the time passed · resets in 4d (Nov 15 08:30)\n\
+                 \x20           at this rate runs out in 1d1h (Nov 12 "
+            ),
+            "{text}"
+        );
+        assert!(text.lines().all(|line| tw(line) <= 78), "{text}");
         assert!(text.ends_with("quota summary\n"), "{text}");
         // Each time in the offset of its own day: the clocks change in between.
         let change = NOW + 24 * 60 * MIN;
@@ -1497,20 +1511,17 @@ mod tests {
     }
 
     /// The home that shows does not hide what the others say of their own
-    /// reads, nor a later reading of the usage resets.
+    /// reads, and of the usage resets where that differs.
     #[test]
     fn the_homes_of_one_account_keep_their_own_troubles_and_resets() {
-        let resets = |available, read, error: Option<&str>| {
-            let reading = (read > 0).then_some(ttam_core::model::Resets {
+        use ttam_core::model::{ResetCredits, Resets};
+        let read = |available, read| ResetCredits {
+            reading: Some(Resets {
                 available,
                 next_expires_at_ms: None,
                 observed_at_ms: NOW - read,
-            });
-            Some(ResetCredits {
-                reading,
-                error: error.map(Into::into),
-                unavailable: None,
-            })
+            }),
+            ..ResetCredits::default()
         };
         let mut rows = [
             entry("a", Some(9 * MIN)),
@@ -1522,23 +1533,49 @@ mod tests {
         }
         rows[0].status.error = Some("turned away".into());
         rows[0].status.retry_at_ms = Some(NOW + 2 * MIN);
-        rows[0].reset_credits = resets(2, 40_000, None);
-        rows[1].reset_credits = resets(0, 0, Some("no answer"));
+        rows[0].reset_credits = Some(read(2, 40_000));
         rows[2].status.refreshing = true;
-        let text = usage_text(&rows);
-        for part in [
-            "\nresets    2 available, read 40s ago\n",
-            " · invented a · turned away TTAM may ask again from Nov 11 08:32, in 2m.\n",
-            " · invented b · resets not read: no answer\n",
+        let said = |rows: &[AccountUsage], part: &str| {
+            let text = usage_text(rows) + "\n";
+            assert!(text.contains(part), "{part}\n{text}");
+        };
+        said(
+            &rows,
+            " · invented a\n\
+             \x20           turned away TTAM may ask again from Nov 11 08:32, in 2m.\n\
+             \x20           resets: 2 available, read 40s ago\n",
+        );
+        said(
+            &rows,
             "c · ! failed · invented c · The live query did not finish.\n",
-        ] {
-            assert!((text.clone() + "\n").contains(part), "{part}\n{text}");
-        }
-        // The later of two readings, whichever home shows.
-        rows[1].reset_credits = resets(1, 30_000, None);
-        assert!(usage_text(&rows).contains("\nresets    1 available, "));
-        rows[1].reset_credits = resets(1, 50_000, None);
-        assert!(usage_text(&rows).contains("\nresets    2 available, "));
+        );
+        // Another answer in the home shown, with a reason or an error.
+        rows[1].reset_credits = Some(ResetCredits {
+            unavailable: Some("not eligible".into()),
+            ..ResetCredits::default()
+        });
+        said(&rows, "\nresets    not eligible\n");
+        said(&rows, "  resets: 2 available, read 40s ago\n");
+        rows.swap(0, 1);
+        said(&rows, "\nresets    not eligible\n");
+        rows.swap(0, 1);
+        rows[1].reset_credits = Some(read(1, 50_000));
+        rows[0].reset_credits = Some(ResetCredits {
+            error: Some("no answer".into()),
+            ..ResetCredits::default()
+        });
+        said(&rows, "\nresets    1 available, read 50s ago\n");
+        said(&rows, "  resets: unknown: no answer\n");
+        // One answer is said once.
+        rows[0].reset_credits = Some(read(1, 70_000));
+        assert_eq!(usage_text(&rows).matches("1 available").count(), 1);
+        // Without origins a home has its state and what it needs.
+        let brief = format_usage_with(&rows, &[], NOW, false, &|_| 0);
+        assert!(
+            brief.contains("\n          Codex · b · ○ cached 1m\n"),
+            "{brief}"
+        );
+        assert!(!brief.contains("invented"), "{brief}");
     }
 
     const MIN: u64 = 60_000;

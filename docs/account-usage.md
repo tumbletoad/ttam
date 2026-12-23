@@ -466,9 +466,10 @@ records name no account or home, so only the default Claude home uses them. Each
 ## `ttam usage`
 
 `ttam usage` prints a block per account and exits: the lines that `U` shows in the live view, with
-local times. They are not wrapped, so a long note or reason can pass 80 columns. `--once` has the
-same blocks without where a reading comes from. `ttam usage` collects no sessions, though it reads
-Codex's cached limits from its session files. Coverage warnings go to standard error.
+local times. They keep within 80 columns by breaking between two facts, so a long note or reason
+stays whole and can pass them. `--once` has the same blocks without when and where a reading was
+taken. `ttam usage` collects no sessions, though it reads Codex's cached limits from its session
+files. Coverage warnings go to standard error.
 
 ```text
 $ ttam usage
@@ -482,11 +483,14 @@ source    live Claude usage service
 codex-work + codex-personal  Plus
 status    ● live · ✗ weekly limit
 5h        no reading
-week      100.0% used, 20% of the time passed · resets in 5d15h (Nov 23 15:04) · limited: weekly limit
+week      100.0% used, 20% of the time passed · resets in 5d15h (Nov 23 15:04)
+            limited: weekly limit
 read      1s ago (Nov 18 00:04)
 source    live Codex app-server account query
-homes     codex-work · ○ cached · read 3h00 ago (Nov 17 21:04) · cached Codex rollout rate_limits
-          codex-personal · ● live · read 1s ago (Nov 18 00:04) · live Codex app-server account query
+homes     codex-work · ○ cached · read 3h00 ago (Nov 17 21:04)
+            cached Codex rollout rate_limits
+          codex-personal · ● live · read 1s ago (Nov 18 00:04)
+            live Codex app-server account query
 ```
 
 It asks live by default and can take up to about 25 seconds. `--cached` asks nothing and reports
