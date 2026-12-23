@@ -774,11 +774,10 @@ fn is_stale(snapshot: &Snapshot, at_ms: u64, interval: Duration) -> bool {
 /// you that EVENTS gained between two snapshots. The clock can go back, so an
 /// event is new when it was not there before, whatever its time.
 fn ring(on: bool, before: &Snapshot, now: &Snapshot, terminal: &mut impl Write) -> io::Result<()> {
-    let known = |event: &Event| {
-        // The model can come later.
-        let key = |e: &Event| (e.at_ms, e.kind, e.row_id.clone());
-        before.events.iter().any(|e| key(e) == key(event))
-    };
+    type Event = ttam_core::model::Event;
+    // Not by its model, which can come later.
+    let same = |a: &Event, b: &Event| (a.at_ms, a.kind, &a.row_id) == (b.at_ms, b.kind, &b.row_id);
+    let known = |event: &Event| before.events.iter().any(|e| same(e, event));
     let waits = |id: &String| {
         let mut agents = now.agents.iter();
         agents.any(|a| a.id == *id && a.activity == Activity::Waiting)
