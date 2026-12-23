@@ -447,29 +447,33 @@ program rather than seen. No Cursor CLI was observed on Linux.
 - At the next turn's first write of the root the CLI rewrites the whole transcript in place, in 1 MB
   pieces, not through a rename (read in the bundle), so a reader can meet a partial file.
 
-### Why a Cursor row has no working or idle state
+### Why a Cursor row is idle or unknown, never working
 
-TTAM does not infer whether a Cursor chat is working or idle, because the CLI 2026.11.22 leaves
-nothing that proves either (observed):
+Observed with the CLI 2026.12.15-99da7c2 on Windows 11 on 2026-12-23, in print mode and
+interactive, with answers, a shell tool call, an approval wait and Ctrl+C:
 
-- The CLI stores a prompt as a blob 0.35 to 0.65 s after it is sent, without moving the root. Until
-  then no file of the chat changes but `prompt_history.json`, which is also written for slash
-  commands.
-- It writes the root only when a tool call starts, when its result arrives and when the turn ends,
-  never while the model streams. So a turn that only answers writes nothing to the root or the
-  transcript until it ends.
+- The root's field 52 is the record of a run: its status in field 2, its start in field 3 and its
+  end in field 4. The statuses are 1 running, 2 completed, 3 failed and 4 interrupted (read in the
+  bundle; 1 and 2 seen). The CLI 2026.11.22 wrote no such record in any root observed, so its chats
+  stay unknown.
+- When a turn ends, the CLI writes a root that says completed, with the end, and stores nothing
+  after it. That proves the chat idle.
+- The CLI stores a prompt as a blob 0.6 to 0.9 s after it is sent, without moving the root, whose
+  record still says that the turn before it has ended. So a root with a newer blob proves nothing.
+  A prompt sent twice is a newer blob too, since the CLI replaces the row (read in the bundle).
+- It moves the root only when a tool call starts, when its result arrives and when the turn ends,
+  never while the model streams. So a turn that only answers writes its record as it ends.
+- Ctrl+C while a shell command runs ends the command and the turn and writes nothing: the record
+  says running and the pending tool call stays in field 4, also after the CLI has exited. An
+  approval wait leaves the same root as the command that runs after it. So a record that says
+  running does not prove work.
 - An approval wait starts no child and uses no more CPU than an idle chat, like a tool that runs
-  inside the CLI, such as a read or an edit.
-- Ctrl+C while a shell command runs ends the command and the turn and leaves the pending tool call
-  in field 4, where it stayed through `/quit` and a resume, so a resumed, idle chat looks like a
-  turn with a tool running.
+  inside the CLI, such as a read or an edit (2026.11.22).
 - File times tell neither which turn changed nor who wrote it: a checkpoint rewrites the database
-  with the same root, and every process that holds the store writes it.
-- The root's schema in the bundle has `turn_timings` (field 14) and `last_run` (field 52), which
-  could tell a running turn from an idle chat. 2026.11.22 wrote neither in any root observed.
+  with the same root, and every process that holds the store writes it (2026.11.22).
 
-Nothing the CLI writes counts output over a turn, and only a prompt is dated, so a Cursor row has no
-output since start and no last activity.
+Nothing the CLI writes counts output over a turn, so a Cursor row has no output since start. Its
+last activity is known only while it is idle: the end of its newest turn.
 
 ### The Cursor home
 

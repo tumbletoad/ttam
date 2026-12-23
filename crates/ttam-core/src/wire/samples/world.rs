@@ -667,6 +667,7 @@ impl Machine {
                 messages: Vec::new(),
                 in_flight: None,
                 context: None,
+                run: None,
             },
             rollouts: HashMap::new(),
             script: {

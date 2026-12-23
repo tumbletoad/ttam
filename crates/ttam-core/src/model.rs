@@ -100,7 +100,7 @@ impl Activity {
     }
 
     /// Whether a row in this state may be spending its account's usage: it
-    /// works, or nothing says it does not, as a Cursor row never does.
+    /// works, or nothing says it does not, as in a Cursor chat with an open turn.
     pub(crate) fn may_work(self) -> bool {
         matches!(self, Self::Working | Self::Unknown)
     }

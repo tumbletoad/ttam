@@ -1146,7 +1146,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         owner: cli,
         shared_with: None,
         activity: Activity::Unknown,
-        activity_source: crate::providers::cursor::TURN_STATE.into(),
+        activity_source: crate::providers::cursor::TURN_OPEN.into(),
         activity_since_ms: None,
         evidence: "open chat store and exact process start identity (synthetic)".into(),
         project: Some("~/Dev/billing".into()),

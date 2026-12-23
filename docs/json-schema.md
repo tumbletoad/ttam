@@ -277,12 +277,12 @@ also a spawned child thread, or an Antigravity conversation, also a subagent, wh
 conversation of its own.
 
 **`activity_since_ms`** is the provider's own record where it keeps one: the time of a Claude
-registration's status, the start or end of a Codex or Grok turn, or a Grok approval request or your
-answer to it. Without one it is the `captured_at_ms` of the collection in which TTAM saw that
-`activity` begin, and null where it can have begun unseen: in a row that was already there, after
-`unknown`, and after a minute in which TTAM made no collection or could not read the row's home. An
-`activity` that ends and begins again between two collections goes on without a break. It is null
-for `unknown`.
+registration's status, the start or end of a Codex or Grok turn, the end of a Cursor turn, or a Grok
+approval request or your answer to it. Without one it is the `captured_at_ms` of the collection in
+which TTAM saw that `activity` begin, and null where it can have begun unseen: in a row that was
+already there, after `unknown`, and after a minute in which TTAM made no collection or could not
+read the row's home. An `activity` that ends and begins again between two collections goes on
+without a break. It is null for `unknown`.
 
 **`surface`** by provider:
 

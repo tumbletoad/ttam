@@ -560,7 +560,7 @@
       },
       "shared_with": null,
       "activity": "unknown",
-      "activity_source": "TTAM does not yet read whether a Cursor chat is working or idle",
+      "activity_source": "the chat's store records no end of its newest turn, which runs, waits for you or was stopped without a record",
       "activity_since_ms": null,
       "evidence": "open chat store; native process start ticks verified",
       "project": "/home/synthetic/projects/synthetic-project",

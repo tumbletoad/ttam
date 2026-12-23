@@ -1,11 +1,10 @@
 //! Cursor CLI sessions. A chat is live only while a process of the CLI holds
 //! its store, `chats/<bucket>/<id>/store.db`, open (docs/design.md). The
 //! chat's `meta.json` and its store only describe a chat whose owner was
-//! found that way; neither proves one. Whether a chat's turn is working or
-//! idle is not read (docs/design.md says why). The Cursor IDE
-//! keeps its composers in a database that its main process holds for every
-//! window at once, so nothing ties a composer to a process, and none is
-//! shown.
+//! found that way; neither proves one. The store proves a chat idle and never
+//! working (docs/design.md says why). The Cursor IDE keeps its composers in a
+//! database that its main process holds for every window at once, so nothing
+//! ties a composer to a process, and none is shown.
 
 use super::database::{self, Unread};
 use super::held::{Held, Layout, Ownership, Sessions};
@@ -38,10 +37,10 @@ const MAX_MESSAGE: i64 = 256 * 1024;
 /// Messages read back from the newest to find the newest answer.
 const NEWEST_MESSAGES: usize = 4;
 const MAX_TEXT: usize = 128;
-/// Why a Cursor row's state is unknown: what the CLI writes does not prove
-/// a turn's state in every case (docs/design.md).
-pub(crate) const TURN_STATE: &str =
-    "TTAM does not yet read whether a Cursor chat is working or idle";
+/// Why a Cursor row's state is unknown: a turn that was stopped looks like one
+/// that runs (docs/design.md).
+pub(crate) const TURN_OPEN: &str = "the chat's store records no end of its newest turn, which runs, waits for you or was stopped without a record";
+const TURN_ENDED: &str = "the chat's store records the end of its newest turn";
 /// What a Cursor process without a row may still hold.
 const NOT_FOUND: &str = "no chat store of this process was found; a CLI holds none before a new chat's first prompt, and a chat it resumed is looked for among the older chat stores and may not be found yet";
 const RESUMED: &str =
@@ -339,6 +338,8 @@ struct Store {
     root: bool,
     /// Tokens of the context, and the window, as the root records them.
     context: Option<(u64, u64)>,
+    /// When the newest turn ended, if the store says that it did.
+    ended_ms: Option<u64>,
     /// The model the newest answer names.
     model: Option<String>,
     /// The reader stopped at a message it could not read, which may be a
@@ -396,18 +397,25 @@ fn fields(bytes: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
 /// blob ID, field 4 holds the assistant message whose tool call is pending,
 /// which can outlast the turn, and field 5 the context, with the tokens in
 /// its field 1 and the window in its field 2 (observed with the CLI
-/// 2026.11.22).
+/// 2026.11.22). Field 52 is the record of the newest run that moved the root,
+/// with its status in its field 2 and its end in its field 4 (observed with
+/// the CLI 2026.12.15).
 struct Root<'a> {
     messages: Vec<&'a [u8]>,
     in_flight: Option<&'a [u8]>,
     context: Option<(u64, u64)>,
+    ended_ms: Option<u64>,
 }
+
+/// The run statuses of a turn that is over: completed, failed, interrupted.
+const RUN_OVER: std::ops::RangeInclusive<u64> = 2..=4;
 
 fn root(bytes: &[u8]) -> Option<Root<'_>> {
     let mut root = Root {
         messages: Vec::new(),
         in_flight: None,
         context: None,
+        ended_ms: None,
     };
     for (number, value) in fields(bytes)? {
         match (number, value) {
@@ -423,6 +431,17 @@ fn root(bytes: &[u8]) -> Option<Root<'_>> {
                     }
                 }
                 root.context = used.zip(window);
+            }
+            (52, Field::Bytes(run)) => {
+                let (mut over, mut end) = (false, None);
+                for (number, value) in fields(run)? {
+                    match (number, value) {
+                        (2, Field::Varint(status)) => over = RUN_OVER.contains(&status),
+                        (4, Field::Varint(at)) => end = Some(at),
+                        _ => {}
+                    }
+                }
+                root.ended_ms = end.filter(|_| over);
             }
             _ => {}
         }
@@ -481,7 +500,8 @@ fn read_store(path: &Path, deadline: Instant) -> Result<Store, Unread> {
         let Some(id) = meta.latest_root_blob_id.filter(|id| blob_id(id)) else {
             return Ok(store);
         };
-        let Some(bytes) = blob(&id.to_ascii_lowercase(), MAX_ROOT)? else {
+        let id = id.to_ascii_lowercase();
+        let Some(bytes) = blob(&id, MAX_ROOT)? else {
             return Ok(store);
         };
         let Some(root) = root(&bytes) else {
@@ -489,6 +509,17 @@ fn read_store(path: &Path, deadline: Instant) -> Result<Store, Unread> {
         };
         store.root = true;
         store.context = root.context;
+        // The CLI stores a prompt before it moves the root, so what came after
+        // the root is a newer turn.
+        if let Some(at) = root.ended_ms {
+            let newer: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM blobs
+                 WHERE rowid > (SELECT rowid FROM blobs WHERE id = ?1))",
+                [&id],
+                |row| row.get(0),
+            )?;
+            store.ended_ms = (!newer).then_some(at);
+        }
         if let Some(raw) = root.in_flight {
             match serde_json::from_slice::<Message>(raw) {
                 Ok(message) => store.model = message.model(),
@@ -772,7 +803,7 @@ impl CursorCollector {
                 owner: holder,
                 shared_with: None,
                 activity: Activity::Unknown,
-                activity_source: TURN_STATE.into(),
+                activity_source: TURN_OPEN.into(),
                 activity_since_ms: None,
                 evidence: held.evidence.into(),
                 project: None,
@@ -829,6 +860,13 @@ impl CursorCollector {
                             );
                         }
                         agent.model = store.model;
+                        if let Some(at) = store.ended_ms {
+                            agent.activity = Activity::Idle;
+                            agent.activity_source = TURN_ENDED.into();
+                            // The turn may be of a process before this one.
+                            agent.activity_since_ms = Some(at.max(process.started_at_ms));
+                            agent.last_activity_ms = Some(at);
+                        }
                         if let Some((used, window)) = store.context {
                             agent.usage.context_tokens = Some(used);
                             agent.usage.context_source =
@@ -869,8 +907,8 @@ impl CursorCollector {
                 );
                 out.unobserved_parents.push(agent.id.clone());
             }
-            // The state stays unknown: another process may hold the store
-            // and run the chat while this one is suspended.
+            // Only a note: another process may hold the store and run the chat
+            // while this one is suspended.
             if process.suspended {
                 agent
                     .notes
@@ -961,6 +999,16 @@ pub(crate) mod fixture {
         /// The assistant message whose tool call is pending.
         pub in_flight: Option<serde_json::Value>,
         pub context: Option<(u64, u64)>,
+        pub run: Option<Run>,
+    }
+
+    /// The record of the newest run that moved the root.
+    #[derive(Clone, Copy)]
+    pub(crate) struct Run {
+        pub status: u64,
+        pub ended_ms: Option<u64>,
+        /// A prompt was stored since.
+        pub prompted: bool,
     }
 
     pub(crate) fn answer(model: &str) -> serde_json::Value {
@@ -1021,9 +1069,31 @@ pub(crate) mod fixture {
             bytes_field(5, &context, &mut root);
         }
         bytes_field(22, b"cli", &mut root);
+        if let Some(run) = chat.run {
+            let mut record = Vec::new();
+            bytes_field(1, b"synthetic-run", &mut record);
+            let times = [(2, Some(run.status)), (3, Some(1)), (4, run.ended_ms)];
+            for (number, value) in times {
+                if let Some(value) = value {
+                    varint_into(number << 3, &mut record);
+                    varint_into(value, &mut record);
+                }
+            }
+            bytes_field(52, &record, &mut root);
+        }
         let root_id = format!("{:064x}", 0xfeed);
         conn.execute("INSERT INTO blobs VALUES (?1, ?2)", params![root_id, root])
             .unwrap();
+        if chat.run.is_some_and(|run| run.prompted) {
+            conn.execute(
+                "INSERT INTO blobs VALUES (?1, ?2)",
+                params![
+                    format!("{:064x}", 0xbeef),
+                    prompt().to_string().into_bytes()
+                ],
+            )
+            .unwrap();
+        }
         let meta = json!({"agentId": id, "latestRootBlobId": root_id, "name": "New Agent",
             "mode": "default", "isRunEverything": false, "createdAt": 1});
         conn.execute(
@@ -1044,7 +1114,7 @@ pub(crate) mod fixture {
 mod tests {
     use super::super::held::ASKED_PER_PASS;
     use super::super::listing::MAX_ENTRIES;
-    use super::fixture::{Chat, answer, prompt};
+    use super::fixture::{Chat, Run, answer, prompt};
     use super::*;
     use crate::platform::{FileOwners, Holders};
     use serde_json::json;
@@ -1331,6 +1401,7 @@ mod tests {
                 messages: vec![prompt()],
                 in_flight: None,
                 context: None,
+                run: None,
             },
         );
         let cli = cli(&f.home);
@@ -1511,6 +1582,7 @@ mod tests {
                 messages: vec![prompt()],
                 in_flight: None,
                 context: None,
+                run: None,
             },
         );
         let cli = cli(&f.home);
@@ -1554,6 +1626,7 @@ mod tests {
                 messages: vec![prompt()],
                 in_flight: None,
                 context: None,
+                run: None,
             },
         );
     }
@@ -1692,6 +1765,7 @@ mod tests {
                     messages: vec![system.clone(), prompt(), answer("synthetic-model-high")],
                     in_flight: None,
                     context: Some((12_800, 256_000)),
+                    run: None,
                 },
                 vec![record("user"), record("assistant"), ended.clone()],
                 Some("synthetic-model-high"),
@@ -1707,6 +1781,7 @@ mod tests {
                     ],
                     in_flight: Some(answer("synthetic-model-low")),
                     context: Some((13_400, 256_000)),
+                    run: None,
                 },
                 vec![
                     record("user"),
@@ -1722,6 +1797,7 @@ mod tests {
                     messages: vec![system.clone(), prompt()],
                     in_flight: None,
                     context: None,
+                    run: None,
                 },
                 Vec::new(),
                 None,
@@ -1738,7 +1814,7 @@ mod tests {
                 let row = &result.agents[0];
                 assert_eq!(
                     (row.activity, row.activity_source.as_str()),
-                    (Activity::Unknown, TURN_STATE)
+                    (Activity::Unknown, TURN_OPEN)
                 );
                 assert_eq!(row.model.as_deref(), model);
                 assert_eq!(row.usage.context_tokens, chat.context.map(|(used, _)| used));
@@ -1751,6 +1827,7 @@ mod tests {
                 messages: vec![prompt(), answer("synthetic-model-high")],
                 in_flight: None,
                 context: Some((12_800, 256_000)),
+                run: None,
             },
         );
         let (result, _) = f.pass(&mut collector, processes, &holds);
@@ -1778,6 +1855,56 @@ mod tests {
                 .any(|v| v.status == VerdictStatus::Shown
                     && v.row_id.as_deref() == Some(row.id.as_str()))
         );
+    }
+
+    /// A turn that was stopped leaves its run as it was, and a prompt is stored
+    /// before the root moves: neither shows as idle, nor as working.
+    #[test]
+    fn a_chat_is_idle_once_its_newest_turn_has_a_recorded_end() {
+        const START: u64 = 1_000;
+        let f = Fixture::new();
+        a_chat(&f, CHAT);
+        let cli = cli(&f.home);
+        assert_eq!(cli.started_at_ms, START);
+        let mut collector = CursorCollector::new();
+        let (running, over) = (1, [2, 3, 4]);
+        let mut state = |status, ended_ms, prompted| {
+            let chat = Chat {
+                messages: vec![prompt(), answer("synthetic-model-high")],
+                in_flight: None,
+                context: None,
+                run: Some(Run {
+                    status,
+                    ended_ms,
+                    prompted,
+                }),
+            };
+            f.store(CHAT, &chat);
+            let (result, _) = f.pass(
+                &mut collector,
+                std::slice::from_ref(&cli),
+                &[(CHAT, cli.key)],
+            );
+            let row = &result.agents[0];
+            (row.activity, row.activity_since_ms, row.last_activity_ms)
+        };
+        for status in over {
+            let idle = |since| (Activity::Idle, Some(since), Some(5_000));
+            assert_eq!(state(status, Some(5_000), false), idle(5_000));
+        }
+        // The chat a process resumed was idle before the process began.
+        let resumed = (Activity::Idle, Some(START), Some(500));
+        assert_eq!(state(2, Some(500), false), resumed);
+        let unknown = (Activity::Unknown, None, None);
+        for (status, ended_ms, prompted) in [
+            (running, None, false),
+            (2, Some(5_000), true),
+            (2, None, false),
+            (0, Some(5_000), false),
+            (9, Some(5_000), false),
+        ] {
+            assert_eq!(state(status, ended_ms, prompted), unknown, "{status}");
+        }
     }
 
     /// Asserts that nothing a pass says claims to have seen everything: that
@@ -1831,7 +1958,7 @@ mod tests {
             let row = result.agents.iter().find(|row| row.owner == a.key).unwrap();
             assert_eq!(
                 (row.activity, row.activity_source.as_str()),
-                (Activity::Unknown, TURN_STATE)
+                (Activity::Unknown, TURN_OPEN)
             );
             assert_eq!(
                 row.notes.iter().any(|n| n == note),
@@ -2079,6 +2206,7 @@ mod tests {
                 messages: vec![prompt(), answer("synthetic-model")],
                 in_flight: None,
                 context: Some((12_800, 256_000)),
+                run: None,
             },
         );
         let store = f.dir(BUCKET, CHAT).join("store.db");
@@ -2113,6 +2241,7 @@ mod tests {
                 messages: vec![prompt(), answer("synthetic-model-old"), prompt(), large],
                 in_flight: None,
                 context: None,
+                run: None,
             },
         );
         let row = first_row(&f, CHAT);
@@ -2596,6 +2725,7 @@ mod tests {
             messages: vec![prompt()],
             in_flight: None,
             context: None,
+            run: None,
         };
         for id in [CHAT, OTHER] {
             f.meta(id, None, false);

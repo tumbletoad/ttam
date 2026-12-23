@@ -50,7 +50,7 @@ program before it is claimed.
 | Antigravity plan usage | Windows, agy 1.5.14, a personal sign-in | a business sign-in, a token file on Linux |
 | Antigravity sessions | Windows, agy 1.5.14, the CLI in print mode and `agy acp` driven by a script; macOS, agy 1.5.25, the CLI in print mode with a shell tool call | the interactive CLI, a T3 Code session, a subagent, the approval wait, `agy acp` on macOS, Linux |
 | Cursor plan usage | Windows, CLI 2026.11.22, a free account | its sign-in on Linux (read in the CLI's bundle only) |
-| Cursor sessions | Windows, CLI 2026.11.22, interactive, two prompts without tools on Auto; macOS, CLI 2026.12.04, print mode with a shell tool call | the approval wait, a subagent, the ACP mode, a chat resumed after a forced stop, the interactive CLI on macOS, Linux |
+| Cursor sessions | Windows, CLI 2026.12.15, print mode and interactive, with a shell tool call, an approval wait and Ctrl+C; macOS, CLI 2026.12.04, print mode with a shell tool call | a turn that failed, a subagent, the ACP mode, a chat resumed after a forced stop, the interactive CLI on macOS, Linux |
 | Grok plan usage | Windows, Grok CLI 1.0.92, a free account with one weekly period | a paid plan, a monthly or other period, several products, a reached limit, Linux |
 | Grok sessions | Windows, Grok CLI 1.0.92: the TUI and `agent stdio` by hand, with a tool call and an approval wait; the folders of single-turn ACP sessions T3 Code started; a live T3 Code session with auto-approved tool calls; macOS, Grok CLI 1.0.104, headless `grok -p` with a shell tool call | an approval in a T3 Code session, subagents (documented as `<id>/subagents/`), compaction, a larger window chosen with `/context`, a resumed session, leader mode, the long-name `.cwd` folder, the TUI and `agent stdio` on macOS, Linux |
 
@@ -69,9 +69,8 @@ program before it is claimed.
 
 ## Waiting for something
 
-- **Cursor working and idle state.** Rows stay without a state, because the CLI leaves nothing
-  that proves one. This waits for a Cursor CLI that writes its turn record (`last_run`,
-  `turn_timings`).
+- **Cursor's working state.** A chat shows as idle or unknown, because the CLI records the end of a
+  turn and not that Ctrl+C stopped one. This waits for a Cursor CLI that records it.
 - **Sign-ins in a Linux keyring.** Antigravity's default home and the Cursor CLI on Linux keep
   their sign-in in the Secret Service, which TTAM does not read, so their usage is unavailable
   there. This waits for a Linux machine with these installs to qualify on.
