@@ -7,10 +7,10 @@ use ttam_core::model::Helper;
 
 const READINGS: usize = 12;
 
-/// `⠹ working 26m`.
-const STATE: usize = 13;
+/// `◆ waiting 100d`.
+const AGENTS: usize = 14;
 
-/// Hosts idle for this long are added up in the title.
+/// Hosts whose agents have been idle for this long are added up in the title.
 const LONG_IDLE_MS: u64 = 3_600_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,13 +56,13 @@ struct Process<'a> {
     source: Source<'a>,
 }
 
-/// What the agents of one process do together: what the busiest does, so a
-/// host is idle only where each of them is.
+/// What the agents that a process has now do together: one that waits for you
+/// comes first and then the busiest, so they are idle only where each is.
 #[derive(Clone, Copy)]
 struct HostState {
     shown: Shown,
-    /// How long it has been so, where that is known. A busy host may have
-    /// been longer, by a turn that has ended since.
+    /// How long that has been so, where it is known. The process may have
+    /// been busy since, with an agent that it no longer has.
     lasted: Option<u64>,
 }
 
@@ -73,9 +73,9 @@ impl HostState {
             Shown::Suspended => 1,
             Shown::Quiet => 2,
             Shown::Unknown => 3,
-            Shown::Waiting => 4,
-            Shown::Shell => 5,
-            Shown::Working => 6,
+            Shown::Shell => 4,
+            Shown::Working => 5,
+            Shown::Waiting => 6,
         };
         let lasted = match busy(self).cmp(&busy(other)) {
             Ordering::Less => return other,
@@ -92,13 +92,13 @@ impl HostState {
         self.shown == Shown::Idle && self.lasted >= Some(LONG_IDLE_MS)
     }
 
-    /// As in STATE, and how long an idle host has been so.
+    /// As in STATE of the table, and how long idle ones have been so.
     fn segs(self, t: Theme) -> Vec<Seg> {
         let style = t.s(self.shown.role());
         let word = self.shown.label();
         let dated = !matches!(self.shown, Shown::Quiet | Shown::Suspended);
         let lasted = self.lasted.filter(|_| dated).map(state_age);
-        let (lasted, cells) = (lasted.unwrap_or_default(), STATE - 2 - tw(word));
+        let (lasted, cells) = (lasted.unwrap_or_default(), AGENTS - 2 - tw(word));
         let text = format!("{} {word}{lasted:>cells$}", self.shown.glyph());
         vec![seg(text, style)]
     }
@@ -168,9 +168,13 @@ impl Process<'_> {
 }
 
 fn processes<'a>(view: &View<'a>) -> Vec<Process<'a>> {
+    let at_ms = view.at_ms.max(view.s.captured_at_ms);
     let mut states = HashMap::<ProcessKey, HostState>::new();
     for (agent, &shown) in view.s.agents.iter().zip(&view.shown) {
-        let lasted = lasted(view.s, agent, view.at_ms);
+        // A session that was resumed can have gone idle before it started here.
+        let started = agent.started_at_ms.unwrap_or(0);
+        let since = agent.activity_since_ms.map(|since| since.max(started));
+        let lasted = since.map(|since| at_ms.saturating_sub(since));
         let state = HostState { shown, lasted };
         states
             .entry(agent.owner)
@@ -216,7 +220,7 @@ enum Column {
     Recent,
     Peak,
     Pid,
-    State,
+    Agents,
     App,
     Name,
 }
@@ -284,10 +288,11 @@ impl Table {
         let name_min = 17;
         let recent = if hosts { take(READINGS, name_min) } else { 0 };
         let app = take(app, name_min);
-        let state = if hosts { take(STATE, name_min) } else { 0 };
+        // The names that this column would cut say more than it does.
+        let agents = if hosts { take(AGENTS, 21) } else { 0 };
         // Widen gaps only after the last column arrives. Otherwise every
         // added column can pull the previous ones back to the left.
-        let last = if hosts { state } else { app };
+        let last = if hosts { agents } else { app };
         let gap = if last > 0 && free >= name_min + gaps {
             free -= gaps;
             2
@@ -306,7 +311,7 @@ impl Table {
             (Column::Recent, recent),
             (Column::Peak, peak),
             (Column::Pid, pid),
-            (Column::State, state),
+            (Column::Agents, agents),
             (Column::App, app),
             (Column::Name, free),
         ];
@@ -332,7 +337,7 @@ impl Table {
                 line.push(Span::raw(" ".repeat(self.gap)));
             }
             let align = match col {
-                Column::State | Column::App | Column::Name => Align::Left,
+                Column::Agents | Column::App | Column::Name => Align::Left,
                 _ => Align::Right,
             };
             let cells = match process {
@@ -358,7 +363,7 @@ impl Table {
             Column::Recent => "RECENT CPU",
             Column::Peak => "PEAK CPU",
             Column::Pid => "PID",
-            Column::State => "STATE",
+            Column::Agents => "AGENTS",
             Column::App => "PROVIDER",
             Column::Name if width < 4 => "",
             Column::Name if width < 7 => "NAME",
@@ -402,7 +407,7 @@ impl Table {
                 t.s(Role::Dim),
             ),
             Column::Pid => seg(p.key.pid.to_string(), t.s(Role::Subtle)),
-            Column::State => return p.state.map_or_else(Vec::new, |state| state.segs(t)),
+            Column::Agents => return p.state.map_or_else(Vec::new, |state| state.segs(t)),
             Column::App => seg(p.provider().map_or("—", Provider::label), t.s(tone)),
             Column::Name => return p.name(width, ctx),
         };
@@ -477,7 +482,7 @@ pub(super) fn draw(
         if show_totals {
             title.push(seg(totals, t.s(Role::Dim)));
             let hosts = plural(idle, "host", "hosts");
-            let idles = format!(" · idle over 1h: {hosts}, {}", bytes(idle_mem));
+            let idles = format!(" · agents idle over 1h: {hosts}, {}", bytes(idle_mem));
             if idle > 0 && tw(&idles) <= room {
                 title.push(seg(idles, t.s(Role::Dim)));
             }

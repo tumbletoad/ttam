@@ -15718,24 +15718,29 @@ mod tests {
         assert_eq!(text(&render(&s, &mut state, 120, 44)), original);
     }
 
-    /// A host is idle only where all its agents are, and since the last of
-    /// them was. What the long idle ones hold is added up.
+    /// A host says what the agents it has now do together, and is idle only
+    /// where each of them is. What the long idle ones hold is added up.
     #[test]
-    fn resources_say_what_each_host_does() {
+    fn resources_say_what_each_hosts_agents_do() {
+        const HOUR: u64 = 3_600_000;
         let mut s = demo();
         let panel = |s: &Snapshot| {
             let mut state = UiState::new();
             key(&mut state, s, KeyCode::Char('R'));
             resources_text(s, &mut state, 140, 44)
         };
-        let state = |panel: &str, pid: &str| {
-            let line = panel.lines().find(|line| line.contains(pid));
-            let (_, rest) = line.unwrap().split_once(pid).unwrap();
-            let words = rest.split_whitespace().take(3);
-            words.collect::<Vec<_>>().join(" ")
+        let shows = |s: &Snapshot, hosts: &[(&str, &str)], idle: &str| {
+            let panel = panel(s);
+            for (pid, said) in hosts {
+                let line = panel.lines().find(|line| line.contains(pid));
+                let (_, rest) = line.unwrap().split_once(pid).unwrap();
+                let words: Vec<_> = rest.split_whitespace().take(3).collect();
+                assert_eq!(words.join(" "), *said, "{panel}");
+            }
+            let sum = format!("· agents idle over 1h: {idle}");
+            assert!(panel.contains(&sum), "{panel}");
         };
-        let shown = panel(&s);
-        for (pid, said) in [
+        let hosts = [
             ("3812 ", "○ idle 12h"),
             // It works itself, and so do two of its subagents.
             ("41230 ", "⠹ working 26m"),
@@ -15743,28 +15748,43 @@ mod tests {
             // Three threads: an unknown, an idle and a busy one.
             ("7700 ", "❯ shell 3m"),
             ("7802 ", "Codex helper ·"),
-        ] {
-            assert_eq!(state(&shown, pid), said, "{shown}");
-        }
-        assert!(shown.contains("idle over 1h: 1 host, 380M"), "{shown}");
+        ];
+        shows(&s, &hosts, "1 host, 380M");
 
-        let hour = 3_600_000;
-        let threads = |s: &mut Snapshot, since: [Option<u64>; 3]| {
+        let threads = |s: &mut Snapshot, states: [(Activity, Option<u64>); 3]| {
             let hosted = s.agents.iter_mut().filter(|a| a.owner.pid == 7700);
-            for (agent, since) in hosted.zip(since) {
-                agent.activity = Activity::Idle;
-                agent.activity_since_ms = since.map(|hours| NOW - hours * hour);
+            for (agent, (activity, ago)) in hosted.zip(states) {
+                agent.activity = activity;
+                agent.activity_since_ms = ago.map(|ago| NOW - ago);
+                agent.started_at_ms = Some(NOW - 24 * HOUR);
             }
         };
-        threads(&mut s, [Some(5), Some(2), Some(9)]);
-        let shown = panel(&s);
-        assert_eq!(state(&shown, "7700 "), "○ idle 2h", "{shown}");
-        assert!(shown.contains("idle over 1h: 2 hosts, 720M"), "{shown}");
+        let idle = |ago: Option<u64>| (Activity::Idle, ago);
+        let long = idle(Some(5 * HOUR));
+        // One that waits for you shows, whatever the others do.
+        let waits = (Activity::Waiting, Some(60_000));
+        threads(&mut s, [long, waits, (Activity::Working, Some(HOUR))]);
+        shows(&s, &[("7700 ", "◆ waiting 1m")], "1 host, 380M");
+        threads(&mut s, [long, idle(Some(HOUR)), idle(Some(9 * HOUR))]);
+        shows(&s, &[("7700 ", "○ idle 1h")], "2 hosts, 720M");
+        threads(&mut s, [long, idle(Some(HOUR - 1)), long]);
+        shows(&s, &[("7700 ", "○ idle 59m")], "1 host, 380M");
         // Any of them can have gone idle just now.
-        threads(&mut s, [Some(5), None, Some(9)]);
-        let shown = panel(&s);
-        assert_eq!(state(&shown, "7700 "), "○ idle Codex", "{shown}");
-        assert!(shown.contains("idle over 1h: 1 host, 380M"), "{shown}");
+        threads(&mut s, [long, idle(None), long]);
+        shows(&s, &[("7700 ", "○ idle Codex")], "1 host, 380M");
+        // It was resumed here a minute ago, long after its last turn.
+        threads(&mut s, [long; 3]);
+        s.agents.iter_mut().for_each(|agent| {
+            if agent.owner.pid == 7700 {
+                agent.started_at_ms = Some(NOW - 60_000);
+            }
+        });
+        shows(&s, &[("7700 ", "○ idle 1m")], "1 host, 380M");
+        threads(&mut s, [(Activity::Waiting, Some(2_400 * HOUR)); 3]);
+        s.agents
+            .iter_mut()
+            .for_each(|agent| agent.started_at_ms = None);
+        shows(&s, &[("7700 ", "◆ waiting 100d")], "1 host, 380M");
     }
 
     #[test]
@@ -15848,7 +15868,7 @@ mod tests {
                 "RECENT CPU",
                 "PROVIDER",
                 "PROCESS",
-                "STATE",
+                "AGENTS",
                 "CPU SHARE",
             ];
             let mut visible = HashSet::new();
