@@ -2,7 +2,7 @@
 // account with its head, a line per limit, the account's own reached limit,
 // its extras and a reason. The lines are as the terminal writes them before
 // it fits them to a block; app.css lays the blocks out in columns.
-import { age, blank, clean, fixed, seg, trim } from "./cells.js";
+import { age, blank, clean, fixed, groupedDigits, seg, trim } from "./cells.js";
 import { byCodePoint, homeName, meter, providerOf, severity } from "./agents.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -230,12 +230,7 @@ export function creditBalance(text) {
   }
   const first = whole.findIndex((d) => d !== "0");
   const kept = whole.slice(first === -1 ? whole.length - 1 : first).join("");
-  const long = kept.length > 4;
-  let grouped = "";
-  Array.from(kept).forEach((c, index) => {
-    if (long && index > 0 && (kept.length - index) % 3 === 0) grouped += ",";
-    grouped += c;
-  });
+  const grouped = groupedDigits(kept);
   return !negative || kept === "0" ? grouped : `-${grouped}`;
 }
 
