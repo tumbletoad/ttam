@@ -2328,6 +2328,7 @@ fn session_agent(home: &Home, root: &Root, started: u64, evidence: &str) -> Agen
         },
         activity_source: "unknown".into(),
         activity_since_ms: None,
+        timeline: Vec::new(),
         evidence: evidence.into(),
         project: root
             .registration

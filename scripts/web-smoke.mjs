@@ -748,7 +748,7 @@ const AGENTS_ROOM = `(() => {
   return short.length === 0 ? "ok" : short.slice(0, 4).join(" | ");
 })()`;
 
-/** PLAN at a desktop's and a phone's width; the page with the longest values, an unusable sign-in, the wrapped bar, a reordered refresh and HELPERS on a phone; shots with `dir`. */
+/** PLAN at a desktop's and a phone's width; the page with the longest values, an unusable sign-in, the wrapped bar, a reordered refresh, and TIMELINE and HELPERS on a phone; shots with `dir`. */
 async function changed(tab, dir) {
   for (const [width, height] of [
     [1440, 900],
@@ -830,7 +830,41 @@ async function changed(tab, dir) {
   check((await evaluate(tab, FOCUSED)) === moved && (await evaluate(tab, order)) === before, "and so does the refresh that moves it back");
   await evaluate(tab, `document.activeElement?.blur()`);
 
-  await resize(tab, 390, 844);
+  // TIMELINE opens and closes by its key. Each strip is whole beside its
+  // totals, as long as the pane has room for, and a group's line leaves none
+  // of a narrow pane's cells to columns that are not there.
+  const open = `document.getElementById("timeline").checkVisibility()`;
+  check(!(await evaluate(tab, open)) && (await evaluate(tab, `document.querySelectorAll("#timeline tr").length`)) === 0, "TIMELINE is only its title until it is asked for");
+  await press(tab, "t");
+  check((await evaluate(tab, open)) && (await evaluate(tab, `document.activeElement.id`)) === "timeline-head", "t opens TIMELINE with the focus on it");
+  await press(tab, "t");
+  check(!(await evaluate(tab, open)) && (await evaluate(tab, `document.activeElement === document.body`)), "and t closes it with the focus where it was");
+  await press(tab, "t");
+  const read = `[${open}, document.getElementById("help").checkVisibility(), document.activeElement.id, Math.round(scrollY)].join()`;
+  const timeline = await evaluate(tab, read);
+  await press(tab, "?");
+  check((await evaluate(tab, read)).startsWith("true,true,help-head,"), "? opens HELP over it");
+  await press(tab, "Escape");
+  check((await evaluate(tab, read)) === timeline && timeline.startsWith("true,false,timeline-head,"), `and Escape goes back to it (${timeline}, ${await evaluate(tab, read)})`);
+  const strips = `[...document.querySelectorAll("#timeline .t-row .t-strip")].map((c) => { const form = [...c.querySelectorAll(".long, .full, .short")].find((f) => f.checkVisibility()); return c.scrollWidth > c.clientWidth + 1 ? "cut" : form.textContent.length; })`;
+  for (const [width, height, cells] of [
+    [1440, 900, 100],
+    [1024, 768, 60],
+    [320, 640, 20],
+    [390, 844, 20],
+  ]) {
+    await resize(tab, width, height);
+    const spare = await evaluate(tab, `(() => { const end = (e) => e.getBoundingClientRect().right; const cells = [...document.querySelectorAll("#timeline .t-row > *")].filter((c) => c.checkVisibility()); return Math.round(end(document.getElementById("timeline")) - Math.max(...cells.map(end))); })()`);
+    check(spare <= 1, `${width}px: TIMELINE's columns fill it (${spare} px left)`);
+    const drawn = await evaluate(tab, strips);
+    check(drawn.length > 0 && drawn.every((/** @type {any} */ n) => n === cells), `${width}px: TIMELINE draws each row's hour whole in ${cells} cells (${[...new Set(drawn)].join(" ")})`);
+    if (dir !== undefined) {
+      await evaluate(tab, `document.getElementById("timeline-pane").scrollIntoView()`);
+      await capture(tab, join(dir, `web-dark-${width}x${height}-timeline.png`));
+      await evaluate(tab, `window.scrollTo(0, 0)`);
+    }
+  }
+
   const cut = await evaluate(tab, `[...document.querySelectorAll("#helpers td")].filter((c) => c.scrollWidth > c.clientWidth + 1).length`);
   check(cut === 0, `390px: HELPERS wraps its labels and details rather than cut them (${cut} cut)`);
   if (dir !== undefined) {
