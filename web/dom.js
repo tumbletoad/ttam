@@ -78,6 +78,13 @@ function setData(node, name, value) {
   else node.dataset[name] = value;
 }
 
+/** @param {HTMLElement} node @param {string} name @param {string | null} value */
+function setAttribute(node, name, value) {
+  if (node.getAttribute(name) === value) return;
+  if (value === null) node.removeAttribute(name);
+  else node.setAttribute(name, value);
+}
+
 /** @param {HTMLElement} node @param {boolean} hidden */
 function setHidden(node, hidden) {
   if (node.hidden !== hidden) node.hidden = hidden;
@@ -399,13 +406,13 @@ export function createDom(doc, at) {
       const node = line(row.key, row.kind, cellsOf(row, ids));
       setData(node, "provider", row.provider);
       if (row.kind === "agent") {
-        setData(node, "rowId", row.row_id);
+        // A row that only shows where a match belongs is not one to choose.
+        setData(node, "rowId", row.found ? row.row_id : null);
         setData(node, "state", row.shown);
         const chosen = selection.chosen === row.row_id;
         setData(node, "chosen", chosen ? "" : null);
-        if (node.getAttribute("aria-selected") !== String(chosen)) node.setAttribute("aria-selected", String(chosen));
-        const tab = row.row_id === stop ? "0" : "-1";
-        if (node.getAttribute("tabindex") !== tab) node.setAttribute("tabindex", tab);
+        setAttribute(node, "aria-selected", row.found ? String(chosen) : null);
+        setAttribute(node, "tabindex", !row.found ? null : row.row_id === stop ? "0" : "-1");
       }
       children.push({ key: row.key, said: "", make: () => node });
     }

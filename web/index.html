@@ -28,6 +28,12 @@
 </section>
 <section id="agents-pane" class="pane" aria-labelledby="agents-heading" hidden>
 <h2 id="agents-heading" class="visually-hidden">Agents</h2>
+<div id="filter-bar" class="card-title" role="search">
+<label for="filter"><span aria-hidden="true">/</span><span class="visually-hidden">Filter sessions</span></label>
+<input id="filter" type="text" placeholder="filter" maxlength="256" autocomplete="off" autocapitalize="none" spellcheck="false" aria-controls="agents">
+<button id="filter-clear" type="button" aria-label="Clear the filter" hidden>×</button>
+<span id="filter-found" role="status"></span>
+</div>
 <p id="agents-hint" class="visually-hidden">Arrow keys move between sessions, Enter or Space shows or hides a session's details, Escape closes them.</p>
 <div id="agents" role="grid" aria-readonly="true" aria-labelledby="agents-heading" aria-describedby="agents-hint"></div>
 </section>

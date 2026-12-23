@@ -31,6 +31,7 @@ function pausesOf(table, end) {
   for (const line of table.lines) {
     if (line.kind !== "agent") continue;
     const { index } = line.row;
+    if (table.parentsOnly.has(index)) continue;
     const agent = /** @type {Agent} */ (table.snapshot.agents[index]);
     for (const { shown, since, from, to, next } of stretchesOf(agent, end)) {
       if (shown !== "waiting" && shown !== "suspended") continue;
@@ -79,7 +80,7 @@ export function pausesPane(table, setup, open = true) {
   // What a pass read holds for that pass, however old it is by now.
   const end = snapshot.captured_at_ms;
   const pauses = pausesOf(table, end);
-  const title = cardTitle("PAUSES", "the last hour");
+  const title = cardTitle("PAUSES", `the last hour${table.filtered ? " · filtered" : ""}`);
   if (pauses.length === 0) return { title, head: [seg("No pauses recorded", "dim")], rows: [] };
   const waits = pauses.filter(({ waits }) => waits).length;
   const stops = pauses.length - waits;

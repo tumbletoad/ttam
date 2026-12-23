@@ -279,7 +279,50 @@ main {
    narrows give way down to the narrowest width their cells allow, and the
    browser cuts their text. A column with no cell shown takes no room. */
 #agents-pane {
+  scroll-margin-block-start: 1lh;
+  padding-block-start: 0.25lh;
   container: agents / inline-size;
+}
+
+/* The filter, in the pane's border as a card's title is. Its room grows
+   once it is in use. */
+#filter-bar {
+  display: flex;
+  gap: 1ch;
+  color: var(--fg-dim);
+}
+
+#filter {
+  width: 6ch;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-bright);
+  font: inherit;
+  outline: none;
+}
+
+#filter:is(:focus, :not(:placeholder-shown)) {
+  width: 24ch;
+}
+
+#filter::placeholder {
+  color: var(--fg-dim);
+  opacity: 1;
+}
+
+#filter-bar:has(:focus-visible) {
+  outline: 2px dashed var(--fg-accent);
+}
+
+#filter-clear {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-text);
+  font: inherit;
+  cursor: pointer;
 }
 
 #agents {
@@ -363,7 +406,9 @@ main {
 .c-cpu { grid-column: cpu; }
 .c-mem { grid-column: mem; }
 .c-pid { grid-column: pid; }
-.c-all { grid-column: state / end; padding-inline-start: 0; color: var(--fg-dim); }
+/* What stands in place of the rows. It wraps in the columns' room and sizes
+   none of them: a filter can be long. */
+.c-all { grid-column: state / end; contain: inline-size; padding-inline-start: 0; color: var(--fg-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* A group's line and a shared host's: the title from the start, the
    group's usage 3 cells after it, the host's label just before its CPU,
