@@ -11195,6 +11195,31 @@ mod tests {
         assert_eq!(from, [118, 129, 154, 129]);
     }
 
+    /// Nor do they cut a name with nothing after it.
+    #[test]
+    fn a_groups_totals_leave_a_long_name_whole() {
+        let mut s = ttam_core::demo::wide_at(NOW);
+        let name = format!("codex-{}", ["integration"; 7].join("-"));
+        s.account_usage.clear();
+        for agent in &mut s.agents {
+            if agent.profile == "codex-personal" {
+                agent.profile = name.clone();
+            }
+        }
+        let shown = (110..=180).filter(|&width| {
+            let mut state = UiState::new();
+            state.timeline = true;
+            state.filter = "garden".into();
+            let frame = lines(&render(&s, &mut state, width, 30));
+            let line = frame.iter().find(|line| line.contains("CODEX · codex-"));
+            let line = line.unwrap();
+            let totals = line.contains(" 10m ");
+            assert!(!totals || line.contains(&name), "{width}: {line}");
+            totals
+        });
+        assert!((1..70).contains(&shown.count()));
+    }
+
     /// The usage stands beside a shared host's label, which keeps its place
     /// or goes.
     #[test]
