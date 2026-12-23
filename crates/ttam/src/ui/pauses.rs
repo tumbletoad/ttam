@@ -119,9 +119,14 @@ impl List {
             let page = format!(" {count}/{count}");
             room = room.min(usize::from(rect.width).saturating_sub(page.len()));
         }
+        let short = if filter.is_empty() {
+            "PAUSES 1h Tab"
+        } else {
+            "PAUSES 1h /... Tab"
+        };
         let name = if room >= 34 && filter.is_empty() {
             "PAUSES · last hour"
-        } else if room >= "PAUSES 1h Tab".len() + if filter.is_empty() { 0 } else { 5 } {
+        } else if room >= short.len() {
             "PAUSES 1h"
         } else {
             "PAUSES"
@@ -158,6 +163,7 @@ impl List {
             hints.push(seg(" · longest first", t.s(Role::Dim)));
         }
         ScrollTitle::History(Heading {
+            room,
             label,
             target: "events",
             hints,
@@ -169,19 +175,25 @@ pub(super) fn events_title(width: u16, count: usize, t: Theme) -> ScrollTitle {
     let room = usize::from(panel_table_width(width));
     let order = format!("{count} newest first");
     let close = " · E closes";
-    let sep = if room < tw(&order) + tw(close) + tw("EVENTS · ") {
+    let full = tw("EVENTS · ") + tw(&order) + tw(close);
+    let sep = if (full - 2..full).contains(&room) {
         " "
     } else {
         " · "
     };
     ScrollTitle::History(Heading {
+        room,
         label: card_title(t, "EVENTS", None),
         target: "pauses",
-        hints: vec![seg(format!("{sep}{order}"), t.s(Role::Dim)), seg(close, t.s(Role::Dim))],
+        hints: vec![
+            seg(format!("{sep}{order}"), t.s(Role::Dim)),
+            seg(close, t.s(Role::Dim)),
+        ],
     })
 }
 
 pub(super) struct Heading {
+    room: usize,
     label: Vec<Seg>,
     target: &'static str,
     hints: Vec<Seg>,
@@ -194,7 +206,8 @@ fn tab_key(room: usize) -> &'static str {
 impl Heading {
     /// Keep the page switch beside the title when it fits. The left end of
     /// the lower border can carry it otherwise, clear of the scroll range.
-    pub(super) fn fit(self, room: usize, below: usize, t: Theme) -> (Vec<Seg>, Option<Line<'static>>) {
+    pub(super) fn fit(self, below: usize, t: Theme) -> (Vec<Seg>, Option<Line<'static>>) {
+        let room = self.room;
         let mut title = self.label;
         let key = tab_key(room);
         let target = format!(" {}", self.target);

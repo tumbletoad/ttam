@@ -7156,7 +7156,7 @@ fn scroll_area(
             let below = outer.map_or(0, |rect| {
                 usize::from(rect.width).saturating_sub(2 + note.as_ref().map_or(0, Line::width))
             });
-            let (title, switch) = heading.fit(usize::from(panel_table_width(body.width)), below, t);
+            let (title, switch) = heading.fit(below, t);
             bottom = switch;
             (title, true)
         }
@@ -13794,7 +13794,10 @@ mod tests {
         for (width, height) in [(32, 8), (20, 5), (60, 12)] {
             let frame = text(&render(&s, &mut state, width, height));
             let title = frame.lines().find(|l| l.contains("PAUSES")).expect(&frame);
-            assert!(title.contains("filtered") || title.contains(" /"), "{title}");
+            assert!(
+                title.contains("filtered") || title.contains(" /"),
+                "{title}"
+            );
             assert!(frame.contains("Tab"), "{frame}");
             if width == 20 {
                 assert!(title.contains("1/2"), "{title}");
@@ -13815,7 +13818,10 @@ mod tests {
                 key(&mut state, &s, position);
                 let frame = text(&render(&s, &mut state, width, 8));
                 assert!(frame.contains("22 newest first"), "{frame}");
-                assert!(frame.contains("Tab pauses") && frame.contains("of 22"), "{frame}");
+                assert!(
+                    frame.contains("Tab pauses") && frame.contains("of 22"),
+                    "{frame}"
+                );
                 if width >= 40 {
                     assert!(frame.contains("E closes"), "{frame}");
                 }
