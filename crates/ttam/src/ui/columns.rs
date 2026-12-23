@@ -1,8 +1,13 @@
 //! Column widths and placement for the AGENTS table.
 
 use super::{
+    GAP, ViewContext,
     project::{Folders, paths},
-    *,
+    table::{agent_name_text, model_text},
+    text::{AGE_MIN, age_cells, clean, state_age, tool_label, tw},
+    timeline,
+    tree::{AgentRow, tree_prefix},
+    view::{Owned, Row, View},
 };
 
 const AGENT_BASE: usize = 22;

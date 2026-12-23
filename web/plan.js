@@ -134,7 +134,7 @@ function limitLabel(account, window) {
 /**
  * The providers whose accounts have a five-hour and a weekly limit, which
  * show as unknown while one is missing. The "every provider" case of
- * cells.json fails when a provider's rule here and in crates/ttam/src/ui.rs differ.
+ * cells.json fails when a provider's rule here and in crates/ttam/src/ui/plan.rs differ.
  */
 const ACCOUNT_WIDE = new Set(["claude", "codex"]);
 
@@ -196,7 +196,7 @@ function limitText(reason) {
 }
 
 /**
- * A credit balance as the terminal shows it (crates/ttam/src/ui.rs, credit_balance): a
+ * A credit balance as the terminal shows it (crates/ttam/src/ui/plan.rs, credit_balance): a
  * number rounded half away from zero on its written digits, with thousands
  * separators from five digits; anything else as the provider wrote it.
  * @param {string} text

@@ -1,7 +1,22 @@
 //! Browse full DETAILS in table order. Lines wrap differently even for two
 //! sessions on the same host, so follow a field by its section and label.
 
-use super::*;
+use super::{
+    ViewContext,
+    dashboard::{bottom_note, card_title, panel_body},
+    panels::{ScrollTitle, draw_scroll_panel, panel_rects, panel_table_width},
+    session::{detail_sections, wrapped_field},
+    state::{PanelScroll, Scroll, UiState},
+    text::{Seg, clean, seg, truncate, tw, width_of},
+    theme::{Role, Theme},
+    timeline,
+    view::View,
+};
+use ratatui::{
+    buffer::Buffer,
+    layout::{Rect, Size},
+    text::{Line, Span},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Place {

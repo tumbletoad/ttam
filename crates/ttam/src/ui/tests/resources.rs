@@ -1,0 +1,578 @@
+use super::*;
+
+fn resources_text(s: &Snapshot, state: &mut UiState, w: u16, h: u16) -> String {
+    let t = text(&render(s, state, w, h));
+    t.split_once("RESOURCES")
+        .unwrap_or_else(|| panic!("{t}"))
+        .1
+        .to_owned()
+}
+
+#[test]
+fn resources_rank_each_process_once_and_keep_the_dashboard_selection() {
+    let mut s = demo();
+    s.helpers[0].cpu_percent = Some(125.0);
+    let mut state = UiState::new();
+    select(&mut state, &s, "Garden planner");
+    state.filter = "garden".into();
+    let original = text(&render(&s, &mut state, 120, 44));
+    key(&mut state, &s, KeyCode::Char('R'));
+    let panel = resources_text(&s, &mut state, 120, 44);
+    assert!(
+        panel.contains("10 hosts") && panel.contains("5 helpers"),
+        "{panel}"
+    );
+    assert_eq!(panel.matches("7700").count(), 1, "{panel}");
+    assert!(
+        panel
+            .lines()
+            .any(|l| l.contains("7700") && l.contains("3 threads") && l.contains("340M")),
+        "{panel}"
+    );
+    let at = |t: &str, pid: &str| {
+        t.find(pid)
+            .unwrap_or_else(|| panic!("missing {pid} in {t}"))
+    };
+    assert!(at(&panel, "7802") < at(&panel, "41230"), "{panel}");
+    assert!(
+        panel
+            .lines()
+            .any(|l| l.contains("7802") && l.contains("helper") && l.contains("125%")),
+        "{panel}"
+    );
+    assert!(
+        panel
+            .lines()
+            .any(|l| l.contains("41230") && l.contains("23.4%") && l.contains("40.0%")),
+        "{panel}"
+    );
+    key(&mut state, &s, KeyCode::Tab);
+    let mem = resources_text(&s, &mut state, 120, 44);
+    assert!(at(&mem, "41230") < at(&mem, "7802"), "{mem}");
+    assert_eq!(
+        key(&mut state, &s, KeyCode::Char('x')),
+        InputResult::Ignored
+    );
+    key(&mut state, &s, KeyCode::Char('R'));
+    assert_eq!(text(&render(&s, &mut state, 120, 44)), original);
+}
+
+/// A host says what the agents it has now do together, and is idle only
+/// where each of them is. What the long idle ones hold is added up.
+#[test]
+fn resources_say_what_each_hosts_agents_do() {
+    const HOUR: u64 = 3_600_000;
+    let mut s = demo();
+    let panel = |s: &Snapshot| {
+        let mut state = UiState::new();
+        key(&mut state, s, KeyCode::Char('R'));
+        resources_text(s, &mut state, 140, 44)
+    };
+    let shows = |s: &Snapshot, hosts: &[(&str, &str)], idle: &str| {
+        let panel = panel(s);
+        for (pid, said) in hosts {
+            let line = panel.lines().find(|line| line.contains(pid));
+            let (_, rest) = line.unwrap().split_once(pid).unwrap();
+            let words: Vec<_> = rest.split_whitespace().take(3).collect();
+            assert_eq!(words.join(" "), *said, "{panel}");
+        }
+        let sum = format!("· agents idle over 1h: {idle}");
+        assert!(panel.contains(&sum), "{panel}");
+    };
+    let hosts = [
+        ("3812 ", "○ idle 12h"),
+        // It works itself, and so do two of its subagents.
+        ("41230 ", "⠹ working 26m"),
+        ("5120 ", "‖ suspended Claude"),
+        // Three threads: an unknown, an idle and a busy one.
+        ("7700 ", "❯ shell 3m"),
+        ("7802 ", "Codex helper ·"),
+    ];
+    shows(&s, &hosts, "1 host, 380M");
+
+    let threads = |s: &mut Snapshot, states: [(Activity, Option<u64>); 3]| {
+        let hosted = s.agents.iter_mut().filter(|a| a.owner.pid == 7700);
+        for (agent, (activity, ago)) in hosted.zip(states) {
+            agent.activity = activity;
+            agent.activity_since_ms = ago.map(|ago| NOW - ago);
+            agent.started_at_ms = Some(NOW - 24 * HOUR);
+        }
+    };
+    let idle = |ago: Option<u64>| (Activity::Idle, ago);
+    let long = idle(Some(5 * HOUR));
+    // One that waits for you shows, whatever the others do.
+    let waits = (Activity::Waiting, Some(60_000));
+    threads(&mut s, [long, waits, (Activity::Working, Some(HOUR))]);
+    shows(&s, &[("7700 ", "◆ waiting 1m")], "1 host, 380M");
+    threads(&mut s, [long, idle(Some(HOUR)), idle(Some(9 * HOUR))]);
+    shows(&s, &[("7700 ", "○ idle 1h")], "2 hosts, 720M");
+    threads(&mut s, [long, idle(Some(HOUR - 1)), long]);
+    shows(&s, &[("7700 ", "○ idle 59m")], "1 host, 380M");
+    // Any of them can have gone idle just now.
+    threads(&mut s, [long, idle(None), long]);
+    shows(&s, &[("7700 ", "○ idle Codex")], "1 host, 380M");
+    // It was resumed here a minute ago, long after its last turn.
+    threads(&mut s, [long; 3]);
+    s.agents.iter_mut().for_each(|agent| {
+        if agent.owner.pid == 7700 {
+            agent.started_at_ms = Some(NOW - 60_000);
+        }
+    });
+    shows(&s, &[("7700 ", "○ idle 1m")], "1 host, 380M");
+    threads(&mut s, [(Activity::Waiting, Some(2_400 * HOUR)); 3]);
+    s.agents
+        .iter_mut()
+        .for_each(|agent| agent.started_at_ms = None);
+    shows(&s, &[("7700 ", "◆ waiting 100d")], "1 host, 380M");
+}
+
+#[test]
+fn resources_keep_totals_in_snapshot_order_for_both_sorts() {
+    let mut s = demo();
+    for (i, host) in s.resources.iter_mut().enumerate() {
+        host.cpu_percent = Some([3.1, 3.1, 1.55].get(i).copied().unwrap_or(0.0));
+        host.rss_bytes = (i as u64 + 1) << 20;
+    }
+    for helper in &mut s.helpers {
+        helper.cpu_percent = Some(0.0);
+        helper.rss_bytes = 0;
+    }
+    // Adding these rates in reverse order would round 7.75 down to 7.7.
+    assert!(format_once(&s).contains("cpu 7.8% · mem 55M"));
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    for heading in ["CPU↓", "MEM↓", "CPU↓"] {
+        let panel = resources_text(&s, &mut state, 120, 44);
+        assert!(
+            panel.contains(heading) && panel.contains("CPU 7.8% · MEM 55M"),
+            "{panel}"
+        );
+        key(&mut state, &s, KeyCode::Tab);
+    }
+}
+
+#[test]
+fn resources_show_the_share_next_to_the_ranked_metric() {
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    for (sort, value, share) in [("CPU↓", "23.4%", "61%"), ("MEM↓", "412M", "13%")] {
+        let panel = resources_text(&s, &mut state, 40, 12);
+        let tokens = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let header = panel.lines().find(|line| line.contains(sort)).unwrap();
+        let process = panel.lines().find(|line| line.contains("41230")).unwrap();
+        assert!(
+            tokens(header).contains(&format!("{sort} SHARE")),
+            "{header}"
+        );
+        assert!(
+            tokens(process).contains(&format!("{value} {share}")),
+            "{process}"
+        );
+        key(&mut state, &s, KeyCode::Tab);
+    }
+}
+
+#[test]
+fn resources_leave_space_inside_the_frame_as_it_appears() {
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    for width in [24, 25, 26, 39, 40, 41] {
+        let panel = resources_text(&s, &mut state, width, 9);
+        let rows = panel.lines().filter(|l| l.trim().starts_with('│'));
+        assert_eq!(rows.clone().count(), 5);
+        for row in rows {
+            let row = row.trim();
+            assert!(
+                row.starts_with("│ ") && row.ends_with(" │"),
+                "{width}: {row}"
+            );
+        }
+    }
+}
+
+#[test]
+fn resources_keep_columns_as_the_table_widens() {
+    let mut wide = demo();
+    wide.helpers[0].owner.pid = 111_112;
+    for s in [&demo(), &wide] {
+        let mut state = UiState::new();
+        key(&mut state, s, KeyCode::Char('R'));
+        let names = [
+            "MEM",
+            "PID",
+            "SHARE",
+            "PEAK CPU",
+            "RECENT CPU",
+            "PROVIDER",
+            "PROCESS",
+            "AGENTS",
+            "CPU SHARE",
+        ];
+        let mut visible = HashSet::new();
+        let mut last_mem = 0;
+        for width in 20..=120 {
+            let panel = resources_text(s, &mut state, width, 12);
+            let heading = panel.lines().find(|line| line.contains("CPU↓")).unwrap();
+            let mem = tw(heading.split_once("MEM").unwrap().0);
+            assert!(mem >= last_mem, "MEM moved left at {width}: {heading}");
+            last_mem = mem;
+            for name in names {
+                if heading.contains(name) {
+                    visible.insert(name);
+                } else {
+                    assert!(
+                        !visible.contains(&name),
+                        "lost {name} at {width}: {heading}"
+                    );
+                }
+            }
+        }
+        assert_eq!(visible.len(), names.len());
+    }
+}
+
+#[test]
+fn resources_beside_agents_tell_long_names_apart_at_every_width() {
+    let mut s = demo();
+    let names = ["migration-rollout-EU", "migration-rollout-US"];
+    for (pid, name) in [41230, 3812].into_iter().zip(names) {
+        let session = s.agents.iter_mut().find(|agent| agent.owner.pid == pid);
+        session.unwrap().name = name.into();
+    }
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    let shows = |width| {
+        let panel = resources_text(&s, &mut state, width, 24);
+        let agents = panel.contains(" AGENTS ");
+        assert!(
+            !agents || names.iter().all(|name| panel.contains(name)),
+            "{panel}"
+        );
+        agents
+    };
+    assert_eq!((80..=140).map(shows).last(), Some(true));
+}
+
+#[test]
+fn resources_keep_counts_and_totals_across_the_border_transition() {
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    for height in [5, 6, 7] {
+        let counts = resources_text(&s, &mut state, 48, height);
+        assert!(
+            counts.contains("10 hosts") && counts.contains("5 helpers"),
+            "{counts}"
+        );
+        let totals = resources_text(&s, &mut state, 60, height);
+        assert!(
+            totals.contains("CPU 38.6%") && totals.contains("MEM 3.1G"),
+            "{totals}"
+        );
+    }
+    let wide = text(&render(&s, &mut state, 180, 44));
+    assert!(wide.lines().next().unwrap().contains("mem 2.5G"), "{wide}");
+    assert!(
+        wide.lines()
+            .any(|line| line.contains("10 hosts + 5 helpers") && line.contains("MEM 3.1G")),
+        "{wide}"
+    );
+}
+
+#[test]
+fn resources_keep_totals_beside_a_three_digit_page() {
+    let s = overflow_at(NOW, 95);
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    key(&mut state, &s, KeyCode::End);
+    for width in 65..=70 {
+        let panel = resources_text(&s, &mut state, width, 5);
+        let title = panel.lines().next().unwrap();
+        assert!(
+            title.contains("CPU ") && title.contains("MEM ") && title.contains("100/100"),
+            "{title}"
+        );
+    }
+}
+
+#[test]
+fn resources_keep_columns_when_a_taller_window_adds_a_border() {
+    let mut s = demo();
+    s.resources[0].cpu_percent = Some(125.0);
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    key(&mut state, &s, KeyCode::Tab);
+    for width in [24, 29, 34, 39, 40, 41, 46, 60, 75, 80, 90] {
+        let mut header = |height| {
+            resources_text(&s, &mut state, width, height)
+                .lines()
+                .find(|line| line.contains("MEM↓"))
+                .unwrap()
+                .trim_matches([' ', '│'])
+                .to_owned()
+        };
+        assert_eq!(header(6), header(7), "{width} columns");
+    }
+}
+
+#[test]
+fn resources_distinguish_a_trace_from_zero_in_totals_shares_and_peaks() {
+    let s = export::with_small_resources(demo());
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    let cpu = resources_text(&s, &mut state, 120, 44);
+    assert!(cpu.contains("CPU <0.1% · MEM <1K"), "{cpu}");
+    let host = cpu.lines().find(|line| line.contains("41230")).unwrap();
+    assert_eq!(host.matches("<0.1%").count(), 2, "{host}");
+    assert!(host.contains("100%") && host.contains("<1K"), "{host}");
+    let idle = cpu.lines().find(|line| line.contains("3812")).unwrap();
+    assert!(idle.contains("0.0%") && idle.contains("0M"), "{idle}");
+    let compact = resources_text(&s, &mut state, 20, 5);
+    assert!(
+        compact.contains("<0.1%") && compact.contains("<1K"),
+        "{compact}"
+    );
+    key(&mut state, &s, KeyCode::Tab);
+    let mem = resources_text(&s, &mut state, 120, 44);
+    assert!(
+        mem.lines()
+            .any(|line| line.contains("41230") && line.contains("<1K") && line.contains("100%")),
+        "{mem}"
+    );
+    let report = format_once(&s);
+    assert!(
+        report.contains("<0.1%") && report.contains("<1K"),
+        "{report}"
+    );
+}
+
+#[test]
+fn resources_keep_missing_cpu_distinct_from_zero_after_refresh() {
+    let mut s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    let before = resources_text(&s, &mut state, 120, 46);
+    assert!(before.find("41230").unwrap() < before.find("3812").unwrap());
+    assert!(
+        before.contains("CPU SHARE") && before.contains("CPU 38.6%"),
+        "{before}"
+    );
+    assert!(
+        before
+            .lines()
+            .any(|l| l.contains("41230") && l.contains("61%")),
+        "{before}"
+    );
+    s.resources[0].cpu_percent = None;
+    s.resources[0].cpu_history.clear();
+    state.reconcile(&s, NOW);
+    let after = resources_text(&s, &mut state, 120, 46);
+    assert!(after.contains("CPU —"), "{after}");
+    let columns = before
+        .lines()
+        .find(|line| line.contains("CPU SHARE"))
+        .unwrap();
+    assert!(after.lines().any(|line| line == columns), "{after}");
+    let first = resources_text(&export::without_cpu_rates(demo()), &mut state, 120, 46);
+    assert!(first.lines().any(|line| line == columns), "{first}");
+    assert!(
+        after.find("41230").unwrap() > after.find("3812").unwrap(),
+        "{after}"
+    );
+    assert!(
+        after
+            .lines()
+            .any(|l| l.contains("41230") && l.contains('—') && !l.contains("0.0%")),
+        "{after}"
+    );
+    assert!(
+        after
+            .lines()
+            .any(|l| l.contains("3812") && l.contains("0.0%") && l.contains('—')),
+        "{after}"
+    );
+    s.agents.clear();
+    s.resources.clear();
+    s.helpers.clear();
+    state.reconcile(&s, NOW);
+    let empty = resources_text(&s, &mut state, 60, 16);
+    assert!(empty.contains("No processes"), "{empty}");
+}
+
+#[test]
+fn resources_share_counts_helpers_and_peak_uses_only_recent_known_rates() {
+    let mut s = demo();
+    s.resources[0].cpu_history.insert(0, 900.0);
+    for r in &mut s.resources {
+        r.cpu_percent = Some(0.0);
+    }
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    let idle = resources_text(&s, &mut state, 120, 44);
+    assert!(
+        idle.contains("CPU 0.0%")
+            && idle.contains("CPU SHARE")
+            && idle
+                .lines()
+                .any(|l| l.contains("41230") && l.contains('—') && !l.contains(" 0%")),
+        "{idle}"
+    );
+    assert!(!idle.contains("900%") && idle.contains("40.0%"), "{idle}");
+
+    s.resources[0].cpu_percent = Some(0.2);
+    s.helpers[0].cpu_percent = Some(125.0);
+    let busy = resources_text(&s, &mut state, 120, 44);
+    assert!(busy.contains("CPU 125%"), "{busy}");
+    assert!(
+        busy.lines()
+            .any(|l| l.contains("7802") && l.contains(">99%")),
+        "{busy}"
+    );
+    assert!(
+        busy.lines()
+            .any(|l| l.contains("41230") && l.contains("<1%")),
+        "{busy}"
+    );
+    key(&mut state, &s, KeyCode::Tab);
+    let mem = resources_text(&s, &mut state, 120, 44);
+    assert!(mem.contains("MEM SHARE"), "{mem}");
+    assert!(
+        mem.lines()
+            .any(|l| l.contains("41230") && l.contains("13%")),
+        "{mem}"
+    );
+}
+
+#[test]
+fn resources_keep_headings_visible_and_sort_from_the_top() {
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    let panel = resources_text(&s, &mut state, 60, 9);
+    assert!(
+        panel.contains("CPU") && panel.contains("MEM") && panel.contains("41230"),
+        "{panel}"
+    );
+    key(&mut state, &s, KeyCode::End);
+    let bottom = resources_text(&s, &mut state, 60, 9);
+    assert!(
+        bottom.contains("CPU") && bottom.contains("MEM") && !bottom.contains("41230"),
+        "{bottom}"
+    );
+    key(&mut state, &s, KeyCode::Tab);
+    let top = resources_text(&s, &mut state, 60, 9);
+    assert!(top.contains("41230") && top.contains("412M"), "{top}");
+    key(&mut state, &s, KeyCode::Esc);
+    assert_eq!(state.panel, Panel::None);
+}
+
+#[test]
+fn resources_page_over_processes_without_counting_the_header() {
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    let page = |state: &mut UiState, range: &str| {
+        let view = resources_text(&s, state, 40, 9);
+        assert!(view.contains(range) && view.contains("PROCESS"), "{view}");
+        view
+    };
+    let first = page(&mut state, "1–4 of 15");
+    key(&mut state, &s, KeyCode::PageDown);
+    let second = page(&mut state, "4–7 of 15");
+    assert!(first.contains("5520") && second.contains("5520"));
+    key(&mut state, &s, KeyCode::PageUp);
+    assert_eq!(page(&mut state, "1–4 of 15"), first);
+    key(&mut state, &s, KeyCode::End);
+    key(&mut state, &s, KeyCode::Tab);
+    let by_mem = page(&mut state, "1–4 of 15");
+    assert!(by_mem.contains("MEM↓"), "{by_mem}");
+    key(&mut state, &s, KeyCode::End);
+    let last = resources_text(&s, &mut state, 20, 5);
+    assert!(last.contains("Tab") && last.contains("15/15"), "{last}");
+}
+
+#[test]
+fn shared_host_numbers_appear_once_and_totals_sum_owners() {
+    let s = demo();
+    let t = text(&render(&s, &mut UiState::new(), 200, 50));
+    assert_eq!(t.matches("340M").count(), 1, "host memory once\n{t}");
+    assert_eq!(
+        t.matches("↳ 7700").count(),
+        3,
+        "hosted threads point at their host\n{t}"
+    );
+    assert!(t.contains("host · 3 threads"), "{t}");
+    assert_eq!(
+        t.matches("412M").count(),
+        1,
+        "in-process children repeat nothing\n{t}"
+    );
+    // An agy acp server's session and its subagent share its process.
+    assert_eq!(t.matches("270M").count(), 1, "server memory once\n{t}");
+    assert!(t.contains("cpu 38.6%") && t.contains("mem 2.5G"), "{t}");
+    let cpu: f32 = s.resources.iter().filter_map(|r| r.cpu_percent).sum();
+    assert!((cpu - 38.6).abs() < 0.05);
+}
+
+#[test]
+fn an_unknown_cpu_rate_is_shown_as_unknown_never_as_zero() {
+    let s = export::without_cpu_rates(demo());
+    let once = format_once(&s);
+    assert!(once.contains("cpu — · mem"), "{once}");
+    assert!(!once.contains("cpu 0.0%"), "{once}");
+    let mut state = UiState::new();
+    let frame = text(&render(&s, &mut state, 160, 40));
+    assert!(frame.contains("cpu —"), "{frame}");
+    assert!(!frame.contains(" 0.0"), "{frame}");
+    // One process without a rate leaves the total unknown.
+    let mut one = demo();
+    one.resources[0].cpu_percent = None;
+    let frame = text(&render(&one, &mut UiState::new(), 160, 40));
+    assert!(frame.contains("cpu —"), "{frame}");
+}
+
+#[test]
+fn separate_child_process_resources_are_visible_once() {
+    let mut s = demo();
+    let child = s
+        .agents
+        .iter()
+        .position(|a| a.provider == Provider::Codex && a.parent_id.is_some())
+        .unwrap();
+    let owner = ProcessKey {
+        pid: 9999,
+        started: 1234,
+    };
+    s.agents[child].owner = owner;
+    s.resources.push(ResourceUsage {
+        owner,
+        cpu_percent: Some(12.0),
+        rss_bytes: 181 * 1024 * 1024,
+        cpu_history: vec![12.0],
+    });
+    assert!(matches!(
+        View::build(&s, "", NOW).owned(child),
+        Owned::Own(Some(_))
+    ));
+    let t = text(&render(&s, &mut UiState::new(), 200, 50));
+    assert_eq!(t.matches("181M").count(), 1, "{t}");
+    assert!(!t.contains("↳ 9999"), "{t}");
+    assert!(format_once(&s).contains("181M"));
+
+    let mut sibling = s.agents[child].clone();
+    sibling.id = "other-child-on-9999".into();
+    sibling.name = "Other child".into();
+    s.agents.push(sibling);
+    assert!(matches!(View::build(&s, "", NOW).owned(child), Owned::Hosted(p) if p == owner));
+    let t = text(&render(&s, &mut UiState::new(), 200, 50));
+    assert_eq!(t.matches("181M").count(), 1, "{t}");
+    assert_eq!(t.matches("↳ 9999").count(), 2, "{t}");
+    // Its own host line, under the group's first host.
+    assert!(
+        t.contains("host · 2 threads") && t.contains("181M    9999"),
+        "{t}"
+    );
+    assert_eq!(format_once(&s).matches("181M").count(), 1);
+}
