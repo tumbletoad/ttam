@@ -13740,6 +13740,22 @@ mod tests {
     }
 
     #[test]
+    fn pauses_keep_the_tally_as_the_title_grows() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('E'));
+        key(&mut state, &s, KeyCode::Tab);
+        for width in [31, 37, 38, 40, 42, 60, 100] {
+            let frame = text(&render(&s, &mut state, width, 12));
+            assert!(frame.contains("4 waits, 1 stop"), "{frame}");
+        }
+        state.filter = "notes".into();
+        let one = text(&render(&s, &mut state, 100, 24));
+        let title = one.lines().find(|line| line.contains("PAUSES")).expect(&one);
+        assert!(title.contains("1 stop") && !title.contains("wait"), "{one}");
+    }
+
+    #[test]
     fn events_keep_the_switch_clear_of_counts_and_page_ranges() {
         let s = demo();
         let mut state = UiState::new();
