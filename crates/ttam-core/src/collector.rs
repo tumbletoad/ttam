@@ -1059,12 +1059,39 @@ impl History {
     }
 }
 
+/// The terminal needs only the latest pass. It can finish drawing an
+/// earlier one while the collector publishes the next.
+pub struct LatestSnapshot(Mutex<Arc<Snapshot>>);
+
+impl LatestSnapshot {
+    pub fn new(initial: Snapshot) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(Arc::new(initial))))
+    }
+
+    fn lock(&self) -> anyhow::Result<std::sync::MutexGuard<'_, Arc<Snapshot>>> {
+        self.0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("collector snapshot lock poisoned"))
+    }
+
+    pub fn current(&self) -> anyhow::Result<Arc<Snapshot>> {
+        Ok(self.lock()?.clone())
+    }
+
+    pub fn publish(&self, snapshot: Snapshot) -> anyhow::Result<()> {
+        // Allocate the new pass and free the previous one outside the lock.
+        let mut next = Arc::new(snapshot);
+        std::mem::swap(&mut *self.lock()?, &mut next);
+        Ok(())
+    }
+}
+
 /// The terminal view's collection: a pass each interval until `stop`. `u`
 /// sets `refresh_usage`, and `usage_shown` says whether the view's last frame
 /// drew account usage.
 pub fn start_worker(
     settings: Settings,
-    shared: Arc<Mutex<Snapshot>>,
+    shared: Arc<LatestSnapshot>,
     stop: Arc<AtomicBool>,
     refresh_usage: Arc<AtomicBool>,
     usage_shown: Arc<AtomicBool>,
@@ -1083,9 +1110,7 @@ pub fn start_worker(
             if stop.load(Ordering::Relaxed) {
                 return;
             }
-            if let Ok(mut value) = shared.lock() {
-                *value = result;
-            } else {
+            if shared.publish(result).is_err() {
                 return;
             }
             while start.elapsed() < cadence && !stop.load(Ordering::Relaxed) {
@@ -1325,6 +1350,25 @@ fn unique_rows(agents: &mut Vec<Agent>, diagnostics: &mut Vec<Diagnostic>) {
 mod tests {
     use super::*;
     use crate::output::tests::Records;
+
+    #[test]
+    fn a_slow_view_can_finish_its_pass_and_pick_up_the_latest_without_copying() {
+        let shared = LatestSnapshot::new(Snapshot::empty());
+        let first = shared.current().unwrap();
+        let old = Arc::downgrade(&first);
+        for generation in 1..=2 {
+            let mut next = Snapshot::empty();
+            next.generation = generation;
+            shared.publish(next).unwrap();
+        }
+        assert_eq!(first.generation, 0);
+        let latest = shared.current().unwrap();
+        assert_eq!(latest.generation, 2);
+        assert!(Arc::ptr_eq(&latest, &shared.current().unwrap()));
+        drop(first);
+        assert!(old.upgrade().is_none());
+    }
+
     #[test]
     fn demo_resources_are_not_multiplied_by_sessions() {
         let s = crate::demo::snapshot();

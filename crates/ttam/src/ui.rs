@@ -29,12 +29,13 @@ use std::{
     io::{self, IsTerminal, Write},
     panic::{self, AssertUnwindSafe, PanicHookInfo},
     sync::{
-        Arc, Mutex, MutexGuard, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     time::{Duration, Instant},
 };
+use ttam_core::collector::LatestSnapshot;
 use ttam_core::model::{
     AccountUsage, Activity, Agent, Diagnostic, EventKind, Liveness, PerProvider, Period,
     ProcessKey, Provider, ResourceUsage, Severity, Snapshot, Unusable, UsageWindow, WindowKind,
@@ -280,7 +281,7 @@ impl LiveUsage {
 // ---------------------------------------------------------------------------
 
 /// Run until `q`, Ctrl-C, or the caller's stop flag. Never launch a terminal.
-pub fn run(shared: Arc<Mutex<Snapshot>>, stop: Arc<AtomicBool>, options: UiOptions) -> Result<()> {
+pub fn run(shared: Arc<LatestSnapshot>, stop: Arc<AtomicBool>, options: UiOptions) -> Result<()> {
     let _stop_on_exit = StopOnExit(stop.clone());
     if options.plain || !io::stdout().is_terminal() || !io::stdin().is_terminal() {
         return run_plain(&shared, &stop, options.interval, &options.watch);
@@ -474,25 +475,12 @@ impl Drop for PanicGuard {
     }
 }
 
-fn snapshot(shared: &Mutex<Snapshot>) -> Result<Snapshot> {
-    Ok(lock(shared)?.clone())
-}
-
-/// The collector's snapshot, when it is another than `current`.
-fn fresh(shared: &Mutex<Snapshot>, current: &Snapshot) -> Result<Option<Snapshot>> {
-    let of = |s: &Snapshot| (s.generation, s.captured_at_ms);
-    let latest = lock(shared)?;
-    Ok((of(&latest) != of(current)).then(|| latest.clone()))
-}
-
-fn lock(shared: &Mutex<Snapshot>) -> Result<MutexGuard<'_, Snapshot>> {
-    shared
-        .lock()
-        .map_err(|_| anyhow::anyhow!("collector snapshot lock poisoned"))
+fn snapshot_version(snapshot: &Snapshot) -> (u64, u64) {
+    (snapshot.generation, snapshot.captured_at_ms)
 }
 
 fn run_plain(
-    shared: &Mutex<Snapshot>,
+    shared: &LatestSnapshot,
     stop: &AtomicBool,
     interval: Duration,
     watch: &ttam_core::watch::Watch,
@@ -501,8 +489,8 @@ fn run_plain(
     let mut stale_reported = false;
     let mut waiting_reported: Option<ttam_core::watch::Stall> = None;
     while !stop.load(Ordering::Acquire) {
-        let current = snapshot(shared)?;
-        let version = (current.generation, current.captured_at_ms);
+        let current = shared.current()?;
+        let version = snapshot_version(&current);
         if previous != Some(version) {
             let mut out = io::stdout().lock();
             if previous.is_some() {
@@ -532,7 +520,7 @@ fn run_plain(
 
 fn event_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    shared: &Mutex<Snapshot>,
+    shared: &LatestSnapshot,
     stop: &AtomicBool,
     options: &UiOptions,
     detected: Detected,
@@ -559,7 +547,7 @@ fn event_loop(
     // The start's automatic detection, reused when the settings page picks
     // auto again.
     let mut auto = (options.theme == "auto").then_some(detected);
-    let mut current = snapshot(shared)?;
+    let mut current = shared.current()?;
     state.ring(&current, &mut io::stdout())?;
     state.reconcile(&current, now_ms());
     let mut dirty = true;
@@ -576,7 +564,8 @@ fn event_loop(
         // A confirmation can arrive between frames. Use the latest published
         // pass for it even if the next screen refresh is not due.
         if state.kill_request.is_some() || now.duration_since(last_read) >= FRAME_TIME {
-            if let Some(fresh) = fresh(shared, &current)? {
+            let fresh = shared.current()?;
+            if snapshot_version(&fresh) != snapshot_version(&current) {
                 state.ring(&fresh, &mut io::stdout())?;
                 current = fresh;
                 state.reconcile(&current, now_ms());
