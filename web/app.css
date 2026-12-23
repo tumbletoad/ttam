@@ -889,8 +889,9 @@ summary:focus-visible {
   width: 9ch;
 }
 
+/* A cell more than its text: a spinner from another font is wider than one. */
 #resources .u-agents {
-  width: 16ch;
+  width: 17ch;
 }
 
 #resources .u-app {
@@ -898,8 +899,9 @@ summary:focus-visible {
 }
 
 /* As in the terminal, SHARE loses its bar first and then the columns go in
-   turn, so that the name keeps 17 cells, and 21 beside AGENTS. */
-@container resources (width < 116ch) {
+   turn, so that the name keeps 17 cells, and 21 beside AGENTS. SHARE goes
+   sooner: a phone cannot point at a cut name to see the whole one. */
+@container resources (width < 117ch) {
   #resources .u-share {
     width: 7ch;
   }
@@ -909,7 +911,7 @@ summary:focus-visible {
   }
 }
 
-@container resources (width < 106ch) {
+@container resources (width < 107ch) {
   #resources .u-agents {
     display: none;
   }
@@ -933,7 +935,7 @@ summary:focus-visible {
   }
 }
 
-@container resources (width < 49ch) {
+@container resources (width < 56ch) {
   #resources .u-share {
     display: none;
   }

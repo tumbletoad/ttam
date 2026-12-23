@@ -999,12 +999,12 @@ async function changed(tab, dir) {
   await press(tab, "Escape");
   check(byMemory === "MEM↓ 41230 MEM↓" && !(await evaluate(tab, uses)), `MEM sorts it and keeps the focus, and Escape closes it (${byMemory})`);
   await press(tab, "R");
-  for (const [width, height, columns] of [
-    [1440, 900, "cpu mem share recent peak pid agents app name"],
-    [820, 1180, "cpu mem share recent peak pid app name"],
-    [390, 844, "cpu mem share pid name"],
-    [320, 640, "cpu mem name"],
-  ]) {
+  for (const [width, height, columns, cells] of /** @type {const} */ ([
+    [1440, 900, "cpu mem share recent peak pid agents app name", 21],
+    [820, 1180, "cpu mem share recent peak pid app name", 17],
+    [390, 844, "cpu mem pid name", 22],
+    [320, 640, "cpu mem name", 17],
+  ])) {
     await resize(tab, width, height);
     const shown = await evaluate(tab, `(() => {
       const [head, ...rows] = [...document.querySelectorAll("#resources tr")].map((row) => [...row.children].filter((cell) => cell.checkVisibility()));
@@ -1013,7 +1013,7 @@ async function changed(tab, dir) {
       return { columns: head.map(id).join(" "), rows: rows.length, same: rows.every((row) => row.length === head.length), cut, name: head.at(-1).getBoundingClientRect().width / ${CELL} };
     })()`);
     check(shown.columns === columns && shown.rows === 15 && shown.same, `${width}px: RESOURCES has the columns there is room for (${shown.columns}; ${shown.rows} rows)`);
-    check(shown.cut.length === 0 && shown.name >= 19, `${width}px: RESOURCES cuts none but a name, which has 17 cells (${shown.cut.join(", ")}; ${shown.name.toFixed(1)} with the gap)`);
+    check(shown.cut.length === 0 && shown.name >= cells + 2, `${width}px: RESOURCES cuts none but a name, which has ${cells} cells (${shown.cut.join(", ")}; ${shown.name.toFixed(1)} with the gap)`);
     if (dir !== undefined) {
       await evaluate(tab, `document.getElementById("resources-pane").scrollIntoView()`);
       await capture(tab, join(dir, `web-dark-${width}x${height}-resources.png`));
