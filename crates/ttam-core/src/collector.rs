@@ -613,25 +613,26 @@ impl Parked {
         }
     }
 
-    fn stands(&mut self, waiting: Option<&Waiting>, paused: &Paused, at_ms: u64) -> bool {
-        // While the lead's home is unreadable, T3 Code can still confirm
-        // an old link or disprove it. Reopening one needs new evidence.
+    /// Only a fresh read can renew the handoff. Even while a home is
+    /// unreadable, a fresh read can revoke a previous link.
+    fn confirm(&mut self, waiting: Option<&Waiting>, paused: &Paused, at_ms: u64) {
         if paused.fresh {
             self.refresh_delegates(waiting, paused);
+            let still_active = !self.waiting.delegates.is_empty()
+                || paused.resuming.contains(&self.waiting.thread);
+            if still_active && paused.hosts.contains(&self.waiting.host) {
+                self.confirmed_ms = at_ms;
+            }
         }
-        // A hidden lead may already have returned on another host. Defer
-        // its end but do not renew the handoff without the original host.
-        let unread = paused.unread.contains(&self.waiting.thread);
-        if waiting.is_none() && !paused.hosts.contains(&self.waiting.host) {
-            return unread;
-        }
-        let active = waiting.is_some()
-            || paused.resuming.contains(&self.waiting.thread)
-            || (paused.fresh && !self.waiting.delegates.is_empty());
-        if paused.fresh && active {
-            self.confirmed_ms = at_ms;
-        }
-        unread || active || at_ms.saturating_sub(self.confirmed_ms) < GRACE.as_millis() as u64
+    }
+
+    fn stands(&self, waiting: Option<&Waiting>, paused: &Paused, at_ms: u64) -> bool {
+        // A hidden lead may already have returned on another host.
+        paused.unread.contains(&self.waiting.thread)
+            || (paused.hosts.contains(&self.waiting.host)
+                && (waiting.is_some()
+                    || paused.resuming.contains(&self.waiting.thread)
+                    || at_ms.saturating_sub(self.confirmed_ms) < GRACE.as_millis() as u64))
     }
 }
 
@@ -780,7 +781,9 @@ impl History {
                 resumed.insert(thread.clone(), parked.seen.clone());
                 return false;
             }
-            if parked.stands(waits.get(thread).copied(), paused, at_ms) {
+            let waiting = waits.get(thread).copied();
+            parked.confirm(waiting, paused, at_ms);
+            if parked.stands(waiting, paused, at_ms) {
                 return true;
             }
             ended.push((id.clone(), parked.seen.clone()));

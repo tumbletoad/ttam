@@ -283,7 +283,8 @@ T3 Code process that ran its delegates runs. Otherwise, or when the thread was a
 a thread with no row of its own ends. `explain` lists each waiting thread.
 
 T3 Code writes its state often, so a read can find it changing. Then the last answer stands for up
-to 30 seconds while the same T3 Code process runs, with a coverage note.
+to 30 seconds while the same T3 Code process runs, with a coverage note. A delegate on a
+replacement process counts again only after a fresh read, even if the old host still runs.
 
 If TTAM cannot read or identify a row's home, that row counts neither as a waiting thread nor
 as a running delegate. Other threads can still wait for their own verified delegates.
