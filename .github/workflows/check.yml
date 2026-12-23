@@ -76,7 +76,39 @@ jobs:
       # Cargo.lock is committed, and a build that would change it fails.
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
-      - run: cargo test --workspace --locked --all-targets
+      # Only app Rust changes can skip core tests. The core reads neither
+      # the app's golden frames nor these Markdown files. The app tests
+      # check the frames and README and build the binary for smoke checks.
+      # Check both sides of renames and keep the workspace on any doubt.
+      - name: Test all targets in the affected packages
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          packages=(--workspace)
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            merge=$(git rev-list -1 --parents HEAD) &&
+            [ "$merge" = "$GITHUB_SHA $PR_BASE $PR_HEAD" ] &&
+            files=$(git diff --no-renames --name-only --ignore-submodules=none HEAD^1 HEAD) &&
+            [ -n "$files" ]
+          then
+            frame='^crates/ttam/tests/fixtures/frames/(ansi|dark|light|mono)-[0-9]+x[0-9]+(-[a-z0-9]+)*\.(txt|styles)$'
+            while IFS= read -r path; do
+              if [[ "$path" =~ $frame ]]; then continue; fi
+              case "$path" in
+                README.md|docs/guide.md|docs/planning/roadmap.md) continue ;;
+                */fixtures/*) ;;
+                crates/ttam/src/*.rs|crates/ttam/tests/*.rs|crates/ttam/examples/*.rs)
+                  packages=(-p ttam)
+                  continue ;;
+              esac
+              packages=(--workspace)
+              break
+            done <<< "$files"
+          fi
+          echo "cargo test ${packages[*]} --locked --all-targets"
+          cargo test "${packages[@]}" --locked --all-targets
       # The release build is for main, whose binaries it makes. A pull request's checks below use
       # the binary cargo test built: not optimised, with overflow checks and the library's test
       # support. release.yml builds one that touches the dependencies, the toolchain or the
