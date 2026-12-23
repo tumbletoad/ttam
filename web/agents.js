@@ -82,7 +82,7 @@ export function shownOf(agent, atMs, quietAfterMs) {
  * @param {Agent} agent
  * @param {number} atMs
  */
-function lastedOf({ activity_since_ms: since, started_at_ms: started }, atMs) {
+export function lastedOf({ activity_since_ms: since, started_at_ms: started }, atMs) {
   return since === null ? null : Math.max(atMs - Math.max(since, started ?? 0), 0);
 }
 
@@ -166,10 +166,10 @@ export function byCodePoint(a, b) {
 }
 
 /** @param {ProcessKey} key */
-const keyOf = (key) => `${key.pid}:${key.started}`;
+export const keyOf = (key) => `${key.pid}:${key.started}`;
 
 /** Process keys in the terminal's order: by PID, then by creation identity. @param {ProcessKey} a @param {ProcessKey} b */
-function byProcess(a, b) {
+export function byProcess(a, b) {
   if (a.pid !== b.pid) return a.pid - b.pid;
   const [x, y] = [BigInt(a.started), BigInt(b.started)];
   return x < y ? -1 : x > y ? 1 : 0;
@@ -461,7 +461,7 @@ export function nameSegs(table, row) {
 /** @param {number} ago @param {boolean} silent */
 const lastAgeRole = (ago, silent) => (silent ? "orange" : ago < 10_000 ? "green" : ago < 300_000 ? "text" : "subtle");
 /** CPU percentages under 1% recede. @param {number} cpu An f32. */
-const cpuRole = (cpu) => (cpu >= 1 ? "text" : "dim");
+export const cpuRole = (cpu) => (cpu >= 1 ? "text" : "dim");
 
 /** @param {string} provider */
 export const providerRole = (provider) => `provider-${provider}`;
@@ -469,21 +469,25 @@ export const providerRole = (provider) => `provider-${provider}`;
 /** Green below 60%, yellow from 60%, red from 90%. @param {number} fraction */
 export const severity = (fraction) => (fraction >= 0.9 ? "red" : fraction >= 0.6 ? "yellow" : "green");
 
-/** A heavy-line meter: the filled part in its severity on an empty track. @param {number} fraction @param {number} cells @returns {Seg[]} */
-export function meter(fraction, cells) {
+/** A heavy-line meter: the filled part, in its severity or `role`, on an empty track. @param {number} fraction @param {number} cells @param {string} [role] @returns {Seg[]} */
+export function meter(fraction, cells, role) {
   const share = Math.min(Math.max(fraction, 0), 1);
   let filled = Math.round(share * cells);
   if (share > 0) filled = Math.max(filled, 1);
-  return [seg("━".repeat(filled), severity(share), "drawn"), seg("━".repeat(cells - filled), "track", "drawn")];
+  return [seg("━".repeat(filled), role ?? severity(share), "drawn"), seg("━".repeat(cells - filled), "track", "drawn")];
 }
 
 const SPARK = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 
 /** CPU history, newest on the right, scaled to at least 25%. @param {readonly number[]} values @param {string} role @returns {Seg[]} */
 function sparkline(values, role) {
-  const shown = values.slice(Math.max(values.length - 7, 0)).map(f32);
-  const top = shown.reduce((a, b) => Math.max(a, b), 25);
-  return shown.map((value) => {
+  const shown = values.slice(-7).map(f32);
+  return bars(shown, Math.max(25, ...shown), role);
+}
+
+/** A bar for each of `values`, f32s, up to `top`. @param {readonly number[]} values @param {number} top @param {string} role @returns {Seg[]} */
+export function bars(values, top, role) {
+  return values.map((value) => {
     const level = Math.min(Math.round(f32(f32(Math.max(value, 0) / top) * (SPARK.length - 1))), SPARK.length - 1);
     return seg(/** @type {string} */ (SPARK[level]), level === 0 ? "track" : role, "drawn");
   });

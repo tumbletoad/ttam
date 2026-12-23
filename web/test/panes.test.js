@@ -1,5 +1,5 @@
 // The page's panes against the terminal: for each case of cells.json PLAN's
-// blocks, DETAILS of every row, TIMELINE, PAUSES, and EVENTS, HELPERS and COVERAGE,
+// blocks, DETAILS of every row, TIMELINE, PAUSES, RESOURCES, and EVENTS, HELPERS and COVERAGE,
 // as crates/ttam/src/ui.rs writes them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -7,6 +7,7 @@ import { agentsPane } from "../agents.js";
 import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines } from "../cards.js";
 import { COLUMNS, pausesPane } from "../pauses.js";
 import { planPane } from "../plan.js";
+import { columnsOf, resourcesPane } from "../resources.js";
 import { STRIPS, axis, timelinePane } from "../timeline.js";
 import { detailSections, detailsTitle } from "../details.js";
 import { CELLS, plain, setupOf, snapshotOf } from "./oracle.js";
@@ -91,6 +92,29 @@ for (const at of CELLS.cases) {
     const kind = COLUMNS.findIndex(({ id }) => id === "kind");
     const whole = (/** @type {readonly import("../cells.js").Seg[]} */ segs, /** @type {number} */ index) => (index === kind ? [[segs.map(([text]) => text).join(""), ...segs[0]?.slice(1).filter((part) => part !== "drawn") ?? []]] : plain(segs));
     assert.deepEqual((said?.rows ?? []).map(({ cells }) => cells.map(whole)), expected.rows);
+  });
+
+  test(`RESOURCES says what the terminal's says: ${at.name}`, () => {
+    const { setup, pane } = paneOf(at);
+    const text = (/** @type {readonly import("../cells.js").Seg[]} */ segs) => segs.map(([said]) => said).join("");
+    for (const order of /** @type {const} */ (["cpu", "mem"])) {
+      const expected = at.resources[order];
+      const said = resourcesPane(pane.table, setup.home, at.now_ms, order);
+      assert.deepEqual(resourcesPane(pane.table, setup.home, at.now_ms, order, false), said === null ? null : { ...said, rows: [] }, "closed it says all but the rows");
+      if (said === null) {
+        assert.deepEqual(expected.rows, []);
+        continue;
+      }
+      // The terminal's title says it after a dot, and its first line the order.
+      const [first, ...rest] = expected.sums;
+      assert.deepEqual(said.head, [[first[0].slice(" · ".length), ...first.slice(1)], ...rest]);
+      assert.deepEqual(columnsOf(order).map(({ id, label }) => (id === order ? `${label}↓` : label)), expected.columns);
+      const state = columnsOf(order).findIndex(({ id }) => id === "agents");
+      // The page has the mark of a state in a segment of its own.
+      const whole = (/** @type {readonly import("../cells.js").Seg[]} */ segs, /** @type {number} */ index) =>
+        index === state && segs[1] !== undefined ? [[text(segs), ...segs[1].slice(1)]] : plain(segs);
+      assert.deepEqual(said.rows.map(({ cells }) => cells.map(whole)), expected.rows);
+    }
   });
 
   test(`EVENTS, HELPERS and COVERAGE say what the terminal's cards say: ${at.name}`, () => {
