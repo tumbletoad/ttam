@@ -533,6 +533,11 @@ impl Parked {
     }
 
     fn stands(&mut self, waiting: Option<&Waiting>, paused: &Paused, at_ms: u64) -> bool {
+        // Even when the lead's home is unreadable, a fresh read can
+        // disprove an old link. Reopening it needs new evidence.
+        if paused.fresh {
+            self.refresh_delegates(waiting, paused);
+        }
         // A hidden lead may already have returned, even on another host.
         if paused.unread.contains(&self.waiting.thread) {
             return true;
@@ -540,15 +545,11 @@ impl Parked {
         if waiting.is_none() && !paused.hosts.contains(&self.waiting.host) {
             return false;
         }
-        let mut active = waiting.is_some() || paused.resuming.contains(&self.waiting.thread);
-        if paused.fresh {
-            self.refresh_delegates(waiting, paused);
-            // Only a fresh read checks the remembered links. An unread
-            // delegate by itself says nothing about the lead's current turn.
-            active |= !self.waiting.delegates.is_empty();
-            if active {
-                self.confirmed_ms = at_ms;
-            }
+        let active = waiting.is_some()
+            || paused.resuming.contains(&self.waiting.thread)
+            || (paused.fresh && !self.waiting.delegates.is_empty());
+        if paused.fresh && active {
+            self.confirmed_ms = at_ms;
         }
         active || at_ms.saturating_sub(self.confirmed_ms) < GRACE.as_millis() as u64
     }

@@ -32,8 +32,8 @@ pub(crate) struct Paused {
     /// Sessions whose rows might be absent only because their homes
     /// could not be read or identified.
     pub unread: HashSet<Thread>,
-    /// Currently running links whose delegate has no row because of a
-    /// collection gap. They can sustain a previous wait, never show one.
+    /// Active links with an unread lead or delegate. They can sustain a
+    /// previous wait, never show one.
     pub held_delegates: HashMap<Thread, HashSet<Thread>>,
     /// The answer is this pass's own read, not the last one standing in for
     /// a read that failed: only a fresh answer renews a parked row.
@@ -139,6 +139,7 @@ impl T3Code {
             turns(&path, Instant::now() + BUDGET).map_err(Some)
         });
         let fresh = read.is_ok();
+        const NO_WAIT: &str = "TTAM cannot confirm waits for delegates. If a thread's home is unreadable, TTAM still defers its end.";
         match read {
             Ok(turns) => {
                 self.last = Some(Answer {
@@ -151,7 +152,9 @@ impl T3Code {
                 self.last = None;
                 diagnostics.push(Diagnostic::info(
                     "t3 code",
-                    "T3 Code's thread state was not found in its default folder, so a thread whose process T3 Code ends while it waits for its delegates ends its row.",
+                    format!(
+                        "T3 Code's thread state was not found in its default folder. {NO_WAIT}"
+                    ),
                 ));
             }
             Err(Some(why)) => {
@@ -165,11 +168,11 @@ impl T3Code {
                     .as_ref()
                     .is_some_and(|last| last.at.elapsed() < GRACE && last.hosts.is_subset(&hosts));
                 let note = if stands {
-                    format!("{why}; its last answer stands.")
+                    format!("{why}. Its last answer stands.")
                 } else {
                     self.last = None;
                     format!(
-                        "{why}, and no answer of the last {} seconds stands, so a thread that waits for its delegates ends its row.",
+                        "{why}. No answer from the last {} seconds still applies. {NO_WAIT}",
                         GRACE.as_secs()
                     )
                 };
@@ -226,16 +229,20 @@ pub(crate) fn decide(
     let mut held_delegates = HashMap::<Thread, HashSet<Thread>>::new();
     for turn in turns {
         let Some(lead) = &turn.lead else { continue };
-        if row(lead).is_some() || unread.contains(lead) {
+        if row(lead).is_some() {
             continue;
         }
-        if let Some(owner) = row(&turn.thread) {
-            leads.entry(lead).or_default().insert(&turn.thread, owner);
-        } else if unread.contains(&turn.thread) {
-            held_delegates
-                .entry(lead.clone())
-                .or_default()
-                .insert(turn.thread.clone());
+        match row(&turn.thread) {
+            Some(owner) if !unread.contains(lead) => {
+                leads.entry(lead).or_default().insert(&turn.thread, owner);
+            }
+            None if !unread.contains(&turn.thread) => {}
+            _ => {
+                held_delegates
+                    .entry(lead.clone())
+                    .or_default()
+                    .insert(turn.thread.clone());
+            }
         }
     }
     let mut unhosted = false;

@@ -255,14 +255,15 @@ as a running delegate. Other threads can still wait for their own verified deleg
 
 If a delegate goes missing this way, it can extend an existing wait only while its host runs
 and each fresh read still shows it running for the same thread. A broken link needs a visible
-delegate to establish another wait. Without a fresh answer, a missing delegate alone cannot
-extend the 30 seconds. If the waiting thread's own home is unreadable, TTAM defers its end
-even if the host exits. The thread may already have returned on another host.
+delegate to establish another wait, even if both homes were unreadable when the link broke.
+Without a fresh answer, a missing delegate alone cannot extend the 30 seconds. If the waiting
+thread's own home is unreadable, TTAM defers its end even if the host exits. The thread may
+already have returned on another host.
 
 Known limits:
 
-- Only the state in `~/.t3/userdata` is read. Without it, a waiting thread's row ends as any
-  other, with a coverage note.
+- Only the state in `~/.t3/userdata` is read. Without it, TTAM cannot confirm a wait.
+  A coverage note explains why.
 - A delegate that itself waits for delegates has no row, so it does not count.
 - A turn that T3 Code never finishes keeps a waiting thread from ending until it does or T3 Code
   exits.
