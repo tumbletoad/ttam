@@ -13958,6 +13958,47 @@ mod tests {
     }
 
     #[test]
+    fn resources_show_the_share_next_to_the_ranked_metric() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        for (sort, value, share) in [("CPU↓", "23.4%", "61%"), ("MEM↓", "412M", "13%")] {
+            let panel = resources_text(&s, &mut state, 40, 12);
+            let tokens = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+            let header = panel.lines().find(|line| line.contains(sort)).unwrap();
+            let process = panel.lines().find(|line| line.contains("41230")).unwrap();
+            assert!(
+                tokens(header).contains(&format!("{sort} SHARE")),
+                "{header}"
+            );
+            assert!(
+                tokens(process).contains(&format!("{value} {share}")),
+                "{process}"
+            );
+            key(&mut state, &s, KeyCode::Tab);
+        }
+    }
+
+    #[test]
+    fn resources_leave_space_inside_the_frame_as_it_appears() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        for width in [24, 25, 26, 39, 40, 41] {
+            let panel = resources_text(&s, &mut state, width, 9);
+            let rows = panel.lines().filter(|l| l.trim().starts_with('│'));
+            assert_eq!(rows.clone().count(), 5);
+            for row in rows {
+                let row = row.trim();
+                assert!(
+                    row.starts_with("│ ") && row.ends_with(" │"),
+                    "{width}: {row}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn resources_keep_columns_as_the_table_widens() {
         let mut wide = demo();
         wide.helpers[0].owner.pid = 111_112;
