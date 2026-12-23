@@ -8642,17 +8642,19 @@ pub mod export {
                     .review(),
             );
         }
-        let pauses = "/ttam-ui"
-            .chars()
-            .map(|ch| Step::Key(Char(ch)))
-            .chain([Step::Key(Enter), Step::Key(Char('E')), Step::Key(Tab)])
-            .collect();
-        out.push(
-            Scenario::new("mono-60x12-pauses-filtered", demo.clone(), 60, 12)
-                .with(pauses)
-                .palette(Palette::Mono)
-                .review(),
-        );
+        for (w, h) in [(32, 8), (60, 12)] {
+            let pauses = "/ttam-ui"
+                .chars()
+                .map(|ch| Step::Key(Char(ch)))
+                .chain([Step::Key(Enter), Step::Key(Char('E')), Step::Key(Tab)])
+                .collect();
+            out.push(
+                Scenario::new(format!("mono-{w}x{h}-pauses-filtered"), demo.clone(), w, h)
+                    .with(pauses)
+                    .palette(Palette::Mono)
+                    .review(),
+            );
+        }
         for (w, h) in [(240, 50), (160, 40), (100, 24), (60, 20)] {
             out.push(
                 Scenario::new(format!("dark-{w}x{h}-timeline"), demo.clone(), w, h)
@@ -13764,6 +13766,30 @@ mod tests {
         act(KeyCode::Esc);
         assert_eq!(act(KeyCode::Char('E')), start);
         assert_eq!(act(KeyCode::Tab), first);
+    }
+
+    #[test]
+    fn filtered_pauses_keep_the_scope_beside_tab_and_the_page() {
+        let s = demo();
+        let mut state = UiState::new();
+        for ch in "/ttam-ui".chars() {
+            key(&mut state, &s, KeyCode::Char(ch));
+        }
+        key(&mut state, &s, KeyCode::Enter);
+        key(&mut state, &s, KeyCode::Char('E'));
+        key(&mut state, &s, KeyCode::Tab);
+        for (width, height) in [(32, 8), (20, 5), (60, 12)] {
+            let frame = text(&render(&s, &mut state, width, height));
+            let title = frame.lines().find(|l| l.contains("PAUSES")).expect(&frame);
+            assert!(title.contains("filtered") || title.contains(" /"), "{title}");
+            assert!(title.contains("Tab"), "{title}");
+            if width == 20 {
+                assert!(title.contains("1/2"), "{title}");
+            }
+        }
+        key(&mut state, &s, KeyCode::Tab);
+        let all = text(&render(&s, &mut state, 32, 8));
+        assert!(all.contains("EVENTS") && !all.contains("filtered"), "{all}");
     }
 
     #[test]
