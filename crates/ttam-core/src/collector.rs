@@ -2021,6 +2021,14 @@ mod tests {
         cli.1.args = vec!["--session-id".into(), S1.into()];
         earlier_registrations(&home, 128);
         cli.register(&home, S2);
+        // A nonstandard name keeps this registration outside the first
+        // pass even when the process's usual <pid>.json would go first.
+        let sessions = home.path.join("sessions");
+        std::fs::rename(
+            sessions.join(format!("{}.json", cli.1.key.pid)),
+            sessions.join("resumed.json"),
+        )
+        .unwrap();
         let (rows, verdicts) = decisions_about(&mut collector, vec![cli.1.clone()], cli.1.key);
         assert!(rows.is_empty(), "{rows:?}");
         assert_eq!(verdicts.len(), 1, "{verdicts:?}");
