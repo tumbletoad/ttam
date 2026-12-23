@@ -299,8 +299,10 @@ the filter and Esc clears it. Parents that do not match stay visible with dim na
 skips them and the count lists them separately when there is room.
 
 To compare sessions, scroll a field such as **context** to the top of full DETAILS.
-Use Left and Right to see that field in other sessions. When the field is missing,
-TTAM shows its section. Esc returns to the table with the last session selected.
+Use Left and Right to see that field in other sessions. On a shorter page it may
+sit lower down. When the field is missing, TTAM shows its section. Press Home
+or End to start comparing from that end of the page, or scroll to another field.
+Esc returns to the table with the last session selected.
 
 The live view also ends when its terminal closes, and on SIGTERM, SIGHUP or, on Windows, Ctrl+Break.
 

@@ -16,6 +16,8 @@ pub(super) struct Reading {
     field: Option<Place>,
     /// A wrapped line, or -1 on the blank before a section heading.
     offset: isize,
+    /// A resize can arrive before a scroll key gets its first draw.
+    pub(super) queued_at: Option<Size>,
 }
 
 struct Page {
@@ -73,31 +75,40 @@ impl Page {
             .map(|(_, span)| span.start)
     }
 
-    fn remember(&self, reading: &mut Reading, start: usize) {
-        if let Some((place, span)) = self.fields.iter().find(|(_, span)| span.end > start) {
+    fn position(&self, state: &mut UiState, height: u16) {
+        let height = usize::from(height);
+        let reading = &mut state.details;
+        let scroll = &mut state.panel_scroll;
+        reading.queued_at = None;
+        if let Some(line) = self.anchor(reading) {
+            scroll.start = line.min(self.lines.len().saturating_sub(height));
+        }
+        if !scroll.pending.is_empty()
+            && scroll.advance(self.lines.len(), height)
+            && let Some((place, span)) = self.fields.iter().find(|(_, span)| span.end > scroll.start)
+        {
             reading.field = Some(*place);
-            reading.offset = start as isize - span.start as isize;
+            reading.offset = scroll.start as isize - span.start as isize;
         }
     }
 }
 
-/// A scroll and a switch can arrive in one frame. Finish the scroll in
-/// the page it belonged to, using exactly the layout a draw would use.
-pub(super) fn switch(state: &mut UiState, view: &View<'_>, index: usize, ctx: &ViewContext) {
-    let scroll = &mut state.panel_scroll;
-    if !scroll.pending.is_empty()
-        && let Some(size) = state.visible.size
-    {
+/// Finish a scroll in the layout it belonged to, before changing
+/// sessions or reflowing the text in a different window.
+fn finish_scroll(state: &mut UiState, view: &View<'_>, index: usize, ctx: &ViewContext) {
+    if let Some(size) = state.details.queued_at {
         let content = panel_rects(panel_body(Rect::new(0, 0, size.width, size.height))).1;
         let page = Page::new(view, index, ctx, content.width);
-        scroll.anchor = page.anchor(&state.details);
-        let win = scroll.window(page.lines.len(), content.height as usize);
-        page.remember(&mut state.details, win.start);
+        page.position(state, content.height);
     }
+}
+
+pub(super) fn switch(state: &mut UiState, view: &View<'_>, index: usize, ctx: &ViewContext) {
+    finish_scroll(state, view, index, ctx);
     // A different session starts at the field's label, even if its value
     // wraps differently. Page keys now use the new session's dimensions.
     state.details.offset = 0;
-    *scroll = PanelScroll::default();
+    state.panel_scroll = PanelScroll::default();
 }
 
 pub(super) struct Heading {
@@ -185,20 +196,17 @@ pub(super) fn draw(
         filtered: !state.filter.trim().is_empty(),
     };
     let content = panel_rects(body).1;
+    if state.details.queued_at != state.visible.size {
+        finish_scroll(state, view, agent.index, ctx);
+    }
     let page = Page::new(view, agent.index, ctx, content.width);
-    let reading = &mut state.details;
-    let scroll = &mut state.panel_scroll;
-    scroll.anchor = page.anchor(reading);
-    let moved = !scroll.pending.is_empty();
-    let win = draw_scroll_panel(
+    page.position(state, content.height);
+    draw_scroll_panel(
         buf,
         body,
         ScrollTitle::Details(heading),
         &page.lines,
-        scroll,
+        &mut state.panel_scroll,
         ctx.theme,
     );
-    if moved {
-        page.remember(reading, win.start);
-    }
 }

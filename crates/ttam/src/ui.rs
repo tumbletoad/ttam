@@ -1641,9 +1641,8 @@ enum Scroll {
 
 #[derive(Debug, Default)]
 struct PanelScroll {
-    shown: Option<Window>,
-    /// Where the reader's field landed after reflow, before queued keys.
-    anchor: Option<usize>,
+    start: usize,
+    lines_shown: Option<usize>,
     pending: Vec<Scroll>,
 }
 
@@ -1669,17 +1668,17 @@ impl PanelScroll {
         true
     }
 
-    // Keep one line in common across a resize. Page Down starts with
-    // the last line the reader saw. Page Up ends with the first.
-    fn window(&mut self, total: usize, height: usize) -> Window {
+    /// Whether a key picked a new position. Home and End do so even
+    /// when the reader is already at that edge of the page.
+    fn advance(&mut self, total: usize, height: usize) -> bool {
         let last = total.saturating_sub(height);
-        let mut start = match self.anchor.take() {
-            Some(line) => line.min(last),
-            None => self.shown.map_or(0, |w| w.start),
-        };
-        let mut previous = self.shown.map_or(height, |w| w.end - w.start);
+        // Keep one line in common across a resize. Page Down starts with
+        // the last line the reader saw. Page Up ends with the first.
+        let mut previous = self.lines_shown.unwrap_or(height);
+        let mut chosen = false;
         for step in self.pending.drain(..) {
-            start = match step {
+            let start = self.start;
+            self.start = match step {
                 Scroll::Home => 0,
                 Scroll::End => last,
                 Scroll::Up => start.saturating_sub(1),
@@ -1688,16 +1687,23 @@ impl PanelScroll {
                 Scroll::PageDown => start + page_step(previous),
             }
             .min(last);
+            chosen |= self.start != start || matches!(step, Scroll::Home | Scroll::End);
             previous = height;
         }
-        let start = start.min(last);
-        let window = Window {
+        self.start = self.start.min(last);
+        chosen
+    }
+
+    fn window(&mut self, total: usize, height: usize) -> Window {
+        self.advance(total, height);
+        let start = self.start;
+        let end = (start + height).min(total);
+        self.lines_shown = Some(end - start);
+        Window {
             sticky: None,
             start,
-            end: (start + height).min(total),
-        };
-        self.shown = Some(window);
-        window
+            end,
+        }
     }
 }
 
@@ -2353,7 +2359,11 @@ impl UiState {
                     });
                 }
                 KeyCode::Char('u') => self.request_refresh(keys),
-                code if self.panel_scroll.key(code) => {}
+                code if self.panel_scroll.key(code) => {
+                    if self.panel == Panel::Details {
+                        self.details.queued_at = self.visible.size;
+                    }
+                }
                 _ => return InputResult::Ignored,
             }
             return InputResult::Changed;
@@ -7270,7 +7280,7 @@ fn draw_scroll_panel(
     lines: &[Line<'_>],
     scroll: &mut PanelScroll,
     t: Theme,
-) -> Window {
+) {
     let (content, win) = scroll_area(buf, body, title, &[], lines.len(), scroll, t);
     for (row, line) in lines[win.start..win.end].iter().enumerate() {
         put_line(
@@ -7281,7 +7291,6 @@ fn draw_scroll_panel(
             line,
         );
     }
-    win
 }
 
 /// Share the screen if the table can keep six rows or show all its rows.
@@ -12227,22 +12236,40 @@ mod tests {
                 rest.split_once('→').expect(line).0.to_owned()
             };
             assert_eq!(hint(&mut state, 12), hint(&mut state, 24), "{w}");
-            key(&mut state, &s, KeyCode::End);
-            let bottom = lines(&render(&s, &mut state, w, 12));
-            let (_, rest) = bottom[10].split_once('→').expect(&bottom[10]);
-            assert!(
-                rest.contains(" ─") && rest.contains(" ↑ "),
-                "{}",
-                bottom[10]
-            );
+            for h in [24, 12] {
+                render(&s, &mut state, w, h);
+                key(&mut state, &s, KeyCode::End);
+                let bottom = lines(&render(&s, &mut state, w, h));
+                let line = &bottom[usize::from(h) - 2];
+                let (_, rest) = line.split_once('→').expect(line);
+                assert!(rest.contains(" ─") && rest.contains(" ↑ "), "{line}");
+            }
             key(&mut state, &s, KeyCode::Home);
         }
     }
 
     #[test]
+    fn details_resolves_end_in_the_window_where_it_was_pressed() {
+        let s = overflow_at(NOW, 2);
+        let shrink = |draw_between| {
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Home);
+            key(&mut state, &s, KeyCode::Enter);
+            render(&s, &mut state, 24, 24);
+            key(&mut state, &s, KeyCode::End);
+            if draw_between {
+                render(&s, &mut state, 24, 24);
+            }
+            state.resized();
+            render(&s, &mut state, 24, 12)
+        };
+        assert_eq!(shrink(false), shrink(true));
+    }
+
+    #[test]
     fn details_scrolls_the_outgoing_session_even_when_keys_arrive_together() {
         use export::Step::{Frame, Key};
-        let browse = |draw_between: bool| {
+        let browse = |draw_between: bool, resize: bool| {
             let mut s = export::Scenario::new("compare", demo(), 100, 12);
             s.steps
                 .extend("/codex".chars().map(|ch| Key(KeyCode::Char(ch))));
@@ -12255,14 +12282,59 @@ mod tests {
             if draw_between {
                 s.steps.push(Frame(100, 12));
             }
+            if resize {
+                s.steps.push(Frame(40, 12));
+            }
             s.steps.push(Key(KeyCode::Right));
             export::render(&s)
         };
-        let together = browse(false);
-        assert_eq!(together, browse(true));
+        let together = browse(false, false);
+        assert_eq!(together, browse(true, false));
+        assert_eq!(together, browse(false, true));
+        assert_eq!(together, browse(true, true));
         let page = lines(&together);
         assert!(page[1].contains("Debug Bluetooth pairing"));
         assert!(page[2].contains("uptime"), "{}", page[2]);
+    }
+
+    #[test]
+    fn details_keeps_the_compared_field_when_a_shorter_page_cannot_move() {
+        use KeyCode::*;
+        use export::Step::{Frame, Key};
+        let compare = |steps: &[export::Step]| {
+            let mut s = export::Scenario::new("compare", demo(), 40, 8);
+            s.steps.extend("/codex".chars().map(|ch| Key(Char(ch))));
+            s.steps.extend([Key(Enter), Key(Home), Key(Enter), Key(End), Key(Right), Frame(40, 8)]);
+            s.steps.extend_from_slice(steps);
+            s.steps.push(Key(Left));
+            export::render(&s)
+        };
+        let original = compare(&[]);
+        assert_eq!(compare(&[Key(Down)]), original);
+        assert_eq!(compare(&[Key(PageDown), Frame(40, 8)]), original);
+        // Moving away and back picks the shorter page's last field, as does End.
+        let last = compare(&[Key(End)]);
+        assert_ne!(last, original);
+        assert_eq!(compare(&[Key(Up), Key(Down)]), last);
+    }
+
+    #[test]
+    fn details_keeps_the_blank_before_a_heading_until_the_next_session() {
+        let s = overflow_at(NOW, 2);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Home);
+        key(&mut state, &s, KeyCode::Enter);
+        for _ in 0..40 {
+            let page = render(&s, &mut state, 48, 8);
+            if lines(&page)[3].contains("ACTIVITY") {
+                assert_eq!(render(&s, &mut state, 48, 8), page);
+                key(&mut state, &s, KeyCode::Right);
+                assert!(lines(&render(&s, &mut state, 48, 8))[2].contains("ACTIVITY"));
+                return;
+            }
+            key(&mut state, &s, KeyCode::Down);
+        }
+        panic!("no separator above ACTIVITY");
     }
 
     #[test]
