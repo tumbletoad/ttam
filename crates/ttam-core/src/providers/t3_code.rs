@@ -588,7 +588,13 @@ pub(crate) mod tests {
                 started: 2,
             },
         );
-        let (paused, _) = decide(&turns, row_owner(&[running]), &[], HashSet::new(), |_, _| true);
+        let (paused, _) = decide(
+            &turns,
+            row_owner(&[running]),
+            &[],
+            HashSet::new(),
+            |_, _| true,
+        );
         assert_eq!(
             paused.resuming,
             HashSet::from([thread(Provider::Claude, "starting")])
