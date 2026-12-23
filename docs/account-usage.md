@@ -467,11 +467,10 @@ records name no account or home, so only the default Claude home uses them. Each
 
 `ttam usage` prints a block per account and exits: the lines that `U` shows in the live view, with
 local times. A line breaks between two facts to keep within 80 columns, and a single long one, such
-as a note, a reason, a source or a heading of many homes, stays whole. `--once` prints the blocks
-without the lines `read` and `source`, the note beside a reading, and the read time and source of
-each home. A limit read earlier than the rest and a Claude account's resets still say when they were
-read. `ttam usage` collects no sessions, though it reads Codex's cached limits from its session
-files. Coverage warnings go to standard error.
+as a note, a reason, a source or a heading of many homes, stays whole. `ttam usage` collects no
+sessions, though it reads Codex's cached limits from its session files. Coverage warnings go to
+standard error. `--once` has a line for each account: its state, and the share used of each limit
+with the time to its reset.
 
 ```text
 $ ttam usage

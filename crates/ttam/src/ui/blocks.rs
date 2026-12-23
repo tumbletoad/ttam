@@ -3,12 +3,13 @@
 //! slots in every block, so the meters stand under each other.
 
 use super::plan::{
-    Account, ResetsCell, State, WindowState, account_name, credits_cell, extra_cell, limit_label,
-    limit_text, own_limit, own_periods, passed, period_name, reached_reason, read_age, runs_out,
-    scopes, tier_label, unusable_text, waits_until, window_for, window_lag, window_state,
-    windows_of,
+    Account, ResetsCell, State, WindowState, account_name, accounts, credits_cell, extra_cell,
+    folded, limit_label, limit_text, own_limit, own_periods, passed, period_name, reached_reason,
+    read_age, runs_out, scopes, settled, tier_label, unusable_text, waits_until, window_for,
+    window_lag, window_state, windows_of,
 };
 use super::*;
+use ttam_core::model::HomeInfo;
 
 /// The cells of a limit line beside its label: mark 2, then 1, meter 10,
 /// 1, share 4, 1 and reset 5.
@@ -320,6 +321,41 @@ impl Block {
         }
         lines
     }
+}
+
+/// The accounts for `--once`, a line for each where it fits: its name, plan
+/// and state, and what PLAN says below them, but for its meters and reasons.
+pub(super) fn once_usage(entries: &[AccountUsage], homes: &[HomeInfo], at_ms: u64) -> String {
+    let t = Theme::new(Palette::Mono);
+    // One fact, without the padding and the dots that part it in PLAN.
+    let words = |segs: &[Seg]| {
+        let text: String = segs.iter().map(|s| s.text.as_str()).collect();
+        let words = text.split_whitespace().filter(|word| *word != "·");
+        words.collect::<Vec<_>>().join(" ")
+    };
+    let mut text = String::new();
+    for account in accounts(&settled(entries), homes) {
+        let block = Block::of(&account, at_ms, t);
+        let plan = block.plan.map(|plan| format!("  {plan}"));
+        let state = account.said(at_ms, t).into_iter().map(|s| s.text);
+        let mut facts = vec![account.name() + &plan.unwrap_or_default(), state.collect()];
+        for limit in block.limits {
+            let mut fact = vec![limit.mark, seg(limit.label, Style::default())];
+            // The share and the reset, which the meter comes before.
+            fact.extend_from_slice(&limit.figure[limit.figure.len() - 4..]);
+            let out = limit.out.map(|out| format!(", out in {out}"));
+            facts.push(words(&fact) + &out.unwrap_or_default());
+        }
+        facts.extend(
+            block
+                .own
+                .map(|own| format!("✗ {}", own.replace(" · ", " "))),
+        );
+        facts.extend(block.extras.iter().map(|extra| words(extra)));
+        text += &folded(&facts.join(" · "), 0);
+        text.push('\n');
+    }
+    text
 }
 
 /// The meter with `│` in the cell its window had reached when it was read: a
