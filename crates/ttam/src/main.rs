@@ -533,11 +533,18 @@ fn run() -> Result<()> {
         let stop = stop.clone();
         let interval = config.settings.interval;
         std::thread::spawn(move || {
+            let mut start = Instant::now();
             while !stop.load(Ordering::Relaxed) {
-                if let Ok(mut snapshot) = shared.lock() {
-                    *snapshot = ttam_core::demo::next_at(&snapshot, ttam_core::model::now_ms());
+                let left = interval.saturating_sub(start.elapsed());
+                if !left.is_zero() {
+                    std::thread::sleep(left.min(Duration::from_millis(100)));
+                    continue;
                 }
-                std::thread::sleep(interval.min(Duration::from_millis(100)));
+                start = Instant::now();
+                let Ok(mut snapshot) = shared.lock() else {
+                    return;
+                };
+                *snapshot = ttam_core::demo::next_at(&snapshot, ttam_core::model::now_ms());
             }
         })
     } else {

@@ -10,7 +10,7 @@
  │ ⠼ working 10m   └─ Explore · Audit renderer pari…   ━━━━━   64k   6% +3.1k     1s  Read        │ 
  │ ⠏ working  4m      └─ scout · scan fixtures         ━━━━━   18k   9% +900      1s  Grep        │ 
  ╰────────────────────────────────────────────────────────────────────────────────── 1–7 of 21 ↓ ─╯ 
- ╭ EVENTS · 10 newest first · E closes ───────────────────────────────────────────────────────────╮ 
+ ╭ EVENTS · 12 newest first · E closes ───────────────────────────────────────────────────────────╮ 
  │   1s  ▲  Claude · haiku-5.5·low · scan fixtures started                                        │ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
  │   4m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                │ 
@@ -19,6 +19,6 @@
  │  12m  ◆  Claude · sonnet-5.5·med · sdk-docs-6f waiting                                         │ 
  │  15m  ▼  Claude · sonnet-5.5·med · Lint the workspace ended                                    │ 
  │  30m  ▲  Claude · opus-5.5·high · dev-72 started                                               │ 
- │  50m  ◆  Codex · gpt-6.1·med · Garden planner waiting                                          │ 
- ╰────────────────────────────────────────────────────────────────────────────────── 1–9 of 10 ↓ ─╯ 
+ │  31m  ◆  Claude · opus-5.5·high · ttam-ui waiting                                              │ 
+ ╰────────────────────────────────────────────────────────────────────────────────── 1–9 of 12 ↓ ─╯ 
    q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  
