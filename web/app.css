@@ -331,11 +331,11 @@ main {
    session's turns move no column. */
 .c-state { grid-column: state; min-width: 13ch; padding-inline-start: 0; }
 /* The terminal's narrowest width for a column it narrows, and the gap. A
-   long path keeps its end, where the project's name is, and its branch has
-   the room it leaves, or that of a mark. */
+   long path keeps its end, where the project's name is. It and its branch
+   share the cell: what one does not need the other has. */
 .c-surface { grid-column: surface; min-width: 6ch; }
 .c-agent { grid-column: agent; min-width: 16ch; }
-.c-project { grid-column: project; min-width: 9ch; display: grid; grid-template-columns: minmax(0, max-content); grid-auto-flow: column; grid-auto-columns: minmax(3ch, 1fr); }
+.c-project { grid-column: project; min-width: 9ch; display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); }
 .c-project > .path { overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
 .c-project > .path > * { direction: ltr; unicode-bidi: isolate; }
 .c-project > .branch { display: none; }

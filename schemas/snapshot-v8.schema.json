@@ -329,7 +329,7 @@
         },
         "worktree_of": {
           "$ref": "#/$defs/NullableString",
-          "description": "Where project is in a linked Git worktree: the same folder in the main checkout of its repository."
+          "description": "Where project is in a linked Git worktree: the same folder beside the .git of its repository."
         },
         "surface": {
           "$ref": "#/$defs/NullableString",

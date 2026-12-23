@@ -12,29 +12,29 @@
  │   week · Claude             ━━━━━━━━━━   0%                                                                                                                │ 
  │   week · Argon              ━━━━━━━━━━   0%                                                                                                                │ 
  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── U all details ─╯ 
- ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── W pauses ─╮ 
  │ STATE           SURFACE      AGENT                     PROJECT               MODEL               CONTEXT                  LAST ACTIVITY       CPU          │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                                             │ 
  │ ○ idle          CLI          dev-72                    ~/Dev                 opus-5.5·high       ━━━━━  646k  65%          12h  Bash          ▁▁▁▁▁▁▁  0.0 │ 
  │ ‖ suspended     CLI          notes                     ~/notes               haiku-5.5·low       ━━━━━   12k   6%         2h00  Write             ▁▁▁  0.0 │ 
- │ ⠦ working 26m   T3 Code      ttam-ui                   ~/Projects/ttam …     opus-5.5·high       ━━━━━  182k  18% +12k      3s  Edit          ▄▆█▆▅▄▅ 23.4 │ 
+ │ ⠦ working 26m   T3 Code      ttam-ui                   ttam …/wide-layout    opus-5.5·high       ━━━━━  182k  18% +12k      3s  Edit          ▄▆█▆▅▄▅ 23.4 │ 
  │ … quiet                      ├─ general-purpose · C…                         opus-5.5·high       ━━━━━   41k   4%          18m  Bash                       │ 
  │ ⠼ working 10m                └─ Explore · Audit ren…                         opus-5.5·high       ━━━━━   64k   6% +3.1k     1s  Read                       │ 
  │ ⠏ working  4m                   └─ scout · scan fix…                         haiku-5.5·low       ━━━━━   18k   9% +900      1s  Grep                       │ 
- │ ◆ waiting 12m   SDK          sdk-docs-6f               ~/Dev/…/reference …   sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright…   ▁▂▂▂▂▁▂  2.1 │ 
+ │ ◆ waiting 12m   SDK          sdk-docs-6f               reference main        sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright…   ▁▂▂▂▂▁▂  2.1 │ 
  │ ◆ waiting 28m   CLI          dev-72                    ~/Dev                 opus-5.5·high       ↳ shared 3812               —                     ▁▁  0.1 │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00                               host 7700 · 3 threads     ▁▁▂▁▁  1.2 │ 
- │ ? unknown       app-server   Old migration plan        ~/Dev/api …/openapi   gpt-6.1-sol·high              —                1d                ↳ 7700       │ 
- │ ○ idle          CLI          Debug Bluetooth pairing   ~/Dev/firmware …      gpt-6.1-sol·xhigh   ━━━━━   50k  12% +5.1k   3h57  shell         ↳ 7700       │ 
- │ ⠹ working  9m   T3 Code      API documentation         ~/Dev/api …/openapi   gpt-6.1-sol·high    ━━━━━  121k  30% +8.7k     2s  edit          ▂▂▄▂▃▃▃  6.8 │ 
+ │ ? unknown       app-server   Old migration plan        api docs/openapi      gpt-6.1-sol·high              —                1d                ↳ 7700       │ 
+ │ ○ idle          CLI          Debug Bluetooth pairing   firmware …/pairing…   gpt-6.1-sol·xhigh   ━━━━━   50k  12% +5.1k   3h57  shell         ↳ 7700       │ 
+ │ ⠹ working  9m   T3 Code      API documentation         api docs/openapi      gpt-6.1-sol·high    ━━━━━  121k  30% +8.7k     2s  edit          ▂▂▄▂▃▃▃  6.8 │ 
  │ ⠦ working  5m                └─ explorer · Map endp…                         gpt-6.1-sol·med     ━━━━━   33k   8%           4s  shell                      │ 
- │ ❯ shell    3m   exec         Release checklist         ~/Dev/release …/1.4   gpt-6.1-sol·med     ━━━━━  372k  93%           1s  shell         ↳ 7700       │ 
+ │ ❯ shell    3m   exec         Release checklist         release release/1.4   gpt-6.1-sol·med     ━━━━━  372k  93%           1s  shell         ↳ 7700       │ 
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                                             │ 
- │ ○ idle          CLI          Garden planner            ~/Projects/garden …   gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  apply_patch       ▁▁▁  0.4 │ 
+ │ ○ idle          CLI          Garden planner            garden main           gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  apply_patch       ▁▁▁  0.4 │ 
  │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                                                             │ 
- │ ○ idle          CLI          Fix the flaky upload t…   ~/Dev/uploader …      gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command      ▁▁▁▁  0.0 │ 
- │ ⠸ working  4m   T3 Code      Port the tile cache to…   ~/Projects/atlas …    gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command    ▁▂▃▂▃▂  4.6 │ 
+ │ ○ idle          CLI          Fix the flaky upload t…   uploader …/flaky-u…   gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command      ▁▁▁▁  0.0 │ 
+ │ ⠸ working  4m   T3 Code      Port the tile cache to…   atlas rust-tile-ca…   gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command    ▁▂▃▂▃▂  4.6 │ 
  │ ⠧ working  3m                └─ Reviewer · Review t…                         gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command                │ 
  ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources ─╯ 
    q  quit    ↑↓  select    w  waiting    /  filter    p e h c  panes    E  events    s  settings    ?  help                    C 2 coverage gaps · scan 38 ms  

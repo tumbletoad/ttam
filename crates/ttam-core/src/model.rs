@@ -250,8 +250,8 @@ pub struct Agent {
     pub project: Option<String>,
     /// The Git branch that `project` has checked out.
     pub branch: Option<String>,
-    /// Where `project` is in a linked Git worktree: the same folder in the
-    /// main checkout of its repository.
+    /// Where `project` is in a linked Git worktree: the same folder beside the
+    /// `.git` of its repository.
     pub worktree_of: Option<String>,
     /// Where the session runs, for example `cli`, `t3-code` or `app-server`.
     pub surface: Option<String>,

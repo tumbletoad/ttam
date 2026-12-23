@@ -1,7 +1,7 @@
-//! The other page of EVENTS. A strip can hide a short pause and the
+//! Pauses in the last hour. A strip can hide a short pause and the
 //! WAITED total cannot distinguish one long wait from several short ones.
 
-use super::*;
+use super::{project::Folders, *};
 
 struct Pause {
     index: usize,
@@ -17,9 +17,60 @@ enum End {
     Observed { ago: u64, gap: bool },
 }
 
+/// Elapsed time in the recorded waits. Each agent has at most one
+/// stretch open at a time, so two open waits mean two different agents.
+#[derive(Default)]
+struct Waiting {
+    any: u64,
+    together: u64,
+}
+
+impl Waiting {
+    fn measure(mut changes: Vec<(u64, isize)>) -> Self {
+        changes.sort_unstable();
+        let mut time = Self::default();
+        let mut previous = 0;
+        let mut active = 0;
+        for (at, change) in changes {
+            let elapsed = at - previous;
+            if active > 0 {
+                time.any += elapsed;
+            }
+            if active > 1 {
+                time.together += elapsed;
+            }
+            active += change;
+            previous = at;
+        }
+        time
+    }
+
+    fn summary(&self, width: usize, t: Theme) -> Line<'static> {
+        let line = |one: &'static str, two: &'static str, cells| {
+            Line::from(vec![
+                Span::styled(one, t.s(Role::Dim)),
+                Span::styled(elapsed(self.any, cells), t.s(Role::Yellow)),
+                Span::styled(two, t.s(Role::Dim)),
+                Span::styled(elapsed(self.together, cells), t.s(Role::Yellow)),
+            ])
+        };
+        [
+            ("any session waiting ", " · two or more at once "),
+            ("1+ waiting ", " · 2+ at once "),
+            ("waiting ", " · 2+ "),
+        ]
+        .into_iter()
+        .map(|(one, two)| line(one, two, 6))
+        .find(|line| line.width() <= width)
+        // Two five-cell times fit even in the smallest table.
+        .unwrap_or_else(|| line("wait ", "  2+ ", 5))
+    }
+}
+
 pub(super) struct List {
     rows: Vec<Pause>,
     waits: usize,
+    waiting: Waiting,
 }
 
 impl List {
@@ -27,6 +78,7 @@ impl List {
         let end = view.s.captured_at_ms;
         let mut rows = Vec::new();
         let mut waits = 0;
+        let mut changes = Vec::new();
         for row in &view.rows {
             let Row::Agent(row) = row else { continue };
             let index = row.index;
@@ -35,7 +87,12 @@ impl List {
             }
             for (kind, from, to, next) in timeline::stretches(&view.s.agents[index], end) {
                 match kind {
-                    Shown::Waiting => waits += 1,
+                    Shown::Waiting => {
+                        waits += 1;
+                        if from < to {
+                            changes.extend([(from, 1), (to, -1)]);
+                        }
+                    }
                     Shown::Suspended => {}
                     _ => continue,
                 }
@@ -54,11 +111,19 @@ impl List {
             }
         }
         rows.sort_unstable_by_key(|row| (std::cmp::Reverse(row.duration), row.end, row.index));
-        Self { rows, waits }
+        Self {
+            rows,
+            waits,
+            waiting: Waiting::measure(changes),
+        }
     }
 
-    pub(super) fn height(&self) -> usize {
+    pub(super) fn table_lines(&self) -> usize {
         self.rows.len() + 1
+    }
+
+    pub(super) fn has_summary(&self) -> bool {
+        self.waits > 0
     }
 
     pub(super) fn draw(
@@ -98,16 +163,14 @@ impl List {
             width,
             self.rows.iter().map(|row| &view.s.agents[row.index]),
             !filter.is_empty(),
+            ctx,
         );
-        let (area, win) = scroll_area(
-            buf,
-            rect,
-            title,
-            Some(table.line(None, view, ctx)),
-            self.rows.len(),
-            scroll,
-            t,
-        );
+        let mut headers = Vec::with_capacity(2);
+        if self.has_summary() {
+            headers.push(self.waiting.summary(width, t));
+        }
+        headers.push(table.line(None, view, ctx));
+        let (area, win) = scroll_area(buf, rect, title, &headers, self.rows.len(), scroll, t);
         for (i, row) in self.rows[win.start..win.end].iter().enumerate() {
             let line = table.line(Some(row), view, ctx);
             put_line(buf, area.x, area.y + i as u16, width, &line);
@@ -286,16 +349,27 @@ enum Field {
 
 struct Table {
     columns: Vec<(Field, usize)>,
+    folders: Folders,
     gap: usize,
     filtered: bool,
 }
 
 impl Table {
-    fn new<'a>(width: usize, agents: impl Iterator<Item = &'a Agent>, filtered: bool) -> Self {
+    fn new<'a>(
+        width: usize,
+        agents: impl Iterator<Item = &'a Agent>,
+        filtered: bool,
+        ctx: &ViewContext,
+    ) -> Self {
         // Keep duration, the state mark, end and name at 20 columns.
         // Add fields in order so none disappears as the window grows.
         let (mut app, mut pid) = (3, 0);
+        let mut folders = Folders::default();
         for agent in agents {
+            if let Some(project) = project_of(agent) {
+                let path = short_path(project, ctx.home.as_deref(), usize::MAX);
+                folders.add(&path, agent.branch.as_deref());
+            }
             app = app.max(agent.provider.label().len());
             pid = pid.max(agent.owner.pid);
         }
@@ -342,6 +416,7 @@ impl Table {
         .collect();
         Self {
             columns,
+            folders,
             gap,
             filtered,
         }
@@ -368,22 +443,29 @@ impl Table {
                 Field::Project => ("PROJECT", Align::Left),
             };
             let value = match row {
-                Some(row) => row.cell(field, width, view, ctx),
-                None if matches!(field, Field::Time) => seg(label, t.bold(Role::Accent)),
-                None => seg(label, t.bold(Role::Subtle)),
+                Some(row) => row.cell(field, width, &self.folders, view, ctx),
+                None if matches!(field, Field::Time) => vec![seg(label, t.bold(Role::Accent))],
+                None => vec![seg(label, t.bold(Role::Subtle))],
             };
-            spans.extend(fit(vec![value], width, align));
+            spans.extend(fit(value, width, align));
         }
         Line::from(spans)
     }
 }
 
 impl Pause {
-    fn cell(&self, field: Field, width: usize, view: &View<'_>, ctx: &ViewContext) -> Seg {
+    fn cell(
+        &self,
+        field: Field,
+        width: usize,
+        folders: &Folders,
+        view: &View<'_>,
+        ctx: &ViewContext,
+    ) -> Vec<Seg> {
         let t = ctx.theme;
         let agent = &view.s.agents[self.index];
         let provider = t.provider_detail(agent.provider);
-        match field {
+        let cell = match field {
             Field::Time => seg(elapsed(self.duration, width), t.bold(self.kind.role())),
             Field::Kind if width == 1 => seg(self.kind.glyph(), t.s(self.kind.role())),
             Field::Kind => seg(
@@ -398,7 +480,7 @@ impl Pause {
                         _ => state_age(ago),
                     };
                     if gap {
-                        return seg(format!("{when}?"), t.s(Role::Dim));
+                        return vec![seg(format!("{when}?"), t.s(Role::Dim))];
                     }
                     let ago = if width >= 7 { " ago" } else { "" };
                     seg(format!("{when}{ago}"), t.s(Role::Subtle))
@@ -416,12 +498,13 @@ impl Pause {
             Field::App => seg(agent.provider.label(), t.s(provider)),
             Field::Host => seg(agent.owner.pid.to_string(), t.s(Role::Subtle)),
             Field::Project => {
-                let path = project_of(agent).map_or_else(
-                    || "—".into(),
-                    |path| short_path(path, ctx.home.as_deref(), width),
-                );
-                seg(path, t.s(Role::Soft))
+                let styles = [Role::Soft, Role::Purple].map(|role| t.s(role));
+                match folders.segs(agent, width, ctx, styles) {
+                    Some(segs) => return segs,
+                    None => seg("—", t.s(Role::Soft)),
+                }
             }
-        }
+        };
+        vec![cell]
     }
 }
