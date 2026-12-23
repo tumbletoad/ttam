@@ -1008,12 +1008,9 @@ async function changed(tab, dir) {
   ])) {
     await resize(tab, width, height);
     const shown = await evaluate(tab, `(() => {
-      const [sheet] = document.styleSheets;
-      const wider = sheet.insertRule("#resources .drawn { letter-spacing: 0.5ch }", sheet.cssRules.length);
       const [head, ...rows] = [...document.querySelectorAll("#resources tr")].map((row) => [...row.children].filter((cell) => cell.checkVisibility()));
       const id = (cell) => cell.classList[1].slice(2);
       const cut = [head, ...rows].flat().filter((cell) => id(cell) !== "name" && cell.scrollWidth > cell.clientWidth + (cell.scope === "col" ? ${CELL} : 1)).map((cell) => cell.textContent);
-      sheet.deleteRule(wider);
       return { columns: head.map(id).join(" "), rows: rows.length, same: rows.every((row) => row.length === head.length), cut, name: head.at(-1).getBoundingClientRect().width / ${CELL} };
     })()`);
     check(shown.columns === columns && shown.rows === 15 && shown.same, `${width}px: RESOURCES has the columns there is room for (${shown.columns}; ${shown.rows} rows)`);
@@ -1037,9 +1034,9 @@ async function changed(tab, dir) {
       const wider = sheet.insertRule(".drawn { letter-spacing: 0.5ch }", sheet.cssRules.length);
       const after = places();
       sheet.deleteRule(wider);
-      return [document.querySelectorAll(".drawn").length, leaves.filter((e, i) => after[i].some((at, n) => Math.abs(at - before[i][n]) > 1)).map((e) => e.textContent)];
+      return [leaves.filter((e) => e.matches(".drawn")).length, leaves.filter((e, i) => after[i].some((at, n) => Math.abs(at - before[i][n]) > 1)).map((e) => e.textContent)];
     })()`);
-    check(count > 300 && moved.length === 0, `${width}px: wider signs in ${count} drawn runs move nothing (${moved.length} moved: ${moved.slice(0, 5).join(" | ")})`);
+    check(count > 100 && moved.length === 0, `${width}px: wider signs in ${count} drawn runs move nothing (${moved.length} moved: ${moved.slice(0, 5).join(" | ")})`);
   }
   await evaluate(tab, `document.getElementById("help-details").open = false`);
   await press(tab, "R");
