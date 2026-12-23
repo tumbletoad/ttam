@@ -22,6 +22,7 @@ use crate::usage::UsageReport;
 use crate::wire::{SCHEMA_VERSION, boot_namespace_of, home_id_in_style, row_id_in};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::LazyLock;
 use world::{Machine, Monitor, Pass};
 
 const NOW: u64 = crate::demo::FROZEN_NOW_MS;
@@ -99,7 +100,7 @@ const STANDALONE: [(u64, u64); 4] = [
 /// Cursor and a Grok home. The usage of the last three is read only by a
 /// query. A subagent ended and the workflow member started during the passes
 /// before.
-fn standalone(windows: bool) -> Pass {
+fn record_standalone(windows: bool) -> Pass {
     let mut machine = Machine::new(windows);
     let mut monitor = Monitor::new(&machine, None);
     let mut last = None;
@@ -112,17 +113,23 @@ fn standalone(windows: bool) -> Pass {
     last.unwrap()
 }
 
-pub(super) fn synthetic_snapshot(windows: bool) -> Snapshot {
-    standalone(windows).snapshot
+// Recording a run creates a private database and provider files. Share
+// only the finished readings, after the temporary machine has gone away.
+static LINUX: LazyLock<Pass> = LazyLock::new(|| record_standalone(false));
+static WINDOWS: LazyLock<Pass> = LazyLock::new(|| record_standalone(true));
+
+fn synthetic_snapshot(windows: bool) -> &'static Snapshot {
+    if windows {
+        &WINDOWS.snapshot
+    } else {
+        &LINUX.snapshot
+    }
 }
 
 /// An explain report on the Windows-style standalone pass: the readers'
 /// decisions and the collector's on the processes that own no row.
-pub(super) fn synthetic_explain() -> ExplainReport {
-    let Pass {
-        snapshot, verdicts, ..
-    } = standalone(true);
-    crate::explain::report(&snapshot, &verdicts, None)
+fn synthetic_explain() -> ExplainReport {
+    crate::explain::report(&WINDOWS.snapshot, &WINDOWS.verdicts, None)
 }
 
 /// `ttam usage --json` on the Linux-style machine with more accounts: live
@@ -134,9 +141,8 @@ pub(super) fn synthetic_explain() -> ExplainReport {
 /// no account, a Cursor account with its share of the billing cycle and
 /// that share's two parts, and a Grok account with the one weekly window of
 /// a free account.
-pub(crate) fn synthetic_usage() -> UsageReport {
-    Machine::new(false).with_more_accounts().usage_report()
-}
+static ACCOUNT_USAGE: LazyLock<UsageReport> =
+    LazyLock::new(|| Machine::new(false).with_more_accounts().usage_report());
 
 /// When each pass of the synthetic `ttam query` run finished, after NOW,
 /// and how long it took. The run starts as the standalone samples' monitor
@@ -161,6 +167,10 @@ fn queried_at() -> u64 {
 const UNKNOWN_PROVIDER: &str = "example";
 /// The home of that session.
 const UNKNOWN_HOME: &str = "example-5a3c0f9e21d47b68";
+
+static QUERIED: LazyLock<Vec<Pass>> = LazyLock::new(|| conversation_passes(true, &PASSES, true));
+static CACHED: LazyLock<Vec<Pass>> =
+    LazyLock::new(|| conversation_passes(false, &[STOOD_STILL_PASS], false));
 
 /// The passes of one synthetic run of `ttam query` on the Linux-style
 /// machine, by a ttam that queries usage when `queried`, `count` passes
@@ -354,9 +364,8 @@ fn conversations() -> Vec<(&'static str, Vec<Turn>)> {
         lines::snapshot(Some(id(request)), pass.settling, usage, &pass.snapshot)
     };
     let answer = |request: &str, pass: &Pass, usage: UsageMode| ttam(line(request, pass, usage));
-    let on = conversation_passes(true, &PASSES, true);
-    // A pass that stood still on one home for longer than 5 seconds.
-    let off = conversation_passes(false, &[STOOD_STILL_PASS], false);
+    let on = &QUERIED;
+    let off = &CACHED;
     let refused = |request: &str| match lines::parse(request.as_bytes()) {
         Received::Refused(refusal) => ttam(lines::error(refusal)),
         other => panic!("{request} is not refused: {other:?}"),
@@ -441,7 +450,7 @@ fn samples() -> Vec<(&'static str, &'static str, String)> {
             text(synthetic_snapshot(true)),
         ),
         ("explain-synthetic.json", EXPLAIN, text(synthetic_explain())),
-        ("usage-synthetic.json", USAGE, text(synthetic_usage())),
+        ("usage-synthetic.json", USAGE, text(&*ACCOUNT_USAGE)),
     ]
 }
 
@@ -748,25 +757,18 @@ fn the_lines_schema_rejects_drift() {
 #[test]
 fn json_samples_keep_the_identity_rules() {
     for (snapshot, queried) in [
-        (crate::demo::snapshot_at(NOW), true),
+        (&crate::demo::snapshot_at(NOW), true),
         (synthetic_snapshot(false), false),
         (synthetic_snapshot(true), false),
     ]
     .into_iter()
-    .chain(
-        conversation_passes(true, &PASSES, true)
-            .into_iter()
-            .map(|p| (p.snapshot, true)),
-    )
-    .chain(
-        conversation_passes(false, &[STOOD_STILL_PASS], false)
-            .into_iter()
-            .map(|p| (p.snapshot, false)),
-    ) {
-        assert_identity_rules(&snapshot, queried);
+    .chain(QUERIED.iter().map(|p| (&p.snapshot, true)))
+    .chain(CACHED.iter().map(|p| (&p.snapshot, false)))
+    {
+        assert_identity_rules(snapshot, queried);
         assert_eq!(snapshot.schema_version, SCHEMA_VERSION);
     }
-    let usage = synthetic_usage();
+    let usage = &ACCOUNT_USAGE;
     let homes: HashSet<_> = usage.homes.iter().map(|h| &h.id).collect();
     assert_eq!(homes.len(), usage.homes.len(), "home IDs are unique");
     assert_account_entries(&usage.homes, &usage.account_usage, true);
@@ -906,7 +908,7 @@ fn decimal_strings_match_exactly_the_u64_domain() {
 #[test]
 fn no_integer_in_the_output_exceeds_the_javascript_safe_range() {
     // Saturate every integer the model can hold; the output must stay safe.
-    let mut s = synthetic_snapshot(true);
+    let mut s = synthetic_snapshot(true).clone();
     s.captured_at_ms = u64::MAX;
     s.generation = u64::MAX;
     s.collection_ms = u64::MAX;
