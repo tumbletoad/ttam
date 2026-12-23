@@ -8624,6 +8624,24 @@ pub mod export {
             Scenario::new("dark-60x20-events", demo.clone(), 60, 20)
                 .with(vec![Step::Key(Char('E'))]),
         );
+        for (w, h) in [(20, 5), (40, 12), (60, 20), (100, 24), (160, 40)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-pauses"), demo.clone(), w, h)
+                    .with(vec![Step::Key(Char('E')), Step::Key(Tab)])
+                    .review(),
+            );
+        }
+        let pauses = "/ttam-ui"
+            .chars()
+            .map(|ch| Step::Key(Char(ch)))
+            .chain([Step::Key(Enter), Step::Key(Char('E')), Step::Key(Tab)])
+            .collect();
+        out.push(
+            Scenario::new("mono-60x12-pauses-filtered", demo.clone(), 60, 12)
+                .with(pauses)
+                .palette(Palette::Mono)
+                .review(),
+        );
         for (w, h) in [(240, 50), (160, 40), (100, 24), (60, 20)] {
             out.push(
                 Scenario::new(format!("dark-{w}x{h}-timeline"), demo.clone(), w, h)
@@ -13632,10 +13650,16 @@ mod tests {
         assert_eq!(waits.len(), 2, "{frame}");
         for (wait, end) in waits.iter().zip(["26m", "47m"]) {
             assert!(wait.contains("5m") && wait.contains(end), "{wait}");
-            assert!(wait.contains("waiting") && wait.contains("working"), "{wait}");
+            assert!(
+                wait.contains("waiting") && wait.contains("working"),
+                "{wait}"
+            );
         }
         let stopped = pauses.lines().find(|l| l.contains("notes")).unwrap();
-        assert!(stopped.contains("1h") && stopped.contains("suspended"), "{stopped}");
+        assert!(
+            stopped.contains("1h") && stopped.contains("suspended"),
+            "{stopped}"
+        );
         let at = |name| pauses.find(name).unwrap();
         assert!(at("notes") < at("dev-72") && at("dev-72") < at("ttam-ui"));
         key(&mut state, &s, KeyCode::BackTab);
@@ -13683,8 +13707,14 @@ mod tests {
         for (row, duration) in rows.iter().zip(["4m", "2m09s", "<1s", "0s"]) {
             assert!(row.contains(duration), "{frame}");
         }
-        assert!(!rows[2].contains("open") && rows[3].contains("open"), "{frame}");
-        assert!(!panel.contains("sdk-docs") && !panel.contains("notes"), "{frame}");
+        assert!(
+            !rows[2].contains("open") && rows[3].contains("open"),
+            "{frame}"
+        );
+        assert!(
+            !panel.contains("sdk-docs") && !panel.contains("notes"),
+            "{frame}"
+        );
     }
 
     #[test]

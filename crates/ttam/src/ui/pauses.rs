@@ -100,7 +100,11 @@ impl List {
 
     fn title(&self, width: u16, filtered: bool, t: Theme) -> ScrollTitle {
         let room = panel_table_width(width) as usize;
-        let name = if room >= 34 { "PAUSES · last hour" } else { "PAUSES 1h" };
+        let name = if room >= 34 {
+            "PAUSES · last hour"
+        } else {
+            "PAUSES 1h"
+        };
         let mut title = card_title(t, name, None);
         add_tab(&mut title, "events", room, t);
         if filtered {
@@ -124,7 +128,10 @@ pub(super) fn events_title(width: u16, count: usize, t: Theme) -> ScrollTitle {
 }
 
 fn add_tab(title: &mut Vec<Seg>, target: &str, room: usize, t: Theme) {
-    title.push(seg(if room < 24 { " Tab" } else { " · Tab" }, t.s(Role::Accent)));
+    title.push(seg(
+        if room < 24 { " Tab" } else { " · Tab" },
+        t.s(Role::Accent),
+    ));
     title.push(seg(format!(" {target}"), t.s(Role::Dim)));
 }
 
@@ -251,7 +258,11 @@ impl Pause {
             ),
             Field::End => match self.ended {
                 Some(ms) => {
-                    let when = if ms < 1_000 { elapsed(ms) } else { state_age(ms) };
+                    let when = if ms < 1_000 {
+                        elapsed(ms)
+                    } else {
+                        state_age(ms)
+                    };
                     let ago = if width >= 7 { " ago" } else { "" };
                     seg(format!("{when}{ago}"), t.s(Role::Subtle))
                 }

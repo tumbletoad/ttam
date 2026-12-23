@@ -178,6 +178,15 @@ TTAM does not know, the time in which a T3 Code thread that waits for its delega
 or more than a minute in which TTAM could not read the row. With `--interval 60` that includes a
 collection that takes longer than ten seconds.
 
+Press `E`, then Tab, to see individual pauses in that hour, longest first. Two five-minute waits
+have separate lines even if the agent has gone back to work. `◆` means waiting for you and
+`‖` means the process was suspended. The list includes subagents and follows the AGENTS filter.
+Parents shown only for context stay out.
+
+TIME counts just the part in that hour. END says how long before the last scan the pause ended,
+or `open` if it was still in progress. A gap in coverage breaks a pause into separate observations.
+Tab returns to all events. Press `E` or Esc to close either view.
+
 ### Resources
 
 Press `R` to see the busiest hosts and helpers, even when AGENTS is filtered. A host is a
@@ -212,7 +221,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `/` | filter sessions by one or more words |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
-| `E` | all events, newest first |
+| `E` | all events, newest first. Tab for [waits and stops](#timeline) in the last hour |
 | `R` | processes by CPU or memory, Tab to switch |
 | `C` | all coverage notes, gaps first |
 | `U` | usage details |

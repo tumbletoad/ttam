@@ -44,7 +44,11 @@ pub(super) fn stretches(
     end: u64,
 ) -> impl Iterator<Item = (Shown, u64, u64, bool)> + '_ {
     let start = end.saturating_sub(HOUR_MS);
-    let ends = agent.timeline.iter().skip(1).map(|next| Some(next.since_ms));
+    let ends = agent
+        .timeline
+        .iter()
+        .skip(1)
+        .map(|next| Some(next.since_ms));
     agent
         .timeline
         .iter()
