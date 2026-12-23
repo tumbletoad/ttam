@@ -10,7 +10,7 @@
  │ ⠼ work │ Agent      ttam-ui                                       │        │ 
  │ ⠏ work │ Provider   Claude                                        │        │ 
  │ ◆ wait │ Project    ~/Projects/ttam                               │ right… │ 
- │ ○ idle │ PID        41230, up 1h12                                │        │ 
+ │ ◆ wait │ PID        41230, up 1h12                                │        │ 
  │ ▍CODEX │ Also ends  3 subagents                                   │ hreads │ 
  │ ? unkn │ Stop       SIGTERM (graceful)                            │        │ 
  │ ○ idle │                                                          │        │ 
@@ -18,7 +18,7 @@
  │ ⠦ work ╰──────────────────────────────────────────────────────────╯        │ 
  │ ❯ shell       Release checklist              372k  93%     1s  shell       │ 
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m       │ 
- │ ◆ waiting     Garden planner                  80k    ?    50m  apply_patch │ 
+ │ ○ idle        Garden planner                  80k    ?    50m  apply_patch │ 
  │ ▍ANTIGRAVITY   2 sessions             week · Gemini  30% 6d     ● 0m       │ 
  ╰───────────────────────────────────────────────────────────── 1–18 of 21 ↓ ─╯ 
    y  kill    any other key  cancel             ◐ 2 coverage gaps · scan 38 ms  

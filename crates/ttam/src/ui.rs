@@ -4761,6 +4761,14 @@ impl StateMode {
             Self::Mark => 1,
         }
     }
+
+    /// The cells of its time, beside what the word alone takes.
+    fn time(self) -> usize {
+        match self {
+            Self::Age(_) => self.width() - Self::Word.width(),
+            Self::Word | Self::Mark => 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4813,13 +4821,14 @@ impl ColumnPlan {
     }
 }
 
-/// Spare cells for AGENT and PROJECT, three parts to two, each up to what it
-/// still needs. What one does not need goes to the other.
+/// Spare cells for AGENT and PROJECT, three parts to two and the odd one to
+/// AGENT, each up to what it still needs. What one does not need goes to the
+/// other.
 fn share_names(spare: usize, agent_need: usize, project_need: usize) -> (usize, usize) {
     if agent_need + project_need <= spare {
         return (agent_need, project_need);
     }
-    let agent = (spare * 3 / 5).min(agent_need);
+    let agent = (spare * 3).div_ceil(5).min(agent_need);
     let project = (spare - agent).min(project_need);
     ((spare - project).min(agent_need), project)
 }
@@ -4926,7 +4935,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     let tool_natural = tool_content.clamp(4, 11);
     let ages = state_ages.into_iter().map(|ms| tw(&state_age(ms)));
     let mut state = StateMode::Age(ages.fold(3, usize::max));
-    let mut agent_w = 23usize;
+    let mut agent_w = 22usize;
     let project_natural = project_content.clamp(7, 19);
     let model_natural = model_content.clamp(5, 17);
     // Columns that go whole at their natural width, in drop order. CONTEXT
@@ -4958,7 +4967,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
                  tool: bool,
                  keep_context: bool,
                  ctx_mode: CtxMode| {
-        let mut widths = vec![state.width(), agent_w];
+        let mut widths = vec![state.width() - state.time(), agent_w];
         if keep_last {
             widths.push(last_width(tool, tool_natural));
         }
@@ -4970,7 +4979,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     };
     // Names matter more than PIDs and uptime: those two only stay while the
     // AGENT column can also have a comfortable width.
-    let agent_pref = agent_content.clamp(23, 28);
+    let agent_pref = agent_content.clamp(22, 28);
     let effective = |optional: &[(Col, usize)], agent_w: usize| {
         if optional
             .iter()
@@ -4993,7 +5002,9 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
             ctx_mode,
         );
         if need <= inner {
-            agent_w = effective(&optional, agent_w);
+            // STATE's time is no part of the need: it costs no column its
+            // place, and the names give what the window has no cells for.
+            agent_w = effective(&optional, agent_w) - (need + state.time()).saturating_sub(inner);
             break;
         }
         match steps.next() {
@@ -5019,7 +5030,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
             }
         }
     }
-    let mut spare = inner.saturating_sub(total(
+    let need = total(
         &optional,
         agent_w,
         state,
@@ -5027,7 +5038,8 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         tool,
         keep_context,
         ctx_mode,
-    ));
+    );
+    let mut spare = inner.saturating_sub(need + state.time());
     let grow = |current: &mut usize, max: usize, spare: &mut usize| {
         let add = max.saturating_sub(*current).min(*spare);
         *current += add;
@@ -10247,10 +10259,10 @@ mod tests {
                     assert!(has(Col::Surface), "{inner}: {:?}", plan.cols);
                 }
                 if has(Col::Surface) {
-                    // PROJECT goes after SURFACE, and AGENT is narrowed
-                    // below its natural width only once both are gone.
+                    // PROJECT goes after SURFACE, and until both are gone
+                    // AGENT gives no more than what STATE's time takes.
                     assert!(
-                        has(Col::Project) && plan.width(Col::Agent) >= 22,
+                        has(Col::Project) && plan.width(Col::Agent) >= 20,
                         "{inner}: {:?}",
                         plan.cols
                     );
@@ -10262,6 +10274,47 @@ mod tests {
             // SURFACE shows at 160 columns, where UP and PID are gone.
             let plan = plan_columns(&view, &c, 156, 0);
             assert!(plan.cols.iter().any(|(c, _)| *c == Col::Surface));
+        }
+    }
+
+    /// STATE's time costs no column its place, also with short tool names or
+    /// none: each comes as soon as AGENT would have its 22 cells without the
+    /// time, or beside UP and PID up to 28.
+    #[test]
+    fn a_states_time_takes_no_column_away() {
+        let s = demo();
+        let mut no_tools = s.clone();
+        for agent in &mut no_tools.agents {
+            agent.last_tool = None;
+        }
+        let c = ctx(Palette::Dark, false);
+        let filters = ["", "codex", "ttam-ui", "antigravity"].map(|filter| (&s, filter));
+        for (s, filter) in filters.into_iter().chain([(&no_tools, "")]) {
+            let view = View::build(s, filter, NOW);
+            let mut narrower = plan_columns(&view, &c, 60, 1);
+            let mut came = 0;
+            for inner in 61..=330 {
+                let plan = plan_columns(&view, &c, inner, 1);
+                for &(col, _) in &plan.cols {
+                    if narrower.width(col) > 0 {
+                        continue;
+                    }
+                    came += 1;
+                    let names = plan.width(Col::Agent) + plan.state.time();
+                    let most = if matches!(col, Col::Up | Col::Pid) {
+                        28
+                    } else {
+                        22
+                    };
+                    assert!(
+                        plan.state.time() > 0 && (22..=most).contains(&names),
+                        "{filter:?} {col:?} at {inner}: {:?}",
+                        plan.cols
+                    );
+                }
+                narrower = plan;
+            }
+            assert_eq!(came, 7, "{filter:?}: every optional column comes");
         }
     }
 
@@ -11072,17 +11125,21 @@ mod tests {
     /// filter.
     #[test]
     fn w_goes_to_the_next_session_that_waits() {
-        let s = demo();
+        let mut s = demo();
+        let last = s.agents.iter_mut().find(|a| a.name == "Garden planner");
+        last.unwrap().activity = Activity::Waiting;
         let mut state = UiState::new();
         let go = |state: &mut UiState| {
             key(state, &s, KeyCode::Char('w'));
-            selected_line(&render(&s, state, 100, 12)).unwrap_or_default()
+            let line = selected_line(&render(&s, state, 100, 12)).unwrap_or_default();
+            assert!(line.contains("◆ waiting"), "{line}");
+            line
         };
-        for name in ["sdk-docs-6f", "Garden planner", "sdk-docs-6f"] {
+        for name in ["sdk-docs-6f", "dev-72", "Garden planner", "sdk-docs-6f"] {
             let line = go(&mut state);
             assert!(line.contains(name), "{line}");
         }
-        // From a row between the two.
+        // From a row between two of them.
         select(&mut state, &s, "Release checklist");
         assert!(go(&mut state).contains("Garden planner"));
         state.filter = "sdk".into();
@@ -13044,6 +13101,7 @@ mod tests {
         let row = |s: &Snapshot, name: &str| s.agents.iter().position(|a| a.name == name).unwrap();
         let notes = row(&s, "notes");
         s.agents[notes].last_activity_ms = Some(NOW - 35 * HOUR);
+        s.events.truncate(6);
         s.events[0].at_ms = NOW - 36 * HOUR;
         s.events.sort_by_key(|e| std::cmp::Reverse(e.at_ms));
         let t = text(&render(&s, &mut UiState::new(), 200, 50));
@@ -13094,8 +13152,11 @@ mod tests {
         };
         let wide = open(100, 24);
         let t = text(&wide);
-        assert!(t.contains("Claude · opus-5.5·high · dev-72 started"), "{t}");
-        let (x, y) = find(&wide, "opus-5.5·high · dev-72").unwrap();
+        assert!(
+            t.contains("Claude · opus-5.5·high · Check resize behaviour started"),
+            "{t}"
+        );
+        let (x, y) = find(&wide, "opus-5.5·high · Check resize").unwrap();
         let role = Theme::new(Palette::Dark).role_of(wide[(x as u16, y as u16)].fg);
         assert_eq!(role, Some(Role::Accent), "{t}");
         let t = text(&open(60, 20));
@@ -13129,7 +13190,7 @@ mod tests {
         );
         let once = format_once(&s);
         assert!(
-            once.find("1s ago").unwrap() < once.find("2h18 ago").unwrap(),
+            once.find("3m ago").unwrap() < once.find("2h18 ago").unwrap(),
             "{once}"
         );
         s.events = (0..40)
@@ -14909,7 +14970,7 @@ mod tests {
         state.reconcile(&s, NOW);
         let t = text(&render(&s, &mut state, 100, 24));
         assert_eq!(state.offset, offset);
-        assert!(t.contains("◆ waiting 12h   session-29"), "{t}");
+        assert!(t.contains("◆ waiting 30s   session-29"), "{t}");
     }
 
     /// The title says who needs you, counted as in the top bar, which keeps
@@ -15674,7 +15735,7 @@ mod tests {
                 "{bar}"
             );
             assert!(
-                events.contains(&format!("1s{0}▲{0}Claude", " ".repeat(1 + extra))),
+                events.contains(&format!("4m{0}▲{0}Claude", " ".repeat(1 + extra))),
                 "{events}"
             );
             // HELPERS: the gap between the label and the detail.
@@ -15907,7 +15968,7 @@ mod tests {
         let after = View::build(&s, "", NOW).selected_row(chosen.as_ref());
         assert_eq!(state.selected_id, chosen);
         assert_ne!(before, after, "the groups moved");
-        assert!(t.contains("›◆ waiting     Garden planner"), "{t}");
+        assert!(t.contains("›○ idle        Garden planner"), "{t}");
     }
 
     #[test]
@@ -15996,7 +16057,7 @@ mod tests {
                 .count(),
             2
         );
-        assert_eq!(s.events.len(), 12);
+        assert_eq!(s.events.len(), 22);
         assert_eq!(s.host, "demo-host");
         // Scenario exports are frozen: the same input renders the same frame.
         let a = export::render(&Scenario::new("x", demo(), 80, 24));
