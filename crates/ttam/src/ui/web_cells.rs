@@ -266,7 +266,7 @@ fn plan_blocks(s: &Snapshot, at_ms: u64, t: Theme) -> Vec<Value> {
                         "mark": segs_value(std::slice::from_ref(&limit.mark), t),
                         "label": limit.label,
                         "out": limit.out,
-                        "figure": segs_value(&limit.figure, t),
+                        "figure": segs_value(&limit.figure(), t),
                     })
                 })
                 .collect();
@@ -1294,6 +1294,11 @@ fn resolved() -> Snapshot {
     let mut scoped_five = window(Some("FABLE"), 100.0, 300, ahead(HOUR), NOW - MIN);
     scoped_five.limited = Some("five_hour_limit".into());
     policy.windows.push(scoped_five);
+    // Names that share their words: each label still says which one it is.
+    let mut families = codex("families", Some(0), 40.0);
+    families.windows = ["Gemini Argon", "Gemini", "Gemini 5 Argon"]
+        .map(|scope| window(Some(scope), 40.0, 10_080, ahead(50 * HOUR), NOW))
+        .into();
     let mut scoped = account(
         Provider::Claude,
         "claude",
@@ -1355,6 +1360,7 @@ fn resolved() -> Snapshot {
         own,
         repeated,
         policy,
+        families,
     ]);
     s.homes = s
         .account_usage

@@ -12211,6 +12211,25 @@ mod tests {
         let all = format_once(&ttam_core::demo::with_providers_at(NOW));
         let usage = all.split("\n\n").find(|part| part.starts_with("Usage"));
         assert!(usage.unwrap().lines().all(|line| tw(line) <= 80), "{all}");
+        // The homes of one account go on in the next line too.
+        let mut s = demo();
+        let mut account = s.account_usage.swap_remove(1);
+        account.same_account = Some("one".into());
+        s.account_usage = ["research", "private", "terminal", "office", "backup"]
+            .map(|name| AccountUsage {
+                profile: format!("codex-{name}"),
+                ..account.clone()
+            })
+            .into();
+        assert!(
+            format_once(&s).contains(
+                "\n  codex-research + codex-private + codex-terminal + codex-office\n    \
+                 + codex-backup  Business · ○ cached 3h00 · 5h – reset\n    \
+                 week 71% 4d, out in 1d1h\n"
+            ),
+            "{}",
+            format_once(&s)
+        );
     }
 
     #[test]

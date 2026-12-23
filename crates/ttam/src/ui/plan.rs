@@ -717,25 +717,30 @@ pub(super) fn limit_label(entry: &AccountUsage, window: &UsageWindow) -> String 
     }
 }
 
-/// A scope's first word, or its last where an earlier scope of the account
-/// begins with the same word: `Gemini Models` and `Gemini 4 Argon` read
-/// `Gemini` and `Argon`.
+/// A scope's first word, or else its last, or else all of it: the first that
+/// no other scope of the account is called and none before it has. `Gemini
+/// Models` and `Gemini 4 Argon` read `Gemini` and `Argon`.
 fn scope_word(entry: &AccountUsage, scope: &str) -> String {
-    let first = |scope: &str| {
-        scope
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let taken = scopes(entry)
-        .iter()
-        .take_while(|other| !same_scope(Some(other), Some(scope)))
-        .any(|other| first(other) == first(scope));
-    match scope.split_whitespace().last() {
-        Some(last) if taken => last.to_owned(),
-        _ => first(scope),
+    let same = |a: &str, b: &str| same_scope(Some(a), Some(b));
+    let all = scopes(entry);
+    let mut had: Vec<&str> = Vec::new();
+    for own in &all {
+        let mut words = own.split_whitespace();
+        let ends = [words.next(), words.next_back()].into_iter().flatten();
+        let free = |word: &&str| {
+            let others = all.iter().filter(|other| *other != own);
+            !others
+                .map(String::as_str)
+                .chain(had.iter().copied())
+                .any(|other| same(other, word))
+        };
+        let word = ends.into_iter().find(free).unwrap_or(own);
+        if same(own, scope) {
+            return word.to_owned();
+        }
+        had.push(word);
     }
+    scope.to_owned()
 }
 
 /// Which parts of the usage a group line keeps: a short line gives them up
@@ -1393,13 +1398,13 @@ pub(super) fn format_usage_with(
         let lines = details.into_iter().map(|detail| match detail {
             Detail::Own(segs) => words(segs) + "\n",
             Detail::Cut(label, segs) => {
-                format!("{label:<LABEL_W$}{}\n", folded(&words(segs), LABEL_W))
+                format!("{label:<LABEL_W$}{}\n", folded(&words(segs)))
             }
             Detail::Field(label, text, _) if tw(&label) >= LABEL_W => {
-                format!("{label}\n{:LABEL_W$}{}\n", "", folded(&text, LABEL_W))
+                format!("{label}\n{:LABEL_W$}{}\n", "", folded(&text))
             }
             Detail::Field(label, text, _) => {
-                format!("{label:<LABEL_W$}{}\n", folded(&text, LABEL_W))
+                format!("{label:<LABEL_W$}{}\n", folded(&text))
             }
         });
         lines.collect::<String>()
@@ -1408,21 +1413,27 @@ pub(super) fn format_usage_with(
     blocks.join("\n")
 }
 
-/// `text` after `label` cells, on as many lines as keep it within 80 columns
-/// with the indent of `--once`. A line breaks only between two facts, so one
-/// that is longer stays whole and can be copied and searched for.
-pub(super) fn folded(text: &str, label: usize) -> String {
+/// `text` after its label, folded between two facts.
+fn folded(text: &str) -> String {
+    fold(text.split(" · ").map(|fact| (" · ", fact)), LABEL_W)
+}
+
+/// Each part after what stands between it and the one before, from the cell
+/// `label` on, on as many lines as keep them within 80 columns with the indent
+/// of `--once`. A line breaks only between two parts, so one that is longer
+/// stays whole and can be copied and searched for.
+pub(super) fn fold<'a>(parts: impl Iterator<Item = (&'a str, &'a str)>, label: usize) -> String {
     const INDENT: usize = 2;
     let width = 78 - label;
     let mut lines = String::new();
     let mut used = 0;
-    for fact in text.split(" · ") {
-        if used > 0 && used + 3 + tw(fact) > width {
+    for (between, fact) in parts {
+        if used > 0 && used + tw(between) + tw(fact) > width {
             lines.push_str(&format!("\n{:1$}", "", label + INDENT));
             used = INDENT;
         } else if used > 0 {
-            lines.push_str(" · ");
-            used += 3;
+            lines.push_str(between);
+            used += tw(between);
         }
         lines.push_str(fact);
         used += tw(fact);
@@ -1660,6 +1671,39 @@ mod tests {
             label: entry.profile.clone(),
             path: format!("/invented/{}", entry.profile),
             present,
+        }
+    }
+
+    /// No two scopes of an account have one label, whatever their order.
+    #[test]
+    fn a_scope_reads_as_a_word_that_only_it_has() {
+        for (names, words) in [
+            (
+                &["Gemini Models", "Gemini 4 Argon"][..],
+                &["Gemini", "Argon"][..],
+            ),
+            (&["Gemini Argon", "Gemini"], &["Argon", "Gemini"]),
+            (&["Gemini", "gemini argon"], &["Gemini", "argon"]),
+            (
+                &["Gemini 4 Argon", "Gemini 5 Argon", "Gemini 6 Argon"],
+                &["Gemini", "Argon", "Gemini 6 Argon"],
+            ),
+            (
+                &["Argon", "Gemini", "Gemini Argon"],
+                &["Argon", "Gemini", "Gemini Argon"],
+            ),
+        ] {
+            let mut entry = demo().account_usage[0].clone();
+            let week = entry.windows.pop().unwrap();
+            entry.windows = names
+                .iter()
+                .map(|name| UsageWindow {
+                    scope: Some((*name).into()),
+                    ..week.clone()
+                })
+                .collect();
+            let said: Vec<String> = names.iter().map(|name| scope_word(&entry, name)).collect();
+            assert_eq!(said, words);
         }
     }
 
