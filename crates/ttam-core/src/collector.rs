@@ -209,7 +209,7 @@ impl Collector {
         let mut snapshot = Snapshot::empty();
         self.generation += 1;
         snapshot.generation = self.generation;
-        snapshot.host = sysinfo::System::host_name().unwrap_or_else(|_| "unknown host".into());
+        snapshot.host = crate::platform::host_name().unwrap_or_else(|| "unknown host".into());
         #[cfg(target_os = "linux")]
         {
             snapshot.load_average = sysinfo::System::load_average()
@@ -2814,15 +2814,17 @@ mod tests {
             Instant::now(),
             UsageMode::Live,
         );
+        let after = now_ms();
+        let took = after - before;
+        let left = after - snapshot.captured_at_ms;
+        // A pass so short that all of it fits in the 20 ms is told by the half.
         assert!(
-            snapshot.collection_ms >= 100,
-            "a pass of {} ms cannot tell its start from its end",
-            snapshot.collection_ms
+            left <= 20 && left < took - left,
+            "dated {left} ms before the end of a pass of {took} ms"
         );
         assert!(
-            snapshot.captured_at_ms + 20 >= before + snapshot.collection_ms,
-            "dated {} ms into a pass of {} ms",
-            snapshot.captured_at_ms - before,
+            took.abs_diff(snapshot.collection_ms) <= 20,
+            "a pass of {took} ms is said to take {} ms",
             snapshot.collection_ms
         );
     }
