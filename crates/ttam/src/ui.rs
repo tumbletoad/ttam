@@ -4894,11 +4894,10 @@ impl StateMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CtxMode {
-    Full,
-    NoOut,
-    NoMeter,
+#[derive(Clone, Copy, Debug, Default)]
+struct CtxMode {
+    meter: bool,
+    delta: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -4957,11 +4956,7 @@ fn share_names(spare: usize, agent_need: usize, project_need: usize) -> (usize, 
 }
 
 fn ctx_width(mode: CtxMode) -> usize {
-    match mode {
-        CtxMode::Full => 22,
-        CtxMode::NoOut => 16,
-        CtxMode::NoMeter => 10,
-    }
+    10 + 6 * (usize::from(mode.meter) + usize::from(mode.delta))
 }
 
 /// The table's columns at `inner` cells with `spacing` extra cells per gap.
@@ -4986,8 +4981,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     let mut up_ages = Vec::new();
     let mut tool_content = 0;
     let mut has_ctx = false;
-    let mut has_out = false;
-    let mut has_meter = false;
+    let mut ctx_mode = CtxMode::default();
     let mut model_content = 0;
     let mut has_cpu = false;
     let mut project_content = 0;
@@ -5009,10 +5003,12 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         if let Some(tool) = &agent.last_tool {
             tool_content = tool_content.max(tw(&tool_label(tool)));
         }
-        has_ctx |= agent.usage.context_tokens.is_some() || agent.shared_with.is_some();
-        has_out |= agent.usage.output_since_start.is_some_and(|n| n > 0);
-        has_meter |= agent.usage.context_tokens.is_some()
-            && agent.usage.context_capacity.is_some_and(|c| c > 0);
+        let context = agent.usage.context_tokens.is_some();
+        let output = agent.usage.output_since_start.is_some_and(|n| n > 0);
+        has_ctx |= context || output || agent.shared_with.is_some();
+        // A delta alone fits beside the dash for an unknown context.
+        ctx_mode.delta |= context && output;
+        ctx_mode.meter |= context && agent.usage.context_capacity.is_some_and(|c| c > 0);
         if let Some(model) = &agent.model {
             model_content = model_content.max(tw(&model_text(agent, model)));
         }
@@ -5049,14 +5045,6 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         has_cpu = true;
         has_mem |= view.host(*host).usage.is_some();
         pid_content = pid_content.max(host.pid.to_string().len());
-    }
-    let mut ctx_mode = if has_out {
-        CtxMode::Full
-    } else {
-        CtxMode::NoOut
-    };
-    if !has_meter {
-        ctx_mode = CtxMode::NoMeter;
     }
     let mut tool = tool_content > 0;
     let tool_natural = tool_content.clamp(4, 11);
@@ -5138,19 +5126,13 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
             Some(Shrink::Drop(Col::Context)) => keep_context = false,
             Some(Shrink::Drop(Col::Last)) => keep_last = false,
             Some(Shrink::Drop(col)) => optional.retain(|&(c, _)| c != col),
-            Some(Shrink::ContextDelta) if keep_context && ctx_mode == CtxMode::Full => {
-                ctx_mode = CtxMode::NoOut;
-            }
-            Some(Shrink::ContextMeter) if keep_context && ctx_mode == CtxMode::NoOut => {
-                ctx_mode = CtxMode::NoMeter;
-            }
+            Some(Shrink::ContextDelta) => ctx_mode.delta = false,
+            Some(Shrink::ContextMeter) => ctx_mode.meter = false,
             Some(Shrink::LastTool) if keep_last => tool = false,
             Some(Shrink::AgentNarrow) => agent_w = agent_w.saturating_sub(need - inner).max(16),
             Some(Shrink::StateAge) if matches!(state, StateMode::Age(_)) => state = StateMode::Word,
             Some(Shrink::StateWord) => state = StateMode::Mark,
-            Some(
-                Shrink::StateAge | Shrink::ContextDelta | Shrink::ContextMeter | Shrink::LastTool,
-            ) => {}
+            Some(Shrink::StateAge | Shrink::LastTool) => {}
             None => {
                 agent_w = inner.saturating_sub(need - agent_w).max(1);
                 break;
@@ -6238,20 +6220,54 @@ fn empty_track(t: Theme) -> &'static str {
     }
 }
 
-/// Fixed slots for every provider: `bar(5) tokens(5) percent(4) +output`,
-/// for example `━━━━━   59k   6% +3.4k`.
+/// Keep the unit in the four cells after the plus, including the step
+/// from +999k to +1.0M. Larger SI prefixes fit every u64 count.
+fn short_count(n: u64) -> String {
+    if n < 999_500 {
+        return tokens(n);
+    }
+    let mut value = n as f64 / 1e6;
+    for unit in ['M', 'G', 'T', 'P', 'E'] {
+        if value < 9.95 {
+            return format!("{value:.1}{unit}");
+        }
+        if value < 999.5 {
+            return format!("{value:.0}{unit}");
+        }
+        value /= 1e3;
+    }
+    unreachable!("u64::MAX is less than 19 × 10^18")
+}
+
+fn table_tokens(used: u64) -> String {
+    let count = tokens(used);
+    if count.len() > 5 {
+        short_count(used)
+    } else {
+        count
+    }
+}
+
+fn shared_context(pid: u32, width: usize) -> String {
+    for prefix in ["↳ shared ", "↳ "] {
+        let label = format!("{prefix}{pid}");
+        if tw(&label) <= width {
+            return label;
+        }
+    }
+    // Never cut a PID into another number. DETAILS has the full writer.
+    "↳ shared".into()
+}
+
+/// Fixed slots for every provider: bar(5) tokens(5) percent(4) +output.
+/// The bar and output need different evidence. Either one can fit alone.
 fn context_segs(agent: &Agent, mode: CtxMode, t: Theme) -> Vec<Seg> {
-    let width = ctx_width(mode);
     if let Some(writer) = agent.shared_with {
-        let text = if width >= 14 {
-            format!("↳ shared {}", writer.pid)
-        } else {
-            format!("↳ {}", writer.pid)
-        };
+        let text = shared_context(writer.pid, ctx_width(mode));
         return vec![seg(text, t.s(Role::Shade))];
     }
-    let meter_on = mode != CtxMode::NoMeter;
     let usage = &agent.usage;
+    let delta = usage.output_since_start.filter(|&n| n > 0);
     let mut segs = Vec::new();
     match (
         usage.context_tokens,
@@ -6259,37 +6275,41 @@ fn context_segs(agent: &Agent, mode: CtxMode, t: Theme) -> Vec<Seg> {
     ) {
         (Some(used), Some(capacity)) => {
             let fraction = used as f64 / capacity as f64;
-            if meter_on {
+            if mode.meter {
                 segs.extend(meter(fraction, 5, t));
                 segs.push(seg(" ", Style::default()));
             }
-            segs.push(seg(format!("{:>5}", tokens(used)), t.s(Role::Text)));
-            segs.push(seg(
-                format!(" {:>4}", format!("{:.0}%", fraction * 100.0)),
-                t.s(Role::Dim),
-            ));
+            segs.push(seg(format!("{:>5}", table_tokens(used)), t.s(Role::Text)));
+            let share = if fraction * 100.0 >= 999.5 {
+                ">9×".into()
+            } else {
+                format!("{:.0}%", fraction * 100.0)
+            };
+            segs.push(seg(format!(" {share:>4}"), t.s(Role::Dim)));
         }
         (Some(used), None) => {
-            if meter_on {
+            if mode.meter {
                 segs.push(seg("╌╌╌╌╌", t.s(Role::Track)));
                 segs.push(seg(" ", Style::default()));
             }
-            segs.push(seg(format!("{:>5}", tokens(used)), t.s(Role::Text)));
+            segs.push(seg(format!("{:>5}", table_tokens(used)), t.s(Role::Text)));
             segs.push(seg("    ?", t.s(Role::Shade)));
         }
         (None, _) => {
-            let pad = if meter_on { 6 } else { 0 };
-            segs.push(seg(
-                format!("{}{:>5}", " ".repeat(pad), "—"),
-                t.s(Role::Shade),
-            ));
+            // With no new call yet there is no share to show. Use its
+            // space for a known delta even in the ten-cell compact view.
+            let pad = if mode.meter { 6 } else { 0 };
+            let size = pad + if delta.is_some() && !mode.delta { 4 } else { 5 };
+            segs.push(seg(format!("{:>size$}", "—"), t.s(Role::Shade)));
+            if mode.delta && delta.is_some() {
+                segs.push(seg("     ", Style::default()));
+            }
         }
     }
-    if mode == CtxMode::Full
-        && usage.context_tokens.is_some()
-        && let Some(out) = usage.output_since_start.filter(|&n| n > 0)
+    if (mode.delta || usage.context_tokens.is_none())
+        && let Some(out) = delta
     {
-        segs.push(seg(format!(" {}", out_tokens(out)), t.s(Role::Green)));
+        segs.push(seg(format!(" +{}", short_count(out)), t.s(Role::Green)));
     }
     segs
 }
@@ -8788,6 +8808,35 @@ pub mod export {
                     .review(),
             );
         }
+        let mut output = demo.clone();
+        for a in &mut output.agents {
+            if a.id == "codex-personal-garden" {
+                a.usage = ttam_core::model::Usage {
+                    output_since_start: Some(725),
+                    stored_total_tokens: a.usage.stored_total_tokens,
+                    ..Default::default()
+                };
+            } else if a.id == "claude-ttam-ui" {
+                a.usage.output_since_start = Some(999_500);
+            }
+        }
+        out.push(Scenario::new("dark-180x50-output", output.clone(), 180, 50).review());
+        for (w, h, query) in [
+            (60, 12, "/Garden"),
+            (100, 24, "/Antigravity"),
+            (140, 30, "/Antigravity"),
+        ] {
+            let keys = query
+                .chars()
+                .map(|ch| Step::Key(Char(ch)))
+                .chain([Step::Key(Enter)])
+                .collect();
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-output-filter"), output.clone(), w, h)
+                    .with(keys)
+                    .review(),
+            );
+        }
         out.push(
             Scenario::new("dark-100x24-nomatch", demo.clone(), 100, 24).with(vec![
                 Step::Key(Char('/')),
@@ -10210,12 +10259,8 @@ mod tests {
                 // apart by what it changes. AGENT narrows by degrees.
                 let took = |before: &ColumnPlan, after: &ColumnPlan, step: Shrink| match step {
                     Shrink::Drop(col) => has(before, col) && !has(after, col),
-                    Shrink::ContextDelta => {
-                        before.ctx == CtxMode::Full && after.ctx != CtxMode::Full
-                    }
-                    Shrink::ContextMeter => {
-                        before.ctx != CtxMode::NoMeter && after.ctx == CtxMode::NoMeter
-                    }
+                    Shrink::ContextDelta => before.ctx.delta && !after.ctx.delta,
+                    Shrink::ContextMeter => before.ctx.meter && !after.ctx.meter,
                     Shrink::LastTool => before.tool && !after.tool,
                     Shrink::StateAge => {
                         matches!(before.state, StateMode::Age(_))
@@ -11161,6 +11206,104 @@ mod tests {
             );
             assert_eq!(all[1].trim().is_empty(), gap, "{w}x{h}: {}", all[1]);
         }
+    }
+
+    #[test]
+    fn output_stays_visible_when_filtering_to_agents_without_capacity() {
+        let s = demo();
+        let mut state = UiState::new();
+        for ch in "/Antigravity".chars() {
+            key(&mut state, &s, KeyCode::Char(ch));
+        }
+        key(&mut state, &s, KeyCode::Enter);
+        for width in [140, 100] {
+            let frame = text(&render(&s, &mut state, width, 46));
+            let line = frame.lines().find(|l| l.contains("Fix the flaky")).unwrap();
+            assert!(line.contains("58k    ? +2.6k"), "{line}");
+        }
+    }
+
+    #[test]
+    fn output_since_open_does_not_depend_on_the_current_context() {
+        for mixed in [false, true] {
+            for used in [None, Some(80_000)] {
+                let mut s = demo();
+                if !mixed {
+                    s.agents.retain(|a| a.id == "codex-personal-garden");
+                }
+                let row = s
+                    .agents
+                    .iter_mut()
+                    .find(|a| a.id == "codex-personal-garden")
+                    .unwrap();
+                row.usage = ttam_core::model::Usage {
+                    context_tokens: used,
+                    output_since_start: Some(725),
+                    stored_total_tokens: Some(9_000_000),
+                    ..Default::default()
+                };
+                let screen = text(&render(&s, &mut UiState::new(), 200, 46));
+                let line = screen
+                    .lines()
+                    .find(|l| l.contains("Garden planner"))
+                    .unwrap();
+                assert!(line.contains("+725"), "{line}");
+                assert!(
+                    line.contains(if used.is_some() { "80k    ?" } else { "—" }),
+                    "{line}"
+                );
+                assert!(!line.contains("9.00M"), "{line}");
+                assert!(format_once(&s).contains("+725 out"));
+            }
+        }
+    }
+
+    #[test]
+    fn output_deltas_keep_their_unit_in_the_context_column() {
+        let mut s = demo();
+        for (out, expected) in [
+            (999_499, "+999k"),
+            (999_500, "+1.0M"),
+            (1_000_000, "+1.0M"),
+            (12_000_000, "+12M"),
+            (100_000_000, "+100M"),
+            (1_000_000_000, "+1.0G"),
+        ] {
+            s.agents[0].usage.output_since_start = Some(out);
+            let screen = text(&render(&s, &mut UiState::new(), 200, 50));
+            let line = screen.lines().find(|l| l.contains("ttam-ui")).unwrap();
+            assert!(line.contains(expected), "{out}: {line}");
+        }
+    }
+
+    #[test]
+    fn a_large_context_cannot_cut_the_unit_off_the_output() {
+        let mut s = demo();
+        let usage = &mut s.agents[0].usage;
+        usage.context_tokens = Some(1_000_000_000_000);
+        usage.context_capacity = Some(1_000_000);
+        usage.output_since_start = Some(9_007_199_254_740_991);
+        let screen = text(&render(&s, &mut UiState::new(), 200, 50));
+        let line = screen.lines().find(|l| l.contains("ttam-ui")).unwrap();
+        assert!(line.contains("1.0T  >9× +9.0P"), "{line}");
+    }
+
+    #[test]
+    fn a_delta_alongside_an_unknown_window_keeps_the_complete_writer_pid() {
+        let mut s = demo();
+        s.agents.retain(|a| a.id.starts_with("claude-dev-72"));
+        for a in &mut s.agents {
+            a.usage.context_capacity = None;
+            if let Some(writer) = &mut a.shared_with {
+                writer.pid = 12_345_678;
+            } else {
+                a.owner.pid = 12_345_678;
+                a.usage.output_since_start = Some(12_000_000);
+            }
+        }
+        let screen = text(&render(&s, &mut UiState::new(), 180, 40));
+        assert!(screen.contains("646k    ? +12M"), "{screen}");
+        assert!(screen.contains("↳ 12345678"), "{screen}");
     }
 
     #[test]
