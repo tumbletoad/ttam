@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { afterEach, test } from "node:test";
+import { describe, test } from "node:test";
 import { startPage } from "../page.js";
 import { SETUP, sha256 } from "./fakes.js";
 
@@ -14,30 +14,39 @@ const INTERVAL_MS = 1000;
 /** Generous: other test suites may share the machine. */
 const WAIT_MS = 20_000;
 
-/** @type {(() => void)[]} */
-const cleanups = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup();
-});
+/** @typedef {import("node:test").TestContext} TestContext */
 
 /**
  * A `ttam web` of its own, once it has printed its link. The link holds the
  * run's token and the fingerprint of its mark, so no failure quotes it.
- * `ended` settles once the process has exited.
+ * `ended` settles once the process and its output have closed.
+ * @param {TestContext} t
  * @returns {Promise<{ origin: string, token: string, fingerprint: string, end: () => void, ended: Promise<void> }>}
  */
-function startWeb() {
+function startWeb(t) {
   const child = spawn(/** @type {string} */ (BIN), ["--demo", "-i", String(INTERVAL_MS / 1000), "web"], {
     stdio: ["ignore", "pipe", "ignore"],
   });
-  const end = () => void child.kill();
-  cleanups.push(end);
+  const end = () => {
+    if (!child.killed && child.exitCode === null && child.signalCode === null) child.kill();
+  };
   /** @type {Promise<void>} */
-  const ended = new Promise((resolve) => child.on("exit", () => resolve()));
+  const ended = new Promise((resolve) => child.once("close", () => resolve()));
+  t.after(async () => {
+    end();
+    await ended;
+  });
   return new Promise((resolve, reject) => {
     let out = "";
     const timer = setTimeout(() => reject(new Error("ttam web printed no link in time")), WAIT_MS);
-    child.on("error", (error) => reject(new Error(`ttam web did not start: ${error.message}`)));
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(new Error(`ttam web did not start: ${error.message}`));
+    });
+    child.once("close", () => {
+      clearTimeout(timer);
+      if (!out.includes("\n")) reject(new Error("ttam web exited before printing its link"));
+    });
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
       out += chunk;
@@ -56,11 +65,12 @@ function startWeb() {
 
 /**
  * A tab on `origin` opened at `hash`, with its own storage unless given one.
+ * @param {TestContext} t
  * @param {string} origin
  * @param {string} hash
  * @param {Map<string, string>} [items]
  */
-function tab(origin, hash, items = new Map()) {
+function tab(t, origin, hash, items = new Map()) {
   /** @type {any[]} */
   const views = [];
   /** @type {string[]} */
@@ -102,9 +112,9 @@ function tab(origin, hash, items = new Map()) {
     document.visibilityState = state;
     listeners.get("visibilitychange")?.();
   };
-  startPage(/** @type {any} */ (window), (view) => views.push(view));
-  // A hidden tab arms no timer, so the test process can end.
-  cleanups.push(() => turn("hidden"));
+  const client = startPage(/** @type {any} */ (window), (view) => views.push(view));
+  // Stop timers even if the visibility listener under test failed.
+  t.after(() => client.hide());
   return {
     views,
     asked,
@@ -157,8 +167,8 @@ async function get(origin, path, token) {
   return { status: answer.status, mark: answer.headers.get("Ttam-Run"), text: `${headers}\n\n${await answer.text()}` };
 }
 
-test("the link carries the SHA-256 of the mark, which the run sends only with its token", { skip }, async () => {
-  const web = await startWeb();
+test("the link carries the SHA-256 of the mark, which the run sends only with its token", { skip }, async (t) => {
+  const web = await startWeb(t);
   const setup = await get(web.origin, "/api/setup", web.token);
   assert.equal(setup.status, 200);
   const mark = setup.mark ?? "";
@@ -179,8 +189,8 @@ test("the link carries the SHA-256 of the mark, which the run sends only with it
   for (const answer of unauthenticated) assert.ok(!answer.text.includes(mark), `the mark is in an answer of status ${answer.status}`);
 });
 
-test("the link alone does not let another program on the run's port pass as the run", { skip }, async () => {
-  const web = await startWeb();
+test("the link alone does not let another program on the run's port pass as the run", { skip }, async (t) => {
+  const web = await startWeb(t);
   const { port } = new URL(web.origin);
   web.end();
   await web.ended;
@@ -199,8 +209,10 @@ test("the link alone does not let another program on the run's port pass as the 
     standIn.once("error", reject);
     standIn.listen(Number(port), "127.0.0.1", () => resolve(undefined));
   });
-  cleanups.push(() => void standIn.close());
-  const page = tab(web.origin, linkOf(web));
+  t.after(() => new Promise((resolve, reject) => {
+    standIn.close((error) => error ? reject(error) : resolve(undefined));
+  }));
+  const page = tab(t, web.origin, linkOf(web));
   await until(() => page.view?.state === "no_token", "the token state");
   await sleep(3 * INTERVAL_MS);
   assert.deepEqual(received, [`/api/setup Bearer ${web.token}`], "the token goes to it once");
@@ -208,77 +220,81 @@ test("the link alone does not let another program on the run's port pass as the 
   assert.equal(page.items.size, 0, "the link is forgotten");
 });
 
-test("a page with the printed link goes live on the demo and asks once per pass", { skip }, async () => {
-  const web = await startWeb();
-  const page = tab(web.origin, linkOf(web));
-  await until(() => page.view?.state === "live", "live");
-  assert.equal(page.view.setup.demo, true);
-  assert.ok(page.view.line.snapshot.agents.length > 0);
-  assert.equal(page.asked[0], "/api/setup");
-  const first = page.asked.length;
-  await sleep(4.5 * INTERVAL_MS);
-  const snapshots = page.asked.length - first;
-  assert.ok(snapshots >= 3 && snapshots <= 6, `${snapshots} snapshots in 4.5 intervals`);
-  const generations = page.generations;
-  for (const [index, generation] of generations.entries()) {
-    if (index > 0) assert.ok(generation > (generations[index - 1] ?? Infinity), `${generations}`);
-  }
-  assert.ok(generations.length >= snapshots, `each ask its own pass: ${generations}, ${snapshots} asks`);
-  assert.deepEqual(page.faults, []);
+// Overlap only waits on separate, running servers. Keep both the port
+// reuse above and the check for a disconnected server below exclusive.
+describe("independent demo servers", { concurrency: 4 }, () => {
+  test("a page with the printed link goes live on the demo and asks once per pass", { skip }, async (t) => {
+    const web = await startWeb(t);
+    const page = tab(t, web.origin, linkOf(web));
+    await until(() => page.view?.state === "live", "live");
+    assert.equal(page.view.setup.demo, true);
+    assert.ok(page.view.line.snapshot.agents.length > 0);
+    assert.equal(page.asked[0], "/api/setup");
+    const first = page.asked.length;
+    await sleep(4.5 * INTERVAL_MS);
+    const snapshots = page.asked.length - first;
+    assert.ok(snapshots >= 3 && snapshots <= 6, `${snapshots} snapshots in 4.5 intervals`);
+    const generations = page.generations;
+    for (const [index, generation] of generations.entries()) {
+      if (index > 0) assert.ok(generation > (generations[index - 1] ?? Infinity), `${generations}`);
+    }
+    assert.ok(generations.length >= snapshots, `each ask its own pass: ${generations}, ${snapshots} asks`);
+    assert.deepEqual(page.faults, []);
+  });
+
+  test("a second page joins the first one's phase and they share passes", { skip }, async (t) => {
+    const web = await startWeb(t);
+    const one = tab(t, web.origin, linkOf(web));
+    await until(() => one.view?.state === "live", "the first page live");
+    await sleep(INTERVAL_MS / 2);
+    const two = tab(t, web.origin, linkOf(web));
+    await until(() => two.view?.state === "live", "the second page live");
+    const from = Math.max(...one.generations, ...two.generations);
+    await sleep(5 * INTERVAL_MS);
+    const later = (/** @type {number[]} */ seen) => seen.filter((generation) => generation > from);
+    const passes = new Set([...later(one.generations), ...later(two.generations)]).size;
+    const asks = Math.max(later(one.generations).length, later(two.generations).length);
+    assert.ok(passes <= asks + 1, `${passes} passes for ${asks} asks of each page`);
+  });
+
+  test("a hidden page asks nothing, and shown again it is live", { skip }, async (t) => {
+    const web = await startWeb(t);
+    const page = tab(t, web.origin, linkOf(web));
+    await until(() => page.view?.state === "live", "live");
+    page.turn("hidden");
+    const asked = page.asked.length;
+    await sleep(3 * INTERVAL_MS);
+    assert.equal(page.asked.length, asked);
+    page.turn("visible");
+    const shown = page.views.length;
+    await until(() => page.views.length > shown && page.view.state === "live" && page.asked.length > asked, "live again");
+  });
+
+  test("a link with the run's token and another run's fingerprint never shows data and asks once", { skip }, async (t) => {
+    const web = await startWeb(t);
+    const page = tab(t, web.origin, `#token=${web.token}&run=${"5".repeat(64)}`);
+    await until(() => page.view?.state === "no_token", "the token state");
+    await sleep(3 * INTERVAL_MS);
+    assert.deepEqual(page.asked, ["/api/setup"]);
+    assert.ok(page.views.every((view) => view.line === null && view.setup === null));
+    const right = tab(t, web.origin, linkOf(web));
+    await until(() => right.view?.state === "live", "live with the printed link");
+  });
 });
 
-test("a second page joins the first one's phase and they share passes", { skip }, async () => {
-  const web = await startWeb();
-  const one = tab(web.origin, linkOf(web));
-  await until(() => one.view?.state === "live", "the first page live");
-  await sleep(INTERVAL_MS / 2);
-  const two = tab(web.origin, linkOf(web));
-  await until(() => two.view?.state === "live", "the second page live");
-  const from = Math.max(...one.generations, ...two.generations);
-  await sleep(5 * INTERVAL_MS);
-  const later = (/** @type {number[]} */ seen) => seen.filter((generation) => generation > from);
-  const passes = new Set([...later(one.generations), ...later(two.generations)]).size;
-  const asks = Math.max(later(one.generations).length, later(two.generations).length);
-  assert.ok(passes <= asks + 1, `${passes} passes for ${asks} asks of each page`);
-});
-
-test("a hidden page asks nothing, and shown again it is live", { skip }, async () => {
-  const web = await startWeb();
-  const page = tab(web.origin, linkOf(web));
-  await until(() => page.view?.state === "live", "live");
-  page.turn("hidden");
-  const asked = page.asked.length;
-  await sleep(3 * INTERVAL_MS);
-  assert.equal(page.asked.length, asked);
-  page.turn("visible");
-  const shown = page.views.length;
-  await until(() => page.views.length > shown && page.view.state === "live" && page.asked.length > asked, "live again");
-});
-
-test("a page with another run's token shows the token state and forgets it", { skip }, async () => {
-  const web = await startWeb();
-  const page = tab(web.origin, `#token=${"0".repeat(64)}&run=${web.fingerprint}`);
+test("a page with another run's token shows the token state and forgets it", { skip }, async (t) => {
+  const web = await startWeb(t);
+  const page = tab(t, web.origin, `#token=${"0".repeat(64)}&run=${web.fingerprint}`);
   await until(() => page.view?.state === "no_token", "the token state");
   assert.deepEqual(page.asked, ["/api/setup"]);
   assert.equal(page.items.size, 0);
 });
 
-test("a page whose ttam web ends shows it disconnected", { skip }, async () => {
-  const web = await startWeb();
-  const page = tab(web.origin, linkOf(web));
+test("a page whose ttam web ends shows it disconnected", { skip }, async (t) => {
+  const web = await startWeb(t);
+  const page = tab(t, web.origin, linkOf(web));
   await until(() => page.view?.state === "live", "live");
   web.end();
   await until(() => page.view.state === "disconnected" || page.view.state === "stopped", "disconnected", 3000);
   assert.ok(page.view.line !== null, "the last rows stay");
-});
-
-test("a link with the run's token and another run's fingerprint never shows data and asks once", { skip }, async () => {
-  const web = await startWeb();
-  const page = tab(web.origin, `#token=${web.token}&run=${"5".repeat(64)}`);
-  await until(() => page.view?.state === "no_token", "the token state");
-  await sleep(3 * INTERVAL_MS);
-  assert.deepEqual(page.asked, ["/api/setup"]);
-  assert.ok(page.views.every((view) => view.line === null && view.setup === null));
-  const right = tab(web.origin, linkOf(web));
-  await until(() => right.view?.state === "live", "live with the printed link");
 });
