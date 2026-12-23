@@ -322,8 +322,20 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs) {
     return { kind: "own", resource: resources.get(owner) ?? null };
   };
 
-  return { snapshot, providers, shown, isRoot, hostRoots, resources, surface, lines, owned };
+  // The folders that go by one repository, or by one folder.
+  /** @type {Map<string, Set<string>>} */
+  const folders = new Map();
+  for (const agent of agents) {
+    if (agent.project === null) continue;
+    const named = repositoryOf(agent) ?? agent.project;
+    folders.set(named, (folders.get(named) ?? new Set()).add(agent.project));
+  }
+
+  return { snapshot, providers, shown, isRoot, hostRoots, resources, surface, lines, folders, owned };
 }
+
+/** The repository a worktree on a branch is of. @param {Agent} agent */
+const repositoryOf = (agent) => (agent.branch === null ? null : agent.worktree_of);
 
 /** @typedef {ReturnType<typeof tableOf>} Table */
 
@@ -502,20 +514,24 @@ function contextSegs(agent, mode) {
 }
 
 /**
- * What PROJECT says of a session. A worktree goes by the repository it is of,
- * as its branch tells it from the others there, and where that has no room by
- * its `own` folder.
+ * What PROJECT says of a session. A worktree goes by the repository it is of.
+ * Its `own` folder shows where its branch has no room, and `always` where the
+ * table has another folder of that repository: the browser cuts a branch, and
+ * two cut ones can look the same.
+ * @param {Table} table
  * @param {Agent} agent
  * @param {string} project
  * @param {string | null} home
  * @param {boolean} [dim]
- * @returns {{ segs: Seg[], own?: Seg }}
+ * @returns {{ segs: Seg[], own?: Own }}
  */
-export function projectOf(agent, project, home, dim = false) {
+export function projectOf(table, agent, project, home, dim = false) {
   const path = (/** @type {string} */ folder) => seg(shortPath(folder, home), dim ? "dim" : "soft");
-  if (agent.branch === null) return { segs: [path(project)] };
-  const segs = [path(agent.worktree_of ?? project), blank(" "), seg(clean(agent.branch), dim ? "dim" : "purple")];
-  return agent.worktree_of === null ? { segs } : { segs, own: path(project) };
+  const repository = repositoryOf(agent);
+  const segs = [path(repository ?? project)];
+  if (agent.branch !== null) segs.push(blank(" "), seg(clean(agent.branch), dim ? "dim" : "purple"));
+  if (repository === null) return { segs };
+  return { segs, own: { path: path(project), always: (table.folders.get(repository)?.size ?? 0) > 1 } };
 }
 
 /**
@@ -585,7 +601,7 @@ function cellOf(table, plan, row, column, at) {
     }
     case "project": {
       if (agent.project === null || row.depth !== 0) return left([]);
-      return { align: "left", ...projectOf(agent, agent.project, at.home, stopped) };
+      return { align: "left", ...projectOf(table, agent, agent.project, at.home, stopped) };
     }
     case "mem": {
       const owned = table.owned(row.index);
@@ -630,7 +646,8 @@ function hostParts(table, provider, host) {
  * A line of the pane. A group's or a host's parts sit in the CPU, MEM and
  * PID columns, its title and label before them.
  * @typedef {{ label?: Seg[], cpu?: Seg[], mem?: Seg[], pid?: Seg[] }} HostParts
- * @typedef {{ align: "left" | "right", segs: Seg[], short?: Seg[], own?: Seg }} Cell
+ * @typedef {{ align: "left" | "right", segs: Seg[], short?: Seg[], own?: Own }} Cell
+ * @typedef {{ path: Seg, always: boolean }} Own A worktree's own folder, and whether it always shows.
  * @typedef {({ kind: "group", provider: string, key: string, title: Seg[], usage?: GroupUsage } & HostParts)
  *   | ({ kind: "host", provider: string, key: string } & HostParts)
  *   | { kind: "agent", provider: string, key: string, row_id: string, shown: Shown, cells: Partial<Record<Column, Cell>> }} RowView

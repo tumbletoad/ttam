@@ -78,7 +78,7 @@ function endSeg({ waits, to, gap }, end) {
  * @param {Table} table
  * @param {{ home: string | null, quiet_after_ms: number }} setup
  * @param {boolean} [open]
- * @returns {{ title: Seg[], head: Seg[], rows: { key: string, cells: Seg[][], own?: Seg | undefined }[] } | null}
+ * @returns {{ title: Seg[], head: Seg[], rows: { key: string, cells: Seg[][], own?: import("./agents.js").Own | undefined }[] } | null}
  */
 export function pausesPane(table, setup, open = true) {
   const { snapshot } = table;
@@ -100,7 +100,7 @@ export function pausesPane(table, setup, open = true) {
     const agent = /** @type {Agent} */ (snapshot.agents[pause.index]);
     const { glyph, label, role } = SHOWN[pause.waits ? "waiting" : "suspended"];
     const now = SHOWN[shownOf(agent, end, setup.quiet_after_ms)];
-    const { segs: project, own } = agent.project === null ? { segs: [seg("—", "soft")] } : projectOf(agent, agent.project, setup.home);
+    const { segs: project, own } = agent.project === null ? { segs: [seg("—", "soft")] } : projectOf(table, agent, agent.project, setup.home);
     const cells = {
       time: [seg(lasted(Math.min(pause.to, end) - pause.from), role, "bold")],
       kind: [seg(glyph, role, "drawn"), seg(` ${label}`, role)],
