@@ -72,9 +72,10 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
 - **SURFACE** says where a session runs, such as `T3 Code`, `VS Code`, `SDK`, `exec`, `CLI` or
   `app-server`, or `—` while unknown (see [Surface](#surface)). A subagent shows one only when it
   differs from its parent's. The column is left out when no row has a surface.
-- **CONTEXT** is the latest model call's footprint: a meter, the tokens, the share of the context
-  window and the output since TTAM opened, for example `59k 6% +3.4k`. A share needs a known
-  window: without one the meter is dashed and the share is `?`. See [Context](#context).
+- **CONTEXT** shows the latest model call's footprint alongside the output since TTAM opened,
+  for example `59k 6% +3.4k`. With a measured footprint but no known window the share is `?`
+  and the meter, if shown, is dashed. A new turn can show `— +725` while context is unknown.
+  See [Context](#context).
 - **CPU and MEM** count a shared process once. When several Codex sessions share one server, its
   CPU, memory and PID show on the group's heading line, labelled `host · 3 threads`, and the rows
   it hosts point to it with `↳ PID`. CPU is the average since the previous collection and shows
@@ -84,9 +85,10 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
   carries its usage and children, and the other rows point to it.
 
 On a narrow terminal columns go in this order: PID, UP, MEM, SURFACE, PROJECT, CPU and MODEL. Then
-STATE drops its time, CONTEXT its output delta and meter and LAST ACTIVITY its tool, AGENT narrows,
-and finally CONTEXT, the state word and LAST ACTIVITY go. What a column no longer shows stays in
-DETAILS. A long project path is cut in its middle and keeps its ends: `~/Projects/…/docs/reference`.
+STATE drops its time, CONTEXT its extra space for output and then its meter, and LAST ACTIVITY
+its tool. An output delta still fits beside `—`. AGENT narrows and finally CONTEXT, the state
+word and LAST ACTIVITY go. What a column no longer shows stays in DETAILS. A long project path
+is cut in its middle and keeps its ends, as in `~/Projects/…/docs/reference`.
 
 ### Context
 
@@ -106,7 +108,9 @@ DETAILS. A cumulative total is never shown as context.
 
 The JSON field `usage.context_capacity_source` names where a window came from. Output since TTAM
 opened counts positive output deltas after the first collection, deduplicated by message where the
-provider allows; history from before TTAM opened is not counted.
+provider allows. Output from before TTAM opened does not count. The table keeps the unit with
+the count (`k` for thousands, `M` for millions, `G` for billions). A context share too large for
+four cells reads `>9×`. DETAILS has the percentage.
 
 ### PLAN
 
