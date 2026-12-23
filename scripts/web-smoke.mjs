@@ -774,17 +774,17 @@ const AGENTS_ROOM = `(() => {
   return short.length === 0 ? "ok" : short.slice(0, 4).join(" | ");
 })()`;
 
-/** Of each branch in AGENTS whether its path is whole, and what is wrong with their places, if anything: the branch follows the path within the cell, and a path is cut only for a branch that has no more than its mark. */
+/** Of each branch in AGENTS whether it and its path are whole, and what is wrong with their places, if anything: the branch follows the path within the cell, and one that is cut has at least half of the two. */
 const BRANCHES = `(() => {
-  const mark = 3 * ${CELL};
+  const whole = (e) => e.scrollWidth <= e.clientWidth;
   return [...document.querySelectorAll("#agents .branch")].filter((e) => e.checkVisibility()).map((e) => {
     const path = e.previousElementSibling;
     const [cell, before, own] = [e.parentElement, path, e].map((box) => box.getBoundingClientRect());
-    const whole = path.scrollWidth <= path.clientWidth;
-    const placed = own.width >= mark - 0.5 && before.right <= own.left + 0.5 && own.right <= cell.right + 0.5 && Math.abs(before.top - own.top) < 1;
-    const right = placed && (whole || own.width <= mark + 0.5);
+    const placed = before.right <= own.left + 0.5 && own.right <= cell.right + 0.5 && Math.abs(before.top - own.top) < 1;
+    const half = (before.width + own.width) / 2 - 0.5;
+    const right = placed && (whole(path) || before.width >= half) && (whole(e) || own.width >= half);
     const box = (r) => [r.left, r.right, r.top].map((n) => n.toFixed(1)).join(" ");
-    return { whole, wrong: right ? "" : "cell " + box(cell) + ", path " + box(before) + " for " + path.scrollWidth + ", branch " + box(own) };
+    return { whole: whole(path) && whole(e), wrong: right ? "" : "cell " + box(cell) + ", path " + box(before) + " for " + path.scrollWidth + ", branch " + box(own) + " for " + e.scrollWidth };
   });
 })()`;
 
@@ -823,7 +823,7 @@ async function changed(tab, dir) {
     }
     await resize(tab, 1920, 1080);
     const marks = await evaluate(tab, BRANCHES);
-    check(marks.length > 0 && marks.every((b) => b.wrong === "" && !b.whole), `1920px with the longest values: a path that is cut leaves its branch a mark (${marks.length}${wrong(marks)})`);
+    check(marks.length > 0 && marks.every((b) => b.wrong === "" && !b.whole), `1920px with the longest values: a path and its branch have half of their cell each (${marks.length}${wrong(marks)})`);
   });
 
   const unusable = (/** @type {any} */ s) => {
@@ -857,7 +857,7 @@ async function changed(tab, dir) {
   note(`1920px: the bar on ${await evaluate(tab, lines)} line(s): ${await evaluate(tab, items)}`);
   const branches = await evaluate(tab, BRANCHES);
   const whole = branches.filter((b) => b.whole).length;
-  check(whole > 0 && branches.every((b) => b.wrong === ""), `1920px: each branch follows its path within the cell (${whole} of ${branches.length} paths whole${wrong(branches)})`);
+  check(whole > 0 && branches.every((b) => b.wrong === ""), `1920px: each branch follows its path within the cell (${whole} of ${branches.length} whole${wrong(branches)})`);
 
   // The keyboard's focus on a row that the next refresh moves to the top.
   await resize(tab, 1440, 900);
