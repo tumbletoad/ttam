@@ -4656,6 +4656,56 @@ mod tests {
     }
 
     #[test]
+    fn a_cached_wait_does_not_move_after_a_delegate_exits_during_a_lead_gap() {
+        let both = [
+            t3_row("lead", "lead-session", 30, RowKind::Session),
+            Agent {
+                home_id: "another".into(),
+                ..t3_row("delegate", "claude-session", 20, RowKind::Session)
+            },
+        ];
+        let mut handoff = Handoff::new();
+        handoff.pass(&both, None, 1_000);
+        assert_eq!(handoff.pass(&both[1..], None, 2_000).0.len(), 1);
+        // The delegate really ends while only the lead's home is hidden.
+        handoff.host.started += 1;
+        handoff.unread_homes.insert(both[0].home_id.clone());
+        handoff.pass(&[], None, 3_000);
+        handoff.unread_homes.clear();
+        handoff.update("PRAGMA journal_mode = DELETE");
+        let new = [Agent {
+            home_id: both[1].home_id.clone(),
+            ..t3_row("new", "claude-session", 21, RowKind::Session)
+        }];
+        for at in [4_000, 5_000] {
+            let (helpers, events) = handoff.pass(&new, None, at);
+            assert!(events.contains(&(EventKind::Ended, both[0].id.clone(), 4_000)));
+            assert!(helpers.is_empty(), "{helpers:?}");
+        }
+    }
+
+    #[test]
+    fn a_cached_wait_starts_grace_at_the_last_read_even_when_first_parked_later() {
+        let both = [
+            t3_row("lead", "lead-session", 30, RowKind::Session),
+            Agent {
+                home_id: "another".into(),
+                ..t3_row("delegate", "claude-session", 20, RowKind::Session)
+            },
+        ];
+        let mut handoff = Handoff::new();
+        handoff.pass(&both, None, 1_000);
+        handoff.update("PRAGMA journal_mode = DELETE");
+        assert_eq!(handoff.pass(&both[1..], None, 11_000).0.len(), 1);
+        let deadline = 1_000 + GRACE.as_millis() as u64;
+        handoff.unread_homes.insert(both[1].home_id.clone());
+        assert_eq!(handoff.pass(&[], None, deadline - 1), (vec![], vec![]));
+        crate::providers::t3_code::tests::expire_answer(&mut handoff.state);
+        let ended = (EventKind::Ended, both[0].id.clone(), deadline);
+        assert_eq!(handoff.pass(&[], None, deadline), (vec![], vec![ended]));
+    }
+
+    #[test]
     fn a_confirmed_link_renews_grace_even_while_both_homes_are_unreadable() {
         let both = [
             t3_row("lead", "lead-session", 30, RowKind::Session),

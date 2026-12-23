@@ -610,7 +610,7 @@ pub(crate) mod tests {
         let host = |pid| process(pid, 1, None, "C:/Programs/T3 Code/T3 Code (Beta).exe");
         let claude = process(20, 2, Some(10), "claude.exe");
         let mut state = T3Code::default();
-        let mut pass = |parent, started| {
+        let mut pass = |parent, started, count| {
             let other = process(21, started, Some(parent), "codex.exe");
             let mut rows = [
                 row("claude-session", claude.key),
@@ -620,7 +620,7 @@ pub(crate) mod tests {
             rows[1].provider = Provider::Codex;
             let answer = state.paused(
                 Some(home.path()),
-                &rows,
+                &rows[..count],
                 true,
                 HashSet::new(),
                 &[host(10), host(11), claude.clone(), other],
@@ -631,12 +631,22 @@ pub(crate) mod tests {
             assert_eq!(wait.host, host(10).key);
             wait.delegates.len()
         };
-        assert_eq!(pass(10, 3), 2);
+        assert_eq!(pass(10, 3, 2), 2);
         database::fixture(&path)
             .pragma_update(None, "journal_mode", "DELETE")
             .unwrap();
-        assert_eq!(pass(11, 4), 1);
-        assert_eq!(pass(10, 5), 2);
+        assert_eq!(pass(11, 4, 2), 1);
+        assert_eq!(pass(10, 5, 2), 2);
+
+        // A fresh answer verifies both delegates on different hosts.
+        // Losing the next read must not pick just one of the two.
+        database::fixture(&path);
+        assert_eq!(pass(11, 6, 2), 2);
+        database::fixture(&path)
+            .pragma_update(None, "journal_mode", "DELETE")
+            .unwrap();
+        assert_eq!(pass(11, 6, 2), 2);
+        assert_eq!(pass(11, 6, 1), 1);
     }
 
     pub(crate) fn expire_answer(state: &mut T3Code) {
