@@ -7121,6 +7121,7 @@ fn panel_table_width(width: u16) -> u16 {
 enum ScrollTitle {
     Details(Option<String>),
     WithHints(Vec<Seg>),
+    History(pauses::Heading),
 }
 
 /// Frame a scrolling list. A column heading stays in place and the
@@ -7146,14 +7147,27 @@ fn scroll_area(
     }
     let height = content.height as usize;
     let win = scroll.window(rows, height);
+    let note = outer.and_then(|_| scroll_note(&win, rows).map(|note| bottom_note(t, note)));
+    let mut bottom = None;
     let (mut title, hints) = match title {
         ScrollTitle::Details(name) => (card_title(t, "DETAILS", name), false),
         ScrollTitle::WithHints(title) => (title, true),
+        ScrollTitle::History(heading) => {
+            let below = outer.map_or(0, |rect| {
+                usize::from(rect.width).saturating_sub(2 + note.as_ref().map_or(0, Line::width))
+            });
+            let (title, switch) = heading.fit(usize::from(panel_table_width(body.width)), below, t);
+            bottom = switch;
+            (title, true)
+        }
     };
     if let Some(outer) = outer {
         let mut block = card_block(t, title, Role::Track);
-        if let Some(note) = scroll_note(&win, rows) {
-            block = block.title_bottom(bottom_note(t, note));
+        if let Some(switch) = bottom {
+            block = block.title_bottom(switch);
+        }
+        if let Some(note) = note {
+            block = block.title_bottom(note);
         }
         block.render(outer, buf);
     } else {
@@ -8636,11 +8650,10 @@ pub mod export {
                 .with(vec![Step::Key(Char('E'))]),
         );
         for (w, h) in [(20, 5), (40, 12), (60, 20), (100, 24), (160, 40)] {
-            out.push(
-                Scenario::new(format!("dark-{w}x{h}-pauses"), demo.clone(), w, h)
-                    .with(vec![Step::Key(Char('E')), Step::Key(Tab)])
-                    .review(),
-            );
+            let mut pauses = Scenario::new(format!("dark-{w}x{h}-pauses"), demo.clone(), w, h)
+                .with(vec![Step::Key(Char('E')), Step::Key(Tab)]);
+            pauses.golden = w == 100;
+            out.push(pauses);
         }
         for (w, h) in [(32, 8), (60, 12)] {
             let pauses = "/ttam-ui"
@@ -8648,12 +8661,12 @@ pub mod export {
                 .map(|ch| Step::Key(Char(ch)))
                 .chain([Step::Key(Enter), Step::Key(Char('E')), Step::Key(Tab)])
                 .collect();
-            out.push(
+            let mut filtered =
                 Scenario::new(format!("mono-{w}x{h}-pauses-filtered"), demo.clone(), w, h)
                     .with(pauses)
-                    .palette(Palette::Mono)
-                    .review(),
-            );
+                    .palette(Palette::Mono);
+            filtered.golden = w == 32;
+            out.push(filtered);
         }
         for (w, h) in [(240, 50), (160, 40), (100, 24), (60, 20)] {
             out.push(
@@ -13782,7 +13795,7 @@ mod tests {
             let frame = text(&render(&s, &mut state, width, height));
             let title = frame.lines().find(|l| l.contains("PAUSES")).expect(&frame);
             assert!(title.contains("filtered") || title.contains(" /"), "{title}");
-            assert!(title.contains("Tab"), "{title}");
+            assert!(frame.contains("Tab"), "{frame}");
             if width == 20 {
                 assert!(title.contains("1/2"), "{title}");
             }
@@ -13790,6 +13803,24 @@ mod tests {
         key(&mut state, &s, KeyCode::Tab);
         let all = text(&render(&s, &mut state, 32, 8));
         assert!(all.contains("EVENTS") && !all.contains("filtered"), "{all}");
+    }
+
+    #[test]
+    fn events_keep_the_switch_clear_of_counts_and_page_ranges() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('E'));
+        for width in [30, 40, 60] {
+            for position in [KeyCode::Home, KeyCode::PageDown, KeyCode::End] {
+                key(&mut state, &s, position);
+                let frame = text(&render(&s, &mut state, width, 8));
+                assert!(frame.contains("22 newest first"), "{frame}");
+                assert!(frame.contains("Tab pauses") && frame.contains("of 22"), "{frame}");
+                if width >= 40 {
+                    assert!(frame.contains("E closes"), "{frame}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -13822,7 +13853,7 @@ mod tests {
         key(&mut state, &s, KeyCode::Tab);
         let frame = text(&render(&s, &mut state, 100, 24));
         let (_, panel) = frame.split_once("PAUSES").expect(&frame);
-        assert!(panel.contains("1 wait, 0 stops") && panel.contains("2m"));
+        assert!(panel.contains("1 wait") && !panel.contains("0 stops") && panel.contains("2m"));
         assert!(panel.contains("↳ only-child") && !panel.contains("ttam-ui"));
         key(&mut state, &s, KeyCode::Enter);
         assert_eq!(state.panel, Panel::None);

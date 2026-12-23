@@ -70,13 +70,13 @@ impl List {
         ctx: &ViewContext,
     ) {
         let t = ctx.theme;
-        let filtered = !state.filter.trim().is_empty();
-        let title = self.title(rect.width, filtered, t);
+        let filter = state.filter.trim();
+        let title = self.title(rect, filter, t);
         let scroll = &mut state.panel_scroll;
         if self.rows.is_empty() {
             let empty = if view.s.generation == 0 {
                 "Collecting…"
-            } else if filtered && view.agent_rows == 0 {
+            } else if !filter.is_empty() && view.agent_rows == 0 {
                 "No matching agents"
             } else if view.agent_rows == 0 {
                 "No agents to show"
@@ -110,62 +110,111 @@ impl List {
         }
     }
 
-    fn title(&self, width: u16, filtered: bool, t: Theme) -> ScrollTitle {
-        let room = panel_table_width(width) as usize;
-        // Keep Tab visible on the last page of a long borderless table.
-        let page = format!("{}/{}", self.rows.len(), self.rows.len());
-        let name = if room >= 34 && !filtered {
-            "PAUSES · last hour"
-        } else if usize::from(width) < page.len() + 1 + "PAUSES 1h Tab".len() {
-            "PAUSES"
-        } else {
-            "PAUSES 1h"
-        };
-        let mut title = card_title(t, name, None);
-        add_tab(&mut title, "events", room, t);
-        if filtered {
-            title.push(seg(" · filtered", t.s(Role::Subtle)));
+    fn title(&self, rect: Rect, filter: &str, t: Theme) -> ScrollTitle {
+        let (outer, content) = panel_rects(rect);
+        let mut room = usize::from(panel_table_width(rect.width));
+        // A borderless table shares its title with the page number.
+        if outer.is_none() && self.height() > usize::from(content.height) {
+            let count = self.rows.len();
+            let page = format!(" {count}/{count}");
+            room = room.min(usize::from(rect.width).saturating_sub(page.len()));
         }
+        let name = if room >= 34 && filter.is_empty() {
+            "PAUSES · last hour"
+        } else if room >= "PAUSES 1h Tab".len() + if filter.is_empty() { 0 } else { 5 } {
+            "PAUSES 1h"
+        } else {
+            "PAUSES"
+        };
+        let mut label = card_title(t, name, None);
+        if !filter.is_empty() {
+            let spare = room.saturating_sub(width_of(&label) + tw(tab_key(room)));
+            let cue = if spare >= tw(" · filtered") {
+                " · filtered".to_owned()
+            } else {
+                let query = cut_middle(&clean(filter), spare.saturating_sub(2));
+                format!(" /{query}")
+            };
+            label.push(seg(cue, t.s(Role::Subtle)));
+        }
+        let mut hints = Vec::new();
         if self
             .rows
             .iter()
             .any(|row| matches!(row.end, End::Observed { gap: true, .. }))
         {
-            title.push(seg(" · ? gap", t.s(Role::Dim)));
+            hints.push(seg(" · ? gap", t.s(Role::Dim)));
         }
-        if self.rows.is_empty() {
-            return fitted_title(title, room);
+        if !self.rows.is_empty() {
+            let stops = self.rows.len() - self.waits;
+            let mut counts = Vec::new();
+            if self.waits > 0 {
+                counts.push(plural(self.waits, "wait", "waits"));
+            }
+            if stops > 0 {
+                counts.push(plural(stops, "stop", "stops"));
+            }
+            hints.push(seg(format!(" · {}", counts.join(", ")), t.s(Role::Subtle)));
+            hints.push(seg(" · longest first", t.s(Role::Dim)));
         }
-        let waits = plural(self.waits, "wait", "waits");
-        let stops = plural(self.rows.len() - self.waits, "stop", "stops");
-        title.push(seg(format!(" · {waits}, {stops}"), t.s(Role::Subtle)));
-        title.push(seg(" · longest first", t.s(Role::Dim)));
-        fitted_title(title, room)
+        ScrollTitle::History(Heading {
+            label,
+            target: "events",
+            hints,
+        })
     }
 }
 
 pub(super) fn events_title(width: u16, count: usize, t: Theme) -> ScrollTitle {
-    let room = panel_table_width(width) as usize;
-    let mut title = card_title(t, "EVENTS", None);
-    add_tab(&mut title, "pauses", room, t);
-    title.push(seg(format!(" · {count} newest first"), t.s(Role::Dim)));
-    title.push(seg(" · E closes", t.s(Role::Dim)));
-    fitted_title(title, room)
+    let room = usize::from(panel_table_width(width));
+    let order = format!("{count} newest first");
+    let close = " · E closes";
+    let sep = if room < tw(&order) + tw(close) + tw("EVENTS · ") {
+        " "
+    } else {
+        " · "
+    };
+    ScrollTitle::History(Heading {
+        label: card_title(t, "EVENTS", None),
+        target: "pauses",
+        hints: vec![seg(format!("{sep}{order}"), t.s(Role::Dim)), seg(close, t.s(Role::Dim))],
+    })
 }
 
-fn add_tab(title: &mut Vec<Seg>, target: &str, room: usize, t: Theme) {
-    title.push(seg(
-        if room < 24 { " Tab" } else { " · Tab" },
-        t.s(Role::Accent),
-    ));
-    title.push(seg(format!(" {target}"), t.s(Role::Dim)));
+pub(super) struct Heading {
+    label: Vec<Seg>,
+    target: &'static str,
+    hints: Vec<Seg>,
 }
 
-fn fitted_title(mut title: Vec<Seg>, room: usize) -> ScrollTitle {
-    while title.len() > 1 && width_of(&title) > room {
-        title.pop();
+fn tab_key(room: usize) -> &'static str {
+    if room < 24 { " Tab" } else { " · Tab" }
+}
+
+impl Heading {
+    /// Keep the page switch beside the title when it fits. The left end of
+    /// the lower border can carry it otherwise, clear of the scroll range.
+    pub(super) fn fit(self, room: usize, below: usize, t: Theme) -> (Vec<Seg>, Option<Line<'static>>) {
+        let mut title = self.label;
+        let key = tab_key(room);
+        let target = format!(" {}", self.target);
+        let all = width_of(&title) + tw(key) + tw(&target) + width_of(&self.hints);
+        let mut bottom = None;
+        if all > room && " Tab ".len() + tw(&target) <= below {
+            bottom = Some(Line::from(vec![
+                Span::styled(" Tab", t.s(Role::Accent)),
+                Span::styled(format!("{target} "), t.s(Role::Dim)),
+            ]));
+        } else {
+            title.push(seg(key, t.s(Role::Accent)));
+            title.push(seg(target, t.s(Role::Dim)));
+        }
+        title.extend(self.hints);
+        while title.len() > 1 && width_of(&title) > room {
+            title.pop();
+        }
+        (title, bottom)
     }
-    ScrollTitle::WithHints(title)
 }
 
 fn elapsed(ms: u64, width: usize) -> String {
