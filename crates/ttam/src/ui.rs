@@ -14721,7 +14721,7 @@ mod tests {
                 .count(),
             2
         );
-        assert_eq!(s.events.len(), 10);
+        assert_eq!(s.events.len(), 12);
         assert_eq!(s.host, "demo-host");
         // Scenario exports are frozen: the same input renders the same frame.
         let a = export::render(&Scenario::new("x", demo(), 80, 24));

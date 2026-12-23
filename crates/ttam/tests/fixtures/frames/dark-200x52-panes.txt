@@ -42,10 +42,10 @@
  │  12m  ◆  Claude · sonnet-5.5·med · sdk-docs-6f waiting                                                             │ ╰─────────────────────────────────────────────────────────────────────────────╯ 
  │  15m  ▼  Claude · sonnet-5.5·med · Lint the workspace ended                                                        │ ╭ COVERAGE · 2 gaps ──────────────────────────────────────────────────────────╮ 
  │  30m  ▲  Claude · opus-5.5·high · dev-72 started                                                                   │ │ ○ exits are detected at the next collection (every 1 s)                     │ 
- │  50m  ◆  Codex · gpt-6.1·med · Garden planner waiting                                                              │ │ ◐ claude  1 workflow member has an unverified transcript identity; it is o… │ 
- │ 2h18  ▼  Codex · gpt-6.1-sol·high · Nightly import ended                                                           │ │ ◐ codex-work  1 loaded thread has no persisted turn state; its activity is… │ 
- │                                                                                                                    │ │ ○ demo  Synthetic data. No agent files or processes were read.              │ 
- │                                                                                                                    │ │ ○ account_usage  Live usage is off here; this reading comes from cached us… │ 
+ │  31m  ◆  Claude · opus-5.5·high · ttam-ui waiting                                                                  │ │ ◐ claude  1 workflow member has an unverified transcript identity; it is o… │ 
+ │  50m  ◆  Codex · gpt-6.1·med · Garden planner waiting                                                              │ │ ◐ codex-work  1 loaded thread has no persisted turn state; its activity is… │ 
+ │  52m  ◆  Claude · opus-5.5·high · ttam-ui waiting                                                                  │ │ ○ demo  Synthetic data. No agent files or processes were read.              │ 
+ │ 2h18  ▼  Codex · gpt-6.1-sol·high · Nightly import ended                                                           │ │ ○ account_usage  Live usage is off here; this reading comes from cached us… │ 
  │                                                                                                                    │ │ ○ Antigravity  Idle sessions of 1 agy acp process are not shown: agy lets…  │ 
  │                                                                                                                    │ │                                                                             │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────── C all notes ─╯ 

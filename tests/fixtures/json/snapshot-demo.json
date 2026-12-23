@@ -66,7 +66,23 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794383400000
+          "since_ms": 1794382200000
+        },
+        {
+          "activity": "waiting",
+          "since_ms": 1794382680000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794382980000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383160000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383340000
         },
         {
           "activity": "idle",
@@ -379,7 +395,7 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794383400000
+          "since_ms": 1794383100000
         },
         {
           "activity": "idle",
@@ -587,6 +603,10 @@
       "activity_since_ms": 1794382800000,
       "timeline": [
         {
+          "activity": "working",
+          "since_ms": 1794382200000
+        },
+        {
           "activity": "waiting",
           "since_ms": 1794382800000
         }
@@ -646,8 +666,20 @@
       "activity_since_ms": 1794385260000,
       "timeline": [
         {
+          "activity": "idle",
+          "since_ms": 1794382200000
+        },
+        {
           "activity": "working",
-          "since_ms": 1794383400000
+          "since_ms": 1794382320000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383040000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383220000
         },
         {
           "activity": "idle",
@@ -911,7 +943,7 @@
       "timeline": [
         {
           "activity": "unknown",
-          "since_ms": 1794383400000
+          "since_ms": 1794382200000
         }
       ],
       "evidence": "exact process start identity and session registration (synthetic)",
@@ -969,6 +1001,30 @@
       "activity_source": "agy summary status \"CASCADE_RUN_STATUS_IDLE\", not_fully_idle 0, killed 0; newest step done",
       "activity_since_ms": 1794385440000,
       "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794382200000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794382320000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794382500000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794382800000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794382860000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383280000
+        },
         {
           "activity": "working",
           "since_ms": 1794383400000
@@ -1057,8 +1113,20 @@
       "activity_since_ms": 1794385560000,
       "timeline": [
         {
+          "activity": "idle",
+          "since_ms": 1794382200000
+        },
+        {
           "activity": "working",
-          "since_ms": 1794383400000
+          "since_ms": 1794382560000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383160000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383340000
         },
         {
           "activity": "idle",
@@ -1505,6 +1573,16 @@
       "effort": "high"
     },
     {
+      "at_ms": 1794383940000,
+      "message": "ttam-ui: waiting",
+      "kind": "state",
+      "provider": "claude",
+      "label": "ttam-ui",
+      "row_id": "claude-ttam-ui",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
       "at_ms": 1794382800000,
       "message": "Garden planner: waiting",
       "kind": "state",
@@ -1513,6 +1591,16 @@
       "row_id": "codex-personal-garden",
       "model": "gpt-6.1",
       "effort": "medium"
+    },
+    {
+      "at_ms": 1794382680000,
+      "message": "ttam-ui: waiting",
+      "kind": "state",
+      "provider": "claude",
+      "label": "ttam-ui",
+      "row_id": "claude-ttam-ui",
+      "model": "claude-opus-5-5",
+      "effort": "high"
     },
     {
       "at_ms": 1794377520000,

@@ -1004,9 +1004,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             sign_in: None,
         },
     ];
-    for agent in &mut s.agents {
-        agent.timeline = last_hour(agent, now);
-    }
+    set_timelines(&mut s, now);
     s
 }
 
@@ -1280,9 +1278,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
     s.owners
         .insert(tui, crate::model::OwnerProcess::cli(Provider::Grok));
     s.homes.push(grok);
-    for agent in &mut s.agents {
-        agent.timeline = last_hour(agent, now);
-    }
+    set_timelines(&mut s, now);
     s
 }
 
@@ -1487,6 +1483,7 @@ pub fn wide_at(now: u64) -> Snapshot {
         ),
     ] {
         let mut agent = template.clone();
+        agent.timeline.clear();
         agent.id = id.into();
         agent.name = name.into();
         agent.project = Some(project.into());
@@ -1518,9 +1515,7 @@ pub fn wide_at(now: u64) -> Snapshot {
     {
         credits.balance = Some("53137.25257".into());
     }
-    for agent in &mut s.agents {
-        agent.timeline = last_hour(agent, now);
-    }
+    set_timelines(&mut s, now);
     s
 }
 
@@ -1593,6 +1588,7 @@ pub fn overflow_at(now: u64, count: usize) -> Snapshot {
     s.agents = (0..count)
         .map(|n| {
             let mut agent = template.clone();
+            agent.timeline.clear();
             agent.id = format!("claude-overflow-{n:02}");
             agent.conversation.session_id = format!("{n:08x}-demo-4c1e-9a7b-000000000000");
             agent.name = format!("session-{n:02}");
@@ -1612,21 +1608,40 @@ pub fn overflow_at(now: u64, count: usize) -> Snapshot {
             cpu_history: vec![0.1, 0.2],
         })
         .collect();
-    for agent in &mut s.agents {
-        agent.timeline = last_hour(agent, now);
-    }
+    set_timelines(&mut s, now);
     s
 }
 
+/// Give each row without a timeline its last hour, and EVENTS the waits in it
+/// that are over.
+fn set_timelines(s: &mut Snapshot, now: u64) {
+    for agent in s.agents.iter_mut().filter(|a| a.timeline.is_empty()) {
+        agent.timeline = last_hour(agent, now);
+        let past = &agent.timeline[..agent.timeline.len() - 1];
+        let waits = past.iter().filter(|s| s.activity == Activity::Waiting);
+        s.events.extend(waits.map(|wait| Event {
+            at_ms: wait.since_ms,
+            message: format!("{}: waiting", agent.name),
+            kind: EventKind::State,
+            provider: Some(agent.provider),
+            label: agent.name.clone(),
+            row_id: Some(agent.id.clone()),
+            model: agent.model.clone(),
+            effort: agent.effort.clone(),
+        }));
+    }
+    s.events.sort_by_key(|event| std::cmp::Reverse(event.at_ms));
+}
+
 /// What a row did before its present state: turns, with an idle time between
-/// them or, where the provider records it, a wait for an answer. TTAM has run
-/// for 40 minutes, so a row whose provider dates nothing goes no further back.
+/// them or, where the provider records it, a wait for an answer. The demo's
+/// TTAM has run for hours, so it goes back an hour or to the row's start.
 fn last_hour(agent: &Agent, now: u64) -> Vec<Stretch> {
     use Activity::{Idle, Waiting, Working};
     let first = agent
         .started_at_ms
         .unwrap_or(0)
-        .max(now.saturating_sub(40 * MIN));
+        .max(now.saturating_sub(HOUR));
     let mut since_ms = agent.activity_since_ms.unwrap_or(first);
     let mut activity = agent.activity;
     let mut stretches = vec![Stretch { activity, since_ms }];
