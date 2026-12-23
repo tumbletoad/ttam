@@ -421,6 +421,12 @@ function passedOf(window) {
   return length > 0 && left >= 0 && left <= length ? (length - left) / length : null;
 }
 
+/** A share of the time in whole percent, never none or all of it (crates/ttam/src/ui/plan.rs, whole_share). @param {number} share */
+function wholeShare(share) {
+  const percent = fixed(share * 100, 0);
+  return percent === "0" ? "under 1%" : percent === "100" ? "over 99%" : `${percent}%`;
+}
+
 /**
  * When a window runs out at its average rate so far, where that is well
  * before its reset and no limit stops its use until later
@@ -748,7 +754,7 @@ function detailsOf(account, providers, atMs) {
     else {
       const passed = passedOf(window);
       const out = runsOut(entry, window, atMs);
-      text = `${fixed(shown.percent, 1)}% used${passed === null ? "" : `, ${fixed(passed * 100, 0)}% of the time passed`} · resets in ${age(shown.resetIn)} (${at})`;
+      text = `${fixed(shown.percent, 1)}% used${passed === null ? "" : `, ${wholeShare(passed)} of the time passed`} · resets in ${age(shown.resetIn)} (${at})`;
       if (out !== null) text += ` · at this rate runs out in ${age(out - atMs)} (${absoluteUtc(out)})`;
     }
     const mark = window === null ? null : markOf(entry, window, atMs);
