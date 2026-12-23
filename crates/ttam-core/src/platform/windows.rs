@@ -337,7 +337,7 @@ pub(super) fn processes() -> io::Result<Inventory> {
     use windows_sys::Wdk::System::SystemInformation::{
         NtQuerySystemInformation, SystemProcessInformation,
     };
-    static ROOM: AtomicUsize = AtomicUsize::new(1024 * 1024);
+    static ROOM: AtomicUsize = AtomicUsize::new(2 * 1024 * 1024);
     loop {
         // Whole u64s keep every entry aligned.
         let mut buffer = vec![0u64; ROOM.load(Ordering::Relaxed).div_ceil(8)];
