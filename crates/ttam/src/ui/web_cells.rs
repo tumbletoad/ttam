@@ -320,20 +320,22 @@ fn details_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
         .collect()
 }
 
-/// The timeline of each agent of the table, in strips of `cells` cells.
+/// The timeline of each group and agent of the table, in strips of `cells`
+/// cells. A group has none.
 fn timeline_value(view: &View<'_>, cells: usize, t: Theme) -> Value {
     let timeline = timeline::Timeline::of(view, cells, t);
-    let hours = view.rows.iter().filter_map(|row| match row {
-        Row::Agent(row) => timeline.rows.get(&row.index),
-        _ => None,
-    });
-    let hours = hours.map(|hour| {
-        json!([
-            segs_value(&hour.strip, t),
-            seg_value(&hour.worked, t),
-            seg_value(&hour.waited, t),
-            seg_value(&hour.wrote, t)
-        ])
+    let hours = view.rows.iter().filter_map(|row| {
+        let (strip, [worked, waited, wrote]) = match row {
+            Row::Group(group) => (Value::Null, timeline.groups.get(&group.home_id)?.each_ref()),
+            Row::Agent(row) => {
+                let hour = timeline.rows.get(&row.index)?;
+                let totals = [&hour.worked, &hour.waited, &hour.wrote];
+                (segs_value(&hour.strip, t), totals)
+            }
+            _ => return None,
+        };
+        let totals = [worked, waited, wrote].map(|total| seg_value(total, t));
+        Some(json!([strip, totals[0], totals[1], totals[2]]))
     });
     json!({
         "axis": timeline::axis(cells),
@@ -353,11 +355,12 @@ fn pauses_value(view: &View<'_>, ctx: &ViewContext) -> Value {
         segs_value(&segs.collect::<Vec<_>>(), t)
     });
     let columns = whole.columns.iter();
+    let cells = |row: &Vec<Vec<Seg>>| row.iter().map(|cell| segs_value(cell, t)).collect();
     json!({
         "hints": segs_value(&whole.hints, t),
         "summary": summary,
         "columns": columns.map(|(label, align)| json!([label, align_id(*align)])).collect::<Vec<_>>(),
-        "rows": whole.rows.iter().map(|row| segs_value(row, t)).collect::<Vec<_>>(),
+        "rows": whole.rows.iter().map(cells).collect::<Vec<Value>>(),
     })
 }
 
@@ -420,46 +423,51 @@ fn paused() -> Snapshot {
         agent.timeline = states.iter().map(stretch).collect();
     }
     s.agents[0].project = Some(format!("{HOME}/notes"));
+    s.agents[0].worktree_of = Some(format!("{HOME}/Projects/notes"));
     s.agents[1].project = None;
+    s.agents[2].worktree_of = Some(format!("{HOME}/Projects/api"));
+    s.agents[2].branch = None;
     s
 }
 
-/// Hosts in every state, of which one has been idle for exactly an hour, one
-/// for just less and one since a time not known, a shared host whose threads
-/// are all idle, two that use the same, a rate not known, and a helper of no
-/// provider.
+/// Hosts whose agents have been idle for exactly an hour and for just less,
+/// that have several which are idle, wait or work together, with a time that is
+/// not known, or none; two that use the same, a rate not known, and a helper of
+/// no provider.
 fn hosts() -> Snapshot {
+    use Activity::{Idle, Suspended, Waiting, Working};
+    const HOUR: u64 = 3_600_000;
     let mut s = snapshot_at(NOW);
-    let states = [
-        (Activity::Idle, Some(3_600_000)),
-        (Activity::Idle, Some(3_599_999)),
-        (Activity::Idle, None),
-        (Activity::Unknown, Some(90_000)),
-        (Activity::Waiting, Some(700_000)),
-        (Activity::Suspended, Some(90_000_000)),
+    s.agents.retain(|agent| agent.parent_id.is_none());
+    // Milliseconds before the scan.
+    let hosts: [&[(Activity, Option<u64>)]; 7] = [
+        &[(Idle, Some(HOUR))],
+        &[(Idle, Some(HOUR - 1))],
+        &[(Idle, Some(5 * HOUR)), (Idle, None)],
+        &[
+            (Idle, Some(5 * HOUR)),
+            (Idle, Some(2 * HOUR)),
+            (Idle, Some(9 * HOUR)),
+        ],
+        &[(Working, Some(2 * HOUR)), (Waiting, Some(60_000))],
+        &[(Working, None), (Working, Some(90_000))],
+        &[(Suspended, Some(25 * HOUR))],
     ];
-    let threads = [18_000_000, 7_200_000, 32_400_000].map(|ago| (Activity::Idle, Some(ago)));
-    let mut set = |shared: bool, states: &[(Activity, Option<u64>)]| {
-        let sessions = s
-            .agents
-            .iter_mut()
-            .filter(|agent| agent.parent_id.is_none());
-        let sessions = sessions.filter(|agent| (agent.owner.pid == 7700) == shared);
-        for (agent, &(activity, ago)) in sessions.zip(states) {
+    let mut agents = s.agents.iter_mut();
+    for (host, states) in s.resources.iter().zip(hosts) {
+        for (&(activity, ago), agent) in states.iter().zip(&mut agents) {
+            agent.owner = host.owner;
             agent.activity = activity;
             agent.activity_since_ms = ago.map(|ago| NOW - ago);
+            agent.started_at_ms = Some(NOW - 24 * HOUR);
         }
-    };
-    set(false, &states);
-    set(true, &threads);
-    let rates = [Some(312.5), Some(0.03), None, Some(2.5), Some(2.5)];
+    }
+    let rates = [Some(312.5), Some(0.03), Some(2.5), Some(2.5), None];
     for (host, rate) in s.resources.iter_mut().zip(rates) {
         host.cpu_percent = rate;
-        host.rss_bytes = if rate == Some(2.5) {
-            300 << 20
-        } else {
-            host.rss_bytes
-        };
+    }
+    for host in &mut s.resources[2..4] {
+        host.rss_bytes = 300 << 20;
     }
     s.resources[0].cpu_history = (0..14).map(|n| 900.0 - 50.0 * n as f32).collect();
     s.helpers[0].provider = None;

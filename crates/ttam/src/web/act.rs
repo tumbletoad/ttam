@@ -382,6 +382,7 @@ mod tests {
             evidence: "synthetic".into(),
             project: Some("/synthetic/project".into()),
             branch: None,
+            worktree_of: None,
             surface: None,
             surface_source: None,
             model: None,

@@ -12,6 +12,7 @@ import { STRIPS, axis } from "./timeline.js";
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./agents.js").RowView} RowView */
 /** @typedef {import("./agents.js").HostParts} HostParts */
+/** @typedef {import("./agents.js").Own} Own */
 /** @typedef {import("./plan.js").GroupUsage} GroupUsage */
 /** @typedef {import("./plan.js").Block} Block */
 /** @typedef {import("./view.js").Text} Text */
@@ -167,6 +168,16 @@ export function createDom(doc, at) {
     node.replaceChildren(...segs.map((seg) => span(seg)));
     return node;
   };
+  /** A folder and its branch in `node`. Of a worktree's own folder and its repository app.css shows the first where the branch has no room. @param {HTMLElement} node @param {readonly Seg[]} segs @param {Own | undefined} own */
+  const writeProject = (node, segs, own) => {
+    const [path, ...branch] = segs;
+    const parts = own?.always || path === undefined ? [] : [holding("span", "path", [path])];
+    if (own !== undefined) parts.unshift(holding("span", own.always ? "path" : "path own", [own.path]));
+    if (branch.length > 0) parts.push(holding("span", "branch", branch));
+    node.replaceChildren(...parts);
+  };
+  /** What PROJECT's title says, whole. @param {readonly Seg[]} segs @param {Own | undefined} own */
+  const projectTitle = (segs, own) => [textOf(segs), ...(own === undefined ? [] : [own.path[0]])].join("  ");
   /** A cell in its column, numbered as the header numbers it. @param {readonly Seg[]} segs @param {string} column @param {string} align @param {number} index */
   const cellAt = (segs, column, align, index) => {
     const cell = holding("div", `cell c-${column} a-${align}`, segs, "gridcell");
@@ -352,13 +363,10 @@ export function createDom(doc, at) {
           const cell = cellAt(value.segs, column, value.align, index);
           if (value.short !== undefined) forms(cell, value.segs, value.short);
           if (column === "project") {
-            const [path, ...branch] = value.segs;
-            const parts = [holding("span", "path", path === undefined ? [] : [path])];
-            if (branch.length > 0) parts.push(holding("span", "branch", branch));
-            cell.replaceChildren(...parts);
+            writeProject(cell, value.segs, value.own);
           }
           // AGENT's title is the name without its tree connectors.
-          if (CUT.has(column)) cell.title = textOf(column === "agent" ? value.segs.slice(1) : value.segs).trim();
+          if (CUT.has(column)) cell.title = column === "project" ? projectTitle(value.segs, value.own) : textOf(column === "agent" ? value.segs.slice(1) : value.segs).trim();
           return cell;
         },
       };
@@ -654,12 +662,13 @@ export function createDom(doc, at) {
             // The browser cuts a long name: the title keeps it whole.
             name.title = textOf(line.name.slice(1));
             const { strip: hour, worked, waited, wrote } = line;
-            if (hour === null || worked === undefined || waited === undefined || wrote === undefined) {
+            const totals = totalsOf("td", [[worked], [waited], [wrote]]);
+            if (hour === null) {
               // Not over the totals, which a narrow pane leaves out.
               name.setAttribute("colspan", "2");
-              return row("t-group", [name, ...totalsOf("td")]);
+              return row("t-group", [name, ...totals]);
             }
-            return row("t-row", [name, strip("td", hour, hour.spoken), ...totalsOf("td", [[worked], [waited], [wrote]])]);
+            return row("t-row", [name, strip("td", hour, hour.spoken), ...totals]);
           },
         });
       }
@@ -695,16 +704,21 @@ export function createDom(doc, at) {
       return node;
     };
     /** @type {Child[]} */
-    const children = (text?.rows ?? []).map(({ key, cells }) => ({
+    const children = (text?.rows ?? []).map(({ key, cells, own }) => ({
       key,
-      said: JSON.stringify(cells),
+      said: JSON.stringify([cells, own]),
       make: () =>
         row(({ id, align }, index) => {
           const segs = cells[index] ?? [];
           const node = holding(id === "agent" ? "th" : "td", `cell p-${id} a-${align}`, segs);
           if (id === "agent") node.setAttribute("scope", "row");
+          if (id === "project") {
+            const project = element("div", own?.always === false ? "c-project" : "c-project whole");
+            writeProject(project, segs, own);
+            node.replaceChildren(project);
+          }
           // The browser cuts a long name or path: the title keeps it whole.
-          if (id === "agent" || id === "project") node.title = textOf(segs);
+          if (id === "agent" || id === "project") node.title = id === "project" ? projectTitle(segs, own) : textOf(segs);
           return node;
         }),
     }));

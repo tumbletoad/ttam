@@ -850,7 +850,10 @@ again. The kernel would take the new process for the old one.
 Git 2.55.0 on Windows, 2026-12-23, in scratch repositories: `HEAD` holds `ref: refs/heads/<branch>`,
 or a commit's hash on no branch, which is also so in the middle of a rebase. In a worktree and in a
 submodule `.git` is a file, `gitdir: ` and the folder that has the `HEAD`: a full path for the
-worktree, one relative to the file for the submodule. A repository in the reftable format has
+worktree, one relative to the file for the submodule and, with `worktree.useRelativePaths`, for the
+worktree too. That folder of a worktree is `<main checkout>/.git/worktrees/<name>`; of a bare
+repository's, `<repository>/worktrees/<name>`; of a submodule's,
+`<main checkout>/.git/modules/<path>/worktrees/<name>`. A repository in the reftable format has
 `ref: refs/heads/.invalid` in `HEAD` whatever branch it is on.
 
 ## Provider databases

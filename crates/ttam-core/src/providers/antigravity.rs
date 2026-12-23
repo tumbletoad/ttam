@@ -1449,6 +1449,7 @@ impl AntigravityCollector {
                     })
                     .map(|p| crate::wire::strip_verbatim(&p)),
                 branch: None,
+                worktree_of: None,
                 surface,
                 surface_source,
                 model: None,

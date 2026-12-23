@@ -4,7 +4,7 @@
 // nothing is cut. app.css sizes the columns, cuts their text and leaves
 // columns out on a narrow page; CONTEXT and LAST also carry the short form a
 // narrow table shows.
-import { age, ageCells, blank, bytes, clean, contextShare, f32, fixed, percent, plural, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, tokens, toolLabel, trim } from "./cells.js";
+import { age, ageCells, blank, bytes, clean, contextShare, f32, fixed, percent, plural, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, takeWidth, tokens, toolLabel, trim } from "./cells.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").Snapshot} Snapshot */
@@ -322,8 +322,28 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs) {
     return { kind: "own", resource: resources.get(owner) ?? null };
   };
 
-  return { snapshot, providers, shown, isRoot, hostRoots, resources, surface, lines, owned };
+  // The sessions' folders by what is sure to show of them.
+  /** @type {Map<string, Set<string>>} */
+  const alike = new Map();
+  for (const { project, branch, worktree_of } of agents) {
+    if (project === null || branch === null) continue;
+    for (const named of [project, worktree_of ?? project]) {
+      const sure = sureOf(named, branch);
+      alike.set(sure, (alike.get(sure) ?? new Set()).add(plainPath(project)));
+    }
+  }
+
+  return { snapshot, providers, shown, isRoot, hostRoots, resources, surface, lines, alike, owned };
 }
+
+/** The cells that a folder and a branch each have at least where PROJECT shows both (app.css). */
+const SURE = 9;
+
+/** A path by which two folders are compared: Windows takes both separators, and a drive in either case. @param {string} path */
+const plainPath = (path) => path.replaceAll("\\", "/").replace(/\/+$/u, "").replace(/^[a-z]:/u, (drive) => drive.toUpperCase());
+
+/** What is sure to show of a folder, which keeps its end, and of its branch. @param {string} folder @param {string} branch */
+const sureOf = (folder, branch) => JSON.stringify([takeWidth(plainPath(folder), SURE, true).text, takeWidth(clean(branch), SURE).text]);
 
 /** @typedef {ReturnType<typeof tableOf>} Table */
 
@@ -506,6 +526,27 @@ function contextSegs(agent, mode) {
 }
 
 /**
+ * What PROJECT says of a session. A worktree on a branch goes by the
+ * repository it is of. Its `own` folder shows where the branch has no room,
+ * and `always` where a session in another folder could look the same: the
+ * browser cuts both, and does not say where.
+ * @param {Table} table
+ * @param {Agent} agent
+ * @param {string} project
+ * @param {string | null} home
+ * @param {boolean} [dim]
+ * @returns {{ segs: Seg[], own?: Own }}
+ */
+export function projectOf(table, agent, project, home, dim = false) {
+  const path = (/** @type {string} */ folder) => seg(shortPath(folder, home), dim ? "dim" : "soft");
+  const { branch, worktree_of: repository } = agent;
+  if (branch === null) return { segs: [path(project)] };
+  const segs = [path(repository ?? project), blank(" "), seg(clean(branch), dim ? "dim" : "purple")];
+  if (repository === null) return { segs };
+  return { segs, own: { path: path(project), always: (table.alike.get(sureOf(repository, branch))?.size ?? 0) > 1 } };
+}
+
+/**
  * One cell of an agent row, how it aligns, and the short form of CONTEXT and
  * LAST, the terminal's narrowest, with no meter, extra output slot or tool.
  * @param {Table} table
@@ -572,8 +613,7 @@ function cellOf(table, plan, row, column, at) {
     }
     case "project": {
       if (agent.project === null || row.depth !== 0) return left([]);
-      const path = seg(shortPath(agent.project, at.home), stopped ? "dim" : "soft");
-      return left(agent.branch === null ? [path] : [path, blank(" "), seg(clean(agent.branch), stopped ? "dim" : "purple")]);
+      return { align: "left", ...projectOf(table, agent, agent.project, at.home, stopped) };
     }
     case "mem": {
       const owned = table.owned(row.index);
@@ -618,7 +658,8 @@ function hostParts(table, provider, host) {
  * A line of the pane. A group's or a host's parts sit in the CPU, MEM and
  * PID columns, its title and label before them.
  * @typedef {{ label?: Seg[], cpu?: Seg[], mem?: Seg[], pid?: Seg[] }} HostParts
- * @typedef {{ align: "left" | "right", segs: Seg[], short?: Seg[] }} Cell
+ * @typedef {{ align: "left" | "right", segs: Seg[], short?: Seg[], own?: Own }} Cell
+ * @typedef {{ path: Seg, always: boolean }} Own A worktree's own folder, and whether it always shows.
  * @typedef {({ kind: "group", provider: string, key: string, title: Seg[], usage?: GroupUsage } & HostParts)
  *   | ({ kind: "host", provider: string, key: string } & HostParts)
  *   | { kind: "agent", provider: string, key: string, row_id: string, shown: Shown, cells: Partial<Record<Column, Cell>> }} RowView

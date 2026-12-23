@@ -182,6 +182,45 @@ test("a row keeps its element across answers, and a cell is written again only w
   assert.ok(log.writes - before < 50, `${log.writes - before} writes`);
 });
 
+test("a worktree goes by its repository, and by its own folder where another session's could look the same", () => {
+  const tree = { project: "/home/demo/.t3/worktrees/portal/rapid-cedar", worktree_of: "/home/demo/Projects/portal", branch: "feature/web/checkout" };
+  /** @param {string} path */
+  const windows = (path) => path.replace("/home/demo", "C:/Users/demo").replaceAll("/", "\\");
+  const onWindows = { ...tree, project: windows(tree.project), worktree_of: windows(tree.worktree_of) };
+  /** @type {[string, boolean, any, any?][]} */
+  const cases = [
+    ["alone", false, {}],
+    ["the main checkout on a branch that starts otherwise", false, { project: tree.worktree_of, branch: "main" }],
+    ["the main checkout on no branch", false, { project: tree.worktree_of }],
+    ["a second session in it", false, tree],
+    ["another worktree on a branch that starts otherwise", false, { ...tree, project: "/home/demo/.t3/worktrees/portal/gentle-moose", branch: "fix/web" }],
+    ["another worktree on a branch that starts alike", true, { ...tree, project: "/home/demo/.t3/worktrees/portal/gentle-moose", branch: "feature/wide" }],
+    ["a repository that ends alike", true, { project: "/srv/old/projects/portal", branch: "feature/web/summary" }],
+    ["a worktree of another repository whose own folder ends alike", true, { ...tree, project: "/home/demo/.codex/worktrees/a823/projects/portal", worktree_of: "/home/demo/Dev/api" }],
+    ["the main checkout with the drive in the other case", true, { project: onWindows.worktree_of.replace("C:", "c:"), branch: "feature/web/summary" }, onWindows],
+    ["a second session in it with the drive in the other case", false, { ...onWindows, project: onWindows.project.replace("C:", "c:") }, onWindows],
+  ];
+  for (const [what, always, other, one = tree] of cases) {
+    const { at, show } = page((s) => {
+      const session = (/** @type {string} */ id) => s.agents.find((/** @type {any} */ agent) => agent.row_id === id);
+      Object.assign(session("claude-ttam-ui"), one);
+      Object.assign(session("claude-notes"), other);
+    });
+    show(START_MS);
+    const shown = (/** @type {string} */ path) => path.replace("/home/demo", "~");
+    const [own, repository, branch] = [shown(one.project), shown(one.worktree_of), ` ${one.branch}`];
+    const folders = always ? [["path", own]] : [["path own", own], ["path", repository]];
+    const cell = cellIn(byRowId(at.agents).get("claude-ttam-ui"), "project");
+    const pause = at.pauses.children.find((row) => row.children[3]?.textContent === "ttam-ui")?.children[7];
+    for (const [node, title] of [[cell, cell?.title], [pause?.children[0], pause?.title]]) {
+      assert.deepEqual(node?.children.map((part) => [part.className, part.textContent]), [...folders, ["branch", branch]], what);
+      assert.equal(title, `${repository}${branch}  ${own}`);
+    }
+    // PAUSES cuts a folder for its branch only where it needs both.
+    assert.equal(pause?.children[0]?.className, always ? "c-project whole" : "c-project", what);
+  }
+});
+
 test("a cell that says the same stays the same attached element across a tick, so a selection in it holds", () => {
   const { log, at, show } = page();
   show(START_MS + 1000);
@@ -667,8 +706,8 @@ test("RESOURCES names its columns, says which one sorts it, and keeps the lines 
   assert.deepEqual(buttons(), ["cpu", "mem"]);
   const [head, first] = at.resources.children;
   assert.equal(at.resources.children.length, 16);
-  assert.deepEqual(first?.children.map((cell) => cell.textContent), ["23.4%", "━━━━━━━━━━  61%", "412M", "▂▂▃▆▅▄▆█▆▅▄▅", "40.0%", "41230", "⠹ working  26m", "Claude", "ttam-ui · T3 Code · ~/Projects/ttam"]);
-  assert.deepEqual([first?.children[8]?.attributes["scope"], first?.children[8]?.title], ["row", "ttam-ui · T3 Code · ~/Projects/ttam"]);
+  assert.deepEqual(first?.children.map((cell) => cell.textContent), ["23.4%", "━━━━━━━━━━  61%", "412M", "▂▂▃▆▅▄▆█▆▅▄▅", "40.0%", "41230", "⠹ working  26m", "Claude", "ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout"]);
+  assert.deepEqual([first?.children[8]?.attributes["scope"], first?.children[8]?.title], ["row", "ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout"]);
   show(START_MS, 2);
   assert.deepEqual([at.resources.children[0], at.resources.children[1]], [head, first]);
   show(START_MS, 3, NOTHING, new Set(), "mem");

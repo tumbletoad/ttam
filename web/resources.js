@@ -1,9 +1,9 @@
 // RESOURCES as the terminal writes it (crates/ttam/src/ui/resources.rs): each
 // host and helper, the one that uses the most CPU or memory first, and what
 // they use together. app.css says which columns a narrow pane leaves out.
-import { SHOWN, bars, byProcess, cpuRole, keyOf, meter, providerOf, providerRole, shortAge } from "./agents.js";
+import { SHOWN, bars, byProcess, cpuRole, keyOf, meter, projectOf, providerOf, providerRole, shortAge } from "./agents.js";
 import { cardTitle } from "./cards.js";
-import { bytes, clean, cpuText, f32, plural, seg, shortPath, surfaceText, wholePercent } from "./cells.js";
+import { bytes, clean, cpuText, f32, plural, seg, surfaceText, wholePercent } from "./cells.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").Agent} Agent */
@@ -78,7 +78,7 @@ function processesOf(table, home, atMs) {
         state: host?.state ?? null,
         history: r.cpu_history.slice(-READINGS).map(f32),
         provider: host?.first.provider ?? null,
-        name: host === undefined ? [seg("host", "dim")] : threads > 1 ? [seg(`${threads} threads · shared host`, "bright", "bold")] : sessionSegs(host.first, home),
+        name: host === undefined ? [seg("host", "dim")] : threads > 1 ? [seg(`${threads} threads · shared host`, "bright", "bold")] : sessionSegs(table, host.first, home),
       };
     }),
     ...snapshot.helpers.map((h) => ({
@@ -93,14 +93,15 @@ function processesOf(table, home, atMs) {
   ];
 }
 
-/** The one session of a host. @param {Agent} agent @param {string | null} home @returns {Seg[]} */
-function sessionSegs(agent, home) {
+/** The one session of a host. @param {Table} table @param {Agent} agent @param {string | null} home @returns {Seg[]} */
+function sessionSegs(table, agent, home) {
   const surface = surfaceText(agent.surface);
   /** @type {Seg[]} */
   const name = [seg(clean(agent.name), "bright")];
   if (surface !== null) name.push(seg(` · ${surface}`, "dim"));
-  if (agent.project !== null) name.push(seg(` · ${shortPath(agent.project, home)}`, "subtle"));
-  return name;
+  if (agent.project === null) return name;
+  const [folder, ...branch] = projectOf(table, agent, agent.project, home).segs;
+  return [...name, seg(" · ", "subtle"), seg(folder?.[0] ?? "", "subtle"), ...branch];
 }
 
 /** What the agents of a host do, and for how long where that has a time. @param {State | null} state @returns {Seg[]} */
