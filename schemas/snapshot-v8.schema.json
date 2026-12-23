@@ -272,6 +272,7 @@
         "evidence",
         "project",
         "branch",
+        "worktree_of",
         "surface",
         "surface_source",
         "model",
@@ -332,6 +333,10 @@
         "branch": {
           "$ref": "#/$defs/NullableString",
           "description": "The Git branch that project has checked out."
+        },
+        "worktree_of": {
+          "$ref": "#/$defs/NullableString",
+          "description": "Where project is in a linked Git worktree: the same folder beside the .git of its repository."
         },
         "surface": {
           "$ref": "#/$defs/NullableString",

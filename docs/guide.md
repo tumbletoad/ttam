@@ -77,11 +77,12 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
   `app-server`, or `—` while unknown (see [Surface](#surface)). A subagent shows one only when it
   differs from its parent's. The column is left out when no row has a surface.
 - **PROJECT** is the folder the session runs in, and after it the Git branch that is checked out
-  there: `~/Dev/api docs/openapi`. Where both do not fit, the folder has its name alone, with the
-  parents that tell it from another folder in the table: `api docs/openapi`. Then the branch is its
-  last part, as in `api …/openapi`, or only `…` where the folder could not be told with it. DETAILS
-  has both whole. A folder with nothing after it is on no branch, as in the middle of a rebase, or
-  TTAM cannot tell.
+  there: `~/Dev/api docs/openapi`. A worktree on a branch goes by the repository it is of, or by its
+  own folder where that branch would read like another one of the repository. Where folder and
+  branch do not both fit, the folder has its name alone, with the parents that tell it from another
+  folder in the table: `api docs/openapi`. Then the branch is its last part, as in `api …/openapi`,
+  or only `…` where the folder could not be told with it. DETAILS has all of them whole. A folder
+  with nothing after it is on no branch, as in the middle of a rebase, or TTAM cannot tell.
 - **CONTEXT** shows the latest model call's footprint alongside the output since TTAM opened,
   for example `59k 6% +3.4k`. With a measured footprint but no known window the share is `?`
   and the meter, if shown, is dashed. A new turn can show `— +725` while context is unknown.
@@ -522,11 +523,12 @@ secrets: nothing else from it is kept, shown, logged or written out.
 
 **The Git branch.** In each session's project folder and the folders above it TTAM looks for `.git`,
 as Git does, and reads the branch from its `HEAD`, at most every ten seconds unless a session with
-another folder appears. It runs no `git` and reads nothing else of a repository. While one of the
-folders is on a drive that does not answer, every session keeps the branch read before for up to
-half a minute and then shows none; one pass waits for it, 0.2 seconds, and no other. macOS can ask
-whether your terminal may read a project in Desktop, Documents or Downloads; without that the
-session shows no branch.
+another folder appears. A worktree's `.git` also names the repository it is of; the worktree of a
+submodule, or of a repository that is not in a `.git` folder, goes by its own folder. TTAM runs no
+`git` and reads nothing else of a repository. While one of the folders is on a drive that does not
+answer, every session keeps the branch read before for up to half a minute and then shows none; one
+pass waits for it, 0.2 seconds, and no other. macOS can ask whether your terminal may read a project
+in Desktop, Documents or Downloads; without that the session shows no branch.
 
 **Claude Code's settings.** Of a Claude home's `settings.json` TTAM learns only whether it hands
 Claude Code [another sign-in](account-usage.md#claude), by the names of the variables in `env` and
@@ -850,9 +852,10 @@ is chosen, EVENTS, TIMELINE, which opens to the last hour, PAUSES, which opens t
 HELPERS and COVERAGE, and HELP, which opens to the page's keys and the live view's states and terms.
 `[panes]`, `[layout]` and the live view's keys do not change it. Each line says what the live view
 says; the browser sizes the panes, and a narrow table leaves columns out in the live view's order. A
-cut name, path or label shows in full when you point at it. When a limit would run out goes under
-its label where the live view shortens it or leaves it out. The page is dark or light as the browser
-asks.
+cut name, path or label shows in full when you point at it. A worktree goes by its own folder there
+where the table is narrow, or where a session in another folder could look the same once the browser
+cuts its folder and branch. When a limit would run out goes under its label where the live view
+shortens it or leaves it out. The page is dark or light as the browser asks.
 
 A click or tap on a PLAN block, or Enter or Space on its head, opens it to what the live view's
 `U` panel says of that account and of live usage, and closes it again. A group line of the session

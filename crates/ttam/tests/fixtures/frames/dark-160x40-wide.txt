@@ -6,7 +6,7 @@
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                                             │ 
  │ ○ idle          CLI          dev-72                    ~/Dev                 opus-5.5·high       ━━━━━  646k  65%          12h  Bash          ▁▁▁▁▁▁▁  0.0 │ 
  │ ‖ suspended     CLI          notes                     ~/notes               haiku-5.5·low       ━━━━━   12k   6%         2h00  Write             ▁▁▁  0.0 │ 
- │ ⠦ working 26m   T3 Code      ttam-ui                   feat…0e1f …/wide-l…   opus-5.5·high       ━━━━━  182k  18% +12k      3s  Edit          ▄▆█▆▅▄▅ 23.4 │ 
+ │ ⠦ working 26m   T3 Code      ttam-ui                   ttam …/wide-layout    opus-5.5·high       ━━━━━  182k  18% +12k      3s  Edit          ▄▆█▆▅▄▅ 23.4 │ 
  │ … quiet                      ├─ general-purpose · C…                         opus-5.5·high       ━━━━━   41k   4%          18m  Bash                       │ 
  │ ⠼ working 10m                └─ Explore · Audit ren…                         opus-5.5·high       ━━━━━   64k   6% +3.1k     1s  Read                       │ 
  │ ⠏ working  4m                   └─ scout · scan fix…                         haiku-5.5·low       ━━━━━   18k   9% +900      1s  Grep                       │ 

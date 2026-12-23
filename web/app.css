@@ -338,7 +338,8 @@ main {
 .c-project { grid-column: project; min-width: 9ch; display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); }
 .c-project > .path { overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
 .c-project > .path > * { direction: ltr; unicode-bidi: isolate; }
-.c-project > .branch { display: none; }
+.c-project > .branch,
+.c-project > .own + .path { display: none; }
 .c-model { grid-column: model; min-width: 7ch; }
 .c-context { grid-column: context; }
 .c-last { grid-column: last; min-width: 6ch; }
@@ -412,12 +413,18 @@ main {
   margin-top: 0;
 }
 
-/* A branch shows only where the names have their room. */
+/* A branch shows only where the names have their room. A worktree goes by its
+   repository there, and else by its own folder. */
 @container agents (width >= 200ch) {
-  .c-project > .branch {
+  .c-project > .branch,
+  .c-project > .own + .path {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .c-project > .own {
+    display: none;
   }
 }
 
@@ -765,15 +772,21 @@ summary:focus-visible {
   width: 12ch;
 }
 
-/* As in AGENTS, a long path keeps its end. */
-#pauses td.p-project {
-  direction: rtl;
-  text-align: left;
-}
+/* As in AGENTS, a branch shows only where the names have their room. A folder
+   is cut for it only where a worktree goes by its repository. */
+@container pauses (width >= 150ch) {
+  .c-project.whole { grid-template-columns: auto minmax(0, 1fr); }
 
-#pauses td.p-project > * {
-  direction: ltr;
-  unicode-bidi: isolate;
+  .c-project > .branch,
+  .c-project > .own + .path {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .c-project > .own {
+    display: none;
+  }
 }
 
 /* As in the terminal, the project goes first and then the column before it,

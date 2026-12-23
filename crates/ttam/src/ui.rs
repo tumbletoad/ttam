@@ -2812,6 +2812,7 @@ fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
         &agent.conversation.session_id,
         agent.project.as_deref().unwrap_or_default(),
         agent.branch.as_deref().unwrap_or_default(),
+        agent.worktree_of.as_deref().unwrap_or_default(),
         agent.model.as_deref().unwrap_or_default(),
         agent.effort.as_deref().unwrap_or_default(),
         agent.agent_type.as_deref().unwrap_or_default(),
@@ -3311,6 +3312,14 @@ fn tool_label(tool: &str) -> String {
         "collabAgentToolCall" => "agent".into(),
         other => clean(other),
     }
+}
+
+/// What PROJECT names: a worktree by the repository it is of, as its branch
+/// tells it from the others, and every other folder by itself.
+fn project_of(agent: &Agent) -> Option<&str> {
+    let of = agent.worktree_of.as_deref();
+    of.filter(|_| agent.branch.is_some())
+        .or(agent.project.as_deref())
 }
 
 /// Home-shortened path, cut in the middle to fit `width`, so its beginning
@@ -6086,18 +6095,10 @@ fn cell(
             Owned::InParent => (vec![], Align::Left),
         },
         Col::Project if row.depth == 0 => {
-            let Some(project) = &agent.project else {
-                return (vec![], Align::Left);
-            };
             let role = |role| t.s(if stopped { Role::Dim } else { role });
-            let path = short_path(project, ctx.home.as_deref(), usize::MAX);
-            let (folder, branch) = plan.folders.text(&path, agent.branch.as_deref(), width);
-            let mut segs = vec![seg(folder, role(Role::Soft))];
-            if let Some(branch) = branch {
-                segs.push(seg(" ", Style::default()));
-                segs.push(seg(branch, role(Role::Purple)));
-            }
-            (segs, Align::Left)
+            let styles = [Role::Soft, Role::Purple].map(role);
+            let segs = plan.folders.segs(agent, width, ctx, styles);
+            (segs.unwrap_or_default(), Align::Left)
         }
         Col::Project => (vec![], Align::Left),
         Col::Mem => match view.owned(row.index) {
@@ -6780,6 +6781,10 @@ fn detail_sections(
     ));
     if let Some(branch) = &agent.branch {
         activity.push(field("branch", clean(branch), Role::Purple));
+    }
+    if let Some(main) = &agent.worktree_of {
+        let main = short_path(main, ctx.home.as_deref(), usize::MAX);
+        activity.push(field("worktree", format!("of {main}"), Role::Subtle));
     }
     if let Some(parent) = agent
         .parent_id
@@ -8078,7 +8083,7 @@ fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -
         parts.push(format!("up {}", age(at_ms.saturating_sub(start))));
     }
     if row.depth == 0
-        && let Some(project) = &agent.project
+        && let Some(project) = project_of(agent)
     {
         parts.push(short_path(project, home, 60));
         if let Some(branch) = &agent.branch {
@@ -17204,6 +17209,7 @@ mod tests {
             let mut s = demo();
             for (index, agent) in s.agents.iter_mut().enumerate() {
                 agent.project = Some(folder(index));
+                agent.worktree_of = None;
             }
             s
         };
@@ -17275,6 +17281,7 @@ mod tests {
             let mut s = demo();
             for agent in &mut s.agents {
                 agent.project = Some("~/app".into());
+                agent.worktree_of = None;
                 agent.branch = Some(branch.into());
             }
             let view = View::build(&s, "", NOW);
@@ -17305,6 +17312,156 @@ mod tests {
             .find(|l| l.contains("API documentation"))
             .unwrap();
         assert!(line.contains("~/Dev/api · branch docs/openapi"), "{line}");
+    }
+
+    /// The folder of a worktree can have any name, which says nothing of the
+    /// project.
+    #[test]
+    fn a_worktree_goes_by_its_repository() {
+        let mut s = demo();
+        let row = |s: &Snapshot| {
+            let drawn = lines(&render(s, &mut UiState::new(), 280, 50));
+            drawn
+                .into_iter()
+                .find(|line| line.contains("ttam-ui"))
+                .unwrap()
+        };
+        let agent = &s.agents[0];
+        assert_eq!(agent.worktree_of.as_deref(), Some("~/Projects/ttam"));
+        let folder = agent.project.clone().unwrap();
+        let line = row(&s);
+        assert!(
+            line.contains(" ~/Projects/ttam feature/wide-layout "),
+            "{line}"
+        );
+        let mut state = UiState::new();
+        state.selected_id = Some(agent.id.clone());
+        let details = text(&render(&s, &mut state, 200, 70));
+        for says in [&folder, "of ~/Projects/ttam"] {
+            assert!(details.contains(says), "{details}");
+        }
+        for named in ["Projects/ttam", &folder] {
+            assert!(
+                View::build(&s, named, NOW).selectable().count() > 0,
+                "{named}"
+            );
+        }
+        assert!(format_once(&s).contains(" · ~/Projects/ttam · branch feature/wide-layout"));
+        // RESOURCES and PAUSES say it too, beside AGENTS.
+        for open in ['R', 'W'] {
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char(open));
+            let drawn = lines(&render(&s, &mut state, 280, 50));
+            let named = drawn.iter().filter(|line| {
+                line.contains("ttam-ui") && line.contains(" ~/Projects/ttam feature/wide-layout ")
+            });
+            assert!(named.count() > 1, "{}", drawn.join("\n"));
+        }
+        // Beside another worktree of the repository each has its branch.
+        let other = s.agents.iter_mut().find(|a| a.name == "API documentation");
+        let other = other.unwrap();
+        other.project = Some("~/.t3/worktrees/ttam/t3-81b7d2e4".into());
+        other.worktree_of = Some("~/Projects/ttam".into());
+        other.branch = Some("fix/row-alignment".into());
+        for width in [160, 200] {
+            let drawn = lines(&render(&s, &mut UiState::new(), width, 50));
+            for (name, branch) in [("ttam-ui", "wide-layout"), ("API doc", "row-align")] {
+                let line = drawn.iter().find(|line| line.contains(name)).unwrap();
+                let told = line.contains("ttam ") && line.contains(branch);
+                assert!(told, "{line}");
+            }
+        }
+        // On no branch nothing else tells it from the repository's own folder.
+        s.agents[0].branch = None;
+        let line = row(&s);
+        assert!(line.contains(&format!(" {folder} ")), "{line}");
+    }
+
+    /// Where a view says the project, it says of no two sessions the same.
+    #[test]
+    fn worktrees_of_a_repository_read_apart_at_every_width() {
+        let two = &["worktree-bright-running-fox", "worktree-quiet-river"][..];
+        for (repository, branches, other) in [
+            ("~/Dev/service", two, None),
+            (
+                "~/Projects/storefront",
+                two,
+                Some("~/Projects/storefront/storefront"),
+            ),
+            (
+                "~/Projects/portal",
+                &[
+                    "feature/web/checkout/validation",
+                    "feature/web/checkout/summary",
+                    "feature/api/checkout/validation",
+                    "feature/api/checkout/summary",
+                ],
+                None,
+            ),
+        ] {
+            let mut s = demo();
+            let places = branches.iter().enumerate().map(|(n, branch)| {
+                let own = format!("~/.t3/worktrees/5e1f0c2d{n}/shop");
+                (own, Some(repository.to_owned()), *branch)
+            });
+            let places: Vec<_> = places
+                .chain(other.map(|other| (other.to_owned(), None, "main")))
+                .collect();
+            s.agents
+                .retain(|a| a.parent_id.is_none() && a.shared_with.is_none());
+            s.agents.truncate(places.len());
+            for (agent, (own, repository, branch)) in s.agents.iter_mut().zip(places.clone()) {
+                agent.name = "runner".into();
+                agent.surface = None;
+                agent.project = Some(own);
+                agent.worktree_of = repository;
+                agent.branch = Some(branch.into());
+                agent.timeline = vec![ttam_core::model::Stretch {
+                    activity: Activity::Waiting,
+                    since_ms: NOW - 60_000,
+                }];
+            }
+            for (open, heading, column, next) in [
+                (None, "STATE  ", "PROJECT", Some("MODEL")),
+                (Some('W'), "TIME↓", "PROJECT", None),
+                (Some('R'), "CPU↓", "PROCESS", None),
+            ] {
+                let mut state = UiState::new();
+                if let Some(open) = open {
+                    key(&mut state, &s, KeyCode::Char(open));
+                }
+                let mut told = 0;
+                for width in (85..=175).step_by(2) {
+                    let drawn = lines(&render(&s, &mut state, width, 40));
+                    let list = drawn.iter().skip_while(|line| !line.contains(heading));
+                    let list: Vec<_> = list.collect();
+                    let at = |word| {
+                        let (before, _) = list.first()?.split_once(word)?;
+                        Some(before.chars().count())
+                    };
+                    let Some(from) = at(column) else {
+                        continue;
+                    };
+                    let to = next.and_then(at).unwrap_or(usize::MAX);
+                    let rows = list.iter().filter(|line| line.contains(" runner "));
+                    let rows = rows.map(|line| line.chars().take(to).skip(from).collect());
+                    let rows: Vec<String> = rows.collect();
+                    assert_eq!(rows.len(), places.len(), "{width}: {rows:#?}");
+                    // RESOURCES has the project after the name, or not.
+                    let more = |said: &&String| said.trim_matches([' ', '│']) != "runner";
+                    let said: HashSet<_> = rows.iter().filter(more).collect();
+                    if !said.is_empty() {
+                        assert_eq!(said.len(), rows.len(), "{width}: {rows:#?}");
+                        // AGENTS has room for a short name with its branch.
+                        let named = rows.iter().all(|row| row.contains("service"));
+                        let short = open.is_none() && repository == "~/Dev/service";
+                        assert!(named || !short, "{width}: {rows:#?}");
+                        told += 1;
+                    }
+                }
+                assert!(told > 10, "{open:?}: {told}");
+            }
+        }
     }
 
     /// The column just after the first occurrence of `needle` in `line`.
