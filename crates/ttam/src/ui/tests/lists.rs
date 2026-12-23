@@ -25,12 +25,96 @@ fn events_name_their_models_when_every_line_fits() {
         t.contains("Claude · dev-72 started") && !t.contains("opus-5.5"),
         "{t}"
     );
-    // Every line is cut here, with or without a model: the names stay.
+    // At this width only the shorter names still fit with their provider.
     let t = text(&open(35, 20));
     assert!(
         t.contains("Claude · dev-72") && !t.contains("opus-5.5"),
         "{t}"
     );
+}
+
+#[test]
+fn narrow_events_keep_the_name_and_add_only_whole_actions() {
+    let mut s = demo();
+    s.events = vec![LifecycleEvent {
+        at_ms: NOW - 60_000,
+        message: "Observed scan fixtures".into(),
+        kind: EventKind::Started,
+        provider: Some(Provider::Claude),
+        label: "scan fixtures".into(),
+        row_id: None,
+        model: None,
+        effort: None,
+    }];
+    // Include both edges where a border or outer margin appears.
+    for (width, expected) in [
+        (20, "scan fixtures"),
+        (23, "scan fixtures"),
+        (24, "scan fixtures"),
+        (31, "scan fixtures"),
+        (32, "scan fixtures started"),
+        (39, "scan fixtures started"),
+        (40, "scan fixtures started"),
+        (43, "Claude · scan fixtures started"),
+    ] {
+        for height in [5, 12] {
+            let mut state = UiState::new();
+            state.layout.spacing = 2;
+            key(&mut state, &s, KeyCode::Char('E'));
+            let frame = text(&render(&s, &mut state, width, height));
+            let line = frame.lines().find(|line| line.contains('▲')).unwrap();
+            let (_, name) = line.split_once('▲').unwrap();
+            assert_eq!(
+                name.trim().trim_end_matches('│').trim(),
+                expected,
+                "{frame}"
+            );
+        }
+    }
+}
+
+#[test]
+fn matching_event_names_still_identify_the_provider() {
+    let mut s = demo();
+    s.events = [Provider::Claude, Provider::Codex, Provider::Cursor]
+        .into_iter()
+        .map(|provider| LifecycleEvent {
+            at_ms: NOW - 60_000,
+            message: "scan fixtures: waiting".into(),
+            kind: EventKind::State,
+            provider: Some(provider),
+            label: "scan fixtures".into(),
+            row_id: None,
+            model: None,
+            effort: None,
+        })
+        .collect();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('E'));
+    let narrow = text(&render(&s, &mut state, 20, 8));
+    for prefix in ["Cl", "Co", "Cu"] {
+        assert!(narrow.contains(&format!("◆ {prefix}… · scan")), "{narrow}");
+    }
+    let wider = text(&render(&s, &mut state, 60, 16));
+    for provider in ["Claude", "Codex", "Cursor"] {
+        assert!(
+            wider.contains(&format!("{provider} · scan fixtures waiting")),
+            "{wider}"
+        );
+    }
+
+    // At 20 columns only the start is visible. Keep the providers as
+    // the names diverge, even before the whole action fits.
+    for (i, event) in s.events.iter_mut().enumerate() {
+        event.label = format!("部署 fixtures for {i}");
+        event.message = format!("{}: waiting", event.label);
+    }
+    for width in [20, 32, 38] {
+        let frame = text(&render(&s, &mut state, width, 8));
+        for prefix in ["Cl", "Co", "Cu"] {
+            assert!(frame.contains(&format!("◆ {prefix}")), "{frame}");
+        }
+    }
 }
 
 #[test]

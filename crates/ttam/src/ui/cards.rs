@@ -4,10 +4,10 @@ use super::{
     COVERAGE_MAX, EVENTS_MAX, GAP, HELPERS_MAX, ViewContext,
     dashboard::{card_block, card_inner, card_title},
     plan::source_name,
-    state::UiState,
+    state::{MIN_WIDTH, UiState},
     text::{
         Align, Seg, age, age_cells, bytes, clean, fit, plural, put, put_line, seg, short_effort,
-        short_model, tw, width_of, wrap, wrap_words,
+        short_model, truncate, tw, width_of, wrap, wrap_words,
     },
     theme::{Role, Theme},
     view::View,
@@ -21,50 +21,100 @@ use ratatui::{
     widgets::Widget,
 };
 use std::time::Duration;
-use ttam_core::model::{Diagnostic, EventKind, Severity, Snapshot};
+use ttam_core::model::{Diagnostic, Event, EventKind, Severity, Snapshot};
 
 /// Events newest first, even if a producer stored them in another order.
-pub(super) fn sorted_events(snapshot: &Snapshot) -> Vec<&ttam_core::model::Event> {
+pub(super) fn sorted_events(snapshot: &Snapshot) -> Vec<&Event> {
     let mut events: Vec<_> = snapshot.events.iter().collect();
     events.sort_by_key(|event| std::cmp::Reverse(event.at_ms));
     events
 }
 
-/// Each event's line: its age, as wide as the widest of them, its mark and
-/// what happened. `spacing` widens the gaps around the mark. The lines name
-/// their models as MODEL does when every line still fits in `width`: no
-/// name is cut for a model, and a line without a model always means an
-/// event without one.
+/// Keep the name and mark together. Add the action as a whole word, then
+/// the provider. Models appear only when all lines fit with them at the
+/// requested spacing, so a missing model on such a line means none was known.
 pub(super) fn event_segs(
-    events: &[&ttam_core::model::Event],
+    events: &[&Event],
     at_ms: u64,
     t: Theme,
     spacing: usize,
     width: usize,
 ) -> Vec<Vec<Seg>> {
     let cells = age_cells(events.iter().map(|e| at_ms.saturating_sub(e.at_ms)));
-    let lines = |with_model| {
-        events
-            .iter()
-            .map(|event| event_line(event, at_ms, t, spacing, cells, with_model))
-            .collect::<Vec<_>>()
-    };
-    let named = lines(true);
-    if named.iter().all(|segs| width_of(segs) <= width) {
-        named
-    } else {
-        lines(false)
+    // Leave one cell either side of the mark.
+    let room = width.saturating_sub(cells + 3);
+    let mut lines: Vec<_> = events.iter().map(|e| event_line(e, t)).collect();
+    let widest = lines.iter().map(|l| l.plain_width).max().unwrap_or(0);
+    if widest > room {
+        // Compare names as they appear at the smallest size so widening the
+        // window never takes away the provider that told two sessions apart.
+        let narrow = usize::from(MIN_WIDTH).saturating_sub(cells + 3).min(room);
+        let names: Vec<_> = lines.iter().map(|l| truncate(&l.label, narrow)).collect();
+        for (i, line) in lines.iter_mut().enumerate() {
+            if line.plain_width > room {
+                let shared = names
+                    .iter()
+                    .enumerate()
+                    .any(|(j, name)| name == &names[i] && events[j].provider != events[i].provider);
+                if shared {
+                    // Two letters and an ellipsis distinguish Claude, Codex and Cursor.
+                    line.provider_width = room.saturating_sub(tw(&line.label) + tw(" · ")).max(3);
+                } else {
+                    line.provider_width = 0;
+                }
+            }
+        }
     }
+    let extra = spacing.min(room.saturating_sub(widest) / 2);
+    let available = room - 2 * extra;
+    let with_models = extra == spacing
+        && lines
+            .iter()
+            .all(|l| l.plain_width + width_of(&l.model) <= available);
+    let pad = " ".repeat(1 + extra);
+    events
+        .iter()
+        .zip(lines)
+        .map(|(event, line)| {
+            let age = age(at_ms.saturating_sub(event.at_ms));
+            let mut segs = vec![
+                seg(format!("{age:>cells$}"), t.s(Role::Dim)),
+                seg(format!("{pad}{}{pad}", line.mark), t.s(line.role)),
+            ];
+            let mut remaining = available;
+            if line.provider_width > 0
+                && let Some(provider) = event.provider
+            {
+                let name = truncate(provider.label(), line.provider_width);
+                remaining = remaining.saturating_sub(tw(&name) + tw(" · "));
+                segs.push(seg(name, t.s(t.provider_detail(provider))));
+                segs.push(seg(" · ", t.s(Role::Dim)));
+            }
+            if with_models {
+                segs.extend(line.model);
+            }
+            segs.push(seg(line.label, t.s(Role::Text)));
+            if !line.verb.is_empty() && line.action_width <= remaining {
+                segs.push(seg(line.verb, t.s(Role::Subtle)));
+            }
+            segs
+        })
+        .collect()
 }
 
-fn event_line(
-    event: &ttam_core::model::Event,
-    at_ms: u64,
-    t: Theme,
-    spacing: usize,
-    cells: usize,
-    with_model: bool,
-) -> Vec<Seg> {
+struct EventLine {
+    mark: &'static str,
+    role: Role,
+    model: Vec<Seg>,
+    label: String,
+    verb: String,
+    provider_width: usize,
+    /// Name and action, then both with the provider.
+    action_width: usize,
+    plain_width: usize,
+}
+
+fn event_line(event: &Event, t: Theme) -> EventLine {
     let label = if event.label.trim().is_empty() {
         clean(&event.message)
     } else {
@@ -88,32 +138,32 @@ fn event_line(
             (mark, role, clean(word))
         }
     };
-    let pad = " ".repeat(1 + spacing);
-    let mut segs = vec![
-        seg(
-            format!("{:>cells$}", age(at_ms.saturating_sub(event.at_ms))),
-            t.s(Role::Dim),
-        ),
-        seg(format!("{pad}{mark}{pad}"), t.s(role)),
-    ];
-    if let Some(provider) = event.provider {
-        segs.push(seg(provider.label(), t.s(t.provider_detail(provider))));
-        segs.push(seg(" · ", t.s(Role::Dim)));
-    }
-    if let Some(model) = event.model.as_deref().filter(|_| with_model) {
-        segs.push(seg(short_model(model), t.s(Role::Accent)));
+    let mut model = Vec::new();
+    if let Some(name) = event.model.as_deref() {
+        model.push(seg(short_model(name), t.s(Role::Accent)));
         if let Some(effort) = event.effort.as_deref().filter(|e| !e.trim().is_empty()) {
-            segs.push(seg("·", t.s(Role::Dim)));
-            segs.push(seg(short_effort(effort), t.s(Role::Accent)));
+            model.push(seg("·", t.s(Role::Dim)));
+            model.push(seg(short_effort(effort), t.s(Role::Accent)));
         }
-        segs.push(seg(" · ", t.s(Role::Dim)));
+        model.push(seg(" · ", t.s(Role::Dim)));
     }
-    let unlabelled = event.label.trim().is_empty();
-    segs.push(seg(label, t.s(Role::Text)));
-    if !unlabelled {
-        segs.push(seg(format!(" {verb}"), t.s(Role::Subtle)));
+    let verb = if event.label.trim().is_empty() {
+        String::new()
+    } else {
+        format!(" {verb}")
+    };
+    let action_width = tw(&label) + tw(&verb);
+    let provider_width = event.provider.map_or(0, |p| tw(p.label()));
+    EventLine {
+        mark,
+        role,
+        model,
+        action_width,
+        provider_width,
+        plain_width: action_width + event.provider.map_or(0, |_| provider_width + tw(" · ")),
+        label,
+        verb,
     }
-    segs
 }
 
 pub(super) fn draw_events_card(
