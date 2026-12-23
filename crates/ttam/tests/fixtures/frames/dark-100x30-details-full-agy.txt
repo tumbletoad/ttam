@@ -17,6 +17,7 @@
  │ model     gemini-4-pro                                                                         │ 
  │ effort    —                                                                                    │ 
  │ project   ~/Dev/uploader                                                                       │ 
+ │ branch    fix/flaky-upload                                                                     │ 
  │                                                                                                │ 
  │ RESOURCES AND USAGE                                                                            │ 
  │ cpu/mem   0.0% · 160M                                                                          │ 
@@ -25,6 +26,5 @@
  │ window    unknown · no measured or documented capacity, so no %                                │ 
  │ output    +2.6k since TTAM started                                                             │ 
  │ note      Synthetic demo row.                                                                  │ 
- │                                                                                                │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  

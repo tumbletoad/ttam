@@ -2649,6 +2649,7 @@ fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
         &agent.profile,
         &agent.conversation.session_id,
         agent.project.as_deref().unwrap_or_default(),
+        agent.branch.as_deref().unwrap_or_default(),
         agent.model.as_deref().unwrap_or_default(),
         agent.effort.as_deref().unwrap_or_default(),
         agent.agent_type.as_deref().unwrap_or_default(),
@@ -3107,6 +3108,15 @@ fn short_path(path: &str, home: Option<&str>, width: usize) -> String {
         }
     }
     cut_path(&path, width)
+}
+
+/// A row's branch in at most `width` cells, or its last part, `…/fix-login`,
+/// and nothing where that does not fit either.
+fn branch_text(branch: &str, width: usize) -> Option<String> {
+    let branch = clean(branch);
+    let last = branch.rsplit('/').next().map(|last| format!("…/{last}"));
+    let mut forms = [Some(branch), last].into_iter().flatten();
+    forms.find(|form| tw(form) <= width)
 }
 
 /// A path in at most `width` cells. One that does not fit loses components
@@ -4746,6 +4756,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     let mut model_content = 0;
     let mut has_cpu = false;
     let mut project_content = 0;
+    let mut branch_content = 0;
     let mut has_mem = false;
     let mut pid_content = 0;
     let mut agent_content = 0;
@@ -4782,8 +4793,11 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         if row.depth == 0
             && let Some(project) = &agent.project
         {
-            project_content =
-                project_content.max(tw(&short_path(project, ctx.home.as_deref(), usize::MAX)));
+            let path = tw(&short_path(project, ctx.home.as_deref(), usize::MAX));
+            project_content = project_content.max(path);
+            if let Some(branch) = &agent.branch {
+                branch_content = branch_content.max(path + 1 + tw(&clean(branch)));
+            }
         }
         if let Some(surface) = &view.surface[row.index] {
             surface_content = surface_content.max(tw(surface));
@@ -4920,8 +4934,8 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         *current += add;
         *spare -= add;
     };
-    // Names and paths first, up to the longest one shown, then the tool and
-    // the model.
+    // Names and paths first, up to the longest one shown, then the branches,
+    // the tool and the model.
     let project = optional.iter().position(|(c, _)| *c == Col::Project);
     let project_need = project.map_or(0, |i| project_content.saturating_sub(optional[i].1));
     let (agent_add, project_add) =
@@ -4931,6 +4945,9 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         optional[i].1 += project_add;
     }
     spare -= agent_add + project_add;
+    if let Some(i) = project {
+        grow(&mut optional[i].1, branch_content, &mut spare);
+    }
     let mut tool_w = tool_natural;
     if keep_last && tool {
         grow(&mut tool_w, tool_content, &mut spare);
@@ -5901,16 +5918,21 @@ fn cell(
             ),
             Owned::InParent => (vec![], Align::Left),
         },
-        Col::Project => match (&agent.project, row.depth) {
-            (Some(project), 0) => (
-                vec![seg(
-                    short_path(project, ctx.home.as_deref(), width),
-                    t.s(if stopped { Role::Dim } else { Role::Soft }),
-                )],
-                Align::Left,
-            ),
-            _ => (vec![], Align::Left),
-        },
+        Col::Project if row.depth == 0 => {
+            let Some(project) = &agent.project else {
+                return (vec![], Align::Left);
+            };
+            let role = |role| t.s(if stopped { Role::Dim } else { role });
+            let path = short_path(project, ctx.home.as_deref(), width);
+            let left = width.saturating_sub(tw(&path) + 1);
+            let mut segs = vec![seg(path, role(Role::Soft))];
+            if let Some(branch) = agent.branch.as_ref().and_then(|b| branch_text(b, left)) {
+                segs.push(seg(" ", Style::default()));
+                segs.push(seg(branch, role(Role::Purple)));
+            }
+            (segs, Align::Left)
+        }
+        Col::Project => (vec![], Align::Left),
         Col::Mem => match view.owned(row.index) {
             Owned::Own(Some(r)) => (vec![seg(bytes(r.rss_bytes), t.s(Role::Soft))], Align::Right),
             _ => (vec![], Align::Right),
@@ -6534,6 +6556,9 @@ fn detail_sections(view: &View<'_>, index: usize, ctx: &ViewContext, at_ms: u64)
             .unwrap_or_else(|| "—".into()),
         Role::Subtle,
     ));
+    if let Some(branch) = &agent.branch {
+        activity.push(field("branch", clean(branch), Role::Purple));
+    }
     if let Some(parent) = agent
         .parent_id
         .as_ref()
@@ -7200,7 +7225,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("↑↓ j k", "select a session; DETAILS shows it and the list scrolls with it".into()),
         Pair("PgUp PgDn", "move one page".into()),
         Pair("Home End", "first or last session".into()),
-        Pair("/", "match words across name, project, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
+        Pair("/", "match words across name, project, branch, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
@@ -7848,6 +7873,9 @@ fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -
         && let Some(project) = &agent.project
     {
         parts.push(short_path(project, home, 60));
+        if let Some(branch) = &agent.branch {
+            parts.push(format!("branch {}", clean(branch)));
+        }
     }
     parts.join(" · ")
 }
@@ -14651,8 +14679,9 @@ mod tests {
         // Wide enough for everything: no cap stops AGENT or PROJECT.
         let plan = plan_columns(&view, &c, 314, 0);
         assert_eq!(plan.width(Col::Agent), longest(Col::Agent));
-        assert_eq!(plan.width(Col::Project), longest(Col::Project));
-        assert!(plan.width(Col::Agent) > 40 && plan.width(Col::Project) > 28);
+        // The longest path and the longest path with its branch.
+        assert!(plan.width(Col::Project) > longest(Col::Project));
+        assert!(plan.width(Col::Agent) > 40 && longest(Col::Project) > 28);
         let t = text(&render(&s, &mut UiState::new(), 320, 60));
         // The quiet state's glyph is the only `…`.
         for row in session_rows(&render(&s, &mut UiState::new(), 320, 60)) {
@@ -14683,6 +14712,56 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A branch has only the cells that names and paths leave, at any width.
+    #[test]
+    fn a_branch_takes_no_cell_from_a_name_or_a_path() {
+        let s = ttam_core::demo::wide_at(NOW);
+        let mut without = s.clone();
+        for agent in &mut without.agents {
+            agent.branch = None;
+        }
+        let c = ctx(Palette::Dark, false);
+        let mut wider = 0;
+        for inner in 60..=330 {
+            let plan = |s| plan_columns(&View::build(s, "", NOW), &c, inner, 1);
+            let (with, without) = (plan(&s), plan(&without));
+            let cols =
+                |plan: &ColumnPlan| plan.cols.iter().map(|(col, _)| *col).collect::<Vec<_>>();
+            assert_eq!(cols(&with), cols(&without), "{inner}");
+            assert_eq!(with.width(Col::Agent), without.width(Col::Agent), "{inner}");
+            let project = without.width(Col::Project);
+            assert!(with.width(Col::Project) >= project, "{inner}");
+            wider += usize::from(with.width(Col::Project) > project);
+        }
+        assert!(wider > 0, "PROJECT grows for a branch");
+        assert_eq!(
+            branch_text("fix/pairing", 11).as_deref(),
+            Some("fix/pairing")
+        );
+        assert_eq!(branch_text("fix/pairing", 10).as_deref(), Some("…/pairing"));
+        assert_eq!(branch_text("fix/pairing", 8), None);
+        assert_eq!(branch_text("main", 3), None);
+    }
+
+    #[test]
+    fn a_branch_is_found_and_named_in_text() {
+        let s = demo();
+        let view = View::build(&s, "docs/openapi", NOW);
+        let found = view.selectable().map(|(_, id)| id).collect::<Vec<_>>();
+        let on = s
+            .agents
+            .iter()
+            .filter(|a| a.branch.as_deref() == Some("docs/openapi"));
+        assert_eq!(found.len(), on.count());
+        assert!(!found.is_empty());
+        let once = format_once(&s);
+        let line = once
+            .lines()
+            .find(|l| l.contains("API documentation"))
+            .unwrap();
+        assert!(line.contains("~/Dev/api · branch docs/openapi"), "{line}");
     }
 
     /// The column just after the first occurrence of `needle` in `line`.

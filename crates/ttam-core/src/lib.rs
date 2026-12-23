@@ -1,6 +1,7 @@
 pub mod account_usage;
 pub mod antigravity_sign_in;
 pub mod antigravity_usage;
+mod branch;
 pub mod claude_models;
 mod claude_settings;
 pub mod claude_sign_in;

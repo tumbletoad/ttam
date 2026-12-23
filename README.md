@@ -118,6 +118,8 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 - **Your agents' files, read only.** TTAM reads session registrations, transcripts and databases,
   and T3 Code's thread state. It writes nothing to them, takes no lock on them, installs no hooks
   and edits no agent configuration.
+- **The Git branch.** Of each session's project folder TTAM reads which branch its repository has
+  checked out, from Git's own files and without running `git`.
 - **Running processes.** It reads each agent process's identity, arguments, CPU, memory and
   environment, and of T3 Code's processes all but the environment. Of an environment it keeps only
   the variables that name its provider home and TTAM's own mark for its usage queries; nothing

@@ -811,6 +811,12 @@ async function changed(tab, dir) {
   check(["agents", "working", "subagents", "status"].every((key) => phone.split(" ").includes(key)) && !phone.includes("host") && (await evaluate(tab, lines)) <= 3, `390px: the bar keeps the counts and the clock on at most three lines (${await evaluate(tab, lines)}: ${phone})`);
   await resize(tab, 1920, 1080);
   note(`1920px: the bar on ${await evaluate(tab, lines)} line(s): ${await evaluate(tab, items)}`);
+  const branches = await evaluate(tab, `[...document.querySelectorAll("#agents .branch")].filter((e) => e.textContent !== "" && e.checkVisibility()).map((e) => {
+    const path = e.previousElementSibling;
+    const [cell, before, own] = [e.parentElement, path, e].map((box) => box.getBoundingClientRect());
+    return path.scrollWidth <= path.clientWidth && before.right <= own.left + 0.5 && own.right <= cell.right + 0.5 && Math.abs(before.top - own.top) < 1;
+  })`);
+  check(branches.length > 0 && branches.every(Boolean), `1920px: each branch follows its whole path within the cell (${branches.length})`);
 
   // The keyboard's focus on a row that the next refresh moves to the top.
   await resize(tab, 1440, 900);

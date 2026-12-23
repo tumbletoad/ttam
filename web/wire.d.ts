@@ -142,6 +142,8 @@ export type Agent = {
   /** Why the row is shown. */
   readonly evidence: string;
   readonly project: NullableString;
+  /** The Git branch that project has checked out. */
+  readonly branch: NullableString;
   /** Where the session runs, for example cli, t3-code, exec or app-server. */
   readonly surface: NullableString;
   /** The evidence that named surface. null while surface is unknown. */

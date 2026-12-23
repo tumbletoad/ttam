@@ -22,11 +22,11 @@
  │ ○ idle           CLI           dev-72                          ~/Dev                   opus-5.5·high        ↳ shared 3812                —                   30m         ▁▁  0.1     210M     6001 │ 
  │                                                                                                                                                                                                    │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00                                                         host · 3 threads      ▁▁▂▁▁  1.2     340M     7700 │ 
- │ ? unknown        app-server    Old migration plan              ~/Dev/api               gpt-6.1-sol·high               —                 1d                  1d1h    ↳ 7700                         │ 
+ │ ? unknown        app-server    Old migration plan              ~/Dev/api …/openapi     gpt-6.1-sol·high               —                 1d                  1d1h    ↳ 7700                         │ 
  │ ○ idle           CLI           Debug Bluetooth pairing         ~/Dev/firmware          gpt-6.1-sol·xhigh    ━━━━━   50k  12% +5.1k    3h57  shell           4h10    ↳ 7700                         │ 
- │ ⠹ working  9m    T3 Code       API documentation               ~/Dev/api               gpt-6.1-sol·high     ━━━━━  121k  30% +8.7k      2s  edit            1h30    ▂▂▄▂▃▃▃  6.8     220M     7801 │ 
+ │ ⠹ working  9m    T3 Code       API documentation               ~/Dev/api …/openapi     gpt-6.1-sol·high     ━━━━━  121k  30% +8.7k      2s  edit            1h30    ▂▂▄▂▃▃▃  6.8     220M     7801 │ 
  │ ⠦ working  5m                  └─ explorer · Map endpoints                             gpt-6.1-sol·med      ━━━━━   33k   8%            4s  shell             5m                                   │ 
- │ ❯ shell    3m    exec          Release checklist               ~/Dev/release           gpt-6.1-sol·med      ━━━━━  372k  93%            1s  shell             7m    ↳ 7700                         │ 
+ │ ❯ shell    3m    exec          Release checklist               ~/Dev/release …/1.4     gpt-6.1-sol·med      ━━━━━  372k  93%            1s  shell             7m    ↳ 7700                         │ 
  │                                                                                                                                                                                                    │ 
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                                                                                     │ 
  │ ◆ waiting 50m    CLI           Garden planner                  ~/Projects/garden       gpt-6.1·med          ╌╌╌╌╌   80k    ?           50m  apply_patch     1h20        ▁▁▁  0.4     170M     9001 │ 

@@ -72,6 +72,10 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
 - **SURFACE** says where a session runs, such as `T3 Code`, `VS Code`, `SDK`, `exec`, `CLI` or
   `app-server`, or `—` while unknown (see [Surface](#surface)). A subagent shows one only when it
   differs from its parent's. The column is left out when no row has a surface.
+- **PROJECT** is the folder the session runs in, and after it the Git branch that is checked out
+  there: `~/Dev/api docs/openapi`. The branch only uses cells that names and paths leave. With few
+  of them it is its last part, as in `…/openapi`, or DETAILS alone has it. A folder on no branch,
+  as in the middle of a rebase, shows none.
 - **CONTEXT** is the latest model call's footprint: a meter, the tokens, the share of the context
   window and the output since TTAM opened, for example `59k 6% +3.4k`. A share needs a known
   window: without one the meter is dashed and the share is `?`. See [Context](#context).
@@ -202,10 +206,10 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | `q`, Ctrl-C | quit |
 
 Try `/codex working` or `/T3 Code edit`. Each word matches part of the same agent's name,
-project, model, effort, state, provider, profile, surface, tool, agent type, liveness (reported
-or verified), session ID or PID, in any order and without regard to case. Enter keeps the filter
-and Esc clears it. Parents that do not match stay visible with dim names. Selection skips
-them and the count lists them separately when there is room.
+project, branch, model, effort, state, provider, profile, surface, tool, agent type, liveness
+(reported or verified), session ID or PID, in any order and without regard to case. Enter keeps
+the filter and Esc clears it. Parents that do not match stay visible with dim names. Selection
+skips them and the count lists them separately when there is room.
 
 The live view also ends when its terminal closes, and on SIGTERM or SIGHUP.
 
@@ -395,6 +399,12 @@ the default home; of a Cursor CLI process `CURSOR_CONFIG_DIR` and `XDG_CONFIG_HO
 also asks for the profile folder of the user a process runs as, which Codex uses for its default
 home. An Antigravity process names its home in its arguments instead. An environment can hold
 secrets: nothing else from it is kept, shown, logged or written out.
+
+**The Git branch.** In each session's project folder and the folders above it TTAM looks for `.git`,
+as Git does, and reads the branch from its `HEAD`, at most every ten seconds unless a session with
+another folder appears. It runs no `git` and reads nothing else of a repository. While one of the
+folders is on a drive that does not answer, no session shows a branch; one pass waits for it, 0.2
+seconds, and no other.
 
 **Claude Code's settings.** Of a Claude home's `settings.json` TTAM learns only whether it hands
 Claude Code [another sign-in](account-usage.md#claude), by the names of the variables in `env` and

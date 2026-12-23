@@ -520,6 +520,24 @@ fn rows() -> Vec<Row> {
     ]
 }
 
+/// The branch that the demo's repository around `path` has checked out.
+fn demo_branch(path: &str) -> Option<String> {
+    let repositories = [
+        ("~/Projects/ttam", "feature/wide-layout"),
+        ("~/Projects/garden", "main"),
+        ("~/Projects/atlas", "rust-tile-cache"),
+        ("~/Dev/Bookstore", "main"),
+        ("~/Dev/api", "docs/openapi"),
+        ("~/Dev/firmware", "fix/pairing-timeout"),
+        ("~/Dev/release", "release/1.4"),
+        ("~/Dev/uploader", "fix/flaky-upload"),
+        ("~/Dev/billing", "main"),
+        ("~/Dev/atlas", "release/1.4"),
+    ];
+    let mut of = repositories.iter().filter(|(top, _)| path.starts_with(top));
+    of.next().map(|&(_, branch)| branch.into())
+}
+
 /// The evidence a provider records for a demo row's surface, worded as the
 /// providers do.
 fn demo_surface_source(provider: Provider, surface: &str) -> String {
@@ -659,6 +677,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             timeline: Vec::new(),
             evidence: demo_evidence(row).into(),
             project: Some(row.project.into()),
+            branch: demo_branch(row.project),
             surface: row.surface.map(str::to_owned),
             surface_source: row
                 .surface
@@ -1153,6 +1172,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         timeline: Vec::new(),
         evidence: "open chat store and exact process start identity (synthetic)".into(),
         project: Some("~/Dev/billing".into()),
+        branch: demo_branch("~/Dev/billing"),
         surface: Some("cli".into()),
         surface_source: Some(
             "Cursor CLI process with a chat: no subcommand, or agent, ls or resume".into(),
@@ -1252,6 +1272,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         timeline: Vec::new(),
         evidence: "open session events file and exact process start identity (synthetic)".into(),
         project: Some("~/Dev/atlas".into()),
+        branch: demo_branch("~/Dev/atlas"),
         surface: Some("cli".into()),
         surface_source: Some("grok process without a subcommand".into()),
         model: Some("grok-build".into()),
@@ -1491,6 +1512,7 @@ pub fn wide_at(now: u64) -> Snapshot {
         agent.id = id.into();
         agent.name = name.into();
         agent.project = Some(project.into());
+        agent.branch = demo_branch(project);
         agent.owner = key(7900);
         agent.surface = Some("app-server".into());
         agent.surface_source = Some(demo_surface_source(Provider::Codex, "app-server"));

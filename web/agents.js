@@ -540,9 +540,11 @@ function cellOf(table, plan, row, column, at) {
       if (owned.kind === "hosted") return left([seg(`↳ ${owned.host.pid}`, "dim")]);
       return left([]);
     }
-    case "project":
+    case "project": {
       if (agent.project === null || row.depth !== 0) return left([]);
-      return left([seg(shortPath(agent.project, at.home), stopped ? "dim" : "soft")]);
+      const path = seg(shortPath(agent.project, at.home), stopped ? "dim" : "soft");
+      return left(agent.branch === null ? [path] : [path, blank(" "), seg(clean(agent.branch), stopped ? "dim" : "purple")]);
+    }
     case "mem": {
       const owned = table.owned(row.index);
       return right(owned.kind === "own" && owned.resource !== null ? [seg(bytes(owned.resource.rss_bytes), "soft")] : []);

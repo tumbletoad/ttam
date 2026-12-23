@@ -331,11 +331,14 @@ main {
    session's turns move no column. */
 .c-state { grid-column: state; min-width: 13ch; padding-inline-start: 0; }
 /* The terminal's narrowest width for a column it narrows, and the gap. A
-   long path keeps its end, where the project's name is. */
+   long path keeps its end, where the project's name is, and its branch has
+   the room it leaves. */
 .c-surface { grid-column: surface; min-width: 6ch; }
 .c-agent { grid-column: agent; min-width: 18ch; }
-.c-project { grid-column: project; min-width: 9ch; padding-inline: 0 2ch; direction: rtl; text-align: left; }
-.c-project > * { direction: ltr; unicode-bidi: isolate; }
+.c-project { grid-column: project; min-width: 9ch; display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); }
+.c-project > .path { overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.c-project > .path > * { direction: ltr; unicode-bidi: isolate; }
+.c-project > .branch { display: none; }
 .c-model { grid-column: model; min-width: 7ch; }
 .c-context { grid-column: context; }
 .c-last { grid-column: last; min-width: 6ch; }
@@ -405,6 +408,15 @@ main {
 
 .head + .group {
   margin-top: 0;
+}
+
+/* A branch shows only where the names have their room. */
+@container agents (width >= 200ch) {
+  .c-project > .branch {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 /* A narrower table leaves columns out in the terminal's order, first PID,

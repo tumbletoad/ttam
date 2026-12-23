@@ -268,6 +268,7 @@ fn unknown_row() -> Agent {
         timeline: Vec::new(),
         evidence: "synthetic evidence".into(),
         project: Some(style.path("projects/synthetic-project")),
+        branch: Some("feature/synthetic".into()),
         surface: None,
         surface_source: None,
         model: Some("example-model-1".into()),
