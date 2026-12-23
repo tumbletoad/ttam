@@ -1797,7 +1797,6 @@ fn parse_linux_stat(stat: &str) -> Option<(u64, Option<u64>)> {
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
     use super::*;
-    use std::path::PathBuf;
 
     thread_local! {
         /// A scan on this thread sees no process, so that a whole command
@@ -1831,7 +1830,18 @@ pub mod test_support {
 
         #[cfg(test)]
         pub(crate) fn start() -> Self {
-            Self::run(std::env::current_exe().unwrap(), None, Self::CHILD)
+            Self::with(&[])
+        }
+
+        /// One with these variables, and without the test's own homes.
+        #[cfg(test)]
+        pub(crate) fn with(env: &[(String, std::ffi::OsString)]) -> Self {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .env_remove("CLAUDE_CONFIG_DIR")
+                .env_remove("CODEX_HOME")
+                .envs(env.iter().map(|(k, v)| (k, v)));
+            Self::run(command, None, Self::CHILD)
         }
 
         /// A sleeper that reads as a Claude CLI: the test binary run as
@@ -1853,14 +1863,19 @@ pub mod test_support {
             } else {
                 std::fs::hard_link(&near, &claude).unwrap();
             }
-            Self::run(claude, Some(dir), child)
+            Self::run(std::process::Command::new(claude), Some(dir), child)
         }
 
-        /// `program` run as the sleeper, once it said it sleeps: on Linux
-        /// `spawn` can return before the new program's arguments are set up.
-        fn run(program: PathBuf, dir: Option<tempfile::TempDir>, child: &str) -> Self {
+        /// `command` run as the sleeper, once it said it sleeps: on Linux
+        /// `spawn` can return before the new program's arguments and
+        /// environment are set up.
+        fn run(
+            mut command: std::process::Command,
+            dir: Option<tempfile::TempDir>,
+            child: &str,
+        ) -> Self {
             use std::io::BufRead;
-            let child = std::process::Command::new(program)
+            let child = command
                 .args([
                     "--exact",
                     child,
@@ -3205,42 +3220,15 @@ pub(crate) mod tests {
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    type EnvironmentRead = std::io::Result<Vec<Option<std::ffi::OsString>>>;
-
-    /// A sleeper with the given environment changes, and a reader of its
-    /// environment.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    fn sleeper_with(
-        env: &[(String, std::ffi::OsString)],
-    ) -> (std::process::Child, impl Fn(&[&str]) -> EnvironmentRead) {
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "platform::tests::sleeper_child",
-                "--ignored",
-                "--test-threads=1",
-            ])
-            .env("TTAM_TEST_SLEEPER", "1")
-            .env_remove("CLAUDE_CONFIG_DIR")
-            .env_remove("CODEX_HOME")
-            .envs(env.iter().map(|(k, v)| (k, v)))
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let pid = child.id();
-        let read = move |names: &[&str]| {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            {
-                unix_backend::environment_variables(pid, names)
-            }
-            #[cfg(windows)]
-            {
-                windows::environment_variables(pid, names)
-            }
-        };
-        (child, read)
+    fn environment_of(
+        sleeper: &Sleeper,
+        names: &[&str],
+    ) -> std::io::Result<Vec<Option<std::ffi::OsString>>> {
+        #[cfg(unix)]
+        use unix_backend::environment_variables;
+        #[cfg(windows)]
+        use windows::environment_variables;
+        environment_variables(sleeper.0.id(), names)
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -3257,25 +3245,16 @@ pub(crate) mod tests {
         env.push(("codex_home".into(), home.clone().into_os_string()));
         env.push(("HOME".into(), user.clone().into_os_string()));
         env.push(("USERPROFILE".into(), user.clone().into_os_string()));
-        let (mut child, read) = sleeper_with(&env);
-        // A process still inside exec is not readable yet: wait for it.
-        let began = std::time::Instant::now();
-        while read(&["TTAM_TEST_SLEEPER"]).is_err()
-            && began.elapsed() < std::time::Duration::from_secs(5)
-        {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        let mut sleeper = Sleeper::with(&env);
         // Linux names are case-sensitive, Windows names are not.
         let codex = if cfg!(windows) {
             "CODEX_HOME"
         } else {
             "codex_home"
         };
-        let values = read(&[codex, "CLAUDE_CONFIG_DIR", "HOME"]).ok();
-        let _ = child.kill();
-        let _ = child.wait();
+        let values = environment_of(&sleeper, &[codex, "CLAUDE_CONFIG_DIR", "HOME"]);
         assert_eq!(
-            values,
+            values.ok(),
             Some(vec![
                 Some(home.into_os_string()),
                 None,
@@ -3283,7 +3262,9 @@ pub(crate) mod tests {
             ])
         );
         // A process that is gone has no readable environment.
-        assert!(read(&["CODEX_HOME"]).is_err());
+        sleeper.0.kill().unwrap();
+        sleeper.0.wait().unwrap();
+        assert!(environment_of(&sleeper, &["CODEX_HOME"]).is_err());
     }
 
     /// macOS refuses to start a process with an environment this large.
@@ -3294,20 +3275,9 @@ pub(crate) mod tests {
         let env: Vec<(String, std::ffi::OsString)> = (0..40)
             .map(|n| (format!("TTAM_FILL_{n:02}"), "y".repeat(30_000).into()))
             .collect();
-        let (mut child, read) = sleeper_with(&env);
-        // Once the process has its environment, it is refused for its size.
-        let began = std::time::Instant::now();
-        let mut refused = false;
-        while !refused && began.elapsed() < std::time::Duration::from_secs(5) {
-            match read(&["TTAM_TEST_SLEEPER"]) {
-                Err(error) => refused = error.to_string().contains("read limit"),
-                Ok(values) => panic!("read beyond the limit: {}", values.len()),
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-        assert!(refused);
+        let read = environment_of(&Sleeper::with(&env), &["TTAM_TEST_SLEEPER"]);
+        let error = read.expect_err("read beyond the limit").to_string();
+        assert!(error.contains("read limit"), "{error}");
     }
 
     #[test]
