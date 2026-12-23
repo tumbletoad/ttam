@@ -21,4 +21,4 @@
  ╭ EVENTS ────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ No starts or exits since TTAM opened.                                                          │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit   /  filter   p e h c  panes   E  events   u  usage   s  settings   ?  help           ✓  
+   q  quit   /  filter   p e h c  panes   E  events   s  settings   ?  help                      ✓  
