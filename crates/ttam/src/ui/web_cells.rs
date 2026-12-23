@@ -459,7 +459,7 @@ fn hosts() -> Snapshot {
             agent.owner = host.owner;
             agent.activity = activity;
             agent.activity_since_ms = ago.map(|ago| NOW - ago);
-            agent.started_at_ms = Some(NOW - 24 * HOUR);
+            agent.started_at_ms = Some(NOW - 48 * HOUR);
         }
     }
     let rates = [Some(312.5), Some(0.03), Some(2.5), Some(2.5), None];

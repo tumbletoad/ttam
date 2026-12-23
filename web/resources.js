@@ -1,7 +1,7 @@
 // RESOURCES as the terminal writes it (crates/ttam/src/ui/resources.rs): each
 // host and helper, the one that uses the most CPU or memory first, and what
 // they use together. app.css says which columns a narrow pane leaves out.
-import { SHOWN, bars, byProcess, cpuRole, keyOf, meter, projectOf, providerOf, providerRole, shortAge } from "./agents.js";
+import { SHOWN, bars, byProcess, cpuRole, keyOf, lastedOf, meter, projectOf, providerOf, providerRole, shortAge } from "./agents.js";
 import { cardTitle } from "./cards.js";
 import { bytes, clean, cpuText, f32, plural, seg, surfaceText, wholePercent } from "./cells.js";
 
@@ -60,9 +60,7 @@ function processesOf(table, home, atMs) {
   /** @type {Map<string, { state: State, first: Agent }>} */
   const hosts = new Map();
   snapshot.agents.forEach((agent, index) => {
-    // A session that was resumed can have gone idle before it started here.
-    const since = agent.activity_since_ms === null ? null : Math.max(agent.activity_since_ms, agent.started_at_ms ?? 0);
-    const state = { shown: /** @type {Shown} */ (table.shown[index]), lasted: since === null ? null : Math.max(at - since, 0) };
+    const state = { shown: /** @type {Shown} */ (table.shown[index]), lasted: lastedOf(agent, at) };
     const host = hosts.get(keyOf(agent.owner));
     if (host === undefined) hosts.set(keyOf(agent.owner), { state, first: agent });
     else host.state = joined(host.state, state);

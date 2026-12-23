@@ -76,7 +76,7 @@ export function shownOf(agent, atMs, quietAfterMs) {
  * @param {Agent} agent
  * @param {number} atMs
  */
-function lastedOf({ activity_since_ms: since, started_at_ms: started }, atMs) {
+export function lastedOf({ activity_since_ms: since, started_at_ms: started }, atMs) {
   return since === null ? null : Math.max(atMs - Math.max(since, started ?? 0), 0);
 }
 
