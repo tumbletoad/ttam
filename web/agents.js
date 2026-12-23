@@ -52,8 +52,11 @@ const ACTIVITIES = new Set(["working", "waiting", "shell", "idle", "suspended", 
 /** An activity as a state. One this page does not know is unknown. @param {string} activity @returns {Shown} */
 export const stateOf = (activity) => (ACTIVITIES.has(activity) ? /** @type {Shown} */ (activity) : "unknown");
 
-/** Whether its last record is known and old. @param {Agent} agent @param {number} atMs @param {number} quietAfterMs */
-const isSilent = (agent, atMs, quietAfterMs) => agent.last_activity_ms !== null && atMs - agent.last_activity_ms >= quietAfterMs;
+/** Whether a time is known and long ago. @param {number | null} at @param {number} atMs @param {number} quietAfterMs */
+const isLongAgo = (at, atMs, quietAfterMs) => at !== null && atMs - at >= quietAfterMs;
+
+/** The newest record of an agent: what it did, or a model call or output that was counted. Null where what it did last is not known. @param {Agent} agent */
+const recordedAt = ({ last_activity_ms: last, usage }) => (last === null ? null : Math.max(last, usage.observed_at_ms ?? 0, usage.context_observed_at_ms ?? 0));
 
 /**
  * The state a row shows. An activity this page does not know is unknown, and
@@ -67,7 +70,7 @@ const isSilent = (agent, atMs, quietAfterMs) => agent.last_activity_ms !== null 
 export function shownOf(agent, atMs, quietAfterMs) {
   const { activity } = agent;
   if (!ACTIVITIES.has(activity)) return "unknown";
-  const silent = isSilent(agent, atMs, quietAfterMs);
+  const silent = isLongAgo(agent.last_activity_ms, atMs, quietAfterMs);
   // Display only: liveness and the counts of verified rows never change.
   if ((activity === "working" || activity === "unknown") && agent.liveness === "reported" && silent) return "quiet";
   return stateOf(activity);
@@ -244,7 +247,7 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs) {
   // The agents of which something was recorded lately, or of one below them.
   const heard = new Set();
   agents.forEach((agent, index) => {
-    if (isSilent(agent, atMs, quietAfterMs)) return;
+    if (isLongAgo(recordedAt(agent), atMs, quietAfterMs)) return;
     for (let i = /** @type {number | undefined} */ (index); i !== undefined && !heard.has(i); i = parentOf(i)) heard.add(i);
   });
   const silent = shown.map((shown, index) => shown === "working" && !heard.has(index));
