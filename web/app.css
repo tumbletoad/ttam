@@ -357,7 +357,8 @@ main {
    wraps onto a second line, which the cell's one line hides. The usage
    takes the room the title and the label leave, as in the terminal, and
    shows whole or not at all: after the empty item before it, what does not
-   fit wraps onto its own hidden line. */
+   fit wraps onto its own hidden line. That hides the word read for a mark
+   too, which is placed out of the flow, only from a box with a position. */
 .c-title {
   contain: inline-size;
   grid-column: state / cpu;
@@ -369,6 +370,7 @@ main {
 }
 
 .c-title .usage {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   display: flex;

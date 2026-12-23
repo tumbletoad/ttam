@@ -450,8 +450,13 @@ async function shoot(tab, dir) {
 
 /** @param {any} tab @param {number} width @param {number} height @param {number} [scale] */
 async function resize(tab, width, height, scale = 1) {
-  await tab.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: width < 600 });
+  await emulate(tab, width, height, scale);
   await sleep(300);
+}
+
+/** @param {any} tab @param {number} width @param {number} height @param {number} [scale] */
+function emulate(tab, width, height, scale = 1) {
+  return tab.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: width < 600 });
 }
 
 /** @param {any} tab @param {string} file @param {boolean} [whole] The whole page rather than the viewport. */
@@ -801,6 +806,15 @@ async function changed(tab, dir) {
     await resize(tab, width, height);
     await checkPlan(tab, 4, `${width}px`);
   }
+  const over = [];
+  for (let width = 288; width <= 400; width += 8) {
+    // Reading the layout does it anew: no wait.
+    await emulate(tab, width, 844);
+    const [laid, sideways] = await evaluate(tab, `[document.documentElement.clientWidth, ${SIDEWAYS}]`);
+    if (laid !== width || sideways !== "") over.push(`${width}px, laid out in ${laid}: ${sideways}`);
+  }
+  check(over.length === 0, `288 to 400px: nothing scrolls sideways${over.length === 0 ? "" : ` (${over.join("; ")})`}`);
+  await resize(tab, 390, 844);
   const labels = await evaluate(tab, LABELS);
   check(labels.startsWith("all whole"), `390px: every limit line shows its label whole (${labels})`);
   await rewritten(tab, longest, async () => {
