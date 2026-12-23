@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 /// conversation of its rows.
 pub(crate) type Thread = (Provider, String);
 
+/// Delegate session to the T3 Code process that hosted it.
+pub(crate) type Delegates = HashMap<Thread, ProcessKey>;
+
 /// What T3 Code's state says of the threads of a pass that have no row.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Paused {
@@ -34,7 +37,7 @@ pub(crate) struct Paused {
     pub unread: HashSet<Thread>,
     /// Active links with an unread lead or delegate. They can sustain a
     /// previous wait, never show one.
-    pub held_delegates: HashMap<Thread, HashSet<Thread>>,
+    pub held_delegates: HashMap<Thread, Delegates>,
     /// The answer is this pass's own read, not the last one standing in for
     /// a read that failed: only a fresh answer renews a parked row.
     pub fresh: bool,
@@ -55,7 +58,7 @@ pub(crate) struct Waiting {
     /// delegates on several hosts still appears only once.
     pub host: ProcessKey,
     /// Each visible delegate and the T3 Code process that runs it.
-    pub delegates: HashMap<Thread, ProcessKey>,
+    pub delegates: Delegates,
 }
 
 /// A turn under way in an open thread, and the open thread that started it
@@ -235,47 +238,46 @@ fn decide(
     known: &mut HashMap<Turn, ProcessKey>,
     fresh: bool,
 ) -> (Paused, bool) {
-    let mut leads: HashMap<&Thread, HashMap<Thread, ProcessKey>> = HashMap::new();
+    let mut leads = HashMap::<&Thread, Delegates>::new();
     let mut next = HashMap::new();
     let mut unhosted = false;
-    let mut held_delegates = HashMap::<Thread, HashSet<Thread>>::new();
+    let mut held_delegates = HashMap::<Thread, Delegates>::new();
     for turn in turns {
         let Some(lead) = &turn.lead else { continue };
         let primary = row(lead);
         let delegate = row(&turn.thread);
         let host = delegate.and_then(|owner| host_of(owner, processes));
-        if fresh {
-            // Even while a home is hidden, keep the host of a link that
-            // still exists. The lead can also leave between two reads.
-            let binding = host
-                .filter(|_| !unread.contains(lead))
+        // A visible delegate on a fresh read proves its own host even
+        // when the lead is hidden. Otherwise retain the last host of
+        // this link, or the lead's if the delegate has yet to appear.
+        if fresh
+            && let Some(binding) = host
                 .or_else(|| known.get(turn).copied())
-                .or(host)
-                .or_else(|| primary.and_then(|owner| host_of(owner, processes)));
-            if let Some(binding) = binding {
-                next.insert(turn.clone(), binding);
-            }
+                .or_else(|| primary.and_then(|owner| host_of(owner, processes)))
+        {
+            next.insert(turn.clone(), binding);
         }
         if primary.is_some() {
             continue;
         }
-        match delegate {
-            Some(_) if !unread.contains(lead) => {
-                let Some(host) = host else {
-                    unhosted = true;
-                    continue;
-                };
-                if fresh || known.get(turn) == Some(&host) {
-                    leads.entry(lead).or_default().insert(turn.thread.clone(), host);
-                }
-            }
-            None if !unread.contains(&turn.thread) => {}
-            _ => {
-                held_delegates
-                    .entry(lead.clone())
+        if delegate.is_some() && !unread.contains(lead) {
+            let Some(host) = host else {
+                unhosted = true;
+                continue;
+            };
+            if fresh || known.get(turn) == Some(&host) {
+                leads
+                    .entry(lead)
                     .or_default()
-                    .insert(turn.thread.clone());
+                    .insert(turn.thread.clone(), host);
             }
+        } else if (delegate.is_some() || unread.contains(&turn.thread))
+            && let Some(&host) = next.get(turn)
+        {
+            held_delegates
+                .entry(lead.clone())
+                .or_default()
+                .insert(turn.thread.clone(), host);
         }
     }
     if fresh {

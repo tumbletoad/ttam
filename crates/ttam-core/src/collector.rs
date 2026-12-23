@@ -1,5 +1,5 @@
 use crate::live_usage::{Admission, Starts, Working};
-use crate::providers::t3_code::{GRACE, Paused, T3Code, Thread, Waiting, may_be_hosted};
+use crate::providers::t3_code::{Delegates, GRACE, Paused, T3Code, Thread, Waiting, may_be_hosted};
 use crate::watch::Subject;
 use crate::{
     homes::{Looks, PassHomes},
@@ -589,9 +589,9 @@ impl Seen {
 struct Parked {
     seen: Seen,
     thread: Thread,
-    /// Only a delegate already seen on this host can sustain a wait
-    /// through a gap in its home.
-    delegates: HashMap<Thread, ProcessKey>,
+    /// Only a previously verified delegate can sustain a wait through
+    /// a gap in its home.
+    delegates: Delegates,
     /// The last verified hosts still matter between the last delegate
     /// and the lead's next turn.
     hosts: HashSet<ProcessKey>,
@@ -605,12 +605,21 @@ impl Parked {
         if !paused.fresh {
             return;
         }
+        if waiting.is_some_and(|w| w.delegates == self.delegates) {
+            self.confirmed_ms = at_ms;
+            return;
+        }
         let held = paused.held_delegates.get(&self.thread);
         self.delegates.retain(|d, host| {
-            paused.hosts.contains(host) && held.is_some_and(|links| links.contains(d))
+            let Some(&current) = held.and_then(|links| links.get(d)) else {
+                return false;
+            };
+            *host = current;
+            paused.hosts.contains(host)
         });
         if let Some(waiting) = waiting {
-            self.delegates.extend(waiting.delegates.clone());
+            self.delegates
+                .extend(waiting.delegates.iter().map(|(d, h)| (d.clone(), *h)));
         }
         if !self.delegates.is_empty() {
             self.hosts.clear();
