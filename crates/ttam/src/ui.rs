@@ -2335,11 +2335,15 @@ impl UiState {
             match key.code {
                 KeyCode::Char('q') => return InputResult::Quit,
                 KeyCode::Char('?') => self.open_help(),
-                KeyCode::Enter if self.panel == Panel::Pauses => {
+                KeyCode::Enter
+                    if self.panel == Panel::Pauses && self.pauses.session().is_some() =>
+                {
+                    // If the visible pause expired, a second Enter must not
+                    // open DETAILS for the previous selection.
                     if let Some(id) = self.pauses.take(snapshot, &self.filter, at_ms) {
                         self.select(Some(id));
+                        self.panel = Panel::None;
                     }
-                    self.panel = Panel::None;
                 }
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
                 KeyCode::Left | KeyCode::Right if self.panel == Panel::Details => {
@@ -14559,23 +14563,85 @@ mod tests {
                 since_ms: NOW - (11 - i as u64) * 60_000,
             }];
         }
-        for (w, h, next) in [(20, 5, 1), (40, 10, 3), (80, 24, 6)] {
-            for draw in [false, true] {
-                let mut state = UiState::new();
-                render(&s, &mut state, w, h);
-                for code in [Char('W'), PageDown, Enter] {
-                    key(&mut state, &s, code);
-                    if draw {
-                        render(&s, &mut state, w, h);
+        for (w, h, last, next) in [(20, 5, 0, 1), (40, 10, 3, 3), (80, 24, 6, 6)] {
+            for (step, index) in [(Down, 0), (Up, last), (PageDown, next)] {
+                for draw in [false, true] {
+                    let mut state = UiState::new();
+                    render(&s, &mut state, w, h);
+                    for code in [Char('W'), step, Enter] {
+                        key(&mut state, &s, code);
+                        if draw {
+                            render(&s, &mut state, w, h);
+                        }
                     }
+                    assert_eq!(
+                        state.selected_id.as_ref(),
+                        Some(&s.agents[index].id),
+                        "{w}×{h} {step:?} draw={draw}"
+                    );
                 }
-                assert_eq!(
-                    state.selected_id.as_ref(),
-                    Some(&s.agents[next].id),
-                    "{w}×{h} draw={draw}"
-                );
             }
         }
+    }
+
+    #[test]
+    fn an_expired_pause_cannot_open_another_sessions_details() {
+        use KeyCode::*;
+        let s = demo();
+        let mut next = s.clone();
+        let agent = next
+            .agents
+            .iter_mut()
+            .find(|a| a.name == "ttam-ui")
+            .unwrap();
+        agent.timeline.clear();
+        for (w, h) in [(40, 12), (100, 24)] {
+            let mut state = UiState::new();
+            select(&mut state, &s, "notes");
+            let previous = state.selected_id.clone();
+            key(&mut state, &s, Char('W'));
+            key(&mut state, &s, End);
+            let page = text(&render(&s, &mut state, w, h));
+            assert!(page.lines().any(|l| l.contains('›') && l.contains("47m")));
+            key(&mut state, &next, Enter);
+            assert_eq!(state.panel, Panel::Pauses);
+            key(&mut state, &next, Enter);
+            assert_eq!(state.panel, Panel::None);
+            assert_eq!(state.selected_id, previous);
+        }
+    }
+
+    #[test]
+    fn leaving_a_pause_preview_keeps_the_scrolled_dashboard_in_place() {
+        use KeyCode::*;
+        let mut s = overflow_at(NOW, 40);
+        for agent in &mut s.agents {
+            agent.timeline.clear();
+        }
+        s.agents[0].timeline = vec![ttam_core::model::Stretch {
+            activity: Activity::Waiting,
+            since_ms: NOW - 60_000,
+        }];
+        let back = |pick| {
+            let mut state = UiState::new();
+            state.selected_id = Some(s.agents[25].id.clone());
+            render(&s, &mut state, 100, 24);
+            for _ in 0..4 {
+                key(&mut state, &s, Up);
+            }
+            render(&s, &mut state, 100, 24);
+            key(&mut state, &s, Char('W'));
+            render(&s, &mut state, 100, 24);
+            if pick {
+                key(&mut state, &s, Home);
+                let preview = text(&render(&s, &mut state, 100, 24));
+                assert_eq!(preview.matches("session-00").count(), 2);
+                render(&s, &mut state, 100, 36);
+            }
+            key(&mut state, &s, Esc);
+            text(&render(&s, &mut state, 100, 24))
+        };
+        assert_eq!(back(true), back(false));
     }
 
     #[test]

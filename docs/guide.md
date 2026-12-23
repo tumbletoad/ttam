@@ -233,8 +233,8 @@ Parents shown only for context stay out.
 
 Use ↑ and ↓ to pick a pause. When AGENTS fits above the list, it highlights that session.
 Press Enter to select the session, even if it has gone back to work. Esc keeps your previous
-selection. The marker follows the pause as the list changes and clears when the pause leaves
-the list.
+selection. The marker follows the pause as the list changes. If you press Enter on a pause
+that just left the list, the marker clears and PAUSES stays open.
 
 When space permits, PAUSES shows how long any of those sessions waited for you, and how much
 of that time had two or more waiting at once (`1+` and `2+` for short). If two sessions wait
