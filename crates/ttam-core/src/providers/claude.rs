@@ -48,7 +48,7 @@ const STARTUP_TIME: Duration = Duration::from_millis(100);
 const STARTUP_TIME: Duration = Duration::from_secs(30);
 const HEADER_RECORDS: usize = 64;
 // Bounded backwards search for the newest assistant usage or compaction
-// boundary before a recent sample, on the first observation only.
+// boundary behind a recent sample, on startup or after a burst.
 const BOOTSTRAP_SEARCH_BYTES: u64 = 4 * 1024 * 1024;
 const BOOTSTRAP_CHUNK: usize = 64 * 1024;
 /// Parsed metadata kept for reuse while a file's length and mtime are
@@ -3376,13 +3376,8 @@ struct Stream {
     bootstrap: Option<Reading>,
     /// Pending bootstrap search: the offset where history was skipped.
     bootstrap_from: Option<u64>,
-    /// The recent sample since the last skip held a context reading.
-    sample_context: bool,
-    /// `message_order` at the last skip: calls recorded at or before it were
-    /// seen before the skip.
-    skip_order: u64,
-    /// The line start up to which records were complete when the last skip
-    /// began: history from here to the recent sample was skipped.
+    /// First unverified line. Another burst before the retry must not
+    /// strand the first skipped interval outside the search.
     skip_covers: u64,
     /// The order of readings the pending search finds: after every reading
     /// taken before the skip, before every reading in the recent sample.
@@ -3498,8 +3493,6 @@ impl Stream {
             compaction: None,
             bootstrap: None,
             bootstrap_from: None,
-            sample_context: false,
-            skip_order: 0,
             skip_covers: 0,
             search_order: 0,
             model_order: 0,
@@ -3586,8 +3579,6 @@ impl Stream {
         self.compaction = None;
         self.bootstrap = None;
         self.bootstrap_from = None;
-        self.sample_context = false;
-        self.skip_order = 0;
         self.skip_covers = 0;
         self.search_order = 0;
         self.model_order = 0;
@@ -3605,7 +3596,10 @@ impl Stream {
     /// every record from `covers`. Marks of an earlier skip whose search has
     /// not done so stay.
     fn skip_history(&mut self, covers: u64, start: u64) {
-        self.marks_before_skip = self.marks;
+        if self.bootstrap_from.is_none() {
+            self.marks_before_skip = self.marks;
+            self.skip_covers = covers;
+        }
         let context = self.newest_context().map(|r| reading_key(r.at, r.order));
         self.marks.context = self.marks.context.max(context);
         self.marks.model = self.marks.model.max(self.model_key());
@@ -3613,10 +3607,15 @@ impl Stream {
         // and those in the recent sample.
         self.message_order = self.message_order.saturating_add(1);
         self.search_order = self.message_order;
-        self.skip_order = self.message_order;
-        self.skip_covers = covers;
         self.bootstrap_from = Some(start);
-        self.sample_context = false;
+    }
+
+    /// A replay can fill the entire sample with older calls. Only a
+    /// boundary in the sample itself makes an earlier boundary irrelevant.
+    fn sampled_boundary(&self) -> bool {
+        self.compaction
+            .as_ref()
+            .is_some_and(|reading| reading.order > self.search_order)
     }
 
     fn model_key(&self) -> Option<Key> {
@@ -3878,26 +3877,17 @@ impl Stream {
                 "stream has incomplete writes or bounded backlog; coverage is partial",
             );
         }
-        // Once the recent sample is consumed, look behind it only if the sample
-        // lacked current context or a model (for example a large tail of
-        // attachments after a compaction). Never replays usage totals.
-        if self.state.complete
+        // Once the cut record has ended, an unfinished final write does not
+        // prevent us from checking the complete calls before it.
+        if self.offset == meta.len()
+            && !self.jump_skip
+            && (!matches!(self.kind, StreamKind::Transcript) || self.state.first_at.is_some())
             && let Some(from) = self.bootstrap_from
+            && startup
+                .history
+                .spend(|budget| self.bootstrap_search(&mut file, from, budget, out))
         {
-            // Decide from what the sample since the skip observed: cached calls
-            // from before a large append (for example a compaction followed by
-            // attachments) are not current context.
-            let need_context = !self.sample_context || self.current_context().is_none();
-            if need_context || !self.model_current() {
-                if startup.history.spend(|budget| {
-                    self.bootstrap_search(&mut file, from, need_context, budget, out)
-                }) {
-                    self.bootstrap_from = None;
-                }
-            } else {
-                // The recent sample has both, newer than anything marked.
-                self.bootstrap_from = None;
-            }
+            self.bootstrap_from = None;
         }
     }
 
@@ -3912,18 +3902,38 @@ impl Stream {
     /// the start on the next cycle.
     fn bootstrap_search(
         &mut self,
-        file: &mut File,
+        file: &mut (impl Read + Seek),
         before: u64,
-        need_context: bool,
         budget: &mut TimedRead,
         out: &mut ProviderResult,
     ) -> bool {
-        let floor = before.saturating_sub(BOOTSTRAP_SEARCH_BYTES);
-        let mut found_context = !need_context;
+        let mut need_model = !self.model_current();
+        let has_context = self.current_context().is_some();
+        let mut found_context = has_context && self.sampled_boundary();
+        if found_context && !need_model {
+            return true;
+        }
+        let mut floor = before.saturating_sub(BOOTSTRAP_SEARCH_BYTES);
+        // A complete sample only needs a marker check, not older calls.
+        // Share the history deadline, but reserve the decoder's byte budget
+        // for samples missing a reading. Otherwise four ordinary long logs
+        // can leave every later session without context in a one-shot.
+        let boundary_only = !need_model && has_context;
+        let mut check;
+        let budget = if boundary_only {
+            // Include the newline before the first skipped record.
+            floor = floor.max(self.skip_covers.saturating_sub(1));
+            check = TimedRead {
+                remaining: BOOTSTRAP_SEARCH_BYTES as usize,
+                deadline: budget.deadline,
+            };
+            &mut check
+        } else {
+            budget
+        };
         let mut staged = Staged::default();
         // File order while reading backwards: larger is later in the file.
         let mut seq = u64::MAX;
-        let mut need_model = !self.model_current();
         let mut end = before;
         // The start of the oldest line examined: every record from here to
         // `before` has been examined.
@@ -3936,7 +3946,7 @@ impl Stream {
             if budget.exhausted() {
                 warn(
                     out,
-                    "bootstrap context search deferred by the 16 MiB/100 ms history budget. Context or model may remain unknown",
+                    "bootstrap context search deferred by the history budget. Context or model may remain unknown",
                 );
                 // What it found is dropped: an unfinished search exports
                 // nothing.
@@ -3986,7 +3996,15 @@ impl Stream {
                 if line.is_empty() || line.len() > MAX_RECORD {
                     continue;
                 }
-                self.bootstrap_record(line, seq, &mut found_context, &mut staged, &mut need_model);
+                if let Some(record) = TranscriptRecord::bootstrap(line, boundary_only) {
+                    self.bootstrap_record(
+                        record,
+                        seq,
+                        &mut found_context,
+                        &mut staged,
+                        &mut need_model,
+                    );
+                }
                 if found_context && !need_model {
                     break;
                 }
@@ -3998,14 +4016,8 @@ impl Stream {
             }
             end = start;
         }
-        if need_context {
-            match staged.context {
-                Some((_, reading)) => self.offer_context(reading),
-                None => warn(
-                    out,
-                    "no assistant usage within the bounded 4 MiB bootstrap search; context unknown until the next call",
-                ),
-            }
+        if let Some((_, reading)) = staged.context {
+            self.offer_context(reading);
         }
         if let Some(found) = staged.model {
             self.offer_model(found.model, found.effort, found.at, self.search_order);
@@ -4017,6 +4029,12 @@ impl Stream {
         if examined <= self.skip_covers {
             self.marks = self.marks_before_skip;
         }
+        if !has_context && self.current_context().is_none() {
+            warn(
+                out,
+                "no current reading within the bounded 4 MiB bootstrap search. Context unknown until the next call",
+            );
+        }
         true
     }
 
@@ -4025,7 +4043,7 @@ impl Stream {
     /// `need_model` turns false at a model newer than the marked one.
     fn bootstrap_record(
         &self,
-        line: &[u8],
+        record: TranscriptRecord,
         seq: u64,
         found_context: &mut bool,
         staged: &mut Staged,
@@ -4037,13 +4055,9 @@ impl Stream {
                 *best = Some((key, reading));
             }
         };
-        if !contains(line, b"\"assistant\"") && !contains(line, b"compact_boundary") {
+        if record.unrelated(self.kind) {
             return;
         }
-        // Content is skipped by the selective record type; bad lines are ignored.
-        let Ok(record) = serde_json::from_slice::<TranscriptRecord>(line) else {
-            return;
-        };
         let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
         if let Some(post) = record.compaction_tokens() {
             if !*found_context {
@@ -4060,10 +4074,7 @@ impl Stream {
             }
             return;
         }
-        if record.kind != "assistant"
-            || record.synthetic()
-            || (matches!(self.kind, StreamKind::RootTranscript) && record.sidechain == Some(true))
-        {
+        if record.kind != "assistant" {
             return;
         }
         let Some(message) = record.message else {
@@ -4271,6 +4282,9 @@ impl Stream {
                     self.state.last_at = Some(self.state.last_at.unwrap_or(0).max(t));
                 }
                 let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
+                if record.unrelated(self.kind) {
+                    return;
+                }
                 // A compaction replaces the conversation: the newest assistant
                 // call before it no longer describes the current context.
                 if let Some(post) = record.compaction_tokens() {
@@ -4281,16 +4295,9 @@ impl Stream {
                         order: self.message_order,
                         source: CONTEXT_COMPACTION,
                     });
-                    self.sample_context = true;
                     return;
                 }
-                // API-error placeholders (`<synthetic>` model, zero usage) and,
-                // in a root log, sidechain records are not the session's calls.
-                if record.kind != "assistant"
-                    || record.synthetic()
-                    || (matches!(self.kind, StreamKind::RootTranscript)
-                        && record.sidechain == Some(true))
-                {
+                if record.kind != "assistant" {
                     return;
                 }
                 let Some(message) = record.message else {
@@ -4320,12 +4327,6 @@ impl Stream {
                     );
                     return;
                 }
-                // A call already recorded before the last skip is history
-                // re-appended after a compaction, not current context.
-                let replayed = self
-                    .messages
-                    .get(&id)
-                    .is_some_and(|m| m.order <= self.skip_order);
                 // Streaming may repeat one message ID (including all 16 content
                 // blocks). Each counter contributes its per-ID maximum once.
                 let old = self.messages.entry(id).or_insert_with(|| MessageUsage {
@@ -4336,9 +4337,6 @@ impl Stream {
                 let before = old.counts.output.unwrap_or(0);
                 old.counts.merge(counts);
                 old.at = old.at.max(at);
-                if old.counts.total().is_some() && !replayed {
-                    self.sample_context = true;
-                }
                 if after_baseline {
                     self.output_since_start = self
                         .output_since_start
@@ -4417,8 +4415,9 @@ impl Stream {
                 .into(),
             );
         }
-        // Current occupancy is the newest context reading unless it is marked.
-        if let Some(reading) = self.current_context() {
+        if (self.bootstrap_from.is_none() || self.sampled_boundary())
+            && let Some(reading) = self.current_context()
+        {
             data.usage.context_tokens = Some(reading.tokens);
             data.usage.context_observed_at_ms = reading.at;
             data.usage.context_source = Some(reading.source.into());
@@ -4469,6 +4468,21 @@ struct CompactMetadata {
     post_tokens: Option<serde_json::Value>,
 }
 impl TranscriptRecord {
+    fn unrelated(&self, stream: StreamKind) -> bool {
+        self.synthetic()
+            || (matches!(stream, StreamKind::RootTranscript) && self.sidechain == Some(true))
+    }
+
+    fn bootstrap(line: &[u8], boundary_only: bool) -> Option<Self> {
+        let line = std::str::from_utf8(line).ok()?;
+        if !line.contains("compact_boundary") && (boundary_only || !line.contains("\"assistant\""))
+        {
+            return None;
+        }
+        let record: Self = serde_json::from_str(line).ok()?;
+        (!boundary_only || record.kind == "system").then_some(record)
+    }
+
     fn compaction_tokens(&self) -> Option<u64> {
         if self.kind != "system" || self.subtype.as_deref() != Some("compact_boundary") {
             return None;
@@ -4491,9 +4505,6 @@ impl TranscriptRecord {
     }
 }
 
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|w| w == needle)
-}
 #[derive(Deserialize)]
 struct Message {
     id: Option<String>,
@@ -7986,9 +7997,10 @@ mod tests {
                     || d.message.contains("metadata omitted"))
         );
         assert!(
-            collector.startup.bytes_read() < 1024,
-            "only small child identity headers use startup reads"
+            STARTUP_BYTES - collector.startup.headers.remaining < 1024,
+            "only small child identity headers use the identity allowance"
         );
+        assert_eq!(collector.startup.history.remaining, STARTUP_BYTES);
     }
 
     #[test]
@@ -8006,7 +8018,8 @@ mod tests {
         assert_eq!(stream.state.agent_id.as_deref(), Some("huge-child"));
         assert_eq!(stream.state.first_at, Some(2000));
         assert_eq!(stream.data().usage.input_tokens, Some(75));
-        assert!(startup.bytes_read() < 9 * 1024 * 1024);
+        assert!(STARTUP_BYTES - startup.headers.remaining < 9 * 1024 * 1024);
+        assert_eq!(startup.history.remaining, STARTUP_BYTES);
         assert!(CYCLE_BYTES - budget.remaining <= RECENT_BYTES);
         assert!(stream.partial.is_empty());
         assert!(stream.partial.capacity() <= MAX_RECORD);
@@ -9205,6 +9218,172 @@ mod tests {
     }
 
     #[test]
+    fn a_replayed_call_in_a_cold_sample_does_not_hide_compaction() {
+        let f = Fixture::new();
+        let replay = call("old", 2000, "synthetic-model", 58_000);
+        let mut records = vec![replay.clone(), boundary(3000, 15_000)];
+        records.extend((0..6).map(|i| filler(2100 + i, 24 * 1024)));
+        records.push(replay);
+        let path = transcript(&f, &records);
+        let mut collector = ClaudeCollector::new();
+        let first = f.collect(&mut collector);
+        let usage = &first.agents[0].usage;
+        assert_eq!(usage.context_tokens, Some(15_000));
+        assert_eq!(usage.context_observed_at_ms, Some(3000));
+        assert_eq!(usage.output_since_start, Some(0));
+        assert_eq!(usage.output_tokens, Some(10));
+
+        append(&path, &call("new", 4000, "synthetic-model", 16_000));
+        let second = f.collect(&mut collector);
+        let usage = &second.agents[0].usage;
+        assert_eq!(usage.context_tokens, Some(17_110));
+        assert_eq!(usage.output_since_start, Some(10));
+        assert_eq!(usage.output_tokens, Some(20));
+    }
+
+    #[test]
+    fn a_complete_sample_checks_for_replay_after_the_last_history_byte() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("transcript.jsonl");
+        let filler = filler(2100, 40 * 1024).repeat(3);
+        let call = sized_call("last", 200, 3000);
+        // Another stream took the last decoder byte in this pass.
+        let mut startup = history_budget(0);
+        let mut out = ProviderResult::default();
+        for (marker, expected) in [(String::new(), 201), (boundary(4000, 20), 20)] {
+            fs::write(&path, format!("{call}{marker}{filler}{call}")).unwrap();
+            let mut stream = Stream::new(StreamKind::RootTranscript);
+            stream.update_scoped(&path, &mut small_share(), &mut startup, &mut out);
+            assert!(stream.data().history_omitted);
+            assert_eq!(stream.data().usage.context_tokens, Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_deferred_cold_search_withholds_replayed_context_until_the_retry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("transcript.jsonl");
+        let replay = sized_call("old", 100, 2000);
+        let mut data = vec![header_line(), replay.clone(), boundary(3000, 20)];
+        data.extend((0..5).map(|i| filler(2100 + i, 32 * 1024)));
+        data.push(replay);
+        fs::write(&path, data.concat()).unwrap();
+
+        for kind in [StreamKind::Transcript, StreamKind::RootTranscript] {
+            let mut stream = Stream::new(kind);
+            let mut out = ProviderResult::default();
+            let mut expired = roomy_startup();
+            expired.history.time = Duration::ZERO;
+            stream.update_scoped(&path, &mut small_share(), &mut expired, &mut out);
+            assert_eq!(stream.data().usage.context_tokens, None);
+            assert!(
+                out.diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("deferred"))
+            );
+
+            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+            assert_eq!(stream.data().usage.context_tokens, Some(20));
+            let mut again = roomy_startup();
+            stream.update_scoped(&path, &mut small_share(), &mut again, &mut out);
+            assert_eq!(again.bytes_read(), 0);
+            assert_eq!(stream.data().usage.context_tokens, Some(20));
+        }
+    }
+
+    #[test]
+    fn a_replay_check_reads_the_first_skipped_record_but_not_earlier_history() {
+        use std::io::{self, Cursor};
+
+        struct Log {
+            bytes: Cursor<Vec<u8>>,
+            first_allowed: u64,
+        }
+        impl Seek for Log {
+            fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+                self.bytes.seek(pos)
+            }
+        }
+        impl Read for Log {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                assert!(self.bytes.position() >= self.first_allowed);
+                self.bytes.read(buf)
+            }
+        }
+
+        let prior = filler(1000, 40 * 1024);
+        let skipped = boundary(3000, 20) + &filler(1500, 24 * 1024).repeat(4);
+        let start = prior.len() as u64;
+        let before = start + skipped.len() as u64;
+        let mut file = Log {
+            first_allowed: start - 1, // The separating newline.
+            bytes: Cursor::new((prior + &skipped).into_bytes()),
+        };
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut out = ProviderResult::default();
+        stream.skip_history(start, before);
+        stream.record(sized_call("old", 100, 2000).as_bytes(), true, &mut out);
+        let complete = history_budget(0)
+            .history
+            .spend(|budget| stream.bootstrap_search(&mut file, before, budget, &mut out));
+        assert!(complete);
+        assert_eq!(stream.current_context().unwrap().tokens, 20);
+    }
+
+    #[test]
+    fn another_burst_does_not_move_the_start_of_an_unchecked_gap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("transcript.jsonl");
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut out = ProviderResult::default();
+        let prior = filler(1000, 40 * 1024).repeat(16);
+        fs::write(&path, prior).unwrap();
+        stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+
+        append(&path, &boundary(5000, 20));
+        append(&path, &filler(1500, 40 * 1024).repeat(3));
+        append(&path, &sized_call("one", 100, 2000));
+        let mut expired = roomy_startup();
+        expired.history.time = Duration::ZERO;
+        stream.update_scoped(&path, &mut small_share(), &mut expired, &mut out);
+        assert_eq!(stream.data().usage.context_tokens, None);
+
+        append(&path, &filler(2200, 40 * 1024).repeat(3));
+        append(&path, &sized_call("two", 200, 3000));
+        let mut retry = history_budget(0);
+        stream.update_scoped(&path, &mut small_share(), &mut retry, &mut out);
+        assert_eq!(stream.data().usage.context_tokens, Some(20));
+    }
+
+    #[test]
+    fn a_partial_final_write_does_not_hide_the_last_complete_reading() {
+        let f = Fixture::new();
+        let replay = sized_call("old1", 100, 2000);
+        let mut unrelated: serde_json::Value = serde_json::from_str(&boundary(5000, 900)).unwrap();
+        unrelated["isSidechain"] = json!(true);
+        let records = [
+            replay.clone(),
+            boundary(3000, 20),
+            format!("{unrelated}\n"),
+            filler(2200, 40 * 1024),
+            filler(2300, 40 * 1024),
+            replay,
+            "{".to_owned(),
+        ];
+        let path = transcript(&f, &records);
+        let mut collector = ClaudeCollector::new();
+        assert_eq!(
+            f.collect(&mut collector).agents[0].usage.context_tokens,
+            Some(20)
+        );
+        append(&path, &sized_call("new1", 200, 4000)[1..]);
+        assert_eq!(
+            f.collect(&mut collector).agents[0].usage.context_tokens,
+            Some(201)
+        );
+    }
+
+    #[test]
     fn bootstrap_search_prefers_a_boundary_over_re_appended_history() {
         // Preserved history re-appended after the boundary keeps its old
         // timestamp; the physically last call is not the current context.
@@ -9242,7 +9421,7 @@ mod tests {
         let mut search = |startup: &mut StartupBudget| {
             let mut file = File::open(&path).unwrap();
             startup.history.spend(|budget| {
-                stream.bootstrap_search(&mut file, record.len() as u64, true, budget, &mut out)
+                stream.bootstrap_search(&mut file, record.len() as u64, budget, &mut out)
             })
         };
 
