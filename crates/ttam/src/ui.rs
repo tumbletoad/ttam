@@ -13899,35 +13899,58 @@ mod tests {
 
     #[test]
     fn resources_keep_columns_as_the_table_widens() {
-        let s = demo();
-        let mut state = UiState::new();
-        key(&mut state, &s, KeyCode::Char('R'));
-        let names = [
-            "MEM",
-            "PID",
-            "SHARE",
-            "PEAK CPU",
-            "RECENT CPU",
-            "PROVIDER",
-            "PROCESS",
-            "CPU SHARE",
-        ];
-        let mut visible = HashSet::new();
-        for width in 20..=120 {
-            let panel = resources_text(&s, &mut state, width, 12);
-            let heading = panel.lines().find(|line| line.contains("CPU↓")).unwrap();
-            for name in names {
-                if heading.contains(name) {
-                    visible.insert(name);
-                } else {
-                    assert!(
-                        !visible.contains(&name),
-                        "lost {name} at {width}: {heading}"
-                    );
+        let mut wide = demo();
+        wide.helpers[0].owner.pid = 111_112;
+        for s in [&demo(), &wide] {
+            let mut state = UiState::new();
+            key(&mut state, s, KeyCode::Char('R'));
+            let names = [
+                "MEM",
+                "PID",
+                "SHARE",
+                "PEAK CPU",
+                "RECENT CPU",
+                "PROVIDER",
+                "PROCESS",
+                "CPU SHARE",
+            ];
+            let mut visible = HashSet::new();
+            for width in 20..=120 {
+                let panel = resources_text(s, &mut state, width, 12);
+                let heading = panel.lines().find(|line| line.contains("CPU↓")).unwrap();
+                for name in names {
+                    if heading.contains(name) {
+                        visible.insert(name);
+                    } else {
+                        assert!(
+                            !visible.contains(&name),
+                            "lost {name} at {width}: {heading}"
+                        );
+                    }
                 }
             }
+            assert_eq!(visible.len(), names.len());
         }
-        assert_eq!(visible.len(), names.len());
+    }
+
+    #[test]
+    fn resources_keep_columns_when_a_taller_window_adds_a_border() {
+        let mut s = demo();
+        s.resources[0].cpu_percent = Some(125.0);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        key(&mut state, &s, KeyCode::Tab);
+        for width in [24, 29, 34, 39, 40, 41, 46, 60, 75, 80, 90] {
+            let mut header = |height| {
+                resources_text(&s, &mut state, width, height)
+                    .lines()
+                    .find(|line| line.contains("MEM↓"))
+                    .unwrap()
+                    .trim_matches([' ', '│'])
+                    .to_owned()
+            };
+            assert_eq!(header(6), header(7), "{width} columns");
+        }
     }
 
     #[test]
