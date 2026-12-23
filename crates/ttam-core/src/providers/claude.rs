@@ -305,6 +305,14 @@ impl RowOutput {
     }
 }
 
+/// A hidden child's previous row must not be mistaken for a new writer
+/// when its transcript is readable again. Bound to a single stream and
+/// discarded with it on a rewrite, replacement or eviction.
+struct ChildOutput {
+    id: String,
+    saved: Option<RowOutput>,
+}
+
 impl ClaudeCollector {
     pub fn new() -> Self {
         Self::in_domain(PidDomain::current())
@@ -936,15 +944,18 @@ impl ClaudeCollector {
         self.prompt_scans.retain(|_, scan| recent(scan.seen));
         // `output_since_start` is per row, not per transcript stream.
         let mut previous = self.row_output.remove(&home.path).unwrap_or_default();
-        // An unreadable child cannot publish a row. Its stream can carry
-        // the count through the gap, but only until it is reset or evicted.
-        for stream in self.streams.values_mut().filter(|s| s.generation == generation) {
-            if let Some((id, saved)) = &mut stream.output_row {
-                if stream.recheck {
-                    *saved = saved.or_else(|| previous.get(id).copied());
-                } else if let Some(row) = saved.take() {
-                    previous.entry(id.clone()).or_insert(row);
-                }
+        for stream in self
+            .streams
+            .values_mut()
+            .filter(|s| s.generation == generation)
+        {
+            let Some(row) = &mut stream.child_output else {
+                continue;
+            };
+            if stream.recheck {
+                row.saved = row.saved.or_else(|| previous.get(&row.id).copied());
+            } else if let Some(saved) = row.saved.take() {
+                previous.entry(row.id.clone()).or_insert(saved);
             }
         }
         let mut rows = HashMap::new();
@@ -1235,11 +1246,17 @@ impl ClaudeCollector {
         stream.data()
     }
 
-    fn child_row(&mut self, path: &Path, agent: &Agent) {
+    fn bind_child_output(&mut self, path: &Path, agent: &Agent) {
         if let Some(stream) = self.streams.get_mut(path)
-            && stream.output_row.as_ref().is_none_or(|(id, _)| id != &agent.id)
+            && stream
+                .child_output
+                .as_ref()
+                .is_none_or(|row| row.id != agent.id)
         {
-            stream.output_row = Some((agent.id.clone(), None));
+            stream.child_output = Some(ChildOutput {
+                id: agent.id.clone(),
+                saved: None,
+            });
         }
     }
 
@@ -1346,7 +1363,7 @@ impl ClaudeCollector {
             started,
             "native child transcript identity and current-incarnation run start",
         );
-        self.child_row(&transcript, &agent);
+        self.bind_child_output(&transcript, &agent);
         agent.agent_type = meta.agent_type;
         agent.name = meta
             .description
@@ -1915,7 +1932,7 @@ impl ClaudeCollector {
                 UNSUMMARIZED_EVIDENCE
             },
         );
-        self.child_row(&transcript, &agent);
+        self.bind_child_output(&transcript, &agent);
         agent.name = event
             .label
             .unwrap_or_else(|| format!("Workflow agent {id}"));
@@ -3254,7 +3271,7 @@ struct Stream {
     /// Withhold identity and activity until the original header and
     /// consumed bytes both agree with this stream's last observation.
     recheck: bool,
-    output_row: Option<(String, Option<RowOutput>)>,
+    child_output: Option<ChildOutput>,
     message_order: u64,
     identity_unknown_len: Option<u64>,
     /// The original header can never yield identity: 64 complete records
@@ -3382,7 +3399,7 @@ impl Stream {
             baseline_end: None,
             output_since_start: 0,
             recheck: false,
-            output_row: None,
+            child_output: None,
             message_order: 0,
             identity_unknown_len: None,
             identity_unknown: false,
@@ -3463,7 +3480,7 @@ impl Stream {
 
     fn reset(&mut self) {
         self.recheck = false;
-        self.output_row = None;
+        self.child_output = None;
         self.offset = 0;
         self.partial.clear();
         self.skipping = false;
@@ -3579,6 +3596,56 @@ impl Stream {
                 .is_none_or(|mark| reading_key(r.at, r.order) > mark)
         })
     }
+    /// A short activity share need not cost the child its identity. Charge
+    /// the cursor check to the header allowance in that case, and let the
+    /// activity reader continue from this position on a later pass.
+    fn check_cursor(
+        &mut self,
+        file: &mut File,
+        budget: &mut Budget,
+        headers: &mut Allowance,
+        out: &mut ProviderResult,
+    ) -> bool {
+        let needed = self.tail.bytes.len();
+        if needed == 0 {
+            return true;
+        }
+        let checked = if budget.remaining >= needed {
+            budget.remaining -= needed;
+            self.tail.matches(file)
+        } else if self.recheck {
+            let Some(result) = headers.spend(|read| {
+                if read.exhausted() || read.remaining < needed {
+                    return None;
+                }
+                read.remaining -= needed;
+                Some(self.tail.matches(file))
+            }) else {
+                warn(
+                    out,
+                    "child transcript check deferred by the identity budget",
+                );
+                return false;
+            };
+            result
+        } else {
+            return false;
+        };
+        match checked {
+            Ok(true) => {}
+            Err(_) if matches!(self.kind, StreamKind::Transcript) => {
+                self.read_failed();
+                warn(out, "child transcript check failed; coverage is partial");
+                return false;
+            }
+            _ => {
+                self.reset();
+                warn(out, "stream consumed bytes changed; parser restarted");
+            }
+        }
+        true
+    }
+
     #[cfg(test)]
     fn update(&mut self, path: &Path, budget: &mut Budget, out: &mut ProviderResult) {
         self.update_scoped(path, budget, &mut StartupBudget::default(), out);
@@ -3621,43 +3688,9 @@ impl Stream {
         self.identity = Some(identity);
         self.modified = modified;
         self.previous_len = meta.len();
-        // Check the last consumed bytes as well as file identity. This catches
-        // truncate/rewrite on the same inode without rescanning a whole file.
-        let needed = self.tail.bytes.len();
-        let defer_activity = needed > budget.remaining;
-        if needed > 0 {
-            let checked = if !defer_activity {
-                budget.remaining -= needed;
-                self.tail.matches(&mut file)
-            } else if self.recheck {
-                // A child can have no activity share left. Its identity
-                // allowance can still verify the cursor and the header.
-                let Some(result) = startup.headers.spend(|read| {
-                    if read.exhausted() || read.remaining < needed {
-                        return None;
-                    }
-                    read.remaining -= needed;
-                    Some(self.tail.matches(&mut file))
-                }) else {
-                    warn(out, "child transcript check deferred by the identity budget");
-                    return;
-                };
-                result
-            } else {
-                return;
-            };
-            match checked {
-                Ok(true) => {}
-                Err(_) if matches!(self.kind, StreamKind::Transcript) => {
-                    self.read_failed();
-                    warn(out, "child transcript check failed; coverage is partial");
-                    return;
-                }
-                _ => {
-                    self.reset();
-                    warn(out, "stream consumed bytes changed; parser restarted");
-                }
-            }
+        let defer_activity = self.tail.bytes.len() > budget.remaining;
+        if !self.check_cursor(&mut file, budget, &mut startup.headers, out) {
+            return;
         }
         if matches!(self.kind, StreamKind::Transcript)
             && (self.state.first_at.is_none() || self.recheck)
@@ -6886,8 +6919,9 @@ mod tests {
                     }
                     "consumed bytes" => {
                         let text = fs::read_to_string(&parked).unwrap();
-                        fs::write(&parked, text.replace("input_tokens\":200", "input_tokens\":201"))
-                            .unwrap();
+                        let updated = text.replace("input_tokens\":200", "input_tokens\":201");
+                        assert_ne!(text, updated);
+                        fs::write(&parked, updated).unwrap();
                     }
                     _ => {}
                 }
