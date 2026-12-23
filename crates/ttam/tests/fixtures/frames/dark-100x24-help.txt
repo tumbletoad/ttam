@@ -15,10 +15,10 @@
  │              working                                                                           │ 
  │ Esc          clear the filter, close a panel, or clear the selection, which hides DETAILS      │ 
  │ Enter        full details for the selected session                                             │ 
+ │ R            hosts and helpers by CPU. Tab for memory. R or Esc returns                        │ 
  │ p            show or hide PLAN, the account usage                                              │ 
  │ e            show or hide EVENTS                                                               │ 
  │ h            show or hide HELPERS, the helper processes                                        │ 
  │ c / C        show or hide COVERAGE / read all notes, gaps first                                │ 
- │              Toggles last for this session. [panes] and [layout] in the configuration file set │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 75 ↓ ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 76 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  

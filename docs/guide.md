@@ -178,6 +178,22 @@ TTAM does not know, the time in which a T3 Code thread that waits for its delega
 or more than a minute in which TTAM could not read the row. With `--interval 60` that includes a
 collection that takes longer than ten seconds.
 
+### Resources
+
+Press `R` to see the busiest hosts and helpers, even when AGENTS is filtered. A host is a
+process running one or more agents. A shared server appears once with its thread count.
+Tab switches between CPU and resident memory. Press `R` or Esc to return to the same selection.
+
+SHARE follows the column marked ↓. It shows how much each process contributes to that total,
+including helpers. The dashboard summary counts hosts only. A dash in SHARE means the total
+is zero or a rate is missing.
+On narrow screens, `h` marks a helper.
+
+CPU is a percentage of one core and can exceed 100%. A small positive rate that would round to
+zero reads `<0.1%`. RECENT CPU and PEAK CPU cover up to 12 known
+readings since the last collection gap. The charts share a scale, newest reading on the right.
+The history skips missing readings and is available for hosts only.
+
 ### Layout
 
 The session table always shows. Up to 40 columns or 12 lines it fills the window without a
@@ -196,6 +212,7 @@ share rows of cards, two columns from 150 terminal columns and three from 240.
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first |
+| `R` | processes by CPU or memory, Tab to switch |
 | `C` | all coverage notes, gaps first |
 | `U` | usage details |
 | `t` | show or hide the [timeline](#timeline): what each session did in the last hour |
@@ -404,7 +421,8 @@ secrets: nothing else from it is kept, shown, logged or written out.
 as Git does, and reads the branch from its `HEAD`, at most every ten seconds unless a session with
 another folder appears. It runs no `git` and reads nothing else of a repository. While one of the
 folders is on a drive that does not answer, no session shows a branch; one pass waits for it, 0.2
-seconds, and no other.
+seconds, and no other. macOS can ask whether your terminal may read a project in Desktop, Documents
+or Downloads; without that the session shows no branch.
 
 **Claude Code's settings.** Of a Claude home's `settings.json` TTAM learns only whether it hands
 Claude Code [another sign-in](account-usage.md#claude), by the names of the variables in `env` and
