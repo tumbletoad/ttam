@@ -913,6 +913,8 @@ impl UiState {
             return None;
         }
         let save = self.settings.saving.take().expect("a save reported");
+        // An older refresh hint must not read like an explanation of the result.
+        self.usage_hint = None;
         match reply {
             Ok(result) => self.apply_save(save.selected, save.reset, save.draft, result),
             Err(_) => {
@@ -2367,6 +2369,44 @@ mod tests {
             let frame = render(&mut state, w, h);
             assert!(frame.contains("Saved"), "{frame}");
         }
+        let frame = render(&mut state, 100, 24);
+        assert!(
+            frame.contains("Saved: theme") && !frame.contains("live usage is off"),
+            "{frame}"
+        );
+        press(&mut state, Char('u'));
+        let frame = render(&mut state, 100, 24);
+        assert!(
+            frame.contains("Saved") && frame.contains("live usage is off"),
+            "{frame}"
+        );
+    }
+
+    #[test]
+    fn a_process_result_keeps_its_space_beside_a_failing_save() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = file_page(&tmp.path().join("config.toml"));
+        let now = ttam_core::demo::FROZEN_NOW_MS;
+        press(&mut state, Enter);
+        press(&mut state, Esc);
+        press(&mut state, Char('q'));
+        let warning = "could not end pid 1001";
+        state.kill_finished((warning.into(), false), now);
+        let frame = render(&mut state, 60, 12);
+        assert!(
+            frame.contains(warning) && frame.contains("Saving"),
+            "{frame}"
+        );
+        state
+            .settings
+            .start_save(|_, _| Err(io::Error::other("no threads")));
+        assert_eq!(state.poll_save(now), InputResult::Changed);
+        let frame = render(&mut state, 60, 12);
+        assert!(
+            frame.contains(warning) && frame.contains("Not saved"),
+            "{frame}"
+        );
+        assert!(render(&mut state, 32, 12).contains(warning));
     }
 
     #[test]

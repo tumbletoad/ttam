@@ -3763,23 +3763,19 @@ fn draw_footer(
         .filter(|(_, until)| *until > view.at_ms)
         .map(|(text, _)| text)
         .or_else(|| state.pane_hint.as_ref().map(|(_, text, _)| text));
-    let mut save_label = None;
-    let mut message = if let Some((text, _, role)) = &state.message {
-        Some((clean(text), *role))
-    } else if state.kill.is_none()
-        && !state.searching
-        && (!state.settings.open || state.help)
-        && let Some((text, role, label)) = state.settings.dashboard_notice(view.at_ms)
-    {
-        save_label = Some(label);
-        Some((text, role))
+    let save = if state.kill.is_some() || state.searching || (state.settings.open && !state.help) {
+        None
     } else {
-        hint.map(|text| (text.clone(), Role::Subtle))
+        state.settings.dashboard_notice(view.at_ms)
     };
+    let mut process = state
+        .message
+        .as_ref()
+        .map(|(text, _, role)| (clean(text), *role));
     if state.kill.is_some() && state.kill_shown.is_none() {
         // The dialog is not on screen, so y cannot confirm.
         keys.push(("any key".into(), "cancel".into(), u8::MAX));
-        message = Some(("window too small to confirm a kill".into(), Role::Yellow));
+        process = Some(("window too small to confirm a kill".into(), Role::Yellow));
     } else if state.kill.is_some() {
         keys.push(("y".into(), "kill".into(), u8::MAX));
         keys.push(("any other key".into(), "cancel".into(), u8::MAX));
@@ -3854,10 +3850,11 @@ fn draw_footer(
             ));
         }
         keys.push(("s".into(), "settings".into(), 5));
-        let help_rank = if save_label.is_some() { 10 } else { u8::MAX };
+        let help_rank = if save.is_some() { 10 } else { u8::MAX };
         keys.push(("?".into(), "help".into(), help_rank));
     }
-    if message.is_some() {
+    let has_message = process.is_some() || save.is_some() || hint.is_some();
+    if has_message {
         // Set below, once the width of the keys is known.
         right_short = vec![];
     } else if right.is_empty() && s.generation > 0 {
@@ -3919,28 +3916,31 @@ fn draw_footer(
         }
         segs
     };
-    if let Some((text, role)) = &message {
-        // A message is never dropped. The other keys go first, then the
-        // message is shortened to what the keys that always stay leave.
+    if has_message {
+        // Keep process feedback intact before adding a save label. A routine
+        // hint can share the space only if the save stays identifiable.
         let kept: Vec<_> = keys.iter().filter(|k| k.2 == u8::MAX).cloned().collect();
         let (_, before, after) = insets(2);
         let room =
             width.saturating_sub(width_of(&render_keys(&kept, 2, false, 2)) + before + after);
-        let text = if let Some(label) = save_label {
-            if let Some(hint) = hint
-                && !state.settings.quitting()
-                && tw(text) + 3 + tw(hint) <= room
+        if let Some((text, role)) = process {
+            right = vec![seg(truncate(&text, room), t.s(role))];
+            if let Some((_, role, label)) = save
+                && tw(&text) + 3 + tw(label) <= room
             {
-                format!("{text} · {hint}")
-            } else if tw(text) <= room {
-                text.clone()
-            } else {
-                label.to_owned()
+                right.push(seg(format!(" · {label}"), t.s(role)));
             }
-        } else {
-            truncate(text, room)
-        };
-        right = vec![seg(text, t.s(*role))];
+        } else if let Some((text, role, label)) = save {
+            let extra =
+                hint.filter(|hint| !state.settings.quitting() && tw(label) + 3 + tw(hint) <= room);
+            let full = tw(&text) + extra.map_or(0, |hint| 3 + tw(hint)) <= room;
+            right = vec![seg(if full { text } else { label.to_owned() }, t.s(role))];
+            if let Some(hint) = extra {
+                right.push(seg(format!(" · {hint}"), t.s(Role::Subtle)));
+            }
+        } else if let Some(hint) = hint {
+            right = vec![seg(truncate(hint, room), t.s(Role::Subtle))];
+        }
         right_short = right.clone();
     }
     // 0 full status, 1 short, 2 none.
@@ -3996,7 +3996,7 @@ fn draw_footer(
                 match lowest {
                     // Navigation outranks the status on the right, but not
                     // a message.
-                    Some((_, rank)) if rank >= 9 && choice < 2 && message.is_none() => choice = 2,
+                    Some((_, rank)) if rank >= 9 && choice < 2 && !has_message => choice = 2,
                     Some((index, _)) => {
                         keys.remove(index);
                     }
