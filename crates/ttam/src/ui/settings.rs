@@ -892,6 +892,12 @@ impl UiState {
             None => return InputResult::Ignored,
             Some(Notice::Saved(_)) if quit => return InputResult::Quit,
             Some(Notice::Saved(_)) => self.settings.report_until = at_ms.saturating_add(5_000),
+            // A quit from Help or a panel can fail without a visible
+            // explanation. Reveal the settings page or its dashboard notice.
+            Some(_) if quit => {
+                self.help = false;
+                self.panel = Panel::None;
+            }
             Some(_) => {}
         }
         InputResult::Changed
