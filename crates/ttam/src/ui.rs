@@ -1648,16 +1648,24 @@ struct PanelScroll {
     pending: Vec<Scroll>,
 }
 
-impl PanelScroll {
-    fn key(&mut self, code: KeyCode) -> bool {
-        let step = match code {
+impl Scroll {
+    fn from_key(code: KeyCode) -> Option<Self> {
+        Some(match code {
             KeyCode::Up | KeyCode::Char('k') => Scroll::Up,
             KeyCode::Down | KeyCode::Char('j') => Scroll::Down,
             KeyCode::PageUp => Scroll::PageUp,
             KeyCode::PageDown => Scroll::PageDown,
             KeyCode::Home => Scroll::Home,
             KeyCode::End => Scroll::End,
-            _ => return false,
+            _ => return None,
+        })
+    }
+}
+
+impl PanelScroll {
+    fn key(&mut self, code: KeyCode) -> bool {
+        let Some(step) = Scroll::from_key(code) else {
+            return false;
         };
         if matches!(step, Scroll::Home | Scroll::End) {
             self.pending.clear();
@@ -1739,7 +1747,7 @@ struct UiState {
     panel: Panel,
     panel_scroll: PanelScroll,
     details: details::Reading,
-    other_events_page: PanelScroll,
+    pauses: pauses::Cursor,
     /// Whether the table shows what its rows did in the last hour.
     timeline: bool,
     /// First visible table row (group rows count).
@@ -1983,11 +1991,7 @@ impl UiState {
 
     fn reconcile_selection(&mut self, snapshot: &Snapshot, at_ms: u64) {
         let Some(id) = &self.selected_id else { return };
-        let selected = snapshot.agents.iter().find(|a| &a.id == id);
-        let query = self.filter.trim().to_lowercase();
-        if selected
-            .is_some_and(|a| query.is_empty() || matches_filter(a, Shown::of(a, at_ms), &query))
-        {
+        if matching_agent(snapshot, id, &self.filter, at_ms).is_some() {
             return;
         }
         self.select(None);
@@ -2140,14 +2144,12 @@ impl UiState {
 
     fn open_panel(&mut self, panel: Panel) {
         self.details = details::Reading::default();
-        if matches!(
+        if !matches!(
             (self.panel, panel),
             (Panel::Events, Panel::Pauses) | (Panel::Pauses, Panel::Events)
         ) {
-            std::mem::swap(&mut self.panel_scroll, &mut self.other_events_page);
-        } else {
             self.panel_scroll = PanelScroll::default();
-            self.other_events_page = PanelScroll::default();
+            self.pauses = pauses::Cursor::default();
         }
         self.panel = panel;
     }
@@ -2333,6 +2335,12 @@ impl UiState {
             match key.code {
                 KeyCode::Char('q') => return InputResult::Quit,
                 KeyCode::Char('?') => self.open_help(),
+                KeyCode::Enter if self.panel == Panel::Pauses => {
+                    if let Some(id) = self.pauses.take(snapshot, &self.filter, at_ms) {
+                        self.select(Some(id));
+                    }
+                    self.panel = Panel::None;
+                }
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
                 KeyCode::Left | KeyCode::Right if self.panel == Panel::Details => {
                     // A time-dependent filter can lose its selection between frames.
@@ -2361,6 +2369,13 @@ impl UiState {
                     });
                 }
                 KeyCode::Char('u') => self.request_refresh(keys),
+                code if self.panel == Panel::Pauses => {
+                    let Some(step) = Scroll::from_key(code) else {
+                        return InputResult::Ignored;
+                    };
+                    let view = View::build(snapshot, &self.filter, at_ms);
+                    self.pauses.step(&view, self.visible.size, step, self.demo);
+                }
                 code if self.panel_scroll.key(code) => {
                     if self.panel == Panel::Details {
                         self.details.queued_at = self.visible.size;
@@ -2800,6 +2815,18 @@ struct Counts {
     suspended: usize,
     quiet: usize,
     unknown: usize,
+}
+
+/// A selection can outlive a session or a time-dependent match.
+fn matching_agent<'a>(
+    snapshot: &'a Snapshot,
+    id: &str,
+    filter: &str,
+    at_ms: u64,
+) -> Option<&'a Agent> {
+    let agent = snapshot.agents.iter().find(|a| a.id == id)?;
+    let query = filter.trim().to_lowercase();
+    (query.is_empty() || matches_filter(agent, Shown::of(agent, at_ms), &query)).then_some(agent)
 }
 
 /// Every term must belong to this agent. Keep both the recorded strings and
@@ -3548,6 +3575,11 @@ fn panel_body(area: Rect) -> Rect {
     Rect::new(area.x, area.y + 1, area.width, area.height - 2)
 }
 
+/// Up to 40 columns or 12 lines the table has no border and no panes.
+fn compact_layout(size: Size) -> bool {
+    size.width <= 40 || size.height <= 12
+}
+
 /// The single renderer behind the live view, exports and golden tests.
 fn draw(
     buf: &mut Buffer,
@@ -3588,8 +3620,7 @@ fn draw(
         draw_minimum(buf, area, &view, ctx, state);
         return;
     }
-    // Up to 40 columns or 12 lines the table has no border and no panes.
-    let compact = area.width <= 40 || area.height <= 12;
+    let compact = compact_layout(size);
     draw_summary(
         buf,
         Rect::new(area.x, area.y, area.width, 1),
@@ -4165,6 +4196,7 @@ fn draw_footer(
     // (key, label, keep rank: lower drops first, of equals the first, and
     // u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
+    let mut can_shorten_exits = false;
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
     // Before the number of gaps: on the dashboard, the key that lists them.
@@ -4246,8 +4278,17 @@ fn draw_footer(
         keys.push(("↑↓".into(), "select".into(), 3));
         right.push(seg(view.filter_count(width, width), t.s(Role::Dim)));
     } else if state.panel != Panel::None {
+        let picking = state.panel == Panel::Pauses && state.pauses.has_rows;
         keys.push(("q".into(), "quit".into(), u8::MAX));
-        keys.push(("↑↓".into(), "scroll".into(), 6));
+        if picking {
+            can_shorten_exits = true;
+            keys.push(("↑↓".into(), "pick".into(), 9));
+            if state.pauses.session().is_some() {
+                keys.push(("Enter".into(), "agent".into(), 10));
+            }
+        } else {
+            keys.push(("↑↓".into(), "scroll".into(), 6));
+        }
         keys.push(("PgUp PgDn".into(), "page".into(), 3));
         keys.push(("Esc".into(), "back".into(), u8::MAX));
         if state.panel == Panel::Usage && ctx.live_usage.any() {
@@ -4255,6 +4296,8 @@ fn draw_footer(
         }
         if let Panel::Resources(order) = state.panel {
             keys.push(("Tab".into(), format!("by {}", order.other().label()), 7));
+            keys.push(("?".into(), "help".into(), 8));
+        } else if picking {
             keys.push(("?".into(), "help".into(), 8));
         } else if matches!(state.panel, Panel::Events | Panel::Pauses) {
             keys.push(("?".into(), "help".into(), 9));
@@ -4457,6 +4500,15 @@ fn draw_footer(
                     // Navigation outranks the status on the right, but not
                     // a message.
                     Some((_, rank)) if rank >= 9 && choice < 2 && !has_message => choice = 2,
+                    // Even at 20 columns, " q  Enter agent  Esc" fits.
+                    Some((_, rank)) if rank >= 9 && can_shorten_exits => {
+                        can_shorten_exits = false;
+                        for (_, label, keep) in &mut keys {
+                            if *keep == u8::MAX {
+                                label.clear();
+                            }
+                        }
+                    }
                     Some((index, _)) => {
                         keys.remove(index);
                     }
@@ -5333,21 +5385,31 @@ fn draw_table(
     } else {
         view.rows.clone()
     };
-    let selected = state.selected_id.as_ref().and_then(|id| {
+    // Preview the pause's session above the list, without moving the
+    // dashboard's selection or scroll position until Enter.
+    let preview = match state.panel {
+        Panel::Pauses => state.pauses.session(),
+        _ => None,
+    };
+    let selected = preview.or(state.selected_id.as_deref()).and_then(|id| {
         rows.iter()
-            .position(|row| matches!(row, Row::Agent(a) if &s.agents[a.index].id == id))
+            .position(|row| matches!(row, Row::Agent(a) if s.agents[a.index].id == id))
     });
+    let mut offset = state.offset;
     if state.viewport != data_lines && state.viewport > 0 && data_lines > 0 {
         // Keep the selection at the same relative height across a resize.
         if let Some(sel) = selected {
             let rel = sel.saturating_sub(state.offset).min(state.viewport - 1);
             let scaled = rel * data_lines / state.viewport;
-            state.offset = sel.saturating_sub(scaled.min(data_lines - 1));
+            offset = sel.saturating_sub(scaled.min(data_lines - 1));
         }
     }
-    scroll_to(&rows, data_lines, &mut state.offset, selected);
-    state.viewport = data_lines;
-    let win = window(&rows, data_lines, state.offset);
+    scroll_to(&rows, data_lines, &mut offset, selected);
+    if preview.is_none() {
+        state.offset = offset;
+        state.viewport = data_lines;
+    }
+    let win = window(&rows, data_lines, offset);
     let lefts = group_lefts(
         view,
         |g, form| group_heading(g, form.sessions, form.subagents, t),
@@ -7046,24 +7108,26 @@ enum ScrollTitle {
     History(pauses::Heading),
 }
 
-/// Keep the headers above the data. In a short panel keep the last one
-/// (column names) and always leave room for a data row.
+/// In a short panel keep the last header (column names) and always
+/// leave room for a data row.
+fn header_rows(content: Rect, headers: usize) -> usize {
+    headers.min(usize::from(content.height.saturating_sub(1)))
+}
+
 fn scroll_area(
     buf: &mut Buffer,
     body: Rect,
     title: ScrollTitle,
     headers: &[Line<'_>],
     rows: usize,
-    scroll: &mut PanelScroll,
+    window: impl FnOnce(usize, usize) -> Window,
     t: Theme,
 ) -> (Rect, Window) {
     let (outer, mut content) = panel_rects(body);
     if !headers.is_empty() && content.height > 1 {
         content.width = panel_table_width(body.width);
         content.x = body.x + (body.width - content.width).div_ceil(2);
-        let skip = headers
-            .len()
-            .saturating_sub(usize::from(content.height - 1));
+        let skip = headers.len() - header_rows(content, headers.len());
         for header in &headers[skip..] {
             put_line(buf, content.x, content.y, content.width as usize, header);
             content.y += 1;
@@ -7071,7 +7135,7 @@ fn scroll_area(
         }
     }
     let height = content.height as usize;
-    let win = scroll.window(rows, height);
+    let win = window(rows, height);
     let note = outer.and_then(|_| scroll_note(&win, rows).map(|note| bottom_note(t, note)));
     let range = (outer.is_none() && win.end - win.start < rows)
         .then(|| format!("{}–{}/{rows}", win.start + 1, win.end));
@@ -7141,7 +7205,15 @@ fn draw_scroll_panel(
     scroll: &mut PanelScroll,
     t: Theme,
 ) {
-    let (content, win) = scroll_area(buf, body, title, &[], lines.len(), scroll, t);
+    let (content, win) = scroll_area(
+        buf,
+        body,
+        title,
+        &[],
+        lines.len(),
+        |n, h| scroll.window(n, h),
+        t,
+    );
     for (row, line) in lines[win.start..win.end].iter().enumerate() {
         put_line(
             buf,
@@ -7153,8 +7225,6 @@ fn draw_scroll_panel(
     }
 }
 
-/// Share the screen if the table can keep six rows or show all its rows.
-/// A summary can borrow one of those rows once the split is decided.
 #[allow(clippy::too_many_arguments)]
 fn panel_area(
     buf: &mut Buffer,
@@ -7166,8 +7236,24 @@ fn panel_area(
     panel_lines: usize,
     summary: bool,
 ) -> Rect {
+    let (table, panel) = panel_split(body, view, compact, panel_lines, summary);
+    if let Some(table) = table {
+        draw_table(buf, table, view, state, ctx, view.at_ms, false, true);
+    }
+    panel
+}
+
+/// Share the screen if the table can keep six rows or show all its rows.
+/// A summary can borrow one of those rows once the split is decided.
+fn panel_split(
+    body: Rect,
+    view: &View<'_>,
+    compact: bool,
+    panel_lines: usize,
+    summary: bool,
+) -> (Option<Rect>, Rect) {
     if compact || view.s.generation == 0 {
-        return body;
+        return (None, body);
     }
     let has_rows = view.agent_rows > 0;
     let table_nat = if has_rows {
@@ -7185,14 +7271,16 @@ fn panel_area(
     let want = |lines: usize| lines.saturating_add(2).clamp(6, u16::MAX as usize) as u16;
     let cap = (body.height / 2).max(6);
     if body.height.saturating_sub(want(panel_lines).min(cap)) < keep {
-        return body;
+        return (None, body);
     }
     let want = want(panel_lines + usize::from(summary));
     let table_h = table_nat.min(body.height.saturating_sub(want.min(cap)));
     let table = Rect::new(body.x + 1, body.y, body.width.saturating_sub(2), table_h);
-    draw_table(buf, table, view, state, ctx, view.at_ms, false, true);
     let height = (body.height - table_h).min(want);
-    Rect::new(body.x, body.y + table_h, body.width, height)
+    (
+        Some(table),
+        Rect::new(body.x, body.y + table_h, body.width, height),
+    )
 }
 
 fn event_lines(
@@ -7244,18 +7332,7 @@ fn draw_panel(
             )
         }
         Panel::Pauses => {
-            let list = pauses::List::of(view);
-            let rect = panel_area(
-                buf,
-                body,
-                view,
-                state,
-                ctx,
-                compact,
-                list.table_lines(),
-                list.has_summary(),
-            );
-            return list.draw(buf, rect, view, state, ctx);
+            return pauses::List::of(view).draw(buf, body, view, state, ctx, compact);
         }
         Panel::Usage => {
             state.usage_drawn = true;
@@ -7458,7 +7535,7 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("PgUp PgDn", "move one page".into()),
         Pair("Home End", "first or last session".into()),
         Pair("w", "next session shown waiting, and after the last one the first".into()),
-        Pair("W", "pauses in the last hour and time with two or more sessions waiting at once".into()),
+        Pair("W", "pauses in the last hour and time waiting together. Pick a pause with ↑↓, then Enter to select its session".into()),
         Pair("/", "match words across name, project, branch, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
@@ -8574,6 +8651,11 @@ pub mod export {
                 .with(vec![Step::Key(Char('E')), Step::Key(Tab)]);
             pauses.golden = w == 100;
             out.push(pauses);
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-pause-picked"), demo.clone(), w, h)
+                    .with(vec![Step::Key(Char('W')), Step::Key(End)])
+                    .review(),
+            );
         }
         for (w, h) in [(32, 8), (60, 12)] {
             let pauses = "/ttam-ui"
@@ -14158,6 +14240,218 @@ mod tests {
     }
 
     #[test]
+    fn pause_picker_keeps_the_duration_and_the_way_to_the_session() {
+        let mut s = overflow_at(NOW, 1);
+        s.agents[0].timeline = vec![ttam_core::model::Stretch {
+            activity: Activity::Suspended,
+            since_ms: NOW - 3_599_999,
+        }];
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('W'));
+        key(&mut state, &s, KeyCode::Home);
+        let mut arrows = false;
+        for w in 20..=42 {
+            let frame = lines(&render(&s, &mut state, w, 5));
+            let row = &frame[3];
+            assert!(
+                row.contains("59m59") && row.contains('›') && row.contains("open"),
+                "{row}"
+            );
+            let keys = frame[4].split_whitespace().collect::<Vec<_>>().join(" ");
+            for key in ["q", "Esc", "Enter agent"] {
+                assert!(keys.contains(key), "{keys}");
+            }
+            assert!(!arrows || keys.contains("↑↓ pick"), "{keys}");
+            arrows = keys.contains("↑↓ pick");
+        }
+        assert!(arrows);
+        key(&mut state, &s, KeyCode::Enter);
+        assert_eq!(state.selected_id.as_ref(), Some(&s.agents[0].id));
+    }
+
+    #[test]
+    fn pause_selection_is_local_until_enter_even_for_a_resumed_session() {
+        use KeyCode::*;
+        let s = demo();
+        let mut state = UiState::new();
+        select(&mut state, &s, "notes");
+        let before = state.selected_id.clone();
+        let resumed = s.agents.iter().find(|a| a.name == "ttam-ui").unwrap();
+        for code in [Char('W'), End] {
+            key(&mut state, &s, code);
+        }
+        let last = text(&render(&s, &mut state, 20, 5));
+        assert!(
+            last.contains("Enter agent") && last.contains("47m ttam-ui"),
+            "{last}"
+        );
+        for code in [Tab, BackTab, Char('?'), Esc] {
+            key(&mut state, &s, code);
+        }
+        assert_eq!(text(&render(&s, &mut state, 20, 5)), last);
+        key(&mut state, &s, Esc);
+        assert_eq!(state.selected_id, before);
+        key(&mut state, &s, Char('W'));
+        let first = text(&render(&s, &mut state, 40, 12));
+        assert!(first.contains("↑↓ pick") && !first.contains('›'), "{first}");
+        for code in [End, Char('k')] {
+            key(&mut state, &s, code);
+        }
+        let page = text(&render(&s, &mut state, 40, 12));
+        assert!(
+            page.lines()
+                .any(|l| l.contains('›') && l.contains("26m ttam-ui")),
+            "{page}"
+        );
+        key(&mut state, &s, Enter);
+        assert_eq!(state.panel, Panel::None);
+        assert_eq!(state.selected_id.as_ref(), Some(&resumed.id));
+        key(&mut state, &s, Enter);
+        assert!(text(&render(&s, &mut state, 40, 12)).contains("DETAILS"));
+    }
+
+    #[test]
+    fn pause_preview_follows_the_demo_through_refresh_resize_and_tab() {
+        use KeyCode::*;
+        let s = demo();
+        let mut state = UiState::new();
+        state.demo = true;
+        select(&mut state, &s, "notes");
+        let before = state.selected_id.clone();
+        let target = s.agents.iter().find(|a| a.name == "ttam-ui").unwrap();
+        for code in [Char('W'), End] {
+            key(&mut state, &s, code);
+        }
+        let page = text(&render(&s, &mut state, 100, 24));
+        let marked: Vec<_> = page.lines().filter(|l| l.contains('›')).collect();
+        assert_eq!(marked.len(), 2, "{page}");
+        assert!(marked.iter().all(|l| l.contains("ttam-ui")), "{page}");
+        key(&mut state, &s, Tab);
+        let later = ttam_core::demo::next_at(&s, NOW + 2_500);
+        render(&later, &mut state, 20, 5);
+        key(&mut state, &later, Tab);
+        let small = text(&render(&later, &mut state, 20, 5));
+        assert!(
+            small.contains("5/5") && small.contains("Enter agent"),
+            "{small}"
+        );
+        assert_eq!(state.selected_id, before);
+        let later = ttam_core::demo::next_at(&later, NOW + 5_000);
+        key(&mut state, &later, Enter);
+        assert_eq!(state.selected_id.as_ref(), Some(&target.id));
+    }
+
+    #[test]
+    fn pause_selection_follows_the_recorded_wait_as_the_hour_and_order_change() {
+        use Activity::{Waiting, Working};
+        use ttam_core::model::Stretch;
+        let minute = 60_000;
+        let mut s = overflow_at(NOW, 2);
+        for agent in &mut s.agents {
+            agent.name = "same name".into();
+            agent.activity = Waiting;
+        }
+        let target = s.agents[0].id.clone();
+        // Twelve minutes of the older wait are in the hour. The other
+        // session's eleven-minute open wait is about to overtake it.
+        s.agents[0].timeline = [(70, Waiting), (48, Working), (4, Waiting)]
+            .map(|(ago, activity)| Stretch {
+                activity,
+                since_ms: NOW - ago * minute,
+            })
+            .into();
+        s.agents[1].timeline = vec![Stretch {
+            activity: Waiting,
+            since_ms: NOW - 11 * minute,
+        }];
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('W'));
+        key(&mut state, &s, KeyCode::Down);
+        let page = text(&render(&s, &mut state, 20, 5));
+        assert!(
+            page.contains("12m") && page.contains("48m") && page.contains('›'),
+            "{page}"
+        );
+        s.agents.swap(0, 1);
+        s.captured_at_ms += 2 * minute;
+        let moved = text(&render(&s, &mut state, 20, 5));
+        for part in ["2/3", "10m", "50m", "›"] {
+            assert!(moved.contains(part), "{moved}");
+        }
+        key(&mut state, &s, KeyCode::Enter);
+        assert_eq!(state.selected_id, Some(target));
+    }
+
+    #[test]
+    fn a_replaced_pause_cannot_send_enter_to_another_session_or_wait() {
+        use ttam_core::model::Stretch;
+        let mut s = overflow_at(NOW, 2);
+        for agent in &mut s.agents {
+            agent.timeline = vec![Stretch {
+                activity: Activity::Waiting,
+                since_ms: NOW - 1_000,
+            }];
+            agent.name = "same".into();
+        }
+        for repaint in [false, true] {
+            for change in ["gone", "replaced", "filtered"] {
+                let mut state = UiState::new();
+                state.filter = "same".into();
+                key(&mut state, &s, KeyCode::Char('W'));
+                key(&mut state, &s, KeyCode::Home);
+                assert!(text(&render(&s, &mut state, 40, 12)).contains("Enter agent"));
+                let mut next = s.clone();
+                match change {
+                    "gone" => {
+                        next.agents.remove(0);
+                    }
+                    "replaced" => next.agents[0].timeline[0].since_ms += 1,
+                    _ => next.agents[0].name = "outside".into(),
+                }
+                if repaint {
+                    let page = text(&render(&next, &mut state, 40, 12));
+                    assert!(
+                        !page.contains('›') && !page.contains("Enter agent"),
+                        "{change}: {page}"
+                    );
+                }
+                key(&mut state, &next, KeyCode::Enter);
+                assert_eq!(state.selected_id, None, "{change} repaint={repaint}");
+            }
+        }
+    }
+
+    #[test]
+    fn pause_paging_uses_the_visible_rows_including_before_the_first_panel_draw() {
+        use KeyCode::*;
+        use ttam_core::model::Stretch;
+        let mut s = overflow_at(NOW, 11);
+        for (i, agent) in s.agents.iter_mut().enumerate() {
+            agent.timeline = vec![Stretch {
+                activity: Activity::Waiting,
+                since_ms: NOW - (11 - i as u64) * 60_000,
+            }];
+        }
+        for (w, h, next) in [(20, 5, 1), (40, 10, 3), (80, 24, 6)] {
+            for draw in [false, true] {
+                let mut state = UiState::new();
+                render(&s, &mut state, w, h);
+                for code in [Char('W'), PageDown, Enter] {
+                    key(&mut state, &s, code);
+                    if draw {
+                        render(&s, &mut state, w, h);
+                    }
+                }
+                assert_eq!(
+                    state.selected_id.as_ref(),
+                    Some(&s.agents[next].id),
+                    "{w}×{h} draw={draw}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn events_show_individual_pauses_even_after_work_resumes() {
         let s = demo();
         let mut state = UiState::new();
@@ -14426,6 +14720,7 @@ mod tests {
             .find(|a| a.parent_id.as_ref() == Some(&parent))
             .unwrap();
         child.name = "only-child".into();
+        let child_id = child.id.clone();
         child.activity = Activity::Working;
         child.timeline = vec![
             Stretch {
@@ -14455,6 +14750,12 @@ mod tests {
         assert_eq!(state.panel, Panel::None);
         assert_eq!(state.filter, "only-child");
         assert_eq!(state.selected_id, Some(selected));
+        state.select(None);
+        for code in [KeyCode::Char('W'), KeyCode::Char('j'), KeyCode::Enter] {
+            key(&mut state, &s, code);
+        }
+        assert_eq!(state.filter, "only-child");
+        assert_eq!(state.selected_id, Some(child_id));
     }
 
     #[test]

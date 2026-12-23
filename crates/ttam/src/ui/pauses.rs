@@ -2,12 +2,113 @@
 //! WAITED total cannot distinguish one long wait from several short ones.
 
 use super::*;
+use ttam_core::model::Stretch;
 
 struct Pause {
     index: usize,
-    kind: Shown,
+    stretch: Stretch,
     duration: u64,
     end: End,
+}
+
+/// Open waits overtake earlier ones. Neither rank nor the time clipped
+/// to the last hour identifies the pause the reader picked.
+#[derive(Default, Debug)]
+pub(super) struct Cursor {
+    picked: Option<Choice>,
+    top: usize,
+    pub(super) has_rows: bool,
+}
+
+#[derive(Debug)]
+struct Choice {
+    session: String,
+    stretch: Stretch,
+    demo_at: Option<u64>,
+}
+
+impl Choice {
+    fn at(&self, snapshot: &Snapshot) -> Stretch {
+        // The demo recreates every timestamp at the same age on each
+        // pass. Live history keeps the recorded start instead.
+        let mut stretch = self.stretch;
+        if let Some(at) = self.demo_at {
+            let age = at.saturating_sub(stretch.since_ms);
+            stretch.since_ms = snapshot.captured_at_ms.saturating_sub(age);
+        }
+        stretch
+    }
+}
+
+impl Cursor {
+    pub(super) fn session(&self) -> Option<&str> {
+        self.picked.as_ref().map(|p| p.session.as_str())
+    }
+
+    fn locate(&self, view: &View<'_>, list: &List) -> Option<usize> {
+        let choice = self.picked.as_ref()?;
+        let stretch = choice.at(view.s);
+        list.rows
+            .iter()
+            .position(|row| row.stretch == stretch && view.s.agents[row.index].id == choice.session)
+    }
+
+    pub(super) fn take(&mut self, snapshot: &Snapshot, filter: &str, at_ms: u64) -> Option<String> {
+        let choice = self.picked.take()?;
+        let stretch = choice.at(snapshot);
+        let owner = matching_agent(snapshot, &choice.session, filter, at_ms)?;
+        timeline::stretches(owner, snapshot.captured_at_ms)
+            .any(|(s, ..)| s == stretch)
+            .then_some(choice.session)
+    }
+
+    fn window(&mut self, total: usize, height: usize, picked: Option<usize>) -> Window {
+        if let Some(row) = picked {
+            self.top = self.top.min(row).max((row + 1).saturating_sub(height));
+        }
+        self.top = self.top.min(total.saturating_sub(height));
+        Window {
+            start: self.top,
+            end: (self.top + height).min(total),
+            sticky: None,
+        }
+    }
+
+    pub(super) fn step(&mut self, view: &View<'_>, size: Option<Size>, step: Scroll, demo: bool) {
+        let list = List::of(view);
+        let n = list.rows.len();
+        if n == 0 {
+            *self = Self::default();
+            return;
+        }
+        let height = size.map_or(1, |size| list.height(view, size));
+        let picked = self.locate(view, &list);
+        let win = self.window(n, height, picked);
+        let next = match step {
+            Scroll::Home => 0,
+            Scroll::End => n - 1,
+            Scroll::Down => picked.map_or(win.start, |row| row + 1),
+            Scroll::Up => picked.map_or(win.end - 1, |row| row.saturating_sub(1)),
+            Scroll::PageDown => {
+                self.top += page_step(height);
+                picked.unwrap_or(win.start) + page_step(height)
+            }
+            Scroll::PageUp => {
+                self.top = self.top.saturating_sub(page_step(height));
+                picked
+                    .unwrap_or(win.start)
+                    .saturating_sub(page_step(height))
+            }
+        }
+        .min(n - 1);
+        self.window(n, height, Some(next));
+        let row = &list.rows[next];
+        self.picked = Some(Choice {
+            session: view.s.agents[row.index].id.clone(),
+            stretch: row.stretch,
+            demo_at: demo.then_some(view.s.captured_at_ms),
+        });
+    }
 }
 
 /// Open first, then the most recently observed endings.
@@ -85,20 +186,20 @@ impl List {
             if view.parents_only.contains(&index) {
                 continue;
             }
-            for (kind, from, to, next) in timeline::stretches(&view.s.agents[index], end) {
-                match kind {
-                    Shown::Waiting => {
+            for (stretch, from, to, next) in timeline::stretches(&view.s.agents[index], end) {
+                match stretch.activity {
+                    Activity::Waiting => {
                         waits += 1;
                         if from < to {
                             changes.extend([(from, 1), (to, -1)]);
                         }
                     }
-                    Shown::Suspended => {}
+                    Activity::Suspended => {}
                     _ => continue,
                 }
                 rows.push(Pause {
                     index,
-                    kind,
+                    stretch,
                     duration: to - from,
                     end: match next {
                         None => End::Open,
@@ -118,27 +219,58 @@ impl List {
         }
     }
 
-    pub(super) fn table_lines(&self) -> usize {
+    fn table_lines(&self) -> usize {
         self.rows.len() + 1
     }
 
-    pub(super) fn has_summary(&self) -> bool {
+    fn has_summary(&self) -> bool {
         self.waits > 0
+    }
+
+    /// Also used before the first draw, for example W, Page Down, Enter
+    /// received together.
+    fn height(&self, view: &View<'_>, size: Size) -> usize {
+        let body = panel_body(Rect::new(0, 0, size.width, size.height));
+        let (_, panel) = panel_split(
+            body,
+            view,
+            compact_layout(size),
+            self.table_lines(),
+            self.has_summary(),
+        );
+        let content = panel_rects(panel).1;
+        usize::from(content.height) - header_rows(content, 1 + usize::from(self.has_summary()))
     }
 
     pub(super) fn draw(
         &self,
         buf: &mut Buffer,
-        rect: Rect,
+        body: Rect,
         view: &View<'_>,
         state: &mut UiState,
         ctx: &ViewContext,
+        compact: bool,
     ) {
+        let picked = state.pauses.locate(view, self);
+        if picked.is_none() {
+            state.pauses.picked = None;
+        }
+        let rect = panel_area(
+            buf,
+            body,
+            view,
+            state,
+            ctx,
+            compact,
+            self.table_lines(),
+            self.has_summary(),
+        );
         let t = ctx.theme;
         let filter = state.filter.trim();
         let title = self.title(filter, t);
-        let scroll = &mut state.panel_scroll;
+        let cursor = &mut state.pauses;
         if self.rows.is_empty() {
+            *cursor = Cursor::default();
             let empty = if view.s.generation == 0 {
                 "Collecting…"
             } else if !filter.is_empty() && view.agent_rows == 0 {
@@ -153,7 +285,7 @@ impl List {
                 rect,
                 title,
                 &[Line::styled(empty, t.s(Role::Dim))],
-                scroll,
+                &mut PanelScroll::default(),
                 t,
             );
             return;
@@ -169,10 +301,32 @@ impl List {
             headers.push(self.waiting.summary(width, t));
         }
         headers.push(table.line(None, view, ctx));
-        let (area, win) = scroll_area(buf, rect, title, &headers, self.rows.len(), scroll, t);
+        cursor.has_rows = true;
+        let (area, win) = scroll_area(
+            buf,
+            rect,
+            title,
+            &headers,
+            self.rows.len(),
+            |n, h| cursor.window(n, h, picked),
+            t,
+        );
         for (i, row) in self.rows[win.start..win.end].iter().enumerate() {
             let line = table.line(Some(row), view, ctx);
-            put_line(buf, area.x, area.y + i as u16, width, &line);
+            let y = area.y + i as u16;
+            put_line(buf, area.x, y, width, &line);
+            if picked == Some(win.start + i) {
+                // Use the left inset. Only the narrowest table has none,
+                // and even there a full TIME has a gap after it.
+                let left = area.x.saturating_sub(1).max(rect.x);
+                let x = if buf[(left, y)].symbol() == " " {
+                    left
+                } else {
+                    area.x + table.columns[0].1 as u16
+                };
+                buf.set_style(Rect::new(left, y, area.right() - left, 1), t.selected());
+                buf[(x, y)].set_symbol("›").set_style(t.bold(Role::Bright));
+            }
         }
     }
 
@@ -486,15 +640,16 @@ impl Pause {
         let t = ctx.theme;
         let agent = &view.s.agents[self.index];
         let provider = t.provider_detail(agent.provider);
+        let kind = Shown::from(self.stretch.activity);
         match field {
-            Field::Time => seg(elapsed(self.duration, width), t.bold(self.kind.role())),
-            Field::Kind if width == 1 => seg(self.kind.glyph(), t.s(self.kind.role())),
+            Field::Time => seg(elapsed(self.duration, width), t.bold(kind.role())),
+            Field::Kind if width == 1 => seg(kind.glyph(), t.s(kind.role())),
             Field::Kind => seg(
-                format!("{} {}", self.kind.glyph(), self.kind.label()),
-                t.s(self.kind.role()),
+                format!("{} {}", kind.glyph(), kind.label()),
+                t.s(kind.role()),
             ),
             Field::End => match self.end {
-                End::Open => seg("open", t.bold(self.kind.role())),
+                End::Open => seg("open", t.bold(kind.role())),
                 End::Observed { ago, gap } => {
                     let when = match ago {
                         1..1_000 => "<1s".into(),

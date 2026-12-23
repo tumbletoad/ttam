@@ -3,6 +3,7 @@
 //! the tokens it wrote.
 
 use super::*;
+use ttam_core::model::Stretch;
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
 /// The shortest strip beside the totals, and the longest without them.
@@ -46,7 +47,7 @@ fn mark(shown: Shown) -> &'static str {
 pub(super) fn stretches(
     agent: &Agent,
     end: u64,
-) -> impl Iterator<Item = (Shown, u64, u64, Option<Activity>)> + '_ {
+) -> impl Iterator<Item = (Stretch, u64, u64, Option<Activity>)> + '_ {
     let start = end.saturating_sub(HOUR_MS);
     let ends = agent.timeline.iter().skip(1).map(Some);
     agent
@@ -57,7 +58,7 @@ pub(super) fn stretches(
             let from = stretch.since_ms.max(start);
             let to = next.map_or(end, |stretch| stretch.since_ms.min(end));
             (from < to || (next.is_none() && from == to)).then_some((
-                Shown::from(stretch.activity),
+                *stretch,
                 from,
                 to,
                 next.map(|stretch| stretch.activity),
@@ -68,7 +69,7 @@ pub(super) fn stretches(
 /// A row that the table shows quiet is so from its last sign of life on.
 fn hour(agent: &Agent, shown: Shown, end: u64) -> Vec<(Shown, u64, u64)> {
     let mut hour: Vec<_> = stretches(agent, end)
-        .map(|(state, from, to, _)| (state, from, to))
+        .map(|(stretch, from, to, _)| (Shown::from(stretch.activity), from, to))
         .collect();
     if shown == Shown::Quiet
         && let Some((shown, from, to)) = hour.pop()

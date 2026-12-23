@@ -5,4 +5,4 @@
 │    5m ◆  26m ttam-ui         │
 │    5m ◆  47m ttam-ui         │
 ╰ Tab events ──────────────────╯
- q quit  Esc back  ? help       
+ q quit  ↑↓ pick  Esc back      
