@@ -30,7 +30,6 @@ ring.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sysinfo.workspace = true
 time.workspace = true
 ureq.workspace = true
 zeroize.workspace = true
@@ -39,9 +38,10 @@ tempfile = { workspace = true, optional = true }
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 signal-hook.workspace = true
+sysinfo.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Wdk_Storage_FileSystem", "Wdk_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_Threading", "Win32_UI_Shell"] }
+windows-sys = { workspace = true, features = ["Wdk_Storage_FileSystem", "Wdk_System_SystemInformation", "Wdk_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Shell"] }
 
 [dev-dependencies]
 ttam-core = { path = ".", features = ["test-support"] }

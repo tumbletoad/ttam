@@ -210,7 +210,7 @@ impl Collector {
         let mut snapshot = Snapshot::empty();
         self.generation += 1;
         snapshot.generation = self.generation;
-        snapshot.host = sysinfo::System::host_name().unwrap_or_else(|_| "unknown host".into());
+        snapshot.host = crate::platform::host_name().unwrap_or_else(|| "unknown host".into());
         #[cfg(target_os = "linux")]
         {
             snapshot.load_average = sysinfo::System::load_average()
