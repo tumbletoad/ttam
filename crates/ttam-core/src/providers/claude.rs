@@ -240,7 +240,6 @@ struct HeaderMemo {
     file: FileIdentity,
     len: u64,
     modified: Option<std::time::SystemTime>,
-    tail: ConsumedTail,
     outcome: HeaderOutcome,
     seen: u64,
 }
@@ -251,6 +250,7 @@ enum HeaderOutcome {
         session: Option<String>,
         agent: Option<String>,
         parent: Option<String>,
+        tail: ConsumedTail,
     },
     /// Can never yield identity until the file is replaced.
     Never,
@@ -1209,12 +1209,7 @@ impl ClaudeCollector {
             && let Some(memo) = self.headers.remove(path)
             && stream.identity.is_none()
         {
-            if budget.remaining < memo.tail.bytes.len() {
-                self.headers.insert(path.to_owned(), memo);
-                warn(out, NOT_READ_BUDGET);
-                return StreamData::default();
-            }
-            stream.restore_header(memo);
+            stream.restore_header(memo, budget.remaining);
         }
         let allowance = budget.remaining.min(match kind {
             StreamKind::Journal => JOURNAL_READ_BYTES,
@@ -3341,6 +3336,7 @@ impl Stream {
                 session: self.state.session.clone(),
                 agent: self.state.agent_id.clone(),
                 parent: self.state.parent_agent_id.clone(),
+                tail: self.tail.clone(),
             }
         } else if self.identity_unknown {
             HeaderOutcome::Never
@@ -3351,23 +3347,28 @@ impl Stream {
             file: self.identity?,
             len: self.previous_len,
             modified: self.modified,
-            tail: self.tail.clone(),
             outcome,
             seen: generation,
         })
     }
-    fn restore_header(&mut self, memo: HeaderMemo) {
+    fn restore_header(&mut self, memo: HeaderMemo, remaining: usize) {
         self.identity = Some(memo.file);
         self.previous_len = memo.len;
         self.modified = memo.modified;
-        self.tail = memo.tail;
         match memo.outcome {
             HeaderOutcome::Found {
                 at,
                 session,
                 agent,
                 parent,
+                tail,
             } => {
+                // Without a checkable tail, use the independent header
+                // allowance. A child can have no share left for activity.
+                if tail.bytes.is_empty() || remaining < tail.bytes.len() {
+                    return;
+                }
+                self.tail = tail;
                 self.state.first_at = Some(at);
                 self.state.session = session;
                 self.state.agent_id = agent;
