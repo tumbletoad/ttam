@@ -539,9 +539,9 @@ fn ctrl_break_ends_the_view_and_gives_the_terminal_back() {
         .spawn()
         .unwrap();
     let until = Instant::now() + Duration::from_secs(20);
-    let drawn = |(mode, height, title): &(u32, i16, String)| {
-        *mode != before.0 && *height != before.1 && *title != before.2
-    };
+    // The title comes after raw mode and the alternate screen. The height says
+    // nothing here: a console's buffer can be as high as its window.
+    let drawn = |(mode, _, title): &(u32, i16, String)| *mode != before.0 && *title != before.2;
     while !drawn(&state()) && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));
     }
