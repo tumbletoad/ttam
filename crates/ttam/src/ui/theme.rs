@@ -1,6 +1,7 @@
 //! The colours: palettes, roles and what a page shares of them.
 
-use super::*;
+use ratatui::style::{Color, Modifier, Style};
+use ttam_core::model::Provider;
 
 /// The color palette, chosen once at startup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

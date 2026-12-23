@@ -1,7 +1,16 @@
 //! The view model: the grouped tree of rows, their display states and who owns a
 //! resource.
 
-use super::*;
+use super::{
+    QUIET_AFTER_MS,
+    plain::lasted,
+    table::model_text,
+    text::{plural, surface_text, tool_label},
+    theme::Role,
+    tree::{self, AgentRow},
+};
+use std::collections::{HashMap, HashSet};
+use ttam_core::model::{Activity, Agent, Liveness, ProcessKey, Provider, ResourceUsage, Snapshot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Shown {

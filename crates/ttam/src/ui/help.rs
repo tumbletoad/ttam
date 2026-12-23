@@ -1,6 +1,20 @@
 //! The help.
 
-use super::*;
+use super::{
+    PRODUCT_NAME, ViewContext,
+    dashboard::card_title,
+    panels::{ScrollTitle, draw_scroll_panel, panel_rects},
+    state::UiState,
+    text::{Align, fit, seg, wrap},
+    theme::Role,
+    view::Shown,
+};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    text::{Line, Span},
+};
+use serde::Serialize;
 
 pub(super) enum HelpEntry {
     /// Text across the whole width, without a key.

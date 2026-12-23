@@ -1,9 +1,28 @@
 //! The resource panel ranks processes, including helpers. It uses the
 //! unfiltered snapshot, just as the summary above the table does.
 
-use super::{project::Folders, *};
-use std::cmp::Ordering;
-use ttam_core::model::Helper;
+use super::{
+    ViewContext,
+    dashboard::card_title,
+    panels::{ScrollTitle, draw_scroll_panel, panel_table_width, scroll_area},
+    plain::lasted,
+    project::Folders,
+    state::PanelScroll,
+    table::{cpu_role, meter_in},
+    text::{
+        Align, Seg, bytes, clean, cpu_text, fit, plural, put_line, scaled_sparkline, seg,
+        state_age, surface_text, total_cpu, tw, whole_percent, width_of,
+    },
+    theme::{Role, Theme},
+    view::{Host, Shown, View},
+};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    text::{Line, Span},
+};
+use std::{cmp::Ordering, collections::HashMap};
+use ttam_core::model::{Agent, Helper, ProcessKey, Provider, Snapshot};
 
 const READINGS: usize = 12;
 

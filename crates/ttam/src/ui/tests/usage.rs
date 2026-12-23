@@ -1511,3 +1511,38 @@ fn an_age_over_a_day_shows_whole() {
     );
     assert!(t.contains(" 1d12h  ▲ "), "{t}");
 }
+
+/// The collector asks for account usage only while the last frame drew
+/// some: nobody sees the answer otherwise.
+#[test]
+fn a_frame_says_whether_it_drew_account_usage() {
+    let s = demo();
+    let drawn = |keys: &[KeyCode], w: u16, h: u16| {
+        let mut state = UiState::new();
+        for &code in keys {
+            key(&mut state, &s, code);
+        }
+        render(&s, &mut state, w, h);
+        state.usage_drawn
+    };
+    let p = KeyCode::Char('p');
+    // Without sessions there is no group line, so only PLAN shows usage.
+    let mut accounts_only = demo();
+    accounts_only.agents.clear();
+    let mut state = UiState::new();
+    render(&accounts_only, &mut state, 160, 40);
+    assert!(state.usage_drawn, "PLAN");
+    assert!(drawn(&[p], 160, 40), "a group line with usage");
+    assert!(
+        !drawn(&[p], 50, 40),
+        "PLAN hidden, no group line with usage"
+    );
+    assert!(drawn(&[KeyCode::Char('U')], 40, 12), "USAGE alone");
+    assert!(!drawn(&[KeyCode::Char('s')], 160, 40), "the settings page");
+    assert!(!drawn(&[KeyCode::Char('?')], 160, 40), "help over the view");
+    assert!(!drawn(&[], 19, 40), "below the minimum size");
+    // The first pass asks as if its usage were shown.
+    let mut state = UiState::new();
+    render(&Snapshot::empty(), &mut state, 160, 40);
+    assert!(state.usage_drawn, "before the first collection");
+}

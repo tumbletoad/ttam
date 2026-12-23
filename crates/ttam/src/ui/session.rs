@@ -1,6 +1,25 @@
 //! What DETAILS says of a session, and its card.
 
-use super::*;
+use super::{
+    ViewContext,
+    dashboard::{bottom_note, card_block, card_inner, card_title},
+    plain::{lasted, state_text},
+    state::UiState,
+    text::{
+        Align, Seg, age, bytes, clean, context_details, cpu_text, fit, out_tokens, plural,
+        put_line, seg, short_path, surface_label, take_width, tokens, tool_label, truncate, tw,
+        wrap,
+    },
+    theme::{Role, Theme},
+    view::{Owned, Shown, View},
+};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    text::{Line, Span},
+    widgets::Widget,
+};
+use ttam_core::model::Liveness;
 
 pub(super) struct Field {
     pub(super) label: &'static str,

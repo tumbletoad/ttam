@@ -1,6 +1,23 @@
 //! Text in terminal cells: widths, cuts, wraps and the short forms of figures.
 
-use super::*;
+use super::{
+    SPARK, SPINNER, ViewContext,
+    dashboard::draw,
+    state::UiState,
+    table::table_tokens,
+    theme::{Role, Theme},
+};
+use anyhow::Result;
+use ratatui::{
+    Terminal,
+    backend::Backend,
+    buffer::{Buffer, Cell, CellWidth},
+    style::Style,
+    text::{Line, Span},
+};
+use std::time::Instant;
+use ttam_core::model::{Agent, Provider, Snapshot};
+use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) fn clock(at_ms: u64, offset_s: i32) -> String {
     let seconds = ((at_ms / 1000) as i64 + i64::from(offset_s)).rem_euclid(86_400);

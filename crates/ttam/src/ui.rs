@@ -4,45 +4,21 @@
 //! [`Snapshot`]. The interactive loop, the review exports in [`export`] and the
 //! golden-frame tests all draw through the same `draw` function.
 
-use crate::config::{LayoutSettings, Pane, Panes};
-use anyhow::{Context as _, Result};
-use crossterm::{
-    cursor::{Hide, Show},
-    event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
-    execute,
-    terminal::{
-        ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
-    },
-};
-use ratatui::{
-    Terminal,
-    backend::{Backend, CrosstermBackend},
-    buffer::{Buffer, Cell, CellWidth},
-    layout::{Rect, Size},
-    style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, Widget},
-};
-use serde::Serialize;
+use crate::config::LayoutSettings;
+use anyhow::Result;
+use ratatui::{Terminal, backend::CrosstermBackend};
 use std::{
-    collections::{HashMap, HashSet},
     io::{self, IsTerminal, Write},
-    panic::{self, AssertUnwindSafe, PanicHookInfo},
+    panic::{self, AssertUnwindSafe},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     time::{Duration, Instant},
 };
 use ttam_core::collector::LatestSnapshot;
-use ttam_core::model::{
-    AccountUsage, Activity, Agent, Diagnostic, EventKind, Liveness, PerProvider, Period,
-    ProcessKey, Provider, ResourceUsage, Severity, Snapshot, Unusable, UsageWindow, WindowKind,
-    now_ms, same_scope,
-};
+use ttam_core::model::{PerProvider, Provider, Snapshot, now_ms};
 use ttam_core::platform::Stop;
-use unicode_segmentation::UnicodeSegmentation;
 
 mod blocks;
 mod cards;
@@ -77,61 +53,21 @@ mod tree;
 mod view;
 #[cfg(test)]
 mod web_cells;
-use cards::{
-    coverage_detail_lines, coverage_label, coverage_title, draw_coverage_card, draw_events_card,
-    draw_helpers_card, event_lines, event_segs, interval_text, sorted_events,
-};
-#[cfg(test)]
-use columns::COLUMN_ORDER;
-use columns::{Col, ColumnPlan, CtxMode, StateMode, ctx_width, plan_columns};
-use dashboard::{
-    bottom_note, card_block, card_inner, card_title, compact_layout, draw, key_note, noted,
-    panel_body,
-};
 use detect::{Detected, apply_theme, detect_palette, local_offset_seconds};
-use footer::draw_footer;
 pub(crate) use help::Legend;
-use help::draw_help;
-use kill::{draw_kill, kill_layout};
-use panels::{
-    ScrollTitle, draw_panel, draw_scroll_panel, panel_area, panel_rects, panel_table_width,
-    scroll_area,
-};
 pub use plain::format_once;
-use plain::{lasted, state_text};
 pub use plan::format_usage;
-use plan::{Form, GroupUsage, accounts, source_name, usage_detail_lines};
-use session::{
-    DetailsCard, LABEL_W, Section, detail_sections, field, header_rows, panel_split, wrapped_field,
-};
 use settings::SettingsPage;
 pub use settings::SettingsSource;
-use state::{
-    Exposure, InputResult, KeyContext, KillDialog, Panel, PanelScroll, Scroll, UiState, minimum,
-    page_step, pane_title,
-};
-use summary::{bar_margin, draw_summary, short_status};
-use table::{
-    Window, agent_name_text, cpu_role, draw_table, empty_track, meter, meter_in, model_text,
-    scroll_note, severity, table_tokens,
-};
-#[cfg(any(windows, test))]
+use state::{InputResult, KeyContext, KillDialog, UiState};
+#[cfg(windows)]
 use terminal::title_text;
 use terminal::{Input, TerminalGuard, snapshot_version};
 pub(crate) use text::age;
-use text::{
-    AGE_MIN, Align, ContextForm, Seg, Spinner, age_cells, bytes, clean, clock, context_counts,
-    context_details, context_share, cpu_text, cut_middle, cut_path, draw_whole, fit, group_title,
-    grouped_digits, no_sessions, out_tokens, percent, plural, project_of, put, put_line,
-    scaled_sparkline, seg, short_effort, short_model, short_path, sparkline, spinner,
-    spinner_phase, state_age, surface_label, surface_text, take_width, take_width_end, tokens,
-    tool_label, total_cpu, truncate, turn, tw, whole_percent, width_of, wrap, wrap_words,
-};
+use text::{clean, draw_whole, turn};
 pub use theme::Palette;
+use theme::Theme;
 pub(crate) use theme::web_theme_css;
-use theme::{Ground, Role, Theme};
-use tree::{AgentRow, tree_prefix};
-use view::{GroupRow, Host, Owned, Row, Shown, View, matches_filter, matching_agent};
 
 const FRAME_TIME: Duration = Duration::from_millis(100);
 /// The product's name, in plain output and the help title.

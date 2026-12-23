@@ -6,14 +6,34 @@
 //! forms. The page's tests format the same snapshots and must write the same
 //! text in the same roles. Refresh with `TTAM_BLESS=1 cargo test web_cells`.
 
-use super::cards::{coverage_items, helper_segs};
-use super::plan::{Account, credit_balance};
-use super::summary::summary;
-use super::table::{Piece, cell, column_header, group_heading, host_line};
-use super::text::gw;
-use super::*;
+use super::{
+    EVENTS_MAX, LiveUsage, QUIET_AFTER_MS, Versions, ViewContext, blocks,
+    cards::{coverage_items, coverage_title, event_segs, helper_segs, sorted_events},
+    columns::{COLUMN_ORDER, Col, ColumnPlan, CtxMode, plan_columns},
+    dashboard::card_title,
+    export, pauses,
+    plan::{self, Account, GroupUsage, accounts, credit_balance},
+    resources,
+    session::detail_sections,
+    stale_after,
+    summary::summary,
+    table::{Piece, cell, column_header, group_heading, host_line},
+    text::{
+        Align, Seg, age, bytes, clean, cpu_text, gw, no_sessions, out_tokens, percent, seg,
+        short_path, tokens, truncate, tw,
+    },
+    theme::{Palette, Role, Theme},
+    timeline,
+    view::{Row, Shown, View},
+};
+use ratatui::style::Modifier;
 use serde_json::{Value, json};
+use std::{collections::HashMap, panic, time::Duration};
 use ttam_core::demo::{FROZEN_NOW_MS as NOW, HOME, snapshot_at, wide_at};
+use ttam_core::model::{
+    AccountUsage, Activity, Agent, EventKind, Liveness, ProcessKey, Provider, ResourceUsage,
+    Snapshot, UsageWindow,
+};
 
 const FIXTURE: &str = "crates/ttam/tests/fixtures/web/cells.json";
 /// Wider than any table the export draws, so no cell is cut.
