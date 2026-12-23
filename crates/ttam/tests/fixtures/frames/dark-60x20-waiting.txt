@@ -17,4 +17,4 @@
  │ ⠦ working     API documentation       121k  30%    14s │ 
  │ ⠋ working     └─ explorer · Map e…     33k   8%    16s │ 
  ╰───────────────────────────────────────── 1–14 of 21 ↓ ─╯ 
-  q quit  ↑↓ select  w waiting  / filter  ? help   ◐ 2 gaps 
+  q quit  ↑↓ select  / filter  E events  ? help   ◐ 2 gaps  

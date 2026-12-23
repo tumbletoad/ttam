@@ -3902,7 +3902,8 @@ fn draw_footer(
     /// The rank of a key that shows only beside every other key and the whole
     /// status.
     const WITH_ROOM: u8 = 0;
-    // (key, label, keep rank: lower drops first, u8::MAX stays)
+    // (key, label, keep rank: lower drops first, of equals the first, and
+    // u8::MAX stays)
     let mut keys: Vec<(String, String, u8)> = Vec::new();
     let mut resource_hint = None;
     let mut timeline_hint = None;
@@ -4006,7 +4007,10 @@ fn draw_footer(
             keys.push(("↑↓".into(), "select".into(), 9));
         }
         if view.waiting().next().is_some() {
-            keys.push(("w".into(), "waiting".into(), 8));
+            // Before `E events`, which ranks the same, and shorter than the
+            // keys that go before it: where it does not fit, none of them
+            // would have.
+            keys.push(("w".into(), "waiting".into(), 6));
         }
         keys.push(("/".into(), "filter".into(), 8));
         if !state.filter.is_empty() || state.selected_id.is_some() {
@@ -11290,7 +11294,7 @@ mod tests {
     fn the_footer_names_w_while_a_session_waits() {
         let s = demo();
         for (w, h, keys) in [
-            (60, 20, "/ filter ? help"),
+            (68, 20, "/ filter E events ? help"),
             (80, 24, "/ filter E events s settings ? help"),
             (80, 12, "/ filter E events s settings ? help"),
             (100, 24, "/ filter E events u usage s settings ? help"),
@@ -11304,6 +11308,53 @@ mod tests {
             let words: Vec<&str> = footer.split_whitespace().collect();
             let expected = format!("q quit ↑↓ select w waiting {keys} ◐ 2 gaps");
             assert_eq!(words.join(" "), expected, "{w}x{h}");
+        }
+    }
+
+    /// No key goes for a `w` that is not there, and none goes again in a
+    /// wider window.
+    #[test]
+    fn w_takes_no_key_off_the_footer_without_showing() {
+        let (mut waits, mut none) = (demo(), demo_without_waits());
+        for gaps in [0, 1, 2, 10] {
+            for s in [&mut waits, &mut none] {
+                s.diagnostics = vec![Diagnostic::warning("codex", "A gap."); gaps];
+            }
+            for (chosen, h) in [(false, 12), (false, 24), (true, 24)] {
+                let footer = |s: &Snapshot, w| {
+                    let mut state = UiState::new();
+                    if chosen {
+                        select(&mut state, s, "Garden planner");
+                    }
+                    lines(&render(s, &mut state, w, h)).pop().unwrap()
+                };
+                let mut shown: Vec<&str> = Vec::new();
+                for w in 20..=240 {
+                    let line = footer(&waits, w);
+                    if !line.contains("waiting") {
+                        assert_eq!(line, footer(&none, w), "{gaps} gaps, {w}x{h}");
+                    }
+                    let labels = [
+                        "select",
+                        "waiting",
+                        "filter",
+                        "clear",
+                        "open",
+                        "kill",
+                        "panes",
+                        "events",
+                        "timeline",
+                        "resources",
+                        "usage",
+                        "settings",
+                    ];
+                    let now: Vec<_> = labels.into_iter().filter(|l| line.contains(l)).collect();
+                    let gone = shown.iter().find(|label| !now.contains(label));
+                    assert_eq!(gone, None, "{gaps} gaps, {w}x{h}: {line}");
+                    shown = now;
+                }
+                assert!(shown.contains(&"waiting"));
+            }
         }
     }
 
