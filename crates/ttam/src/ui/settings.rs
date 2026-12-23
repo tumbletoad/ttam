@@ -643,10 +643,7 @@ impl UiState {
         }
         match key.code {
             KeyCode::Char('q') => return InputResult::Quit,
-            KeyCode::Char('?') => {
-                self.help = true;
-                self.help_scroll = 0;
-            }
+            KeyCode::Char('?') => self.open_help(),
             KeyCode::Esc | KeyCode::Char('s') => {
                 page.open = false;
                 page.status = None;

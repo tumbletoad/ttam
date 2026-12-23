@@ -10,7 +10,7 @@
  │ evidence  open presence lock and exact process start identity (synthetic)                      │ 
  │                                                                                                │ 
  │ ACTIVITY                                                                                       │ 
- │ state     idle                                                                                 │ 
+ │ state     idle for 6m                                                                          │ 
  │ source    agy summary status "CASCADE_RUN_STATUS_IDLE", not_fully_idle 0, killed 0; newest     │ 
  │           step done                                                                            │ 
  │ last      6m ago · run_command                                                                 │ 

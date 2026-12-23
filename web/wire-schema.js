@@ -374,6 +374,7 @@ export const documents = {
           "shared_with",
           "activity",
           "activity_source",
+          "activity_since_ms",
           "evidence",
           "project",
           "surface",
@@ -447,6 +448,9 @@ export const documents = {
           },
           "activity_source": {
             "type": "string"
+          },
+          "activity_since_ms": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableSafeUInt"
           },
           "evidence": {
             "type": "string"
@@ -1033,6 +1037,7 @@ export const documents = {
           "quiet_after_ms",
           "home",
           "live_usage",
+          "legend",
           "providers",
           "graceful"
         ],
@@ -1056,7 +1061,10 @@ export const documents = {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableString"
           },
           "live_usage": {
-            "$ref": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json#/$defs/LiveUsage"
+            "type": "string"
+          },
+          "legend": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json#/$defs/Legend"
           },
           "providers": {
             "type": "array",
@@ -1084,21 +1092,62 @@ export const documents = {
           }
         }
       },
-      "LiveUsage": {
+      "Legend": {
         "type": "object",
         "required": [
-          "on",
-          "enabled"
+          "states",
+          "terms"
         ],
         "properties": {
-          "on": {
-            "type": "boolean"
-          },
-          "enabled": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "boolean"
+          "states": {
+            "type": "array",
+            "items": {
+              "$ref": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json#/$defs/LegendState"
             }
+          },
+          "terms": {
+            "type": "array",
+            "items": {
+              "$ref": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json#/$defs/LegendTerm"
+            }
+          }
+        }
+      },
+      "LegendState": {
+        "type": "object",
+        "required": [
+          "mark",
+          "word",
+          "role",
+          "text"
+        ],
+        "properties": {
+          "mark": {
+            "type": "string"
+          },
+          "word": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "LegendTerm": {
+        "type": "object",
+        "required": [
+          "term",
+          "text"
+        ],
+        "properties": {
+          "term": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
           }
         }
       },
@@ -1315,7 +1364,9 @@ export const refs = {
   "ErrorLine": "https://github.com/tumbletoad/ttam/raw/main/schemas/lines-v8.schema.json#/$defs/ErrorLine",
   "Setup": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json#/$defs/Setup",
   "Waiting": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json#/$defs/Waiting",
-  "LiveUsage": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json#/$defs/LiveUsage",
+  "Legend": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json#/$defs/Legend",
+  "LegendState": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json#/$defs/LegendState",
+  "LegendTerm": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json#/$defs/LegendTerm",
   "ProviderInfo": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json#/$defs/ProviderInfo",
   "EndAsk": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json#/$defs/EndAsk",
   "EndOfferAnswer": "https://github.com/tumbletoad/ttam/raw/main/web/api.schema.json#/$defs/EndOfferAnswer",

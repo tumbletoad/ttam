@@ -23,6 +23,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, Widget},
 };
+use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
     io::{self, IsTerminal, Write},
@@ -105,6 +106,8 @@ pub struct LiveUsage {
     /// Provider programs are off for every provider: `--no-usage-programs` or
     /// `[usage] programs = false`.
     pub no_programs: bool,
+    /// The demo, which has no account to ask, whatever is turned on.
+    pub demo: bool,
 }
 
 /// What keeps a provider from being asked for its usage.
@@ -117,7 +120,7 @@ pub enum Off {
 }
 
 impl LiveUsage {
-    pub fn of(config: &crate::config::Config) -> Self {
+    pub fn of(config: &crate::config::Config, demo: bool) -> Self {
         let settings = &config.settings;
         Self {
             on: settings.live_usage == Some(true),
@@ -133,6 +136,7 @@ impl LiveUsage {
             }),
             no_requests: !settings.requests,
             no_programs: !settings.programs,
+            demo,
         }
     }
 
@@ -190,8 +194,11 @@ impl LiveUsage {
         switches
     }
 
-    /// How to turn queries on while none runs.
+    /// How to turn queries on while none runs, or that the demo never asks.
     fn off_hint(self) -> String {
+        if self.demo {
+            return "the demo has no account to ask".into();
+        }
         let master = "remove --no-live-usage or [usage] live = false";
         let removed = |conjunction| {
             let mut removed: Vec<String> = self
@@ -214,6 +221,29 @@ impl LiveUsage {
             (false, true) => format!("{master}, and {}", removed("or")),
             (true, _) => format!("remove {}", removed("and")),
         }
+    }
+
+    /// Whether live usage is on, whose account it asks for in the view's
+    /// words `asks`, and what turns off the rest.
+    fn said(self, asks: &str) -> String {
+        if !self.any() {
+            return format!("off: {}", self.off_hint());
+        }
+        let queried: Vec<&str> = Provider::ALL
+            .into_iter()
+            .filter(|&p| self.queried(p))
+            .map(Provider::label)
+            .collect();
+        format!(
+            "on: {asks}private {} account queries (no model calls){}",
+            ttam_core::providers::sentence(&queried, "and"),
+            self.off_note()
+        )
+    }
+
+    /// [`Self::said`] of a view that asks on its own.
+    pub(crate) fn page_text(self) -> String {
+        self.said("")
     }
 
     /// The providers not asked while another is, and what keeps each from
@@ -537,7 +567,9 @@ fn event_loop(
     let mut input = Input::start()?;
     while !stop.load(Ordering::Acquire) {
         let now = Instant::now();
-        if now.duration_since(last_read) >= FRAME_TIME {
+        // A confirmation can arrive between frames. Use the latest published
+        // pass for it even if the next screen refresh is not due.
+        if state.kill_request.is_some() || now.duration_since(last_read) >= FRAME_TIME {
             if let Some(fresh) = fresh(shared, &current)? {
                 current = fresh;
                 state.reconcile(&current, now_ms());
@@ -559,6 +591,7 @@ fn event_loop(
             dirty = true;
         }
         if state.start_kill_request(
+            &current,
             crate::confirm::spawn,
             ttam_core::kill::execute,
             &kill_done,
@@ -1564,6 +1597,77 @@ enum Panel {
     Coverage,
 }
 
+fn page_step(height: usize) -> usize {
+    height.saturating_sub(1).max(1)
+}
+
+#[derive(Debug)]
+enum Scroll {
+    Home,
+    End,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+}
+
+#[derive(Debug, Default)]
+struct PanelScroll {
+    shown: Option<Window>,
+    pending: Vec<Scroll>,
+}
+
+impl PanelScroll {
+    fn key(&mut self, code: KeyCode) -> bool {
+        let step = match code {
+            KeyCode::Up | KeyCode::Char('k') => Scroll::Up,
+            KeyCode::Down | KeyCode::Char('j') => Scroll::Down,
+            KeyCode::PageUp => Scroll::PageUp,
+            KeyCode::PageDown => Scroll::PageDown,
+            KeyCode::Home => Scroll::Home,
+            KeyCode::End => Scroll::End,
+            _ => return false,
+        };
+        if matches!(step, Scroll::Home | Scroll::End) {
+            self.pending.clear();
+        }
+        // Drop further repeats until a draw, even while the screen is too
+        // small for the panel. Home and End always replace the queue.
+        if self.pending.len() < 64 {
+            self.pending.push(step);
+        }
+        true
+    }
+
+    // Keep one line in common across a resize. Page Down starts with
+    // the last line the reader saw. Page Up ends with the first.
+    fn window(&mut self, total: usize, height: usize) -> Window {
+        let last = total.saturating_sub(height);
+        let mut start = self.shown.map_or(0, |w| w.start);
+        let mut previous = self.shown.map_or(height, |w| w.end - w.start);
+        for step in self.pending.drain(..) {
+            start = match step {
+                Scroll::Home => 0,
+                Scroll::End => last,
+                Scroll::Up => start.saturating_sub(1),
+                Scroll::Down => start + 1,
+                Scroll::PageUp => start.saturating_sub(page_step(height)),
+                Scroll::PageDown => start + page_step(previous),
+            }
+            .min(last);
+            previous = height;
+        }
+        let start = start.min(last);
+        let window = Window {
+            sticky: None,
+            start,
+            end: (start + height).min(total),
+        };
+        self.shown = Some(window);
+        window
+    }
+}
+
 #[derive(Debug, Default)]
 struct UiState {
     /// The selected session. Nothing is selected at start. The dashboard
@@ -1590,9 +1694,9 @@ struct UiState {
     /// The spinners that the last frame shows.
     spinners: Vec<Spinner>,
     help: bool,
-    help_scroll: usize,
+    help_scroll: PanelScroll,
     panel: Panel,
-    panel_scroll: usize,
+    panel_scroll: PanelScroll,
     /// First visible table row (group rows count).
     offset: usize,
     /// Visible table data lines in the last frame.
@@ -1664,6 +1768,10 @@ impl UiState {
     fn select(&mut self, id: Option<String>) {
         if self.selected_id.is_none() && id.is_some() {
             self.fit_check = Some(Pane::Details);
+        } else if id.is_none() {
+            self.fit_check.take_if(|pane| *pane == Pane::Details);
+            self.pane_hint
+                .take_if(|(pane, _, _)| *pane == Pane::Details);
         }
         self.selected_id = id;
     }
@@ -1707,6 +1815,7 @@ impl UiState {
     /// Whether the view changed.
     fn start_kill_request(
         &mut self,
+        snapshot: &Snapshot,
         spawn: crate::confirm::Spawn,
         act: fn(&ttam_core::kill::Target, Stop) -> ttam_core::platform::TerminateReport,
         done: &std::sync::mpsc::Sender<(String, bool)>,
@@ -1717,7 +1826,7 @@ impl UiState {
         };
         if self.kill_running {
             self.message = Some((crate::confirm::BUSY.into(), at_ms + 5_000, Role::Yellow));
-        } else {
+        } else if self.check_kill(&dialog, snapshot, at_ms) {
             match start_kill(spawn, act, dialog, done.clone()) {
                 Ok(()) => self.kill_running = true,
                 Err(text) => self.message = Some((text, at_ms + 10_000, Role::Red)),
@@ -1774,49 +1883,63 @@ impl UiState {
     }
 
     fn page(&self) -> isize {
-        self.viewport.saturating_sub(1).max(1) as isize
+        page_step(self.viewport) as isize
+    }
+
+    fn reconcile_selection(&mut self, snapshot: &Snapshot, at_ms: u64) {
+        let Some(id) = &self.selected_id else { return };
+        let selected = snapshot.agents.iter().find(|a| &a.id == id);
+        let query = self.filter.trim().to_lowercase();
+        if selected
+            .is_some_and(|a| query.is_empty() || matches_filter(a, Shown::of(a, at_ms), &query))
+        {
+            return;
+        }
+        self.select(None);
+        if self.panel == Panel::Details {
+            self.panel = Panel::None;
+        }
     }
 
     fn reconcile(&mut self, snapshot: &Snapshot, at_ms: u64) {
-        if let Some(id) = &self.selected_id {
-            let view = View::build(snapshot, &self.filter, at_ms);
-            if !view
-                .agent_ids()
-                .iter()
-                .any(|(_, candidate)| candidate == id)
-            {
-                self.selected_id = None;
-                if self.panel == Panel::Details {
-                    self.panel = Panel::None;
-                }
-            }
-        }
-        if let Some(dialog) = self.kill.take() {
-            // The dialog stays open only while the same row still resolves
-            // to the same process.
-            let lineage = self.lineage.get().map_or(&[][..], Vec::as_slice);
-            let why = match ttam_core::kill::check_row(snapshot, &dialog.target.row_id, lineage) {
-                Ok(target) if target.process == dialog.target.process => {
-                    self.kill = Some(KillDialog { target, ..dialog });
-                    return;
-                }
-                Ok(_) => "its process changed".to_owned(),
-                Err(ttam_core::kill::Refusal::NoMatch(_)) => {
-                    crate::confirm::unobserved(snapshot, &dialog.target)
-                }
-                Err(refusal) => refusal.brief(),
-            };
-            self.kill_shown = None;
-            self.message = Some((
-                crate::confirm::cancelled(Some(&why)),
-                at_ms + 8_000,
-                Role::Yellow,
-            ));
+        self.reconcile_selection(snapshot, at_ms);
+        if let Some(dialog) = self.kill.take()
+            && self.check_kill(&dialog, snapshot, at_ms)
+        {
+            self.kill = Some(dialog);
         }
     }
 
+    /// Keep the offer fixed from the first frame through dispatch. A change
+    /// can arrive after y, when the dialog is no longer open.
+    fn check_kill(&mut self, dialog: &KillDialog, snapshot: &Snapshot, at_ms: u64) -> bool {
+        let offered = &dialog.target;
+        let now = self
+            .lineage
+            .get()
+            .ok_or(crate::confirm::NO_LINEAGE)
+            .and_then(|lineage| ttam_core::kill::check_row(snapshot, &offered.row_id, lineage));
+        let why = match now {
+            Ok(target) if crate::confirm::same_offer(offered, &target) => return true,
+            Ok(target) if target.process != offered.process => "its process changed".into(),
+            Ok(_) => "the session details changed".into(),
+            Err(ttam_core::kill::Refusal::NoMatch(_)) => {
+                crate::confirm::unobserved(snapshot, offered)
+            }
+            Err(refusal) => refusal.brief(),
+        };
+        self.kill_shown = None;
+        self.message = Some((
+            crate::confirm::cancelled(Some(&why)),
+            at_ms + 8_000,
+            Role::Yellow,
+        ));
+        false
+    }
+
     fn step(&mut self, snapshot: &Snapshot, delta: isize, at_ms: u64) {
-        let ids = View::build(snapshot, &self.filter, at_ms).agent_ids();
+        let view = View::build(snapshot, &self.filter, at_ms);
+        let ids: Vec<_> = view.selectable().collect();
         if ids.is_empty() {
             self.select(None);
             return;
@@ -1824,9 +1947,22 @@ impl UiState {
         let current = self
             .selected_id
             .as_ref()
-            .and_then(|id| ids.iter().position(|(_, candidate)| candidate == id));
+            .and_then(|id| ids.iter().position(|&(_, candidate)| candidate == id));
         let next = match current {
-            Some(index) => index.saturating_add_signed(delta).min(ids.len() - 1),
+            Some(index) => {
+                // Page distances count screen rows, including context parents
+                // and group headings. Stop on the last match within reach,
+                // or the very next match if the interval is all context.
+                let target = ids[index].0.saturating_add_signed(delta);
+                if delta > 0 {
+                    ids.partition_point(|&(row, _)| row <= target)
+                        .saturating_sub(1)
+                        .max((index + 1).min(ids.len() - 1))
+                } else {
+                    ids.partition_point(|&(row, _)| row < target)
+                        .min(index.saturating_sub(1))
+                }
+            }
             None if delta >= 0 => ids
                 .iter()
                 .position(|(row, _)| *row >= self.offset)
@@ -1836,26 +1972,24 @@ impl UiState {
                 .rposition(|(row, _)| *row < self.offset + self.viewport.max(1))
                 .unwrap_or(ids.len() - 1),
         };
-        self.select(Some(ids[next].1.clone()));
+        self.select(Some(ids[next].1.into()));
     }
 
     fn jump(&mut self, snapshot: &Snapshot, last: bool, at_ms: u64) {
-        let ids = View::build(snapshot, &self.filter, at_ms).agent_ids();
-        let pick = if last { ids.last() } else { ids.first() };
-        self.select(pick.map(|(_, id)| id.clone()));
+        let view = View::build(snapshot, &self.filter, at_ms);
+        let mut ids = view.selectable();
+        let pick = if last { ids.next_back() } else { ids.next() };
+        self.select(pick.map(|(_, id)| id.into()));
     }
 
-    fn scroll(value: &mut usize, code: KeyCode) -> bool {
-        match code {
-            KeyCode::Up | KeyCode::Char('k') => *value = value.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => *value = value.saturating_add(1),
-            KeyCode::PageUp => *value = value.saturating_sub(10),
-            KeyCode::PageDown => *value = value.saturating_add(10),
-            KeyCode::Home => *value = 0,
-            KeyCode::End => *value = usize::MAX / 2,
-            _ => return false,
-        }
-        true
+    fn open_help(&mut self) {
+        self.help = true;
+        self.help_scroll = PanelScroll::default();
+    }
+
+    fn open_panel(&mut self, panel: Panel) {
+        self.panel = panel;
+        self.panel_scroll = PanelScroll::default();
     }
 
     fn request_refresh(&mut self, keys: &KeyContext<'_>) {
@@ -1914,7 +2048,7 @@ impl UiState {
             if key.code == KeyCode::Char('q') {
                 return InputResult::Quit;
             }
-            if !Self::scroll(&mut self.help_scroll, key.code) {
+            if !self.help_scroll.key(key.code) {
                 self.help = false;
             }
             return InputResult::Changed;
@@ -1924,7 +2058,10 @@ impl UiState {
         }
         if self.searching {
             match key.code {
-                KeyCode::Enter => self.searching = false,
+                KeyCode::Enter => {
+                    self.searching = false;
+                    self.filter = self.filter.trim().into();
+                }
                 KeyCode::Esc => {
                     self.searching = false;
                     self.filter.clear();
@@ -1936,6 +2073,8 @@ impl UiState {
                 KeyCode::Down => self.step(snapshot, 1, at_ms),
                 KeyCode::PageUp => self.step(snapshot, -self.page(), at_ms),
                 KeyCode::PageDown => self.step(snapshot, self.page(), at_ms),
+                KeyCode::Home => self.jump(snapshot, false, at_ms),
+                KeyCode::End => self.jump(snapshot, true, at_ms),
                 KeyCode::Char(c)
                     if !key
                         .modifiers
@@ -1947,22 +2086,19 @@ impl UiState {
                 }
                 _ => return InputResult::Ignored,
             }
-            self.reconcile(snapshot, at_ms);
+            self.reconcile_selection(snapshot, at_ms);
             return InputResult::Changed;
         }
         if self.panel != Panel::None {
             match key.code {
                 KeyCode::Char('q') => return InputResult::Quit,
-                KeyCode::Char('?') => {
-                    self.help = true;
-                    self.help_scroll = 0;
-                }
+                KeyCode::Char('?') => self.open_help(),
                 KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
                 KeyCode::Char('E') if self.panel == Panel::Events => self.panel = Panel::None,
                 KeyCode::Char('U') if self.panel == Panel::Usage => self.panel = Panel::None,
                 KeyCode::Char('C') if self.panel == Panel::Coverage => self.panel = Panel::None,
                 KeyCode::Char('u') => self.request_refresh(keys),
-                code if Self::scroll(&mut self.panel_scroll, code) => {}
+                code if self.panel_scroll.key(code) => {}
                 _ => return InputResult::Ignored,
             }
             return InputResult::Changed;
@@ -1986,34 +2122,19 @@ impl UiState {
                     return InputResult::Ignored;
                 }
             }
-            KeyCode::Enter if self.selected_id.is_some() => {
-                self.panel = Panel::Details;
-                self.panel_scroll = 0;
-            }
+            KeyCode::Enter if self.selected_id.is_some() => self.open_panel(Panel::Details),
             KeyCode::Char('p') => self.toggle(Pane::Plan, at_ms),
             KeyCode::Char('e') => self.toggle(Pane::Events, at_ms),
             KeyCode::Char('h') => self.toggle(Pane::Helpers, at_ms),
             KeyCode::Char('c') => self.toggle(Pane::Coverage, at_ms),
-            KeyCode::Char('E') => {
-                self.panel = Panel::Events;
-                self.panel_scroll = 0;
-            }
+            KeyCode::Char('E') => self.open_panel(Panel::Events),
             KeyCode::Char('u') => self.request_refresh(keys),
-            KeyCode::Char('U') => {
-                self.panel = Panel::Usage;
-                self.panel_scroll = 0;
-            }
-            KeyCode::Char('C') => {
-                self.panel = Panel::Coverage;
-                self.panel_scroll = 0;
-            }
+            KeyCode::Char('U') => self.open_panel(Panel::Usage),
+            KeyCode::Char('C') => self.open_panel(Panel::Coverage),
             KeyCode::Char('s') => self.open_settings(),
             KeyCode::Char('x') => self.open_kill(snapshot, Stop::Graceful, at_ms),
             KeyCode::Char('X') => self.open_kill(snapshot, Stop::Forced, at_ms),
-            KeyCode::Char('?') => {
-                self.help = true;
-                self.help_scroll = 0;
-            }
+            KeyCode::Char('?') => self.open_help(),
             _ => return InputResult::Ignored,
         }
         InputResult::Changed
@@ -2149,6 +2270,8 @@ struct View<'a> {
     resources: HashMap<ProcessKey, &'a ResourceUsage>,
     /// What each agent's SURFACE cell shows, by agent index.
     surface: Vec<Option<String>>,
+    /// Ancestors kept in the tree only to show where a match belongs.
+    parents_only: HashSet<usize>,
     agent_rows: usize,
     at_ms: u64,
 }
@@ -2232,6 +2355,7 @@ impl<'a> View<'a> {
             )
         };
         let mut rows = Vec::new();
+        let mut parents_only = HashSet::new();
         let mut agent_rows = 0;
         for mut members in groups {
             members.sort_by_key(sort_key);
@@ -2243,23 +2367,31 @@ impl<'a> View<'a> {
                     children.entry(parent).or_default().push(index);
                 }
             }
-            let mut included: HashSet<usize> = members
-                .iter()
-                .copied()
-                .filter(|&i| query.is_empty() || matches_filter(&s.agents[i], shown[i], &query))
-                .collect();
-            // Keep actual ancestors of a match, bounded against cycles.
-            for index in included.clone() {
-                let mut parent = parent_of(index);
-                let mut guard = 0;
-                while let Some(ancestor) = parent.filter(|p| members_set.contains(p)) {
-                    if !included.insert(ancestor) || guard > members.len() {
-                        break;
+            let included = if query.is_empty() {
+                members_set
+            } else {
+                let mut hits: HashSet<usize> = members
+                    .iter()
+                    .copied()
+                    .filter(|&i| matches_filter(&s.agents[i], shown[i], &query))
+                    .collect();
+                // Only ancestors added here are context. A previous visit
+                // ends the walk even on malformed parent cycles.
+                for &index in &members {
+                    if !hits.contains(&index) {
+                        continue;
                     }
-                    guard += 1;
-                    parent = parent_of(ancestor);
+                    let mut parent = parent_of(index);
+                    while let Some(ancestor) = parent.filter(|p| members_set.contains(p)) {
+                        if !hits.insert(ancestor) {
+                            break;
+                        }
+                        parents_only.insert(ancestor);
+                        parent = parent_of(ancestor);
+                    }
                 }
-            }
+                hits
+            };
             if included.is_empty() {
                 continue;
             }
@@ -2269,9 +2401,7 @@ impl<'a> View<'a> {
                 .iter()
                 .copied()
                 .filter(|&i| {
-                    included.contains(&i)
-                        && !parent_of(i)
-                            .is_some_and(|p| included.contains(&p) && members_set.contains(&p))
+                    included.contains(&i) && !parent_of(i).is_some_and(|p| included.contains(&p))
                 })
                 .collect();
             append_tree(&top, &children, &included, &mut visited, &mut tree);
@@ -2325,21 +2455,47 @@ impl<'a> View<'a> {
             host_roots,
             resources,
             surface,
+            parents_only,
             agent_rows,
             at_ms,
         }
     }
 
-    /// (row position, agent id) in display order.
-    fn agent_ids(&self) -> Vec<(usize, String)> {
+    /// Only direct matches are selectable. A visible ancestor may own
+    /// other work and can be selected again after clearing the filter.
+    fn selectable(&self) -> impl DoubleEndedIterator<Item = (usize, &'a str)> {
         self.rows
             .iter()
             .enumerate()
             .filter_map(|(pos, row)| match row {
-                Row::Agent(a) => Some((pos, self.s.agents[a.index].id.clone())),
+                Row::Agent(a) if !self.parents_only.contains(&a.index) => {
+                    Some((pos, self.s.agents[a.index].id.as_str()))
+                }
                 _ => None,
             })
-            .collect()
+    }
+
+    // Abbreviate the count first. A shorter prefix can buy a little
+    // more room for the parent count before we have to drop it.
+    fn filter_count(&self, preferred: usize, available: usize) -> String {
+        let parents = self.parents_only.len();
+        let hits = self.agent_rows - parents;
+        let total = self.s.agents.len();
+        let extra = if parents > 0 {
+            format!(" + {}", plural(parents, "parent", "parents"))
+        } else {
+            String::new()
+        };
+        let full = format!("{hits} of {total}{extra}");
+        if full.len() <= preferred {
+            return full;
+        }
+        let short = format!("{hits}/{total}");
+        if short.len() + extra.len() <= available {
+            format!("{short}{extra}")
+        } else {
+            short
+        }
     }
 
     #[cfg(test)]
@@ -2352,6 +2508,17 @@ impl<'a> View<'a> {
 
     fn groups(&self) -> usize {
         self.rows.iter().filter(|row| row.is_group()).count()
+    }
+
+    /// How long the row has been in a state that STATE dates: a turn, a wait
+    /// for you or a command. LAST ACTIVITY dates the others.
+    fn state_age(&self, index: usize) -> Option<u64> {
+        matches!(
+            self.shown[index],
+            Shown::Working | Shown::Waiting | Shown::Shell
+        )
+        .then(|| lasted(self.s, &self.s.agents[index], self.at_ms))
+        .flatten()
     }
 
     fn owned(&self, index: usize) -> Owned<'a> {
@@ -2446,29 +2613,42 @@ fn append_tree(
     }
 }
 
+/// Every term must belong to this agent. Keep both the recorded strings and
+/// the labels a user can copy from SURFACE, MODEL and LAST ACTIVITY.
 fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
-    [
-        Some(agent.name.as_str()),
-        Some(agent.provider.label()),
-        Some(agent.profile.as_str()),
-        Some(agent.conversation.session_id.as_str()),
-        agent.project.as_deref(),
-        agent.model.as_deref(),
-        agent.effort.as_deref(),
-        agent.agent_type.as_deref(),
-        agent.surface.as_deref(),
-        agent.last_tool.as_deref(),
-        Some(shown.label()),
-        Some(if agent.liveness == Liveness::Reported {
+    let labels = [
+        agent.name.as_str(),
+        agent.provider.label(),
+        &agent.profile,
+        &agent.conversation.session_id,
+        agent.project.as_deref().unwrap_or_default(),
+        agent.model.as_deref().unwrap_or_default(),
+        agent.effort.as_deref().unwrap_or_default(),
+        agent.agent_type.as_deref().unwrap_or_default(),
+        agent.surface.as_deref().unwrap_or_default(),
+        agent.last_tool.as_deref().unwrap_or_default(),
+        shown.label(),
+        if agent.liveness == Liveness::Reported {
             "reported"
         } else {
             "verified"
-        }),
+        },
+        &agent.owner.pid.to_string(),
+        &surface_text(agent.surface.as_deref()).unwrap_or_default(),
+        &agent
+            .model
+            .as_deref()
+            .map(|m| model_text(agent, m))
+            .unwrap_or_default(),
+        &agent
+            .last_tool
+            .as_deref()
+            .map(tool_label)
+            .unwrap_or_default(),
     ]
-    .into_iter()
-    .flatten()
-    .any(|text| text.to_lowercase().contains(query))
-        || agent.owner.pid.to_string().contains(query)
+    .join(" ")
+    .to_lowercase();
+    query.split_whitespace().all(|term| labels.contains(term))
 }
 
 /// Tree connectors: `├─ └─ │`.
@@ -2702,6 +2882,16 @@ pub(crate) fn age(ms: u64) -> String {
         format!("{}d{}h", s / 86_400, s % 86_400 / 3600)
     } else {
         format!("{}d", (s / 86_400).min(999))
+    }
+}
+
+/// An age beside a state, in its largest unit: up to three cells for the
+/// first hundred days, so that STATE keeps its width.
+fn state_age(ms: u64) -> String {
+    match ms / 1000 {
+        s if s < 3600 => age(ms),
+        s if s < 86_400 => format!("{}h", s / 3600),
+        s => format!("{}d", (s / 86_400).min(999)),
     }
 }
 
@@ -3088,6 +3278,10 @@ fn draw(
     {
         state.message = None;
     }
+    // A reported session can turn quiet between collections.
+    if !state.filter.is_empty() {
+        state.reconcile_selection(snapshot, at_ms);
+    }
     let view = View::build(snapshot, &state.filter, at_ms);
     // Below five lines no table row fits under the bars and the header.
     if area.width < 20 || area.height < 5 {
@@ -3105,29 +3299,35 @@ fn draw(
         (compact, state.layout.spacing.into()),
     );
     let body = Rect::new(area.x, area.y + 1, area.width, area.height - 2);
-    let fit_check = state.fit_check.take();
-    if fit_check.is_some() {
-        state.pane_hint = None;
-    }
-    state.placed = None;
-    if state.settings.open {
-        settings::draw_settings(buf, body, state, ctx);
-    } else if state.panel != Panel::None {
-        draw_panel(buf, body, &view, state, ctx, at_ms, compact);
-    } else if compact {
-        // No panes here, and a selection here is the whole point:
-        // only a pane turned on says it needs room.
-        if let Some(pane) = fit_check.filter(|&pane| pane != Pane::Details) {
-            state.pane_hint = Some((
-                pane,
-                pane_space_hint(pane, "needs a larger window"),
-                at_ms + 5_000,
-            ));
-        }
-        state.placed = Some(Pane::ALL.map(|pane| pane == Pane::Agents));
-        draw_table(buf, body, &view, state, ctx, at_ms, false, false)
+    if state.help {
+        // A hidden panel must keep the last page the reader actually saw.
+        draw_help(buf, body, state, ctx);
+        state.usage_drawn = false;
     } else {
-        draw_dashboard(buf, body, &view, state, ctx, at_ms, fit_check);
+        let fit_check = state.fit_check.take();
+        if fit_check.is_some() {
+            state.pane_hint = None;
+        }
+        state.placed = None;
+        if state.settings.open {
+            settings::draw_settings(buf, body, state, ctx);
+        } else if state.panel != Panel::None {
+            draw_panel(buf, body, &view, state, ctx, at_ms, compact);
+        } else if compact {
+            // No panes here, and a selection here is the whole point:
+            // only a pane turned on says it needs room.
+            if let Some(pane) = fit_check.filter(|&pane| pane != Pane::Details) {
+                state.pane_hint = Some((
+                    pane,
+                    pane_space_hint(pane, "needs a larger window"),
+                    at_ms + 5_000,
+                ));
+            }
+            state.placed = Some(Pane::ALL.map(|pane| pane == Pane::Agents));
+            draw_table(buf, body, &view, state, ctx, at_ms, false, false)
+        } else {
+            draw_dashboard(buf, body, &view, state, ctx, at_ms, fit_check);
+        }
     }
     state.pane_hint.take_if(|(pane, _, until)| {
         *until <= at_ms || state.placed.is_none_or(|placed| placed[*pane as usize])
@@ -3148,11 +3348,6 @@ fn draw(
         ctx,
         compact,
     );
-    if state.help {
-        draw_help(buf, area, state, ctx);
-        // It clears the whole body.
-        state.usage_drawn = false;
-    }
     if let Some((rect, lines)) = kill {
         draw_kill(buf, area, rect, &lines, ctx);
     }
@@ -3585,14 +3780,16 @@ fn draw_footer(
             keys.push(("?".into(), "help".into(), u8::MAX));
         }
     } else if state.searching {
-        keys.push(("/".into(), format!("{}▏", clean(&state.filter)), u8::MAX));
+        let query = format!("{}▏", clean(&state.filter));
+        keys.push((
+            "/".into(),
+            cut_middle(&query, width.saturating_sub(3)),
+            u8::MAX,
+        ));
         keys.push(("Enter".into(), "keep".into(), 4));
         keys.push(("Esc".into(), "clear".into(), 5));
         keys.push(("↑↓".into(), "select".into(), 3));
-        right.push(seg(
-            format!("{} of {}", view.agent_rows, s.agents.len()),
-            t.s(Role::Dim),
-        ));
+        right.push(seg(view.filter_count(width, width), t.s(Role::Dim)));
     } else if state.panel != Panel::None {
         keys.push(("q".into(), "quit".into(), u8::MAX));
         keys.push(("↑↓".into(), "scroll".into(), 6));
@@ -4328,13 +4525,15 @@ enum Shrink {
     LastTool,
     /// AGENT narrows down to 16 cells.
     AgentNarrow,
+    /// STATE loses how long it has been so.
+    StateAge,
     /// STATE keeps its mark and loses the word.
     StateWord,
 }
 
 /// How the session table gives up width, first step first, until the rest
 /// fits. STATE and AGENT always stay.
-const SHRINK_ORDER: [Shrink; 14] = [
+const SHRINK_ORDER: [Shrink; 15] = [
     Shrink::Drop(Col::Pid),
     Shrink::Drop(Col::Up),
     Shrink::Drop(Col::Mem),
@@ -4344,6 +4543,7 @@ const SHRINK_ORDER: [Shrink; 14] = [
     Shrink::Drop(Col::Project),
     Shrink::Drop(Col::Cpu),
     Shrink::Drop(Col::Model),
+    Shrink::StateAge,
     Shrink::ContextDelta,
     Shrink::ContextMeter,
     Shrink::LastTool,
@@ -4369,6 +4569,26 @@ const DROP_ORDER: [Col; 9] = {
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StateMode {
+    /// The mark, the word and its [`state_age`] in this many cells, kept
+    /// also while no row has one: a lone session's turns move no column.
+    Age(usize),
+    Word,
+    Mark,
+}
+
+impl StateMode {
+    fn width(self) -> usize {
+        match self {
+            // The mark, and the longest word that has an age beside it.
+            Self::Age(cells) => 2 + 7 + 1 + cells,
+            Self::Word => 11,
+            Self::Mark => 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CtxMode {
     Full,
     NoOut,
@@ -4378,7 +4598,7 @@ enum CtxMode {
 #[derive(Clone, Debug)]
 struct ColumnPlan {
     cols: Vec<(Col, usize)>,
-    state_word: bool,
+    state: StateMode,
     ctx: CtxMode,
     tool: bool,
     /// The cells of LAST's age.
@@ -4455,6 +4675,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         .collect();
     let mut has_last = false;
     let mut last_ages = Vec::new();
+    let mut state_ages = Vec::new();
     let mut up_ages = Vec::new();
     let mut tool_content = 0;
     let mut has_ctx = false;
@@ -4475,6 +4696,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
                 .last_activity_ms
                 .map(|at| view.at_ms.saturating_sub(at)),
         );
+        state_ages.extend(view.state_age(row.index));
         up_ages.extend(agent.started_at_ms.map(|at| view.at_ms.saturating_sub(at)));
         if let Some(tool) = &agent.last_tool {
             tool_content = tool_content.max(tw(&tool_label(tool)));
@@ -4526,9 +4748,10 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         ctx_mode = CtxMode::NoMeter;
     }
     let mut tool = tool_content > 0;
-    let tool_natural = tool_content.clamp(4, 12);
-    let mut state_word = true;
-    let mut agent_w = 22usize;
+    let tool_natural = tool_content.clamp(4, 11);
+    let ages = state_ages.into_iter().map(|ms| tw(&state_age(ms)));
+    let mut state = StateMode::Age(ages.fold(3, usize::max));
+    let mut agent_w = 23usize;
     let project_natural = project_content.clamp(7, 19);
     let model_natural = model_content.clamp(5, 17);
     // Columns that go whole at their natural width, in drop order. CONTEXT
@@ -4554,12 +4777,12 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     let last_width = |tool: bool, tool_w: usize| last_age + if tool { 2 + tool_w } else { 0 };
     let total = |optional: &[(Col, usize)],
                  agent_w: usize,
-                 state_word: bool,
+                 state: StateMode,
                  keep_last: bool,
                  tool: bool,
                  keep_context: bool,
                  ctx_mode: CtxMode| {
-        let mut widths = vec![if state_word { 11 } else { 1 }, agent_w];
+        let mut widths = vec![state.width(), agent_w];
         if keep_last {
             widths.push(last_width(tool, tool_natural));
         }
@@ -4571,7 +4794,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     };
     // Names matter more than PIDs and uptime: those two only stay while the
     // AGENT column can also have a comfortable width.
-    let agent_pref = agent_content.clamp(22, 28);
+    let agent_pref = agent_content.clamp(23, 28);
     let effective = |optional: &[(Col, usize)], agent_w: usize| {
         if optional
             .iter()
@@ -4587,7 +4810,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         let need = total(
             &optional,
             effective(&optional, agent_w),
-            state_word,
+            state,
             keep_last,
             tool,
             keep_context,
@@ -4609,8 +4832,11 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
             }
             Some(Shrink::LastTool) if keep_last => tool = false,
             Some(Shrink::AgentNarrow) => agent_w = agent_w.saturating_sub(need - inner).max(16),
-            Some(Shrink::StateWord) => state_word = false,
-            Some(Shrink::ContextDelta | Shrink::ContextMeter | Shrink::LastTool) => {}
+            Some(Shrink::StateAge) if matches!(state, StateMode::Age(_)) => state = StateMode::Word,
+            Some(Shrink::StateWord) => state = StateMode::Mark,
+            Some(
+                Shrink::StateAge | Shrink::ContextDelta | Shrink::ContextMeter | Shrink::LastTool,
+            ) => {}
             None => {
                 agent_w = inner.saturating_sub(need - agent_w).max(1);
                 break;
@@ -4620,7 +4846,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     let mut spare = inner.saturating_sub(total(
         &optional,
         agent_w,
-        state_word,
+        state,
         keep_last,
         tool,
         keep_context,
@@ -4650,7 +4876,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         grow(w, model_content, &mut spare);
     }
     let mut kept = optional;
-    kept.push((Col::State, if state_word { 11 } else { 1 }));
+    kept.push((Col::State, state.width()));
     kept.push((Col::Agent, agent_w));
     if keep_last {
         kept.push((Col::Last, last_width(tool, tool_w)));
@@ -4664,7 +4890,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         .collect();
     ColumnPlan {
         cols,
-        state_word,
+        state,
         ctx: ctx_mode,
         tool,
         last_age,
@@ -4689,7 +4915,7 @@ fn agent_name_text(agent: &Agent, depth: usize) -> String {
     }
 }
 
-/// One table data line: `(sticky group, start, end)` of the visible rows.
+/// Visible rows. Only the session table can pin a group above them.
 #[derive(Clone, Copy, Debug)]
 struct Window {
     sticky: Option<usize>,
@@ -4800,25 +5026,35 @@ fn draw_table(
         return;
     }
     let mut title = Vec::new();
-    let filtered = !state.filter.is_empty() || state.searching;
-    if filtered {
-        if state.searching {
-            title.push(seg("/ ", t.s(Role::Dim)));
-            title.push(seg(format!("{}▏", clean(&state.filter)), t.s(Role::Bright)));
+    if state.searching || !state.filter.is_empty() {
+        let room = usize::from(rect.width.saturating_sub(4));
+        let value = if state.searching {
+            format!("{}▏", clean(&state.filter))
         } else {
-            title.push(seg("filter ", t.s(Role::Dim)));
-            title.push(seg(
-                format!("\"{}\"", clean(&state.filter)),
-                t.s(Role::Bright),
-            ));
+            format!("\"{}\"", clean(&state.filter))
+        };
+        let short = "/ ";
+        let value_width = tw(&value);
+        let preferred = if state.searching { short } else { "filter " };
+        let count_room = |prefix: &str| room.saturating_sub(prefix.len() + value_width + 3);
+        let count = view.filter_count(count_room(preferred), count_room(short));
+        let mut suffix = format!(" · {count}");
+        let hint = " · Esc clears";
+        if !state.searching && short.len() + value_width + tw(&suffix) + tw(hint) <= room {
+            suffix.push_str(hint);
         }
+        let space = room.saturating_sub(tw(&suffix));
+        let prefix = if preferred.len() + value_width <= space {
+            preferred
+        } else {
+            short
+        };
+        title.push(seg(prefix, t.s(Role::Dim)));
         title.push(seg(
-            format!(" · {} of {}", view.agent_rows, s.agents.len()),
-            t.s(Role::Dim),
+            cut_middle(&value, space.saturating_sub(prefix.len())),
+            t.s(Role::Bright),
         ));
-        if !state.searching {
-            title.push(seg(" · Esc clears", t.s(Role::Dim)));
-        }
+        title.push(seg(suffix, t.s(Role::Dim)));
     }
     let stale = is_stale(s, at_ms, ctx.interval);
     let title_width = width_of(&title);
@@ -4852,7 +5088,7 @@ fn draw_table(
             if index > 0 {
                 header.extend(fit(vec![], plan.gap, Align::Left));
             }
-            let (label, align) = column_header(col, w, plan.state_word);
+            let (label, align) = column_header(col, w, plan.state);
             header.extend(fit(vec![seg(label, t.s(Role::Dim))], w, align));
         }
         put_line(buf, inner.x, inner.y, width, &Line::from(header));
@@ -4871,10 +5107,17 @@ fn draw_table(
         let message = if s.generation == 0 {
             "◌ collecting…".to_owned()
         } else if !state.filter.is_empty() {
-            format!(
+            let detail = format!(
                 "No sessions match \"{}\". Esc clears the filter.",
                 clean(&state.filter)
-            )
+            );
+            if tw(&detail) <= width {
+                detail
+            } else if width >= tw("No matches. Esc clears") {
+                "No matches. Esc clears".into()
+            } else {
+                "No matches".into()
+            }
         } else {
             Some(no_sessions())
                 .filter(|long| long.chars().count() <= width)
@@ -5011,9 +5254,16 @@ fn draw_table(
 }
 
 /// A column's header in `width` cells, and how the column aligns.
-fn column_header(col: Col, width: usize, state_word: bool) -> (&'static str, Align) {
+fn column_header(col: Col, width: usize, state: StateMode) -> (&'static str, Align) {
     match col {
-        Col::State => (if state_word { "STATE" } else { "" }, Align::Left),
+        Col::State => (
+            if state == StateMode::Mark {
+                ""
+            } else {
+                "STATE"
+            },
+            Align::Left,
+        ),
         Col::Surface if width >= 7 => ("SURFACE", Align::Left),
         Col::Surface => ("SURF", Align::Left),
         Col::Agent => ("AGENT", Align::Left),
@@ -5379,7 +5629,7 @@ fn agent_cells(
     spans
 }
 
-fn state_segs(view: &View<'_>, index: usize, word: bool, t: Theme, at_ms: u64) -> Vec<Seg> {
+fn state_segs(view: &View<'_>, index: usize, mode: StateMode, t: Theme, at_ms: u64) -> Vec<Seg> {
     let agent = &view.s.agents[index];
     let shown = view.shown[index];
     let style = if agent.liveness == Liveness::Reported {
@@ -5398,8 +5648,17 @@ fn state_segs(view: &View<'_>, index: usize, word: bool, t: Theme, at_ms: u64) -
         style
     };
     let mut segs = vec![seg(glyph, glyph_style)];
-    if word {
+    if mode != StateMode::Mark {
         segs.push(seg(format!(" {}", shown.label()), style));
+    }
+    if let StateMode::Age(cells) = mode
+        && let Some(ms) = view.state_age(index)
+    {
+        let word = tw(shown.label());
+        segs.push(seg(
+            format!("{:>1$}", state_age(ms), 8 - word + cells),
+            style,
+        ));
     }
     segs
 }
@@ -5437,13 +5696,13 @@ fn cell(
     let stopped = view.shown[row.index] == Shown::Suspended;
     match col {
         Col::State => (
-            state_segs(view, row.index, plan.state_word, t, at_ms),
+            state_segs(view, row.index, plan.state, t, at_ms),
             Align::Left,
         ),
         Col::Agent => {
             let prefix = tree_prefix(row);
             let mut segs = vec![seg(prefix.clone(), t.s(Role::Track))];
-            let name_style = if stopped {
+            let name_style = if stopped || view.parents_only.contains(&row.index) {
                 t.s(Role::Dim)
             } else if row.depth == 0 {
                 t.bold(Role::Bright)
@@ -6108,7 +6367,7 @@ fn detail_sections(view: &View<'_>, index: usize, ctx: &ViewContext, at_ms: u64)
                 agent.activity.label()
             )
         } else {
-            shown.label().to_owned()
+            state_text(shown, lasted(view.s, agent, at_ms))
         },
         shown.role(),
     )];
@@ -6444,19 +6703,29 @@ fn panel_rects(body: Rect) -> (Option<Rect>, Rect) {
     }
 }
 
+/// A session name identifies the content. Other panels can drop their
+/// hints to make room for a page range.
+enum ScrollTitle {
+    Details(Option<String>),
+    WithHints(Vec<Seg>),
+}
+
 fn draw_scroll_panel(
     buf: &mut Buffer,
     body: Rect,
-    title: Vec<Seg>,
+    title: ScrollTitle,
     lines: &[Line<'_>],
-    scroll: &mut usize,
+    scroll: &mut PanelScroll,
     t: Theme,
 ) {
     let (outer, content) = panel_rects(body);
     let height = content.height as usize;
-    let max = lines.len().saturating_sub(height);
-    *scroll = (*scroll).min(max);
-    for (row, line) in lines.iter().skip(*scroll).take(height).enumerate() {
+    let win = scroll.window(lines.len(), height);
+    let (mut title, hints) = match title {
+        ScrollTitle::Details(name) => (card_title(t, "DETAILS", name), false),
+        ScrollTitle::WithHints(title) => (title, true),
+    };
+    for (row, line) in lines[win.start..win.end].iter().enumerate() {
         put_line(
             buf,
             content.x,
@@ -6467,19 +6736,28 @@ fn draw_scroll_panel(
     }
     if let Some(outer) = outer {
         let mut block = card_block(t, title, Role::Track);
-        if lines.len() > height {
-            let win = Window {
-                sticky: None,
-                start: *scroll,
-                end: (*scroll + height).min(lines.len()),
-            };
-            if let Some(note) = scroll_note(&win, lines.len()) {
-                block = block.title_bottom(bottom_note(t, note));
-            }
+        if let Some(note) = scroll_note(&win, lines.len()) {
+            block = block.title_bottom(bottom_note(t, note));
         }
         block.render(outer, buf);
     } else {
-        put(buf, body.x, body.y, body.width as usize, title, Align::Left);
+        let mut width = body.width as usize;
+        if win.end - win.start < lines.len() {
+            let mut range = format!("{}–{}/{}", win.start + 1, win.end, lines.len());
+            while hints && title.len() > 1 && width_of(&title) + tw(&range) >= width {
+                title.pop();
+            }
+            if width_of(&title) + tw(&range) >= width {
+                range = format!("{}/{}", win.end, lines.len());
+            }
+            let cells = tw(&range);
+            if cells < width {
+                width -= cells;
+                buf.set_string(body.x + width as u16, body.y, range, t.s(Role::Dim));
+                width -= 1;
+            }
+        }
+        put(buf, body.x, body.y, width, title, Align::Left);
     }
 }
 
@@ -6601,36 +6879,39 @@ fn draw_panel(
                 .and_then(|id| view.s.agents.iter().find(|a| &a.id == id))
                 .map(|agent| truncate(&clean(&agent.name), 40));
             (
-                card_title(t, "DETAILS", name),
+                ScrollTitle::Details(name),
                 details_full_lines(view, state, ctx, at_ms, width),
             )
         }
         Panel::Events => {
             let count = view.s.events.len().min(EVENTS_MAX);
             (
-                card_title(
+                ScrollTitle::WithHints(card_title(
                     t,
                     "EVENTS",
                     Some(format!("{count} newest first · E closes")),
-                ),
+                )),
                 event_lines(view, at_ms, width, t, state.layout.spacing.into()),
             )
         }
         Panel::Usage => {
             state.usage_drawn = true;
             (
-                card_title(
+                ScrollTitle::WithHints(card_title(
                     t,
                     "USAGE",
                     Some("sources and reset times · U closes".into()),
-                ),
+                )),
                 usage_detail_lines(view, ctx, at_ms, width),
             )
         }
         Panel::Coverage => {
             let mut title = coverage_title(view.s, t);
             title.push(seg(" · C closes", t.s(Role::Dim)));
-            (title, coverage_detail_lines(view.s, ctx, width))
+            (
+                ScrollTitle::WithHints(title),
+                coverage_detail_lines(view.s, ctx, width),
+            )
         }
     };
     let rect = if state.panel == Panel::Details {
@@ -6697,15 +6978,104 @@ enum HelpEntry {
     State(Shown, &'static str),
 }
 
+/// The help's states, each with what it says of a row.
+const STATES: [(Shown, &str); 7] = [
+    (
+        Shown::Working,
+        "the provider last recorded a turn in progress",
+    ),
+    (Shown::Waiting, "waiting for you (approval or input)"),
+    (Shown::Shell, "running a shell command you started"),
+    (Shown::Idle, "loaded and idle"),
+    (Shown::Suspended, "process stopped"),
+    (
+        Shown::Quiet,
+        "a reported subagent silent for 15 min; display only",
+    ),
+    (Shown::Unknown, "no trustworthy activity signal"),
+];
+
+/// The help's terms.
+const TERMS: [(&str, &str); 10] = [
+    ("12m", "beside a state: how long the session has been in it"),
+    ("verified", "an exact live process owns the row"),
+    (
+        "reported",
+        "softer italic state: the provider reports this subagent; its parent process is verified",
+    ),
+    (
+        "surface",
+        "where a session runs: T3 Code, VS Code, SDK, exec, CLI, or app-server for a Codex app-server whose client is not named. A child shows one only when it differs from its parent's. Details name the evidence",
+    ),
+    (
+        "↳ pid",
+        "one process hosts several threads; its CPU, memory and PID show once, in their columns on the group's host line",
+    ),
+    (
+        "↳ shared",
+        "another process writes this conversation; stats show there",
+    ),
+    (
+        "context",
+        "meter, latest-call tokens and %; green below 60%, yellow from 60%, red from 90%. % only with a known window; ? means the window is unknown. Details name the window's source",
+    ),
+    ("+out", "green: output tokens since TTAM started"),
+    (
+        "● live",
+        "usage read just now · ○ cached reading · – reset: the window restarted",
+    ),
+    (
+        "│ in PLAN",
+        "how much of the limit's time had passed when it was read; a meter filled beyond it is used faster than time passes. Yellow beside the meter (out in 1d1h, ~1d1h): when the limit runs out at its average rate so far, if well before its reset",
+    ),
+];
+
+/// The help's states and terms, which the page shows too.
+#[derive(Serialize)]
+pub(crate) struct Legend {
+    states: Vec<LegendState>,
+    terms: Vec<LegendTerm>,
+}
+
+#[derive(Serialize)]
+struct LegendState {
+    mark: &'static str,
+    word: &'static str,
+    role: String,
+    text: &'static str,
+}
+
+#[derive(Serialize)]
+struct LegendTerm {
+    term: &'static str,
+    text: &'static str,
+}
+
+impl Legend {
+    pub(crate) fn new() -> Self {
+        Self {
+            states: STATES
+                .map(|(shown, text)| LegendState {
+                    mark: shown.glyph(),
+                    word: shown.label(),
+                    role: shown.role().page_name(),
+                    text,
+                })
+                .into(),
+            terms: TERMS.map(|(term, text)| LegendTerm { term, text }).into(),
+        }
+    }
+}
+
 fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
     use HelpEntry::*;
-    vec![
+    let mut entries = vec![
         Paragraph("TTAM shows the coding agent sessions on this machine at a glance: Claude Code, Codex, Antigravity, the Cursor CLI and the Grok CLI, with what each is doing, its context and its CPU and memory, and how much of each account's plan is left. It reads what the agents record, changes none of their files and sends no telemetry. Its one action is ending a session's process with x, after you confirm. It never sends an agent a prompt or changes its settings."),
         Heading("KEYS"),
         Pair("↑↓ j k", "select a session; DETAILS shows it and the list scrolls with it".into()),
         Pair("PgUp PgDn", "move one page".into()),
         Pair("Home End", "first or last session".into()),
-        Pair("/", "filter by name, project, model, state, provider or PID".into()),
+        Pair("/", "match words across name, project, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working".into()),
         Pair("Esc", "clear the filter, close a panel, or clear the selection, which hides DETAILS".into()),
         Pair("Enter", "full details for the selected session".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
@@ -6732,23 +7102,11 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("?", "this help".into()),
         Pair("q Ctrl-C", "quit".into()),
         Heading("STATES"),
-        State(Shown::Working, "the agent is generating or running a tool"),
-        State(Shown::Waiting, "waiting for you (approval or input)"),
-        State(Shown::Shell, "running a shell command you started"),
-        State(Shown::Idle, "loaded and idle"),
-        State(Shown::Suspended, "process stopped"),
-        State(Shown::Quiet, "a reported subagent silent for 15 min; display only"),
-        State(Shown::Unknown, "no trustworthy activity signal"),
-        Heading("TERMS"),
-        Pair("verified", "an exact live process owns the row".into()),
-        Pair("reported", "softer italic state: the provider reports this subagent; its parent process is verified".into()),
-        Pair("surface", "where a session runs: T3 Code, VS Code, SDK, exec, CLI, or app-server for a Codex app-server whose client is not named. A child shows one only when it differs from its parent's. Details name the evidence".into()),
-        Pair("↳ pid", "one process hosts several threads; its CPU, memory and PID show once, in their columns on the group's host line".into()),
-        Pair("↳ shared", "another process writes this conversation; stats show there".into()),
-        Pair("context", "meter, latest-call tokens and %; green below 60%, yellow from 60%, red from 90%. % only with a known window; ? means the window is unknown. Details name the window's source".into()),
-        Pair("+out", "green: output tokens since TTAM started".into()),
-        Pair("● live", "usage read just now · ○ cached reading · – reset: the window restarted".into()),
-        Pair("│ in PLAN", "how much of the limit's time had passed when it was read; a meter filled beyond it is used faster than time passes. Yellow before the meter (out in 1d1h, ~1d1h): when the limit runs out at its average rate so far, if well before its reset".into()),
+    ];
+    entries.extend(STATES.map(|(shown, text)| State(shown, text)));
+    entries.push(Heading("TERMS"));
+    entries.extend(TERMS.map(|(term, text)| Pair(term, text.into())));
+    entries.extend([
         Heading("ABOUT"),
         Pair(
             "theme",
@@ -6756,7 +7114,8 @@ fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         ),
         Pair("version", ctx.versions.app.clone()),
         Pair("core", ctx.versions.core.clone()),
-    ]
+    ]);
+    entries
 }
 
 fn help_lines(ctx: &ViewContext, width: usize) -> Vec<Line<'static>> {
@@ -6807,17 +7166,8 @@ fn help_lines(ctx: &ViewContext, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-fn draw_help(buf: &mut Buffer, area: Rect, state: &mut UiState, ctx: &ViewContext) {
+fn draw_help(buf: &mut Buffer, body: Rect, state: &mut UiState, ctx: &ViewContext) {
     let t = ctx.theme;
-    let body = Rect::new(
-        area.x,
-        area.y + 1,
-        area.width,
-        area.height.saturating_sub(2),
-    );
-    if body.height < 3 {
-        return;
-    }
     let width = body.width.min(100);
     let content_w = panel_rects(Rect { width, ..body }).1.width as usize;
     let lines = help_lines(ctx, content_w);
@@ -6828,12 +7178,10 @@ fn draw_help(buf: &mut Buffer, area: Rect, state: &mut UiState, ctx: &ViewContex
         width,
         height,
     );
-    // Clear the whole body so no partial card shows around the overlay.
-    Clear.render(body, buf);
     draw_scroll_panel(
         buf,
         rect,
-        card_title(t, "HELP", Some(PRODUCT_NAME.into())),
+        ScrollTitle::WithHints(card_title(t, "HELP", Some(PRODUCT_NAME.into()))),
         &lines,
         &mut state.help_scroll,
         t,
@@ -7022,14 +7370,7 @@ fn once_more(out: &mut String, total: usize, what: &str) {
 /// were chosen.
 pub fn format_once(snapshot: &Snapshot) -> String {
     use std::fmt::Write as _;
-    let at_ms = snapshot.captured_at_ms.max(
-        snapshot
-            .agents
-            .iter()
-            .filter_map(|a| a.last_activity_ms)
-            .max()
-            .unwrap_or(0),
-    );
+    let at_ms = snapshot.captured_at_ms;
     let view = View::build(snapshot, "", at_ms);
     let home = ttam_core::settings::user_home()
         .ok()
@@ -7305,11 +7646,26 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     out
 }
 
+/// How long the row has been in its state, where that is known. It had lasted
+/// until the pass, also when the clock went back since.
+fn lasted(s: &Snapshot, agent: &Agent, at_ms: u64) -> Option<u64> {
+    let since = agent.activity_since_ms?;
+    Some(at_ms.max(s.captured_at_ms).saturating_sub(since))
+}
+
+/// A state and how long it has been so.
+fn state_text(shown: Shown, lasted: Option<u64>) -> String {
+    match lasted {
+        Some(ms) if shown != Shown::Quiet => format!("{} for {}", shown.label(), age(ms)),
+        _ => shown.label().to_owned(),
+    }
+}
+
 fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -> String {
     let agent = &view.s.agents[row.index];
     let mut parts = vec![
         agent_name_text(agent, row.depth),
-        view.shown[row.index].label().to_owned(),
+        state_text(view.shown[row.index], lasted(view.s, agent, at_ms)),
         match agent.liveness {
             Liveness::Confirmed => "verified".into(),
             Liveness::Reported => "reported".into(),
@@ -7829,6 +8185,49 @@ pub mod export {
                     .with(vec![Step::Key(Char('C'))]),
             );
         }
+        for (w, h, name) in [
+            (20, 5, "Debug Bluetooth pairing"),
+            (34, 6, "API documentation"),
+            (40, 6, "Debug Bluetooth pairing"),
+            (80, 6, "Debug Bluetooth pairing"),
+        ] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-details-page"), demo.clone(), w, h)
+                    .with(vec![
+                        Step::Select(name),
+                        Step::Key(Enter),
+                        Step::Frame(w, h),
+                        Step::Key(PageDown),
+                        Step::Key(PageDown),
+                        Step::Key(PageDown),
+                        Step::Key(PageDown),
+                    ])
+                    .review(),
+            );
+        }
+        for (w, h) in [(20, 5), (80, 6), (80, 10), (100, 24)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-usage-page"), demo.clone(), w, h)
+                    .with(vec![
+                        Step::Key(Char('U')),
+                        Step::Frame(w, h),
+                        Step::Key(PageDown),
+                    ])
+                    .review(),
+            );
+        }
+        out.push(
+            Scenario::new("dark-80x20-usage-after-help", demo.clone(), 80, 20)
+                .with(vec![
+                    Step::Key(Char('U')),
+                    Step::Frame(80, 14),
+                    Step::Key(Char('?')),
+                    Step::Frame(80, 20),
+                    Step::Key(Esc),
+                    Step::Key(PageDown),
+                ])
+                .review(),
+        );
         out.push(
             Scenario::new("dark-100x24-filter", demo.clone(), 100, 24).with(vec![
                 Step::Key(Char('/')),
@@ -7838,6 +8237,18 @@ pub mod export {
                 Step::Key(Enter),
             ]),
         );
+        for (w, h) in [(100, 24), (60, 18)] {
+            let keys = "/codex map working"
+                .chars()
+                .map(|ch| Step::Key(Char(ch)))
+                .chain([Step::Key(Enter), Step::Key(Down)])
+                .collect();
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-filter-child"), demo.clone(), w, h)
+                    .with(keys)
+                    .review(),
+            );
+        }
         out.push(
             Scenario::new("dark-100x24-nomatch", demo.clone(), 100, 24).with(vec![
                 Step::Key(Char('/')),
@@ -8856,7 +9267,7 @@ mod tests {
         assert_eq!(theme.role_of(pgup.fg), Some(Role::Bright));
         assert!(pgup.modifier.contains(Modifier::BOLD), "key weight");
         for (line, word, role) in [
-            ("generating or running", "working", Role::Green),
+            ("a turn in progress", "working", Role::Green),
             ("waiting for you", "waiting", Role::Yellow),
             ("shell command you started", "shell", Role::Accent),
             ("loaded and idle", "idle", Role::Dim),
@@ -9240,7 +9651,13 @@ mod tests {
                         before.ctx != CtxMode::NoMeter && after.ctx == CtxMode::NoMeter
                     }
                     Shrink::LastTool => before.tool && !after.tool,
-                    Shrink::StateWord => before.state_word && !after.state_word,
+                    Shrink::StateAge => {
+                        matches!(before.state, StateMode::Age(_))
+                            && !matches!(after.state, StateMode::Age(_))
+                    }
+                    Shrink::StateWord => {
+                        before.state != StateMode::Mark && after.state == StateMode::Mark
+                    }
                     Shrink::AgentNarrow => false,
                 };
                 let widest = plan_at(400);
@@ -10181,6 +10598,10 @@ mod tests {
     fn selected_line(buf: &Buffer) -> Option<String> {
         let area = buf.area;
         (0..area.height).find_map(|y| {
+            // Footer keycaps also have a background. Require the selection marker.
+            if !(0..area.width).any(|x| buf[(x, y)].symbol() == "›") {
+                return None;
+            }
             let any = (0..area.width).any(|x| {
                 let cell = &buf[(x, y)];
                 cell.bg != Color::Reset || cell.modifier.contains(Modifier::REVERSED)
@@ -10297,6 +10718,210 @@ mod tests {
     }
 
     #[test]
+    fn paging_a_filtered_tree_shows_every_matching_child_in_both_directions() {
+        let mut s = overflow_at(NOW, 24);
+        for (i, [parent, child]) in s.agents.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            child.parent_id = Some(parent.id.clone());
+            child.name = format!("hit-{i:02}");
+        }
+        for (width, height) in [(40, 12), (60, 18), (100, 24)] {
+            for (start, page, last) in [
+                (KeyCode::Home, KeyCode::PageDown, 23),
+                (KeyCode::End, KeyCode::PageUp, 1),
+            ] {
+                let mut state = UiState::new();
+                state.filter = "hit-".into();
+                state.searching = start == KeyCode::End;
+                let mut unseen: Vec<_> = (0..12).map(|i| format!("hit-{i:02}")).collect();
+                key(&mut state, &s, start);
+                for _ in 0..12 {
+                    let frame = render(&s, &mut state, width, height);
+                    let visible = text(&frame);
+                    assert!(
+                        selected_line(&frame).is_some_and(|l| l.contains("hit-")),
+                        "{visible}"
+                    );
+                    unseen.retain(|label| !visible.contains(label.as_str()));
+                    if state.selected_id.as_ref() == Some(&s.agents[last].id) {
+                        break;
+                    }
+                    key(&mut state, &s, page);
+                }
+                assert!(
+                    unseen.is_empty(),
+                    "{page:?} at {width}x{height} skipped {unseen:?}"
+                );
+                assert_eq!(state.selected_id.as_ref(), Some(&s.agents[last].id));
+            }
+        }
+    }
+
+    #[test]
+    fn a_kept_filter_uses_the_short_prefix_to_fit_its_parent_count_and_hint() {
+        let s = demo();
+        let mut state = UiState::new();
+        state.filter = "Map endpoints".into();
+        let narrow = text(&render(&s, &mut state, 40, 12));
+        assert!(
+            narrow.contains("\"Map endpoints\" · 1/17 + 1 parent"),
+            "{narrow}"
+        );
+        let wider = text(&render(&s, &mut state, 60, 18));
+        assert!(wider.contains("1 of 17 + 1 parent · Esc clears"), "{wider}");
+    }
+
+    #[test]
+    fn clearing_the_selection_also_clears_the_details_hint() {
+        let s = demo();
+        let mut state = UiState::new();
+        for cancelled_by_filter in [false, true] {
+            key(&mut state, &s, KeyCode::Down);
+            assert!(text(&render(&s, &mut state, 100, 24)).contains("DETAILS does not fit"));
+            if cancelled_by_filter {
+                for c in "/Map endpoints".chars() {
+                    key(&mut state, &s, KeyCode::Char(c));
+                }
+                key(&mut state, &s, KeyCode::Enter);
+            } else {
+                key(&mut state, &s, KeyCode::Esc);
+            }
+            let t = text(&render(&s, &mut state, 100, 24));
+            assert!(
+                state.selected_id.is_none() && !t.contains("DETAILS does not fit"),
+                "{t}"
+            );
+        }
+    }
+
+    #[test]
+    fn filter_words_match_one_agent_across_visible_and_recorded_labels() {
+        let s = demo();
+        let hits = |filter: &str| {
+            let mut state = UiState::new();
+            state.filter = filter.into();
+            session_rows(&render(&s, &mut state, 150, 42)).join("\n")
+        };
+        let found = hits("   t3  CODE   working  api  edit ");
+        assert!(
+            found.contains("API documentation") && !found.contains("Map endpoints"),
+            "{found}"
+        );
+        assert_eq!(found, hits("fileChange  T3-code  working api"));
+        // Edit belongs to the parent, not the explorer below it.
+        assert!(hits("edit endpoints").is_empty());
+        assert_eq!(hits("  "), hits(""));
+    }
+
+    #[test]
+    fn a_matching_parent_and_child_are_both_selectable() {
+        let s = demo();
+        let mut state = UiState::new();
+        state.filter = "codex working".into();
+        for (code, name) in [
+            (KeyCode::Home, "API documentation"),
+            (KeyCode::End, "Map endpoints"),
+        ] {
+            key(&mut state, &s, code);
+            let buf = render(&s, &mut state, 160, 36);
+            let t = text(&buf);
+            assert!(t.contains("2 of 17 · Esc clears"), "{t}");
+            assert!(selected_line(&buf).unwrap().contains(name), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_quiet_row_leaves_a_working_filter_between_collections() {
+        let mut s = demo();
+        let child = s
+            .agents
+            .iter_mut()
+            .find(|a| a.name == "Map endpoints")
+            .unwrap();
+        child.liveness = Liveness::Reported;
+        child.last_activity_ms = Some(NOW);
+        let mut state = UiState::new();
+        state.filter = "working endpoints".into();
+        key(&mut state, &s, KeyCode::Home);
+        key(&mut state, &s, KeyCode::Enter);
+        assert!(text(&render(&s, &mut state, 100, 24)).contains("Map endpoints"));
+        let buf = render_with(
+            &s,
+            &mut state,
+            &ctx(Palette::Dark, false),
+            100,
+            24,
+            NOW + QUIET_AFTER_MS,
+        );
+        let t = text(&buf);
+        assert!(
+            state.selected_id.is_none() && t.contains("No sessions match"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn narrow_filter_titles_keep_the_cursor_and_count() {
+        let s = demo();
+        let mut state = UiState::new();
+        for ch in "/map codex".chars() {
+            key(&mut state, &s, KeyCode::Char(ch));
+        }
+        key(&mut state, &s, KeyCode::Enter);
+        let t = text(&render(&s, &mut state, 40, 12));
+        assert!(t.contains("\"map codex\" · 1/17 + 1 parent"), "{t}");
+        for ch in "/ 画像のないテスト end".chars() {
+            key(&mut state, &s, KeyCode::Char(ch));
+        }
+        let t = text(&render(&s, &mut state, 24, 8));
+        assert!(t.contains("end▏ · 0/17") && t.contains("No matches"), "{t}");
+    }
+
+    #[test]
+    fn filtering_counts_and_selects_only_matches_while_showing_their_parents() {
+        let mut s = demo();
+        let mut state = UiState::new();
+        select(&mut state, &s, "API documentation");
+        for ch in "/Map endpoints".chars() {
+            key(&mut state, &s, KeyCode::Char(ch));
+        }
+        let buf = render(&s, &mut state, 100, 24);
+        let t = text(&buf);
+        assert!(
+            t.contains("1 of 17 + 1 parent") && t.contains("API documentation"),
+            "{t}"
+        );
+        assert!(
+            state.selected_id.is_none() && selected_line(&buf).is_none(),
+            "{t}"
+        );
+        for code in [
+            KeyCode::Down,
+            KeyCode::Enter,
+            KeyCode::Home,
+            KeyCode::Up,
+            KeyCode::End,
+        ] {
+            key(&mut state, &s, code);
+            let buf = render(&s, &mut state, 100, 24);
+            assert!(
+                state.selected_id.as_deref() == Some("codex-work-api-explorer")
+                    && selected_line(&buf).unwrap().contains("explorer"),
+                "{code:?}\n{}",
+                text(&buf)
+            );
+        }
+        let child = s
+            .agents
+            .iter_mut()
+            .find(|a| a.name == "Map endpoints")
+            .unwrap();
+        child.name = "Renamed".into();
+        state.reconcile(&s, NOW);
+        let buf = render(&s, &mut state, 100, 24);
+        assert!(selected_line(&buf).is_none() && session_rows(&buf).is_empty());
+    }
+
+    #[test]
     fn filter_script_keeps_ancestors_and_escape_clears_without_quitting() {
         let s = demo();
         let mut state = UiState::new();
@@ -10363,7 +10988,7 @@ mod tests {
             assert!(all.contains(part), "details lack {part:?}\n{all}");
         }
         // Full screen at 60x20 scrolls, and Esc closes. `d` does nothing.
-        state.panel_scroll = 0;
+        key(&mut state, &s, KeyCode::Home);
         let first = text(&render(&s, &mut state, 60, 20));
         assert!(first.contains("of ") && first.contains("↓"), "{first}");
         key(&mut state, &s, KeyCode::Down);
@@ -11471,7 +12096,7 @@ mod tests {
             let mut settings = ttam_core::demo::config(Duration::from_secs(1));
             settings.live_usage = Some(true);
             change(&mut settings);
-            LiveUsage::of(&crate::config::Config::unsaved(settings))
+            LiveUsage::of(&crate::config::Config::unsaved(settings), false)
         };
         let requests = of(|s| s.no_requests());
         assert!(requests.queried(Provider::Claude) && !requests.queried(Provider::Grok));
@@ -11636,6 +12261,177 @@ mod tests {
             &keys,
         );
         assert_eq!(state.panel, Panel::Events);
+    }
+
+    #[test]
+    fn paging_keeps_one_line_of_context_in_short_panels() {
+        let s = demo();
+        for open in [
+            KeyCode::Char('?'),
+            KeyCode::Char('E'),
+            KeyCode::Char('U'),
+            KeyCode::Char('C'),
+            KeyCode::Enter,
+        ] {
+            let mut state = UiState::new();
+            select(&mut state, &s, "API documentation");
+            key(&mut state, &s, open);
+            let top = text(&render(&s, &mut state, 80, 8));
+            assert!(top.contains("1–4 of "), "{open:?}\n{top}");
+            key(&mut state, &s, KeyCode::PageDown);
+            let next = text(&render(&s, &mut state, 80, 8));
+            assert!(next.contains("4–7 of "), "{open:?}\n{next}");
+            key(&mut state, &s, KeyCode::PageUp);
+            assert_eq!(text(&render(&s, &mut state, 80, 8)), top, "{open:?}");
+        }
+    }
+
+    #[test]
+    fn paging_before_the_first_frame_uses_the_opening_height() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        key(&mut state, &s, KeyCode::PageDown);
+        let usage = text(&render(&s, &mut state, 80, 10));
+        assert!(usage.contains("6–11 of "), "{usage}");
+    }
+
+    #[test]
+    fn paging_help_leaves_a_panel_at_the_same_position() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        key(&mut state, &s, KeyCode::PageDown);
+        let usage = text(&render(&s, &mut state, 80, 10));
+        assert!(usage.contains("6–11 of "), "{usage}");
+        key(&mut state, &s, KeyCode::Char('?'));
+        render(&s, &mut state, 80, 10);
+        key(&mut state, &s, KeyCode::PageDown);
+        render(&s, &mut state, 80, 10);
+        key(&mut state, &s, KeyCode::Esc);
+        assert_eq!(text(&render(&s, &mut state, 80, 10)), usage);
+        key(&mut state, &s, KeyCode::PageDown);
+        let next = text(&render(&s, &mut state, 80, 10));
+        assert!(next.contains("11–16 of "), "{next}");
+    }
+
+    #[test]
+    fn paging_through_a_resize_keeps_the_edge_line_visible() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('?'));
+        render(&s, &mut state, 80, 10);
+        key(&mut state, &s, KeyCode::PageDown);
+        let help = text(&render(&s, &mut state, 80, 20));
+        assert!(help.contains("6–21 of "), "{help}");
+        key(&mut state, &s, KeyCode::PageDown);
+        let help = text(&render(&s, &mut state, 80, 20));
+        assert!(help.contains("21–36 of "), "{help}");
+        key(&mut state, &s, KeyCode::PageUp);
+        let help = text(&render(&s, &mut state, 80, 10));
+        assert!(help.contains("16–21 of "), "{help}");
+    }
+
+    #[test]
+    fn paging_after_help_uses_the_last_range_the_reader_saw() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let usage = text(&render(&s, &mut state, 80, 14));
+        assert!(usage.contains("1–10 of "), "{usage}");
+        key(&mut state, &s, KeyCode::Char('?'));
+        let help = text(&render(&s, &mut state, 80, 20));
+        assert!(help.contains("HELP"), "{help}");
+        key(&mut state, &s, KeyCode::Esc);
+        key(&mut state, &s, KeyCode::PageDown);
+        let next = text(&render(&s, &mut state, 80, 20));
+        assert!(next.contains("10–25 of "), "{next}");
+    }
+
+    #[test]
+    fn paging_without_a_border_shows_the_range_next_to_the_title() {
+        let s = demo();
+        for (code, title) in [
+            ('U', "USAGE"),
+            ('C', "COVERAGE"),
+            ('E', "EVENTS"),
+            ('?', "HELP"),
+        ] {
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char(code));
+            let top = text(&render(&s, &mut state, 20, 5));
+            assert!(top.contains(title) && top.contains("1–2/"), "{top}");
+            key(&mut state, &s, KeyCode::PageDown);
+            let next = text(&render(&s, &mut state, 20, 5));
+            assert!(next.contains(title) && next.contains("2–3/"), "{next}");
+        }
+    }
+
+    #[test]
+    fn paging_keeps_the_session_name_when_the_range_gains_a_digit() {
+        let s = demo();
+        for (w, name) in [(40, "Debug Bluetooth pairing"), (34, "API documentation")] {
+            let mut state = UiState::new();
+            select(&mut state, &s, name);
+            key(&mut state, &s, KeyCode::Enter);
+            let title = |state: &mut UiState| lines(&render(&s, state, w, 6))[1].clone();
+            let first = title(&mut state);
+            assert!(first.contains(name) && first.contains("1–3/"), "{first}");
+            for _ in 0..4 {
+                key(&mut state, &s, KeyCode::PageDown);
+                let caption = title(&mut state);
+                assert!(caption.contains(name), "{caption}");
+            }
+            let later = title(&mut state);
+            assert!(later.contains("11/"), "{later}");
+            key(&mut state, &s, KeyCode::End);
+            let last = title(&mut state);
+            assert!(last.contains(name) && last.contains('/'), "{last}");
+            key(&mut state, &s, KeyCode::Home);
+            assert_eq!(title(&mut state), first);
+        }
+    }
+
+    #[test]
+    fn paging_narrow_details_keeps_a_name_and_a_position() {
+        let mut s = demo();
+        for (name, prefix) in [
+            ("Debug Bluetooth pairing", "Deb"),
+            ("東京で会議を開く", "東"),
+        ] {
+            s.agents[0].name = name.into();
+            let mut state = UiState::new();
+            select(&mut state, &s, name);
+            key(&mut state, &s, KeyCode::Enter);
+            for (code, position) in [
+                (KeyCode::Home, "2/"),
+                (KeyCode::PageDown, "3/"),
+                (KeyCode::End, "/"),
+            ] {
+                key(&mut state, &s, code);
+                let heading = &lines(&render(&s, &mut state, 20, 5))[1];
+                assert!(
+                    heading.contains("DETAILS")
+                        && heading.contains(prefix)
+                        && heading.contains('…')
+                        && heading.contains(position),
+                    "{heading}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn paging_back_from_end_keeps_fast_keys_in_order() {
+        let mut s = demo();
+        s.events.truncate(9);
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('E'));
+        render(&s, &mut state, 80, 8);
+        key(&mut state, &s, KeyCode::End);
+        key(&mut state, &s, KeyCode::PageUp);
+        let t = text(&render(&s, &mut state, 80, 8));
+        assert!(t.contains("3–6 of 9"), "{t}");
     }
 
     #[test]
@@ -12794,7 +13590,7 @@ mod tests {
         state.reconcile(&s, NOW);
         let t = text(&render(&s, &mut state, 100, 24));
         assert_eq!(state.offset, offset);
-        assert!(t.contains("◆ waiting     session-29"), "{t}");
+        assert!(t.contains("◆ waiting 12h   session-29"), "{t}");
     }
 
     // ---- helpers and formats ----
@@ -12822,6 +13618,61 @@ mod tests {
         );
     }
 
+    /// STATE dates a turn, a wait and a command; the words and their times
+    /// line up. DETAILS and `--once` date the others too, but not quiet, which
+    /// is TTAM's own.
+    #[test]
+    fn a_state_shows_how_long_it_has_lasted() {
+        let mut s = demo();
+        let since = Some(s.captured_at_ms - 12 * 60_000);
+        for a in &mut s.agents {
+            a.activity_since_ms = since;
+        }
+        let frame = text(&render(&s, &mut UiState::new(), 200, 60));
+        for cell in ["◆ waiting 12m ", " working 12m ", "❯ shell   12m "] {
+            assert!(frame.contains(cell), "{cell:?}\n{frame}");
+        }
+        for word in ["idle", "quiet", "suspended", "unknown"] {
+            for line in frame.lines().filter(|line| line.contains(word)) {
+                assert!(!line.contains(&format!("{word} 12m")), "{line}");
+            }
+        }
+        let once = format_once(&s);
+        assert!(once.contains("idle for 12m"), "{once}");
+        assert!(!once.contains("quiet for"), "{once}");
+        // A clock set back after the pass does not shorten them.
+        let mut state = UiState::new();
+        select(&mut state, &s, "sdk-docs-6f");
+        let dark = ctx(Palette::Dark, false);
+        let earlier = s.captured_at_ms - 13 * 60_000;
+        let frame = text(&render_with(&s, &mut state, &dark, 200, 60, earlier));
+        for cell in ["◆ waiting 12m ", "waiting for 12m"] {
+            assert!(frame.contains(cell), "{cell:?}\n{frame}");
+        }
+        for a in &mut s.agents {
+            a.activity_since_ms = None;
+        }
+        let frame = text(&render(&s, &mut UiState::new(), 200, 60));
+        assert!(frame.contains("◆ waiting       SDK"), "{frame}");
+    }
+
+    /// A row whose record lies in the future, as after the clock was set back,
+    /// changes no other row of the report.
+    #[test]
+    fn once_reads_every_row_at_the_time_of_its_pass() {
+        let mut s = demo();
+        let before = format_once(&s);
+        s.agents[0].last_activity_ms = Some(s.captured_at_ms + 3_600_000);
+        let after = format_once(&s);
+        let changed: Vec<_> = before
+            .lines()
+            .zip(after.lines())
+            .filter(|(before, after)| before != after)
+            .collect();
+        assert_eq!(changed.len(), 1, "{changed:?}");
+        assert!(changed[0].1.contains("last 0s ago"), "{changed:?}");
+    }
+
     #[test]
     fn compact_formats() {
         assert_eq!(age(3_000), "3s");
@@ -12831,6 +13682,9 @@ mod tests {
         assert_eq!(age(27 * 3_600_000), "1d3h");
         assert_eq!(age(24 * 3_600_000), "1d");
         assert_eq!(age(40 * 86_400_000), "40d");
+        assert_eq!(state_age(59_999), "59s");
+        assert_eq!(state_age(3 * 3_600_000 + 57 * 60_000), "3h");
+        assert_eq!(state_age(27 * 3_600_000), "1d");
         assert_eq!(tokens(900), "900");
         assert_eq!(tokens(3_100), "3.1k");
         assert_eq!(tokens(64_000), "64k");
@@ -13466,10 +14320,10 @@ mod tests {
                 .find(|l| l.contains("Codex app server") && l.contains("VS Code"))
                 .unwrap();
             let extra = usize::from(spacing);
-            // STATE is 11 cells: the gap after it is 2 plus the spacing.
+            // STATE is 13 cells: the gap after it is 2 plus the spacing.
             assert_eq!(
                 end_col(&header, "SURFACE") - end_col(&header, "STATE"),
-                11 - 5 + 2 + extra + 7,
+                13 - 5 + 2 + extra + 7,
                 "{header}"
             );
             assert_eq!(
@@ -14108,7 +14962,7 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('x'));
         confirm_kill(&mut state, &s);
         let (done, results) = std::sync::mpsc::channel();
-        assert!(state.start_kill_request(joined, act, &done, NOW));
+        assert!(state.start_kill_request(&s, joined, act, &done, NOW));
         assert!(state.kill_running);
         state.kill_finished(results.try_recv().expect("the kill reported"), NOW);
         assert!(!state.kill_running);
@@ -14135,7 +14989,7 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('x'));
         confirm_kill(&mut state, &s);
         let (done, results) = std::sync::mpsc::channel();
-        assert!(state.start_kill_request(crate::confirm::tests::cannot_start, act, &done, NOW));
+        assert!(state.start_kill_request(&s, crate::confirm::tests::cannot_start, act, &done, NOW));
         assert_eq!(ACTED.load(Ordering::SeqCst), 0);
         assert!(results.try_recv().is_err());
         let frame = lines(&render(&s, &mut state, 80, 24));
@@ -14147,10 +15001,56 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('x'));
         assert!(state.kill.is_some(), "{:?}", state.message);
         confirm_kill(&mut state, &s);
-        assert!(state.start_kill_request(inline, act, &done, NOW));
+        assert!(state.start_kill_request(&s, inline, act, &done, NOW));
         assert_eq!(ACTED.load(Ordering::SeqCst), 1);
         state.kill_finished(results.try_recv().expect("the kill reported"), NOW);
         assert_eq!(state.message.unwrap().0, "ended pid 9001 (Garden planner)");
+    }
+
+    #[test]
+    fn an_incomplete_scan_cancels_even_a_queued_kill_before_its_worker_starts() {
+        let s = demo();
+        let mut state = kill_state(&s, "Garden planner");
+        key(&mut state, &s, KeyCode::Char('x'));
+        confirm_kill(&mut state, &s);
+        let owner = state.kill_request.as_ref().unwrap().target.process;
+        let mut partial = s.clone();
+        partial.unchecked_owners.insert(owner);
+        state.reconcile(&partial, NOW);
+        let (done, _) = std::sync::mpsc::channel();
+        state.start_kill_request(
+            &partial,
+            |_, _| panic!("started a worker after the scan lost track of the owner"),
+            |_, _| unreachable!(),
+            &done,
+            NOW,
+        );
+        assert!(!state.kill_running && state.kill_request.is_none());
+        assert_eq!(
+            state.message.as_ref().unwrap().0,
+            "kill cancelled: incomplete ownership scan"
+        );
+        key(&mut state, &partial, KeyCode::Char('x'));
+        assert!(state.kill.is_none());
+        key(&mut state, &s, KeyCode::Char('x'));
+        assert!(state.kill.is_some());
+    }
+
+    #[test]
+    fn a_dialog_cannot_silently_change_which_other_sessions_would_end() {
+        let mut s = ttam_core::kill::test_support::snapshot();
+        let mut state = kill_state(&s, "name codex");
+        key(&mut state, &s, KeyCode::Char('x'));
+        render(&s, &mut state, 80, 24);
+        let offered = &state.kill.as_ref().unwrap().target;
+        let row = s.agents.iter_mut().find(|a| a.id == "codex-child").unwrap();
+        row.id.push_str("-replacement");
+        let now = ttam_core::kill::check_row(&s, &offered.row_id, &[]).unwrap();
+        assert_eq!(now.ends_with.total(), offered.ends_with.total());
+        assert_ne!(now.ends_with, offered.ends_with);
+        state.reconcile(&s, NOW);
+        assert!(state.kill.is_none() && state.kill_shown.is_none());
+        assert!(state.message.unwrap().0.starts_with("kill cancelled"));
     }
 
     #[test]

@@ -252,6 +252,7 @@
         "shared_with",
         "activity",
         "activity_source",
+        "activity_since_ms",
         "evidence",
         "project",
         "surface",
@@ -299,6 +300,10 @@
         },
         "activity": { "$ref": "#/$defs/Activity" },
         "activity_source": { "type": "string" },
+        "activity_since_ms": {
+          "$ref": "#/$defs/NullableSafeUInt",
+          "description": "When the present activity began: the provider's own record of it, else the collection in which TTAM saw it begin. null when neither is known."
+        },
         "evidence": { "type": "string", "description": "Why the row is shown." },
         "project": { "$ref": "#/$defs/NullableString" },
         "surface": {

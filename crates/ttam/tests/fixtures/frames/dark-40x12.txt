@@ -8,5 +8,5 @@
  … quiet       ├─ general-purpo…    18m 
  ⠼ working     └─ Explore · Aud…     1s 
  ⠏ working        └─ scout · sc…     1s 
- ◆ waiting     sdk-docs-6f           8s 
+ ◆ waiting     sdk-docs-6f          12m 
  q quit  ↑↓ select  ? help     ◐ 2 gaps 

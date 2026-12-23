@@ -480,17 +480,6 @@ fn the_setup_names_this_build_its_providers_and_the_demo_home() {
         .iter()
         .map(|p| p["id"].as_str().unwrap())
         .collect();
-    // The page reads a provider's usage switch by its ID: each listed
-    // provider has one. The parsed switches come sorted by name.
-    let switches: Vec<&str> = setup["live_usage"]["enabled"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    let mut sorted = providers.clone();
-    sorted.sort_unstable();
-    assert_eq!(sorted, switches);
     assert_eq!(providers[..3], ["claude", "codex", "antigravity"]);
 }
 

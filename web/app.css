@@ -183,6 +183,13 @@ main {
   cursor: auto;
 }
 
+/* What PLAN says without an account. */
+.b-none {
+  margin: 0;
+  padding: 0.25lh 1.5ch;
+  border: 0;
+}
+
 .b-line,
 .b-field {
   grid-column: 1 / -1;
@@ -320,12 +327,14 @@ main {
   border-bottom: 1px solid var(--line-rule);
 }
 
-.c-state { grid-column: state; padding-inline-start: 0; }
+/* Room for a state and its time, also while no row has one: a lone
+   session's turns move no column. */
+.c-state { grid-column: state; min-width: 13ch; padding-inline-start: 0; }
 /* The terminal's narrowest width for a column it narrows, and the gap. A
    long path keeps its end, where the project's name is. */
 .c-surface { grid-column: surface; min-width: 6ch; }
 .c-agent { grid-column: agent; min-width: 18ch; }
-.c-project { grid-column: project; min-width: 9ch; direction: rtl; text-align: left; }
+.c-project { grid-column: project; min-width: 9ch; padding-inline: 0 2ch; direction: rtl; text-align: left; }
 .c-project > * { direction: ltr; unicode-bidi: isolate; }
 .c-model { grid-column: model; min-width: 7ch; }
 .c-context { grid-column: context; }
@@ -401,7 +410,8 @@ main {
 /* A narrower table leaves columns out in the terminal's order, first PID,
    last LAST ACTIVITY, at widths that leave each kept column its narrowest
    width. A shared host's PID then joins its label. Below 64 cells CONTEXT and LAST take their short
-   forms, and below 36 STATE keeps its glyph, its word still heard. */
+   forms and STATE leaves its age out, and below 36 it keeps its glyph, its
+   word still heard. */
 @container agents (width < 150ch) {
   .c-pid,
   .c-up,
@@ -429,7 +439,12 @@ main {
 }
 
 @container agents (width < 64ch) {
-  .full {
+  .c-state {
+    min-width: 0;
+  }
+
+  .full,
+  .c-state > :nth-child(3) {
     display: none;
   }
 
@@ -496,12 +511,65 @@ main {
   margin: 0;
 }
 
-.d-field {
+/* HELP: a column per section where three fit; where two do, KEYS beside
+   STATES and TERMS below them in two; else one under the other. A label is as
+   wide as the longest key or state. */
+#help-pane {
+  container: help / inline-size;
+  /* Its title stands on the border, above the pane. */
+  scroll-margin-block-start: 1lh;
+}
+
+#help {
+  display: grid;
+  gap: 0.5lh 3ch;
+  padding-block-start: 0.5lh;
+}
+
+@container help (width >= 147ch) {
+  #help {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container help (97ch <= width < 147ch) {
+  #help {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #help > :nth-child(3) {
+    grid-column: 1 / -1;
+  }
+
+  #help > :nth-child(3) .d-fields {
+    columns: 2;
+    column-gap: 3ch;
+  }
+}
+
+summary {
+  width: fit-content;
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+
+summary:focus-visible {
+  outline: 2px dashed var(--fg-accent);
+  outline-offset: 2px;
+}
+
+.d-field,
+.k-field {
   display: grid;
   grid-template-columns: 10ch minmax(0, 1fr);
 }
 
-.d-field dd {
+.k-field {
+  grid-template-columns: 13ch minmax(0, 1fr);
+  break-inside: avoid;
+}
+
+:is(.d-field, .k-field) dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
