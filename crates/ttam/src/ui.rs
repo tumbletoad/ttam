@@ -3653,24 +3653,29 @@ fn draw_minimum(buf: &mut Buffer, area: Rect, view: &View<'_>, ctx: &ViewContext
     let counts = view.counts();
     let width = area.width as usize;
     let tag = format!("{}·{}▸", counts.agents, counts.working);
-    let text = [
-        format!("{APP_TITLE} {tag}"),
-        format!("◆ {tag}"),
-        tag,
-        "enlarge".into(),
-        "◆".into(),
-    ]
-    .into_iter()
-    .find(|candidate| tw(candidate) <= width)
-    .unwrap_or_default();
-    put(
-        buf,
-        area.x,
-        area.y,
-        width,
-        vec![seg(text, ctx.theme.s(Role::Bright))],
-        Align::Left,
-    );
+    let room = width.saturating_sub(tw(&tag) + 1);
+    let counts_fit = view.s.generation > 0 && room >= 5;
+    let available = if counts_fit { room } else { width };
+    let mut parts = Vec::new();
+    if let Some(status) = short_status(view, ctx, available, false) {
+        if counts_fit {
+            parts.push(seg(format!("{tag} "), ctx.theme.s(Role::Bright)));
+        }
+        parts.push(status);
+    } else {
+        let text = [
+            format!("{APP_TITLE} {tag}"),
+            format!("◆ {tag}"),
+            tag,
+            "enlarge".into(),
+            "◆".into(),
+        ]
+        .into_iter()
+        .find(|candidate| tw(candidate) <= width)
+        .unwrap_or_default();
+        parts.push(seg(text, ctx.theme.s(Role::Bright)));
+    }
+    put(buf, area.x, area.y, width, parts, Align::Left);
     if area.height >= 2 && width >= 6 {
         put(
             buf,
@@ -3752,32 +3757,23 @@ fn draw_summary(
     let width = rect.width as usize;
     let layout = (compact, usize::from(state.layout.spacing));
     let (mut l, mut r, gap) = summary(view, ctx, view.at_ms, layout, width);
-    if width_of(&l) + gap + width_of(&r) > width {
-        // The labels have already shrunk to glyphs. Give up the two
-        // insets before losing a count to a long wait or stale age.
-        let mut inset = bar_margin(width, compact);
-        let mut room = width.saturating_sub(width_of(&l) + gap + inset);
-        if room < 6 {
-            l[0].text.clear();
-            inset = 0;
-            room = width.saturating_sub(width_of(&l) + gap);
+    if width_of(&l) + gap + width_of(&r) > width
+        && let Some((inset, counts)) = l.split_first_mut()
+    {
+        // After the labels shrink to glyphs, trade the insets for a
+        // warning before losing any digits from a long count.
+        let margin = bar_margin(width, compact);
+        let spare = width.saturating_sub(width_of(counts) + gap);
+        let padding = (2 * margin).min(spare.saturating_sub(7));
+        let dashboard = state.panel == Panel::None
+            && !state.help
+            && !state.settings.open
+            && !state.searching
+            && state.kill.is_none();
+        if let Some(status) = short_status(view, ctx, spare - padding, dashboard) {
+            inset.text = " ".repeat(padding / 2);
+            r = vec![status, seg(" ".repeat(padding.div_ceil(2)), Style::default())];
         }
-        let status = if let Some(stall) = &ctx.waiting {
-            seg(
-                short_wait(stall, view.at_ms, room, state),
-                ctx.theme.bold(Role::Yellow),
-            )
-        } else if is_stale(view.s, view.at_ms, ctx.interval) {
-            let elapsed = view.at_ms.saturating_sub(view.s.captured_at_ms);
-            let text = format!("stale {}", age(elapsed));
-            seg(
-                if tw(&text) <= room { &text } else { "stale" },
-                ctx.theme.bold(Role::Red),
-            )
-        } else {
-            seg("●", ctx.theme.s(Role::Green))
-        };
-        r = vec![status, seg(" ".repeat(inset), Style::default())];
     }
     let rw = width_of(&r).min(width);
     let lw = width.saturating_sub(rw + 1);
@@ -3792,21 +3788,38 @@ fn draw_summary(
     );
 }
 
-/// A read that no longer fits beside the smallest counts. Keep its elapsed
-/// time and point to the full subject when the dashboard accepts C.
-fn short_wait(stall: &ttam_core::watch::Stall, at_ms: u64, room: usize, state: &UiState) -> String {
+/// A warning even without the full clock or colour. The mark alone is
+/// the last resort for a one-cell window or unusually large counts.
+fn short_status(view: &View<'_>, ctx: &ViewContext, room: usize, show_key: bool) -> Option<Seg> {
+    if let Some(stall) = &ctx.waiting {
+        let text = short_wait(stall, view.at_ms, room, show_key);
+        return Some(seg(text, ctx.theme.bold(Role::Yellow)));
+    }
+    if !is_stale(view.s, view.at_ms, ctx.interval) {
+        return None;
+    }
+    let elapsed = view.at_ms.saturating_sub(view.s.captured_at_ms);
+    let status = format!("stale {}", age(elapsed));
+    let text = if tw(&status) <= room {
+        &status
+    } else if room >= 5 {
+        "stale"
+    } else {
+        "!"
+    };
+    Some(seg(text, ctx.theme.bold(Role::Red)))
+}
+
+/// Keep the elapsed time and point to the full subject when the
+/// dashboard accepts C and the name itself would be cut.
+fn short_wait(stall: &ttam_core::watch::Stall, at_ms: u64, room: usize, show_key: bool) -> String {
     let elapsed = at_ms.saturating_sub(stall.since_ms);
     let time = format!("◌ {}s", elapsed / 1000);
     let subject = clean(&stall.subject);
     if tw(&time) + 1 + tw(&subject) <= room {
         return format!("{time} {subject}");
     }
-    let dashboard = state.panel == Panel::None
-        && !state.help
-        && !state.settings.open
-        && !state.searching
-        && state.kill.is_none();
-    let key = if dashboard { " · C" } else { "" };
+    let key = if show_key { " · C" } else { "" };
     let name = room.saturating_sub(tw(&time) + 1 + tw(key));
     if name >= 5 {
         return format!("{time} {}{key}", cut_middle(&subject, name));
@@ -3814,7 +3827,7 @@ fn short_wait(stall: &ttam_core::watch::Stall, at_ms: u64, room: usize, state: &
     if tw(&time) + tw(key) <= room {
         return format!("{time}{key}");
     }
-    let key = if dashboard { " C" } else { "" };
+    let key = if show_key && room >= 3 { " C" } else { "" };
     let small = format!("◌{}{key}", state_age(elapsed));
     if tw(&small) <= room {
         small
@@ -7621,10 +7634,11 @@ fn coverage_detail_lines(view: &View<'_>, ctx: &ViewContext, width: usize) -> Ve
         for part in wrap(&waiting(stall, view.at_ms), width) {
             lines.push(Line::styled(part, t.bold(Role::Yellow)));
         }
-        if s.generation == 0 {
+        if s.generation == 0 || s.diagnostics.is_empty() {
             return lines;
         }
         lines.push(Line::default());
+        lines.push(Line::styled("Last scan", t.bold(Role::Bright)));
     }
     if s.generation == 0 {
         return vec![Line::styled("Collecting…", t.s(Role::Dim))];
@@ -7651,9 +7665,11 @@ fn coverage_detail_lines(view: &View<'_>, ctx: &ViewContext, width: usize) -> Ve
             ));
         }
     }
-    lines.push(Line::default());
-    for part in wrap(&exit_text(ctx.interval), width) {
-        lines.push(Line::styled(part, t.s(Role::Dim)));
+    if ctx.waiting.is_none() {
+        lines.push(Line::default());
+        for part in wrap(&exit_text(ctx.interval), width) {
+            lines.push(Line::styled(part, t.s(Role::Dim)));
+        }
     }
     lines
 }
