@@ -7,9 +7,10 @@ const HOUR_MS: u64 = 60 * MINUTE_MS;
 /// What the passes saw a row write.
 #[derive(Clone, Default)]
 pub(crate) struct Output {
-    /// The row's own count, which begins at the first pass that saw it, when
-    /// a pass last read it, and when it was first read.
-    counted: Option<(u64, u64)>,
+    /// The row's own count, as a pass last read it.
+    count: Option<u64>,
+    /// When a pass first read it, or the count of a subagent that ended.
+    since_ms: Option<u64>,
     /// The tokens of each minute in which a pass found some, oldest first,
     /// with those of its subagents that ended.
     minutes: Vec<(u64, u64)>,
@@ -22,11 +23,11 @@ impl Output {
         self.minutes
             .retain(|(minute, _)| *minute <= at_ms && at_ms - minute < HOUR_MS + MINUTE_MS);
         let Some(count) = count else { return };
-        let (before, since_ms) = self.counted.unwrap_or((count, at_ms));
+        let before = self.count.replace(count).unwrap_or(count);
         // A row that begins again counts from zero.
         let wrote = count.checked_sub(before).unwrap_or(count);
         self.add(at_ms - at_ms % MINUTE_MS, wrote);
-        self.counted = Some((count, since_ms.min(at_ms)));
+        self.since_ms = earlier(self.since_ms, Some(at_ms));
     }
 
     /// Take over what a subagent that ended wrote.
@@ -34,6 +35,7 @@ impl Output {
         for &(minute, tokens) in &ended.minutes {
             self.add(minute, tokens);
         }
+        self.since_ms = earlier(self.since_ms, ended.since_ms);
     }
 
     fn add(&mut self, minute: u64, tokens: u64) {
@@ -49,14 +51,36 @@ impl Output {
         }
     }
 
-    /// The tokens of the last hour, to the minute.
-    pub(crate) fn tokens(&self) -> u64 {
+    /// Its part of an hour's sum.
+    pub(crate) fn hour(&self) -> Hour {
         let tokens = self.minutes.iter().map(|(_, tokens)| *tokens);
-        tokens.fold(0, u64::saturating_add)
+        Hour {
+            tokens: tokens.fold(0, u64::saturating_add),
+            since_ms: self.since_ms,
+        }
     }
 
-    /// Since when it is counted. `None` for a row whose output no pass read.
-    pub(crate) fn since_ms(&self) -> Option<u64> {
-        self.counted.map(|(_, since_ms)| since_ms)
+    /// Whether a pass read the row's own count.
+    pub(crate) fn is_read(&self) -> bool {
+        self.count.is_some()
     }
+}
+
+/// The tokens of the last hour, to the minute, of one or more rows.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Hour {
+    pub(crate) tokens: u64,
+    /// Since when the first of them is counted, if any is.
+    pub(crate) since_ms: Option<u64>,
+}
+
+impl Hour {
+    pub(crate) fn add(&mut self, other: Self) {
+        self.tokens = self.tokens.saturating_add(other.tokens);
+        self.since_ms = earlier(self.since_ms, other.since_ms);
+    }
+}
+
+fn earlier(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    a.into_iter().chain(b).min()
 }

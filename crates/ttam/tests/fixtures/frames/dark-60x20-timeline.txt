@@ -1,5 +1,5 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
- ╭ worked 3h18 · waited 50m · wrote 35k ──────────────────╮ 
+ ╭ last hour · 12 sessions worked 3h18 · waited 50m ──────╮ 
  │     AGENT               60m      now   WORKED   WAITED │ 
  │ ────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 

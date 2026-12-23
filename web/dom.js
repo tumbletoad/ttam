@@ -597,9 +597,8 @@ export function createDom(doc, at) {
       node.replaceChildren(...cells);
       return node;
     };
-    /** WORKED, WAITED and WROTE, each with nothing in it where a line has none. @param {string} tag @param {readonly (Seg | null)[]} [totals] */
-    const totalsOf = (tag, totals = [null, null, null]) =>
-      totals.map((total, index) => holding(tag, `cell t-time a-right${index === 2 ? " t-wrote" : ""}`, total === null ? [] : [total]));
+    /** WORKED, WAITED and WROTE, each with nothing in it where a line has none. @param {string} tag @param {readonly (readonly Seg[])[]} [totals] */
+    const totalsOf = (tag, totals = [[], [], []]) => totals.map((total, index) => holding(tag, `cell t-time a-right${index === 2 ? " t-wrote" : ""}`, total));
     /** @type {Child[]} */
     const children = [];
     if (text !== null && text.lines.length > 0) {
@@ -608,7 +607,7 @@ export function createDom(doc, at) {
         said: "",
         make: () => {
           const name = holding("th", "cell t-name", [["AGENT", "dim"]]);
-          const heads = totalsOf("th", [["WORKED", "dim"], ["WAITED", "dim"], ["WROTE", "dim"]]);
+          const heads = totalsOf("th", [[["WORKED", "dim"]], [["WAITED", "dim"]], [["WROTE", "dim"]]]);
           /** @param {number} cells @returns {Seg[]} */
           const axisOf = (cells) => [[axis(cells), "dim"]];
           const ticks = strip("th", { long: axisOf(STRIPS.long), full: axisOf(STRIPS.full), short: axisOf(STRIPS.short) }, "THE LAST HOUR");
@@ -632,18 +631,18 @@ export function createDom(doc, at) {
               name.setAttribute("colspan", "2");
               return row("t-group", [name, ...totalsOf("td")]);
             }
-            return row("t-row", [name, strip("td", hour, hour.spoken), ...totalsOf("td", [worked, waited, wrote])]);
+            return row("t-row", [name, strip("td", hour, hour.spoken), ...totalsOf("td", [[worked], [waited], [wrote]])]);
           },
         });
       }
-      const [sessions, ...totals] = text.total;
+      const [sessions = [], ...totals] = text.total;
       children.push({
         key: "total",
         said: JSON.stringify(text.total),
         make: () => {
-          const name = holding("th", "cell t-name", sessions === undefined ? [] : [sessions]);
+          const name = holding("th", "cell t-name", sessions);
           name.setAttribute("scope", "row");
-          name.title = textOf(sessions === undefined ? [] : [sessions]);
+          name.title = textOf(sessions);
           return row("t-total", [name, element("td", "cell t-strip"), ...totalsOf("td", totals.length === 0 ? undefined : totals)]);
         },
       });

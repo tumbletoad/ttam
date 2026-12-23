@@ -931,6 +931,7 @@ fn set_history(s: &mut Snapshot, now: u64) {
     s.events.clear();
     for agent in &mut s.agents {
         agent.timeline = last_hour(agent, now);
+        agent.usage.output_last_hour = None;
         agent.usage.output_counted_since_ms = agent
             .usage
             .output_since_start
@@ -1685,6 +1686,20 @@ mod tests {
         assert!(!ages.is_empty());
         assert_eq!(live(&later), ages);
         assert!(ages.iter().all(|&age| age < 5 * MIN), "{ages:?}");
+    }
+
+    /// A demo made from another says the same of the rows they share.
+    #[test]
+    fn every_demo_has_the_same_output() {
+        let now = FROZEN_NOW_MS;
+        let first = snapshot_at(now);
+        for s in [with_providers_at(now), wide_at(now), overflow_at(now, 30)] {
+            for was in &first.agents {
+                let is = s.agents.iter().find(|agent| agent.id == was.id);
+                let hour = |agent: &Agent| agent.usage.output_last_hour;
+                assert!(is.is_none_or(|is| hour(is) == hour(was)), "{}", was.name);
+            }
+        }
     }
 
     /// The demo shows nothing that TTAM could not know: no state began before

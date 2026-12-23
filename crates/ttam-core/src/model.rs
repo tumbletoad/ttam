@@ -167,7 +167,7 @@ pub struct Usage {
     /// subagents write, those that ended included.
     #[serde(with = "crate::wire::safe_opt")]
     pub output_last_hour: Option<u64>,
-    /// Since when TTAM counts the row's output: before that hour, or later
+    /// Since when TTAM counts the first of them: before that hour, or later
     /// where it did not see the whole of it.
     #[serde(with = "crate::wire::safe_opt")]
     pub output_counted_since_ms: Option<u64>,

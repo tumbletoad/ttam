@@ -455,6 +455,11 @@ fn unknowns() -> Snapshot {
         a.name = "Release\tchecklist".into();
         a.last_tool = Some("commandExecution".into());
     }
+    // TTAM began 23 minutes ago.
+    for agent in &mut s.agents {
+        let since = &mut agent.usage.output_counted_since_ms;
+        *since = since.map(|_| NOW - 23 * 60_000);
+    }
     s.resources.retain(|r| r.owner.pid != 9001);
     for r in &mut s.resources {
         match r.owner.pid {

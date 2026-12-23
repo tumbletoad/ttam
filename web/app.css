@@ -641,6 +641,7 @@ summary:focus-visible {
 
 #timeline :is(.t-group, .t-total) .cell {
   padding-top: 1lh;
+  vertical-align: baseline;
 }
 
 #timeline .t-head + .t-group .cell {
@@ -686,8 +687,7 @@ summary:focus-visible {
   }
 }
 
-/* As in the terminal, WROTE goes before the name does, and the rest of the
-   totals last. */
+/* As in the terminal, WROTE goes first and the rest of the totals last. */
 @container timeline (width < 62ch) {
   #timeline .t-wrote {
     display: none;

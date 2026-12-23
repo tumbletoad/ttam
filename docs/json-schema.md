@@ -362,7 +362,7 @@ All fields are null while unknown. Cumulative totals are never context.
 | `context_observed_at_ms` | integer or null | When `context_tokens` was observed. |
 | `output_since_start` | integer or null | Output tokens observed since this TTAM process first saw the row (see below). |
 | `output_last_hour` | integer or null | Output tokens of the last hour, with those of the row's subagents (see below). |
-| `output_counted_since_ms` | integer or null | Since when `output_last_hour` is counted, which can be before that hour. |
+| `output_counted_since_ms` | integer or null | Since when the first of those tokens is counted, which can be before that hour. |
 | `context_capacity_source` | string or null | Where `context_capacity` came from: a provider measurement or the documented model table. |
 
 **`output_since_start`** counts per row: when another process takes over a conversation, its new
@@ -372,9 +372,9 @@ one of its rows.
 
 **`output_last_hour`** adds up what `output_since_start` grew by in the last hour, to the minute, in
 the row and in every row below it. A row that ends leaves its part to its parent. So do not add the
-rows below a row to it. It is null for a row whose output TTAM could not count yet. In the first
-hour of a TTAM process, and for a row that began since, it covers the time since
-`output_counted_since_ms`.
+rows below a row to it. It is null while TTAM has read no count of the row itself and none of its
+subagents wrote. In the first hour of a TTAM process, and for a row that began since, it covers the
+time since `output_counted_since_ms`: that of the row or of the subagent that was counted first.
 
 ### Helper
 

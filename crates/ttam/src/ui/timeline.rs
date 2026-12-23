@@ -7,6 +7,8 @@ use super::*;
 const HOUR_MS: u64 = 60 * 60 * 1000;
 /// The shortest strip beside the totals, and the longest without them.
 const SHORT: usize = 12;
+/// The shortest strip beside WROTE: three minutes to a cell.
+const SHORT_BY_WROTE: usize = 20;
 /// The shortest strip, in a window of the smallest size.
 const SHORTEST: usize = 6;
 /// WORKED and WAITED.
@@ -226,19 +228,20 @@ impl Timeline {
     }
 
     /// What the table's sessions did together, in at most `width` cells: only
-    /// how long they worked and waited where more does not leave `spare` cells.
+    /// how long they worked and waited where more does not leave `spare` cells,
+    /// and what they wrote only after all the rest.
     pub(super) fn summary(&self, width: usize, spare: usize, t: Theme) -> Vec<Seg> {
         let dim = |text: &str| seg(text, t.s(Role::Dim));
         let Ok([sessions, worked, waited, wrote]) = <[Seg; 4]>::try_from(self.total.clone()) else {
             return vec![];
         };
         let short = vec![dim("worked "), worked, dim(" · waited "), waited];
-        let mut both = short.clone();
-        both.extend([dim(" · wrote "), wrote]);
-        both.extend(self.counted.as_ref().map(|age| dim(&format!(" in {age}"))));
         let mut long = vec![dim("last hour · "), sessions, dim(" ")];
-        long.extend(both.iter().cloned());
-        let mut forms = [(long, spare), (both, spare), (short, 0)].into_iter();
+        long.extend(short.iter().cloned());
+        let mut all = long.clone();
+        all.extend([dim(" · wrote "), wrote]);
+        all.extend(self.counted.as_ref().map(|age| dim(&format!(" in {age}"))));
+        let mut forms = [(all, spare), (long, spare), (short, 0)].into_iter();
         let fits = forms.find(|(form, spare)| width_of(form) + spare <= width);
         fits.map(|(form, _)| form).unwrap_or_default()
     }
@@ -265,10 +268,11 @@ fn share(room: usize, first: usize) -> usize {
 }
 
 /// The table's columns with the last hour after them, in `width` cells. The
-/// totals come before all but the mark and the name, WROTE last, and then the
-/// rest of the table's columns as in a narrower table. `borderless` cells of
-/// the width are gone once the window is tall enough for a border, so only the
-/// names use them and a taller window takes nothing away.
+/// totals come before all but the mark and the name, and then the rest of the
+/// table's columns as in a narrower table. WROTE has its cells from the strip
+/// and takes no other column's place. `borderless` cells of the width are gone
+/// once the window is tall enough for a border, so only the names use them and
+/// a taller window takes nothing away.
 pub(super) fn plan_with_hour(
     view: &View<'_>,
     ctx: &ViewContext,
@@ -287,25 +291,25 @@ pub(super) fn plan_with_hour(
         .checked_sub(totals + borderless)
         .filter(|room| *room >= mark + gap + SHORT_NAME + SHORT)
     {
-        let wrote = gap + WROTE_W;
-        let wrote = Some(wrote).filter(|wrote| room >= first + SHORT + wrote);
-        let room = room - wrote.unwrap_or(0);
         // The strip also has what a table with all its columns leaves over.
         let cells = share(room, first).max(SHORT);
         let cells = cells.max(room.saturating_sub(whole.end()));
-        // No other column comes before WROTE, which would take its place.
-        let most = wrote.map_or(first, |_| room);
-        plan = plan_columns(view, ctx, most.min(room - cells), spacing);
+        plan = plan_columns(view, ctx, room - cells, spacing);
+        // The strip waits at its shortest beside WROTE until that has its
+        // cells too, so it is never shorter in a wider window.
+        let wrote = cells.checked_sub(gap + WROTE_W);
+        let wrote = wrote.filter(|cells| *cells >= SHORT_BY_WROTE);
+        plan.cols
+            .push((Col::Hour, wrote.unwrap_or(cells.min(SHORT_BY_WROTE))));
+        plan.cols
+            .extend([Col::Worked, Col::Waited].map(|col| (col, TOTAL_W)));
+        plan.cols.extend(wrote.map(|_| (Col::Wrote, WROTE_W)));
         // What no further column fits in keeps the hour at the window's edge.
-        let over = (room + borderless - cells).saturating_sub(plan.end());
+        let over = width.saturating_sub(plan.end());
         let mut cols = plan.cols.iter_mut();
         if let Some((_, name)) = cols.find(|(col, _)| *col == Col::Agent) {
             *name += over;
         }
-        plan.cols.push((Col::Hour, cells));
-        plan.cols
-            .extend([Col::Worked, Col::Waited].map(|col| (col, TOTAL_W)));
-        plan.cols.extend(wrote.map(|_| (Col::Wrote, WROTE_W)));
     } else {
         // Too narrow for more than a name and a strip, at the least gap.
         let room = width.saturating_sub(2 * GAP + mark);
@@ -373,7 +377,7 @@ mod tests {
     }
 
     fn row(s: &Snapshot) -> String {
-        let lines = drawn(s, &mut UiState::new(), 173, 10);
+        let lines = drawn(s, &mut UiState::new(), 181, 10);
         let row = lines.iter().find(|line| line.contains("ttam-ui"));
         row.expect("the session")
             .trim_end_matches(['│', ' '])
@@ -414,6 +418,9 @@ mod tests {
                         lost.is_none() && less.into_iter().all(|(was, is)| was <= is),
                         "{filter:?} +{spacing} at {width}: {before:?} then {plan:?}"
                     );
+                    let wrote = plan.width(Col::Wrote) > 0;
+                    let both = plan.width(Col::Last) > 0 && plan.state != StateMode::Mark;
+                    assert!(!wrote || both, "WROTE came first at {width}: {plan:?}");
                     before = plan;
                 }
                 let whole = plan_columns(&view, &ctx, 440, spacing);
@@ -469,7 +476,7 @@ mod tests {
             "▆".repeat(9)
         );
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
-        let lines = drawn(&s, &mut UiState::new(), 173, 10);
+        let lines = drawn(&s, &mut UiState::new(), 181, 10);
         let summary = "╭ last hour · 1 session worked 24m · waited 15m · wrote 1.9k in 23m ─";
         assert!(lines[0].starts_with(summary), "{}", lines[0]);
         let heads = "60m            45m            30m            15m         now   WORKED   WAITED   WROTE │";
@@ -506,7 +513,7 @@ mod tests {
             "▆".repeat(20)
         );
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
-        let lines = drawn(&s, &mut UiState::new(), 173, 10);
+        let lines = drawn(&s, &mut UiState::new(), 181, 10);
         assert!(lines[9].contains("▆ working   blank: no history ─"));
     }
 
@@ -518,7 +525,7 @@ mod tests {
             "{}",
             row(&s)
         );
-        let lines = drawn(&s, &mut UiState::new(), 173, 10);
+        let lines = drawn(&s, &mut UiState::new(), 181, 10);
         assert!(lines[0].contains("1 session worked ? · waited ? · wrote "));
     }
 

@@ -1,5 +1,5 @@
 use crate::live_usage::{Admission, Starts, Working};
-use crate::output::Output;
+use crate::output::{Hour, Output};
 use crate::pace::Paces;
 use crate::providers::t3_code::{Delegates, GRACE, Paused, T3Code, Thread, Waiting, may_be_hosted};
 use crate::watch::Subject;
@@ -945,24 +945,25 @@ impl History {
     /// Date the state of each row of the pass just observed, and tell its
     /// last hour. Nothing dates an unknown state.
     pub(crate) fn date(&self, agents: &mut [Agent]) {
-        let mut wrote: HashMap<&str, u64> = HashMap::new();
+        let mut wrote: HashMap<&str, Hour> = HashMap::new();
         for (rows, id) in self
             .rows
             .iter()
             .flat_map(|rows| rows.keys().map(move |id| (rows, id)))
         {
-            let tokens = rows[id].output.tokens();
+            let hour = rows[id].output.hour();
             for id in std::iter::once(id.as_str()).chain(ancestors(rows, id).map(|(id, _)| id)) {
-                let sum = wrote.entry(id).or_default();
-                *sum = sum.saturating_add(tokens);
+                wrote.entry(id).or_default().add(hour);
             }
         }
         for agent in agents {
             let seen = self.rows.as_ref().and_then(|rows| rows.get(&agent.id));
-            let counted = seen.and_then(|seen| seen.output.since_ms());
-            agent.usage.output_counted_since_ms = counted;
-            agent.usage.output_last_hour =
-                counted.and_then(|_| wrote.get(agent.id.as_str()).copied());
+            // No tokens at all is no zero while the row's own are not known.
+            let hour = wrote
+                .get(agent.id.as_str())
+                .filter(|hour| hour.tokens > 0 || seen.is_some_and(|seen| seen.output.is_read()));
+            agent.usage.output_last_hour = hour.map(|hour| hour.tokens);
+            agent.usage.output_counted_since_ms = hour.and_then(|hour| hour.since_ms);
             agent.activity_since_ms = seen
                 .filter(|_| agent.activity != Activity::Unknown)
                 .and_then(|seen| seen.since_ms);
@@ -4286,6 +4287,30 @@ mod tests {
             vec![(2, vec![a(1), b(20)]), (3, vec![a(1)])],
         ] {
             assert_eq!(after(&ends, &none, "a"), (Some(321), Some(0)), "{ends:?}");
+        }
+        // A row whose own count no pass has read yet has theirs, and goes on
+        // from there.
+        let unread = |b| vec![("a", None, None), ("b", Some("a"), Some(b))];
+        let a = |output| ("a", None, output);
+        for (passes, expected) in [
+            (vec![], (None, None)),
+            (vec![(1, unread(570))], (Some(70), Some(0))),
+            (
+                vec![(1, unread(570)), (2, vec![a(None)])],
+                (Some(70), Some(0)),
+            ),
+            (
+                vec![
+                    (1, unread(570)),
+                    (2, vec![a(None)]),
+                    (3, vec![a(Some(900))]),
+                    (4, vec![a(Some(905))]),
+                ],
+                (Some(75), Some(0)),
+            ),
+        ] {
+            let passes = [vec![(0, unread(500))], passes].concat();
+            assert_eq!(wrote(&passes, &none, "a"), expected, "{passes:?}");
         }
         // One that comes back counts anew, so nothing counts twice.
         let back = [

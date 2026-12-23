@@ -161,11 +161,16 @@ export function timelinePane(table, open = true) {
   /** @type {Seg[][]} */
   const legend = STATES.filter((shown) => seen.has(shown)).map((shown) => [seg(markOf(shown), SHOWN[shown].role, "drawn"), seg(` ${SHOWN[shown].label}`, "dim")]);
   if (seen.has(null)) legend.push([seg("blank: no history", "dim")]);
-  if (wrote !== null && end - since < HOUR_MS) legend.push([seg(`WROTE: in ${age(end - since)}`, "dim")]);
   return {
     title,
     lines,
-    total: [seg(plural(sessions, "session", "sessions"), "subtle"), timeSeg(worked, unsure, "green"), timeSeg(waited, unsure, "yellow"), wroteSeg(wrote)],
+    total: [
+      [seg(plural(sessions, "session", "sessions"), "subtle")],
+      [timeSeg(worked, unsure, "green")],
+      [timeSeg(waited, unsure, "yellow")],
+      // In how much of the hour, if not all, on a line of its own.
+      [wroteSeg(wrote), ...(wrote !== null && end - since < HOUR_MS ? [seg(`\nin ${age(end - since)}`, "dim")] : [])],
+    ],
     legend,
   };
 }

@@ -66,9 +66,9 @@ for (const at of CELLS.cases) {
       const expected = at.timeline[form];
       assert.equal(axis(cells), expected.axis);
       assert.deepEqual(rows, expected.rows);
-      if (said !== null) assert.deepEqual(plain(said.total), expected.total);
-      const counted = said?.legend.flat().find(([text]) => text.startsWith("WROTE"))?.[0] ?? null;
-      assert.equal(counted, expected.counted === null ? null : `WROTE: in ${expected.counted}`);
+      const counted = expected.counted === null ? [] : [`\nin ${expected.counted}`];
+      assert.deepEqual(said?.total.map((/** @type {any} */ [total]) => plain([total])[0]) ?? [], expected.total);
+      assert.deepEqual((said?.total ?? []).flatMap(([, ...rest]) => rest.map(([text]) => text)), counted);
       // One legend for the three, of which app.css shows one.
       const missing = said === null ? [] : expected.legend.filter((/** @type {any} */ item) => !said.legend.some((own) => JSON.stringify(plain(own)) === JSON.stringify(item)));
       assert.deepEqual(missing, []);
