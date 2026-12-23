@@ -465,21 +465,38 @@ records name no account or home, so only the default Claude home uses them. Each
 
 ## `ttam usage`
 
-`ttam usage` prints one line per account and exits. It collects no sessions, though it reads
-Codex's cached limits from its session files. Coverage warnings go to standard error.
+`ttam usage` prints a block per account and exits: the lines that `U` shows in the live view, with
+local times. A line breaks between two facts to keep within 80 columns, and a single long one, such
+as a note, a reason, a source or a heading of many homes, stays whole. `--once` prints the blocks
+without the lines `read` and `source`, the note beside a reading, and the read time and source of
+each home. A limit read earlier than the rest and a Claude account's resets still say when they were
+read. `ttam usage` collects no sessions, though it reads Codex's cached limits from its session
+files. Coverage warnings go to standard error.
 
 ```text
 $ ttam usage
-Claude Code · Max 20x · 5h 6% used, 94% left, resets in 2h26 at Nov 18 02:30 · week 36% used, 64% left, resets in 2d18h at Nov 20 18:04 · live, read 2s ago
-Codex · Plus · 5h unknown · week 100% used, 0% left, resets in 5d15h at Nov 23 15:04 · limit reached: weekly limit · live, read 1s ago
+Claude Code  Max 20x
+status    ● live
+5h        6.0% used, 51% of the time passed · resets in 2h26 (Nov 18 02:30)
+week      36.0% used, 61% of the time passed · resets in 2d18h (Nov 20 18:04)
+read      2s ago (Nov 18 00:04)
+source    live Claude usage service
+
+codex-work + codex-personal  Plus
+status    ● live · ✗ weekly limit
+5h        no reading
+week      100.0% used, 20% of the time passed · resets in 5d15h (Nov 23 15:04)
+            limited: weekly limit
+read      1s ago (Nov 18 00:04)
+source    live Codex app-server account query
+homes     codex-work · ○ cached · read 3h00 ago (Nov 17 21:04)
+            cached Codex rollout rate_limits
+          codex-personal · ● live · read 1s ago (Nov 18 00:04)
+            live Codex app-server account query
 ```
 
-Each line names the account, its plan, its windows with their scope, credits, extra usage, a
-Claude account's resets, a reached limit and the reading's age; reset times are local. A window
-that would run out well before its reset [at its average rate so far](guide.md#plan) says when
-(`at its average rate runs out in 1d1h at Nov 18 19:20`). It asks
-live by default and can take up to about 25 seconds. `--cached` asks nothing and reports what the
-providers cached, which leaves out Antigravity, Cursor and Grok. `--json` prints a
+It asks live by default and can take up to about 25 seconds. `--cached` asks nothing and reports
+what the providers cached, which leaves out Antigravity, Cursor and Grok. `--json` prints a
 [usage report](json-schema.md#usage-report). `ttam --demo usage` prints synthetic accounts.
 
 | Exit code | Meaning |
