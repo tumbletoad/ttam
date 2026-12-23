@@ -125,7 +125,7 @@ function Save-Pair([string]$Left, [string]$Right, [string]$Page, [string]$Png) {
 html,body{margin:0;background:$pageBg;color:$pageFg;font:13px/18px 'Fira Code',Consolas,monospace}
 figure{margin:12px;width:max-content}
 figcaption{display:flex;justify-content:space-between;gap:12px;contain:inline-size;margin-bottom:6px}
-span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+span{overflow:hidden;text-overflow:ellipsis;white-space:pre}
 div{display:flex;gap:16px;align-items:start}
 </style></head><body><figure>
 <figcaption>before<span>$name</span>after</figcaption>
