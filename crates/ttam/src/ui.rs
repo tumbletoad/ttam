@@ -55,9 +55,9 @@ pub use plan::format_usage;
 use plan::{Account, credit_balance, format_usage_with};
 use plan::{
     Form, GroupUsage, State, WindowState, absolute_utc, account_name, accounts, credits_text,
-    error_text, limit_text, own_periods, period_name, period_text, resets_text, runs_out,
-    same_account_text, scopes, source_name, tier_label, unusable_text, usage_detail_lines,
-    window_for, window_lag, window_name, window_state, windows_of,
+    error_text, once_limits, own_periods, period_name, period_text, resets_text, runs_out,
+    same_account_text, source_name, tier_label, unusable_text, usage_detail_lines, window_for,
+    window_lag, window_name, window_state,
 };
 use settings::SettingsPage;
 pub use settings::SettingsSource;
@@ -5331,12 +5331,10 @@ fn group_heading(group: &GroupRow, sessions: bool, subagents: bool, t: Theme) ->
 /// Each group line's left part by home: its heading and the usage of its
 /// home's account, at one column for every line. A line fits
 /// where it ends within its `room`; a shared host narrows that room below
-/// `width`. Every line shows its usage in the fullest form, down to the reset
-/// time, that fits them all with whole labels and session counts. Failing
-/// that, lines narrowed by a host show no usage, and the others take the
-/// fullest form that fits them, down to a label of 8 cells and no session
-/// count. Where even that does not fit, no line shows usage. A line without
-/// usage keeps its whole heading. Each line comes with whether it shows usage.
+/// `width`. Try to keep labels and session counts whole. Where an account
+/// warning competes with a shared host, try shorter headings first. If host
+/// lines still cannot fit, keep their headings and fit usage on the other
+/// lines. Only a visible account warning justifies narrowing the gaps.
 fn group_lefts<'v>(
     view: &'v View<'_>,
     heading: impl Fn(&GroupRow, &Form) -> Vec<Seg>,
@@ -5364,6 +5362,7 @@ fn group_lefts<'v>(
         })
         .collect();
     let widest = usages.iter().flatten().map(GroupUsage::label_width).max();
+    let has_account_limit = usages.iter().flatten().any(GroupUsage::account_limited);
     let full = Form {
         sessions: true,
         subagents: true,
@@ -5371,6 +5370,7 @@ fn group_lefts<'v>(
         full_state: true,
         reset: true,
         slot: widest.unwrap_or(0).min(20),
+        tight: false,
     };
     let mut forms = vec![full];
     let steps: [fn(&mut Form); 4] = [
@@ -5387,19 +5387,29 @@ fn group_lefts<'v>(
     let whole = forms.len();
     let last = forms[whole - 1];
     forms.extend((8..last.slot).rev().map(|slot| Form { slot, ..last }));
-    forms.push(Form {
+    let names = Form {
         sessions: false,
         ..forms[forms.len() - 1]
-    });
+    };
+    forms.push(names);
+    if has_account_limit {
+        forms.push(Form {
+            tight: true,
+            ..names
+        });
+    }
     let lay = |form: &Form, hosts_go: bool| {
         let headings: Vec<Vec<Seg>> = groups.iter().map(|group| heading(group, form)).collect();
-        let start = headings.iter().map(|h| width_of(h)).max().unwrap_or(0) + 3;
+        let gap = if form.tight { 1 } else { 3 };
+        let start = headings.iter().map(|h| width_of(h)).max().unwrap_or(0) + gap;
         let mut lines = Vec::new();
+        let mut shows_account_limit = false;
         for ((group, mut left), usage) in groups.iter().zip(headings).zip(&usages) {
             if let Some(usage) = usage {
-                let segs = usage.segs(*form, t);
                 let room = room(group, &left);
+                let segs = usage.segs(*form, t, room.saturating_sub(start));
                 if start + width_of(&segs) <= room {
+                    shows_account_limit |= usage.account_limited();
                     left.push(seg(" ".repeat(start - width_of(&left)), Style::default()));
                     left.extend(segs);
                     lines.push((group.home_id.as_str(), (left, true)));
@@ -5411,11 +5421,19 @@ fn group_lefts<'v>(
             }
             lines.push((group.home_id.as_str(), (heading(group, &full), false)));
         }
-        Some(lines)
+        // A note crowded out by a shared host must not lower the threshold
+        // for ordinary usage on other lines. It also governs live queries.
+        (!form.tight || shows_account_limit).then_some(lines)
     };
     let laid = widest.and_then(|_| {
-        forms[..whole]
-            .iter()
+        // An account warning can cost more or less space than the period it
+        // precedes. Try shorter headings before losing a shared host's usage.
+        let all = if has_account_limit {
+            &forms[..]
+        } else {
+            &forms[..whole]
+        };
+        all.iter()
             .find_map(|form| lay(form, false))
             .or_else(|| forms.iter().find_map(|form| lay(form, true)))
     });
@@ -7525,7 +7543,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
             Row::Host(..) | Row::Gap => {}
         }
     }
-    let usage_at = snapshot.usage_at_ms.unwrap_or(0).max(at_ms);
+    let usage_at = snapshot.usage_at_ms.unwrap_or(at_ms);
     let _ = writeln!(out, "\nUsage:");
     if snapshot.account_usage.is_empty() {
         let _ = writeln!(
@@ -7564,8 +7582,8 @@ pub fn format_once(snapshot: &Snapshot) -> String {
             .map(|at| format!(", read {} ago", age(usage_at.saturating_sub(at))))
             .unwrap_or_default();
         let mut extras = String::new();
-        if let Some(limit) = &account.status.limited {
-            extras.push_str(&format!(" · limited: {}", limit_text(limit)));
+        for limit in once_limits(account, usage_at) {
+            extras.push_str(&format!(" · limited: {limit}"));
         }
         if let Some(same) = same_account_text(account, &snapshot.account_usage) {
             extras.push_str(&format!(" · {same}"));
@@ -7578,14 +7596,6 @@ pub fn format_once(snapshot: &Snapshot) -> String {
         }
         if let Some(extra) = &account.status.extra_usage {
             extras.push_str(&format!(" · {}", clean(extra)));
-        }
-        for scope in scopes(account) {
-            if let Some(reason) = windows_of(account, Some(&scope))
-                .filter(|w| w.current(usage_at))
-                .find_map(|w| w.limited.as_deref())
-            {
-                extras.push_str(&format!(" · limited: {scope} ({})", limit_text(reason)));
-            }
         }
         let mut windows: Vec<String> = own_periods(account)
             .iter()
@@ -8206,6 +8216,52 @@ pub mod export {
             Scenario::new("dark-100x24-usage", demo.clone(), 100, 24)
                 .with(vec![Step::Key(Char('U'))]),
         );
+        // The account record names the week after a weekly window from
+        // another record reset. Its displayed age is that older window's.
+        let mut separate = demo.clone();
+        let mut account = separate.account_usage.remove(0);
+        let old = now - 30 * 60_000;
+        let new = now - 60_000;
+        let mut week = account.windows.remove(1);
+        week.resets_at_ms = Some(now - 10 * 60_000);
+        let rest = std::mem::take(&mut account.windows);
+        account.status.limited = Some("weekly_limit".into());
+        account.observed_at_ms = Some(new);
+        account.source = "cached Claude statusline cache".into();
+        let mut reading = ttam_core::model::AccountReading::new(account);
+        reading.observe(new, rest);
+        reading.observe(old, [week]);
+        separate.account_usage.insert(0, reading.resolve(now));
+        out.push(
+            Scenario::new("dark-100x32-usage-independent", separate, 100, 32)
+                .with(vec![Step::Key(Char('U'))])
+                .review(),
+        );
+        let mut limits = demo.clone();
+        let account = &mut limits.account_usage[0];
+        account.status.limited = Some("organization_policy".into());
+        account.windows[2].used_percent = 100.0;
+        account.windows[2].limited = Some("weekly_limit".into());
+        out.push(Scenario::new("dark-60x28-usage-limits", limits, 60, 28).review());
+        // A live account with a reached scope read earlier and another
+        // whose window has expired without a known reset time.
+        let mut mixed = demo.clone();
+        let windows = &mut mixed.account_usage[0].windows;
+        windows[2].observed_at_ms = now - 3 * 3_600_000;
+        windows[2].limited = Some("weekly_limit".into());
+        windows.push(UsageWindow {
+            scope: Some("Tools".into()),
+            observed_at_ms: now - 6 * 3_600_000,
+            resets_at_ms: None,
+            ..windows[0].clone()
+        });
+        for (w, h) in [(100, 34), (60, 38)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-usage-times"), mixed.clone(), w, h)
+                    .with(vec![Step::Key(Char('U'))])
+                    .review(),
+            );
+        }
         for (w, h) in [(100, 24), (40, 12)] {
             out.push(
                 Scenario::new(format!("dark-{w}x{h}-coverage"), demo.clone(), w, h)
@@ -10387,7 +10443,10 @@ mod tests {
                 assert!(claude.ends_with("  +1"), "{claude}");
             }
             if gone == 5 {
-                assert!(agy.contains("…  30%"), "{agy}");
+                assert!(
+                    agy.contains("wk·Gemi…  30%") || agy.contains("wk·Gemini  30%"),
+                    "{agy}"
+                );
             }
         }
         seen.sort_unstable();
@@ -11397,6 +11456,372 @@ mod tests {
             let line = format!("36.0% used, {said} of the time passed · resets in");
             assert!(t.contains(&line), "{left}: {t}");
         }
+    }
+
+    #[test]
+    fn reports_keep_a_newer_account_limit_after_an_older_window_resets() {
+        const MIN: u64 = 60_000;
+        // The account record names a period but contains no windows.
+        // Only a separate, older status line supplied that window.
+        for (minutes, reason, label) in [
+            (10_080, "weekly_limit", "weekly limit"),
+            (300, "five_hour", "5h limit"),
+        ] {
+            let mut s = demo();
+            let mut account = s.account_usage.remove(0);
+            account.windows.clear();
+            account.observed_at_ms = Some(NOW - MIN);
+            account.status.limited = Some(reason.into());
+            let mut reading = ttam_core::model::AccountReading::new(account);
+            let old = NOW - 30 * MIN;
+            let window = ttam_core::demo::window(None, 40.0, minutes, Some(NOW - 10 * MIN), old);
+            reading.observe(old, [window]);
+            s.account_usage = vec![reading.resolve(NOW)];
+            assert_eq!(s.account_usage[0].status.limited.as_deref(), Some(reason));
+            let once = format_once(&s);
+            let usage = format_usage_with(&s.account_usage, NOW, &|_| 0);
+            assert!(once.contains(&format!("limited: {label}")), "{once}");
+            assert!(
+                usage.contains(&format!("limit reached: {label}")),
+                "{usage}"
+            );
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char('U'));
+            let details = text(&render(&s, &mut state, 120, 40));
+            assert!(
+                details
+                    .lines()
+                    .any(|line| line.contains("account") && line.contains(&format!("✗ {label}"))),
+                "{details}"
+            );
+            assert!(!details.contains(" · limited:"), "{details}");
+        }
+    }
+
+    #[test]
+    fn once_names_both_scopes_of_one_reason_without_repeating_the_words() {
+        let mut s = demo();
+        s.account_usage.truncate(1);
+        let row = &mut s.account_usage[0];
+        row.status.limited = Some("short_lock".into());
+        row.windows[2].limited.clone_from(&row.status.limited);
+        let once = format_once(&s);
+        assert_eq!(once.matches("short lock").count(), 1, "{once}");
+        assert!(
+            once.contains("limited: short lock (account-wide and Fable)"),
+            "{once}"
+        );
+        // A shared five-hour limit also applies account-wide.
+        let row = &mut s.account_usage[0];
+        row.windows[0].limited.clone_from(&row.status.limited);
+        row.status.limit_from_window = true;
+        let once = format_once(&s);
+        assert!(
+            once.contains("limited: short lock (account-wide and Fable)"),
+            "{once}"
+        );
+        s.account_usage[0].windows[2].resets_at_ms = Some(NOW);
+        let once = format_once(&s);
+        assert!(once.contains("limited: short lock"), "{once}");
+        assert!(!once.contains("account-wide and Fable"), "{once}");
+    }
+
+    // The provider can give the same reason for the account and for
+    // one of its windows. Only the latter ends at the reset.
+    fn policy_reading(also_account: bool) -> ttam_core::model::AccountReading {
+        let read = NOW - 30 * 60_000;
+        let mut account = demo().account_usage.remove(0);
+        account.windows.clear();
+        account.observed_at_ms = Some(read);
+        let mut window = ttam_core::demo::window(None, 100.0, 300, Some(NOW), read);
+        window.limited = Some("organization_policy".into());
+        if also_account {
+            account.status.limited.clone_from(&window.limited);
+        }
+        let mut reading = ttam_core::model::AccountReading::new(account);
+        reading.observe(read, [window]);
+        reading
+    }
+
+    #[test]
+    fn a_note_hidden_by_a_shared_host_cannot_switch_on_usage_queries() {
+        let mut s = demo();
+        let host = s
+            .account_usage
+            .iter_mut()
+            .find(|r| r.profile == "codex-work")
+            .unwrap();
+        host.status.limited = Some("organization_policy".into());
+        let mut state = UiState::new();
+        state.shown.plan = false;
+        let frame = text(&render(&s, &mut state, 50, 40));
+        assert!(frame.contains("▍CODEX · codex-work"), "{frame}");
+        assert!(!frame.contains("✗ account"), "{frame}");
+        assert!(!state.usage_drawn, "{frame}");
+    }
+
+    #[test]
+    fn a_group_line_keeps_usage_when_a_policy_and_five_hours_are_both_reached() {
+        let mut s = claude_and_codex();
+        let claude = &mut s.account_usage[0];
+        claude.status.limited = Some("organization_policy".into());
+        claude.windows[0].limited = Some("five_hour_limit".into());
+        let mut state = UiState::new();
+        state.shown.plan = false;
+        for width in [58, 45] {
+            if width == 45 {
+                s.agents.retain(|a| a.provider == Provider::Claude);
+                s.account_usage.retain(|a| a.provider == Provider::Claude);
+            }
+            let frame = text(&render(&s, &mut state, width, 40));
+            let groups: Vec<_> = frame.lines().filter(|line| line.contains('▍')).collect();
+            assert!(state.usage_drawn, "{width}: {groups:?}");
+            assert!(
+                groups
+                    .iter()
+                    .any(|line| line.contains("36%") && line.contains("✗ account +1")),
+                "{width}: {groups:?}"
+            );
+            if width == 58 {
+                assert!(
+                    groups
+                        .iter()
+                        .any(|line| line.contains("✗ week") && line.contains("100%")),
+                    "{groups:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_group_line_keeps_a_model_family_as_other_limits_narrow_the_label() {
+        let mut s = demo();
+        let claude = &mut s.account_usage[0];
+        claude.status.limited = Some("organization_policy".into());
+        claude.windows[2].limited = Some("weekly_limit".into());
+        for width in [60, 65, 66] {
+            let line = group_line(&s, width, "ANTIGRAVITY");
+            assert!(line.contains("wk·Gem") && line.contains("30%"), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_reached_week_keeps_a_separate_policy_at_the_narrowest_group_width() {
+        let mut s = claude_and_codex();
+        let claude = &mut s.account_usage[0];
+        claude.status.limited = Some("organization_policy".into());
+        claude.windows[1].limited.clone_from(&claude.status.limited);
+        let mut state = UiState::new();
+        state.shown.plan = false;
+        for (width, warning) in [(55, "✗ account"), (49, "✗acct"), (55, "✗ account")] {
+            let frame = text(&render(&s, &mut state, width, 40));
+            let line = frame.lines().find(|line| line.contains("▍CLAUDE")).unwrap();
+            assert!(
+                line.contains("✗ week") && line.contains("36%") && line.contains(warning),
+                "{line}"
+            );
+            assert!(state.usage_drawn, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_policy_beside_a_shared_host_keeps_the_host_and_the_usage() {
+        let mut s = demo();
+        let host = &mut s.account_usage[1];
+        host.status.limited = Some("organization_policy".into());
+        host.windows[0].limited = Some("five_hour_limit".into());
+        host.windows[0].resets_at_ms = Some(NOW + 60_000);
+        for width in [102, 106] {
+            let line = group_line(&s, width, "CODEX · codex-work");
+            assert!(
+                line.contains("✗ account +1") && line.contains("71%") && line.contains("host 7700"),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_group_line_keeps_the_account_restriction_beside_a_reached_scope() {
+        let mut s = demo();
+        let mut reading = policy_reading(true);
+        let read = NOW - 30 * 60_000;
+        let week = ttam_core::demo::window(None, 40.0, 10_080, Some(NOW + 60_000), read);
+        let mut scoped = week.clone();
+        scoped.scope = Some("Fable".into());
+        scoped.limited = Some("weekly_limit".into());
+        reading.observe(read, [week, scoped]);
+        // The five-hour limit has reset. Only Fable and the account remain.
+        s.account_usage = vec![reading.resolve(NOW)];
+        let mut state = UiState::new();
+        state.shown.plan = false;
+        // A resize can take the last usage line away, then bring it back.
+        for width in [200, 100, 60, 50, 60] {
+            let frame = text(&render(&s, &mut state, width, 40));
+            let line = frame.lines().find(|l| l.contains("▍CLAUDE CODE")).unwrap();
+            let shown = line.contains("✗ account +1");
+            assert_eq!(shown, width >= 60, "{width}: {line}");
+            assert_eq!(state.usage_drawn, shown, "{width}: {line}");
+        }
+    }
+
+    #[test]
+    fn plain_reports_drop_only_the_window_limit_when_its_window_expires() {
+        let mut s = Snapshot::empty();
+        s.captured_at_ms = NOW;
+        for also_account in [false, true] {
+            let reading = policy_reading(also_account);
+            for at in [NOW - 1, NOW, NOW + 1] {
+                s.usage_at_ms = Some(at);
+                s.account_usage = vec![reading.resolve(at)];
+                let limited = also_account || at < NOW;
+                assert_eq!(s.account_usage[0].status.limited.is_some(), limited);
+                let once = format_once(&s);
+                let usage = format_usage_with(&s.account_usage, at, &|_| 0);
+                for report in [once, usage] {
+                    assert_eq!(
+                        report.matches("organization policy").count(),
+                        usize::from(limited),
+                        "account {also_account}, time {at}\n{report}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn plain_reports_name_a_second_active_limit_even_after_the_first_resets() {
+        let mut reading = policy_reading(false);
+        let read = NOW - 30 * 60_000;
+        let mut week = ttam_core::demo::window(None, 100.0, 10_080, Some(NOW + 60_000), read);
+        week.limited = Some("weekly_limit".into());
+        reading.observe(read, [week]);
+        let mut s = Snapshot::empty();
+        s.captured_at_ms = NOW;
+        for at in [NOW - 1, NOW] {
+            s.usage_at_ms = Some(at);
+            s.account_usage = vec![reading.resolve(at)];
+            let once = format_once(&s);
+            let usage = format_usage_with(&s.account_usage, at, &|_| 0);
+            assert!(once.contains("limited: weekly limit"), "{once}");
+            assert!(usage.contains("limit reached: weekly limit"), "{usage}");
+            assert_eq!(
+                once.contains("limited: organization policy"),
+                at < NOW,
+                "{once}"
+            );
+            assert_eq!(
+                usage.contains("limit reached: organization policy"),
+                at < NOW,
+                "{usage}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_view_held_across_reset_keeps_only_the_independent_account_policy() {
+        let mut s = demo();
+        s.usage_at_ms = Some(NOW - 1);
+        for also_account in [false, true] {
+            s.account_usage = vec![policy_reading(also_account).resolve(NOW - 1)];
+            assert_eq!(
+                s.account_usage[0].status.limited.as_deref(),
+                Some("organization_policy")
+            );
+            let plan = plan_pane(&s, 120).join("\n");
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char('U'));
+            let details = text(&render(&s, &mut state, 120, 40));
+            for view in [plan, details] {
+                assert_eq!(view.contains("organization policy"), also_account, "{view}");
+                if also_account {
+                    assert!(
+                        view.lines()
+                            .any(|line| line.contains("organization policy")
+                                && line.contains("account")),
+                        "{view}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn once_lists_distinct_active_reasons_within_each_scope() {
+        let mut s = demo();
+        s.account_usage.truncate(1);
+        let a = &mut s.account_usage[0];
+        a.windows[2].limited = Some("weekly_limit".into());
+        let mut short = a.windows[0].clone();
+        short.scope = Some("fable".into());
+        short.limited = Some("short_lock".into());
+        a.windows.push(short);
+        let text = format_once(&s);
+        assert!(text.contains("limited: Fable (weekly limit)"), "{text}");
+        assert!(text.contains("limited: Fable (short lock)"), "{text}");
+        s.account_usage[0].windows[3].limited = Some("weekly_limit".into());
+        assert_eq!(format_once(&s).matches("limited: Fable").count(), 1);
+        s.account_usage[0].windows[2].resets_at_ms = Some(NOW);
+        assert_eq!(format_once(&s).matches("limited: Fable").count(), 1);
+    }
+
+    #[test]
+    fn a_future_agent_timestamp_cannot_expire_another_accounts_limit() {
+        let mut s = demo();
+        s.account_usage.truncate(1);
+        let account = &mut s.account_usage[0];
+        let reset = NOW + 10 * 60_000;
+        account.windows[0].resets_at_ms = Some(reset);
+        account.windows[0].limited = Some("synthetic_lock".into());
+        account.status.limited = account.windows[0].limited.clone();
+        account.status.limit_from_window = true;
+        let codex = s
+            .agents
+            .iter_mut()
+            .find(|a| a.provider == Provider::Codex)
+            .unwrap();
+        codex.last_activity_ms = Some(reset + 60_000);
+
+        for at in [None, Some(NOW), Some(reset - 1)] {
+            s.usage_at_ms = at;
+            let text = format_once(&s);
+            assert!(text.contains("limited: synthetic lock"), "{at:?}\n{text}");
+        }
+        s.usage_at_ms = Some(reset);
+        assert!(!format_once(&s).contains("limited: synthetic lock"));
+    }
+
+    #[test]
+    fn usage_details_explain_an_expired_window_without_a_reset_time() {
+        let mut s = demo();
+        s.account_usage.truncate(1);
+        let window = &mut s.account_usage[0].windows[0];
+        window.resets_at_ms = None;
+        window.window_minutes = Some(300);
+        window.observed_at_ms = NOW - 300 * 60_000;
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let t = text(&render(&s, &mut state, 160, 40));
+        assert!(
+            t.contains("reset since the reading · reset time unknown") && !t.contains(" 6.0% used"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn usage_details_keep_the_age_of_an_older_reached_limit() {
+        let mut s = demo();
+        let window = &mut s.account_usage[0].windows[2];
+        window.observed_at_ms = NOW - 3 * 3_600_000;
+        window.limited = Some("synthetic_lock".into());
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let t = text(&render(&s, &mut state, 200, 50));
+        assert!(
+            t.lines()
+                .any(|line| line.contains("limited: synthetic lock")
+                    && line.contains("read 3h00 ago")),
+            "{t}"
+        );
     }
 
     #[test]

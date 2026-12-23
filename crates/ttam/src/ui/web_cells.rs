@@ -1133,6 +1133,11 @@ fn resolved() -> Snapshot {
     reached_older.windows[1].observed_at_ms = NOW - 11 * MIN;
     let mut named = codex("named", Some(MIN), 100.0);
     named.status.limited = Some("seven_day".into());
+    // The account record named the week but had no window. The week
+    // came from another record and cannot clear the account's limit.
+    let mut separate = codex("separate", Some(30 * MIN), 70.0);
+    separate.status.limited = Some("weekly_limit".into());
+    separate.windows[1].resets_at_ms = Some(NOW - 10 * MIN);
     // Fast weeks: one whose use a reached five-hour limit only pauses, one
     // that would run out within that pause, one that its account's own limit
     // stops, and one that would run out when exactly nine tenths of it have
@@ -1143,6 +1148,7 @@ fn resolved() -> Snapshot {
     paused.windows[0].used_percent = 100.0;
     paused.windows[0].limited = Some("five_hour".into());
     paused.status.limited = Some("five_hour".into());
+    paused.status.limit_from_window = true;
     let mut within = codex("within", Some(MIN), 99.9);
     within.windows[0] = paused.windows[0].clone();
     within.status = paused.status.clone();
@@ -1182,6 +1188,18 @@ fn resolved() -> Snapshot {
     repeated.windows[0].limited = Some("synthetic_lock".into());
     repeated.windows[0].resets_at_ms = Some(NOW - MIN);
     repeated.status.limited = Some("synthetic_lock".into());
+    repeated.status.limit_from_window = true;
+    // Same words, but the account's own policy survives the reset.
+    let mut policy = codex("policy", Some(MIN), 40.0);
+    policy.windows.clone_from(&repeated.windows);
+    policy.status.limited.clone_from(&repeated.status.limited);
+    // The independent restriction heads the note even with a reached scope.
+    let mut scoped_week = window(Some("Fable"), 100.0, 10_080, ahead(HOUR), NOW - MIN);
+    scoped_week.limited = Some("weekly_limit".into());
+    policy.windows.push(scoped_week);
+    let mut scoped_five = window(Some("FABLE"), 100.0, 300, ahead(HOUR), NOW - MIN);
+    scoped_five.limited = Some("five_hour_limit".into());
+    policy.windows.push(scoped_five);
     let mut scoped = account(
         Provider::Claude,
         "claude",
@@ -1202,6 +1220,8 @@ fn resolved() -> Snapshot {
                 ahead(50 * HOUR),
                 NOW - 2_000 - 300_000,
             ),
+            // A whole period elapsed without a reported reset time.
+            window(Some("Tools"), 25.0, 300, None, NOW - 6 * HOUR),
         ],
     );
     scoped.status.live = true;
@@ -1225,6 +1245,7 @@ fn resolved() -> Snapshot {
         reached,
         reached_older,
         named,
+        separate,
         paused,
         within,
         exact,
@@ -1235,6 +1256,7 @@ fn resolved() -> Snapshot {
         ends("inner", 1),
         own,
         repeated,
+        policy,
     ]);
     s.homes = s
         .account_usage
