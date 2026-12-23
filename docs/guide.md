@@ -251,10 +251,12 @@ including helpers. The dashboard summary counts hosts only. A dash in SHARE mean
 is zero or a rate is missing.
 On narrow screens, `h` marks a helper.
 
-STATE, in a window with room for it, is what the busiest of a host's agents does, so a host is
-`idle` only when all of them are. Its time counts from when the last of them went idle, and is
-missing where TTAM does not know that for each. `idle over 1h: 3 hosts, 1.1G` in the heading adds up
-the memory of hosts that have been idle for an hour or more. A helper has no state.
+AGENTS, in a window with room for it, is what the agents of a host do now: `waiting` where one of
+them waits for you, else what the busiest does, so `idle` means that all of them are. Its time
+counts from when the last of them went idle or started there, and is missing where TTAM does not know
+that for each. An agent that the host no longer has does not count, so a server can have been at
+work since. `agents idle over 1h: 3 hosts, 1.1G` in the heading adds up the memory of the hosts whose
+agents have all been idle for an hour or more. A helper has no agents.
 
 CPU is a percentage of one core and can exceed 100%. A small positive rate that would round to
 zero reads `<0.1%`. RECENT CPU and PEAK CPU cover up to 12 known
