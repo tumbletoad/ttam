@@ -5394,9 +5394,10 @@ fn draw_table(
         let left = lefts[g.home_id.as_str()].clone();
         state.usage_drawn |= left.usage;
         let host = g.hosts.first().copied().filter(|_| left.label);
-        put(buf, inner.x, y, width, vec![], Align::Left);
         let at = (inner.x, y, left_width);
         draw_host_line(buf, at, view, left.segs, (g.provider, host), &plan, t);
+        let rest = inner.x + left_width as u16;
+        put(buf, rest, y, width - left_width, vec![], Align::Left);
         let totals = totals.and_then(|hour| hour.groups.get(&g.home_id));
         for (col, total) in timeline::Timeline::TOTALS
             .into_iter()
