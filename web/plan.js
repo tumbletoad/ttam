@@ -105,16 +105,23 @@ function periodText(account, window) {
 }
 
 /**
- * A scope's first word, or its last where an earlier scope of the account
- * begins with the same word (crates/ttam/src/ui/plan.rs, scope_word).
+ * A scope's first word, or else its last, or else all of it: the first that no
+ * other scope of the account is called and none before it has
+ * (crates/ttam/src/ui/plan.rs, scope_word).
  * @param {AccountUsage} account @param {string} scope
  */
 function scopeWord(account, scope) {
-  const words = (/** @type {string} */ s) => s.split(/\s+/).filter((w) => w !== "");
-  const first = (/** @type {string} */ s) => words(s)[0] ?? "";
   const all = scopes(account);
-  const earlier = all.slice(0, all.findIndex((s) => sameScope(s, scope)));
-  return earlier.some((s) => first(s) === first(scope)) ? (words(scope).at(-1) ?? "") : first(scope);
+  /** @type {string[]} */
+  const had = [];
+  for (const own of all) {
+    const words = own.split(/\s+/).filter((w) => w !== "");
+    const others = [...all.filter((other) => other !== own), ...had];
+    const word = [...words.slice(0, 1), ...words.slice(-1)].find((w) => !others.some((other) => sameScope(other, w))) ?? own;
+    if (sameScope(own, scope)) return word;
+    had.push(word);
+  }
+  return scope;
 }
 
 /** A limit's label: its period, and for a scoped limit a word of the scope after it. @param {AccountUsage} account @param {UsageWindow} window */

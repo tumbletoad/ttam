@@ -7887,17 +7887,19 @@ pub fn format_once(snapshot: &Snapshot) -> String {
         }
     }
     let usage_at = snapshot.usage_at_ms.unwrap_or(at_ms);
-    let _ = writeln!(out, "\nUsage:");
     if snapshot.account_usage.is_empty() {
         let _ = writeln!(
             out,
-            "  no readings · passive mode reads provider caches only"
+            "\nUsage:\n  no readings · passive mode reads provider caches only"
         );
     } else {
-        let usage = format_usage(&snapshot.account_usage, &snapshot.homes, usage_at, false);
+        let _ = writeln!(
+            out,
+            "\nUsage, with the time to each reset (`ttam usage` says more):"
+        );
+        let usage = blocks::once_usage(&snapshot.account_usage, &snapshot.homes, usage_at);
         for line in usage.lines() {
-            let indent = if line.is_empty() { "" } else { "  " };
-            let _ = writeln!(out, "{indent}{line}");
+            let _ = writeln!(out, "  {line}");
         }
     }
     let events = sorted_events(snapshot);
@@ -12084,7 +12086,7 @@ mod tests {
         }];
         s.account_usage = vec![account];
         let text = format_once(&s);
-        assert!(text.contains("5h        window restarted at "), "{text}");
+        assert!(text.contains(" · 5h – reset"), "{text}");
         assert!(!text.contains("90%"), "{text}");
     }
 
@@ -12116,7 +12118,7 @@ mod tests {
         );
         let once = format_once(&s);
         assert!(
-            once.contains("5h        window restarted at ") && !once.contains("88.0%"),
+            once.contains(" · 5h – reset · ") && !once.contains("88%"),
             "{once}"
         );
         // Cached is never styled as live: its mark is muted, not green.
@@ -12181,12 +12183,53 @@ mod tests {
     }
 
     #[test]
-    fn fractional_usage_in_both_reports_matches_the_detailed_view() {
+    fn fractional_usage_in_both_reports_matches_the_live_view() {
         let s = export::with_fractional_usage(demo());
-        for report in [format_once(&s), usage_text(&s, NOW)] {
-            assert!(report.contains("5h        <0.1% used"), "{report}");
-            assert_eq!(report.matches(">99.9% used").count(), 2, "{report}");
-        }
+        let usage = usage_text(&s, NOW);
+        assert!(usage.contains("5h        <0.1% used"), "{usage}");
+        assert_eq!(usage.matches(">99.9% used").count(), 2, "{usage}");
+        let once = format_once(&s);
+        assert!(once.contains(" · 5h <1% "), "{once}");
+        assert_eq!(once.matches(" >99% ").count(), 2, "{once}");
+    }
+
+    /// `--once` sums each account up, and `ttam usage` has the rest.
+    #[test]
+    fn once_sums_each_account_up() {
+        let once = format_once(&demo());
+        let usage = once.split("\n\n").find(|part| part.starts_with("Usage"));
+        assert_eq!(
+            usage.unwrap(),
+            "Usage, with the time to each reset (`ttam usage` says more):\n  \
+             Claude Code  Max 20x · ● live · 5h 6% 2h26 · week 36% 2d18h\n    \
+             week Fable 58% 2d18h · resets 2 4d6h · extra 12%\n  \
+             codex-work  Business · ○ cached 3h00 · 5h – reset · week 71% 4d, out in 1d1h\n  \
+             codex-personal  Plus · ● live · 5h — · ✗ week 100% 5d15h · credits 1,200\n  \
+             Antigravity · ● live · 5h Gemini 40% 3h10, out in 2h04 · 5h Claude 0%\n    \
+             week Gemini 30% 6d, out in 2d7h · week Claude 0% · week Argon 0%"
+        );
+        let all = format_once(&ttam_core::demo::with_providers_at(NOW));
+        let usage = all.split("\n\n").find(|part| part.starts_with("Usage"));
+        assert!(usage.unwrap().lines().all(|line| tw(line) <= 80), "{all}");
+        // The homes of one account go on in the next line too.
+        let mut s = demo();
+        let mut account = s.account_usage.swap_remove(1);
+        account.same_account = Some("one".into());
+        s.account_usage = ["research", "private", "terminal", "office", "backup"]
+            .map(|name| AccountUsage {
+                profile: format!("codex-{name}"),
+                ..account.clone()
+            })
+            .into();
+        assert!(
+            format_once(&s).contains(
+                "\n  codex-research + codex-private + codex-terminal + codex-office\n    \
+                 + codex-backup  Business · ○ cached 3h00 · 5h – reset\n    \
+                 week 71% 4d, out in 1d1h\n"
+            ),
+            "{}",
+            format_once(&s)
+        );
     }
 
     #[test]
@@ -12275,7 +12318,7 @@ mod tests {
 
     /// What `ttam usage` prints of the accounts at `at`, in UTC.
     fn usage_text(s: &Snapshot, at: u64) -> String {
-        format_usage_with(&s.account_usage, &s.homes, at, true, &|_| 0)
+        format_usage_with(&s.account_usage, &s.homes, at, &|_| 0)
     }
 
     /// The block of `ttam usage` whose first line begins with `head`.
@@ -12596,13 +12639,17 @@ mod tests {
                 s.account_usage = vec![reading.resolve(at)];
                 let limited = also_account || at < NOW;
                 assert_eq!(s.account_usage[0].status.limited.is_some(), limited);
-                let once = format_once(&s);
-                assert_eq!(once.contains("✗ organization policy"), limited, "{once}");
+                let usage = usage_text(&s, at);
+                assert_eq!(usage.contains("✗ organization policy"), limited, "{usage}");
                 assert_eq!(
-                    once.contains("account   ✗ organization policy"),
+                    usage.contains("account   ✗ organization policy"),
                     also_account,
-                    "account {also_account}, time {at}\n{once}"
+                    "account {also_account}, time {at}\n{usage}"
                 );
+                let once = format_once(&s);
+                let account = once.contains("✗ account organization policy");
+                assert_eq!(account, also_account, "{once}");
+                assert_eq!(once.contains("✗ 5h "), at < NOW, "{once}");
             }
         }
     }
@@ -12619,9 +12666,9 @@ mod tests {
         for at in [NOW - 1, NOW] {
             s.usage_at_ms = Some(at);
             s.account_usage = vec![reading.resolve(at)];
-            let once = format_once(&s);
-            assert!(once.contains("✗ weekly limit"), "{once}");
-            assert_eq!(once.contains("✗ organization policy"), at < NOW, "{once}");
+            let usage = usage_text(&s, at);
+            assert!(usage.contains("✗ weekly limit"), "{usage}");
+            assert_eq!(usage.contains("✗ organization policy"), at < NOW, "{usage}");
         }
     }
 
@@ -12673,10 +12720,10 @@ mod tests {
         for at in [None, Some(NOW), Some(reset - 1)] {
             s.usage_at_ms = at;
             let text = format_once(&s);
-            assert!(text.contains("limited: synthetic lock"), "{at:?}\n{text}");
+            assert!(text.contains(" · ✗ 5h "), "{at:?}\n{text}");
         }
         s.usage_at_ms = Some(reset);
-        assert!(!format_once(&s).contains("limited: synthetic lock"));
+        assert!(!format_once(&s).contains(" · ✗ 5h "));
     }
 
     #[test]
@@ -15570,9 +15617,12 @@ mod tests {
         let status = head_of(account);
         assert!(status.ends_with("  ! failed · cached 1m"), "{status}");
         let once = format_once(&s);
+        let line = " · ! failed · cached 1m · 5h — · ✗ week 100% ";
+        assert!(once.contains(line), "{once}");
+        let usage = usage_text(&s, NOW);
         assert!(
-            once.contains("! failed · cached 1m · ✗ weekly limit\n  error     timeout\n"),
-            "{once}"
+            usage.contains("! failed · cached 1m · ✗ weekly limit\nerror     timeout\n"),
+            "{usage}"
         );
         s.account_usage[index].status.refreshing = true;
         let t = text(&render(&s, &mut UiState::new(), 200, 50));
@@ -16308,7 +16358,7 @@ mod tests {
         assert_eq!(plan::credits_cell(account).as_deref(), Some("53,137"));
         let once = format_once(&s);
         assert!(
-            once.contains("credits   53,137") && !once.contains("53137"),
+            once.contains("credits 53,137") && !once.contains("53137"),
             "{once}"
         );
         let t = text(&render(&s, &mut UiState::new(), 200, 50));
