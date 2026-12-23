@@ -248,7 +248,7 @@ fn page_switch(
             None,
         );
     }
-    if below >= tw(short) + tw(destination) + 1 {
+    if below > tw(short) + tw(destination) {
         let switch = Line::from(vec![
             Span::styled(short, t.s(Role::Accent)),
             Span::styled(format!("{destination} "), t.s(Role::Dim)),
