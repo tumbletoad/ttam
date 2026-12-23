@@ -12956,7 +12956,7 @@ mod tests {
         assert_eq!(
             text(&current).unwrap(),
             format!(
-                "2 available, the next expires in 4d at {}, read 40s ago",
+                "2 available · next expires in 4d ({}) · read 40s ago",
                 stamp(NOW + 4 * 86_400_000)
             )
         );
@@ -12969,7 +12969,7 @@ mod tests {
         });
         assert_eq!(
             text(&ended).unwrap(),
-            "2 available when read, one has expired since, read 40s ago"
+            "2 available when read · one has expired since · read 40s ago"
         );
         assert!(plan::ResetsCell::of(&ended, NOW).is_none());
         let failed = with(ResetCredits {
@@ -12979,7 +12979,7 @@ mod tests {
         });
         assert!(
             text(&failed).unwrap().ends_with(
-                "read 40s ago; refresh failed: Claude's usage service could not be reached."
+                "read 40s ago · refresh failed: Claude's usage service could not be reached."
             ),
             "{:?}",
             text(&failed)

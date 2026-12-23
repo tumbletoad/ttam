@@ -692,14 +692,15 @@ function resetsText(account, atMs) {
   const { reading, error, unavailable } = resets;
   if (reading === null) return error !== null ? `unknown: ${words(error)}` : unavailable !== null ? words(unavailable) : null;
   const end = reading.next_expires_at_ms;
-  let text;
-  if (end !== null && end <= atMs) text = `${reading.available} available when read, one has expired since`;
-  else if (reading.available === 0) text = "none available";
-  else text = `${reading.available} available${end === null ? "" : `, the next expires in ${age(end - atMs)} at ${absoluteUtc(end)}`}`;
-  text += `, read ${age(atMs - reading.observed_at_ms)} ago`;
-  if (error !== null) text += `; refresh failed: ${words(error)}`;
-  else if (unavailable !== null) text += `; now: ${words(unavailable)}`;
-  return text;
+  /** @type {string[]} */
+  const facts = [];
+  if (end !== null && end <= atMs) facts.push(`${reading.available} available when read`, "one has expired since");
+  else if (reading.available === 0) facts.push("none available");
+  else facts.push(`${reading.available} available`, ...(end === null ? [] : [`next expires in ${age(end - atMs)} (${absoluteUtc(end)})`]));
+  facts.push(`read ${age(atMs - reading.observed_at_ms)} ago`);
+  if (error !== null) facts.push(`refresh failed: ${words(error)}`);
+  else if (unavailable !== null) facts.push(`now: ${words(unavailable)}`);
+  return facts.join(" · ");
 }
 
 /**

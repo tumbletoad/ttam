@@ -1030,32 +1030,25 @@ pub(super) fn resets_text(
             _ => None,
         };
     };
-    let mut text = match reading.at(at_ms) {
-        Some(0) => "none available".to_owned(),
+    let mut facts = match reading.at(at_ms) {
+        Some(0) => vec!["none available".to_owned()],
         Some(count) => {
-            let mut text = format!("{count} available");
-            if let Some(end) = reading.next_expires_at_ms {
-                text.push_str(&format!(
-                    ", the next expires in {} at {}",
-                    age(end.saturating_sub(at_ms)),
-                    stamp(end)
-                ));
-            }
-            text
+            let end = reading.next_expires_at_ms.map(|end| {
+                let left = age(end.saturating_sub(at_ms));
+                format!("next expires in {left} ({})", stamp(end))
+            });
+            let count = format!("{count} available");
+            std::iter::once(count).chain(end).collect()
         }
-        None => format!(
-            "{} available when read, one has expired since",
-            reading.available
-        ),
+        None => vec![
+            format!("{} available when read", reading.available),
+            "one has expired since".to_owned(),
+        ],
     };
-    text.push_str(&format!(
-        ", read {} ago",
-        age(at_ms.saturating_sub(reading.observed_at_ms))
-    ));
-    if let Some((what, why)) = why {
-        text.push_str(&format!("; {what}: {}", clean(why.trim())));
-    }
-    Some(text)
+    let read_ago = age(at_ms.saturating_sub(reading.observed_at_ms));
+    facts.push(format!("read {read_ago} ago"));
+    facts.extend(why.map(|(what, why)| format!("{what}: {}", clean(why.trim()))));
+    Some(facts.join(" · "))
 }
 
 /// The extra usage item: `on`, `off` or the share used.
@@ -1490,7 +1483,7 @@ mod tests {
                week    58.0% used, 61% of the time passed · resets in 2d18h (Nov 14 02:30)\n\
              read      2s ago (Nov 11 08:29)\n\
              source    live Claude usage service\n\
-             resets    2 available, the next expires in 4d6h at Nov 15 14:30, read 40s ago\n\
+             resets    2 available · next expires in 4d6h (Nov 15 14:30) · read 40s ago\n\
              extra     12%"
         );
         // An expired window shows no stale percentage.
@@ -1540,7 +1533,7 @@ mod tests {
         assert!(text.contains("\nerror     synthetic failure\n"), "{text}");
     }
 
-    /// `--once` leaves out where a reading comes from, and what only
+    /// `--once` leaves out when and where a reading was taken, and what only
     /// describes one, not why a home has none.
     #[test]
     fn usage_text_without_origins_says_what_the_readings_say() {
@@ -1552,7 +1545,7 @@ mod tests {
             assert!(named(&usage_text(&s.account_usage)), "{label}");
             assert!(!named(&text), "{label}\n{text}");
         }
-        assert!(text.contains("\nresets    2 available, "), "{text}");
+        assert!(text.contains("\nresets    2 available · "), "{text}");
         let mut expired = s.account_usage[1].clone();
         expired.status.unusable = Some(Unusable::Expired);
         expired.note = Some("Start the app to renew it.".into());
@@ -1568,7 +1561,7 @@ mod tests {
         let read = |available, read| ResetCredits {
             reading: Some(Resets {
                 available,
-                next_expires_at_ms: None,
+                next_expires_at_ms: Some(NOW + 102 * 60 * MIN),
                 observed_at_ms: NOW - read,
             }),
             ..ResetCredits::default()
@@ -1588,12 +1581,14 @@ mod tests {
         let said = |rows: &[AccountUsage], part: &str| {
             let text = usage_text(rows) + "\n";
             assert!(text.contains(part), "{part}\n{text}");
+            assert!(text.lines().all(|line| tw(line) <= 78), "{text}");
         };
         said(
             &rows,
             " · invented a\n\
              \x20           turned away TTAM may ask again from Nov 11 08:32, in 2m.\n\
-             \x20           resets: 2 available, read 40s ago\n",
+             \x20           resets: 2 available · next expires in 4d6h (Nov 15 14:30)\n\
+             \x20           read 40s ago\n",
         );
         said(
             &rows,
@@ -1605,7 +1600,7 @@ mod tests {
             ..ResetCredits::default()
         });
         said(&rows, "\nresets    not eligible\n");
-        said(&rows, "  resets: 2 available, read 40s ago\n");
+        said(&rows, "  resets: 2 available · next expires in 4d6h ");
         rows.swap(0, 1);
         said(&rows, "\nresets    not eligible\n");
         rows.swap(0, 1);
@@ -1614,7 +1609,7 @@ mod tests {
             error: Some("no answer".into()),
             ..ResetCredits::default()
         });
-        said(&rows, "\nresets    1 available, read 50s ago\n");
+        said(&rows, "\nresets    1 available · next expires in 4d6h ");
         said(&rows, "  resets: unknown: no answer\n");
         // One answer is said once.
         rows[0].reset_credits = Some(read(1, 70_000));
