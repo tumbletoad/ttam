@@ -3818,7 +3818,8 @@ fn draw_footer(
             keys.push(("p e h c".into(), "panes".into(), 3));
         }
         keys.push(("E".into(), "events".into(), 6));
-        if any_rows {
+        // Not beside fewer keys than a taller window has: it would leave there.
+        if any_rows && !compact {
             keys.push(("t".into(), "timeline".into(), WITH_ROOM));
         }
         if !s.account_usage.is_empty() || ctx.live_usage.any() {
@@ -5074,7 +5075,9 @@ fn draw_table(
     let spacing = state.layout.spacing.into();
     let width = rect.width.saturating_sub(if bordered { 4 } else { 2 }) as usize;
     let plan = if state.timeline {
-        timeline::plan_with_hour(view, ctx, width, spacing)
+        // The border's own two cells, and the two beside it.
+        let borderless = if bordered { 0 } else { 4 };
+        timeline::plan_with_hour(view, ctx, width, borderless, spacing)
     } else {
         plan_columns(view, ctx, width, spacing)
     };

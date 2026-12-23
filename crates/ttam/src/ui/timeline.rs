@@ -10,6 +10,8 @@ const SHORT: usize = 12;
 const SHORTEST: usize = 6;
 /// WORKED and WAITED.
 const TOTAL_W: usize = 6;
+/// The narrowest name beside the totals.
+const SHORT_NAME: usize = 12;
 const LEGEND_GAP: usize = 3;
 
 /// Each state in the order the legend names them.
@@ -229,14 +231,17 @@ fn share(room: usize, first: usize) -> usize {
 
 /// The table's columns with the last hour after them, in `width` cells. The
 /// totals come before all but the mark and the name, and then the rest of the
-/// table's columns as in a narrower table.
+/// table's columns as in a narrower table. `borderless` cells of the width are
+/// gone once the window is tall enough for a border, so only the names use
+/// them and a taller window takes nothing away.
 pub(super) fn plan_with_hour(
     view: &View<'_>,
     ctx: &ViewContext,
     width: usize,
+    borderless: usize,
     spacing: usize,
 ) -> ColumnPlan {
-    let whole = plan_columns(view, ctx, width, spacing);
+    let whole = plan_columns(view, ctx, width.saturating_sub(borderless), spacing);
     let mark = StateMode::Mark.width();
     let gap = GAP + spacing;
     let totals = 3 * gap + 2 * TOTAL_W;
@@ -244,15 +249,15 @@ pub(super) fn plan_with_hour(
     let first = mark + gap + 16;
     let mut plan;
     if let Some(room) = width
-        .checked_sub(totals)
-        .filter(|room| *room >= first + SHORT)
+        .checked_sub(totals + borderless)
+        .filter(|room| *room >= mark + gap + SHORT_NAME + SHORT)
     {
         // The strip also has what a table with all its columns leaves over.
         let cells = share(room, first).max(SHORT);
         let cells = cells.max(room.saturating_sub(whole.end()));
         plan = plan_columns(view, ctx, room - cells, spacing);
         // What no further column fits in keeps the hour at the window's edge.
-        let over = (room - cells).saturating_sub(plan.end());
+        let over = (room + borderless - cells).saturating_sub(plan.end());
         let mut cols = plan.cols.iter_mut();
         if let Some((_, name)) = cols.find(|(col, _)| *col == Col::Agent) {
             *name += over;
@@ -354,10 +359,10 @@ mod tests {
         for filter in ["", "Audit renderer"] {
             let view = View::build(&s, filter, NOW);
             for spacing in 0..=2 {
-                let mut before = plan_with_hour(&view, &ctx, 18, spacing);
+                let mut before = plan_with_hour(&view, &ctx, 18, 0, spacing);
                 assert!(before.width(Col::Agent) >= 6, "{before:?}");
                 for width in 19..=440 {
-                    let plan = plan_with_hour(&view, &ctx, width, spacing);
+                    let plan = plan_with_hour(&view, &ctx, width, 0, spacing);
                     assert_eq!(plan.end(), width, "{plan:?}");
                     let lost = before.cols.iter().find(|(col, _)| plan.width(*col) == 0);
                     let less = shows(&before).into_iter().zip(shows(&plan));
@@ -369,6 +374,34 @@ mod tests {
                 }
                 let whole = plan_columns(&view, &ctx, 440, spacing);
                 assert_eq!(before.cols.len(), whole.cols.len() + 3);
+            }
+        }
+    }
+
+    /// Nor in a taller one, where the table gets a border.
+    #[test]
+    fn a_taller_window_with_the_hour_shows_no_less() {
+        let s = snapshot_at(NOW);
+        let ctx = export::context(Palette::Dark, LiveUsage::default());
+        let mut state = UiState::new();
+        state.timeline = true;
+        for spacing in 0..=2 {
+            state.layout.spacing = spacing;
+            let mut header = |width, height| {
+                let area = Rect::new(0, 0, width, height);
+                let mut buf = Buffer::empty(area);
+                draw(&mut buf, area, &s, &mut state, &ctx, NOW);
+                let text = export::text(&buf);
+                let line = text.lines().find(|line| line.contains(" now"));
+                let line = line.unwrap_or_else(|| panic!("{width}x{height}\n{text}"));
+                let words = line.replace(['│', '…'], " ");
+                let start = line.find("60m").expect("the strip's start");
+                let strip = line.find("now").unwrap() - start;
+                let words: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
+                (words, strip)
+            };
+            for width in 41..=240 {
+                assert_eq!(header(width, 12), header(width, 13), "{width} +{spacing}");
             }
         }
     }
