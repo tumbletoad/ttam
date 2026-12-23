@@ -148,73 +148,94 @@ pub(super) enum Heading {
 }
 
 impl Heading {
+    /// Move Tab to the lower border before shortening the label or
+    /// dropping hints from the right. Keep the two shortcuts together
+    /// when the entire list fits and needs no page range.
     pub(super) fn fit(
         self,
         room: usize,
         below: usize,
         t: Theme,
     ) -> (Vec<Seg>, Option<Line<'static>>) {
-        let (mut title, hints, bottom) = match self {
-            Self::Events(count) => {
-                let n = format!(" {count}");
-                let order = format!("{count} newest first");
-                let close = " · E closes";
-                let full = tw("EVENTS · ") + tw(&order) + tw(close);
-                let (tab, bottom) =
-                    page_switch(room, below, " pauses", tw("EVENTS") + tw(&n), full, t);
-                let width = room.saturating_sub(width_of(&tab));
+        let dim = t.s(Role::Dim);
+        let accent = t.s(Role::Accent);
+        let mut bottom = None;
+        let mut switch = |target: &'static str, minimum: usize, full: usize| {
+            let wide = full + tw(" · Tab") + tw(target) <= room;
+            let mut tab = Vec::new();
+            if !wide && below > tw(" Tab") + tw(target) {
+                bottom = Some(Line::from(vec![
+                    Span::styled(" Tab", accent),
+                    Span::styled(format!("{target} "), dim),
+                ]));
+            } else {
+                tab.push(seg(if wide { " · Tab" } else { " Tab" }, accent));
+                if minimum + width_of(&tab) + tw(target) <= room {
+                    tab.push(seg(target, dim));
+                }
+            }
+            tab
+        };
+        let (mut title, hints) = match self {
+            Self::Events(n) => {
                 let mut title = card_title(t, "EVENTS", None);
-                let mut hints = Vec::new();
-                if width >= full - 2 || (bottom.is_some() && width >= tw("EVENTS · ") + tw(&order))
-                {
-                    let sep = if (full - 2..full).contains(&width) {
-                        " "
-                    } else {
-                        " · "
-                    };
-                    hints.push(seg(format!("{sep}{order}"), t.s(Role::Dim)));
-                } else if width >= tw("EVENTS") + tw(&n) {
-                    title.push(seg(n, t.s(Role::Dim)));
+                let count = format!(" {n}");
+                let order = if n > 1 { " newest first" } else { "" };
+                let close = " · E closes";
+                let minimum = width_of(&title) + tw(&count);
+                let full = minimum + 2 + tw(order) + tw(close);
+                let tab = switch(" pauses", minimum, full);
+                if full + width_of(&tab) <= room {
+                    title.extend(tab);
+                    title.push(seg(format!(" ·{count}{order}"), dim));
+                    title.push(seg(close, dim));
+                    return (title, bottom);
+                }
+                if minimum + width_of(&tab) <= room {
+                    title.push(seg(count, dim));
                 }
                 title.extend(tab);
-                hints.push(seg(close, t.s(Role::Dim)));
-                (title, hints, bottom)
+                let mut hints = Vec::new();
+                if bottom.is_some() && !order.is_empty() {
+                    hints.push(seg(order, dim));
+                }
+                if let Some(line) = &mut bottom
+                    && line.width() + tw(" E closes ") <= below
+                {
+                    line.push_span(Span::styled(" E closes ", dim));
+                } else {
+                    hints.push(seg(close, dim));
+                }
+                (title, hints)
             }
             Self::Pauses { filter, hints } => {
-                // Add words to the heading only after the tally and legend fit.
-                let short = "PAUSES 1h";
-                let full = if filter.is_empty() {
-                    "PAUSES · last hour"
-                } else {
+                let filtered = !filter.is_empty();
+                let wide = if filtered {
                     "PAUSES 1h · filtered"
-                };
-                let cue = if filter.is_empty() {
-                    0
                 } else {
-                    2 + tw(&filter).min(3)
+                    "PAUSES · last hour"
                 };
-                let all = tw(full) + width_of(&hints);
-                let (tab, bottom) = page_switch(room, below, " events", tw(short) + cue, all, t);
+                let full = tw(wide) + width_of(&hints);
+                let minimum = "PAUSES 1h".len() + if filtered { 2 + tw(&filter).min(3) } else { 0 };
+                let tab = switch(" events", minimum, full);
                 let width = room.saturating_sub(width_of(&tab));
-                let name = if filter.is_empty() && width >= all {
-                    full
-                } else if width >= tw(short) + cue {
-                    short
+                let name = if !filtered && width >= full {
+                    wide
+                } else if width >= minimum {
+                    "PAUSES 1h"
                 } else {
                     "PAUSES"
                 };
                 let mut title = card_title(t, name, None);
-                if !filter.is_empty() {
-                    let spare = width.saturating_sub(tw(name));
-                    if spare >= tw(" · filtered") {
-                        title.push(seg(" · filtered", t.s(Role::Subtle)));
-                    } else if spare >= 3 {
-                        let query = cut_middle(&filter, spare - 2);
-                        title.push(seg(format!(" /{query}"), t.s(Role::Subtle)));
-                    }
+                let spare = width.saturating_sub(tw(name));
+                if filtered && spare >= tw(" · filtered") {
+                    title.push(seg(" · filtered", t.s(Role::Subtle)));
+                } else if filtered && spare >= 3 {
+                    let query = cut_middle(&filter, spare - 2);
+                    title.push(seg(format!(" /{query}"), t.s(Role::Subtle)));
                 }
                 title.extend(tab);
-                (title, hints, bottom)
+                (title, hints)
             }
         };
         for hint in hints {
@@ -225,41 +246,6 @@ impl Heading {
         }
         (title, bottom)
     }
-}
-
-/// Move Tab to the lower border when that buys room for the counts.
-/// On a short terminal it shares the top row with the page range.
-fn page_switch(
-    room: usize,
-    below: usize,
-    destination: &str,
-    minimum: usize,
-    full: usize,
-    t: Theme,
-) -> (Vec<Seg>, Option<Line<'static>>) {
-    let long = " · Tab";
-    let short = " Tab";
-    if room >= full + tw(long) + tw(destination) {
-        return (
-            vec![
-                seg(long, t.s(Role::Accent)),
-                seg(destination, t.s(Role::Dim)),
-            ],
-            None,
-        );
-    }
-    if below > tw(short) + tw(destination) {
-        let switch = Line::from(vec![
-            Span::styled(short, t.s(Role::Accent)),
-            Span::styled(format!("{destination} "), t.s(Role::Dim)),
-        ]);
-        return (Vec::new(), Some(switch));
-    }
-    let mut tab = vec![seg(short, t.s(Role::Accent))];
-    if room >= minimum + tw(short) + tw(destination) {
-        tab.push(seg(destination, t.s(Role::Dim)));
-    }
-    (tab, None)
 }
 
 fn elapsed(ms: u64, width: usize) -> String {
