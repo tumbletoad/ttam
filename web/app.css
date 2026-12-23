@@ -409,8 +409,8 @@ main {
 
 /* A narrower table leaves columns out in the terminal's order, first PID,
    last LAST ACTIVITY, at widths that leave each kept column its narrowest
-   width. A shared host's PID then joins its label. Below 64 cells CONTEXT and LAST take their short
-   forms and STATE leaves its age out, and below 36 it keeps its glyph, its
+   width. A shared host's PID then joins its label. Below 64 cells CONTEXT
+   and LAST take their short forms, and below 36 STATE keeps its glyph, its
    word still heard. */
 @container agents (width < 150ch) {
   .c-pid,
@@ -431,15 +431,10 @@ main {
   }
 }
 
-/* Without the host's columns its label gives way to the usage. */
 @container agents (width < 100ch) {
   .c-model,
   .c-cpu {
     display: none;
-  }
-
-  .c-title .usage {
-    flex-basis: auto;
   }
 }
 
