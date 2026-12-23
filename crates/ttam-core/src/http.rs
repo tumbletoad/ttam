@@ -1328,11 +1328,7 @@ pub(crate) mod tests {
         // anything is written: the worker goes on only after the call has
         // returned, as a slow resolve or connect would. A flag cleared after
         // the return lets nothing through either.
-        for (stage, clear) in [
-            (Stage::Connect, false),
-            (Stage::Write, false),
-            (Stage::Write, true),
-        ] {
+        let held = |stage: Stage, clear: bool| {
             let (origin, server) = hold(limits.total + Duration::from_secs(1));
             let (reached, at_stage) = mpsc::channel::<()>();
             let (resume, go) = mpsc::channel::<()>();
@@ -1370,7 +1366,13 @@ pub(crate) mod tests {
             let received = String::from_utf8_lossy(&server.join().unwrap()).to_ascii_lowercase();
             assert!(!received.contains("authorization"), "{stage:?}: {received}");
             assert!(received.is_empty(), "{stage:?} {clear}: {received}");
-        }
+        };
+        // Each waits for its deadline, so they wait together.
+        std::thread::scope(|scope| {
+            scope.spawn(|| held(Stage::Connect, false));
+            scope.spawn(|| held(Stage::Write, false));
+            scope.spawn(|| held(Stage::Write, true));
+        });
     }
 
     #[test]
