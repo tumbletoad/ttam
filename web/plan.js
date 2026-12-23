@@ -7,6 +7,7 @@ import { byCodePoint, homeName, meter, providerOf, severity } from "./agents.js"
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").AccountUsage} AccountUsage */
+/** @typedef {NonNullable<AccountUsage["reset_credits"]>} ResetCredits */
 /** @typedef {import("./wire.js").UsageWindow} UsageWindow */
 /** @typedef {import("./wire.js").ProviderInfo} ProviderInfo */
 /** @typedef {import("./wire.js").Snapshot} Snapshot */
@@ -256,11 +257,10 @@ const canSpend = (account) => account.status.credits !== null && (account.status
  * A Claude account's resets item (crates/ttam/src/ui/plan.rs, ResetsCell): the resets it can
  * use and how long until the first ends, while the count read still holds.
  * `kept` when the latest read failed or asked nothing.
- * @param {AccountUsage} account @param {number} atMs
+ * @param {ResetCredits | null} resets @param {number} atMs
  * @returns {{ count: number, ends: string | null, kept: boolean } | null}
  */
-function resetsCell(account, atMs) {
-  const resets = account.reset_credits;
+function resetsCell(resets, atMs) {
   const reading = resets?.reading ?? null;
   if (resets === null || reading === null) return null;
   const end = reading.next_expires_at_ms;
@@ -371,6 +371,23 @@ const readAge = (ms) => (ms < 60_000 ? "0m" : age(ms));
 /** @param {Account} account */
 const shownOf = (account) => /** @type {{ entry: AccountUsage, state: State }} */ (account.homes[account.shown]);
 
+/**
+ * What is known of an account's usage resets (crates/ttam/src/ui/plan.rs, Account::resets): what
+ * the home that read them last says, or without a reading the home shown.
+ * @param {Account} account @returns {ResetCredits | null}
+ */
+function resetsOf(account) {
+  const all = account.homes.flatMap((home) => (home.entry.reset_credits === null ? [] : [home.entry.reset_credits]));
+  /** @type {ResetCredits | null} */
+  let latest = null;
+  for (const resets of all) {
+    const failed = (/** @type {ResetCredits} */ r) => r.error !== null || r.unavailable !== null;
+    const later = (resets.reading?.observed_at_ms ?? -1) - (latest?.reading?.observed_at_ms ?? -1);
+    if (later > 0 || (later === 0 && latest !== null && failed(latest) && !failed(resets))) latest = resets;
+  }
+  return latest ?? shownOf(account).entry.reset_credits ?? all[0] ?? null;
+}
+
 /** Entries with the same `same_account` are one account, at the place of the first. @param {readonly AccountUsage[]} entries @param {readonly Home[]} homes @returns {Account[]} */
 function accountsOf(entries, homes) {
   /** @type {Account[]} */
@@ -479,8 +496,8 @@ function reasonOf(entry, state, atMs) {
   if (state === "expired" || state === "no_account" || state === "sign_in_not_read" || state === "not_shown" || state === "not_used") return unusableText(entry);
   if (entry.observed_at_ms !== null) return null;
   if (state === "refused") {
-    const at = entry.status.retry_at_ms;
-    const parts = [...(at !== null && at >= atMs + 1000 ? [`May ask again in ${age(at - atMs)}`] : []), ...(error === null ? [] : [error])];
+    const at = waitsUntil(entry, atMs);
+    const parts = [...(at === null ? [] : [`May ask again in ${age(at - atMs)}`]), ...(error === null ? [] : [error])];
     return parts.length === 0 ? null : parts.join(" · ");
   }
   if (state === "failed") return error;
@@ -552,7 +569,7 @@ function blockOf(account, providers, atMs) {
   }
   /** @type {Seg[][]} */
   const extras = [];
-  const resets = resetsCell(entry, atMs);
+  const resets = resetsCell(resetsOf(account), atMs);
   if (resets !== null) extras.push([seg("resets ", "dim"), ...resetsSegs(resets)]);
   const extra = extraCell(entry);
   if (extra !== null) extras.push([seg("extra ", "dim"), seg(extra, extraRole(extra))]);
@@ -668,10 +685,9 @@ function absoluteUtc(ms) {
 /**
  * What is known of a Claude account's usage resets, in words (crates/ttam/src/ui/plan.rs,
  * resets_text, as the `U` panel asks it).
- * @param {AccountUsage} account @param {number} atMs
+ * @param {ResetCredits | null} resets @param {number} atMs
  */
-function resetsText(account, atMs) {
-  const resets = account.reset_credits;
+function resetsText(resets, atMs) {
   if (resets === null) return null;
   const words = (/** @type {string} */ t) => clean(trim(t));
   const { reading, error, unavailable } = resets;
@@ -706,6 +722,34 @@ function reachedSegs(entry, atMs) {
 }
 
 /**
+ * Until when TTAM asks a home's provider nothing, while that is a second ahead or more.
+ * @param {AccountUsage} entry @param {number} atMs
+ */
+function waitsUntil(entry, atMs) {
+  const until = entry.status.retry_at_ms;
+  return until !== null && until >= atMs + 1000 ? until : null;
+}
+
+/**
+ * Why a home's latest read gave nothing, and when TTAM may ask again: the line's label, then its
+ * text (crates/ttam/src/ui/plan.rs, trouble).
+ * @param {AccountUsage} entry @param {number} atMs @returns {[string, string] | null}
+ */
+function troubleOf(entry, atMs) {
+  const error = entry.status.error === null ? null : clean(trim(entry.status.error));
+  const at = waitsUntil(entry, atMs);
+  const again = at === null ? null : `TTAM may ask again from ${absoluteUtc(at)}, in ${age(at - atMs)}.`;
+  if (error !== null) return ["error", again === null ? error : `${error} ${again}`];
+  return again === null ? null : ["retry", again];
+}
+
+/** What a home's reading has to add, or why there is none. @param {AccountUsage} entry */
+function noteOf(entry) {
+  const note = entry.note ?? entry.status.unavailable;
+  return note === null ? null : clean(note);
+}
+
+/**
  * What the terminal's `U` panel says of one account (crates/ttam/src/ui/plan.rs,
  * account_details): each line's label, `null` for a line of its own, and
  * its segments.
@@ -726,11 +770,8 @@ function detailsOf(account, providers, atMs) {
   const field = (/** @type {string} */ label, /** @type {string} */ text, /** @type {string} */ role) => lines.push([label, [seg(text, role)]]);
   const own = ownLimit(entry);
   if (own !== null) field("account", `✗ ${limitText(own)}`, "red");
-  const error = entry.status.error === null ? null : clean(trim(entry.status.error));
-  const retry = entry.status.retry_at_ms;
-  const again = retry === null ? null : `TTAM may ask again from ${absoluteUtc(retry)}, in ${age(retry - atMs)}.`;
-  if (error !== null) field("error", again === null ? error : `${error} ${again}`, "yellow");
-  else if (again !== null) field("retry", again, "yellow");
+  const trouble = troubleOf(entry, atMs);
+  if (trouble !== null) field(trouble[0], trouble[1], "yellow");
   const windowLine = (/** @type {string} */ label, /** @type {UsageWindow | null} */ window) => {
     const shown = windowState(window, atMs);
     const resetAt = window?.resets_at_ms ?? null;
@@ -764,26 +805,38 @@ function detailsOf(account, providers, atMs) {
   }
   if (read !== null) field("read", stamp(read), "subtle");
   field("source", clean(entry.source), "subtle");
-  // Each home of a shared account, with its own state, time and source.
+  const resets = resetsOf(account);
+  // Each home of a shared account, with its own state, time and source, and what the lines of the
+  // home shown leave out.
   if (account.homes.length > 1) {
     account.homes.forEach((home, index) => {
       const said = stateSegs(home.state, null, true)
         .map((s) => s[0])
         .join("");
       const at = home.entry.observed_at_ms;
-      field(index === 0 ? "homes" : "", `${nameOf(home.entry)} · ${said}${at === null ? "" : ` · read ${stamp(at)}`} · ${clean(home.entry.source)}`, "subtle");
+      const parts = [nameOf(home.entry), said, ...(at === null ? [] : [`read ${stamp(at)}`]), clean(home.entry.source)];
+      if (index !== account.shown) {
+        const why = troubleOf(home.entry, atMs);
+        if (why !== null) parts.push(why[1]);
+        const note = noteOf(home.entry);
+        // A note beside a reading only describes it.
+        if (note !== null && home.state !== "live" && home.state !== "cached") parts.push(note);
+      }
+      const own = home.entry.reset_credits;
+      if (own !== null && own !== resets && own.error !== null) parts.push(`resets not read: ${clean(trim(own.error))}`);
+      field(index === 0 ? "homes" : "", parts.join(" · "), "subtle");
     });
   }
   const credits = creditsCell(entry);
   if (credits !== null) field("credits", credits, "subtle");
-  const resets = resetsText(entry, atMs);
-  if (resets !== null) field("resets", resets, "subtle");
+  const held = resetsText(resets, atMs);
+  if (held !== null) field("resets", held, "subtle");
   if (entry.status.extra_usage !== null) {
     const extra = clean(trim(entry.status.extra_usage));
     field("extra", extra.startsWith("extra usage ") ? extra.slice("extra usage ".length) : extra, "subtle");
   }
   // Why an account without a reading has none, which the status line only names.
-  const note = entry.note ?? entry.status.unavailable;
-  if (note !== null) field("note", clean(note), "dim");
+  const note = noteOf(entry);
+  if (note !== null) field("note", note, "dim");
   return lines;
 }

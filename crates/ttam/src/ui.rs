@@ -1457,7 +1457,7 @@ fn query_background(timeout: Duration) -> Option<bool> {
     result
 }
 
-/// The local UTC offset for the summary clock, in seconds.
+/// The local UTC offset at an instant, in seconds.
 fn local_offset_seconds(at_ms: u64) -> i32 {
     #[cfg(unix)]
     {
@@ -1472,8 +1472,7 @@ fn local_offset_seconds(at_ms: u64) -> i32 {
     }
     #[cfg(windows)]
     {
-        let _ = at_ms;
-        windows::utc_offset_seconds()
+        windows::utc_offset_seconds(at_ms).unwrap_or(0)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -1485,20 +1484,29 @@ fn local_offset_seconds(at_ms: u64) -> i32 {
 #[cfg(windows)]
 mod windows {
     #[repr(C)]
+    #[derive(Default)]
     struct SystemTime([u16; 8]);
+    /// 100 ns since 1601: the low half, then the high one.
     #[repr(C)]
-    struct TimeZoneInformation {
-        bias: i32,
-        standard_name: [u16; 32],
-        standard_date: SystemTime,
-        standard_bias: i32,
-        daylight_name: [u16; 32],
-        daylight_date: SystemTime,
-        daylight_bias: i32,
+    #[derive(Default)]
+    struct FileTime([u32; 2]);
+    impl FileTime {
+        fn new(ticks: u64) -> Self {
+            Self([ticks as u32, (ticks >> 32) as u32])
+        }
+        fn ticks(&self) -> i64 {
+            (u64::from(self.0[1]) << 32 | u64::from(self.0[0])) as i64
+        }
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GetTimeZoneInformation(info: *mut TimeZoneInformation) -> u32;
+        fn FileTimeToSystemTime(file: *const FileTime, system: *mut SystemTime) -> i32;
+        fn SystemTimeToTzSpecificLocalTimeEx(
+            zone: *const core::ffi::c_void,
+            utc: *const SystemTime,
+            local: *mut SystemTime,
+        ) -> i32;
+        fn SystemTimeToFileTime(system: *const SystemTime, file: *mut FileTime) -> i32;
     }
     #[link(name = "advapi32")]
     unsafe extern "system" {
@@ -1513,18 +1521,21 @@ mod windows {
         ) -> i32;
     }
 
-    pub fn utc_offset_seconds() -> i32 {
-        // SAFETY: an all-zero TIME_ZONE_INFORMATION is a valid output buffer.
-        let mut info: TimeZoneInformation = unsafe { std::mem::zeroed() };
-        // SAFETY: the pointer is valid for the call.
-        let id = unsafe { GetTimeZoneInformation(&mut info) };
-        let extra = match id {
-            1 => info.standard_bias,
-            2 => info.daylight_bias,
-            u32::MAX => return 0,
-            _ => 0,
+    /// By the rules of the user's time zone in the year of `at_ms`.
+    pub fn utc_offset_seconds(at_ms: u64) -> Option<i32> {
+        const SECOND: u64 = 10_000_000;
+        const EPOCH: u64 = 11_644_473_600 * SECOND;
+        let at = FileTime::new((at_ms / 1000).checked_mul(SECOND)?.checked_add(EPOCH)?);
+        let (mut utc, mut local) = (SystemTime::default(), SystemTime::default());
+        let mut shifted = FileTime::default();
+        // SAFETY: the pointers are valid for the calls; no zone means the
+        // user's own.
+        let converted = unsafe {
+            FileTimeToSystemTime(&at, &mut utc) != 0
+                && SystemTimeToTzSpecificLocalTimeEx(std::ptr::null(), &utc, &mut local) != 0
+                && SystemTimeToFileTime(&local, &mut shifted) != 0
         };
-        -(info.bias + extra) * 60
+        converted.then(|| ((shifted.ticks() - at.ticks()) / SECOND as i64) as i32)
     }
 
     /// The per-user Windows app theme, which Windows Terminal can follow.
@@ -7914,7 +7925,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
             "  no readings · passive mode reads provider caches only"
         );
     } else {
-        let usage = format_usage(&snapshot.account_usage, &snapshot.homes, usage_at);
+        let usage = format_usage(&snapshot.account_usage, &snapshot.homes, usage_at, false);
         for line in usage.lines() {
             let indent = if line.is_empty() { "" } else { "  " };
             let _ = writeln!(out, "{indent}{line}");
@@ -11973,7 +11984,7 @@ mod tests {
 
     /// What `ttam usage` prints of the accounts at `at`, in UTC.
     fn usage_text(s: &Snapshot, at: u64) -> String {
-        format_usage_with(&s.account_usage, &s.homes, at, &|_| 0)
+        format_usage_with(&s.account_usage, &s.homes, at, true, &|_| 0)
     }
 
     /// The block of `ttam usage` whose first line begins with `head`.
@@ -12775,22 +12786,16 @@ mod tests {
     fn usage_resets_say_what_is_known_and_since_when() {
         use ttam_core::model::{ResetCredits, Resets};
         let stamp = |at: u64| absolute_utc(at);
-        let mut s = demo();
-        let account = &mut s.account_usage[0];
         let reading = Resets {
             available: 2,
             next_expires_at_ms: Some(NOW + 4 * 86_400_000),
             observed_at_ms: NOW - 40_000,
         };
-        let text = |account: &AccountUsage| resets_text(account, NOW, &stamp);
-        let with = |resets: ResetCredits| AccountUsage {
-            reset_credits: Some(resets),
-            ..account.clone()
-        };
-        let current = with(ResetCredits {
+        let text = |resets: &ResetCredits| resets_text(resets, NOW, &stamp);
+        let current = ResetCredits {
             reading: Some(reading),
             ..ResetCredits::default()
-        });
+        };
         assert_eq!(
             text(&current).unwrap(),
             format!(
@@ -12798,23 +12803,23 @@ mod tests {
                 stamp(NOW + 4 * 86_400_000)
             )
         );
-        let ended = with(ResetCredits {
+        let ended = ResetCredits {
             reading: Some(Resets {
                 next_expires_at_ms: Some(NOW - 1),
                 ..reading
             }),
             ..ResetCredits::default()
-        });
+        };
         assert_eq!(
             text(&ended).unwrap(),
             "2 available when read, one has expired since, read 40s ago"
         );
         assert!(plan::ResetsCell::of(&ended, NOW).is_none());
-        let failed = with(ResetCredits {
+        let failed = ResetCredits {
             reading: Some(reading),
             error: Some("Claude's usage service could not be reached.".into()),
             unavailable: None,
-        });
+        };
         assert!(
             text(&failed).unwrap().ends_with(
                 "read 40s ago; refresh failed: Claude's usage service could not be reached."
@@ -12823,28 +12828,26 @@ mod tests {
             text(&failed)
         );
         assert!(plan::ResetsCell::of(&failed, NOW).unwrap().kept);
-        let outside = with(ResetCredits {
+        let outside = ResetCredits {
             unavailable: Some(ttam_core::claude_usage::NOT_ELIGIBLE.into()),
             ..ResetCredits::default()
-        });
+        };
         assert_eq!(
             text(&outside).as_deref(),
             Some(ttam_core::claude_usage::NOT_ELIGIBLE)
         );
         assert!(plan::ResetsCell::of(&outside, NOW).is_none());
-        let unknown = with(ResetCredits {
+        let unknown = ResetCredits {
             error: Some("synthetic failure".into()),
             ..ResetCredits::default()
-        });
+        };
         assert_eq!(
             text(&unknown).as_deref(),
             Some("unknown: synthetic failure")
         );
-        account.reset_credits = None;
-        assert_eq!(text(account), None);
         // An account outside the programme has no resets item.
         let mut s = demo();
-        s.account_usage[1].reset_credits = outside.reset_credits.clone();
+        s.account_usage[1].reset_credits = Some(outside);
         let card = plan_pane(&s, 200).join("\n");
         assert_eq!(card.matches("resets ").count(), 1, "{card}");
         assert!(card.contains("resets 2 · 4d6h"), "{card}");

@@ -5,7 +5,8 @@
 use super::plan::{
     Account, ResetsCell, State, WindowState, account_name, credits_cell, extra_cell, limit_label,
     limit_text, own_limit, own_periods, passed, period_name, reached_reason, read_age, runs_out,
-    scopes, tier_label, unusable_text, window_for, window_lag, window_state, windows_of,
+    scopes, tier_label, unusable_text, waits_until, window_for, window_lag, window_state,
+    windows_of,
 };
 use super::*;
 
@@ -163,7 +164,8 @@ impl Block {
             segs
         };
         let mut extras = Vec::new();
-        if let Some(cell) = ResetsCell::of(entry, at_ms) {
+        let resets = account.resets();
+        if let Some(cell) = resets.and_then(|resets| ResetsCell::of(resets, at_ms)) {
             extras.push(item("resets", cell.segs(t)));
         }
         if let Some(text) = extra_cell(entry) {
@@ -359,11 +361,8 @@ fn reason(entry: &AccountUsage, state: State, at_ms: u64) -> Option<String> {
         State::Unusable(why) => Some(unusable_text(entry, why)),
         _ if entry.observed_at_ms.is_some() => None,
         State::Refused => {
-            let wait = entry
-                .status
-                .retry_at_ms
-                .filter(|&at| at >= at_ms.saturating_add(1000))
-                .map(|at| format!("May ask again in {}", age(at - at_ms)));
+            let wait = waits_until(entry, at_ms);
+            let wait = wait.map(|at| format!("May ask again in {}", age(at - at_ms)));
             let parts: Vec<String> = wait.into_iter().chain(error).collect();
             (!parts.is_empty()).then(|| parts.join(" · "))
         }

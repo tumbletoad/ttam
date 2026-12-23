@@ -6,7 +6,7 @@
 //! words apart lets the layout change without touching them.
 
 use super::*;
-use ttam_core::model::HomeInfo;
+use ttam_core::model::{HomeInfo, ResetCredits};
 
 /// An account's name: the product for the default home, and the home's
 /// label for any other, after the provider unless the label begins with it
@@ -479,6 +479,24 @@ impl<'a> Account<'a> {
         self.state() != State::Asking && self.homes.iter().any(|(entry, _)| entry.status.refreshing)
     }
 
+    /// What is known of its usage resets, a fact with a time of its own: what
+    /// the home that read them last says (the first on a tie), or without a
+    /// reading the home shown.
+    pub(super) fn resets(&self) -> Option<&'a ResetCredits> {
+        let all = self.homes.iter();
+        let all = all.filter_map(|(entry, _)| entry.reset_credits.as_ref());
+        let known = |resets: &&ResetCredits| {
+            let failed = resets.error.is_some() || resets.unavailable.is_some();
+            resets.reading.map(|r| (r.observed_at_ms, !failed))
+        };
+        all.clone()
+            .rev()
+            .filter(|resets| resets.reading.is_some())
+            .max_by_key(known)
+            .or(self.entry().reset_credits.as_ref())
+            .or_else(|| all.clone().next())
+    }
+
     /// `first + other`: its homes' names in listed order.
     pub(super) fn name(&self) -> String {
         let names: Vec<String> = self.homes.iter().map(|(e, _)| account_name(e)).collect();
@@ -930,8 +948,7 @@ pub(super) struct ResetsCell {
 }
 
 impl ResetsCell {
-    pub(super) fn of(account: &AccountUsage, at_ms: u64) -> Option<Self> {
-        let resets = account.reset_credits.as_ref()?;
+    pub(super) fn of(resets: &ResetCredits, at_ms: u64) -> Option<Self> {
         let reading = resets.reading?;
         let count = reading.at(at_ms)?;
         Some(Self {
@@ -957,13 +974,12 @@ impl ResetsCell {
 }
 
 /// What is known of a Claude account's usage resets, in words, with `stamp`
-/// for when the next one ends. `None` where they are not asked.
+/// for when the next one ends.
 pub(super) fn resets_text(
-    account: &AccountUsage,
+    resets: &ResetCredits,
     at_ms: u64,
     stamp: &dyn Fn(u64) -> String,
 ) -> Option<String> {
-    let resets = account.reset_credits.as_ref()?;
     let why = resets
         .error
         .as_deref()
@@ -1044,14 +1060,51 @@ pub(super) enum Detail {
     Field(String, String, Role),
 }
 
+/// Until when TTAM asks a home's provider nothing, while that is a second
+/// ahead or more.
+pub(super) fn waits_until(entry: &AccountUsage, at_ms: u64) -> Option<u64> {
+    let until = entry.status.retry_at_ms?;
+    (until >= at_ms.saturating_add(1000)).then_some(until)
+}
+
+/// Why a home's latest read gave nothing, and when TTAM may ask again: the
+/// line's label, then its text.
+fn trouble(
+    entry: &AccountUsage,
+    at_ms: u64,
+    moment: &dyn Fn(u64) -> String,
+) -> Option<(&'static str, String)> {
+    let error = entry.status.error.as_deref().map(|e| clean(e.trim()));
+    let again = waits_until(entry, at_ms).map(|at| {
+        format!(
+            "TTAM may ask again from {}, in {}.",
+            moment(at),
+            age(at - at_ms)
+        )
+    });
+    match (error, again) {
+        (Some(error), Some(again)) => Some(("error", format!("{error} {again}"))),
+        (Some(error), None) => Some(("error", error)),
+        (None, again) => again.map(|again| ("retry", again)),
+    }
+}
+
+/// What a home's reading has to add, or why there is none.
+fn note_of(entry: &AccountUsage) -> Option<String> {
+    let note = entry.note.as_ref().or(entry.status.unavailable.as_ref());
+    note.map(|note| clean(note))
+}
+
 /// What the `U` panel says of one account: its name and plan, its state,
-/// each limit with its figure, reset and mark, where the reading comes from,
-/// each home's own state, and its extras. `moment` writes a time.
+/// each limit with its figure, reset and mark, where the reading comes from
+/// if `origin`, each home's own state, and its extras. `moment` writes a
+/// time.
 pub(super) fn account_details(
     joint: &Account<'_>,
     at_ms: u64,
     t: Theme,
     moment: &dyn Fn(u64) -> String,
+    origin: bool,
 ) -> Vec<Detail> {
     let account = joint.entry();
     let state = joint.state();
@@ -1083,23 +1136,8 @@ pub(super) fn account_details(
             Role::Red,
         ));
     }
-    let error = account.status.error.as_deref().map(|e| clean(e.trim()));
-    // Nothing is said of a wait that is over.
-    let again = account.status.retry_at_ms.filter(|&at| at > at_ms);
-    let again = again.map(|at| {
-        format!(
-            "TTAM may ask again from {}, in {}.",
-            moment(at),
-            age(at.saturating_sub(at_ms))
-        )
-    });
-    match (error, again) {
-        (Some(error), Some(again)) => {
-            lines.push(field("error", format!("{error} {again}"), Role::Yellow))
-        }
-        (Some(error), None) => lines.push(field("error", error, Role::Yellow)),
-        (None, Some(again)) => lines.push(field("retry", again, Role::Yellow)),
-        (None, None) => {}
+    if let Some((label, text)) = trouble(account, at_ms, moment) {
+        lines.push(field(label, text, Role::Yellow));
     }
     // A window's line: its period in the label column, then its figure and
     // what its mark stands for.
@@ -1167,14 +1205,20 @@ pub(super) fn account_details(
             ));
         }
     }
-    if let Some(at) = account.observed_at_ms {
-        lines.push(field("read", stamp(at), Role::Subtle));
+    if origin {
+        if let Some(at) = account.observed_at_ms {
+            lines.push(field("read", stamp(at), Role::Subtle));
+        }
+        lines.push(field("source", clean(&account.source), Role::Subtle));
     }
-    lines.push(field("source", clean(&account.source), Role::Subtle));
-    // Each home of a shared account, with its own state, time and source.
+    // A note beside a reading only describes it.
+    let read = |state| matches!(state, State::Live | State::Cached);
+    let resets = joint.resets();
+    // Each home of a shared account, with its own state, time and source, and
+    // what the lines of the home shown leave out.
     if joint.homes.len() > 1 {
-        for (index, (home, state)) in joint.homes.iter().enumerate() {
-            let state: String = state
+        for (index, &(home, home_state)) in joint.homes.iter().enumerate() {
+            let state: String = home_state
                 .segs(None, true, t)
                 .into_iter()
                 .map(|s| s.text)
@@ -1183,7 +1227,17 @@ pub(super) fn account_details(
             if let Some(at) = home.observed_at_ms {
                 text.push_str(&format!(" · read {}", stamp(at)));
             }
-            text.push_str(&format!(" · {}", clean(&home.source)));
+            let mut parts = vec![clean(&home.source)];
+            if index != joint.shown {
+                parts.extend(trouble(home, at_ms, moment).map(|(_, text)| text));
+                parts.extend(note_of(home).filter(|_| !read(home_state)));
+            }
+            let own = home.reset_credits.as_ref();
+            let own = own.filter(|own| !resets.is_some_and(|said| std::ptr::eq(*own, said)));
+            if let Some(error) = own.and_then(|own| own.error.as_deref()) {
+                parts.push(format!("resets not read: {}", clean(error.trim())));
+            }
+            text.push_str(&format!(" · {}", parts.join(" · ")));
             lines.push(field(
                 if index == 0 { "homes" } else { "" },
                 text,
@@ -1195,7 +1249,7 @@ pub(super) fn account_details(
     if let Some(credits) = credits_cell(account) {
         lines.push(field("credits", credits, Role::Subtle));
     }
-    if let Some(resets) = resets_text(account, at_ms, moment) {
+    if let Some(resets) = resets.and_then(|resets| resets_text(resets, at_ms, moment)) {
         lines.push(field("resets", resets, Role::Subtle));
     }
     if let Some(extra) = &account.status.extra_usage {
@@ -1205,12 +1259,8 @@ pub(super) fn account_details(
     }
     // Why an account without a reading has none, which the status line only
     // names.
-    if let Some(note) = account
-        .note
-        .as_ref()
-        .or(account.status.unavailable.as_ref())
-    {
-        lines.push(field("note", clean(note), Role::Dim));
+    if let Some(note) = note_of(account).filter(|_| origin || !read(state)) {
+        lines.push(field("note", note, Role::Dim));
     }
     lines
 }
@@ -1238,7 +1288,7 @@ pub(super) fn usage_detail_lines(
         if n > 0 {
             lines.push(Line::default());
         }
-        for detail in account_details(joint, at_ms, t, &absolute_utc) {
+        for detail in account_details(joint, at_ms, t, &absolute_utc, true) {
             match detail {
                 Detail::Own(segs) => lines.push(Line::from(fit(segs, width, Align::Left))),
                 Detail::Cut(label, segs) => {
@@ -1277,9 +1327,15 @@ pub(super) fn usage_detail_lines(
 }
 
 /// The accounts as plain text, each as the `U` panel shows it, with local
-/// times: `ttam usage`, and the usage in `--once`.
-pub fn format_usage(entries: &[AccountUsage], homes: &[HomeInfo], at_ms: u64) -> String {
-    format_usage_with(entries, homes, at_ms, &local_offset_seconds)
+/// times: `ttam usage`, and without the `origin` of a reading the usage in
+/// `--once`.
+pub fn format_usage(
+    entries: &[AccountUsage],
+    homes: &[HomeInfo],
+    at_ms: u64,
+    origin: bool,
+) -> String {
+    format_usage_with(entries, homes, at_ms, origin, &local_offset_seconds)
 }
 
 /// [`format_usage`] with the UTC offset, in seconds, that applies at a given
@@ -1288,6 +1344,7 @@ pub(super) fn format_usage_with(
     entries: &[AccountUsage],
     homes: &[HomeInfo],
     at_ms: u64,
+    origin: bool,
     offset: &dyn Fn(u64) -> i32,
 ) -> String {
     if entries.is_empty() {
@@ -1305,7 +1362,7 @@ pub(super) fn format_usage_with(
     let moment = |at| local_stamp(at, offset(at));
     let words = |segs: Vec<Seg>| segs.into_iter().map(|s| s.text).collect::<String>();
     let block = |joint: &Account<'_>| {
-        let details = account_details(joint, at_ms, t, &moment);
+        let details = account_details(joint, at_ms, t, &moment, origin);
         let lines = details.into_iter().map(|detail| match detail {
             Detail::Own(segs) => words(segs) + "\n",
             Detail::Cut(label, segs) => format!("{label:<LABEL_W$}{}\n", words(segs)),
@@ -1356,7 +1413,7 @@ mod tests {
 
     /// The blocks of `rows` in UTC, in the homes of the demo.
     fn usage_text(rows: &[AccountUsage]) -> String {
-        format_usage_with(rows, &demo().homes, NOW, &|_| 0)
+        format_usage_with(rows, &demo().homes, NOW, true, &|_| 0)
     }
 
     /// A whole block, as `ttam usage` prints it: the `U` panel's lines with
@@ -1386,10 +1443,14 @@ mod tests {
             "{text}"
         );
         assert!(text.ends_with("quota summary\n"), "{text}");
-        let east = format_usage_with(&s.account_usage, &s.homes, NOW, &|_| 3600);
+        // Each time in the offset of its own day: the clocks change in between.
+        let change = NOW + 24 * 60 * MIN;
+        let offset = |at| if at < change { 3600 } else { 7200 };
+        let east = format_usage_with(&s.account_usage, &s.homes, NOW, true, &offset);
         assert!(east.contains("resets in 2h26 (Nov 11 11:56)"), "{east}");
+        assert!(east.contains("resets in 2d18h (Nov 14 04:30)"), "{east}");
         assert_eq!(
-            format_usage_with(&[], &[], NOW, &|_| 0),
+            format_usage_with(&[], &[], NOW, true, &|_| 0),
             format!(
                 "No {} home was found.\n",
                 ttam_core::providers::joined(|spec| spec.label, "or")
@@ -1413,6 +1474,71 @@ mod tests {
         row.status.error = Some("synthetic failure".into());
         let text = usage_text(&[row]);
         assert!(text.contains("\nerror     synthetic failure\n"), "{text}");
+    }
+
+    /// `--once` leaves out where a reading comes from, and what only
+    /// describes one, not why a home has none.
+    #[test]
+    fn usage_text_without_origins_says_what_the_readings_say() {
+        let s = demo();
+        let brief = |rows: &[AccountUsage]| format_usage_with(rows, &s.homes, NOW, false, &|_| 0);
+        let text = brief(&s.account_usage);
+        for label in ["read ", "source ", "note "] {
+            let named = |text: &str| text.lines().any(|line| line.starts_with(label));
+            assert!(named(&usage_text(&s.account_usage)), "{label}");
+            assert!(!named(&text), "{label}\n{text}");
+        }
+        assert!(text.contains("\nresets    2 available, "), "{text}");
+        let mut expired = s.account_usage[1].clone();
+        expired.status.unusable = Some(Unusable::Expired);
+        expired.note = Some("Start the app to renew it.".into());
+        let text = brief(&[expired]);
+        assert!(text.contains("\nnote      Start the app"), "{text}");
+    }
+
+    /// The home that shows does not hide what the others say of their own
+    /// reads, nor a later reading of the usage resets.
+    #[test]
+    fn the_homes_of_one_account_keep_their_own_troubles_and_resets() {
+        let resets = |available, read, error: Option<&str>| {
+            let reading = (read > 0).then_some(ttam_core::model::Resets {
+                available,
+                next_expires_at_ms: None,
+                observed_at_ms: NOW - read,
+            });
+            Some(ResetCredits {
+                reading,
+                error: error.map(Into::into),
+                unavailable: None,
+            })
+        };
+        let mut rows = [
+            entry("a", Some(9 * MIN)),
+            entry("b", Some(MIN)),
+            entry("c", None),
+        ];
+        for row in &mut rows {
+            row.same_account = Some("codex:a".into());
+        }
+        rows[0].status.error = Some("turned away".into());
+        rows[0].status.retry_at_ms = Some(NOW + 2 * MIN);
+        rows[0].reset_credits = resets(2, 40_000, None);
+        rows[1].reset_credits = resets(0, 0, Some("no answer"));
+        rows[2].status.refreshing = true;
+        let text = usage_text(&rows);
+        for part in [
+            "\nresets    2 available, read 40s ago\n",
+            " · invented a · turned away TTAM may ask again from Nov 11 08:32, in 2m.\n",
+            " · invented b · resets not read: no answer\n",
+            "c · ! failed · invented c · The live query did not finish.\n",
+        ] {
+            assert!((text.clone() + "\n").contains(part), "{part}\n{text}");
+        }
+        // The later of two readings, whichever home shows.
+        rows[1].reset_credits = resets(1, 30_000, None);
+        assert!(usage_text(&rows).contains("\nresets    1 available, "));
+        rows[1].reset_credits = resets(1, 50_000, None);
+        assert!(usage_text(&rows).contains("\nresets    2 available, "));
     }
 
     const MIN: u64 = 60_000;

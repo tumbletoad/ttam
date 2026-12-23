@@ -466,8 +466,9 @@ records name no account or home, so only the default Claude home uses them. Each
 ## `ttam usage`
 
 `ttam usage` prints a block per account and exits: the lines that `U` shows in the live view, with
-local times. `--once` has the same blocks. It collects no sessions, though it reads Codex's cached
-limits from its session files. Coverage warnings go to standard error.
+local times. They are not wrapped, so a long note or reason can pass 80 columns. `--once` has the
+same blocks without where a reading comes from. `ttam usage` collects no sessions, though it reads
+Codex's cached limits from its session files. Coverage warnings go to standard error.
 
 ```text
 $ ttam usage
