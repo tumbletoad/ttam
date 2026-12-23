@@ -1,5 +1,5 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
- ╭ last hour · 12 sessions worked 3h16 · waited 1h12 ─────╮ 
+ ╭ last hour · 12 sessions worked 3h18 · waited 50m ──────╮ 
  │     AGENT               60m      now   WORKED   WAITED │ 
  │ ────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 
@@ -10,7 +10,7 @@
  │ ⠼   └─ Explore · Aud…             ▆▆      10m        0 │ 
  │ ⠏      └─ scout · sc…              ▆       4m        0 │ 
  │ ◆   sdk-docs-6f            ▆▆▆▁▆▁▆◆◆      22m      12m │ 
- │ ○   dev-72                    ▁▁▁▁▁▁        0        0 │ 
+ │ ◆   dev-72                    ◆◆◆◆◆◆       2m      28m │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent          │ 
  │ ?   Old migration pl…   ????????????        ?        ? │ 
  │ ○   Debug Bluetooth…    ▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
