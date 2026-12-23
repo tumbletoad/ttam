@@ -83,7 +83,7 @@ function stateAge(shown, agent, atMs) {
 }
 
 /** An age beside a state, in its largest unit. @param {number} ms */
-function shortAge(ms) {
+export function shortAge(ms) {
   const s = Math.floor(ms / 1000);
   return s < 3600 ? age(ms) : s < 86_400 ? `${Math.floor(s / 3600)}h` : `${Math.min(Math.floor(s / 86_400), 999)}d`;
 }

@@ -791,7 +791,7 @@ const BRANCHES = `(() => {
   });
 })()`;
 
-/** PLAN at a desktop's and a phone's width; the page with the longest values, an unusable sign-in, the wrapped bar, a reordered refresh, and TIMELINE and HELPERS on a phone; shots with `dir`. */
+/** PLAN at a desktop's and a phone's width; the page with the longest values, an unusable sign-in, the wrapped bar, a reordered refresh, and TIMELINE, PAUSES and HELPERS on a phone; shots with `dir`. */
 async function changed(tab, dir) {
   const wrong = (/** @type {{ wrong: string }[]} */ found) => found.map((b) => b.wrong && `; ${b.wrong}`).join("");
   for (const [width, height] of [
@@ -914,6 +914,46 @@ async function changed(tab, dir) {
       await evaluate(tab, `window.scrollTo(0, 0)`);
     }
   }
+
+  // PAUSES says how long anyone waited while it is closed. Open, it cuts only
+  // a name or a project, and a phone keeps the time, the end and the name.
+  const pauses = `document.getElementById("pauses").checkVisibility()`;
+  const waited = await evaluate(tab, `document.getElementById("pauses-head").textContent`);
+  check(!(await evaluate(tab, pauses)) && waited.startsWith("any session waiting "), `PAUSES is closed and says how long anyone waited (${waited})`);
+  await press(tab, "W");
+  check((await evaluate(tab, pauses)) && (await evaluate(tab, `document.activeElement.id`)) === "pauses-head", "W opens PAUSES with the focus on it");
+  for (const [width, height, columns] of [
+    [1440, 900, "time kind end agent now app host project"],
+    [1024, 768, "time kind end agent now app host project"],
+    [820, 1180, "time kind end agent now app host"],
+    [390, 844, "time kind end agent"],
+    [320, 640, "time kind end agent"],
+  ]) {
+    await resize(tab, width, height);
+    const shown = await evaluate(tab, `(() => {
+      const [head, ...rows] = [...document.querySelectorAll("#pauses tr")].map((row) => [...row.children].filter((cell) => cell.checkVisibility()));
+      const id = (cell) => cell.classList[1].slice(2);
+      const over = (cell) => id(cell) === "project" ? cell.lastElementChild.getBoundingClientRect().right > cell.getBoundingClientRect().right + 1 : cell.scrollWidth > cell.clientWidth + 1;
+      const cut = [head, ...rows].flat().filter((cell) => id(cell) !== "agent" && over(cell)).map((cell) => cell.textContent);
+      const ch = document.getElementById("pauses").getBoundingClientRect().width;
+      return { columns: head.map(id).join(" "), rows: rows.length, same: rows.every((row) => row.length === head.length), cut, name: head.find((cell) => id(cell) === "agent").getBoundingClientRect().width / ch };
+    })()`);
+    check(shown.columns === columns && shown.rows > 0 && shown.same, `${width}px: PAUSES has the columns there is room for (${shown.columns}; ${shown.rows} rows)`);
+    check(shown.cut.length === 0 && shown.name > 0.15, `${width}px: PAUSES cuts none but a name or the start of a project (${shown.cut.join(", ")}; the name has ${Math.round(shown.name * 100)}%)`);
+    if (dir !== undefined) {
+      await evaluate(tab, `document.getElementById("pauses-pane").scrollIntoView()`);
+      await capture(tab, join(dir, `web-dark-${width}x${height}-pauses.png`));
+      await evaluate(tab, `window.scrollTo(0, 0)`);
+    }
+  }
+  await resize(tab, 390, 844);
+  await press(tab, "W");
+  check(!(await evaluate(tab, pauses)), "and W closes it");
+  // The browser opens it itself on a click, and the page then draws the rows.
+  await click(tab, "#pauses-head");
+  const listed = await evaluate(tab, `document.querySelectorAll("#pauses tr").length`);
+  check((await evaluate(tab, pauses)) && listed > 1, `a click opens PAUSES with its rows (${listed} lines)`);
+  await click(tab, "#pauses-head");
 
   const cut = await evaluate(tab, `[...document.querySelectorAll("#helpers td")].filter((c) => c.scrollWidth > c.clientWidth + 1).length`);
   check(cut === 0, `390px: HELPERS wraps its labels and details rather than cut them (${cut} cut)`);

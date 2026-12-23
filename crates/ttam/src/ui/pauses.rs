@@ -178,6 +178,13 @@ impl List {
     }
 
     fn title(&self, filter: &str, t: Theme) -> ScrollTitle {
+        ScrollTitle::History(Heading::Pauses {
+            filter: clean(filter),
+            hints: self.hints(t),
+        })
+    }
+
+    fn hints(&self, t: Theme) -> Vec<Seg> {
         let mut hints = Vec::new();
         if self
             .rows
@@ -198,11 +205,40 @@ impl List {
             hints.push(seg(format!(" · {}", counts.join(", ")), t.s(Role::Subtle)));
             hints.push(seg(" · longest first", t.s(Role::Dim)));
         }
-        ScrollTitle::History(Heading::Pauses {
-            filter: clean(filter),
-            hints,
-        })
+        hints
     }
+
+    /// All of it with nothing cut, for the browser page's tests.
+    #[cfg(test)]
+    pub(super) fn whole(&self, view: &View<'_>, ctx: &ViewContext) -> Whole {
+        const WIDTH: usize = 1_000;
+        let agents = self.rows.iter().map(|row| &view.s.agents[row.index]);
+        let table = Table::new(WIDTH, agents, false);
+        let cells = |row: &Pause| {
+            let cell = |&(field, width)| row.cell(field, width, view, ctx);
+            table.columns.iter().map(cell).collect()
+        };
+        Whole {
+            hints: self.hints(ctx.theme),
+            summary: self
+                .has_summary()
+                .then(|| self.waiting.summary(WIDTH, ctx.theme)),
+            columns: table
+                .columns
+                .iter()
+                .map(|&(field, width)| table.head(field, width))
+                .collect(),
+            rows: self.rows.iter().map(cells).collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) struct Whole {
+    pub hints: Vec<Seg>,
+    pub summary: Option<Line<'static>>,
+    pub columns: Vec<(&'static str, Align)>,
+    pub rows: Vec<Vec<Seg>>,
 }
 
 pub(super) enum Heading {
@@ -419,6 +455,23 @@ impl Table {
         }
     }
 
+    /// A column's label, and where its cells stand.
+    fn head(&self, field: Field, width: usize) -> (&'static str, Align) {
+        match field {
+            Field::Time => ("TIME↓", Align::Right),
+            Field::Kind => (if width == 1 { "" } else { "PAUSE" }, Align::Left),
+            Field::End => ("END", Align::Right),
+            // At the last page of a long list the range and Tab can
+            // take every spare cell of the title. The column has seven.
+            Field::Agent if self.filtered => ("MATCHES", Align::Left),
+            Field::Agent => ("AGENT", Align::Left),
+            Field::Now => ("AT SCAN", Align::Left),
+            Field::App => ("APP", Align::Left),
+            Field::Host => ("HOST PID", Align::Right),
+            Field::Project => ("PROJECT", Align::Left),
+        }
+    }
+
     fn line(&self, row: Option<&Pause>, view: &View<'_>, ctx: &ViewContext) -> Line<'static> {
         let t = ctx.theme;
         let mut spans = Vec::new();
@@ -426,19 +479,7 @@ impl Table {
             if !spans.is_empty() {
                 spans.push(Span::raw(" ".repeat(self.gap)));
             }
-            let (label, align) = match field {
-                Field::Time => ("TIME↓", Align::Right),
-                Field::Kind => (if width == 1 { "" } else { "PAUSE" }, Align::Left),
-                Field::End => ("END", Align::Right),
-                // At the last page of a long list the range and Tab can
-                // take every spare cell of the title. The column has seven.
-                Field::Agent if self.filtered => ("MATCHES", Align::Left),
-                Field::Agent => ("AGENT", Align::Left),
-                Field::Now => ("AT SCAN", Align::Left),
-                Field::App => ("APP", Align::Left),
-                Field::Host => ("HOST PID", Align::Right),
-                Field::Project => ("PROJECT", Align::Left),
-            };
+            let (label, align) = self.head(field, width);
             let value = match row {
                 Some(row) => row.cell(field, width, &self.folders, view, ctx),
                 None if matches!(field, Field::Time) => vec![seg(label, t.bold(Role::Accent))],
