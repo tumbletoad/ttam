@@ -54,12 +54,16 @@ impl Waiting {
                 Span::styled(elapsed(self.together, cells), t.s(Role::Yellow)),
             ])
         };
-        [("1+ waiting ", " · 2+ at once "), ("waiting ", " · 2+ ")]
-            .into_iter()
-            .map(|(one, two)| line(one, two, 6))
-            .find(|line| line.width() <= width)
-            // Two five-cell times fit even in the smallest table.
-            .unwrap_or_else(|| line("wait ", "  2+ ", 5))
+        [
+            ("any session waiting ", " · two or more at once "),
+            ("1+ waiting ", " · 2+ at once "),
+            ("waiting ", " · 2+ "),
+        ]
+        .into_iter()
+        .map(|(one, two)| line(one, two, 6))
+        .find(|line| line.width() <= width)
+        // Two five-cell times fit even in the smallest table.
+        .unwrap_or_else(|| line("wait ", "  2+ ", 5))
     }
 }
 
@@ -114,8 +118,12 @@ impl List {
         }
     }
 
-    pub(super) fn height(&self) -> usize {
-        self.rows.len() + 1 + usize::from(self.waits > 0)
+    pub(super) fn table_lines(&self) -> usize {
+        self.rows.len() + 1
+    }
+
+    pub(super) fn has_summary(&self) -> bool {
+        self.waits > 0
     }
 
     pub(super) fn draw(
@@ -157,7 +165,7 @@ impl List {
             !filter.is_empty(),
         );
         let mut headers = Vec::with_capacity(2);
-        if self.waits > 0 {
+        if self.has_summary() {
             headers.push(self.waiting.summary(width, t));
         }
         headers.push(table.line(None, view, ctx));

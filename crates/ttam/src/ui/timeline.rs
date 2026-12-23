@@ -223,7 +223,7 @@ impl Timeline {
         let short = vec![dim("worked "), worked, dim(" · waited "), waited];
         let mut long = vec![dim("last hour · "), sessions, dim(" ")];
         long.extend(short.iter().cloned());
-        if pauses && width_of(&long) + tw(" · W pauses") <= width {
+        if pauses && width_of(&long) + tw(" · W pauses") + spare <= width {
             long.extend([dim(" · "), seg("W", t.bold(Role::Bright)), dim(" pauses")]);
         }
         let mut forms = [(long, spare), (short, 0)].into_iter();

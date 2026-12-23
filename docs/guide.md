@@ -214,8 +214,8 @@ have separate lines even if the agent has gone back to work. `◆` means waiting
 `‖` means the process was suspended. The list includes subagents and follows the AGENTS filter.
 Parents shown only for context stay out.
 
-When space permits, `1+ waiting` shows how long at least one of those sessions waited for you.
-`2+ at once` is the part of that time when at least two waited together. If two sessions wait
+When space permits, PAUSES shows how long any of those sessions waited for you, and how much
+of that time had two or more waiting at once (`1+` and `2+` for short). If two sessions wait
 for ten minutes each and overlap for four, that makes sixteen minutes with someone waiting,
 four with both. Only recorded waits count. A suspended process adds no time to either figure.
 

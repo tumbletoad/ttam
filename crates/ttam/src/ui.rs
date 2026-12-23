@@ -5192,6 +5192,10 @@ fn draw_table(
         keys.push(("R", "resources".into()));
     }
     let pauses = state.on_dashboard() && view.agent_rows > 0;
+    let has_total = plan
+        .hour
+        .as_ref()
+        .is_some_and(|hour| !hour.total.is_empty());
     if let Some(hour) = &plan.hour {
         // Without a border the scroll note needs its room on the same rule,
         // and so do the keys before the long form of the summary.
@@ -5200,7 +5204,7 @@ fn draw_table(
             false => (22, key_note(t, &keys, None).width()),
         };
         let room = width.saturating_sub(width_of(&title) + note);
-        let summary = hour.summary(room, spare, pauses && bordered, t);
+        let summary = hour.summary(room, spare, pauses, t);
         if !title.is_empty() && !summary.is_empty() {
             title.push(seg(" · ", t.s(Role::Dim)));
         }
@@ -5208,7 +5212,7 @@ fn draw_table(
     }
     if !state.on_dashboard() {
         keys.clear();
-    } else if pauses && !bordered && plan.hour.is_none() {
+    } else if pauses && !bordered && !has_total {
         keys.push(("W", "pauses".into()));
     }
     // On one rule the title comes first.
@@ -5223,7 +5227,7 @@ fn draw_table(
         let border = if stale { Role::Red } else { Role::Track };
         let spare = width.saturating_sub(width_of(&title));
         let mut block = card_block(t, title, border);
-        if pauses && plan.hour.is_none() {
+        if pauses && !has_total {
             let hint = key_note(t, &[("W", "pauses")], None);
             if hint.width() <= spare {
                 block = block.title_top(hint);
@@ -7175,8 +7179,8 @@ fn details_full_lines(
     lines
 }
 
-/// Place a bottom panel under the session table when the table can keep at
-/// least six rows; otherwise the panel takes the whole body.
+/// Share the screen if the table can keep six rows or show all its rows.
+/// A summary can borrow one of those rows once the split is decided.
 #[allow(clippy::too_many_arguments)]
 fn panel_area(
     buf: &mut Buffer,
@@ -7184,9 +7188,9 @@ fn panel_area(
     view: &View<'_>,
     state: &mut UiState,
     ctx: &ViewContext,
-    at_ms: u64,
     compact: bool,
     panel_lines: usize,
+    summary: bool,
 ) -> Rect {
     if compact || view.s.generation == 0 {
         return body;
@@ -7202,16 +7206,17 @@ fn panel_area(
     } else {
         5
     };
-    let want = panel_lines.saturating_add(2).clamp(6, u16::MAX as usize) as u16;
-    let panel_min = want.min((body.height / 2).max(6));
-    let table_h = table_nat.min(body.height.saturating_sub(panel_min));
-    // Let PAUSES use one table row for its second heading before
-    // giving up the entire table.
-    if table_h + u16::from(state.panel == Panel::Pauses) < keep {
+    // Let the list decide whether to share the screen. Only then can a
+    // summary borrow one table row, still within the same half-screen cap.
+    let want = |lines: usize| lines.saturating_add(2).clamp(6, u16::MAX as usize) as u16;
+    let cap = (body.height / 2).max(6);
+    if body.height.saturating_sub(want(panel_lines).min(cap)) < keep {
         return body;
     }
+    let want = want(panel_lines + usize::from(summary));
+    let table_h = table_nat.min(body.height.saturating_sub(want.min(cap)));
     let table = Rect::new(body.x + 1, body.y, body.width.saturating_sub(2), table_h);
-    draw_table(buf, table, view, state, ctx, at_ms, false, true);
+    draw_table(buf, table, view, state, ctx, view.at_ms, false, true);
     let height = (body.height - table_h).min(want);
     Rect::new(body.x, body.y + table_h, body.width, height)
 }
@@ -7276,7 +7281,16 @@ fn draw_panel(
         }
         Panel::Pauses => {
             let list = pauses::List::of(view);
-            let rect = panel_area(buf, body, view, state, ctx, at_ms, compact, list.height());
+            let rect = panel_area(
+                buf,
+                body,
+                view,
+                state,
+                ctx,
+                compact,
+                list.table_lines(),
+                list.has_summary(),
+            );
             return list.draw(buf, rect, view, state, ctx);
         }
         Panel::Usage => {
@@ -7300,14 +7314,14 @@ fn draw_panel(
         }
         Panel::Resources(order) => {
             let rows = view.s.resources.len() + view.s.helpers.len();
-            let rect = panel_area(buf, body, view, state, ctx, at_ms, compact, rows + 1);
+            let rect = panel_area(buf, body, view, state, ctx, compact, rows + 1, false);
             return resources::draw(buf, rect, view, order, &mut state.panel_scroll, ctx);
         }
     };
     let rect = if state.panel == Panel::Details {
         body
     } else {
-        panel_area(buf, body, view, state, ctx, at_ms, compact, lines.len())
+        panel_area(buf, body, view, state, ctx, compact, lines.len(), false)
     };
     draw_scroll_panel(buf, rect, title, &lines, &mut state.panel_scroll, t);
 }
@@ -13718,7 +13732,10 @@ mod tests {
             frame.contains("PAUSES") && !frame.contains("W pauses"),
             "{frame}"
         );
-        assert!(frame.contains("1+ waiting 10m · 2+ at once 0s"), "{frame}");
+        assert!(
+            frame.contains("any session waiting 10m · two or more at once 0s"),
+            "{frame}"
+        );
         key(&mut state, &s, KeyCode::Tab);
         assert_eq!(state.panel, Panel::Events);
         key(&mut state, &s, KeyCode::Char('W'));
@@ -13756,7 +13773,10 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('W'));
         for (w, h) in [(80, 24), (80, 7), (120, 6)] {
             let frame = text(&render(&s, &mut state, w, h));
-            assert!(frame.contains("1+ waiting 34m · 2+ at once 9m"), "{frame}");
+            assert!(
+                frame.contains("any session waiting 34m · two or more at once 9m"),
+                "{frame}"
+            );
         }
     }
 
@@ -13776,9 +13796,49 @@ mod tests {
             "{frame}"
         );
         assert!(
-            pauses.contains("2+ at once 14m") && pauses.contains("Tab events"),
+            pauses.contains("two or more at once 14m") && pauses.contains("Tab events"),
             "{frame}"
         );
+    }
+
+    #[test]
+    fn a_long_pause_list_keeps_the_whole_screen_when_the_table_would_crowd_it_out() {
+        use ttam_core::model::Stretch;
+        let mut s = overflow_at(NOW, 20);
+        for (activity, label, heading) in [
+            (Activity::Suspended, "‖ suspended", 0),
+            (Activity::Waiting, "◆ waiting", 1),
+        ] {
+            for agent in &mut s.agents {
+                agent.timeline = vec![
+                    Stretch {
+                        activity,
+                        since_ms: NOW - 180_000,
+                    },
+                    Stretch {
+                        activity: Activity::Working,
+                        since_ms: NOW - 1_000,
+                    },
+                ];
+            }
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char('W'));
+            for (height, rows) in [(19, 14), (20, 15)] {
+                let frame = text(&render(&s, &mut state, 80, height));
+                assert_eq!(frame.matches(label).count(), rows - heading, "{frame}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_borderless_timeline_offers_pauses_beside_the_other_keys() {
+        let s = demo();
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('t'));
+        let frame = text(&render(&s, &mut state, 160, 12));
+        for hint in ["W pauses", "t hide timeline", "U usage", "R resources"] {
+            assert!(frame.contains(hint), "{hint}\n{frame}");
+        }
     }
 
     #[test]
@@ -13798,7 +13858,7 @@ mod tests {
             let frame = text(&render(&s, &mut state, width, height));
             let summary = frame
                 .lines()
-                .find(|line| line.contains("2+ "))
+                .find(|line| line.contains("2+ ") || line.contains("two or more"))
                 .expect(&frame);
             assert_eq!(summary.matches("59m59").count(), 2, "{frame}");
             assert!(frame.contains("TIME") && frame.contains("open"), "{frame}");
@@ -13817,7 +13877,7 @@ mod tests {
         let frame = text(&render(&s, &mut state, 100, 24));
         let (_, pauses) = frame.split_once("PAUSES").expect(&frame);
         assert!(
-            pauses.contains("1+ waiting 36m · 2+ at once 14m"),
+            pauses.contains("any session waiting 36m · two or more at once 14m"),
             "{frame}"
         );
         let waits: Vec<_> = pauses.lines().filter(|l| l.contains("ttam-ui")).collect();
@@ -13880,7 +13940,7 @@ mod tests {
         let rows: Vec<_> = body.lines().filter(|l| l.contains("boundary")).collect();
         assert_eq!(rows.len(), 4, "{frame}");
         assert!(
-            panel.contains("1+ waiting 6m09s · 2+ at once 0s"),
+            panel.contains("any session waiting 6m09s · two or more at once 0s"),
             "{frame}"
         );
         assert!(
@@ -14005,7 +14065,7 @@ mod tests {
             .find(|line| line.contains("PAUSES"))
             .expect(&one);
         assert!(title.contains("1 stop") && !title.contains("wait"), "{one}");
-        assert!(!one.contains("1+ waiting"), "{one}");
+        assert!(!one.contains("any session waiting"), "{one}");
     }
 
     #[test]
@@ -14096,7 +14156,10 @@ mod tests {
         let (_, panel) = frame.split_once("PAUSES").expect(&frame);
         assert!(panel.contains("1 wait") && !panel.contains("0 stops") && panel.contains("2m"));
         assert!(panel.contains("↳ only-child") && !panel.contains("ttam-ui"));
-        assert!(panel.contains("1+ waiting 2m · 2+ at once 0s"), "{panel}");
+        assert!(
+            panel.contains("any session waiting 2m · two or more at once 0s"),
+            "{panel}"
+        );
         key(&mut state, &s, KeyCode::Enter);
         assert_eq!(state.panel, Panel::None);
         assert_eq!(state.filter, "only-child");
