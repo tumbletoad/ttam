@@ -243,14 +243,14 @@ fn isolated(tmp: &std::path::Path, args: &[&str]) -> std::process::Output {
 }
 
 #[test]
-fn usage_prints_one_line_per_account_and_a_versioned_report() {
+fn usage_prints_a_block_per_account_and_a_versioned_report() {
     let output = run(&["--demo", "usage"]);
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
-    let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 4, "{text}");
-    assert!(lines[0].starts_with("Claude Code · Max 20x · 5h 6% used, 94% left, resets in "));
-    assert!(lines[2].contains("limit reached: weekly limit"), "{text}");
+    let blocks: Vec<&str> = text.split("\n\n").collect();
+    assert_eq!(blocks.len(), 4, "{text}");
+    assert!(blocks[0].starts_with("Claude Code  Max 20x\nstatus    ● live\n5h        6.0% used, "));
+    assert!(blocks[2].contains("✗ weekly limit"), "{text}");
     assert!(!text.contains('\u{1b}'));
     // Flags work before and after the subcommand.
     for args in [
@@ -327,7 +327,10 @@ fn usage_queries_live_by_default_and_cached_starts_no_query() {
     let text = isolated(tmp.path(), &["--home", home.as_str(), "usage", "--cached"]);
     assert_eq!(text.status.code(), Some(3));
     let text = String::from_utf8(text.stdout).unwrap();
-    assert!(text.contains("synthetic · no reading"), "{text}");
+    assert!(
+        text.contains("synthetic  —\nstatus    — not read\n"),
+        "{text}"
+    );
 
     for (args, error) in [
         (&["usage", "--cached", "--live-usage"][..], "--cached"),
