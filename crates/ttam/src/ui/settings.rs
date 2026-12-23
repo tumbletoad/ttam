@@ -2309,6 +2309,80 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_save_only_names_the_settings_key_where_it_works() {
+        let tmp = tempfile::tempdir().unwrap();
+        for path in [
+            vec![Char('E')],
+            vec![Char('U')],
+            vec![Char('C')],
+            vec![Down, Enter],
+            vec![Char('?')],
+            vec![Char('E'), Char('?')],
+        ] {
+            let mut state = file_page(&tmp.path().join("config.toml"));
+            select(&mut state, "interval_seconds");
+            press(&mut state, Enter);
+            typed(&mut state, "2.5");
+            press(&mut state, Enter);
+            press(&mut state, Esc);
+            for code in path {
+                press(&mut state, code);
+            }
+            assert!(state.panel != Panel::None || state.help);
+            state
+                .settings
+                .start_save(|_, _| Err(io::Error::other("private-dir")));
+            assert_eq!(state.poll_save(0), InputResult::Changed);
+            let overlays = usize::from(state.panel != Panel::None) + usize::from(state.help);
+            for _ in 0..overlays {
+                let frame = render(&mut state, 100, 24);
+                let footer = frame.lines().last().unwrap();
+                assert!(
+                    footer.contains("Not saved") && !footer.contains("Press s"),
+                    "{footer}"
+                );
+                assert!(!frame.contains("private-dir"));
+                assert_eq!(press(&mut state, Esc), InputResult::Changed);
+            }
+            let frame = render(&mut state, 100, 24);
+            assert!(frame.contains("Not saved. Press s"), "{frame}");
+            assert_eq!(press(&mut state, Char('s')), InputResult::Changed);
+            assert!(state.settings.open && status(&state).contains("private-dir"));
+            assert_eq!(state.settings.edit, Edit::Number("2.5".into()));
+        }
+    }
+
+    #[test]
+    fn a_narrow_panel_keeps_the_save_result_and_a_way_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        for overlay in ['E', '?'] {
+            let mut state = file_page(&tmp.path().join("config.toml"));
+            press(&mut state, Enter);
+            press(&mut state, Esc);
+            press(&mut state, Char(overlay));
+            let check = |state: &mut UiState, label: &str| {
+                for width in [20, 24, 32, 38] {
+                    let frame = render(state, width, 5);
+                    let footer = frame.lines().last().unwrap();
+                    assert!(footer.contains(label), "{footer}");
+                    assert!(
+                        footer.contains("Esc") || footer.contains("close"),
+                        "{footer}"
+                    );
+                }
+            };
+            check(&mut state, "Saving");
+            state
+                .settings
+                .start_save(|_, _| Err(io::Error::other("no threads")));
+            assert_eq!(state.poll_save(0), InputResult::Changed);
+            check(&mut state, "Not saved");
+            press(&mut state, Esc);
+            assert!(state.panel == Panel::None && !state.help);
+        }
+    }
+
+    #[test]
     fn a_failed_deferred_quit_reveals_the_save_error_from_another_panel() {
         let tmp = tempfile::tempdir().unwrap();
         for keys in ["?", "E", "U?", "C", "uE?"] {
