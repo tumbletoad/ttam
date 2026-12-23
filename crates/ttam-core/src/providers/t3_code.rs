@@ -193,21 +193,17 @@ impl T3Code {
                         && self.wait_hosts.get(lead).is_none_or(|&known| known == host)
                 })
         };
-        let (mut paused, unhosted) = decide(&last.turns, agents, processes, unread, accepts);
+        let row = row_owner(agents);
+        let (mut paused, unhosted) = decide(&last.turns, &row, processes, unread, accepts);
         if fresh {
             self.wait_hosts
                 .retain(|lead, _| paused.held_delegates.contains_key(lead));
             // A wait can begin between database reads. While the lead
             // still has a row, remember where its delegates must run.
             let leads: HashSet<_> = last.turns.iter().filter_map(|t| t.lead.as_ref()).collect();
-            if !leads.is_empty() {
-                for agent in agents.iter().filter(|a| may_be_hosted(a)) {
-                    let thread = (agent.provider, agent.conversation.session_id.clone());
-                    if leads.contains(&thread)
-                        && let Some(host) = host_of(agent.owner, processes)
-                    {
-                        self.wait_hosts.insert(thread, host);
-                    }
+            for lead in leads {
+                if let Some(host) = row(lead).and_then(|owner| host_of(owner, processes)) {
+                    self.wait_hosts.insert(lead.clone(), host);
                 }
             }
         }
@@ -233,17 +229,7 @@ fn database_path(user_home: &Path) -> PathBuf {
         .join("statev2.sqlite")
 }
 
-/// The threads with no row of their own that wait, each for its delegates
-/// whose turn is under way and that have a row, on the T3 Code process that
-/// runs them, and those whose own turn is under way. Also whether a waiting
-/// thread was found without that T3 Code process.
-fn decide(
-    turns: &[Turn],
-    agents: &[Agent],
-    processes: &[ProcessInfo],
-    unread: HashSet<Thread>,
-    accepts: impl Fn(&Thread, ProcessKey) -> bool,
-) -> (Paused, bool) {
+fn row_owner(agents: &[Agent]) -> impl Fn(&Thread) -> Option<ProcessKey> + '_ {
     let rows: HashMap<(Provider, &str), ProcessKey> = agents
         .iter()
         .filter(|a| may_be_hosted(a))
@@ -252,7 +238,18 @@ fn decide(
             (id, a.owner)
         })
         .collect();
-    let row = |(provider, id): &Thread| rows.get(&(*provider, id.as_str())).copied();
+    move |(provider, id)| rows.get(&(*provider, id.as_str())).copied()
+}
+
+/// Decide which threads wait for visible delegates and which may be
+/// resuming. The flag reports a wait with no verified T3 Code host.
+fn decide(
+    turns: &[Turn],
+    row: impl Fn(&Thread) -> Option<ProcessKey>,
+    processes: &[ProcessInfo],
+    unread: HashSet<Thread>,
+    accepts: impl Fn(&Thread, ProcessKey) -> bool,
+) -> (Paused, bool) {
     let mut leads: HashMap<&Thread, HashMap<&Thread, ProcessKey>> = HashMap::new();
     let mut held_delegates = HashMap::<Thread, HashSet<Thread>>::new();
     for turn in turns {
@@ -518,7 +515,7 @@ pub(crate) mod tests {
         let waiting = |agents: &[Agent], processes: &[ProcessInfo]| {
             let (paused, unhosted) = decide(
                 std::slice::from_ref(&turn),
-                agents,
+                row_owner(agents),
                 processes,
                 HashSet::new(),
                 |_, _| true,
@@ -591,7 +588,7 @@ pub(crate) mod tests {
                 started: 2,
             },
         );
-        let (paused, _) = decide(&turns, &[running], &[], HashSet::new(), |_, _| true);
+        let (paused, _) = decide(&turns, row_owner(&[running]), &[], HashSet::new(), |_, _| true);
         assert_eq!(
             paused.resuming,
             HashSet::from([thread(Provider::Claude, "starting")])
