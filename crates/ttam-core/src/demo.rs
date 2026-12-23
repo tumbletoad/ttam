@@ -9,7 +9,8 @@
 //! meters, every capacity source, output deltas), 4 usage accounts (live,
 //! cached and limited with credits, one expired window, one with a line per
 //! model family), 5 helpers, one of them a session with no prompt seen,
-//! 2 coverage gaps, an Antigravity coverage note and 10 lifecycle events.
+//! 2 coverage gaps, an Antigravity coverage note and the lifecycle events of
+//! five hours, made from the rows' own times.
 //!
 //! Row IDs are short synthetic strings rather than the collector's
 //! composite form: they are opaque to consumers, and the golden frames
@@ -230,7 +231,7 @@ fn rows() -> Vec<Row> {
             liveness: Reported,
             activity: Working,
             activity_source: child,
-            since: None,
+            since: Some(25 * MIN),
             project: "~/Projects/ttam",
             surface: None,
             model: "claude-opus-5-5",
@@ -312,9 +313,9 @@ fn rows() -> Vec<Row> {
             parent: None,
             pid: 6001,
             liveness: Confirmed,
-            activity: Idle,
+            activity: Waiting,
             activity_source: claude,
-            since: Some(30 * MIN),
+            since: Some(28 * MIN),
             project: "~/Dev",
             surface: Some("cli"),
             model: "claude-opus-5-5",
@@ -333,8 +334,8 @@ fn rows() -> Vec<Row> {
             parent: None,
             pid: 9001,
             liveness: Confirmed,
-            activity: Waiting,
-            activity_source: "rollout approval request",
+            activity: Idle,
+            activity_source: rollout,
             since: Some(50 * MIN),
             project: "~/Projects/garden",
             surface: Some("cli"),
@@ -775,104 +776,6 @@ pub fn snapshot_at(now: u64) -> Snapshot {
              that ties it to its process.",
         ),
     ];
-    // Newest first, as the collector stores them.
-    for (age, kind, provider, label, message) in [
-        (
-            S,
-            EventKind::Started,
-            Provider::Claude,
-            "scan fixtures",
-            "Observed scan fixtures",
-        ),
-        (
-            3 * MIN,
-            EventKind::Started,
-            Provider::Antigravity,
-            "Review the cache eviction",
-            "Observed Review the cache eviction",
-        ),
-        (
-            4 * MIN,
-            EventKind::Started,
-            Provider::Claude,
-            "Audit renderer parity",
-            "Observed Audit renderer parity",
-        ),
-        (
-            7 * MIN,
-            EventKind::Started,
-            Provider::Codex,
-            "Release checklist",
-            "Observed Release checklist",
-        ),
-        // An idle ACP session that agy let go.
-        (
-            9 * MIN,
-            EventKind::Ended,
-            Provider::Antigravity,
-            "Draft the tile format notes",
-            "No longer observed: Draft the tile format notes",
-        ),
-        (
-            12 * MIN,
-            EventKind::State,
-            Provider::Claude,
-            "sdk-docs-6f",
-            "sdk-docs-6f: waiting",
-        ),
-        (
-            15 * MIN,
-            EventKind::Ended,
-            Provider::Claude,
-            "Lint the workspace",
-            "No longer observed: Lint the workspace",
-        ),
-        (
-            30 * MIN,
-            EventKind::Started,
-            Provider::Claude,
-            "dev-72",
-            "Observed dev-72",
-        ),
-        (
-            50 * MIN,
-            EventKind::State,
-            Provider::Codex,
-            "Garden planner",
-            "Garden planner: waiting",
-        ),
-        (
-            2 * HOUR + 18 * MIN,
-            EventKind::Ended,
-            Provider::Codex,
-            "Nightly import",
-            "No longer observed: Nightly import",
-        ),
-    ] {
-        let row = rows
-            .iter()
-            .find(|row| row.name == label && row.provider == provider);
-        // An ended row is no longer in the snapshot, and its event keeps the
-        // model the row had. The Antigravity session never reported one.
-        let (model, effort) = match (row, label) {
-            (Some(row), _) => (Some(row.model), row.effort),
-            (None, "Lint the workspace") => (Some("claude-sonnet-5-5"), Some("medium")),
-            (None, "Nightly import") => (Some("gpt-6.1-sol"), Some("high")),
-            (None, _) => (None, None),
-        };
-        s.events.push(Event {
-            at_ms: ago(age),
-            message: message.into(),
-            kind,
-            provider: Some(provider),
-            label: label.into(),
-            row_id: row
-                .filter(|_| kind != EventKind::Ended)
-                .map(|row| row.id.to_owned()),
-            model: model.map(Into::into),
-            effort: effort.map(Into::into),
-        });
-    }
     s.account_usage = vec![
         AccountUsage {
             provider: Provider::Claude,
@@ -1016,8 +919,78 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             sign_in: None,
         },
     ];
-    set_timelines(&mut s, now);
+    set_history(&mut s, now);
     s
+}
+
+/// What a TTAM that has run for five hours knows of the past: the last hour of
+/// each row, and as events each row that began since, each wait and stop in
+/// those hours, and three sessions that ended.
+fn set_history(s: &mut Snapshot, now: u64) {
+    let opened = now.saturating_sub(5 * HOUR);
+    s.events.clear();
+    for agent in &mut s.agents {
+        agent.timeline = last_hour(agent, now);
+        let mut push = |at_ms, kind, message| {
+            s.events.push(Event {
+                at_ms,
+                message,
+                kind,
+                provider: Some(agent.provider),
+                label: agent.name.clone(),
+                row_id: Some(agent.id.clone()),
+                model: agent.model.clone(),
+                effort: agent.effort.clone(),
+            });
+        };
+        let name = &agent.name;
+        if let Some(at) = agent.started_at_ms.filter(|&at| at >= opened) {
+            push(at, EventKind::Started, format!("Observed {name}"));
+        }
+        for Stretch { activity, since_ms } in &agent.timeline {
+            if matches!(activity, Activity::Waiting | Activity::Suspended) {
+                let state = activity.label();
+                push(*since_ms, EventKind::State, format!("{name}: {state}"));
+            }
+        }
+    }
+    for (age, provider, name, model, effort) in [
+        // An idle ACP session that agy let go. It never reported a model.
+        (
+            9 * MIN,
+            Provider::Antigravity,
+            "Draft the tile format notes",
+            None,
+            None,
+        ),
+        (
+            15 * MIN,
+            Provider::Claude,
+            "Lint the workspace",
+            Some("claude-sonnet-5-5"),
+            Some("medium"),
+        ),
+        (
+            2 * HOUR + 18 * MIN,
+            Provider::Codex,
+            "Nightly import",
+            Some("gpt-6.1-sol"),
+            Some("high"),
+        ),
+    ] {
+        s.events.push(Event {
+            at_ms: now.saturating_sub(age),
+            message: format!("No longer observed: {name}"),
+            kind: EventKind::Ended,
+            provider: Some(provider),
+            label: name.into(),
+            row_id: None,
+            model: model.map(Into::into),
+            effort: effort.map(Into::into),
+        });
+    }
+    // Newest first, as the collector stores them.
+    s.events.sort_by_key(|event| std::cmp::Reverse(event.at_ms));
 }
 
 /// The demo with three more Antigravity accounts, a Cursor and a Grok account
@@ -1290,7 +1263,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
     s.owners
         .insert(tui, crate::model::OwnerProcess::cli(Provider::Grok));
     s.homes.push(grok);
-    set_timelines(&mut s, now);
+    set_history(&mut s, now);
     s
 }
 
@@ -1527,7 +1500,7 @@ pub fn wide_at(now: u64) -> Snapshot {
     {
         credits.balance = Some("53137.25257".into());
     }
-    set_timelines(&mut s, now);
+    set_history(&mut s, now);
     s
 }
 
@@ -1600,13 +1573,15 @@ pub fn overflow_at(now: u64, count: usize) -> Snapshot {
     s.agents = (0..count)
         .map(|n| {
             let mut agent = template.clone();
-            agent.timeline.clear();
             agent.id = format!("claude-overflow-{n:02}");
             agent.conversation.session_id = format!("{n:08x}-demo-4c1e-9a7b-000000000000");
             agent.name = format!("session-{n:02}");
             agent.owner = key(20_000 + n as u32);
             agent.shared_with = None;
-            agent.started_at_ms = Some(now.saturating_sub((count - n) as u64 * MIN));
+            let age = (count - n) as u64 * MIN;
+            agent.started_at_ms = Some(now.saturating_sub(age));
+            agent.activity_since_ms = Some(now.saturating_sub(age / 2));
+            agent.last_activity_ms = agent.activity_since_ms;
             agent
         })
         .collect();
@@ -1620,29 +1595,8 @@ pub fn overflow_at(now: u64, count: usize) -> Snapshot {
             cpu_history: vec![0.1, 0.2],
         })
         .collect();
-    set_timelines(&mut s, now);
+    set_history(&mut s, now);
     s
-}
-
-/// Give each row without a timeline its last hour, and EVENTS the waits in it
-/// that are over.
-fn set_timelines(s: &mut Snapshot, now: u64) {
-    for agent in s.agents.iter_mut().filter(|a| a.timeline.is_empty()) {
-        agent.timeline = last_hour(agent, now);
-        let past = &agent.timeline[..agent.timeline.len() - 1];
-        let waits = past.iter().filter(|s| s.activity == Activity::Waiting);
-        s.events.extend(waits.map(|wait| Event {
-            at_ms: wait.since_ms,
-            message: format!("{}: waiting", agent.name),
-            kind: EventKind::State,
-            provider: Some(agent.provider),
-            label: agent.name.clone(),
-            row_id: Some(agent.id.clone()),
-            model: agent.model.clone(),
-            effort: agent.effort.clone(),
-        }));
-    }
-    s.events.sort_by_key(|event| std::cmp::Reverse(event.at_ms));
 }
 
 /// What a row did before its present state: turns, with an idle time between
@@ -1708,5 +1662,36 @@ mod tests {
         assert!(!ages.is_empty());
         assert_eq!(live(&later), ages);
         assert!(ages.iter().all(|&age| age < 5 * MIN), "{ages:?}");
+    }
+
+    /// The demo shows nothing that TTAM could not know: no state began before
+    /// TTAM first saw its row, and a wait only where the provider records one.
+    #[test]
+    fn a_demo_state_is_one_that_ttam_can_know() {
+        let now = FROZEN_NOW_MS;
+        for s in [
+            snapshot_at(now),
+            with_providers_at(now),
+            wide_at(now),
+            overflow_at(now, 30),
+        ] {
+            assert!(s.events.is_sorted_by(|a, b| a.at_ms >= b.at_ms));
+            for agent in &s.agents {
+                let name = &agent.name;
+                let seen = s.events.iter().find(|event| {
+                    event.kind == EventKind::Started && event.row_id.as_ref() == Some(&agent.id)
+                });
+                let start = agent.started_at_ms.max(seen.map(|event| event.at_ms));
+                let states = agent.timeline.iter().map(|stretch| stretch.since_ms);
+                for at in states
+                    .chain(agent.activity_since_ms)
+                    .chain(agent.last_activity_ms)
+                {
+                    assert!(start.is_none_or(|start| start <= at) && at <= now, "{name}");
+                }
+                let waits = matches!(agent.provider, Provider::Claude | Provider::Grok);
+                assert!(waits || agent.activity != Activity::Waiting, "{name}");
+            }
+        }
     }
 }

@@ -8,29 +8,29 @@
  │                                                │                                                │                                                │   week · Argon           ━━━━━━━━━━   0%        │ 
  ╰────────────────────────────────────────────────┴────────────────────────────────────────────────┴────────────────────────────────────────────────┴─────────────────────────────────────────────────╯ 
  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │ STATE           SURFACE      AGENT                                PROJECT                    MODEL               CONTEXT                  LAST ACTIVITY          UP   CPU              MEM     PID │ 
+ │ STATE           SURFACE      AGENT                                 PROJECT                   MODEL               CONTEXT                  LAST ACTIVITY          UP   CPU              MEM     PID │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions · 3 subagents                  week  36% 2d18h  ● 0m                                                                                                                     │ 
- │ ○ idle          CLI          dev-72                               ~/Dev                      opus-5.5·high       ━━━━━  646k  65%          12h  Bash          1d12h   ▁▁▁▁▁▁▁  0.0    380M    3812 │ 
- │ ‖ suspended     CLI          notes                                ~/notes                    haiku-5.5·low       ━━━━━   12k   6%         2h00  Write          2h30       ▁▁▁  0.0    150M    5120 │ 
- │ ⠦ working 26m   T3 Code      ttam-ui                              ~/Projects/ttam            opus-5.5·high       ━━━━━  182k  18% +12k      3s  Edit           1h12   ▄▆█▆▅▄▅ 23.4    412M   41230 │ 
+ │ ○ idle          CLI          dev-72                                ~/Dev                     opus-5.5·high       ━━━━━  646k  65%          12h  Bash          1d12h   ▁▁▁▁▁▁▁  0.0    380M    3812 │ 
+ │ ‖ suspended     CLI          notes                                 ~/notes                   haiku-5.5·low       ━━━━━   12k   6%         2h00  Write          2h30       ▁▁▁  0.0    150M    5120 │ 
+ │ ⠦ working 26m   T3 Code      ttam-ui                               ~/Projects/ttam           opus-5.5·high       ━━━━━  182k  18% +12k      3s  Edit           1h12   ▄▆█▆▅▄▅ 23.4    412M   41230 │ 
  │ … quiet                      ├─ general-purpose · Check resize…                              opus-5.5·high       ━━━━━   41k   4%          18m  Bash            25m                                │ 
  │ ⠼ working 10m                └─ Explore · Audit renderer parity                              opus-5.5·high       ━━━━━   64k   6% +3.1k     1s  Read            10m                                │ 
  │ ⠏ working  4m                   └─ scout · scan fixtures                                     haiku-5.5·low       ━━━━━   18k   9% +900      1s  Grep             4m                                │ 
- │ ◆ waiting 12m   SDK          sdk-docs-6f                          ~/Dev/…/sdk/reference      sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright…     45m   ▁▂▂▂▂▁▂  2.1    290M    5520 │ 
- │ ○ idle          CLI          dev-72                               ~/Dev                      opus-5.5·high       ↳ shared 3812               —                  30m        ▁▁  0.1    210M    6001 │ 
+ │ ◆ waiting 12m   SDK          sdk-docs-6f                           ~/Dev/…/sdk/reference     sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright…     45m   ▁▂▂▂▂▁▂  2.1    290M    5520 │ 
+ │ ◆ waiting 28m   CLI          dev-72                                ~/Dev                     opus-5.5·high       ↳ shared 3812               —                  30m        ▁▁  0.1    210M    6001 │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00                                                            host · 3 threads     ▁▁▂▁▁  1.2    340M    7700 │ 
- │ ? unknown       app-server   Old migration plan                   ~/Dev/api                  gpt-6.1-sol·high              —                1d                 1d1h   ↳ 7700                       │ 
- │›○ idle          CLI          Debug Bluetooth pairing              ~/Dev/firmware             gpt-6.1-sol·xhigh   ━━━━━   50k  12% +5.1k   3h57  shell          4h10   ↳ 7700                       │ 
- │ ⠹ working  9m   T3 Code      API documentation                    ~/Dev/api                  gpt-6.1-sol·high    ━━━━━  121k  30% +8.7k     2s  edit           1h30   ▂▂▄▂▃▃▃  6.8    220M    7801 │ 
+ │ ? unknown       app-server   Old migration plan                    ~/Dev/api                 gpt-6.1-sol·high              —                1d                 1d1h   ↳ 7700                       │ 
+ │›○ idle          CLI          Debug Bluetooth pairing               ~/Dev/firmware            gpt-6.1-sol·xhigh   ━━━━━   50k  12% +5.1k   3h57  shell          4h10   ↳ 7700                       │ 
+ │ ⠹ working  9m   T3 Code      API documentation                     ~/Dev/api                 gpt-6.1-sol·high    ━━━━━  121k  30% +8.7k     2s  edit           1h30   ▂▂▄▂▃▃▃  6.8    220M    7801 │ 
  │ ⠦ working  5m                └─ explorer · Map endpoints                                     gpt-6.1-sol·med     ━━━━━   33k   8%           4s  shell            5m                                │ 
- │ ❯ shell    3m   exec         Release checklist                    ~/Dev/release              gpt-6.1-sol·med     ━━━━━  372k  93%           1s  shell            7m   ↳ 7700                       │ 
+ │ ❯ shell    3m   exec         Release checklist                     ~/Dev/release             gpt-6.1-sol·med     ━━━━━  372k  93%           1s  shell            7m   ↳ 7700                       │ 
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                                                                                     │ 
- │ ◆ waiting 50m   CLI          Garden planner                       ~/Projects/garden          gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  apply_patch    1h20       ▁▁▁  0.4    170M    9001 │ 
+ │ ○ idle          CLI          Garden planner                        ~/Projects/garden         gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  apply_patch    1h20       ▁▁▁  0.4    170M    9001 │ 
  │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                                                                                                     │ 
- │ ○ idle          CLI          Fix the flaky upload test            ~/Dev/uploader             gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command    2h40      ▁▁▁▁  0.0    160M    8420 │ 
- │ ⠸ working  4m   T3 Code      Port the tile cache to Rust          ~/Projects/atlas           gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command       —    ▁▂▃▂▃▂  4.6    270M    8810 │ 
- │ ⠧ working  3m                └─ Reviewer · Review the cache ev…                              gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command      3m                                │ 
+ │ ○ idle          CLI          Fix the flaky upload test             ~/Dev/uploader            gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command    2h40      ▁▁▁▁  0.0    160M    8420 │ 
+ │ ⠸ working  4m   T3 Code      Port the tile cache to Rust           ~/Projects/atlas          gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command       —    ▁▂▃▂▃▂  4.6    270M    8810 │ 
+ │ ⠧ working  3m                └─ Reviewer · Review the cache evi…                             gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command      3m                                │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ╭ DETAILS · Debug Bluetooth pairing ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                                          ACTIVITY                                                          RESOURCES AND USAGE                                            │ 
@@ -40,10 +40,10 @@
  │ version   0.167.0                                                 model     gpt-6.1-sol                                             output    +5.1k since TTAM started                             │ 
  │ surface   CLI · Codex thread row originator "codex-tui"           effort    xhigh                                                   stored    450k tokens · historical total, not context          │ 
  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
- ╭ EVENTS · 7 more · E ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │   1s  ▲  Claude · haiku-5.5·low · scan fixtures started                                                                                                                                            │ 
+ ╭ EVENTS · 17 more · E ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                                                                                                          │ 
- │   4m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                                                                                                                    │ 
+ │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                                                                                                            │ 
+ │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                                                                                                                           │ 
  │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                                                                                                                       │ 
  │   9m  ▼  Antigravity · Draft the tile format notes ended                                                                                                                                           │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
