@@ -1550,13 +1550,17 @@ mod tests {
     use std::fs;
 
     fn press_with(state: &mut UiState, code: KeyCode, modifiers: KeyModifiers) -> InputResult {
+        press_at(state, KeyEvent::new(code, modifiers), Instant::now())
+    }
+
+    fn press_at(state: &mut UiState, key: KeyEvent, read: Instant) -> InputResult {
         let keys = KeyContext {
             live_usage: LiveUsage::default(),
             refresh: None,
             at_ms: ttam_core::demo::FROZEN_NOW_MS,
         };
         let snapshot = ttam_core::demo::snapshot_at(keys.at_ms);
-        state.key(KeyEvent::new(code, modifiers), &snapshot, &keys)
+        state.received_key(key, &snapshot, &keys, read)
     }
 
     fn press(state: &mut UiState, code: KeyCode) -> InputResult {
@@ -1609,6 +1613,7 @@ mod tests {
             &ctx,
             ttam_core::demo::FROZEN_NOW_MS,
         );
+        state.presented(Instant::now());
         export::text(&buf)
     }
 
@@ -2093,6 +2098,48 @@ mod tests {
         });
         press(&mut state, Char('s'));
         state
+    }
+
+    #[test]
+    fn hidden_controls_cannot_change_a_setting_or_schedule_a_save() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let mut state = file_page(&path);
+        select(&mut state, "panes.helpers");
+        render(&mut state, 80, 24);
+        state.resized();
+        assert_eq!(press(&mut state, Enter), InputResult::Ignored);
+        render(&mut state, 19, 24);
+        state.resized();
+        assert_eq!(press(&mut state, Char(' ')), InputResult::Ignored);
+        assert!(!state.settings.saving());
+
+        render(&mut state, 80, 24);
+        let queued = Instant::now() - Duration::from_secs(1);
+        let enter = KeyEvent::new(Enter, KeyModifiers::NONE);
+        assert_eq!(press_at(&mut state, enter, queued), InputResult::Ignored);
+        assert!(!state.settings.saving());
+        select(&mut state, "claude.binary");
+        press(&mut state, Enter);
+        typed(&mut state, "draft");
+        let hidden = render(&mut state, 80, 4);
+        assert!(
+            hidden.contains("Esc cancel") && !hidden.contains("quit"),
+            "{hidden}"
+        );
+        for code in [Char('q'), Backspace, Enter] {
+            assert_eq!(press(&mut state, code), InputResult::Ignored);
+        }
+        assert!(!state.settings.saving() && !path.exists());
+        assert!(render(&mut state, 80, 24).contains("draft"));
+        assert_eq!(press_at(&mut state, enter, queued), InputResult::Ignored);
+        assert!(!state.settings.saving());
+        press(&mut state, Enter);
+        assert!(state.settings.saving());
+        render(&mut state, 0, 0);
+        assert_eq!(press(&mut state, Char('q')), InputResult::Changed);
+        assert!(render(&mut state, 19, 24).contains("q quit now"));
+        assert_eq!(press(&mut state, Char('q')), InputResult::Quit);
     }
 
     #[test]

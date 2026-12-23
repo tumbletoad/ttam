@@ -263,6 +263,11 @@ EVENTS, DETAILS, HELPERS and COVERAGE. A pane that does not fit at its smallest 
 table scrolls, EVENTS shows fewer events and DETAILS is clipped. EVENTS, HELPERS and COVERAGE
 share rows of cards, two columns from 150 terminal columns and three from 240.
 
+Below 20 columns or five lines, TTAM shows a summary. After a resize, wait for the controls
+to reappear before typing. TTAM ignores edits read while the screen was being restored.
+Esc still backs out. While typing a filter or path, `q` cannot quit. Ctrl-C still quits unless
+an open confirmation takes the key.
+
 ### Keys
 
 | Key | Action |
@@ -766,9 +771,10 @@ termination.
 ### In the live view
 
 `x` on a selected row opens a dialog with the same facts, and `X` one for SIGKILL. Only `y`
-confirms, and only after the dialog has been on screen for 300 ms: a `y` that arrives sooner, such
-as from a paste, cancels. Every other key cancels, and no key reaches the dashboard meanwhile. A
-window too small for every fact draws no dialog. The footer says so and any key cancels. TTAM
+confirms, and only after the dialog has been on screen for 300 ms. Resizing the window restarts
+that time once the whole dialog fits again. A `y` that arrives sooner, such as from a paste,
+cancels. Every other key cancels, and no key reaches the dashboard meanwhile. A window too
+small for every fact draws no dialog. The footer says so and any key cancels. TTAM
 checks the latest available snapshot again after `y`. If the row disappears, becomes unsafe to
 end or changes what the dialog showed, TTAM cancels. The result shows in the footer.
 
