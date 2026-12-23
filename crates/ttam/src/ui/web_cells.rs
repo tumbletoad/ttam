@@ -296,7 +296,7 @@ fn details_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
         })
         .map(|index| {
             let agent = &view.s.agents[index];
-            let sections: Vec<Value> = detail_sections(view, index, ctx, at_ms)
+            let sections: Vec<Value> = detail_sections(view, index, ctx, at_ms, None)
                 .iter()
                 .map(|section| {
                     let fields: Vec<Value> = section

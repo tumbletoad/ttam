@@ -3074,11 +3074,10 @@ fn grouped_digits(digits: &str) -> String {
 
 enum ContextForm {
     Cell,
-    Details,
-    Report,
+    Full,
 }
 
-fn context_text(used: u64, capacity: u64, form: ContextForm) -> String {
+fn context_share(used: u64, capacity: u64, form: ContextForm) -> String {
     // Round the ratio once, ties to even. For example, 109/200 * 100
     // in floating point lies just above 54.5, while 109 * 100/200 is exact.
     let scaled = u128::from(used) * 100;
@@ -3087,26 +3086,46 @@ fn context_text(used: u64, capacity: u64, form: ContextForm) -> String {
     let twice = 2 * (scaled % window);
     let rounded = whole + u128::from(twice > window || (twice == window && whole % 2 == 1));
     let cell = matches!(form, ContextForm::Cell);
-    let share = match rounded {
+    match rounded {
         0 if used > 0 => "<1%".into(),
         100 if used < capacity => ">99%".into(),
         100 if used > capacity => if cell { ">1×" } else { ">100%" }.into(),
         1000.. if cell => ">9×".into(),
         percent => format!("{percent}%"),
-    };
-    if cell {
-        return share;
     }
-    let (mut value, mut limit) = (tokens(used), tokens(capacity));
+}
+
+fn context_counts(used: u64, capacity: u64) -> (String, String) {
+    let (value, limit) = (tokens(used), tokens(capacity));
     if used != capacity && value == limit {
-        value = grouped_digits(&used.to_string());
-        limit = grouped_digits(&capacity.to_string());
-    }
-    if matches!(form, ContextForm::Details) {
-        format!("{value} of {limit} ({share})")
+        (
+            grouped_digits(&used.to_string()),
+            grouped_digits(&capacity.to_string()),
+        )
     } else {
-        format!("context {value}/{limit} {share}")
+        (value, limit)
     }
+}
+
+/// The selected-session pane has one line per field. Leave room for
+/// the ellipsis on a clipped source and keep the window on its own line.
+fn context_details(used: u64, capacity: u64, room: Option<usize>) -> (String, String) {
+    let (value, limit) = context_counts(used, capacity);
+    let share = context_share(used, capacity, ContextForm::Full);
+    let mut reading = format!("{value} of {limit} ({share})");
+    if let Some(width) = room
+        && reading.len() >= width
+    {
+        reading = format!("{value} ({share})");
+        if reading.len() >= width {
+            reading = format!(
+                "{} ({})",
+                table_tokens(used),
+                context_share(used, capacity, ContextForm::Cell)
+            );
+        }
+    }
+    (reading, limit)
 }
 
 fn out_tokens(value: u64) -> String {
@@ -6351,7 +6370,7 @@ fn context_segs(agent: &Agent, mode: CtxMode, t: Theme) -> Vec<Seg> {
                 segs.push(seg(" ", Style::default()));
             }
             segs.push(seg(format!("{:>5}", table_tokens(used)), t.s(Role::Text)));
-            let share = context_text(used, capacity, ContextForm::Cell);
+            let share = context_share(used, capacity, ContextForm::Cell);
             segs.push(seg(format!(" {share:>4}"), t.s(Role::Dim)));
         }
         (Some(used), None) => {
@@ -6778,7 +6797,13 @@ fn session_short(id: &str) -> String {
     }
 }
 
-fn detail_sections(view: &View<'_>, index: usize, ctx: &ViewContext, at_ms: u64) -> Vec<Section> {
+fn detail_sections(
+    view: &View<'_>,
+    index: usize,
+    ctx: &ViewContext,
+    at_ms: u64,
+    value_width: Option<usize>,
+) -> Vec<Section> {
     let s = view.s;
     let agent = &s.agents[index];
     let ago = |at: u64| format!("{} ago", age(at_ms.saturating_sub(at)));
@@ -6935,16 +6960,24 @@ fn detail_sections(view: &View<'_>, index: usize, ctx: &ViewContext, at_ms: u64)
         )),
     }
     let usage = &agent.usage;
-    let context = match (
+    let (mut context, window) = match (
         usage.context_tokens,
         usage.context_capacity.filter(|&c| c > 0),
     ) {
-        (Some(used), Some(capacity)) => context_text(used, capacity, ContextForm::Details),
-        (Some(used), None) => format!("{} · window unknown", tokens(used)),
-        (None, _) if agent.shared_with.is_some() => "accounted to the writing process".into(),
-        (None, _) => "unknown".into(),
+        (Some(used), Some(capacity)) => {
+            let (reading, limit) = context_details(used, capacity, value_width);
+            (reading, Some(limit))
+        }
+        (Some(used), None) => (format!("{} · window unknown", tokens(used)), None),
+        (None, capacity) => {
+            let label = if agent.shared_with.is_some() {
+                "accounted to the writing process"
+            } else {
+                "unknown"
+            };
+            (label.into(), capacity.map(tokens))
+        }
     };
-    let mut context = context;
     if let Some(source) = &usage.context_source {
         context.push_str(&format!(" · {}", clean(source)));
     }
@@ -6953,15 +6986,11 @@ fn detail_sections(view: &View<'_>, index: usize, ctx: &ViewContext, at_ms: u64)
     }
     resources.push(field("context", context, Role::Text));
     // The capacity behind the percentage and where it came from.
-    match (
-        usage.context_capacity.filter(|&c| c > 0),
-        &usage.context_capacity_source,
-    ) {
+    match (window, &usage.context_capacity_source) {
         (Some(capacity), source) => resources.push(field(
             "window",
             format!(
-                "{} · {}",
-                tokens(capacity),
+                "{capacity} · {}",
                 source
                     .as_deref()
                     .map(clean)
@@ -7071,7 +7100,6 @@ impl DetailsCard {
             .selected_id
             .as_ref()
             .and_then(|id| view.s.agents.iter().position(|a| &a.id == id))?;
-        let sections = detail_sections(view, index, ctx, at_ms);
         let gap = 3 + usize::from(state.layout.spacing);
         // Three columns when wide, two at medium widths, else one.
         let count = if width >= 108 {
@@ -7083,6 +7111,8 @@ impl DetailsCard {
         };
         let cells = width.saturating_sub(gap * (count - 1));
         let col_w = |index: usize| cells / count + usize::from(index < cells % count);
+        let value_width = col_w(count - 1).saturating_sub(LABEL_W);
+        let sections = detail_sections(view, index, ctx, at_ms, Some(value_width));
         let section_lines = |section: &Section, w: usize| {
             let mut lines = vec![Line::from(fit(
                 vec![seg(section.title, t.bold(Role::Subtle))],
@@ -7300,7 +7330,10 @@ fn details_full_lines(
         return Vec::new();
     };
     let mut lines = Vec::new();
-    for (n, section) in detail_sections(view, index, ctx, at_ms).iter().enumerate() {
+    for (n, section) in detail_sections(view, index, ctx, at_ms, None)
+        .iter()
+        .enumerate()
+    {
         if n > 0 {
             lines.push(Line::default());
         }
@@ -8150,7 +8183,11 @@ fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -
                 agent.usage.context_tokens,
                 agent.usage.context_capacity.filter(|&c| c > 0),
             ) {
-                (Some(used), Some(capacity)) => context_text(used, capacity, ContextForm::Report),
+                (Some(used), Some(capacity)) => {
+                    let (value, limit) = context_counts(used, capacity);
+                    let share = context_share(used, capacity, ContextForm::Full);
+                    format!("context {value}/{limit} {share}")
+                }
                 (Some(used), None) => format!("context {} of unknown window", tokens(used)),
                 (None, _) => "context —".into(),
             },
@@ -8637,6 +8674,11 @@ pub mod export {
                 Scenario::new(format!("dark-{w}x{h}-context"), windows.clone(), w, h).review(),
             );
         }
+        out.push(
+            Scenario::new("dark-118x46-context-pane", windows.clone(), 118, 46)
+                .with(vec![Step::Select("ttam-ui")])
+                .review(),
+        );
         for (w, h, name) in [(60, 22, "ttam-ui"), (100, 36, "dev-72")] {
             out.push(
                 Scenario::new(
@@ -15201,7 +15243,10 @@ mod tests {
     fn a_context_share_stays_whole_in_the_selected_session_pane() {
         let mut s = demo();
         s.agents.retain(|a| a.name == "Garden planner");
-        for (used, label, share) in [(999_999, "999,999", ">99%"), (1_000_001, "1,000,001", ">100%")] {
+        for (used, label, share) in [
+            (999_999, "999,999", ">99%"),
+            (1_000_001, "1,000,001", ">100%"),
+        ] {
             s.agents[0].usage = Usage {
                 context_tokens: Some(used),
                 context_capacity: Some(1_000_000),
@@ -15212,8 +15257,14 @@ mod tests {
             select(&mut state, &s, "Garden planner");
             for width in [41, 78, 118, 160] {
                 let frame = text(&render(&s, &mut state, width, 68));
-                let context = frame.lines().find(|line| line.contains("context ")).unwrap();
-                assert!(context.contains(label) && context.contains(&format!("({share})")), "{width}: {context}");
+                let context = frame
+                    .lines()
+                    .find(|line| line.contains("context "))
+                    .unwrap();
+                assert!(
+                    context.contains(label) && context.contains(&format!("({share})")),
+                    "{width}: {context}"
+                );
                 let window = frame.lines().find(|line| line.contains("window ")).unwrap();
                 assert!(window.contains("1,000,000"), "{width}: {window}");
             }

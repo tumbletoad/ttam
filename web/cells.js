@@ -273,26 +273,19 @@ export function groupedDigits(digits) {
 /** Context from two counts and a positive capacity, rounded once, ties to even.
  * @param {number} used
  * @param {number} capacity
- * @param {"cell" | "details"} form
+ * @param {"cell" | "full"} form
  */
-export function contextText(used, capacity, form) {
+export function contextShare(used, capacity, form) {
   const scaled = BigInt(used) * 100n;
   const windowSize = BigInt(capacity);
   const twice = 2n * (scaled % windowSize);
   let percent = scaled / windowSize;
   if (twice > windowSize || (twice === windowSize && percent % 2n === 1n)) percent += 1n;
-  let share = `${percent}%`;
-  if (percent === 0n && used > 0) share = "<1%";
-  if (percent === 100n && used < capacity) share = ">99%";
-  if (percent === 100n && used > capacity) share = form === "cell" ? ">1×" : ">100%";
-  if (form === "cell") return percent >= 1000n ? ">9×" : share;
-  let value = tokens(used);
-  let limit = tokens(capacity);
-  if (used !== capacity && value === limit) {
-    value = groupedDigits(String(used));
-    limit = groupedDigits(String(capacity));
-  }
-  return `${value} of ${limit} (${share})`;
+  if (percent === 0n && used > 0) return "<1%";
+  if (percent === 100n && used < capacity) return ">99%";
+  if (percent === 100n && used > capacity) return form === "cell" ? ">1×" : ">100%";
+  if (form === "cell" && percent >= 1000n) return ">9×";
+  return `${percent}%`;
 }
 
 /** @param {number} value */
