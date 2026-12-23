@@ -131,7 +131,7 @@ pub(super) struct Renewal {
     pub(super) agy: Agy,
     pub(super) reader: Arc<QuotaReader>,
     pub(super) place: crate::antigravity_sign_in::Place,
-    /// No start in the last [`AGY_RENEWAL_EVERY`].
+    /// No start in the last [`super::AGY_RENEWAL_EVERY`].
     pub(super) due: bool,
 }
 

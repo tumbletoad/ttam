@@ -58,7 +58,8 @@ impl Fault {
     /// Whether it is evidence that the reading shown is not this home's
     /// account's. Such a fault ends the liveness of what the slot shows
     /// until an answer comes; any other only says why TTAM could not ask
-    /// again, so a reading under [`LIVE_FOR`] old stays live, and silent.
+    /// again, so a reading under [`crate::model::LIVE_FOR`] old stays live,
+    /// and silent.
     /// A rejection is such evidence where TTAM's own request is the only
     /// source; Claude's usage service's 401 is not a fault at all, but a
     /// renewal.
@@ -114,8 +115,8 @@ struct Next {
 /// one the row names is never taken. An attempt that found no answer says
 /// why beside the reading kept from before, which keeps its own time; after
 /// a [`Fault`] that questions that reading nothing is live until an answer
-/// comes, and after any other it is live while [`AccountReading::resolve`]
-/// says so.
+/// comes, and after any other it is live while
+/// [`crate::model::AccountReading::resolve`] says so.
 fn transition(seen: Seen, unread: bool, fact: &mut Fact, at: Instant, attempt: Attempt) -> Next {
     let mut next = Next::default();
     match attempt {

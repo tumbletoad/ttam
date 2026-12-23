@@ -18,7 +18,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 /// How often an active home's usage is asked: one in which a session
-/// works, or did until [`ACTIVE_FOR`] ago.
+/// works, or did until [`super::ACTIVE_FOR`] ago.
 pub(super) const CADENCE_MS: u64 = 60 * 1000;
 /// How often any other home's usage is asked: nothing in it spends the
 /// account, so its figures change only with a reset or use elsewhere.
@@ -70,13 +70,14 @@ pub(super) struct Slot {
     pub(super) finished: Option<(Generation, Instant, Done)>,
     /// Until when the home's passive reading of `seen` keeps its usage
     /// fresh, on the steady clock, as the latest poll found it (see
-    /// [`passive_fresh_until`]).
+    /// [`super::route::passive_fresh_until`]).
     pub(super) passive_fresh_until: Option<Instant>,
     /// When the pass began whose attempt last started Antigravity to renew
     /// the home's sign-in, whoever is signed in.
     pub(super) renewed: Option<Instant>,
-    /// Until when the home is active, on the steady clock: [`ACTIVE_FOR`]
-    /// after the latest poll that was told a session works in it.
+    /// Until when the home is active, on the steady clock:
+    /// [`super::ACTIVE_FOR`] after the latest poll that was told a session
+    /// works in it.
     pub(super) active_until: Option<Instant>,
 }
 
