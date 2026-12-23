@@ -13930,9 +13930,13 @@ mod tests {
                 "CPU SHARE",
             ];
             let mut visible = HashSet::new();
+            let mut last_mem = 0;
             for width in 20..=120 {
                 let panel = resources_text(s, &mut state, width, 12);
                 let heading = panel.lines().find(|line| line.contains("CPU↓")).unwrap();
+                let mem = tw(heading.split_once("MEM").unwrap().0);
+                assert!(mem >= last_mem, "MEM moved left at {width}: {heading}");
+                last_mem = mem;
                 for name in names {
                     if heading.contains(name) {
                         visible.insert(name);

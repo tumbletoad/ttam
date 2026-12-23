@@ -215,14 +215,15 @@ impl Table {
         let name_min = 17;
         let recent = if hosts { take(READINGS, name_min) } else { 0 };
         let app = take(app, name_min);
-        // Only spend spare cells on wider gaps and then on bars.
-        let gap = if free >= name_min + gaps {
+        // Widen gaps only after the last column arrives. Otherwise every
+        // added column can pull the previous ones back to the left.
+        let gap = if app > 0 && free >= name_min + gaps {
             free -= gaps;
             2
         } else {
             1
         };
-        if app > 0 && gap == 2 && free >= name_min + 6 {
+        if gap == 2 && free >= name_min + 6 {
             let extra = (free - name_min).min(10);
             share += extra;
             free -= extra;
