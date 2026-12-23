@@ -61,10 +61,10 @@
  │  12m  ◆  Claude · sonnet-5.5·med · sdk-docs-6f waiting                                                                                                                                             │ 
  │  15m  ▼  Claude · sonnet-5.5·med · Lint the workspace ended                                                                                                                                        │ 
  │  30m  ▲  Claude · opus-5.5·high · dev-72 started                                                                                                                                                   │ 
+ │  31m  ◆  Claude · opus-5.5·high · ttam-ui waiting                                                                                                                                                  │ 
  │  50m  ◆  Codex · gpt-6.1·med · Garden planner waiting                                                                                                                                              │ 
+ │  52m  ◆  Claude · opus-5.5·high · ttam-ui waiting                                                                                                                                                  │ 
  │ 2h18  ▼  Codex · gpt-6.1-sol·high · Nightly import ended                                                                                                                                           │ 
  │                                                                                                                                                                                                    │ 
- │                                                                                                                                                                                                    │ 
- │                                                                                                                                                                                                    │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit    ↑↓  select    w  waiting    /  filter    p e h c  panes    E  events    u  usage    s  settings    ?  help                                                ◐ 2 coverage gaps · scan 38 ms  
+   q  quit    ↑↓  select    w  waiting    /  filter    p e h c  panes    E  events    t  timeline    u  usage    s  settings    ?  help                                 ◐ 2 coverage gaps · scan 38 ms  
