@@ -16022,6 +16022,28 @@ mod tests {
     }
 
     #[test]
+    fn resources_beside_agents_tell_long_names_apart_at_every_width() {
+        let mut s = demo();
+        let names = ["migration-rollout-EU", "migration-rollout-US"];
+        for (pid, name) in [41230, 3812].into_iter().zip(names) {
+            let session = s.agents.iter_mut().find(|agent| agent.owner.pid == pid);
+            session.unwrap().name = name.into();
+        }
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        let shows = |width| {
+            let panel = resources_text(&s, &mut state, width, 24);
+            let agents = panel.contains(" AGENTS ");
+            assert!(
+                !agents || names.iter().all(|name| panel.contains(name)),
+                "{panel}"
+            );
+            agents
+        };
+        assert_eq!((80..=140).map(shows).last(), Some(true));
+    }
+
+    #[test]
     fn resources_keep_counts_and_totals_across_the_border_transition() {
         let s = demo();
         let mut state = UiState::new();

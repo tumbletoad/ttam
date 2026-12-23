@@ -298,8 +298,10 @@ impl Table {
         let name_min = 17;
         let recent = if hosts { take(READINGS, name_min) } else { 0 };
         let app = take(app, name_min);
-        // The names that this column would cut say more than it does.
+        // The names that this column would cut say more than it does, so
+        // beside it neither wider gaps nor SHARE's bar cut them either.
         let agents = if hosts { take(AGENTS, 21) } else { 0 };
+        let name_min = if agents > 0 { 21 } else { name_min };
         // Widen gaps only after the last column arrives. Otherwise every
         // added column can pull the previous ones back to the left.
         let last = if hosts { agents } else { app };
