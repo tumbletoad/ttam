@@ -53,6 +53,11 @@ export type Liveness = "confirmed" | "reported" | (string & {});
 /** Latest persisted activity, not proof of token generation. Open set. */
 export type Activity = "working" | "idle" | "waiting" | "shell" | "suspended" | "unknown" | (string & {});
 
+export type Stretch = {
+  readonly activity: Activity;
+  readonly since_ms: SafeUInt;
+};
+
 /** Open set. */
 export type Severity = "info" | "warning" | "error" | (string & {});
 
@@ -132,6 +137,8 @@ export type Agent = {
   readonly activity_source: string;
   /** When the present activity began: the provider's own record of it, else the collection in which TTAM saw it begin. null when neither is known. */
   readonly activity_since_ms: NullableSafeUInt;
+  /** What the row did in the last hour, oldest first: each stretch lasts until the next one begins, and the last one is the present activity. It starts where TTAM first saw the row, or where the activity it then had began. */
+  readonly timeline: readonly Stretch[];
   /** Why the row is shown. */
   readonly evidence: string;
   readonly project: NullableString;
@@ -443,6 +450,7 @@ export interface Wire {
   RowKind: RowKind;
   Liveness: Liveness;
   Activity: Activity;
+  Stretch: Stretch;
   Severity: Severity;
   WindowKind: WindowKind;
   EventKind: EventKind;

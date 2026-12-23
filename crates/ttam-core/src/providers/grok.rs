@@ -538,6 +538,7 @@ fn session_agent(
         activity: Activity::Unknown,
         activity_source: String::new(),
         activity_since_ms: None,
+        timeline: Vec::new(),
         evidence: session.evidence.into(),
         project: None,
         surface: None,

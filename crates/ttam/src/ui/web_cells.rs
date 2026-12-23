@@ -1,6 +1,6 @@
 //! The web page's oracle: what the terminal view writes in the top bar, in
-//! every cell of the agents table, in PLAN's blocks, and in DETAILS, EVENTS,
-//! HELPERS and COVERAGE, and around its confirmation to end a session, for
+//! every cell of the agents table, in PLAN's blocks, and in DETAILS, TIMELINE,
+//! EVENTS, HELPERS and COVERAGE, and around its confirmation to end a session, for
 //! the demo and for invented variants, drawn by the terminal's own functions
 //! at a width where nothing is cut, and CONTEXT and LAST in their narrowest
 //! forms. The page's tests format the same snapshots and must write the same
@@ -27,6 +27,7 @@ fn col_id(col: Col) -> &'static str {
         Col::Cpu => "cpu",
         Col::Mem => "mem",
         Col::Pid => "pid",
+        Col::Hour | Col::Worked | Col::Waited => unreachable!("the page has them in TIMELINE"),
     }
 }
 
@@ -206,6 +207,11 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
             })
             .collect::<Vec<_>>(),
         "details": details_value(&view, &ctx, case.at_ms),
+        "timeline": {
+            "long": timeline_value(&view, 100, t),
+            "full": timeline_value(&view, 60, t),
+            "short": timeline_value(&view, 20, t),
+        },
         "cards": cards_value(snapshot, &ctx, case.at_ms),
     })
 }
@@ -304,6 +310,28 @@ fn details_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
             json!({ "row_id": agent.id, "title": segs_value(&title, t), "sections": sections })
         })
         .collect()
+}
+
+/// The timeline of each agent of the table, in strips of `cells` cells.
+fn timeline_value(view: &View<'_>, cells: usize, t: Theme) -> Value {
+    let timeline = timeline::Timeline::of(view, cells, t);
+    let hours = view.rows.iter().filter_map(|row| match row {
+        Row::Agent(row) => timeline.rows.get(&row.index),
+        _ => None,
+    });
+    let hours = hours.map(|hour| {
+        json!([
+            segs_value(&hour.strip, t),
+            seg_value(&hour.worked, t),
+            seg_value(&hour.waited, t)
+        ])
+    });
+    json!({
+        "axis": timeline::axis(cells),
+        "rows": hours.collect::<Vec<_>>(),
+        "total": segs_value(&timeline.total, t),
+        "legend": timeline.legend.iter().map(|item| segs_value(item, t)).collect::<Vec<_>>(),
+    })
 }
 
 /// EVENTS, HELPERS and COVERAGE as the terminal writes each line before it
