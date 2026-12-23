@@ -2128,6 +2128,28 @@ mod tests {
     }
 
     #[test]
+    fn short_pages_keep_the_choice_and_the_keys_that_change_it() {
+        let mut state = opened();
+        for (w, h) in [(20, 5), (24, 7), (40, 6), (40, 7)] {
+            let frame = render(&mut state, w, h);
+            assert!(frame.contains("theme") && frame.contains("auto"), "{frame}");
+            if h >= 6 {
+                assert!(frame.contains("Enter next: dark"), "{frame}");
+            }
+        }
+        press(&mut state, Down);
+        press(&mut state, Enter);
+        typed(&mut state, "2.5");
+        for (w, h) in [(20, 6), (24, 7), (40, 6), (40, 7)] {
+            let frame = render(&mut state, w, h);
+            assert!(
+                frame.contains("2.5▏") && frame.contains("0-9 . type"),
+                "{frame}"
+            );
+        }
+    }
+
+    #[test]
     fn a_short_page_keeps_the_field_and_the_save_outcome_visible() {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = file_page(&tmp.path().join("config.toml"));
@@ -2277,7 +2299,7 @@ mod tests {
     #[test]
     fn a_failed_deferred_quit_reveals_the_save_error_from_another_panel() {
         let tmp = tempfile::tempdir().unwrap();
-        for keys in ["?", "E", "U?", "C"] {
+        for keys in ["?", "E", "U?", "C", "uE?"] {
             let mut state = file_page(&tmp.path().join("config.toml"));
             press(&mut state, Enter);
             press(&mut state, Esc);
@@ -2321,6 +2343,52 @@ mod tests {
         press(&mut state, Char('s'));
         assert!(status(&state).contains("Check the file"));
         assert!(render(&mut state, 20, 5).contains("Check file"));
+    }
+
+    #[test]
+    fn a_save_result_stays_visible_over_a_usage_notice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = file_page(&tmp.path().join("config.toml"));
+        press(&mut state, Enter);
+        press(&mut state, Esc);
+        press(&mut state, Char('u'));
+        assert_eq!(finish_save(&mut state), InputResult::Changed);
+        for (w, h) in [(20, 5), (100, 24)] {
+            let frame = render(&mut state, w, h);
+            assert!(frame.contains("Saved"), "{frame}");
+        }
+    }
+
+    #[test]
+    fn help_over_settings_explains_why_quit_would_interrupt_a_save() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = file_page(&tmp.path().join("config.toml"));
+        press(&mut state, Enter);
+        press(&mut state, Char('?'));
+        assert_eq!(press(&mut state, Char('q')), InputResult::Changed);
+        for (w, h) in [(20, 5), (80, 24)] {
+            let frame = render(&mut state, w, h);
+            let footer = frame.lines().last().unwrap();
+            assert!(
+                footer.contains("quit now") && footer.contains("Saving"),
+                "{frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn ignored_input_does_not_cancel_a_deferred_quit() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (close, ignored) in [(false, Enter), (true, Char('z'))] {
+            let mut state = file_page(&tmp.path().join("config.toml"));
+            press(&mut state, Enter);
+            if close {
+                press(&mut state, Esc);
+            }
+            assert_eq!(press(&mut state, Char('q')), InputResult::Changed);
+            assert_eq!(press(&mut state, ignored), InputResult::Ignored);
+            assert_eq!(finish_save(&mut state), InputResult::Quit);
+        }
     }
 
     #[test]
