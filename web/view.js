@@ -42,6 +42,7 @@ import { timelinePane } from "./timeline.js";
  * @property {CoverageText | null} coverage
  * @property {HelpText | null} help
  * @property {readonly string[]} ids The agent rows in the table's order.
+ * @property {readonly string[]} waiting Those that wait for you.
  * @property {boolean} stale Whether the snapshot is older than the setup's bound, as the terminal draws it red.
  */
 
@@ -75,7 +76,7 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
   // The status says what the pass waits for, also before the first snapshot.
   const waiting = view.waiting ? ` The pass is ${waitingText(view.waiting, now_ms)}.` : "";
   /** @type {Text} */
-  const text = { version, state: view.state, status: `${STATUS[view.state]}${waiting}`, captured: "", bar: null, pane: null, plan: null, details: null, events: null, timeline: null, helpers: null, coverage: null, help: null, ids: [], stale: false };
+  const text = { version, state: view.state, status: `${STATUS[view.state]}${waiting}`, captured: "", bar: null, pane: null, plan: null, details: null, events: null, timeline: null, helpers: null, coverage: null, help: null, ids: [], waiting: [], stale: false };
   if (setup !== null) text.help = { title: cardTitle("HELP", null), sections: helpSections(setup.legend) };
   if (line === null || setup === null) return text;
   const { snapshot } = line;
@@ -97,6 +98,7 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
     helpers: collected && snapshot.helpers.length > 0 ? { title: cardTitle("HELPERS", "not counted as agents"), lines: helperLines(snapshot) } : null,
     coverage: collected ? { title: coverageTitle(snapshot), lines: coverageLines(snapshot, setup.providers, setup.interval_ms) } : null,
     ids,
+    waiting: pane.rows.flatMap((row) => (row.kind === "agent" && row.shown === "waiting" ? [row.row_id] : [])),
     stale: collected && now_ms - snapshot.captured_at_ms > setup.stale_after_ms,
   };
 }
