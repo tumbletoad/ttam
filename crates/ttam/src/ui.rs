@@ -3315,9 +3315,6 @@ fn short_path(path: &str, home: Option<&str>, width: usize) -> String {
     cut_path(&path, width)
 }
 
-/// The cells of [`branch_text`]'s mark and the blank before it.
-const BRANCH_MARK_W: usize = 2;
-
 /// A row's branch in at most `width` cells, or its last part, `…/fix-login`,
 /// or a mark that there is one.
 fn branch_text(branch: &str, width: usize) -> String {
@@ -5031,6 +5028,10 @@ struct ColumnPlan {
     tool: bool,
     /// The cells of LAST's age.
     last_age: usize,
+    /// The cells that PROJECT keeps in every wider window, where a column that
+    /// joins can take some back. A branch counts on no others, so it never
+    /// leaves as the window grows.
+    project_kept: usize,
     /// Cells between two columns: [`GAP`] plus the layout's spacing.
     gap: usize,
     hour: Option<timeline::Timeline>,
@@ -5228,6 +5229,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
             agent_w
         }
     };
+    let columns = optional.len();
     let mut steps = SHRINK_ORDER.into_iter();
     loop {
         let need = total(
@@ -5298,6 +5300,10 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
     if let Some(i) = project {
         grow(&mut optional[i].1, branch_content, &mut spare);
     }
+    let project_kept = project.map_or(0, |i| match optional.len() == columns {
+        true => optional[i].1,
+        false => project_natural,
+    });
     let mut kept = optional;
     kept.push((Col::State, state.width()));
     kept.push((Col::Agent, agent_w));
@@ -5317,6 +5323,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         ctx: ctx_mode,
         tool,
         last_age,
+        project_kept,
         gap,
         hour: None,
     }
@@ -6288,8 +6295,9 @@ fn cell(
                 let path = short_path(project, home, width);
                 return (vec![seg(path, role(Role::Soft))], Align::Left);
             };
-            let path = short_path(project, home, width.saturating_sub(BRANCH_MARK_W));
-            let branch = branch_text(branch, width.saturating_sub(tw(&path) + 1));
+            let whole = tw(&short_path(project, home, usize::MAX));
+            let branch = branch_text(branch, plan.project_kept.saturating_sub(whole + 1));
+            let path = short_path(project, home, width.saturating_sub(1 + tw(&branch)));
             let segs = vec![
                 seg(path, role(Role::Soft)),
                 seg(" ", Style::default()),
@@ -16448,7 +16456,8 @@ mod tests {
         assert!(wider > 0, "PROJECT grows for a branch");
     }
 
-    /// A row with a branch never looks like one without.
+    /// A row with a branch never looks like one without, and a wider window
+    /// never says less of a branch.
     #[test]
     fn a_branch_without_room_leaves_a_mark() {
         for (branch, width, shown) in [
@@ -16463,17 +16472,30 @@ mod tests {
         let c = ctx(Palette::Dark, false);
         for s in [demo(), ttam_core::demo::wide_at(NOW)] {
             let view = View::build(&s, "", NOW);
-            for inner in 60..=330 {
-                let plan = plan_columns(&view, &c, inner, 1);
-                let width = plan.width(Col::Project);
-                for row in view.rows.iter().filter(|_| width > 0) {
-                    let Row::Agent(row) = row else { continue };
-                    let agent = &s.agents[row.index];
-                    let (segs, _) = cell(&view, row, &plan, Col::Project, width, &c, NOW);
-                    let marked = segs.len() == 3 && !segs[2].text.is_empty();
-                    assert_eq!(marked, agent.branch.is_some() && row.depth == 0, "{inner}");
-                    assert!(width_of(&segs) <= width, "{inner}");
+            for spacing in 0..=2 {
+                let mut said = HashMap::new();
+                for inner in 60..=360 {
+                    let plan = plan_columns(&view, &c, inner, spacing);
+                    let width = plan.width(Col::Project);
+                    for row in view.rows.iter().filter(|_| width > 0) {
+                        let Row::Agent(row) = row else { continue };
+                        let agent = &s.agents[row.index];
+                        let (segs, _) = cell(&view, row, &plan, Col::Project, width, &c, NOW);
+                        let says = segs.get(2).map_or(0, |branch| tw(&branch.text));
+                        let branch = agent.branch.is_some() && row.depth == 0;
+                        assert_eq!(says > 0, branch, "{inner}");
+                        assert!(width_of(&segs) <= width, "{inner}");
+                        if branch {
+                            let before = said.insert(row.index, says).unwrap_or(0);
+                            assert!(says >= before, "{inner} {spacing}: {segs:?}");
+                        }
+                    }
                 }
+                let whole = |(&index, &says): (&usize, &usize)| {
+                    let branch = s.agents[index].branch.as_deref();
+                    says == branch.map_or(0, tw)
+                };
+                assert!(said.iter().all(whole), "{spacing}: {said:?}");
             }
         }
     }

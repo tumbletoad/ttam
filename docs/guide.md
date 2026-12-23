@@ -73,9 +73,9 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
   `app-server`, or `—` while unknown (see [Surface](#surface)). A subagent shows one only when it
   differs from its parent's. The column is left out when no row has a surface.
 - **PROJECT** is the folder the session runs in, and after it the Git branch that is checked out
-  there: `~/Dev/api docs/openapi`. The branch only uses cells that the other columns leave. With
-  few of them it is its last part, as in `…/openapi`, or only `…`, and DETAILS names it. A folder
-  with nothing after it is on no branch, as in the middle of a rebase, or TTAM cannot tell.
+  there: `~/Dev/api docs/openapi`. The branch only uses cells that the path and the other columns
+  leave. With few of them it is its last part, as in `…/openapi`, or only `…`, and DETAILS names it.
+  A folder with nothing after it is on no branch, as in the middle of a rebase, or TTAM cannot tell.
 - **CONTEXT** shows the latest model call's footprint alongside the output since TTAM opened,
   for example `59k 6% +3.4k`. With a measured footprint but no known window the share is `?`
   and the meter, if shown, is dashed. A new turn can show `— +725` while context is unknown.
