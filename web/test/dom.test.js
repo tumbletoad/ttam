@@ -698,6 +698,13 @@ test("each run of a TIMELINE strip has its cells in any font", () => {
   }
 });
 
+test("Tab stops at the first line of TIMELINE that leads to a session", () => {
+  const { at, show } = page();
+  show(START_MS);
+  const buttons = at.timeline.children.flatMap((row) => row.children[0]?.children ?? []).filter((part) => part.tag === "button");
+  assert.deepEqual(buttons.map((button) => button.attributes["tabindex"]), Array.from({ length: 17 }, (_, index) => (index === 0 ? "0" : "-1")));
+});
+
 test("PAUSES names its columns and each pause's agent, and an answer keeps the lines that say the same", () => {
   const { at, show } = page();
   show(START_MS);

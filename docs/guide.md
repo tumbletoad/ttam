@@ -919,8 +919,9 @@ The filter stands above the sessions, and `/` goes to it. It finds what the live
 finds. TIMELINE and PAUSES follow it, and the other panes stay about every session. Enter goes on
 to the matches, and Escape clears the filter before it hides DETAILS.
 
-A line of TIMELINE or PAUSES leads to its session: click it, or go to it with the arrow keys and
-press Enter. The page then shows the session's row and its DETAILS, also when it is back at work.
+A line of TIMELINE or PAUSES leads to its session, also when that is back at work. A click shows
+the session's DETAILS. The arrow keys go along the lines, and Enter goes to the session's row, with
+as much of DETAILS as has room below it; `t` or `W` then goes back to the line.
 
 A pass runs only while a visible page asks for one, at `--interval`: a hidden or closed tab asks
 nothing, and open pages share each pass. Ending a session is the page's one action: it cannot change

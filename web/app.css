@@ -572,6 +572,11 @@ main {
   gap: 1lh 3ch;
 }
 
+/* A section comes into view with the border and the title around it. */
+#details > * {
+  scroll-margin-block: 2lh 1lh;
+}
+
 @container details (width >= 112ch) {
   #details {
     grid-template-columns: repeat(3, minmax(0, 1fr));

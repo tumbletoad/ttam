@@ -732,6 +732,13 @@ async function linesByKey(tab, dir) {
   // The line or the row with the focus, and whether it is in view.
   const stands = `(() => { const at = document.activeElement, { top, bottom } = (at.closest("tr") ?? at).getBoundingClientRect(); return [at.id || at.dataset.rowId, top > -1 && bottom < innerHeight + 1]; })()`;
   const same = (/** @type {any} */ a, /** @type {any} */ b) => JSON.stringify(a) === JSON.stringify(b);
+  // What is in the window of the row with the focus and of DETAILS: its heading and each section.
+  const shown = `(() => {
+    const inside = ({ top, bottom }) => top > -1 && bottom < innerHeight + 1;
+    const row = document.activeElement.getBoundingClientRect();
+    const parts = [...document.querySelectorAll("#details-heading, #details > *")].map((part) => inside(part.getBoundingClientRect()));
+    return { row: inside(row), top: row.top < 40, parts, high: document.getElementById("details-pane").offsetHeight > innerHeight };
+  })()`;
   for (const [width, height] of [[1440, 900], [320, 640]]) {
     await resize(tab, width, height);
     for (const [key, name] of [["t", "timeline"], ["W", "pauses"]]) {
@@ -772,13 +779,16 @@ async function linesByKey(tab, dir) {
       const open = await evaluate(tab, `document.getElementById("${name}").checkVisibility()`);
       check(chosen === row && same(led, [row, true]) && open && (await evaluate(tab, DETAILS)) !== null, `${width}px: Enter on a line of ${name} goes to its session with its DETAILS (${chosen}, ${led.join(", ")})`);
       await press(tab, "Escape");
+      await press(tab, key);
+      const again = await evaluate(tab, stands);
+      check(same(again, [id, true]), `${width}px: ${key} goes back from it to the line of ${name} (${again.join(", ")})`);
       let answers = 0;
       const changing = (/** @type {any} */ s) => ((answers += 1), s.agents.forEach((/** @type {any} */ agent) => (agent.name += ` ${answers}`)));
       const line = `#${name} tr:has([id="${lines[1][0]}"])`;
       await rewritten(tab, changing, async () => {
         await click(tab, line, 1200);
-        const clicked = await evaluate(tab, `[...document.querySelectorAll("#agents [data-chosen], #agents [data-row-id]:focus, #details-heading, #details > :first-child .d-field:first-child")].map((e) => [e.dataset.rowId ?? "", e.getBoundingClientRect()]).map(([id, { top, bottom }]) => [id, top > -1 && bottom < innerHeight + 1])`);
-        check(same([...new Set(clicked.flat())].sort(), ["", lines[1][1], true].sort()), `${width}px: a click on a line of ${name} that is new before the release shows its session's row and its DETAILS (${clicked.join(", ")})`);
+        const clicked = await evaluate(tab, `document.querySelector("#agents [data-chosen]:focus")?.dataset.rowId ?? null`);
+        check(clicked === lines[1][1], `${width}px: a click on a line of ${name} that is new before the release chooses its session (${clicked})`);
         await press(tab, "Escape");
         const left = await evaluate(tab, stands);
         check(same(left, [lines[1][1], true]), `${width}px: and Escape goes on from its row (${left.join(", ")})`);
@@ -788,6 +798,25 @@ async function linesByKey(tab, dir) {
         check(same(spaced, [lines[1][1], true]), `${width}px: and so does the Space key (${spaced.join(", ")})`);
       });
       await press(tab, "Escape");
+      await press(tab, key);
+      await press(tab, key);
+    }
+  }
+  for (const [width, height] of [[1440, 900], [1280, 720], [820, 1180], [390, 844], [320, 640]]) {
+    await resize(tab, width, height);
+    for (const [key, name] of [["t", "timeline"], ["W", "pauses"]]) {
+      await press(tab, key);
+      const lines = await evaluate(tab, `[...document.querySelectorAll("#${name} .leads")].map((button) => button.id)`);
+      for (const line of [lines[0], lines.at(-1)]) {
+        await click(tab, `#${name} tr:has([id="${line}"])`);
+        const clicked = await evaluate(tab, shown);
+        check(clicked.parts.slice(0, clicked.high ? 2 : undefined).every(Boolean), `${width}x${height}: a click on a line of ${name} shows ${clicked.high ? "the start" : "all"} of DETAILS (${clicked.parts.join(", ")}; the row ${clicked.row})`);
+        await evaluate(tab, `document.getElementById(${JSON.stringify(line)}).focus()`);
+        await press(tab, "Enter");
+        const entered = await evaluate(tab, shown);
+        check(entered.row && (entered.top || entered.parts.every(Boolean)), `${width}x${height}: Enter shows its row and as much of DETAILS as there is room for (${entered.parts.join(", ")})`);
+      }
+      await press(tab, key);
       await press(tab, key);
     }
   }

@@ -168,12 +168,26 @@ function rowOf(target) {
   return row instanceof HTMLElement ? row.dataset["rowId"] ?? null : null;
 }
 
-/** @param {import("./selection.js").Selection} next */
-function choose(next) {
-  const moved = next.focus !== selection.focus;
+/**
+ * Chooses, and is the one place that says what is in the window after that.
+ * A key goes over the rows, so its row is. A click asks for DETAILS: all of
+ * it is, or its first section where it is higher than the window. A key on a
+ * line of another pane asks for its session: the row is. The other of the row
+ * and DETAILS is there too as far as it has room.
+ * @param {import("./selection.js").Selection} next @param {"key" | "click" | "line"} by
+ */
+function choose(next, by) {
   selection = next;
   render();
-  if (moved && next.focus !== null) draw.row(next.focus)?.focus();
+  const row = next.focus === null ? null : draw.row(next.focus);
+  if (row === null) return;
+  // Each comes into view in this order, and the last one stays there.
+  /** @type {Element[]} */
+  let parts = [row];
+  if (by === "click") parts = [row, detailsPane.offsetHeight > innerHeight ? detailsPane.querySelector("section") ?? row : detailsPane];
+  else if (by === "line") parts = [detailsPane, row];
+  row.focus({ preventScroll: parts.at(-1) !== row });
+  for (const part of parts) part.scrollIntoView({ block: "nearest" });
 }
 
 let noticeEnds = 0;
@@ -188,8 +202,7 @@ document.addEventListener("keydown", (event) => {
     noticeEnds = setTimeout(() => write(notice, ""), 5000);
     return;
   }
-  choose(next);
-  draw.row(next.focus)?.focus();
+  choose(next, "key");
 });
 
 /** Gives `was` the focus again, or what is written anew in its place, or the page's start where it is gone or was nothing. @param {Element | null} was */
@@ -213,6 +226,9 @@ function inView() {
   return bottom > 0 && top < innerHeight;
 }
 const intoView = () => document.activeElement?.scrollIntoView({ block: "nearest" });
+
+/** The session that a line of TIMELINE or PAUSES led to last, and that line's button. @type {{ row: string, line: string } | null} */
+let led = null;
 
 /**
  * A pane that shows its title until it is asked for: `key` opens it with the
@@ -246,6 +262,12 @@ function opensOnKey(key, name) {
       pane.scrollIntoView();
       return;
     }
+    // From the session that one of its lines led to, `key` goes back to it.
+    const line = led !== null && led.row === rowOf(document.activeElement) ? document.getElementById(led.line) : null;
+    if (line !== null && pane.contains(line)) {
+      line.focus();
+      return;
+    }
     // Whoever went on from it to another place stays there.
     const before = reading ? opened : null;
     details.open = false;
@@ -270,15 +292,6 @@ element("resources").addEventListener("click", (event) => {
 /** Whether a click only ended a drag that selected text. A click on a button leaves a selection elsewhere as it is. @param {MouseEvent} event */
 const dragged = (event) => event.detail > 0 && event.target instanceof Element && event.target.closest("button") === null && getSelection()?.isCollapsed === false;
 
-/** Brings all of DETAILS into view, for a choice made with a pointer. Of one taller than the window it is the start, below the chosen row where its first field has room there. */
-function showDetails() {
-  detailsPane.scrollIntoView({ block: "nearest" });
-  const field = detailsPane.querySelector(".d-field")?.getBoundingClientRect();
-  const row = document.activeElement?.getBoundingClientRect();
-  if (field === undefined || row === undefined || detailsPane.offsetHeight < innerHeight) return;
-  if (field.bottom - row.top < innerHeight) scrollBy(0, Math.min(row.top, 0));
-}
-
 /**
  * The rows of a pane that lead to their session: the keys go from one to the
  * next, and Enter, Space or a click chooses the session of one.
@@ -295,13 +308,11 @@ function leads(name) {
     buttons[next]?.focus();
   });
   rows.addEventListener("click", (event) => {
-    const line = event.target instanceof Element ? event.target.closest("tr") : null;
-    const id = line?.querySelector("button")?.dataset["row"];
-    if (id === undefined || dragged(event)) return;
-    selection = { focus: id, chosen: id };
-    render();
-    toRow(id, true);
-    if (event.detail > 0) showDetails();
+    const button = event.target instanceof Element ? event.target.closest("tr")?.querySelector("button") : null;
+    const row = button?.dataset["row"];
+    if (!button || row === undefined || dragged(event)) return;
+    led = { row, line: button.id };
+    choose({ focus: row, chosen: row }, event.detail > 0 ? "click" : "line");
   });
 }
 leads("timeline");
@@ -348,14 +359,11 @@ agents.addEventListener("keydown", (event) => {
   const next = afterKey(from === null ? selection : { ...selection, focus: from }, ids, event.key);
   if (next === null) return;
   event.preventDefault();
-  choose(next);
-  intoView();
+  choose(next, "key");
 });
 agents.addEventListener("click", (event) => {
   const id = rowOf(event.target);
-  if (id === null) return;
-  choose(afterPick(selection, id));
-  showDetails();
+  if (id !== null) choose(afterPick(selection, id), "click");
 });
 // A block opens and closes by a click or tap anywhere outside its details,
 // whose text stays free to select, and by its head's button from the
