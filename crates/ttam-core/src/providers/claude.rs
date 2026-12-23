@@ -6604,6 +6604,56 @@ mod tests {
     }
 
     #[test]
+    fn a_deferred_context_search_does_not_hide_the_next_workflow_member() {
+        let f = Fixture::new();
+        let other = f.project.join("other.jsonl");
+        fs::write(&other, filler(2100, 60 * 1024).repeat(2)).unwrap();
+        let journal = f.workflow("running", &started("child"));
+        let mut collector = ClaudeCollector::new();
+        collector.startup = StartupBudget {
+            remaining: 8192,
+            deadline: Instant::now() + BYTE_TEST_DEADLINE,
+        };
+        let mut out = ProviderResult::default();
+        collector.scan(
+            &other,
+            StreamKind::RootTranscript,
+            1,
+            &mut small_share(),
+            &mut out,
+        );
+        assert!(
+            out.diagnostics
+                .iter()
+                .any(|d| d.message.contains("bootstrap context search deferred"))
+        );
+
+        let root = Root {
+            process: f.process.clone(),
+            registration: None,
+            resumed: false,
+            session: SESSION.into(),
+            evidence: "synthetic".into(),
+        };
+        let member = collector.member(
+            &f.home,
+            &root,
+            "run-one",
+            journal.parent().unwrap(),
+            None,
+            "child".into(),
+            StartEvent {
+                label: None,
+                at: None,
+            },
+            1,
+            &mut small_share(),
+            &mut out,
+        );
+        assert!(member.is_some(), "{:?}", out.diagnostics);
+    }
+
+    #[test]
     fn deferred_workflow_member_header_is_a_coverage_diagnostic() {
         // Two 8.5 MiB original headers exceed the shared 16 MiB startup
         // allowance: one member waits for the next cycle, and the snapshot
