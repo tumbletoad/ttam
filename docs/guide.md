@@ -95,10 +95,11 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
   If the whole PID won't fit, they show `↳ shared`.
 
 On a narrow terminal columns go in this order: PID, UP, MEM, SURFACE, PROJECT, CPU and MODEL. Then
-STATE drops its time, CONTEXT its extra space for output and then its meter, and LAST ACTIVITY
-its tool. An output delta still fits beside `—`. AGENT narrows and finally CONTEXT, the state
-word and LAST ACTIVITY go. What a column no longer shows stays in DETAILS. A long project path
-is cut in its middle and keeps its ends, as in `~/Projects/…/docs/reference`.
+CONTEXT drops its extra space for output and then its meter, and LAST ACTIVITY its tool. An output
+delta still fits beside `—`. AGENT narrows and finally CONTEXT, the state word with its time and
+LAST ACTIVITY go. Without CPU, MEM and PID a shared server's `host 7700 · 3 threads` stands only
+where the account's usage leaves room for it. What a column no longer shows stays in DETAILS. A long
+project path is cut in its middle and keeps its ends, as in `~/Projects/…/docs/reference`.
 
 ### Context
 
@@ -397,9 +398,10 @@ chats of several folders.
 
 Known limits:
 
-- The state is always unknown: nothing the CLI writes proves a chat working or idle.
-- Last activity, output since start and effort are unknown: nothing counts output, and only a
-  prompt carries a time, to the minute.
+- A chat is idle once its store records the end of its newest turn, and unknown otherwise, never
+  working: one that works, waits for your approval or was stopped with Ctrl+C looks the same there.
+  The Cursor CLI 2026.11.22 records no end, so its chats stay unknown.
+- Last activity is known only of an idle chat. Output since start and effort are unknown.
 - TTAM does not end a Cursor chat; exit it in the CLI, such as with `/quit`.
 - A CLI that shows no chat is listed under HELPERS, and `explain` says no chat store of it was
   found. A chat resumed after a forced stop is looked for among older stores, in turn.
