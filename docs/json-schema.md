@@ -264,6 +264,7 @@ A home that is not `true` is not read in that pass.
 | `timeline` | Stretch[] | What the row did in the last hour, oldest first (see below). |
 | `evidence` | string | Why the row is shown. |
 | `project` | string or null | Working directory, without the Windows `\\?\` prefix (`\\?\UNC\server\share` becomes `\\server\share`). |
+| `branch` | string or null | The Git branch that `project` has checked out, read at most 30 seconds before. null outside a repository, on no branch, and where that time passed without an answer, as while a session's drive does not give one. |
 | `surface` | string or null | Where the session runs (see below). null when no evidence names it. An open set. |
 | `surface_source` | string or null | The evidence that named `surface`, for example `Codex thread row originator "T3 Code"`. null while `surface` is null. For people; the text may change. |
 | `model` | string or null | Model name. |

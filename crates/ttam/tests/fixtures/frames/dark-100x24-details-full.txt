@@ -16,9 +16,9 @@
  │ model     gpt-6.1-sol                                                                          │ 
  │ effort    xhigh                                                                                │ 
  │ project   ~/Dev/firmware                                                                       │ 
+ │ branch    fix/pairing-timeout                                                                  │ 
  │                                                                                                │ 
  │ RESOURCES AND USAGE                                                                            │ 
  │ cpu/mem   host 7700 · 1.2% · 340M · counted once for 3 threads                                 │ 
- │ context   50k of 400k (12%) · rollout token_count last_token_usage · 3h57 ago                  │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 25 ↓ ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 26 ↓ ─╯ 
    q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  
