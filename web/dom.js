@@ -761,7 +761,6 @@ export function createDom(doc, at) {
               const sorted = id === order;
               if (sorted) node.setAttribute("aria-sort", "descending");
               const button = holding("button", "", sorted ? [[label, "accent", "bold"], ["↓", "accent", "bold", "drawn"]] : [[label, "subtle", "bold"]]);
-              button.setAttribute("type", "button");
               button.dataset["order"] = id;
               node.replaceChildren(button);
             } else if (id === "share") {

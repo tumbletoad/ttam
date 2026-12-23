@@ -95,7 +95,7 @@ class Element {
   }
   /** @param {string} name @param {string} value */
   setAttribute(name, value) {
-    assert.ok(["role", "aria-hidden", "aria-label", "aria-expanded", "aria-colindex", "aria-colspan", "aria-selected", "tabindex", "scope", "colspan"].includes(name), name);
+    assert.ok(["role", "aria-hidden", "aria-label", "aria-expanded", "aria-colindex", "aria-colspan", "aria-selected", "aria-sort", "tabindex", "scope", "colspan"].includes(name), name);
     this.attributes[name] = value;
   }
   /** @param {string} name */
@@ -667,7 +667,7 @@ test("RESOURCES names its columns, says which one sorts it, and keeps the lines 
   assert.deepEqual(buttons(), ["cpu", "mem"]);
   const [head, first] = at.resources.children;
   assert.equal(at.resources.children.length, 16);
-  assert.deepEqual(first?.children.map((cell) => cell.textContent), ["23.4%", "━━━━━━━━━━  61%", "412M", "▂▂▃▆▅▄▆█▆▅▄▅", "40.0%", "41230", "⠹ working 26m", "Claude", "ttam-ui · T3 Code · ~/Projects/ttam"]);
+  assert.deepEqual(first?.children.map((cell) => cell.textContent), ["23.4%", "━━━━━━━━━━  61%", "412M", "▂▂▃▆▅▄▆█▆▅▄▅", "40.0%", "41230", "⠹ working  26m", "Claude", "ttam-ui · T3 Code · ~/Projects/ttam"]);
   assert.deepEqual([first?.children[8]?.attributes["scope"], first?.children[8]?.title], ["row", "ttam-ui · T3 Code · ~/Projects/ttam"]);
   show(START_MS, 2);
   assert.deepEqual([at.resources.children[0], at.resources.children[1]], [head, first]);

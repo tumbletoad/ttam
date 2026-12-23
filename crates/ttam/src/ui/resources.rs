@@ -473,19 +473,18 @@ pub(super) fn whole(view: &View<'_>, order: Order, ctx: &ViewContext) -> Whole {
     let sums = sums(&rows, view.s, WIDTH, ctx.theme);
     let table = Table::new(&rows, order, WIDTH);
     rank(&mut rows, order);
-    let columns = table.columns.iter();
-    let cells = |p| {
-        columns
-            .clone()
-            .map(|&(col, width)| table.cell(p, col, width, ctx))
+    let cells = |p: &Process<'_>| {
+        let cell = |&(col, width): &(Column, usize)| table.cell(p, col, width, ctx);
+        table.columns.iter().map(cell).collect()
+    };
+    let heading = |&(col, width): &(Column, usize)| {
+        let segs = table.heading(col, width, ctx.theme);
+        segs.into_iter().map(|seg| seg.text).collect()
     };
     Whole {
         sums,
-        columns: columns
-            .clone()
-            .map(|&(col, width)| table.heading(col, width, ctx.theme)[0].text.to_string())
-            .collect(),
-        rows: rows.iter().map(|p| cells(p).collect()).collect(),
+        columns: table.columns.iter().map(heading).collect(),
+        rows: rows.iter().map(cells).collect(),
     }
 }
 
