@@ -1,3 +1,4 @@
+use crate::branch::Branches;
 use crate::live_usage::{Admission, Starts, Working};
 use crate::pace::Paces;
 use crate::providers::t3_code::{Delegates, GRACE, Paused, T3Code, Thread, Waiting, may_be_hosted};
@@ -64,6 +65,7 @@ pub struct Collector {
     sign_ins: crate::sign_in::SignIns,
     account_usage: crate::account_usage::AccountUsageCollector,
     live_usage: Option<crate::live_usage::LiveUsageService>,
+    branches: Branches,
     paces: Paces,
     /// How many due usage queries a pass that does not wait for them starts.
     admission: Admission,
@@ -123,6 +125,7 @@ impl Collector {
             sign_ins,
             account_usage: crate::account_usage::AccountUsageCollector::new(),
             live_usage,
+            branches: Branches::default(),
             paces: Paces::default(),
             admission,
             passive_usage: Vec::new(),
@@ -358,6 +361,7 @@ impl Collector {
                 .collect(&mut self.sign_ins, &homes, &mut looks, Moment::now());
         snapshot.diagnostics.append(&mut diagnostics);
         settle_order(&mut snapshot);
+        self.branches.set(&mut snapshot.agents, crate::branch::WAIT);
         let readings = self.poll_usage(passive, usage, &mut looks, &working(&snapshot.agents));
         let captured = now_ms();
         show_usage(&mut snapshot, &readings, &mut self.paces, captured);

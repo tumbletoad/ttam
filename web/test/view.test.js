@@ -86,7 +86,7 @@ test("a provider the page does not know keeps its raw id, after the known ones",
 test("PROJECT holds a long path whole, under the home as `~`, for the browser to cut at its start", () => {
   const held = line({ captured_at_ms: START_MS }, (snapshot) => {
     for (const agent of snapshot.agents) {
-      if (agent.row_id === "claude-ttam-ui") agent.project = "/home/demo/Dev/Bookstore/docs/sdk/a-long-section/reference";
+      if (agent.row_id === "claude-ttam-ui") Object.assign(agent, { project: "/home/demo/Dev/Bookstore/docs/sdk/a-long-section/reference", branch: null });
     }
   });
   const pane = present({ state: "live", line: held, setup: setup(), now_ms: START_MS }, UTC).pane;
