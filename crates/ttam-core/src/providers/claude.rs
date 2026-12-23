@@ -6729,6 +6729,92 @@ mod tests {
     }
 
     #[test]
+    fn rechecking_identity_with_a_tiny_share_preserves_activity_and_new_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("child.jsonl");
+        for remaining in [0, 1, 127, 128] {
+            let mut reader = ClaudeCollector::new();
+            let mut scan = |generation, remaining| {
+                reader.scan(
+                    &path,
+                    StreamKind::Transcript,
+                    generation,
+                    &mut Budget {
+                        remaining,
+                        ..Budget::default()
+                    },
+                    &mut ProviderResult::default(),
+                )
+            };
+            fs::write(&path, header_line() + &assistant("first", 100)).unwrap();
+            let first = scan(1, CYCLE_BYTES);
+            assert_eq!(first.usage.output_since_start, Some(0));
+            append(&path, &assistant("second", 200));
+            let small = scan(2, remaining);
+            assert_eq!(small.agent_id.as_deref(), Some("child"));
+            assert_eq!(small.model.as_deref(), Some("synthetic-model"));
+            assert_eq!(small.usage.context_tokens, first.usage.context_tokens);
+            assert_eq!(small.last_at, first.last_at);
+            assert_eq!(scan(3, CYCLE_BYTES).usage.output_since_start, Some(10));
+            append(&path, &assistant("third", 300));
+            assert_eq!(scan(4, CYCLE_BYTES).usage.output_since_start, Some(20));
+        }
+    }
+
+    #[test]
+    fn interrupted_child_output_resumes_only_for_the_same_child_and_process() {
+        for workflow in [false, true] {
+            for change in ["none", "process", "header", "consumed bytes"] {
+                let mut f = Fixture::new();
+                let path = if workflow {
+                    f.workflow("running", &started("child"))
+                        .with_file_name("agent-child.jsonl")
+                } else {
+                    f.native("child", None, 1500, false);
+                    f.session.join("subagents/agent-child.jsonl")
+                };
+                let mut reader = ClaudeCollector::new();
+                let mut output = |f: &Fixture| {
+                    f.collect(&mut reader)
+                        .agents
+                        .iter()
+                        .find(|a| a.child_id.as_deref() == Some("child"))
+                        .and_then(|a| a.usage.output_since_start)
+                };
+                append(&path, &assistant("first", 100));
+                assert_eq!(output(&f), Some(0));
+                append(&path, &assistant("second", 200));
+                assert_eq!(output(&f), Some(10));
+                append(&path, &assistant("third", 300));
+                let parked = path.with_extension("parked");
+                fs::rename(&path, &parked).unwrap();
+                assert_eq!(output(&f), None);
+                assert_eq!(output(&f), None);
+                match change {
+                    "process" => f.process.key.started += 1,
+                    "header" => {
+                        let stamp = if workflow { "1600" } else { "1500" };
+                        let text = fs::read_to_string(&parked).unwrap();
+                        fs::write(&parked, text.replacen(stamp, "1700", 1)).unwrap();
+                    }
+                    "consumed bytes" => {
+                        let text = fs::read_to_string(&parked).unwrap();
+                        fs::write(&parked, text.replace("input_tokens\":200", "input_tokens\":201"))
+                            .unwrap();
+                    }
+                    _ => {}
+                }
+                fs::rename(&parked, &path).unwrap();
+                let expected = if change == "none" { 20 } else { 0 };
+                assert_eq!(output(&f), Some(expected), "workflow={workflow} {change}");
+                assert_eq!(output(&f), Some(expected));
+                append(&path, &assistant("fourth", 400));
+                assert_eq!(output(&f), Some(expected + 10));
+            }
+        }
+    }
+
+    #[test]
     fn a_rewrite_with_a_matching_tail_after_a_failed_read_rechecks_the_child_id() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("child.jsonl");
@@ -6763,6 +6849,7 @@ mod tests {
         for evict in [false, true] {
             for (grew, first, next) in [
                 (false, CYCLE_BYTES, CYCLE_BYTES),
+                (false, CYCLE_BYTES, 0),
                 (true, CYCLE_BYTES, CYCLE_BYTES),
                 (true, CYCLE_BYTES, 0),
                 (true, 1, CYCLE_BYTES),
