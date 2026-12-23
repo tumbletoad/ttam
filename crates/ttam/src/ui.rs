@@ -6735,10 +6735,13 @@ impl DetailsCard {
     }
 }
 
+const PANEL_BORDER_AT: u16 = 24;
+const PANEL_MARGIN_AT: u16 = 40;
+
 /// The border, when it fits, and the space to wrap the content in.
 fn panel_rects(body: Rect) -> (Option<Rect>, Rect) {
-    if body.width >= 24 && body.height >= 5 {
-        let margin = u16::from(body.width >= 40);
+    if body.width >= PANEL_BORDER_AT && body.height >= 5 {
+        let margin = u16::from(body.width >= PANEL_MARGIN_AT);
         let outer = Rect::new(
             body.x + margin,
             body.y,
@@ -6755,6 +6758,16 @@ fn panel_rects(body: Rect) -> (Option<Rect>, Rect) {
         );
         (None, content)
     }
+}
+
+/// Give a table the same columns at every height. Add at most one cell
+/// of inset per extra column, so the frame never takes back space.
+fn panel_table_width(width: u16) -> u16 {
+    // Reserve both border cells by the time the border can appear,
+    // then one cell of padding on each side. Add the margins in turn.
+    let frame = width.saturating_sub(PANEL_BORDER_AT - 2).min(4);
+    let margins = width.saturating_sub(PANEL_MARGIN_AT - 1).min(2);
+    width - frame - margins
 }
 
 /// A session name identifies the content. Other panels can drop their
@@ -6779,6 +6792,8 @@ fn scroll_area(
     if let Some(header) = &header
         && content.height > 1
     {
+        content.width = panel_table_width(body.width);
+        content.x = body.x + (body.width - content.width).div_ceil(2);
         put_line(buf, content.x, content.y, content.width as usize, header);
         content.y += 1;
         content.height -= 1;
