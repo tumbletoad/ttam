@@ -3377,9 +3377,10 @@ struct Stream {
     tail: ConsumedTail,
     state: StreamData,
     messages: HashMap<String, MessageUsage>,
-    /// When the newest call or compaction so far was. A call with a new ID
-    /// that is no newer is a copy: a compaction writes calls again after its
-    /// boundary, with their old times and perhaps other IDs.
+    /// When the newest call or compaction so far was, or the newest record of
+    /// the first reading. A call with a new ID that is no newer is a copy: a
+    /// compaction writes calls again after its boundary, with their old times
+    /// and perhaps other IDs.
     newest_at: Option<u64>,
     baseline_end: Option<u64>,
     output_since_start: u64,
@@ -3682,6 +3683,7 @@ impl Stream {
 
     /// Keeps the newer of the held reading and one found behind the sample.
     fn offer_context(&mut self, reading: Reading) {
+        self.newest_at = self.newest_at.max(reading.at);
         let newer = self.bootstrap.as_ref().is_none_or(|held| {
             reading_key(reading.at, reading.order) > reading_key(held.at, held.order)
         });
@@ -3901,6 +3903,11 @@ impl Stream {
                 }
             }
             self.tail.extend(chunk_start, &buffer[..n]);
+        }
+        // The first reading reads only the end of a long file, so a copy can
+        // be of a call that it did not read. All its records are older.
+        if self.offset <= baseline_end {
+            self.newest_at = self.newest_at.max(self.state.last_at);
         }
         self.state.complete =
             self.offset == meta.len() && self.partial.is_empty() && !self.skipping;
@@ -7625,6 +7632,32 @@ mod tests {
                 let passes = [vec![first.clone()], passes].concat();
                 let said = wrote(&passes);
                 assert_eq!(said, (Some(tokens), Some(tokens)), "{}", burst.len());
+            }
+        }
+    }
+
+    /// Nor does a copy of a call that the first reading did not read, for the
+    /// length of what came after it.
+    #[test]
+    fn a_copy_of_a_call_before_the_first_reading_counts_nothing() {
+        let at = |second: u64| 400 * 60_000 + second * 1000;
+        let line = |id: &str, second| call(id, at(second), "synthetic-model", 10);
+        let long = |second| filler(at(second), 40 * 1024).repeat(2);
+        let calls = line("a", 1) + &line("b", 2);
+        let compaction = boundary(at(4), 9_000);
+        for start in [
+            calls.clone() + &long(3),
+            calls.clone() + &compaction + &long(5),
+            // Only the compaction, which it looks back for, tells their age.
+            calls.clone() + &compaction + &long(1),
+        ] {
+            for id in ["b", "c"] {
+                let copy = line(id, 2);
+                let new = line("new", 7);
+                for (added, tokens) in [(copy.clone(), 0), (copy + &new, 10)] {
+                    let said = wrote(&[(400, start.clone()), (400, added)]);
+                    assert_eq!(said, (Some(tokens), Some(tokens)), "{id}: {start:.400}");
+                }
             }
         }
     }
