@@ -210,7 +210,7 @@ above the table counts each token once. TTAM counts what a session writes after 
 `wrote 12k in 23m` says that it first read one of the sessions in the line 23 minutes ago and the
 others later, however long TTAM runs. For Codex it can also say that a session wrote more between
 two collections than TTAM reads back, until 23 minutes ago. Of a Claude Code session whose
-transcript grows by more than half a megabyte between two collections, as by a large picture, TTAM
+transcript grows by more than 64 KB between two collections, as when it reads a large file, TTAM
 reads only the end, so WROTE can be too low. A plan limit counts input as well, so WROTE hints at
 which session uses a limit up and does not measure it. A dash is a row whose output TTAM has not
 read, or only once, or not in the last hour.
