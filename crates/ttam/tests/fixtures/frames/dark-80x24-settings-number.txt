@@ -1,8 +1,7 @@
   ◆    agents 12    working 7    waiting 2    suspended 1           ● 08:30:00  
- ╭ SETTINGS · saved at once ──────────────────────────────────────────────────╮ 
+ ╭ SETTINGS · auto-save ──────────────────────────────────────────────────────╮ 
  │ File  /home/demo/.ttam/config.toml                                         │ 
- │       Edit it by hand or here. A change is saved at once and keeps         │ 
- │       comments.                                                            │ 
+ │       Edit it by hand or here. Saving keeps comments.                      │ 
  │                                                                            │ 
  │     panes.coverage  false                                                  │ 
  │       COVERAGE notes.                                                      │ 
@@ -18,7 +17,8 @@
  │       Terminal columns from which EVENTS, HELPERS and COVERAGE share a row │ 
  │       in two columns, 40 to 1000.                                          │ 
  │     layout.three_columns_width     240                                     │ 
+ │       Terminal columns from which they may use three columns, 40 to 1000   │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
  │ 0-9 type, 40 to 1000  Backspace erase  Enter accept  Esc cancel            │ 
- ╰─────────────────────────────────────────────────────────── 23–36 of 119 ↕ ─╯ 
+ ╰─────────────────────────────────────────────────────────── 23–37 of 119 ↕ ─╯ 
    q  quit    Esc  cancel                       ◐ 2 coverage gaps · scan 38 ms  

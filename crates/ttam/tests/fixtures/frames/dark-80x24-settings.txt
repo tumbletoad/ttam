@@ -1,8 +1,7 @@
   ◆    agents 12    working 7    waiting 2    suspended 1           ● 08:30:00  
- ╭ SETTINGS · saved at once ──────────────────────────────────────────────────╮ 
+ ╭ SETTINGS · auto-save ──────────────────────────────────────────────────────╮ 
  │ File  /home/demo/.ttam/config.toml                                         │ 
- │       Edit it by hand or here. A change is saved at once and keeps         │ 
- │       comments.                                                            │ 
+ │       Edit it by hand or here. Saving keeps comments.                      │ 
  │                                                                            │ 
  │     bell              false                                                │ 
  │       Ring the terminal's bell when a session starts to wait for you. The  │ 
@@ -18,7 +17,8 @@
  │       default: false                                                       │ 
  │       HELPERS, the helper processes.                                       │ 
  │     panes.coverage  false                                                  │ 
+ │       COVERAGE notes.                                                      │ 
  │ ────────────────────────────────────────────────────────────────────────── │ 
  │ Enter toggle  r reset to default  ↑↓ select                                │ 
- ╰─────────────────────────────────────────────────────────── 10–23 of 119 ↕ ─╯ 
+ ╰─────────────────────────────────────────────────────────── 10–24 of 119 ↕ ─╯ 
    q  quit    s Esc  close    ?  help           ◐ 2 coverage gaps · scan 38 ms  
