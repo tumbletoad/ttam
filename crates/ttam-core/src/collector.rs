@@ -484,8 +484,9 @@ struct Seen {
     effort: Option<String>,
     home_id: String,
     owner: ProcessKey,
-    /// The thread of a session row. A subagent or workflow row shares its
-    /// lead's conversation and keeps its own events, so it has none.
+    /// The thread that the row may stand for. A subagent or workflow row and
+    /// the conversation opened in a terminal share it and are rows of their
+    /// own, with their own events and hour, so they have none.
     thread: Option<Thread>,
     /// Whether T3 Code hosts the row.
     hosted: bool,
@@ -713,7 +714,7 @@ impl History {
                     effort: a.effort.clone(),
                     home_id: a.home_id.clone(),
                     owner: a.owner,
-                    thread: (a.kind == RowKind::Session)
+                    thread: may_be_hosted(a)
                         .then(|| (a.provider, a.conversation.session_id.clone())),
                     hosted: a.surface.as_deref() == Some(T3_CODE),
                 };
@@ -725,11 +726,7 @@ impl History {
             .iter()
             .map(|w| (w.thread.clone(), w.host))
             .collect();
-        let live: HashSet<_> = agents
-            .iter()
-            .filter(|a| may_be_hosted(a))
-            .map(|a| (a.provider, a.conversation.session_id.clone()))
-            .collect();
+        let live: HashSet<_> = current.values().filter_map(|s| s.thread.clone()).collect();
         let previous = self.rows.take();
         for (id, seen) in previous.iter().flatten() {
             if !current.contains_key(id)
@@ -4032,6 +4029,61 @@ mod tests {
         assert_eq!(lifecycle(&history), []);
         history.observe(alone, over, false, &none, &idle);
         assert_eq!(lifecycle(&history), [(EventKind::Ended, lead.id, over)]);
+    }
+
+    /// The lead's conversation opened in a terminal is a row of its own: it
+    /// gives the thread no hour and takes none from it.
+    #[test]
+    fn a_terminal_on_a_t3_code_thread_keeps_its_hour_to_itself() {
+        use Activity::{Idle, Unknown, Working};
+        let row = |id, pid, activity, since| Agent {
+            activity,
+            activity_since_ms: Some(since),
+            started_at_ms: None,
+            ..t3_row(id, "lead-session", pid, RowKind::Session)
+        };
+        let terminal = |since| Agent {
+            surface: Some("cli".into()),
+            ..row("terminal", 40, Idle, since)
+        };
+        let delegate = t3_row("delegate", "delegate-session", 20, RowKind::Session);
+        let (waiting, idle) = (lead_thread(true, false), lead_thread(false, false));
+        let none = Held::default();
+        let hour = |history: &History, agent: Agent| {
+            let mut rows = [agent];
+            history.date(&mut rows);
+            let [row] = rows;
+            row.timeline
+                .iter()
+                .map(|s| (s.activity, s.since_ms))
+                .collect::<Vec<_>>()
+        };
+
+        // It closes while the thread waits, with and without a lead before.
+        for lead in [None, Some(row("lead", 30, Working, 500))] {
+            let mut history = History::default();
+            let first: Vec<_> = lead.clone().into_iter().collect();
+            let with = |rows: &[Agent]| [rows, std::slice::from_ref(&delegate)].concat();
+            history.observe(&with(&first), 1_000, false, &none, &idle);
+            for at in [1_500, 41_500, 81_500] {
+                history.observe(&with(&[terminal(1_000)]), at, false, &none, &waiting);
+            }
+            history.observe(&with(&[]), 88_000, false, &none, &waiting);
+            assert_eq!(
+                lifecycle(&history)[0],
+                (EventKind::Ended, "terminal".into(), 88_000)
+            );
+            let back = row("lead again", 31, Working, 111_100);
+            let opened = terminal(111_500);
+            let both = with(&[back.clone(), opened.clone()]);
+            history.observe(&both, 112_000, false, &none, &idle);
+            let own = match lead {
+                None => vec![(Working, 111_100)],
+                Some(_) => vec![(Working, 500), (Unknown, 1_000), (Working, 111_100)],
+            };
+            assert_eq!(hour(&history, back), own);
+            assert_eq!(hour(&history, opened), [(Idle, 111_500)]);
+        }
     }
 
     /// The time without a process is in no state that TTAM read.

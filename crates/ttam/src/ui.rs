@@ -7089,7 +7089,7 @@ const TERMS: [(&str, &str); 11] = [
     ),
     (
         "last hour",
-        "in the timeline ▆ is working, ▁ idle and ║ suspended, and the other marks are STATE's. It is blank before TTAM saw the row, and ? where TTAM does not know. TTAM keeps it in memory, so it begins anew with TTAM",
+        "in the timeline ▆ is working, ▁ idle and ║ suspended, and the other marks are STATE's. It is blank where TTAM has no history of the row, and ? where TTAM does not know. TTAM keeps it in memory, so it begins anew with TTAM",
     ),
 ];
 

@@ -147,7 +147,7 @@ export function timelinePane(table, open = true) {
   }
   /** @type {Seg[][]} */
   const legend = STATES.filter((shown) => seen.has(shown)).map((shown) => [seg(markOf(shown), SHOWN[shown].role, "drawn"), seg(` ${SHOWN[shown].label}`, "dim")]);
-  if (seen.has(null)) legend.push([seg("blank: not seen", "dim")]);
+  if (seen.has(null)) legend.push([seg("blank: no history", "dim")]);
   return {
     title,
     lines,

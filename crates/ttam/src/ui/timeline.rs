@@ -176,7 +176,7 @@ impl Timeline {
             })
             .collect();
         if seen.contains(&None) {
-            legend.push(vec![dim("blank: not seen".into())]);
+            legend.push(vec![dim("blank: no history".into())]);
         }
         Self {
             rows,
@@ -406,7 +406,7 @@ mod tests {
         let strip = format!("  {}{}      20m        0", " ".repeat(40), "▆".repeat(20));
         assert!(row(&s).ends_with(&strip), "{}", row(&s));
         let lines = drawn(&s, &mut UiState::new(), 165, 10);
-        assert!(lines[9].contains("▆ working   blank: not seen ─"));
+        assert!(lines[9].contains("▆ working   blank: no history ─"));
     }
 
     #[test]
