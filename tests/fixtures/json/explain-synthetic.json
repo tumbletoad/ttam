@@ -293,7 +293,7 @@
       "row_id": "cursor-3a712820f301870b:c0ffee00-5678-4abc-8def-000000000003:9310:134388558000000066",
       "details": [
         "open chat store; PID and creation FILETIME verified",
-        "activity: TTAM does not yet read whether a Cursor chat is working or idle",
+        "activity: the chat's store records no end of its newest turn, which runs, waits for you or was stopped without a record",
         "limit: a chat that a Cursor CLI process resumed in place may not have been found",
         "model cursor-synthetic-high",
         "surface cli (Cursor CLI process with a chat: no subcommand, or agent, ls or resume)",

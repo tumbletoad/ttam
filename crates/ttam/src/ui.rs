@@ -4269,17 +4269,8 @@ fn draw_footer(
             keys.push(("p e h c".into(), "panes".into(), 3));
         }
         keys.push(("E".into(), "events".into(), 6));
-        if !s.account_usage.is_empty() || ctx.live_usage.any() {
-            keys.push((
-                "u".into(),
-                if ctx.live_usage.any() {
-                    "refresh usage"
-                } else {
-                    "usage"
-                }
-                .into(),
-                4,
-            ));
+        if ctx.live_usage.any() {
+            keys.push(("u".into(), "refresh usage".into(), 4));
         }
         keys.push(("s".into(), "settings".into(), 5));
         let help_rank = if save.is_some() { 10 } else { u8::MAX };
@@ -5187,6 +5178,13 @@ fn draw_table(
         let hides = if state.timeline { "hide " } else { "" };
         keys.push(("t", format!("{hides}timeline")));
     }
+    // PLAN names this one in its own frame.
+    let plan_shown = state
+        .placed
+        .is_some_and(|placed| placed[Pane::Plan as usize]);
+    if !plan_shown && (!s.account_usage.is_empty() || ctx.live_usage.any()) {
+        keys.push(("U", "usage".into()));
+    }
     if !s.resources.is_empty() || !s.helpers.is_empty() {
         keys.push(("R", "resources".into()));
     }
@@ -5322,15 +5320,20 @@ fn draw_table(
         view,
         |g, form| group_heading(g, form.sessions, form.subagents, t),
         |g, left| title_room(view, g, left, &plan, width, t),
-        width,
+        // Beside none of its values, a host's label says least.
+        (
+            width,
+            HOST_COLUMNS.iter().all(|&col| plan.span(col).is_none()),
+        ),
         at_ms,
         t,
     );
     let mut draw_group = |buf: &mut Buffer, y: u16, g: &GroupRow| {
-        let (left, usage) = lefts[g.home_id.as_str()].clone();
-        state.usage_drawn |= usage;
-        let host = (g.provider, g.hosts.first().copied());
-        draw_host_line(buf, (inner.x, y, width), view, left, host, &plan, t);
+        let left = lefts[g.home_id.as_str()].clone();
+        state.usage_drawn |= left.usage;
+        let host = g.hosts.first().copied().filter(|_| left.label);
+        let at = (inner.x, y, width);
+        draw_host_line(buf, at, view, left.segs, (g.provider, host), &plan, t);
     };
     let mut y = inner.y + 2;
     if let Some(group) = win.sticky
@@ -5395,12 +5398,13 @@ fn draw_table(
     let mut room = room;
     if bordered && let Some(hour) = &plan.hour {
         // Of the legend and the keys, the last entry of the legend goes first,
-        // then R, the rest of the legend and `t`.
+        // then R, the rest of the legend, U and `t`.
         let beside = |shown: usize| {
             let keys = key_note(t, &keys[..shown], place.as_deref()).width();
             room.saturating_sub(keys + 2)
         };
-        let legend = hour.legend_line(beside(keys.len().min(1)), beside(keys.len()));
+        let before_r = keys.iter().take_while(|(key, _)| *key != "R").count();
+        let legend = hour.legend_line(beside(before_r), beside(keys.len()));
         if !legend.is_empty() {
             room = room.saturating_sub(width_of(&legend) + 2);
             let marks = legend.into_iter().map(|s| Span::styled(s.text, s.style));
@@ -5463,21 +5467,40 @@ fn group_heading(group: &GroupRow, sessions: bool, subagents: bool, t: Theme) ->
     left
 }
 
+/// What a shared host's line does without where it has no room for all.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HostLine {
+    Whole,
+    NoLabel,
+    NoUsage,
+}
+
+/// A group line's part before its host's label.
+#[derive(Clone)]
+struct GroupLeft {
+    segs: Vec<Seg>,
+    /// It has the usage of its home's account.
+    usage: bool,
+    /// The label of its shared host stands after it, where there is room.
+    label: bool,
+}
+
 /// Each group line's left part by home: its heading and the usage of its
 /// home's account, at one column for every line. A line fits
 /// where it ends within its `room`; a shared host narrows that room below
 /// `width`. Try to keep labels and session counts whole. Where an account
 /// warning competes with a shared host, try shorter headings first. If host
-/// lines still cannot fit, keep their headings and fit usage on the other
-/// lines. Only a visible account warning justifies narrowing the gaps.
+/// lines still cannot fit, they lose their labels where `labels_go`, and else
+/// their usage, which stays on the other lines. Only a visible account
+/// warning justifies narrowing the gaps.
 fn group_lefts<'v>(
     view: &'v View<'_>,
     heading: impl Fn(&GroupRow, &Form) -> Vec<Seg>,
     room: impl Fn(&GroupRow, &[Seg]) -> usize,
-    width: usize,
+    (width, labels_go): (usize, bool),
     at_ms: u64,
     t: Theme,
-) -> HashMap<&'v str, (Vec<Seg>, bool)> {
+) -> HashMap<&'v str, GroupLeft> {
     let groups: Vec<&GroupRow> = view
         .rows
         .iter()
@@ -5533,7 +5556,12 @@ fn group_lefts<'v>(
             ..names
         });
     }
-    let lay = |form: &Form, hosts_go: bool| {
+    let without = |group: &GroupRow| GroupLeft {
+        segs: heading(group, &full),
+        usage: false,
+        label: true,
+    };
+    let lay = |form: &Form, host: HostLine| {
         let headings: Vec<Vec<Seg>> = groups.iter().map(|group| heading(group, form)).collect();
         let gap = if form.tight { 1 } else { 3 };
         let start = headings.iter().map(|h| width_of(h)).max().unwrap_or(0) + gap;
@@ -5541,20 +5569,28 @@ fn group_lefts<'v>(
         let mut shows_account_limit = false;
         for ((group, mut left), usage) in groups.iter().zip(headings).zip(&usages) {
             if let Some(usage) = usage {
-                let room = room(group, &left);
+                let room = match host {
+                    HostLine::NoLabel => width,
+                    HostLine::Whole | HostLine::NoUsage => room(group, &left),
+                };
                 let segs = usage.segs(*form, t, room.saturating_sub(start));
                 if start + width_of(&segs) <= room {
                     shows_account_limit |= usage.account_limited();
                     left.push(seg(" ".repeat(start - width_of(&left)), Style::default()));
                     left.extend(segs);
-                    lines.push((group.home_id.as_str(), (left, true)));
+                    let left = GroupLeft {
+                        segs: left,
+                        usage: true,
+                        label: host != HostLine::NoLabel,
+                    };
+                    lines.push((group.home_id.as_str(), left));
                     continue;
                 }
-                if !(hosts_go && room < width) {
+                if host != HostLine::NoUsage || room == width {
                     return None;
                 }
             }
-            lines.push((group.home_id.as_str(), (heading(group, &full), false)));
+            lines.push((group.home_id.as_str(), without(group)));
         }
         // A note crowded out by a shared host must not lower the threshold
         // for ordinary usage on other lines. It also governs live queries.
@@ -5562,20 +5598,22 @@ fn group_lefts<'v>(
     };
     let laid = widest.and_then(|_| {
         // An account warning can cost more or less space than the period it
-        // precedes. Try shorter headings before losing a shared host's usage.
+        // precedes. Try shorter headings before a shared host's line loses
+        // anything.
         let all = if has_account_limit {
             &forms[..]
         } else {
             &forms[..whole]
         };
-        all.iter()
-            .find_map(|form| lay(form, false))
-            .or_else(|| forms.iter().find_map(|form| lay(form, true)))
+        let first = |forms: &[Form], host| forms.iter().find_map(|form| lay(form, host));
+        first(all, HostLine::Whole)
+            .or_else(|| first(&forms, HostLine::NoLabel).filter(|_| labels_go))
+            .or_else(|| first(&forms, HostLine::NoUsage))
     });
     laid.unwrap_or_else(|| {
         groups
             .iter()
-            .map(|group| (group.home_id.as_str(), (heading(group, &full), false)))
+            .map(|group| (group.home_id.as_str(), without(group)))
             .collect()
     })
     .into_iter()
@@ -5605,7 +5643,7 @@ fn title_room(
 /// first of those columns, with the PID after `host` when the PID column is
 /// not shown. The thread count goes first when `left` needs the room.
 /// Without any of those columns `host PID · 3 threads` ends at the table's
-/// last column, where the title leaves room for it.
+/// last column, where the title and the usage leave room for it.
 fn draw_host_line(
     buf: &mut Buffer,
     (x, y, width): (u16, u16, usize),
@@ -5628,6 +5666,9 @@ fn draw_host_line(
         );
     }
 }
+
+/// The columns in which a shared host's line has the host's own values.
+const HOST_COLUMNS: [Col; 3] = [Col::Cpu, Col::Mem, Col::Pid];
 
 /// What a part of a group's header line or a shared host's line holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -5828,17 +5869,13 @@ fn state_segs(view: &View<'_>, index: usize, mode: StateMode, t: Theme, at_ms: u
         style
     };
     let mut segs = vec![seg(glyph, glyph_style)];
-    if mode != StateMode::Mark {
-        segs.push(seg(format!(" {}", shown.label()), style));
-    }
-    if let StateMode::Age(cells) = mode
-        && let Some(ms) = view.state_age(index)
-    {
-        let word = tw(shown.label());
-        segs.push(seg(
-            format!("{:>1$}", state_age(ms), 8 - word + cells),
-            style,
-        ));
+    if let StateMode::Age(cells) = mode {
+        let word = shown.label();
+        segs.push(seg(format!(" {word}"), style));
+        if let Some(ms) = view.state_age(index) {
+            let cells = 8 - tw(word) + cells;
+            segs.push(seg(format!("{:>1$}", state_age(ms), cells), style));
+        }
     }
     segs
 }
@@ -10197,7 +10234,6 @@ mod tests {
                         ("PROJECT", has(Col::Project)),
                         ("CPU", has(Col::Cpu)),
                         ("MODEL", has(Col::Model)),
-                        ("state age", matches!(plan.state, StateMode::Age(_))),
                         ("output delta", plan.ctx.delta),
                         ("context meter", plan.ctx.meter),
                         ("last tool", plan.tool),
@@ -10561,8 +10597,8 @@ mod tests {
     }
 
     /// At every size, with and without a border, and also where no session
-    /// matches. A window that grows loses neither key, except `R` to the
-    /// timeline's legend, and both to its totals on the one rule of a low
+    /// matches. A window that grows loses none of the keys, except `R` to the
+    /// timeline's legend, and all to its totals on the one rule of a low
     /// window.
     #[test]
     fn agents_names_its_readers_in_its_frame() {
@@ -10576,7 +10612,7 @@ mod tests {
         for (s, filter, timeline, from) in [
             // The columns from which a border names `t` and `R`.
             (&s, "", false, [41, 60]),
-            (&s, "", true, [41, 130]),
+            (&s, "", true, [41, 140]),
             (&s, "zz", false, [usize::MAX, 41]),
             (&helpers, "", false, [usize::MAX, 41]),
             (&plain, "", false, [41, usize::MAX]),
@@ -10590,11 +10626,18 @@ mod tests {
                 " t timeline "
             };
             for h in [12, 13, 40] {
-                let mut named = [false; 2];
-                for w in (41..=200).step_by(3) {
+                let mut named = [false; 3];
+                for w in 41..=200 {
                     let all = lines(&render(s, &mut state, w, h));
                     let shown = [t, " R resources "].map(|key| all.iter().any(|l| l.contains(key)));
                     let case = format!("{filter:?} {timeline} {w}x{h}\n{}", all.join("\n"));
+                    // The way to all usage is before R, or in PLAN's frame.
+                    let usage = [" U usage ", " U all details "];
+                    let usage = usage.map(|key| all.iter().any(|l| l.contains(key)));
+                    assert!(usage != [true; 2], "{case}");
+                    assert!(!shown[1] || usage != [false; 2], "{case}");
+                    let shown = [shown[0], shown[1], usage != [false; 2]];
+                    assert!(shown[2] || !named[2] || (timeline && h == 12), "{case}");
                     for (key, from) in from.into_iter().enumerate() {
                         let gives = timeline && (h == 12 || key == 1);
                         assert!(shown[key] || !named[key] || gives, "{case}");
@@ -10642,21 +10685,16 @@ mod tests {
     fn footer_turns_plain_before_it_drops_a_key() {
         let s = demo_without_waits();
         let squeeze = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
-        let all = "q quit ↑↓ select / filter p e h c panes E events u usage ? help C 2 gaps";
+        let all = "q quit ↑↓ select / filter p e h c panes E events ? help C 2 gaps";
         let with_settings = all.replace("? help", "s settings ? help");
         // Plain bold keys keep every key that caps would lose. The pane keys
         // go first, the settings key stays down to 80 columns.
         for (w, h, expected) in [
-            (100, 24, with_settings.as_str()),
-            (
-                90,
-                24,
-                "q quit ↑↓ select / filter E events u usage s settings ? help C 2 gaps",
-            ),
+            (90, 24, with_settings.as_str()),
             (
                 80,
                 24,
-                "q quit ↑↓ select / filter E events u usage s settings ? help C 2 gaps",
+                "q quit ↑↓ select / filter E events s settings ? help C 2 gaps",
             ),
             (60, 20, "q quit ↑↓ select / filter E events ? help C 2 gaps"),
             (40, 12, "q quit ↑↓ select ? help C 2 gaps"),
@@ -10675,11 +10713,11 @@ mod tests {
         // has to go anyway. The way to all events stays longer than the pane
         // keys.
         for (w, h, expected) in [
-            (120, 30, with_settings.as_str()),
+            (100, 24, with_settings.as_str()),
             (
-                92,
+                83,
                 24,
-                "q quit ↑↓ select / filter E events u usage s settings ? help C 2 gaps",
+                "q quit ↑↓ select / filter E events s settings ? help C 2 gaps",
             ),
         ] {
             let buf = render(&s, &mut UiState::new(), w, h);
@@ -10690,7 +10728,7 @@ mod tests {
                 "{w}x{h}: inset {footer}"
             );
         }
-        for (w, h) in [(120, 30), (92, 24), (24, 8), (20, 5)] {
+        for (w, h) in [(120, 30), (83, 24), (24, 8), (20, 5)] {
             let buf = render(&s, &mut UiState::new(), w, h);
             let footer = lines(&buf).pop().unwrap();
             let key = cell_at(&buf, &footer, "q");
@@ -11017,20 +11055,50 @@ mod tests {
         seen.sort_unstable();
         assert_eq!(seen, [0, 1, 2, 3, 4, 5, 6, 7]);
         // At 60 columns, where PLAN has no room, every group line on
-        // screen shows its usage but the shared host's, which keeps its
-        // whole heading.
+        // screen shows its usage, also a shared host's.
         let frame = lines(&render(&demo(), &mut UiState::new(), 60, 20));
         let groups: Vec<&String> = frame.iter().filter(|l| l.contains('▍')).collect();
         assert!(groups.len() > 1, "{}", frame.join("\n"));
         for line in groups {
-            let host = line.contains("codex-work");
-            assert_eq!(line.contains('%'), !host, "{}", frame.join("\n"));
-            assert!(!host || line.contains("4 sessions · 1 subagent"), "{line}");
+            assert!(line.contains('%'), "{}", frame.join("\n"));
         }
     }
 
-    /// A shared host's label keeps its place: the usage stands beside it
-    /// where it fits, and the line shows none where it does not.
+    /// A wider window takes no usage from a group line and no label from a
+    /// shared host's, whose line gives way before the others do. What a line
+    /// shows is asked for.
+    #[test]
+    fn a_group_line_keeps_its_usage_in_a_wider_window() {
+        let s = demo();
+        for timeline in [false, true] {
+            let mut first = [None; 5];
+            for width in 30..=130 {
+                let mut state = UiState::new();
+                state.timeline = timeline;
+                let frame = lines(&render(&s, &mut state, width, 24));
+                let shows = |group: &str, what: &str| {
+                    let line = frame.iter().find(|l| l.contains('▍') && l.contains(group));
+                    line.is_some_and(|line| line.contains(what))
+                };
+                let now = [
+                    shows("CLAUDE", "36%"),
+                    shows("-personal", "✗ week 100%"),
+                    shows("ANTIGRAVITY", "30%"),
+                    shows("codex-work", "71%"),
+                    shows("codex-work", "host 7700"),
+                ];
+                for (first, now) in first.iter_mut().zip(now) {
+                    *first = first.or(now.then_some(width));
+                    assert_eq!(now, first.is_some(), "{width}\n{}", frame.join("\n"));
+                }
+                assert_eq!(state.usage_drawn, now[..4].contains(&true), "{width}");
+            }
+            assert_eq!(first, [51, 51, 51, 53, 93].map(Some));
+        }
+    }
+
+    /// The usage stands beside a shared host's label, which keeps its place
+    /// or goes.
     #[test]
     fn a_shared_host_keeps_its_label_beside_the_usage() {
         let s = demo();
@@ -11054,12 +11122,12 @@ mod tests {
                 .map(|x| without[..x].chars().count()),
             "{with}\n{without}"
         );
-        // Where the usage does not fit beside the label with whole labels
-        // and session counts, that line goes without, and the others keep
-        // their labels whole and their resets.
+        // Where it does not fit beside the usage with whole labels and
+        // session counts, and the table has none of the host's columns, the
+        // label goes, and every line keeps its reset.
         let host = group_line(&s, 90, "CODEX · codex-work");
         assert!(
-            host.ends_with("host 7700 · 3 threads") && !host.contains('%'),
+            host.contains("week  71% 4d") && !host.contains("host"),
             "{host}"
         );
         let agy = group_line(&s, 90, "ANTIGRAVITY");
@@ -11447,12 +11515,8 @@ mod tests {
             (68, 20, "/ filter E events ? help"),
             (80, 24, "/ filter E events s settings ? help"),
             (80, 12, "/ filter E events s settings ? help"),
-            (100, 24, "/ filter E events u usage s settings ? help"),
-            (
-                120,
-                30,
-                "/ filter p e h c panes E events u usage s settings ? help",
-            ),
+            (100, 24, "/ filter p e h c panes E events s settings ? help"),
+            (120, 30, "/ filter p e h c panes E events s settings ? help"),
         ] {
             let footer = lines(&render(&s, &mut UiState::new(), w, h)).pop().unwrap();
             let words: Vec<&str> = footer.split_whitespace().collect();
@@ -16527,11 +16591,10 @@ mod tests {
                 .iter()
                 .position(|l| l.contains("▍CODEX · codex-work"))
                 .unwrap();
-            assert!(
-                all[at].contains("host 7700 · 3 threads"),
-                "{w}x{h}: {}",
-                all[at]
-            );
+            let line = &all[at];
+            assert!(line.contains("71%"), "{w}x{h}: {line}");
+            let host = line.contains("host 7700 · 3 threads");
+            assert_eq!(host, w > 80, "{w}x{h}: {line}");
             assert!(
                 all[at + 1].contains("host 7900 · 2 threads"),
                 "{w}x{h}: {}",
@@ -16902,7 +16965,7 @@ mod tests {
         let after = View::build(&s, "", NOW).selected_row(chosen.as_ref());
         assert_eq!(state.selected_id, chosen);
         assert_ne!(before, after, "the groups moved");
-        assert!(t.contains("›○ idle        Garden planner"), "{t}");
+        assert!(t.contains("›○ idle          Garden planner"), "{t}");
     }
 
     #[test]

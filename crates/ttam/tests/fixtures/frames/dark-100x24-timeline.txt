@@ -1,24 +1,24 @@
   ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
  ╭ last hour · 12 sessions worked 3h18 · waited 50m ──────────────────────────────────────────────╮ 
- │ STATE         AGENT                        LAST   60m          30m       now   WORKED   WAITED │ 
+ │ STATE           AGENT                      LAST   60m          30m       now   WORKED   WAITED │ 
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │ 
- │ ○ idle        dev-72                        12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
- │ ‖ suspended   notes                        2h00   ║║║║║║║║║║║║║║║║║║║║║║║║║║        0        0 │ 
- │ ⠦ working     ttam-ui                        3s   ▆▆▆◆◆◆▆▁▆▆▆▆▆◆◆▆▆▆▆▆▆▆▆▆▆▆      46m      10m │ 
- │ … quiet       ├─ general-purpose · Chec…    18m                  ▆▆▆……………………       7m        0 │ 
- │ ⠼ working     └─ Explore · Audit render…     1s                        ▆▆▆▆▆      10m        0 │ 
- │ ⠏ working        └─ scout · scan fixtur…     1s                           ▆▆       4m        0 │ 
- │ ◆ waiting     sdk-docs-6f                   12m         ▆▆▆▆▆▆▆▁▁▁▆▁▁▆▆◆◆◆◆◆      22m      12m │ 
- │ ◆ waiting     dev-72                          —                ▆◆◆◆◆◆◆◆◆◆◆◆◆       2m      28m │ 
+ │ ○ idle          dev-72                      12h   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
+ │ ‖ suspended     notes                      2h00   ║║║║║║║║║║║║║║║║║║║║║║║║║║        0        0 │ 
+ │ ⠦ working 26m   ttam-ui                      3s   ▆▆▆◆◆◆▆▁▆▆▆▆▆◆◆▆▆▆▆▆▆▆▆▆▆▆      46m      10m │ 
+ │ … quiet         ├─ general-purpose · Ch…    18m                  ▆▆▆……………………       7m        0 │ 
+ │ ⠼ working 10m   └─ Explore · Audit rend…     1s                        ▆▆▆▆▆      10m        0 │ 
+ │ ⠏ working  4m      └─ scout · scan fixt…     1s                           ▆▆       4m        0 │ 
+ │ ◆ waiting 12m   sdk-docs-6f                 12m         ▆▆▆▆▆▆▆▁▁▁▆▁▁▆▆◆◆◆◆◆      22m      12m │ 
+ │ ◆ waiting 28m   dev-72                        —                ▆◆◆◆◆◆◆◆◆◆◆◆◆       2m      28m │ 
  │ ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ 3h00   host 7700 · 3 threads │ 
- │ ? unknown     Old migration plan             1d   ??????????????????????????        ?        ? │ 
- │ ○ idle        Debug Bluetooth pairing      3h57   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
- │ ⠹ working     API documentation              2s   ▁▆▆▆▆▆▁▆▆▆▁▁▆▆▆▆▁▆▆▁▁▁▆▆▆▆      39m        0 │ 
- │ ⠦ working     └─ explorer · Map endpoin…     4s                          ▆▆▆       5m        0 │ 
- │ ❯ shell       Release checklist              1s                         ▆▆▆❯       4m        0 │ 
+ │ ? unknown       Old migration plan           1d   ??????????????????????????        ?        ? │ 
+ │ ○ idle          Debug Bluetooth pairing    3h57   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
+ │ ⠹ working  9m   API documentation            2s   ▁▆▆▆▆▆▁▆▆▆▁▁▆▆▆▆▁▆▆▁▁▁▆▆▆▆      39m        0 │ 
+ │ ⠦ working  5m   └─ explorer · Map endpo…     4s                          ▆▆▆       5m        0 │ 
+ │ ❯ shell    3m   Release checklist            1s                         ▆▆▆❯       4m        0 │ 
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m                           │ 
- │ ○ idle        Garden planner                50m   ▆▆▆▆▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁      10m        0 │ 
+ │ ○ idle          Garden planner              50m   ▆▆▆▆▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁      10m        0 │ 
  │ ▍ANTIGRAVITY   2 sessions             week · Gemini  30% 6d     ● 0m                           │ 
- ╰───────────────────────────────────────────────── t hide timeline · R resources · 1–18 of 21 ↓ ─╯ 
-  q quit  ↑↓ select  w waiting  / filter  E events  u usage  s settings  ? help           C 2 gaps  
+ ╰─────────────────────────────────────── t hide timeline · U usage · R resources · 1–18 of 21 ↓ ─╯ 
+  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  s settings  ? help     C 2 gaps  

@@ -49,17 +49,15 @@ enum Shrink {
     ContextMeter,
     /// LAST ACTIVITY loses the tool.
     LastTool,
-    /// AGENT narrows down to 16 cells.
+    /// AGENT narrows down to 14 cells.
     AgentNarrow,
-    /// STATE loses the duration.
-    StateAge,
-    /// STATE keeps its mark and loses the word.
+    /// STATE keeps its mark and loses the word and how long it has been so.
     StateWord,
 }
 
 /// How the session table gives up width, first step first, until the rest
 /// fits. STATE and AGENT always stay.
-const SHRINK_ORDER: [Shrink; 15] = [
+const SHRINK_ORDER: [Shrink; 14] = [
     Shrink::Drop(Col::Pid),
     Shrink::Drop(Col::Up),
     Shrink::Drop(Col::Mem),
@@ -69,7 +67,6 @@ const SHRINK_ORDER: [Shrink; 15] = [
     Shrink::Drop(Col::Project),
     Shrink::Drop(Col::Cpu),
     Shrink::Drop(Col::Model),
-    Shrink::StateAge,
     Shrink::ContextDelta,
     Shrink::ContextMeter,
     Shrink::LastTool,
@@ -84,7 +81,6 @@ pub(super) enum StateMode {
     /// The mark, the word and its [`state_age`] in this many cells, kept
     /// also while no row has one: a lone session's turns move no column.
     Age(usize),
-    Word,
     Mark,
 }
 
@@ -93,14 +89,13 @@ impl StateMode {
         match self {
             // The mark, and the longest word that has an age beside it.
             Self::Age(cells) => 2 + 7 + 1 + cells,
-            Self::Word => 11,
             Self::Mark => 1,
         }
     }
 
-    /// Extra cells for the time beside the state word.
+    /// The cells of its time, beside what the longest word alone takes.
     pub(super) fn time(self) -> usize {
-        self.width().saturating_sub(Self::Word.width())
+        self.width().saturating_sub(tw("‖ suspended"))
     }
 }
 
@@ -178,7 +173,6 @@ impl ColumnPlan {
                         self.width(Col::Agent).saturating_sub(excess).max(16),
                     );
                 }
-                Shrink::StateAge => self.set_state(StateMode::Word),
                 Shrink::StateWord => self.set_state(StateMode::Mark),
             }
         }
