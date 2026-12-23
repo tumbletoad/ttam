@@ -209,15 +209,11 @@ impl Block {
         self.limits.iter().map(|l| tw(&l.label)).max().unwrap_or(0)
     }
 
-    /// The rows of all but the reason.
-    fn fixed_height(&self) -> usize {
+    pub(super) fn height(&self, width: usize) -> usize {
         1 + self.limits.len()
             + usize::from(self.own.is_some())
             + usize::from(!self.extras.is_empty())
-    }
-
-    pub(super) fn height(&self, width: usize) -> usize {
-        self.fixed_height() + self.reason_rows(width).len()
+            + self.reason_rows(width).len()
     }
 
     /// The reason wrapped at spaces to rows of `width` cells, its last row
@@ -501,12 +497,11 @@ impl PlanPane {
         let blocks: Vec<Block> = accounts.iter().map(|a| Block::of(a, at_ms, t)).collect();
         let columns = columns(blocks.len(), inner, natural(&blocks));
         let share = inner.saturating_sub(GAP * (columns - 1)) / columns;
-        // Without the reasons: one that comes and goes moves no block to
-        // another column.
-        let heights: Vec<usize> = blocks.iter().map(Block::fixed_height).collect();
+        let width = share.min(widest(&blocks));
+        let heights: Vec<usize> = blocks.iter().map(|b| b.height(width)).collect();
         Self {
             columns: stacks(&heights, columns),
-            width: share.min(widest(&blocks)),
+            width,
             blocks,
         }
     }
@@ -580,7 +575,7 @@ impl PlanPane {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ttam_core::demo::{FROZEN_NOW_MS as NOW, snapshot_at, with_providers_at};
+    use ttam_core::demo::{FROZEN_NOW_MS as NOW, plan_states_at, snapshot_at, with_providers_at};
     use ttam_core::model::{AccountStatus, Credits};
 
     const MIN: u64 = 60_000;
@@ -660,6 +655,27 @@ mod tests {
                     let rows = stacks.iter().map(rows).max().unwrap();
                     assert!(rows <= bands.sum(), "{heights:?} in {columns}: {stacks:?}");
                 }
+            }
+        }
+    }
+
+    /// A long reason has more rows than the limits of another account.
+    #[test]
+    fn any_four_accounts_take_no_more_rows_than_side_by_side() {
+        let entries = plan_states_at(NOW).account_usage;
+        for chosen in (0..1_u32 << entries.len()).filter(|chosen| chosen.count_ones() == 4) {
+            let chosen = entries
+                .iter()
+                .enumerate()
+                .filter(|(n, _)| chosen >> n & 1 == 1);
+            let four: Vec<AccountUsage> = chosen.map(|(_, entry)| entry.clone()).collect();
+            for terminal in [100, 120, 160] {
+                let pane = PlanPane::of(&accounts(&four, &[]), terminal - 6, NOW, t());
+                let height = |block: &Block| block.height(pane.width);
+                let rows = pane.blocks.chunks(pane.columns.len());
+                let rows: usize = rows.map(|r| r.iter().map(height).max().unwrap()).sum();
+                let names: Vec<_> = four.iter().map(|entry| &entry.profile).collect();
+                assert!(pane.height(false) <= 2 + rows, "{terminal}: {names:?}");
             }
         }
     }
