@@ -69,10 +69,10 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
   for `suspended`. Claude and Grok record that they wait for you, so work that goes on after your
   answer counts from the answer. Codex and Antigravity do not: their turn counts from its start, and
   a long `working` can also be an approval you have not given. The time comes from the provider's
-  record where there is one, else from the moment TTAM saw the state begin. No record says when a
-  process was stopped, nor since when Claude's subagents and Antigravity's sessions are in a state.
-  So these show no time for a state that can have begun unseen, such as before TTAM opened, and
-  never in `--once`.
+  record where there is one, else from the moment TTAM saw the state begin. In a session that was
+  resumed it counts from its start here at the earliest. No record says when a process was stopped,
+  nor since when Claude's subagents and Antigravity's sessions are in a state. So these show no time
+  for a state that can have begun unseen, such as before TTAM opened, and never in `--once`.
 - **SURFACE** says where a session runs, such as `T3 Code`, `VS Code`, `SDK`, `exec`, `CLI` or
   `app-server`, or `—` while unknown (see [Surface](#surface)). A subagent shows one only when it
   differs from its parent's. The column is left out when no row has a surface.
@@ -257,6 +257,13 @@ SHARE follows the column marked ↓. It shows how much each process contributes 
 including helpers. The dashboard summary counts hosts only. A dash in SHARE means the total
 is zero or a rate is missing.
 On narrow screens, `h` marks a helper.
+
+AGENTS, in a window with room for it, is what the agents of a host do now: `waiting` where one of
+them waits for you, else what the busiest does, so `idle` means that all of them are. Its time
+counts from when the last of them went idle or started there, and is missing where TTAM does not know
+that for each. An agent that the host no longer has does not count, so a server can have been at
+work since. `agents idle over 1h: 3 hosts, 1.1G` in the heading adds up the memory of the hosts whose
+agents have all been idle for an hour or more. A helper has no agents.
 
 CPU is a percentage of one core and can exceed 100%. A small positive rate that would round to
 zero reads `<0.1%`. RECENT CPU and PEAK CPU cover up to 12 known

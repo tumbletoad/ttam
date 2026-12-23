@@ -8083,9 +8083,11 @@ pub fn format_once(snapshot: &Snapshot) -> String {
 }
 
 /// How long the row has been in its state, where that is known. It had lasted
-/// until the pass, also when the clock went back since.
+/// until the pass, also when the clock went back since. A session that was
+/// resumed can have gone idle before it started here.
 fn lasted(s: &Snapshot, agent: &Agent, at_ms: u64) -> Option<u64> {
     let since = agent.activity_since_ms?;
+    let since = since.max(agent.started_at_ms.unwrap_or(0));
     Some(at_ms.max(s.captured_at_ms).saturating_sub(since))
 }
 
@@ -16223,6 +16225,75 @@ mod tests {
         assert_eq!(text(&render(&s, &mut state, 120, 44)), original);
     }
 
+    /// A host says what the agents it has now do together, and is idle only
+    /// where each of them is. What the long idle ones hold is added up.
+    #[test]
+    fn resources_say_what_each_hosts_agents_do() {
+        const HOUR: u64 = 3_600_000;
+        let mut s = demo();
+        let panel = |s: &Snapshot| {
+            let mut state = UiState::new();
+            key(&mut state, s, KeyCode::Char('R'));
+            resources_text(s, &mut state, 140, 44)
+        };
+        let shows = |s: &Snapshot, hosts: &[(&str, &str)], idle: &str| {
+            let panel = panel(s);
+            for (pid, said) in hosts {
+                let line = panel.lines().find(|line| line.contains(pid));
+                let (_, rest) = line.unwrap().split_once(pid).unwrap();
+                let words: Vec<_> = rest.split_whitespace().take(3).collect();
+                assert_eq!(words.join(" "), *said, "{panel}");
+            }
+            let sum = format!("· agents idle over 1h: {idle}");
+            assert!(panel.contains(&sum), "{panel}");
+        };
+        let hosts = [
+            ("3812 ", "○ idle 12h"),
+            // It works itself, and so do two of its subagents.
+            ("41230 ", "⠹ working 26m"),
+            ("5120 ", "‖ suspended Claude"),
+            // Three threads: an unknown, an idle and a busy one.
+            ("7700 ", "❯ shell 3m"),
+            ("7802 ", "Codex helper ·"),
+        ];
+        shows(&s, &hosts, "1 host, 380M");
+
+        let threads = |s: &mut Snapshot, states: [(Activity, Option<u64>); 3]| {
+            let hosted = s.agents.iter_mut().filter(|a| a.owner.pid == 7700);
+            for (agent, (activity, ago)) in hosted.zip(states) {
+                agent.activity = activity;
+                agent.activity_since_ms = ago.map(|ago| NOW - ago);
+                agent.started_at_ms = Some(NOW - 24 * HOUR);
+            }
+        };
+        let idle = |ago: Option<u64>| (Activity::Idle, ago);
+        let long = idle(Some(5 * HOUR));
+        // One that waits for you shows, whatever the others do.
+        let waits = (Activity::Waiting, Some(60_000));
+        threads(&mut s, [long, waits, (Activity::Working, Some(HOUR))]);
+        shows(&s, &[("7700 ", "◆ waiting 1m")], "1 host, 380M");
+        threads(&mut s, [long, idle(Some(HOUR)), idle(Some(9 * HOUR))]);
+        shows(&s, &[("7700 ", "○ idle 1h")], "2 hosts, 720M");
+        threads(&mut s, [long, idle(Some(HOUR - 1)), long]);
+        shows(&s, &[("7700 ", "○ idle 59m")], "1 host, 380M");
+        // Any of them can have gone idle just now.
+        threads(&mut s, [long, idle(None), long]);
+        shows(&s, &[("7700 ", "○ idle Codex")], "1 host, 380M");
+        // It was resumed here a minute ago, long after its last turn.
+        threads(&mut s, [long; 3]);
+        s.agents.iter_mut().for_each(|agent| {
+            if agent.owner.pid == 7700 {
+                agent.started_at_ms = Some(NOW - 60_000);
+            }
+        });
+        shows(&s, &[("7700 ", "○ idle 1m")], "1 host, 380M");
+        threads(&mut s, [(Activity::Waiting, Some(2_400 * HOUR)); 3]);
+        s.agents
+            .iter_mut()
+            .for_each(|agent| agent.started_at_ms = None);
+        shows(&s, &[("7700 ", "◆ waiting 100d")], "1 host, 380M");
+    }
+
     #[test]
     fn resources_keep_totals_in_snapshot_order_for_both_sorts() {
         let mut s = demo();
@@ -16304,6 +16375,7 @@ mod tests {
                 "RECENT CPU",
                 "PROVIDER",
                 "PROCESS",
+                "AGENTS",
                 "CPU SHARE",
             ];
             let mut visible = HashSet::new();
@@ -16327,6 +16399,28 @@ mod tests {
             }
             assert_eq!(visible.len(), names.len());
         }
+    }
+
+    #[test]
+    fn resources_beside_agents_tell_long_names_apart_at_every_width() {
+        let mut s = demo();
+        let names = ["migration-rollout-EU", "migration-rollout-US"];
+        for (pid, name) in [41230, 3812].into_iter().zip(names) {
+            let session = s.agents.iter_mut().find(|agent| agent.owner.pid == pid);
+            session.unwrap().name = name.into();
+        }
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('R'));
+        let shows = |width| {
+            let panel = resources_text(&s, &mut state, width, 24);
+            let agents = panel.contains(" AGENTS ");
+            assert!(
+                !agents || names.iter().all(|name| panel.contains(name)),
+                "{panel}"
+            );
+            agents
+        };
+        assert_eq!((80..=140).map(shows).last(), Some(true));
     }
 
     #[test]
@@ -16428,7 +16522,7 @@ mod tests {
         let mut s = demo();
         let mut state = UiState::new();
         key(&mut state, &s, KeyCode::Char('R'));
-        let before = resources_text(&s, &mut state, 100, 46);
+        let before = resources_text(&s, &mut state, 120, 46);
         assert!(before.find("41230").unwrap() < before.find("3812").unwrap());
         assert!(
             before.contains("CPU SHARE") && before.contains("CPU 38.6%"),
@@ -16443,14 +16537,14 @@ mod tests {
         s.resources[0].cpu_percent = None;
         s.resources[0].cpu_history.clear();
         state.reconcile(&s, NOW);
-        let after = resources_text(&s, &mut state, 100, 46);
+        let after = resources_text(&s, &mut state, 120, 46);
         assert!(after.contains("CPU —"), "{after}");
         let columns = before
             .lines()
             .find(|line| line.contains("CPU SHARE"))
             .unwrap();
         assert!(after.lines().any(|line| line == columns), "{after}");
-        let first = resources_text(&export::without_cpu_rates(demo()), &mut state, 100, 46);
+        let first = resources_text(&export::without_cpu_rates(demo()), &mut state, 120, 46);
         assert!(first.lines().any(|line| line == columns), "{first}");
         assert!(
             after.find("41230").unwrap() > after.find("3812").unwrap(),
@@ -17097,7 +17191,7 @@ mod tests {
         let mut s = demo();
         let since = Some(s.captured_at_ms - 12 * 60_000);
         for a in &mut s.agents {
-            a.activity_since_ms = since;
+            (a.activity_since_ms, a.started_at_ms) = (since, since);
         }
         let frame = text(&render(&s, &mut UiState::new(), 200, 60));
         for cell in ["◆ waiting 12m ", " working 12m ", "❯ shell   12m "] {
@@ -17120,6 +17214,15 @@ mod tests {
         for cell in ["◆ waiting 12m ", "waiting for 12m"] {
             assert!(frame.contains(cell), "{cell:?}\n{frame}");
         }
+        // One that was resumed a minute ago has done nothing before that here.
+        for a in &mut s.agents {
+            a.started_at_ms = Some(s.captured_at_ms - 60_000);
+        }
+        let frame = text(&render(&s, &mut state, 200, 60));
+        for cell in ["◆ waiting  1m ", "waiting for 1m"] {
+            assert!(frame.contains(cell), "{cell:?}\n{frame}");
+        }
+        assert!(format_once(&s).contains("idle for 1m"));
         for a in &mut s.agents {
             a.activity_since_ms = None;
         }
