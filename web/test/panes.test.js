@@ -60,13 +60,15 @@ for (const at of CELLS.cases) {
     const said = timelinePane(paneOf(at).pane.table);
     for (const form of /** @type {const} */ (["long", "full", "short"])) {
       const cells = STRIPS[form];
-      const rows = (said?.lines ?? []).flatMap(({ strip, worked, waited }) =>
-        strip === null || worked === undefined || waited === undefined ? [] : [[plain(strip[form]), ...plain([worked, waited])]],
+      const rows = (said?.lines ?? []).flatMap(({ strip, worked, waited, wrote }) =>
+        strip === null || worked === undefined || waited === undefined || wrote === undefined ? [] : [[plain(strip[form]), ...plain([worked, waited, wrote])]],
       );
       const expected = at.timeline[form];
       assert.equal(axis(cells), expected.axis);
       assert.deepEqual(rows, expected.rows);
-      if (said !== null) assert.deepEqual(plain(said.total), expected.total);
+      const counted = expected.counted === null ? [] : [`\nin ${expected.counted}`];
+      assert.deepEqual(said?.total.map((/** @type {any} */ [total]) => plain([total])[0]) ?? [], expected.total);
+      assert.deepEqual((said?.total ?? []).flatMap(([, ...rest]) => rest.map(([text]) => text)), counted);
       // One legend for the three, of which app.css shows one.
       const missing = said === null ? [] : expected.legend.filter((/** @type {any} */ item) => !said.legend.some((own) => JSON.stringify(plain(own)) === JSON.stringify(item)));
       assert.deepEqual(missing, []);
