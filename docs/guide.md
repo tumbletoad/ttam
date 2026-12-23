@@ -246,7 +246,8 @@ EVENTS, DETAILS, HELPERS and COVERAGE. A pane that does not fit at its smallest 
 table scrolls, EVENTS shows fewer events and DETAILS is clipped. EVENTS, HELPERS and COVERAGE
 share rows of cards, two columns from 150 terminal columns and three from 240.
 
-Below 20 columns or five lines, TTAM shows a summary. Enlarge the window to resume editing.
+Below 20 columns or five lines, TTAM shows a summary. After a resize, wait for the controls
+to reappear before typing. TTAM ignores edits read while the screen was being restored.
 Esc still backs out. While typing a filter or path, `q` cannot quit. Ctrl-C still quits unless
 an open confirmation takes the key.
 

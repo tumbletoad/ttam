@@ -2107,10 +2107,10 @@ mod tests {
         let mut state = file_page(&path);
         select(&mut state, "panes.helpers");
         render(&mut state, 80, 24);
-        state.resized(Size::new(19, 24));
+        state.resized();
         assert_eq!(press(&mut state, Enter), InputResult::Ignored);
         render(&mut state, 19, 24);
-        state.resized(Size::new(80, 24));
+        state.resized();
         assert_eq!(press(&mut state, Char(' ')), InputResult::Ignored);
         assert!(!state.settings.saving());
 

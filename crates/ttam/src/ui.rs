@@ -643,8 +643,8 @@ fn event_loop(
                         InputResult::Ignored => {}
                     }
                 }
-                Event::Resize(width, height) => {
-                    state.resized(Size::new(width, height));
+                Event::Resize(_, _) => {
+                    state.resized();
                     dirty = true;
                 }
                 _ => {}
@@ -1753,11 +1753,7 @@ struct UiState {
     settings: SettingsPage,
     /// The kill confirmation (`x`), while it is open.
     kill: Option<KillDialog>,
-    /// None invalidates the terminal's previous frame, even when a window
-    /// has already grown back to the same size.
-    frame_size: Option<Size>,
-    controls: Option<Exposure>,
-    kill_shown: Option<Exposure>,
+    visible: Visible,
     /// A confirmed kill, for the event loop to run off the UI thread.
     kill_request: Option<KillDialog>,
     /// A started kill has not reported its result yet.
@@ -1773,6 +1769,15 @@ struct UiState {
     lineage: Arc<OnceLock<Vec<u32>>>,
     /// Whether the platform can stop a process gracefully.
     graceful: bool,
+}
+
+/// A resize can erase the whole frame even when its only notification
+/// reports the original dimensions. Invalidate all input cutoffs together.
+#[derive(Debug, Default)]
+struct Visible {
+    size: Option<Size>,
+    controls: Option<Exposure>,
+    confirmation: Option<Exposure>,
 }
 
 /// Present only while visible. The first completed write starts the clock.
@@ -1820,7 +1825,10 @@ impl UiState {
         Self {
             shown: layout.panes,
             layout,
-            controls: Some(Exposure::default()),
+            visible: Visible {
+                controls: Some(Exposure::default()),
+                ..Visible::default()
+            },
             graceful: ttam_core::platform::GRACEFUL_STOP,
             ..Self::default()
         }
@@ -1873,7 +1881,7 @@ impl UiState {
             Ok(target) => {
                 let stop = crate::confirm::stop(stop, self.graceful);
                 self.kill = Some(KillDialog { target, stop });
-                self.kill_shown = None;
+                self.visible.confirmation = None;
             }
             Err(refusal) => {
                 self.message = Some((
@@ -1929,7 +1937,11 @@ impl UiState {
             && !key
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        let shown = self.kill_shown.take().and_then(|frame| frame.since);
+        let shown = self
+            .visible
+            .confirmation
+            .take()
+            .and_then(|frame| frame.since);
         let (text, role) = match shown {
             _ if !y => (crate::confirm::cancelled(None), Role::Subtle),
             None => (
@@ -2008,7 +2020,7 @@ impl UiState {
             }
             Err(refusal) => refusal.brief(),
         };
-        self.kill_shown = None;
+        self.visible.confirmation = None;
         self.message = Some((
             crate::confirm::cancelled(Some(&why)),
             at_ms + 8_000,
@@ -2143,24 +2155,20 @@ impl UiState {
         }
     }
 
-    fn resized(&mut self, size: Size) {
-        self.frame_size = None;
-        self.kill_shown = None;
-        if minimum(size) {
-            self.controls = None;
-        }
+    fn resized(&mut self) {
+        self.visible = Visible::default();
     }
 
     fn check_size(&mut self, size: Size) -> bool {
-        if self.frame_size == Some(size) {
+        if self.visible.size == Some(size) {
             return false;
         }
-        self.resized(size);
+        self.resized();
         true
     }
 
     fn presented(&mut self, at: Instant) {
-        for shown in [&mut self.controls, &mut self.kill_shown]
+        for shown in [&mut self.visible.controls, &mut self.visible.confirmation]
             .into_iter()
             .flatten()
         {
@@ -2211,8 +2219,9 @@ impl UiState {
             return InputResult::Quit;
         }
         let quit = key.code == KeyCode::Char('q') && !self.taking_text();
-        // A key read under the summary may arrive after the next draw.
+        // A key read while the frame was missing can arrive after the next draw.
         let hidden = self
+            .visible
             .controls
             .as_ref()
             .is_none_or(|shown| shown.since.is_some_and(|at| received < at));
@@ -3554,7 +3563,7 @@ fn draw_whole<B: Backend>(
     ctx: &ViewContext,
     at_ms: u64,
 ) -> Result<(), B::Error> {
-    if state.frame_size.is_none() {
+    if state.visible.size.is_none() {
         // Autoresize compares only the final dimensions. A shrink and
         // restore between draws can still erase unchanged cells.
         terminal.resize(terminal.size()?.into())?;
@@ -3636,15 +3645,13 @@ fn draw(
     ctx: &ViewContext,
     at_ms: u64,
 ) {
-    // Set again below only when this frame shows the whole kill dialog.
     let size = area.as_size();
-    let same_size = state.frame_size.replace(size) == Some(size);
-    let kill_shown = state.kill_shown.take().filter(|_| same_size);
-    if minimum(size) {
-        state.controls = None;
-    } else {
-        state.controls.get_or_insert_default();
+    if state.check_size(size) {
+        state.visible.size = Some(size);
+        state.visible.controls = (!minimum(size)).then(Exposure::default);
     }
+    // Set again below only when this frame shows the whole kill dialog.
+    let kill_shown = state.visible.confirmation.take();
     // Before the first collection no frame can show what it brings, so the
     // first pass asks as if its usage were shown.
     state.usage_drawn = snapshot.generation == 0;
@@ -3665,7 +3672,7 @@ fn draw(
     }
     let view = View::build(snapshot, &state.filter, at_ms);
     // Below five lines no table row fits under the bars and the header.
-    if state.controls.is_none() {
+    if state.visible.controls.is_none() {
         draw_minimum(buf, area, &view, ctx, state);
         return;
     }
@@ -3729,7 +3736,7 @@ fn draw(
         .as_ref()
         .and_then(|dialog| kill_layout(area, dialog, state.demo, state.graceful, ctx, at_ms));
     if kill.is_some() {
-        state.kill_shown = Some(kill_shown.unwrap_or_default());
+        state.visible.confirmation = Some(kill_shown.unwrap_or_default());
     }
     draw_footer(
         buf,
@@ -4283,7 +4290,7 @@ fn draw_footer(
         .message
         .as_ref()
         .map(|(text, _, role)| (clean(text), *role));
-    if state.kill.is_some() && state.kill_shown.is_none() {
+    if state.kill.is_some() && state.visible.confirmation.is_none() {
         // The dialog is not on screen, so y cannot confirm.
         keys.push(("any key".into(), "cancel".into(), u8::MAX));
         process = Some(("window too small to confirm a kill".into(), Role::Yellow));
@@ -15071,28 +15078,40 @@ mod tests {
     }
 
     #[test]
-    fn a_key_read_under_the_summary_cannot_edit_the_restored_filter() {
+    fn a_key_read_during_a_resize_cannot_edit_the_restored_filter() {
         let s = demo();
-        let mut state = UiState::new();
-        for c in "/api".chars() {
-            key(&mut state, &s, KeyCode::Char(c));
-        }
-        render(&s, &mut state, 80, 24);
-        render(&s, &mut state, 19, 4);
-        // The outstanding read completes while the window is small. The
-        // next draw finishes before the input loop drains the key.
-        let read = Instant::now();
-        let restored = read + Duration::from_secs(1);
-        let area = Rect::new(0, 0, 80, 24);
-        let mut buf = Buffer::empty(area);
         let ctx = ctx(Palette::Dark, false);
-        draw(&mut buf, area, &s, &mut state, &ctx, NOW);
-        state.presented(restored);
         let q = press(KeyCode::Char('q'));
-        assert_eq!(send_at(&mut state, &s, q, read), InputResult::Ignored);
-        assert_eq!(state.filter, "api");
-        assert_eq!(send_at(&mut state, &s, q, restored), InputResult::Changed);
-        assert_eq!(state.filter, "apiq");
+        for drew_summary in [true, false] {
+            let mut state = UiState::new();
+            for c in "/api".chars() {
+                key(&mut state, &s, KeyCode::Char(c));
+            }
+            render(&s, &mut state, 80, 24);
+            if drew_summary {
+                render(&s, &mut state, 19, 4);
+            } else {
+                // Only the restored size came through.
+                state.resized();
+            }
+            let read = Instant::now();
+            assert_eq!(send_at(&mut state, &s, q, read), InputResult::Ignored);
+
+            // The input loop may drain the key only after the next draw.
+            let restored = read + Duration::from_secs(1);
+            let area = Rect::new(0, 0, 80, 24);
+            let mut buf = Buffer::empty(area);
+            draw(&mut buf, area, &s, &mut state, &ctx, NOW);
+            state.presented(restored);
+            assert_eq!(send_at(&mut state, &s, q, read), InputResult::Ignored);
+            assert_eq!(state.filter, "api");
+
+            // An ordinary refresh must not discard a valid edit in flight.
+            draw(&mut buf, area, &s, &mut state, &ctx, NOW + 100);
+            state.presented(restored + Duration::from_millis(100));
+            assert_eq!(send_at(&mut state, &s, q, restored), InputResult::Changed);
+            assert_eq!(state.filter, "apiq");
+        }
     }
 
     #[test]
@@ -17290,7 +17309,8 @@ mod tests {
 
     fn shown_since(state: &UiState) -> Instant {
         state
-            .kill_shown
+            .visible
+            .confirmation
             .as_ref()
             .and_then(|frame| frame.since)
             .expect("dialog on screen")
@@ -17421,7 +17441,7 @@ mod tests {
         key(&mut state, &s, KeyCode::Char('x'));
         render(&s, &mut state, 80, 24);
         let frame = lines(&render(&s, &mut state, 30, 6));
-        assert!(state.kill_shown.is_none());
+        assert!(state.visible.confirmation.is_none());
         assert!(!frame.iter().any(|line| line.contains("KILL")), "{frame:?}");
         assert!(frame.last().unwrap().contains("window too"), "{frame:?}");
         send_at(&mut state, &s, y, Instant::now() + Duration::from_secs(5));
@@ -17433,14 +17453,14 @@ mod tests {
         let s = demo();
         let y = press(KeyCode::Char('y'));
         for stop in ['x', 'X'] {
-            for signal in [None, Some(Size::new(30, 6)), Some(Size::new(80, 24))] {
+            for signal in [false, true] {
                 let mut state = kill_state(&s, "Garden planner");
                 key(&mut state, &s, KeyCode::Char(stop));
                 render(&s, &mut state, 80, 24);
                 let ready = shown_since(&state) + crate::confirm::DWELL;
-                if let Some(size) = signal {
+                if signal {
                     // The only notification may report the restored size.
-                    state.resized(size);
+                    state.resized();
                 } else {
                     // The key got ahead of the terminal's resize event.
                     state.check_size(Size::new(30, 6));
@@ -17465,9 +17485,8 @@ mod tests {
             assert!(original.contains("Garden planner") && original.contains("9001"));
 
             terminal.backend_mut().resize(19, 4);
-            state.resized(Size::new(19, 4));
             terminal.backend_mut().resize(80, 24);
-            state.resized(Size::new(80, 24));
+            state.resized();
             draw_whole(&mut terminal, &s, &mut state, &ctx, NOW).unwrap();
             assert_eq!(text(terminal.backend().buffer()), original);
             let ready = shown_since(&state) + crate::confirm::DWELL;
@@ -17721,7 +17740,7 @@ mod tests {
         assert_eq!(now.ends_with.total(), offered.ends_with.total());
         assert_ne!(now.ends_with, offered.ends_with);
         state.reconcile(&s, NOW);
-        assert!(state.kill.is_none() && state.kill_shown.is_none());
+        assert!(state.kill.is_none() && state.visible.confirmation.is_none());
         assert!(state.message.unwrap().0.starts_with("kill cancelled"));
     }
 
@@ -17942,7 +17961,7 @@ mod tests {
                 let buf = render(&s, &mut state, w, h);
                 let label = format!("{w}x{h} {stop}");
                 assert_eq!(lines(&buf).len(), h as usize, "{label}");
-                if state.kill_shown.is_some() {
+                if state.visible.confirmation.is_some() {
                     assert_kill_frame(&buf, &label);
                 } else {
                     let frame = text(&buf);
@@ -17958,7 +17977,10 @@ mod tests {
                 let mut state = kill_state(&s, "ttam-ui");
                 key(&mut state, &s, KeyCode::Char('X'));
                 render(&s, &mut state, w, h);
-                assert!(state.kill_shown.is_some(), "40x12 shows the dialog");
+                assert!(
+                    state.visible.confirmation.is_some(),
+                    "40x12 shows the dialog"
+                );
             }
         }
         // A long name takes two lines at most and leaves room for the rest.
@@ -17974,7 +17996,7 @@ mod tests {
         state.selected_id = Some("claude-ttam-ui".into());
         key(&mut state, &long, KeyCode::Char('x'));
         let buf = render(&long, &mut state, 40, 14);
-        assert!(state.kill_shown.is_some(), "{}", text(&buf));
+        assert!(state.visible.confirmation.is_some(), "{}", text(&buf));
         assert_kill_frame(&buf, "40x14 long name");
     }
 }
