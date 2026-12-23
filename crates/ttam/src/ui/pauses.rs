@@ -7,8 +7,14 @@ struct Pause {
     index: usize,
     kind: Shown,
     duration: u64,
-    /// Age at the scan. None while the pause is still in progress.
-    ended: Option<u64>,
+    end: End,
+}
+
+/// Open first, then the most recently observed endings.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum End {
+    Open,
+    Observed { ago: u64, gap: bool },
 }
 
 pub(super) struct List {
@@ -27,7 +33,7 @@ impl List {
             if view.parents_only.contains(&index) {
                 continue;
             }
-            for (kind, from, to, current) in timeline::stretches(&view.s.agents[index], end) {
+            for (kind, from, to, next) in timeline::stretches(&view.s.agents[index], end) {
                 match kind {
                     Shown::Waiting => waits += 1,
                     Shown::Suspended => {}
@@ -37,11 +43,17 @@ impl List {
                     index,
                     kind,
                     duration: to - from,
-                    ended: (!current).then_some(end - to),
+                    end: match next {
+                        None => End::Open,
+                        Some(activity) => End::Observed {
+                            ago: end - to,
+                            gap: activity == Activity::Unknown,
+                        },
+                    },
                 });
             }
         }
-        rows.sort_unstable_by_key(|row| (std::cmp::Reverse(row.duration), row.ended, row.index));
+        rows.sort_unstable_by_key(|row| (std::cmp::Reverse(row.duration), row.end, row.index));
         Self { rows, waits }
     }
 
@@ -82,7 +94,7 @@ impl List {
             return;
         }
         let width = panel_table_width(rect.width) as usize;
-        let table = Table::new(width);
+        let table = Table::new(width, self.rows.iter().map(|row| &view.s.agents[row.index]));
         let (area, win) = scroll_area(
             buf,
             rect,
@@ -100,7 +112,7 @@ impl List {
 
     fn title(&self, width: u16, filtered: bool, t: Theme) -> ScrollTitle {
         let room = panel_table_width(width) as usize;
-        let name = if room >= 34 {
+        let name = if room >= 34 && !filtered {
             "PAUSES · last hour"
         } else {
             "PAUSES 1h"
@@ -109,6 +121,16 @@ impl List {
         add_tab(&mut title, "events", room, t);
         if filtered {
             title.push(seg(" · filtered", t.s(Role::Subtle)));
+        }
+        if self
+            .rows
+            .iter()
+            .any(|row| matches!(row.end, End::Observed { gap: true, .. }))
+        {
+            title.push(seg(" · ? gap", t.s(Role::Dim)));
+        }
+        if self.rows.is_empty() {
+            return fitted_title(title, room);
         }
         let waits = plural(self.waits, "wait", "waits");
         let stops = plural(self.rows.len() - self.waits, "stop", "stops");
@@ -142,12 +164,14 @@ fn fitted_title(mut title: Vec<Seg>, room: usize) -> ScrollTitle {
     ScrollTitle::WithHints(title)
 }
 
-fn elapsed(ms: u64) -> String {
+fn elapsed(ms: u64, width: usize) -> String {
     let seconds = ms / 1_000;
     match seconds {
         0 if ms > 0 => "<1s".into(),
         60..3600 if !seconds.is_multiple_of(60) => {
-            format!("{}m{:02}s", seconds / 60, seconds % 60)
+            // In a five-cell column, 59m59 follows the table's 3h57.
+            let unit = if width == 5 && seconds >= 600 { "" } else { "s" };
+            format!("{}m{:02}{unit}", seconds / 60, seconds % 60)
         }
         _ => state_age(ms),
     }
@@ -171,10 +195,16 @@ struct Table {
 }
 
 impl Table {
-    fn new(width: usize) -> Self {
+    fn new<'a>(width: usize, agents: impl Iterator<Item = &'a Agent>) -> Self {
         // Keep duration, the state mark, end and name at 20 columns.
         // Add fields in order so none disappears as the window grows.
-        let mut free = width.saturating_sub(6 + 1 + 4 + 3);
+        let (mut app, mut pid) = (3, 0);
+        for agent in agents {
+            app = app.max(agent.provider.label().len());
+            pid = pid.max(agent.owner.pid);
+        }
+        let time = if width < 40 { 5 } else { 6 };
+        let mut free = width.saturating_sub(time + 1 + 4 + 3);
         let mut fits = true;
         let mut take = |extra, name| {
             fits &= free >= extra + name;
@@ -187,8 +217,8 @@ impl Table {
         let kind = 1 + take(10, 11);
         let end = 4 + take(3, 12);
         let now = take(10, 14).saturating_sub(1);
-        let app = take(13, 16).saturating_sub(1);
-        let host = take(11, 16).saturating_sub(1);
+        let app = take(app + 1, 16).saturating_sub(1);
+        let host = take(pid.to_string().len().max(8) + 1, 16).saturating_sub(1);
         let mut project = take(15, 18).saturating_sub(1);
         let gap = if project > 0 && free >= 18 + 7 {
             free -= 7;
@@ -197,12 +227,12 @@ impl Table {
             1
         };
         if project > 0 {
-            let extra = free.saturating_sub(19) / 2;
+            let extra = free.saturating_sub(18).div_ceil(2);
             project += extra;
             free -= extra;
         }
         let columns = [
-            (Field::Time, 6),
+            (Field::Time, time),
             (Field::Kind, kind),
             (Field::End, end),
             (Field::Agent, free),
@@ -225,7 +255,7 @@ impl Table {
                 spans.push(Span::raw(" ".repeat(self.gap)));
             }
             let (label, align) = match field {
-                Field::Time => ("TIME", Align::Right),
+                Field::Time => ("TIME↓", Align::Right),
                 Field::Kind => (if width == 1 { "" } else { "PAUSE" }, Align::Left),
                 Field::End => ("END", Align::Right),
                 Field::Agent => ("AGENT", Align::Left),
@@ -236,6 +266,7 @@ impl Table {
             };
             let value = match row {
                 Some(row) => row.cell(field, width, view, ctx),
+                None if matches!(field, Field::Time) => seg(label, t.bold(Role::Accent)),
                 None => seg(label, t.bold(Role::Subtle)),
             };
             spans.extend(fit(vec![value], width, align));
@@ -250,23 +281,25 @@ impl Pause {
         let agent = &view.s.agents[self.index];
         let provider = t.provider_detail(agent.provider);
         match field {
-            Field::Time => seg(elapsed(self.duration), t.bold(self.kind.role())),
+            Field::Time => seg(elapsed(self.duration, width), t.bold(self.kind.role())),
             Field::Kind if width == 1 => seg(self.kind.glyph(), t.s(self.kind.role())),
             Field::Kind => seg(
                 format!("{} {}", self.kind.glyph(), self.kind.label()),
                 t.s(self.kind.role()),
             ),
-            Field::End => match self.ended {
-                Some(ms) => {
-                    let when = if ms < 1_000 {
-                        elapsed(ms)
-                    } else {
-                        state_age(ms)
+            Field::End => match self.end {
+                End::Open => seg("open", t.bold(self.kind.role())),
+                End::Observed { ago, gap } => {
+                    let when = match ago {
+                        1..1_000 => "<1s".into(),
+                        _ => state_age(ago),
                     };
+                    if gap {
+                        return seg(format!("{when}?"), t.s(Role::Dim));
+                    }
                     let ago = if width >= 7 { " ago" } else { "" };
                     seg(format!("{when}{ago}"), t.s(Role::Subtle))
                 }
-                None => seg("open", t.bold(self.kind.role())),
             },
             Field::Agent => {
                 let name = clean(agent.name.trim());

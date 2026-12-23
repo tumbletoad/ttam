@@ -184,7 +184,8 @@ have separate lines even if the agent has gone back to work. `◆` means waiting
 Parents shown only for context stay out.
 
 TIME counts just the part in that hour. END says how long before the last scan the pause ended,
-or `open` if it was still in progress. A gap in coverage breaks a pause into separate observations.
+or `open` if it was still in progress. A time with `?` marks the start of a gap in coverage.
+TTAM cannot tell when that pause ended. A wait seen again after the gap gets a separate line.
 Tab returns to all events. Press `E` or Esc to close either view.
 
 ### Resources

@@ -4005,6 +4005,8 @@ fn draw_footer(
         if let Panel::Resources(order) = state.panel {
             keys.push(("Tab".into(), format!("by {}", order.other().label()), 7));
             keys.push(("?".into(), "help".into(), 8));
+        } else if matches!(state.panel, Panel::Events | Panel::Pauses) {
+            keys.push(("?".into(), "help".into(), 9));
         } else {
             keys.push(("?".into(), "help".into(), u8::MAX));
         }
@@ -13704,6 +13706,7 @@ mod tests {
         let (_, panel) = frame.split_once("PAUSES").expect(&frame);
         let rows: Vec<_> = panel.lines().filter(|l| l.contains("boundary")).collect();
         assert_eq!(rows.len(), 4, "{frame}");
+        assert!(rows[0].contains("56m?") && rows[2].contains("0s ago"), "{frame}");
         for (row, duration) in rows.iter().zip(["4m", "2m09s", "<1s", "0s"]) {
             assert!(row.contains(duration), "{frame}");
         }
