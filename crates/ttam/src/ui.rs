@@ -13654,7 +13654,8 @@ mod tests {
             NOW + 700_000,
         ));
         let (_, panel) = frame.split_once("PAUSES").expect(&frame);
-        let rows: Vec<_> = panel.lines().filter(|l| l.contains("boundary")).collect();
+        let (_, body) = panel.split_once('\n').expect(&frame);
+        let rows: Vec<_> = body.lines().filter(|l| l.contains("boundary")).collect();
         assert_eq!(rows.len(), 4, "{frame}");
         assert!(
             rows[0].contains("56m?") && rows[2].contains("0s ago"),
