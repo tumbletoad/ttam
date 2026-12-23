@@ -177,13 +177,9 @@ impl Process<'_> {
 }
 
 fn processes<'a>(view: &View<'a>) -> Vec<Process<'a>> {
-    let at_ms = view.at_ms.max(view.s.captured_at_ms);
     let mut states = HashMap::<ProcessKey, HostState>::new();
     for (agent, &shown) in view.s.agents.iter().zip(&view.shown) {
-        // A session that was resumed can have gone idle before it started here.
-        let started = agent.started_at_ms.unwrap_or(0);
-        let since = agent.activity_since_ms.map(|since| since.max(started));
-        let lasted = since.map(|since| at_ms.saturating_sub(since));
+        let lasted = lasted(view.s, agent, view.at_ms);
         let state = HostState { shown, lasted };
         states
             .entry(agent.owner)
@@ -298,8 +294,10 @@ impl Table {
         let name_min = 17;
         let recent = if hosts { take(READINGS, name_min) } else { 0 };
         let app = take(app, name_min);
-        // The names that this column would cut say more than it does.
+        // The names that this column would cut say more than it does, so
+        // beside it neither wider gaps nor SHARE's bar cut them either.
         let agents = if hosts { take(AGENTS, 21) } else { 0 };
+        let name_min = if agents > 0 { 21 } else { name_min };
         // Widen gaps only after the last column arrives. Otherwise every
         // added column can pull the previous ones back to the left.
         let last = if hosts { agents } else { app };

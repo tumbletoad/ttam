@@ -750,8 +750,9 @@ fn edges() -> Snapshot {
         }),
     ));
     // STATE's time at each step, beside words of each length, as wide as its
-    // widest, and none beside a state that LAST ACTIVITY dates.
-    let since: [(Activity, u64); 9] = [
+    // widest, and none beside a state that LAST ACTIVITY dates. The last two
+    // were resumed long after their state began.
+    let since: [(Activity, u64); 11] = [
         (Activity::Working, 59_999),
         (Activity::Waiting, 60_000),
         (Activity::Shell, 3_599_999),
@@ -761,6 +762,8 @@ fn edges() -> Snapshot {
         (Activity::Working, 100 * 86_400_000),
         (Activity::Idle, 60_000),
         (Activity::Suspended, 60_000),
+        (Activity::Waiting, 43_200_000),
+        (Activity::Idle, 43_200_000),
     ];
     for (n, (activity, ms)) in since.into_iter().enumerate() {
         rows.push((
@@ -768,6 +771,7 @@ fn edges() -> Snapshot {
             Box::new(move |a, _| {
                 a.activity = activity;
                 a.activity_since_ms = Some(ago(ms));
+                a.started_at_ms = Some(ago(if n < 9 { ms } else { 120_000 }));
             }),
         ));
     }
