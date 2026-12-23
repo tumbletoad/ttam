@@ -911,9 +911,9 @@ fn usage_states() -> Snapshot {
             ),
         ],
     );
-    // One point in 15 minutes gives no forecast.
+    // Two points in 15 minutes give no forecast.
     lagging.windows[3].earlier = Some(EarlierShare {
-        used_percent: 98.0,
+        used_percent: 97.0,
         observed_at_ms: ago(15 * MIN),
     });
     lagging.plan = Some("max".into());

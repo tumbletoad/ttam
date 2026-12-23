@@ -438,8 +438,8 @@ function runsOut(entry, window, atMs) {
   const over = earlier === null ? null : window.observed_at_ms - earlier.observed_at_ms;
   const gained = used - (earlier?.used_percent ?? 0);
   const at = window.observed_at_ms + Math.round(((over ?? usedFor) * (100 - used)) / gained);
-  // A point more in the last hour can be the rounding of next to nothing.
-  if (usedFor < tenth || gained <= (earlier === null ? 0 : 1) || at <= atMs || at >= reset - tenth) return null;
+  // Half of two points more in the last hour can be rounding.
+  if (usedFor < tenth || gained <= (earlier === null ? 0 : 2) || at <= atMs || at >= reset - tenth) return null;
   const scope = scopeOf(window);
   const stops = (/** @type {UsageWindow} */ w) =>
     (scopeOf(w) === null || sameScope(scopeOf(w), scope)) && spent(w, atMs) && (w.resets_at_ms === null || w.resets_at_ms > at);
