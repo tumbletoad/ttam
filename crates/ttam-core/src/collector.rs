@@ -1,7 +1,5 @@
 use crate::live_usage::{Admission, Starts, Working};
-use crate::providers::t3_code::{
-    GRACE, Paused, SURFACE as T3_CODE, T3Code, Thread, Waiting, may_be_hosted,
-};
+use crate::providers::t3_code::{GRACE, Paused, T3Code, Thread, Waiting, may_be_hosted};
 use crate::watch::Subject;
 use crate::{
     homes::{Looks, PassHomes},
@@ -332,7 +330,7 @@ impl Collector {
             self.sign_ins.user_home(),
             &snapshot.agents,
             self.history.parks(),
-            self.history.holds_hosted(&held),
+            self.history.held_threads(&held),
             &processes,
             &mut snapshot.diagnostics,
         );
@@ -479,11 +477,9 @@ struct Seen {
     effort: Option<String>,
     home_id: String,
     owner: ProcessKey,
-    /// The thread of a session row. A subagent or workflow row shares its
-    /// lead's conversation and keeps its own events, so it has none.
+    /// Only a possible T3 Code session row can park or resume a thread.
+    /// Its children and another session in a terminal keep their own events.
     thread: Option<Thread>,
-    /// Whether T3 Code hosts the row.
-    hosted: bool,
 }
 
 impl Seen {
@@ -511,11 +507,46 @@ impl Seen {
 /// delegates.
 struct Parked {
     seen: Seen,
-    thread: Thread,
-    /// The T3 Code process that hosts the thread.
-    host: ProcessKey,
+    /// Keep the delegates that proved the wait. If one disappears because
+    /// its home is uncertain, that alone cannot end the lead.
+    waiting: Waiting,
     /// When T3 Code's state last said that the thread waits or resumes.
     confirmed_ms: u64,
+}
+
+impl Parked {
+    /// What a missing lead's last wait still proves. Only a fresh answer
+    /// renews the handoff. A gap in a related row can postpone an end,
+    /// but must never add a delegate to the visible helper.
+    fn stands(&mut self, waiting: Option<&Waiting>, paused: &Paused, at_ms: u64) -> bool {
+        let last = &mut self.waiting;
+        if paused.unread.contains(&last.thread) {
+            return true;
+        }
+        let runs = paused.hosts.contains(&last.host);
+        if let Some(waiting) = waiting {
+            if waiting != last {
+                last.host = waiting.host;
+                last.delegates.retain(|d| paused.unread.contains(d));
+                last.delegates.extend(waiting.delegates.iter().cloned());
+            }
+        } else if runs && paused.resuming.contains(&last.thread) {
+            if paused.fresh {
+                last.delegates.clear();
+            }
+        } else {
+            if paused.fresh {
+                last.delegates.retain(|d| paused.unread.contains(d));
+            }
+            return runs
+                && (!last.delegates.is_disjoint(&paused.unread)
+                    || at_ms.saturating_sub(self.confirmed_ms) < GRACE.as_millis() as u64);
+        }
+        if paused.fresh {
+            self.confirmed_ms = at_ms;
+        }
+        true
+    }
 }
 
 /// The verified rows of the latest complete pass, and the lifecycle events of
@@ -629,18 +660,13 @@ impl History {
                     effort: a.effort.clone(),
                     home_id: a.home_id.clone(),
                     owner: a.owner,
-                    thread: (a.kind == RowKind::Session)
+                    thread: may_be_hosted(a)
                         .then(|| (a.provider, a.conversation.session_id.clone())),
-                    hosted: a.surface.as_deref() == Some(T3_CODE),
                 };
                 (a.id.clone(), seen)
             })
             .collect();
-        let waits: HashMap<_, _> = paused
-            .waiting
-            .iter()
-            .map(|w| (w.thread.clone(), w.host))
-            .collect();
+        let waits: HashMap<_, _> = paused.waiting.iter().map(|w| (&w.thread, w)).collect();
         let live: HashSet<_> = agents
             .iter()
             .filter(|a| may_be_hosted(a))
@@ -651,12 +677,11 @@ impl History {
             if !current.contains_key(id)
                 && !held.holds(&seen.home_id, seen.owner)
                 && let Some(thread) = &seen.thread
-                && let Some(host) = waits.get(thread)
+                && let Some(&waiting) = waits.get(thread)
             {
                 let parked = Parked {
                     seen: seen.clone(),
-                    thread: thread.clone(),
-                    host: *host,
+                    waiting: waiting.clone(),
                     confirmed_ms: at_ms,
                 };
                 self.parked.insert(id.clone(), parked);
@@ -664,31 +689,17 @@ impl History {
         }
         let mut resumed = HashSet::new();
         let mut ended = Vec::new();
-        let handoff = GRACE.as_millis() as u64;
         self.parked.retain(|id, parked| {
-            let thread = &parked.thread;
-            let runs = paused.hosts.contains(&parked.host);
+            let thread = &parked.waiting.thread;
             if live.contains(thread) {
                 resumed.insert(thread.clone());
                 return false;
             }
-            if paused.unknown {
+            if parked.stands(waits.get(thread).copied(), paused, at_ms) {
                 return true;
             }
-            let confirmed = if let Some(host) = waits.get(thread) {
-                parked.host = *host;
-                true
-            } else {
-                runs && paused.resuming.contains(thread)
-            };
-            if confirmed && paused.fresh {
-                parked.confirmed_ms = at_ms;
-            }
-            if !confirmed && (!runs || at_ms.saturating_sub(parked.confirmed_ms) >= handoff) {
-                ended.push((id.clone(), parked.seen.clone()));
-                return false;
-            }
-            true
+            ended.push((id.clone(), parked.seen.clone()));
+            false
         });
         // A pass dates only a state it saw begin. One in a row that is not
         // new, or that the last passes could not tell or read, may have
@@ -778,12 +789,16 @@ impl History {
         !self.parked.is_empty()
     }
 
-    /// Whether `held` holds a kept or parked row that T3 Code hosts: a pass
-    /// cannot tell then whether its threads wait.
-    pub(crate) fn holds_hosted(&self, held: &Held) -> bool {
+    /// A missing row of a held thread cannot prove that its process ended.
+    fn held_threads(&self, held: &Held) -> HashSet<Thread> {
+        if held.homes.is_empty() && held.processes.is_empty() {
+            return HashSet::new();
+        }
         let kept = self.rows.iter().flatten().map(|(_, seen)| seen);
         kept.chain(self.parked.values().map(|p| &p.seen))
-            .any(|seen| seen.hosted && held.holds(&seen.home_id, seen.owner))
+            .filter(|seen| held.holds(&seen.home_id, seen.owner))
+            .filter_map(|seen| seen.thread.clone())
+            .collect()
     }
 }
 
@@ -940,7 +955,7 @@ fn waiting_helper(
         1 => "T3 Code thread".to_owned(),
         n => format!("{n} T3 Code threads"),
     };
-    let delegates: usize = threads.iter().map(|w| w.delegates).sum();
+    let delegates: usize = threads.iter().map(|w| w.delegates.len()).sum();
     let detail = match delegates {
         1 => "waiting for 1 delegate".to_owned(),
         n => format!("waiting for {n} delegates"),
@@ -951,7 +966,7 @@ fn waiting_helper(
 
 /// The decision on a T3 Code thread that waits for its delegates.
 fn waiting_verdict(thread: &Waiting) -> Verdict {
-    let delegates = match thread.delegates {
+    let delegates = match thread.delegates.len() {
         1 => "1 delegate".to_owned(),
         n => format!("{n} delegates"),
     };
@@ -3725,7 +3740,7 @@ mod tests {
     /// A row that T3 Code hosts, `id` on the process `pid`.
     fn t3_row(id: &str, session: &str, pid: u32, kind: RowKind) -> Agent {
         Agent {
-            surface: Some(T3_CODE.into()),
+            surface: Some(crate::providers::t3_code::SURFACE.into()),
             ..crate::kill::test_support::row(id, session, pid, None, kind)
         }
     }
@@ -3737,13 +3752,13 @@ mod tests {
         let waiting = Waiting {
             thread: thread.clone(),
             host: T3_HOST,
-            delegates: 1,
+            delegates: HashSet::from([(Provider::Claude, "delegate-session".into())]),
         };
         Paused {
             waiting: waits.then_some(waiting).into_iter().collect(),
             resuming: resumes.then_some(thread).into_iter().collect(),
             hosts: HashSet::from([T3_HOST]),
-            unknown: false,
+            unread: HashSet::new(),
             fresh: true,
         }
     }
@@ -3812,8 +3827,21 @@ mod tests {
         history.observe(&opened, 3, false, &none, &waiting);
         let started = (EventKind::Started, terminal.id.clone(), 3);
         assert_eq!(lifecycle(&history), std::slice::from_ref(&started));
-        history.observe(&[terminal, back, delegate.clone()], 4, false, &none, &idle);
+        history.observe(
+            &[terminal.clone(), back, delegate.clone()],
+            4,
+            false,
+            &none,
+            &idle,
+        );
         assert_eq!(lifecycle(&history), [started]);
+
+        // A terminal session in the same conversation cannot take
+        // the place of a T3 Code lead when it closes.
+        let mut history = History::default();
+        history.observe(&opened, 1, false, &none, &idle);
+        history.observe(alone, 2, false, &none, &waiting);
+        assert_eq!(lifecycle(&history), [(EventKind::Ended, terminal.id, 2)]);
 
         let stale = Paused {
             fresh: false,
@@ -3871,15 +3899,45 @@ mod tests {
             homes: HashSet::from([delegate.home_id.clone()]),
             ..Held::default()
         };
-        assert!(history.holds_hosted(&held));
+        let unread = history.held_threads(&held);
+        assert!(unread.contains(&(Provider::Claude, "delegate-session".into())));
         let unknown = Paused {
-            unknown: true,
+            unread,
             ..Paused::default()
         };
         let late = 3 * GRACE.as_millis() as u64;
         history.observe(&[], late, false, &held, &unknown);
         history.observe(&[back, delegate], late + 1, false, &none, &idle);
         assert_eq!(lifecycle(&history), []);
+    }
+
+    #[test]
+    fn a_gap_in_another_thread_cannot_extend_a_finished_handoff() {
+        let lead = t3_row("lead", "lead-session", 30, RowKind::Session);
+        let delegate = t3_row("delegate", "delegate-session", 20, RowKind::Session);
+        let other = t3_row("other", "other-session", 40, RowKind::Session);
+        let all = [lead, delegate, other];
+        let mut history = History::default();
+        let none = Held::default();
+        history.observe(&all, 1, false, &none, &lead_thread(false, false));
+        history.observe(&all[1..], 2, false, &none, &lead_thread(true, false));
+        let held = Held {
+            processes: HashSet::from([all[2].owner]),
+            read: HashSet::from([all[2].home_id.clone()]),
+            ..Held::default()
+        };
+        let idle = Paused {
+            unread: history.held_threads(&held),
+            ..lead_thread(false, false)
+        };
+        let end = 2 + GRACE.as_millis() as u64;
+        history.observe(&all[1..2], end - 1, false, &held, &idle);
+        assert_eq!(lifecycle(&history), []);
+        history.observe(&all[1..2], end, false, &held, &idle);
+        assert_eq!(
+            lifecycle(&history),
+            [(EventKind::Ended, all[0].id.clone(), end)]
+        );
     }
 
     /// The subagent and workflow rows of a waiting thread share its
@@ -3920,7 +3978,7 @@ mod tests {
             Some(home),
             agents,
             history.parks(),
-            history.holds_hosted(held),
+            history.held_threads(held),
             processes,
             &mut Vec::new(),
         );
@@ -4043,7 +4101,11 @@ mod tests {
             pass(&all[1..2], Some(&all[2]), 3),
             ["T3 Code thread · waiting for 1 delegate"]
         );
-        assert!(pass(&all, None, 4).is_empty());
+        // Lose only the delegate past the handoff. The lead neither
+        // counts as a helper without a verified delegate nor ends.
+        let late = 3 + GRACE.as_millis() as u64;
+        assert!(pass(&all[2..], Some(&all[1]), late).is_empty());
+        assert!(pass(&all, None, late + 1).is_empty());
     }
 
     /// The threads a T3 Code process hosts are one helper of it, with its
@@ -4070,7 +4132,9 @@ mod tests {
         let thread = |session: &str, delegates| Waiting {
             thread: (Provider::Claude, session.into()),
             host: host.key,
-            delegates,
+            delegates: (0..delegates)
+                .map(|i| (Provider::Claude, format!("{session}-{i}")))
+                .collect(),
         };
         let mut snapshot = Snapshot::empty();
         hosts(

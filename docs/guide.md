@@ -232,8 +232,12 @@ T3 Code process that ran its delegates runs. Otherwise, or when the thread was a
 a thread with no row of its own ends. `explain` lists each waiting thread.
 
 T3 Code writes its state often, so a read can find it changing. Then the last answer stands for up
-to 30 seconds while the same T3 Code process runs, with a coverage note. A pass that could not read
-a session T3 Code hosts shows no waiting thread and ends none.
+to 30 seconds while the same T3 Code process runs, with a coverage note.
+
+If a previous row disappears because TTAM cannot read or identify its home, it counts neither
+as a waiting thread nor as a running delegate. A thread already waiting for it keeps its place
+in the event history while the host runs. Other threads can still wait for their own verified
+delegates.
 
 Known limits:
 
@@ -242,11 +246,10 @@ Known limits:
 - A delegate that itself waits for delegates has no row, so it does not count.
 - A turn that T3 Code never finishes keeps a waiting thread from ending until it does or T3 Code
   exits.
-- A thread whose process ends in a pass that could not read a session T3 Code hosts ends, and its
-  next turn's row starts.
 - A thread that was waiting when TTAM started has a `started` event at its next turn.
-- A thread whose process ends and whose last delegate finishes between two passes ends, and its
-  next turn's row starts: no pass saw it wait. At a long interval this is more likely.
+- When a thread's process ends and no pass sees it wait, its row ends and its next turn's row
+  starts. The last delegate might finish between passes or its home might be unreadable then.
+  At a long interval this is more likely.
 - T3 Code's process is observed on Windows and macOS; on Linux its name may not be recognised, and
   the row then ends, with a coverage note.
 

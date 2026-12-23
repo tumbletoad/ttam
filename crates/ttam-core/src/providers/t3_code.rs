@@ -29,9 +29,9 @@ pub(crate) struct Paused {
     pub resuming: HashSet<Thread>,
     /// The T3 Code processes of the pass.
     pub hosts: HashSet<ProcessKey>,
-    /// The pass cannot tell about a row that T3 Code hosts, so what was
-    /// decided of its threads before stands, and none is a helper.
-    pub unknown: bool,
+    /// Sessions whose rows might be absent only because their homes
+    /// could not be read or identified.
+    pub unread: HashSet<Thread>,
     /// The answer is this pass's own read, not the last one standing in for
     /// a read that failed: only a fresh answer renews a parked row.
     pub fresh: bool,
@@ -50,8 +50,8 @@ pub(crate) struct Waiting {
     pub thread: Thread,
     /// The T3 Code process that runs the delegates' processes.
     pub host: ProcessKey,
-    /// How many of its delegates have a row.
-    pub delegates: usize,
+    /// The delegates that have a row.
+    pub delegates: HashSet<Thread>,
 }
 
 /// A turn under way in an open thread, and the open thread that started it
@@ -96,13 +96,12 @@ impl T3Code {
     /// The paused threads of this pass. T3 Code's database is read only
     /// while a row that T3 Code hosts is live or `parked`: a waiting thread
     /// needs a delegate that has a row, and a parked one may be resuming.
-    /// An `unknown` pass decides nothing.
     pub(crate) fn paused(
         &mut self,
         user_home: Option<&Path>,
         agents: &[Agent],
         parked: bool,
-        unknown: bool,
+        mut unread: HashSet<Thread>,
         processes: &[ProcessInfo],
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Paused {
@@ -111,18 +110,24 @@ impl T3Code {
             .filter(|p| crate::platform::is_t3_code(p))
             .map(|p| p.key)
             .collect();
-        let none = |hosts| Paused {
+        let none = |hosts, unread| Paused {
             hosts,
-            unknown,
+            unread,
             ..Paused::default()
         };
-        if unknown {
-            return none(hosts);
+        // A partial home can still have verified rows. A current row
+        // takes precedence over uncertainty about a previous one.
+        if !unread.is_empty() {
+            for a in agents.iter().filter(|a| may_be_hosted(a)) {
+                unread.remove(&(a.provider, a.conversation.session_id.clone()));
+            }
         }
         let hosted = parked || agents.iter().any(|a| a.surface.as_deref() == Some(SURFACE));
         let Some(path) = user_home.map(database_path).filter(|_| hosted) else {
-            self.last = None;
-            return none(hosts);
+            if unread.is_empty() {
+                self.last = None;
+            }
+            return none(hosts, unread);
         };
         let read = crate::watch::reading(crate::watch::Subject::File(&path), || {
             if !path.is_file() {
@@ -169,9 +174,9 @@ impl T3Code {
             }
         }
         let Some(last) = &mut self.last else {
-            return none(hosts);
+            return none(hosts, unread);
         };
-        let (mut paused, unhosted) = decide(&last.turns, agents, processes);
+        let (mut paused, unhosted) = decide(&last.turns, agents, processes, unread);
         if fresh {
             last.hosts = paused.waiting.iter().map(|w| w.host).collect();
         }
@@ -203,6 +208,7 @@ pub(crate) fn decide(
     turns: &[Turn],
     agents: &[Agent],
     processes: &[ProcessInfo],
+    unread: HashSet<Thread>,
 ) -> (Paused, bool) {
     let rows: HashMap<(Provider, &str), ProcessKey> = agents
         .iter()
@@ -218,6 +224,7 @@ pub(crate) fn decide(
         if let Some(lead) = &turn.lead
             && let Some(owner) = row(&turn.thread)
             && row(lead).is_none()
+            && !unread.contains(lead)
         {
             leads.entry(lead).or_default().insert(&turn.thread, owner);
         }
@@ -233,19 +240,20 @@ pub(crate) fn decide(
             Some(Waiting {
                 thread: thread.clone(),
                 host: host?,
-                delegates: delegates.len(),
+                delegates: delegates.into_keys().cloned().collect(),
             })
         })
         .collect();
     waiting.sort_by(|a, b| a.thread.1.cmp(&b.thread.1));
     let resuming = turns
         .iter()
-        .filter(|turn| row(&turn.thread).is_none())
+        .filter(|turn| row(&turn.thread).is_none() && !unread.contains(&turn.thread))
         .map(|turn| turn.thread.clone())
         .collect();
     let paused = Paused {
         waiting,
         resuming,
+        unread,
         ..Paused::default()
     };
     (paused, unhosted)
@@ -461,13 +469,18 @@ pub(crate) mod tests {
         let delegate = row("delegate", cli.key);
         let processes = [t3.clone(), cli.clone()];
         let waiting = |agents: &[Agent], processes: &[ProcessInfo]| {
-            let (paused, unhosted) = decide(std::slice::from_ref(&turn), agents, processes);
+            let (paused, unhosted) = decide(
+                std::slice::from_ref(&turn),
+                agents,
+                processes,
+                HashSet::new(),
+            );
             (paused.waiting, unhosted)
         };
         let expected = Waiting {
             thread: lead,
             host: t3.key,
-            delegates: 1,
+            delegates: HashSet::from([turn.thread.clone()]),
         };
         let alone = std::slice::from_ref(&delegate);
         assert_eq!(waiting(alone, &processes), (vec![expected.clone()], false));
@@ -530,7 +543,7 @@ pub(crate) mod tests {
                 started: 2,
             },
         );
-        let (paused, _) = decide(&turns, &[running], &[]);
+        let (paused, _) = decide(&turns, &[running], &[], HashSet::new());
         assert_eq!(
             paused.resuming,
             HashSet::from([thread(Provider::Claude, "starting")])
@@ -552,20 +565,26 @@ pub(crate) mod tests {
         };
         let processes = [t3.clone(), cli.clone()];
         let mut state = T3Code::default();
-        let pass =
-            |state: &mut T3Code, agents: &[Agent], parked, unknown, processes: &[ProcessInfo]| {
-                let mut diagnostics = Vec::new();
-                let paused = state.paused(
-                    Some(home.path()),
-                    agents,
+        let pass = |state: &mut T3Code,
+                    agents: &[Agent],
                     parked,
-                    unknown,
-                    processes,
-                    &mut diagnostics,
-                );
-                let leads: Vec<_> = paused.waiting.into_iter().map(|w| w.thread.1).collect();
-                (leads, paused.resuming.len(), diagnostics.len())
-            };
+                    lead_unread: bool,
+                    processes: &[ProcessInfo]| {
+            let mut diagnostics = Vec::new();
+            let paused = state.paused(
+                Some(home.path()),
+                agents,
+                parked,
+                lead_unread
+                    .then(|| thread(Provider::Claude, "lead-session"))
+                    .into_iter()
+                    .collect(),
+                processes,
+                &mut diagnostics,
+            );
+            let leads: Vec<_> = paused.waiting.into_iter().map(|w| w.thread.1).collect();
+            (leads, paused.resuming.len(), diagnostics.len())
+        };
         let lead = || vec![String::from("lead-session")];
         let hosted = std::slice::from_ref(&hosted);
         // No row that T3 Code hosts, none parked: nothing is read.
@@ -585,10 +604,11 @@ pub(crate) mod tests {
             pass(&mut state, hosted, false, false, &processes),
             (lead(), 4, 0)
         );
-        // A pass that cannot tell decides nothing and keeps the answer.
+        // A missing lead that may still have a row is not a helper.
+        // That leaves the other threads' turns in view.
         assert_eq!(
             pass(&mut state, hosted, false, true, &processes),
-            (vec![], 0, 0)
+            (vec![], 4, 0)
         );
         // A read that fails leaves the last answer, with a note.
         database::fixture(&path)
