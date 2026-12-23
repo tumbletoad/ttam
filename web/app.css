@@ -756,6 +756,17 @@ summary:focus-visible {
   width: 12ch;
 }
 
+/* As in AGENTS, a long path keeps its end. */
+#pauses td.p-project {
+  direction: rtl;
+  text-align: left;
+}
+
+#pauses td.p-project > * {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
 /* As in the terminal, the project goes first and then the column before it,
    so that the name keeps 16 cells, and the word beside the mark goes last. */
 @container pauses (width < 104ch) {
