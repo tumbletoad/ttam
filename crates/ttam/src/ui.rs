@@ -13769,6 +13769,23 @@ mod tests {
     }
 
     #[test]
+    fn events_keep_both_shortcuts_when_the_whole_list_fits() {
+        for (count, height) in [(1, 12), (3, 12), (8, 24), (22, 40)] {
+            let mut s = demo();
+            s.events.truncate(count);
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char('E'));
+            for width in [24, 26, 27, 28, 32, 35, 36, 37, 40, 60] {
+                let frame = text(&render(&s, &mut state, width, height));
+                assert!(
+                    frame.contains("Tab pauses") && frame.contains("E closes"),
+                    "{frame}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn events_keep_the_switch_clear_of_counts_and_page_ranges() {
         let s = demo();
         let mut state = UiState::new();
