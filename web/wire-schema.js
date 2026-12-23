@@ -184,6 +184,21 @@ export const documents = {
           }
         ]
       },
+      "Stretch": {
+        "type": "object",
+        "required": [
+          "activity",
+          "since_ms"
+        ],
+        "properties": {
+          "activity": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Activity"
+          },
+          "since_ms": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/SafeUInt"
+          }
+        }
+      },
       "Severity": {
         "anyOf": [
           {
@@ -375,6 +390,7 @@ export const documents = {
           "activity",
           "activity_source",
           "activity_since_ms",
+          "timeline",
           "evidence",
           "project",
           "surface",
@@ -451,6 +467,13 @@ export const documents = {
           },
           "activity_since_ms": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableSafeUInt"
+          },
+          "timeline": {
+            "type": "array",
+            "items": {
+              "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Stretch"
+            },
+            "maxItems": 100
           },
           "evidence": {
             "type": "string"
@@ -640,7 +663,8 @@ export const documents = {
           "window_minutes",
           "resets_at_ms",
           "limited",
-          "observed_at_ms"
+          "observed_at_ms",
+          "earlier"
         ],
         "properties": {
           "scope": {
@@ -667,6 +691,31 @@ export const documents = {
           },
           "limited": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableString"
+          },
+          "observed_at_ms": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/SafeUInt"
+          },
+          "earlier": {
+            "anyOf": [
+              {
+                "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/EarlierShare"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "EarlierShare": {
+        "type": "object",
+        "required": [
+          "used_percent",
+          "observed_at_ms"
+        ],
+        "properties": {
+          "used_percent": {
+            "type": "number"
           },
           "observed_at_ms": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/SafeUInt"
@@ -794,6 +843,7 @@ export const documents = {
           "live",
           "refreshing",
           "limited",
+          "limit_from_window",
           "credits",
           "error",
           "retry_at_ms",
@@ -810,6 +860,9 @@ export const documents = {
           },
           "limited": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableString"
+          },
+          "limit_from_window": {
+            "type": "boolean"
           },
           "credits": {
             "anyOf": [
@@ -1336,6 +1389,7 @@ export const refs = {
   "RowKind": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/RowKind",
   "Liveness": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Liveness",
   "Activity": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Activity",
+  "Stretch": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Stretch",
   "Severity": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Severity",
   "WindowKind": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/WindowKind",
   "EventKind": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/EventKind",
@@ -1349,6 +1403,7 @@ export const refs = {
   "Diagnostic": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Diagnostic",
   "Event": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Event",
   "UsageWindow": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/UsageWindow",
+  "EarlierShare": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/EarlierShare",
   "AccountUsage": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/AccountUsage",
   "ResetCredits": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/ResetCredits",
   "Resets": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Resets",

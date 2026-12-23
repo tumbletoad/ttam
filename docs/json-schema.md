@@ -44,8 +44,8 @@ TTAM's machine-readable output is its wire contract. This page is its field refe
 - Consumers ignore fields they do not know, and treat an enum value they do not know as unknown.
   The published schemas allow both. Every enum below is an open set.
 - Every field listed here is always present. A value that is unknown is `null`, never omitted.
-- Array order carries no meaning unless stated. `events` is newest first; `cpu_history` is oldest
-  first.
+- Array order carries no meaning unless stated. `events` is newest first; `cpu_history` and
+  `timeline` are oldest first.
 - Timestamps named `*_ms` are Unix epoch milliseconds (UTC).
 
 ## Numbers
@@ -234,6 +234,9 @@ A home that is not `true` is not read in that pass.
 
 - While it is `null`, the rows last seen in it, and those of a process that such a home could also
   hold, are not in `agents` and get no `ended` event.
+- Even with `present` true, an incomplete Claude Code registration scan can leave a running
+  process's home uncertain. Its row also leaves `agents` without an `ended` event while its
+  last home remains present.
 - When it is read again, a row that is still there gets no second `started` event, and one that is
   gone gets its `ended` event then.
 - A pass that adds no events, as after a rest of more than a minute (see `events`), tells none of
@@ -258,6 +261,7 @@ A home that is not `true` is not read in that pass.
 | `activity` | `working`, `idle`, `waiting`, `shell`, `suspended`, `unknown` | Latest persisted activity. `working` means a turn is in progress, not that tokens are being generated now. |
 | `activity_source` | string | Where `activity` came from. |
 | `activity_since_ms` | integer or null | When the present `activity` began (see below). |
+| `timeline` | Stretch[] | What the row did in the last hour, oldest first (see below). |
 | `evidence` | string | Why the row is shown. |
 | `project` | string or null | Working directory, without the Windows `\\?\` prefix (`\\?\UNC\server\share` becomes `\\server\share`). |
 | `surface` | string or null | Where the session runs (see below). null when no evidence names it. An open set. |
@@ -280,9 +284,19 @@ conversation of its own.
 registration's status, the start or end of a Codex or Grok turn, or a Grok approval request or your
 answer to it. Without one it is the `captured_at_ms` of the collection in which TTAM saw that
 `activity` begin, and null where it can have begun unseen: in a row that was already there, after
-`unknown`, and after a minute in which TTAM made no collection or could not read the row's home. An
-`activity` that ends and begins again between two collections goes on without a break. It is null
-for `unknown`.
+`unknown`, and after a minute in which TTAM made no collection or could not read or identify the
+row's home. An `activity` that ends and begins again between two collections goes on without a
+break. It is null for `unknown`.
+
+**`timeline`** holds stretches of `activity` and `since_ms`. Each lasts until the next one begins,
+and the last one is the row's present `activity`. The first begins where TTAM first saw the row, or
+where the provider dates the activity it then had, though not before `started_at_ms`, so it can be
+older than the hour. More than a minute in which TTAM made no collection or could not read the row's
+home is `unknown`, and so is the time in which a T3 Code thread that waited for its delegates had no
+process. A later date of the provider's can only shorten such time, or place a change between two
+collections: it never alters what a collection read. So the last stretch can begin after
+`activity_since_ms`, where that is the start of a turn that has stopped or waited since. A row has at
+most 100 stretches: the oldest go first. The first collection of a run gives one.
 
 **`surface`** by provider:
 
@@ -462,9 +476,8 @@ own models or by other models, a product of a Grok plan, or an extra Codex bucke
 - Where several records of the account report it, the window listed is the newest record's, and of
   two records of one time the one read last; it is listed with its own `observed_at_ms`, so it can
   show a lower share than an older record did.
-- A newer record at a share no lower, read before the older record's `resets_at_ms` has passed,
-  reports the same window and keeps the older record's `resets_at_ms` and `limited` where it gives
-  none.
+- A newer record at a share no lower, read before the older record's window has ended, reports
+  the same window. It keeps the older record's `resets_at_ms` and `limited` where it gives none.
 
 **End.** A window has ended once its reset has passed, or without a reset time once its length has
 passed since it was read.
@@ -496,11 +509,18 @@ Without a length the kind comes from what the provider calls the window.
 | `resets_at_ms` | integer or null | When the window resets, when the provider says. A past value means the reading is from an earlier window. |
 | `limited` | string or null | Why this window blocks usage, when the provider says so (see below). The account's own reached limit is `status.limited`. |
 | `observed_at_ms` | integer | When this window was read. Can be older than the account's `observed_at_ms` (see below). |
+| `earlier` | object or null | An earlier reading of the same window, with its own `used_percent` and `observed_at_ms` (see below). |
 
-- **`limited`**: Codex marks a whole extra bucket, so each of its windows carries the mark. A
-  reason the provider gives for the whole account that names this window's period, such as
-  Claude's `weekly_limit` for its weekly window, is this window's, so it ends with the window's
-  cycle.
+- **`earlier`**: the oldest reading of the last hour that this TTAM took of the window, 15 minutes or
+  more before `observed_at_ms`, so the two say how fast the window fills now. null when it took none
+  such: in one-shot output, after a reset, and for a sign-in that names no account. Two readings are
+  of one window when both name the same length and the same reset, to a minute, and were taken
+  within it, so without `resets_at_ms` there is none.
+  Two sources can round one share differently, so its share can be up to one point above the
+  window's.
+- **`limited`**: Codex marks a whole extra bucket, so each of its windows carries the mark. When
+  the same provider record gives a reason for the account and the account-wide window it names,
+  such as Claude's `weekly_limit` and its weekly window, the reason ends with that window.
 - **`observed_at_ms`**: for example, the Claude status line updates only the account-wide windows,
   so scoped windows keep the time of the cache or query they came from. A passive Codex bucket
   keeps the time of its own newest rollout record.
@@ -512,6 +532,7 @@ Without a length the kind comes from what the provider calls the window.
 | `live` | boolean | See below. |
 | `refreshing` | boolean | A live query is running. |
 | `limited` | string or null | Which limit is reached (see below). |
+| `limit_from_window` | boolean | True when `limited` repeats an account-wide window's reason. False for an independent account restriction or no limit. |
 | `credits` | Credits or null | Credit balance. |
 | `error` | string or null | Why the latest live query failed, or why the home, its sign-in or its account could not be read, which needs no query (see below). |
 | `retry_at_ms` | integer or null | The earliest moment TTAM may ask the home again after a refusal (see below). |
@@ -535,8 +556,11 @@ reading that `error` says at once.
   `overridden_by_settings` the entry has no reading at all, so `live` is false.
 - The same for every provider, with live queries or without.
 
-**`limited`**: the provider's reason for the whole account where it names no window the same record
-reports, else the `limited` of an account-wide window listed that still runs.
+**`limited`** gives the provider's reason for the whole account where it names no window the same
+record reports. Otherwise it repeats the reason of an account-wide window that still runs, if
+any. When `limit_from_window` is true, use the windows' reasons and reset times as time passes.
+An independent restriction can have the same wording and outlast the window. The account's
+`observed_at_ms` can come from an older window.
 
 **`error`**: a reading shown beside it is from an earlier query or a cache. Said only while the
 reading is not live.

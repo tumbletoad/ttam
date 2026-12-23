@@ -3,7 +3,7 @@
  │ STATE         AGENT                  CONTEXT      LAST │ 
  │ ────────────────────────────────────────────────────── │ 
  │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 
- │ ○ idle        dev-72                 ↳ 3812          — │ 
+ │ ◆ waiting     dev-72                 ↳ 3812          — │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent          │ 
  │ ? unknown     Old migration plan         —          1d │ 
  │ ○ idle        Debug Bluetooth pai…     50k  12%   3h57 │ 
@@ -11,10 +11,10 @@
  │ ⠦ working     └─ explorer · Map e…     33k   8%     4s │ 
  │ ❯ shell       Release checklist       372k  93%     1s │ 
  │ ▍CODEX · codex-personal     ✗ week 100%  ● 1m          │ 
- │ ◆ waiting     Garden planner           80k    ?    50m │ 
- │ ▍ANTIGRAVITY               week ·…  30%  ● 0m          │ 
+ │ ○ idle        Garden planner           80k    ?    50m │ 
+ │ ▍ANTIGRAVITY              wk·Gemi…  30%  ● 0m          │ 
  │ ○ idle        Fix the flaky uploa…     58k    ?     6m │ 
  │ ⠸ working     Port the tile cache…     96k    ?    12s │ 
  │›⠧ working     └─ Reviewer · Revie…     32k    ?     2s │ 
- ╰───────────────────────────────────────── 9–21 of 21 ↑ ─╯ 
+ ╰────────────── t timeline · R resources · 9–21 of 21 ↑ ─╯ 
  q quit  ? help  DETAILS does not fit at this height · Ent… 

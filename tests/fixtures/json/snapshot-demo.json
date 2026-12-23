@@ -63,6 +63,44 @@
       "activity": "working",
       "activity_source": "persisted session registration status",
       "activity_since_ms": 1794384240000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794382200000
+        },
+        {
+          "activity": "waiting",
+          "since_ms": 1794382680000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794382980000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383160000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383340000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383700000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383760000
+        },
+        {
+          "activity": "waiting",
+          "since_ms": 1794383940000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384240000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Projects/ttam",
       "surface": "t3-code",
@@ -116,6 +154,12 @@
       "activity": "working",
       "activity_source": "provider-reported subagent transcript",
       "activity_since_ms": 1794385200000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385200000
+        }
+      ],
       "evidence": "provider subagent metadata under a verified parent (synthetic)",
       "project": "~/Projects/ttam",
       "surface": null,
@@ -169,6 +213,12 @@
       "activity": "working",
       "activity_source": "provider-reported subagent transcript",
       "activity_since_ms": 1794385560000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385560000
+        }
+      ],
       "evidence": "provider subagent metadata under a verified parent (synthetic)",
       "project": "~/Projects/ttam",
       "surface": null,
@@ -221,7 +271,13 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "provider-reported subagent transcript",
-      "activity_since_ms": null,
+      "activity_since_ms": 1794384300000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794384300000
+        }
+      ],
       "evidence": "provider subagent metadata under a verified parent (synthetic)",
       "project": "~/Projects/ttam",
       "surface": null,
@@ -276,6 +332,12 @@
       "activity": "idle",
       "activity_source": "persisted session registration status",
       "activity_since_ms": 1794342600000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794342600000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev",
       "surface": "cli",
@@ -330,6 +392,40 @@
       "activity": "waiting",
       "activity_source": "persisted session registration status",
       "activity_since_ms": 1794385080000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794383100000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383460000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383520000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384000000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384420000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384600000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384780000
+        },
+        {
+          "activity": "waiting",
+          "since_ms": 1794385080000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev/Bookstore/docs/sdk/reference",
       "surface": "sdk-ts",
@@ -383,6 +479,12 @@
       "activity": "suspended",
       "activity_source": "process stopped (SIGSTOP)",
       "activity_since_ms": 1794378600000,
+      "timeline": [
+        {
+          "activity": "suspended",
+          "since_ms": 1794378600000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/notes",
       "surface": "cli",
@@ -436,9 +538,19 @@
         "pid": 3812,
         "started": "10812"
       },
-      "activity": "idle",
+      "activity": "waiting",
       "activity_source": "persisted session registration status",
-      "activity_since_ms": 1794384000000,
+      "activity_since_ms": 1794384120000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794384000000
+        },
+        {
+          "activity": "waiting",
+          "since_ms": 1794384120000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev",
       "surface": "cli",
@@ -490,9 +602,19 @@
         "started": "16001"
       },
       "shared_with": null,
-      "activity": "waiting",
-      "activity_source": "rollout approval request",
+      "activity": "idle",
+      "activity_source": "rollout turn events",
       "activity_since_ms": 1794382800000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794382200000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794382800000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Projects/garden",
       "surface": "cli",
@@ -546,6 +668,48 @@
       "activity": "working",
       "activity_source": "rollout turn events",
       "activity_since_ms": 1794385260000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794382200000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794382320000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383040000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383220000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383520000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383880000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384360000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384540000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384840000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794385260000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev/api",
       "surface": "t3-code",
@@ -599,6 +763,12 @@
       "activity": "working",
       "activity_source": "rollout turn events",
       "activity_since_ms": 1794385500000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385500000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev/api",
       "surface": "t3-code",
@@ -652,6 +822,12 @@
       "activity": "idle",
       "activity_source": "rollout turn events",
       "activity_since_ms": 1794371580000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794371580000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev/firmware",
       "surface": "cli",
@@ -705,6 +881,16 @@
       "activity": "shell",
       "activity_source": "rollout user shell command",
       "activity_since_ms": 1794385620000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385380000
+        },
+        {
+          "activity": "shell",
+          "since_ms": 1794385620000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev/release",
       "surface": "exec",
@@ -758,6 +944,12 @@
       "activity": "unknown",
       "activity_source": "exact live owner; turn state unavailable",
       "activity_since_ms": null,
+      "timeline": [
+        {
+          "activity": "unknown",
+          "since_ms": 1794382200000
+        }
+      ],
       "evidence": "exact process start identity and session registration (synthetic)",
       "project": "~/Dev/api",
       "surface": "app-server",
@@ -812,6 +1004,64 @@
       "activity": "idle",
       "activity_source": "agy summary status \"CASCADE_RUN_STATUS_IDLE\", not_fully_idle 0, killed 0; newest step done",
       "activity_since_ms": 1794385440000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794382200000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794382320000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794382500000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794382800000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794382860000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383280000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383400000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383820000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384120000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384300000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384420000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384600000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384840000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794385440000
+        }
+      ],
       "evidence": "open presence lock and exact process start identity (synthetic)",
       "project": "~/Dev/uploader",
       "surface": "cli",
@@ -865,6 +1115,48 @@
       "activity": "working",
       "activity_source": "agy's newest step is running",
       "activity_since_ms": 1794385560000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794382200000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794382560000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383160000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383340000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383580000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383820000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384600000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794384900000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794385320000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794385560000
+        }
+      ],
       "evidence": "open conversation database and exact process start identity (synthetic)",
       "project": "~/Projects/atlas",
       "surface": "t3-code",
@@ -919,6 +1211,12 @@
       "activity": "working",
       "activity_source": "agy's newest step, a run_command call, is running",
       "activity_since_ms": 1794385620000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385620000
+        }
+      ],
       "evidence": "open conversation database and exact process start identity (synthetic)",
       "project": "~/Projects/atlas",
       "surface": "t3-code",
@@ -1199,16 +1497,6 @@
   ],
   "events": [
     {
-      "at_ms": 1794385799000,
-      "message": "Observed scan fixtures",
-      "kind": "started",
-      "provider": "claude",
-      "label": "scan fixtures",
-      "row_id": "claude-ttam-ui-scout",
-      "model": "claude-haiku-5-5",
-      "effort": "low"
-    },
-    {
       "at_ms": 1794385620000,
       "message": "Observed Review the cache eviction",
       "kind": "started",
@@ -1220,13 +1508,23 @@
     },
     {
       "at_ms": 1794385560000,
-      "message": "Observed Audit renderer parity",
+      "message": "Observed scan fixtures",
       "kind": "started",
       "provider": "claude",
-      "label": "Audit renderer parity",
-      "row_id": "claude-ttam-ui-explore",
-      "model": "claude-opus-5-5",
-      "effort": "high"
+      "label": "scan fixtures",
+      "row_id": "claude-ttam-ui-scout",
+      "model": "claude-haiku-5-5",
+      "effort": "low"
+    },
+    {
+      "at_ms": 1794385500000,
+      "message": "Observed Map endpoints",
+      "kind": "started",
+      "provider": "codex",
+      "label": "Map endpoints",
+      "row_id": "codex-work-api-explorer",
+      "model": "gpt-6.1-sol",
+      "effort": "medium"
     },
     {
       "at_ms": 1794385380000,
@@ -1249,6 +1547,16 @@
       "effort": null
     },
     {
+      "at_ms": 1794385200000,
+      "message": "Observed Audit renderer parity",
+      "kind": "started",
+      "provider": "claude",
+      "label": "Audit renderer parity",
+      "row_id": "claude-ttam-ui-explore",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
       "at_ms": 1794385080000,
       "message": "sdk-docs-6f: waiting",
       "kind": "state",
@@ -1269,24 +1577,104 @@
       "effort": "medium"
     },
     {
+      "at_ms": 1794384300000,
+      "message": "Observed Check resize behaviour",
+      "kind": "started",
+      "provider": "claude",
+      "label": "Check resize behaviour",
+      "row_id": "claude-ttam-ui-general",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
+      "at_ms": 1794384120000,
+      "message": "dev-72: waiting",
+      "kind": "state",
+      "provider": "claude",
+      "label": "dev-72",
+      "row_id": "claude-dev-72-reader",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
       "at_ms": 1794384000000,
       "message": "Observed dev-72",
       "kind": "started",
       "provider": "claude",
       "label": "dev-72",
-      "row_id": "claude-dev-72",
+      "row_id": "claude-dev-72-reader",
       "model": "claude-opus-5-5",
       "effort": "high"
     },
     {
-      "at_ms": 1794382800000,
-      "message": "Garden planner: waiting",
+      "at_ms": 1794383940000,
+      "message": "ttam-ui: waiting",
       "kind": "state",
+      "provider": "claude",
+      "label": "ttam-ui",
+      "row_id": "claude-ttam-ui",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
+      "at_ms": 1794383100000,
+      "message": "Observed sdk-docs-6f",
+      "kind": "started",
+      "provider": "claude",
+      "label": "sdk-docs-6f",
+      "row_id": "claude-sdk-docs",
+      "model": "claude-sonnet-5-5",
+      "effort": "medium"
+    },
+    {
+      "at_ms": 1794382680000,
+      "message": "ttam-ui: waiting",
+      "kind": "state",
+      "provider": "claude",
+      "label": "ttam-ui",
+      "row_id": "claude-ttam-ui",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
+      "at_ms": 1794381480000,
+      "message": "Observed ttam-ui",
+      "kind": "started",
+      "provider": "claude",
+      "label": "ttam-ui",
+      "row_id": "claude-ttam-ui",
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    {
+      "at_ms": 1794381000000,
+      "message": "Observed Garden planner",
+      "kind": "started",
       "provider": "codex",
       "label": "Garden planner",
       "row_id": "codex-personal-garden",
       "model": "gpt-6.1",
       "effort": "medium"
+    },
+    {
+      "at_ms": 1794380400000,
+      "message": "Observed API documentation",
+      "kind": "started",
+      "provider": "codex",
+      "label": "API documentation",
+      "row_id": "codex-work-api",
+      "model": "gpt-6.1-sol",
+      "effort": "high"
+    },
+    {
+      "at_ms": 1794378600000,
+      "message": "notes: suspended",
+      "kind": "state",
+      "provider": "claude",
+      "label": "notes",
+      "row_id": "claude-notes",
+      "model": "claude-haiku-5-5",
+      "effort": "low"
     },
     {
       "at_ms": 1794377520000,
@@ -1297,6 +1685,36 @@
       "row_id": null,
       "model": "gpt-6.1-sol",
       "effort": "high"
+    },
+    {
+      "at_ms": 1794376800000,
+      "message": "Observed notes",
+      "kind": "started",
+      "provider": "claude",
+      "label": "notes",
+      "row_id": "claude-notes",
+      "model": "claude-haiku-5-5",
+      "effort": "low"
+    },
+    {
+      "at_ms": 1794376200000,
+      "message": "Observed Fix the flaky upload test",
+      "kind": "started",
+      "provider": "antigravity",
+      "label": "Fix the flaky upload test",
+      "row_id": "agy-uploader",
+      "model": "gemini-4-pro",
+      "effort": null
+    },
+    {
+      "at_ms": 1794370800000,
+      "message": "Observed Debug Bluetooth pairing",
+      "kind": "started",
+      "provider": "codex",
+      "label": "Debug Bluetooth pairing",
+      "row_id": "codex-work-bluetooth",
+      "model": "gpt-6.1-sol",
+      "effort": "xhigh"
     }
   ],
   "account_usage": [
@@ -1315,7 +1733,8 @@
           "window_minutes": 300,
           "resets_at_ms": 1794394560000,
           "limited": null,
-          "observed_at_ms": 1794385798000
+          "observed_at_ms": 1794385798000,
+          "earlier": null
         },
         {
           "scope": null,
@@ -1325,7 +1744,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794623400000,
           "limited": null,
-          "observed_at_ms": 1794385798000
+          "observed_at_ms": 1794385798000,
+          "earlier": null
         },
         {
           "scope": "Fable",
@@ -1335,7 +1755,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794623400000,
           "limited": null,
-          "observed_at_ms": 1794385798000
+          "observed_at_ms": 1794385798000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385798000,
@@ -1345,6 +1766,7 @@
         "live": true,
         "refreshing": false,
         "limited": null,
+        "limit_from_window": false,
         "credits": null,
         "error": null,
         "retry_at_ms": null,
@@ -1377,7 +1799,8 @@
           "window_minutes": 300,
           "resets_at_ms": 1794384600000,
           "limited": null,
-          "observed_at_ms": 1794375000000
+          "observed_at_ms": 1794375000000,
+          "earlier": null
         },
         {
           "scope": null,
@@ -1387,7 +1810,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794731400000,
           "limited": null,
-          "observed_at_ms": 1794375000000
+          "observed_at_ms": 1794375000000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794375000000,
@@ -1397,6 +1821,7 @@
         "live": false,
         "refreshing": false,
         "limited": null,
+        "limit_from_window": false,
         "credits": null,
         "error": null,
         "retry_at_ms": null,
@@ -1420,8 +1845,9 @@
           "used_percent": 100.0,
           "window_minutes": 10080,
           "resets_at_ms": 1794871800000,
-          "limited": null,
-          "observed_at_ms": 1794385740000
+          "limited": "weekly",
+          "observed_at_ms": 1794385740000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385740000,
@@ -1431,6 +1857,7 @@
         "live": true,
         "refreshing": false,
         "limited": "weekly",
+        "limit_from_window": true,
         "credits": {
           "has_credits": true,
           "unlimited": false,
@@ -1455,11 +1882,15 @@
           "scope": "Gemini Models",
           "kind": "session",
           "label": null,
-          "used_percent": 15.0,
+          "used_percent": 40.0,
           "window_minutes": 300,
           "resets_at_ms": 1794397200000,
           "limited": null,
-          "observed_at_ms": 1794385780000
+          "observed_at_ms": 1794385780000,
+          "earlier": {
+            "used_percent": 14.0,
+            "observed_at_ms": 1794382540000
+          }
         },
         {
           "scope": "Gemini Models",
@@ -1469,7 +1900,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794904200000,
           "limited": null,
-          "observed_at_ms": 1794385780000
+          "observed_at_ms": 1794385780000,
+          "earlier": null
         },
         {
           "scope": "Claude and GPT models",
@@ -1479,7 +1911,8 @@
           "window_minutes": 300,
           "resets_at_ms": null,
           "limited": null,
-          "observed_at_ms": 1794385780000
+          "observed_at_ms": 1794385780000,
+          "earlier": null
         },
         {
           "scope": "Claude and GPT models",
@@ -1489,7 +1922,8 @@
           "window_minutes": 10080,
           "resets_at_ms": null,
           "limited": null,
-          "observed_at_ms": 1794385780000
+          "observed_at_ms": 1794385780000,
+          "earlier": null
         },
         {
           "scope": "Gemini 4 Argon",
@@ -1499,7 +1933,8 @@
           "window_minutes": 10080,
           "resets_at_ms": null,
           "limited": null,
-          "observed_at_ms": 1794385780000
+          "observed_at_ms": 1794385780000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385780000,
@@ -1509,6 +1944,7 @@
         "live": true,
         "refreshing": false,
         "limited": null,
+        "limit_from_window": false,
         "credits": null,
         "error": null,
         "retry_at_ms": null,

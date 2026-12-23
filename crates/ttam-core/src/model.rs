@@ -243,6 +243,9 @@ pub struct Agent {
     /// else the pass that saw it begin, else unknown.
     #[serde(with = "crate::wire::safe_opt")]
     pub activity_since_ms: Option<u64>,
+    /// What the row did in the last hour, oldest first. It starts where TTAM
+    /// first saw the row, or where the state it then had began.
+    pub timeline: Vec<Stretch>,
     pub evidence: String,
     pub project: Option<String>,
     /// Where the session runs, for example `cli`, `t3-code` or `app-server`.
@@ -267,6 +270,14 @@ pub struct Agent {
     /// helper. Internal: never part of the JSON output.
     #[serde(skip)]
     pub prompt: Prompt,
+}
+
+/// A time that a row spent in one state, until the next one begins or now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Stretch {
+    pub activity: Activity,
+    #[serde(with = "crate::wire::safe")]
+    pub since_ms: u64,
 }
 
 /// What a live session's files showed of a first prompt. Other programs
@@ -473,6 +484,23 @@ pub struct UsageWindow {
     pub limited: Option<String>,
     /// When this window was read. It can be older than the account's
     /// reading, for example when a newer source updated only some windows.
+    #[serde(with = "crate::wire::safe")]
+    pub observed_at_ms: u64,
+    /// The oldest reading of the last hour that this TTAM took of the same
+    /// window, 15 minutes or more before this one. `None` when it has none,
+    /// for a window that names no reset, and in a reading that is not shown
+    /// yet.
+    pub earlier: Option<EarlierShare>,
+}
+
+/// What floating point can add to the difference of two shares, in percent:
+/// a provider's 0.048 and 0.028 left are 95.19999999999999% and 97.2% used.
+pub const SHARE_ERROR: f64 = 1e-6;
+
+/// How much of a window was used when it was read before.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct EarlierShare {
+    pub used_percent: f64,
     #[serde(with = "crate::wire::safe")]
     pub observed_at_ms: u64,
 }
@@ -756,14 +784,13 @@ impl AccountReading {
                 .find(|(known, _)| known.same_limit(&window))
             {
                 Some(known) if known.0.observed_at_ms <= at_ms => {
-                    // Not every record can say that a limit is reached or
-                    // when its window resets (a status line file cannot), so
-                    // a newer report of the same window keeps what the
-                    // earlier one said of those: within a window the share
-                    // only grows, and the window ends at its reset.
+                    // A status line can give a newer share without saying
+                    // whether the limit is reached or when it resets.
+                    // A falling share starts a new window even before the
+                    // previous one was due to end.
                     let earlier = &known.0;
-                    let same_window = window.used_percent >= earlier.used_percent
-                        && earlier.resets_at_ms.is_none_or(|reset| reset > at_ms);
+                    let same_window =
+                        window.used_percent >= earlier.used_percent && earlier.current(at_ms);
                     let window = if same_window {
                         UsageWindow {
                             limited: window.limited.or_else(|| earlier.limited.clone()),
@@ -817,9 +844,10 @@ impl AccountReading {
     pub fn resolve(&self, at_ms: u64) -> AccountUsage {
         let mut row = self.row.clone();
         let own = || self.reports.iter().filter(|(w, _)| w.scope.is_none());
-        if row.status.limited.is_none() {
+        if row.status.limited.is_none() || row.status.limit_from_window {
             row.status.limited =
                 own().find_map(|(w, _)| w.limited.clone().filter(|_| w.current(at_ms)));
+            row.status.limit_from_window = row.status.limited.is_some();
         }
         let oldest = own().min_by_key(|(w, _)| w.observed_at_ms);
         let record = oldest.and_then(|(_, record)| *record);
@@ -995,6 +1023,9 @@ pub struct AccountStatus {
     pub live: bool,
     pub refreshing: bool,
     pub limited: Option<String>,
+    /// Whether `limited` repeats a window's reason. The provider can give
+    /// the same words for an independent restriction on the account.
+    pub limit_from_window: bool,
     pub credits: Option<Credits>,
     pub error: Option<String>,
     /// While a refusal of the provider's service holds the home, the
@@ -1119,6 +1150,9 @@ pub struct ProviderResult {
     pub unchecked_parents: Vec<String>,
     /// Processes whose sessions could not all be accounted for in this home.
     pub unchecked_owners: std::collections::HashSet<ProcessKey>,
+    /// Previously observed rows whose identity could not be rechecked.
+    /// Keep their history without publishing a current observation.
+    pub unread_rows: std::collections::HashSet<String>,
     /// A bounded read ran out of its budget, or a pass could not read all
     /// it needed, so another cycle may show more.
     pub incomplete: bool,
@@ -1317,6 +1351,7 @@ mod tests {
             resets_at_ms: None,
             limited: None,
             observed_at_ms: 0,
+            earlier: None,
         }
     }
 
@@ -1431,12 +1466,14 @@ mod tests {
         let records = [(AT - 60_000, vec![reached])];
         let running = shown(&records, AT);
         assert_eq!(running.status.limited.as_deref(), Some("synthetic_lock"));
+        assert!(running.status.limit_from_window);
         assert_eq!(
             running.windows[0].limited.as_deref(),
             Some("synthetic_lock")
         );
         let ended = shown(&records, AT + HOUR);
         assert_eq!(ended.status.limited, None);
+        assert!(!ended.status.limit_from_window);
         assert_eq!(ended.windows[0].used_percent, 100.0);
         // A newer report without a reason keeps the mark while its share is
         // no lower, and a lower share is a new window: the mark goes.
@@ -1498,6 +1535,25 @@ mod tests {
         assert_eq!(row.windows[0].limited, None);
         assert_eq!(row.windows[0].resets_at_ms, None);
         assert_eq!(row.windows[0].used_percent, 60.0);
+    }
+
+    #[test]
+    fn a_newer_share_cannot_inherit_a_lock_after_the_full_window_length() {
+        let five = |used| UsageWindow {
+            window_minutes: Some(300),
+            ..window(None, WindowKind::Session, used)
+        };
+        let mut locked = five(40.0);
+        locked.limited = Some("synthetic_lock".into());
+        let end = AT + 5 * HOUR;
+        for at in [end - 1, end, end + HOUR] {
+            let reports = [(AT, vec![locked.clone()]), (at, vec![five(60.0)])];
+            let row = shown(&reports, at);
+            assert_eq!(row.windows[0].used_percent, 60.0);
+            assert_eq!(row.windows[0].limited.is_some(), at < end, "{at}");
+            assert_eq!(row.status.limited.is_some(), at < end, "{at}");
+            assert_eq!(row.status.limit_from_window, at < end, "{at}");
+        }
     }
 
     #[test]

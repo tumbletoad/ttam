@@ -17,7 +17,7 @@
 <p id="bar-left"></p>
 <p id="bar-right"></p>
 </div>
-<p id="meta"><span id="status" role="status" data-status="connecting">Connecting to ttam web.</span><span id="version"></span><span id="captured"></span></p>
+<p id="meta"><span id="status" role="status" data-status="connecting">Connecting to ttam web.</span><span id="version"></span><span id="captured"></span><span id="notice" role="status"></span></p>
 </header>
 <main>
 <section id="plan-pane" class="pane" aria-labelledby="plan-heading" hidden>
@@ -43,6 +43,14 @@
 <section id="events-pane" class="pane card" aria-labelledby="events-heading" hidden>
 <h2 id="events-heading" class="card-title"></h2>
 <ol id="events"></ol>
+</section>
+<section id="timeline-pane" class="pane card" aria-labelledby="timeline-heading" tabindex="-1" hidden>
+<h2 id="timeline-heading" class="card-title"></h2>
+<details id="timeline-details">
+<summary id="timeline-head">what each session did, and how long it worked and waited</summary>
+<table id="timeline" aria-labelledby="timeline-heading"></table>
+<p id="timeline-legend" aria-hidden="true"></p>
+</details>
 </section>
 <section id="helpers-pane" class="pane card" aria-labelledby="helpers-heading" hidden>
 <h2 id="helpers-heading" class="card-title"></h2>

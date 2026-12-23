@@ -2,8 +2,10 @@
 // The web page in a real browser: starts `ttam --demo -i 1 web` and a
 // headless Edge or Chrome of its own, with a new temporary profile, drives
 // the page over the DevTools protocol, and ends both again. A tab of its own
-// drives the dialog that ends a session, where the demo ends nothing. Node 22
-// or later, no package.
+// drives the dialog that ends a session, where the demo ends nothing. What
+// takes long only to see that nothing happens, pages that are hidden, runs
+// beside the rest, each on a ttam web and a browser of its own. Node 22 or
+// later, no package.
 //
 //   node scripts/web-smoke.mjs [ttam binary] [--browser <path>] [--hidden-ms <ms>] [--idle-ms <ms>] [--shots <dir>]
 //
@@ -17,11 +19,13 @@
 // measured figures, never the link or its token, and exits 1 when a check
 // fails. The token reaches the browser over the protocol, so it is in no
 // process's command line.
-import { spawn, spawnSync } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WINDOWS = process.platform === "win32";
@@ -76,10 +80,8 @@ function findBrowser() {
 }
 
 let failed = false;
-/** Whether this script has ended ttam web. */
-let ended = false;
-let token = "";
-let run = "";
+/** The origin of each ttam web that this script has ended. @type {Set<string>} */
+const ended = new Set();
 /** The tokens and marks of every run this script started. @type {string[]} */
 const secrets = [];
 /** Any text this script prints, with the runs' tokens and marks taken out. @param {string} text */
@@ -87,27 +89,34 @@ const clean = (text) => {
   for (const secret of secrets) text = text.split(secret).join("<secret>");
   return text;
 };
-/** Every tab this script opened, for the context of the first failure. @type {{ name: string, url: string, console: string[] }[]} */
+/** The part of the check that runs: several do at a time, so each line names its own. @type {AsyncLocalStorage<string>} */
+const running = new AsyncLocalStorage();
+/** @param {string} mark @param {string} what */
+function say(mark, what) {
+  const part = running.getStore();
+  console.log(`${mark} ${part === undefined ? "" : `${part}: `}${clean(what)}`);
+}
+/** Every tab this script opened. @type {{ part: string | undefined, name: string, origin: string, url: string, console: string[], problems: string[] }[]} */
 const tabs = [];
 /** How many of a tab's last console lines the first failure shows. */
 const CONSOLE_LINES = 5;
 /** @param {boolean} ok @param {string} what */
 function check(ok, what) {
-  console.log(`${ok ? "ok  " : "FAIL"} ${clean(what)}`);
+  say(ok ? "ok  " : "FAIL", what);
   if (!ok) failFirst();
 }
 /** @param {string} what */
-const note = (what) => console.log(`     ${clean(what)}`);
+const note = (what) => say("    ", what);
 /**
  * Marks the run failed and, the first time, prints what tells a slow machine
- * from a defect: the time since the start, and each tab's address and last
- * console lines.
+ * from a defect: the time since the start, and the address and last console
+ * lines of each tab of the part that failed.
  */
 function failFirst() {
   if (failed) return;
   failed = true;
   note(`at ${((performance.now() - BEGAN) / 1000).toFixed(1)} s`);
-  for (const tab of tabs) {
+  for (const tab of tabs.filter(({ part }) => part === running.getStore())) {
     note(`${tab.name}: ${tab.url}`);
     for (const line of tab.console) note(`  ${line}`);
   }
@@ -247,7 +256,9 @@ async function openTab(cdp, name, origin, newWindow = false) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank", newWindow });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const tab = {
+    part: running.getStore(),
     name,
+    origin,
     targetId,
     /** @type {string[]} */
     problems: [],
@@ -295,7 +306,7 @@ async function openTab(cdp, name, origin, newWindow = false) {
     if (method === "Log.entryAdded" && (params.entry.level === "error" || params.entry.level === "warning")) {
       const { source, level, text, url = "" } = params.entry;
       // A request to a server this script ended fails, as it should.
-      const ending = ended && source === "network" && url.startsWith(origin);
+      const ending = ended.has(origin) && source === "network" && url.startsWith(origin);
       if (!ending) problem(`log ${source} ${level}: ${text} ${url}`);
     }
     if (method === "Audits.issueAdded") problem(`issue: ${params.issue.code}`);
@@ -451,7 +462,7 @@ async function capture(tab, file, whole = false) {
 
 /** Presses `key` as a keyboard does. @param {any} tab @param {string} key */
 async function press(tab, key) {
-  const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, " ": 32, "?": 191 };
+  const codes = { Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, " ": 32, "?": 191, w: 87 };
   const code = /** @type {Record<string, number>} */ (codes)[key];
   const name = key === " " ? "Space" : key === "?" ? "Slash" : key;
   const text = key === "Enter" ? { text: "\r" } : key === " " || key === "?" ? { text: key } : {};
@@ -618,6 +629,20 @@ async function choose(tab, dir) {
   await press(tab, "Enter");
   await press(tab, "Escape");
   check((await evaluate(tab, DETAILS)) === null && (await evaluate(tab, FOCUSED)) === fourth, "Escape closes DETAILS and the focus stays on row 4");
+  const waits = `(() => { const row = document.activeElement.closest("[data-row-id]"); return row?.dataset.state === "waiting" && "chosen" in row.dataset ? row.dataset.rowId : null; })()`;
+  await press(tab, "w");
+  const first = await evaluate(tab, waits);
+  await press(tab, "w");
+  const other = await evaluate(tab, waits);
+  await press(tab, "w");
+  check(first !== null && other !== null && other !== first && (await evaluate(tab, waits)) === first, "w goes from one waiting session to the next and round again, with DETAILS");
+  const notice = `document.getElementById("notice").textContent`;
+  await rewritten(tab, (s) => s.agents.forEach((/** @type {any} */ agent) => (agent.activity = "idle")), async () => {
+    await press(tab, "w");
+    check((await evaluate(tab, notice)) === "No session is shown waiting.", "w says so where no session waits");
+  });
+  check((await evaluate(tab, notice)) === "", "and no longer once one does");
+  await press(tab, "Escape");
   await helpByKey(tab, rows.map(([id]) => id), dir);
   await resize(tab, 390, 844);
   const second = rows[1][0];
@@ -748,7 +773,7 @@ const AGENTS_ROOM = `(() => {
   return short.length === 0 ? "ok" : short.slice(0, 4).join(" | ");
 })()`;
 
-/** PLAN at a desktop's and a phone's width; the page with the longest values, an unusable sign-in, the wrapped bar, a reordered refresh and HELPERS on a phone; shots with `dir`. */
+/** PLAN at a desktop's and a phone's width; the page with the longest values, an unusable sign-in, the wrapped bar, a reordered refresh, and TIMELINE and HELPERS on a phone; shots with `dir`. */
 async function changed(tab, dir) {
   for (const [width, height] of [
     [1440, 900],
@@ -830,7 +855,41 @@ async function changed(tab, dir) {
   check((await evaluate(tab, FOCUSED)) === moved && (await evaluate(tab, order)) === before, "and so does the refresh that moves it back");
   await evaluate(tab, `document.activeElement?.blur()`);
 
-  await resize(tab, 390, 844);
+  // TIMELINE opens and closes by its key. Each strip is whole beside its
+  // totals, as long as the pane has room for, and a group's line leaves none
+  // of a narrow pane's cells to columns that are not there.
+  const open = `document.getElementById("timeline").checkVisibility()`;
+  check(!(await evaluate(tab, open)) && (await evaluate(tab, `document.querySelectorAll("#timeline tr").length`)) === 0, "TIMELINE is only its title until it is asked for");
+  await press(tab, "t");
+  check((await evaluate(tab, open)) && (await evaluate(tab, `document.activeElement.id`)) === "timeline-head", "t opens TIMELINE with the focus on it");
+  await press(tab, "t");
+  check(!(await evaluate(tab, open)) && (await evaluate(tab, `document.activeElement === document.body`)), "and t closes it with the focus where it was");
+  await press(tab, "t");
+  const read = `[${open}, document.getElementById("help").checkVisibility(), document.activeElement.id, Math.round(scrollY)].join()`;
+  const timeline = await evaluate(tab, read);
+  await press(tab, "?");
+  check((await evaluate(tab, read)).startsWith("true,true,help-head,"), "? opens HELP over it");
+  await press(tab, "Escape");
+  check((await evaluate(tab, read)) === timeline && timeline.startsWith("true,false,timeline-head,"), `and Escape goes back to it (${timeline}, ${await evaluate(tab, read)})`);
+  const strips = `[...document.querySelectorAll("#timeline .t-row .t-strip")].map((c) => { const form = [...c.querySelectorAll(".long, .full, .short")].find((f) => f.checkVisibility()); return c.scrollWidth > c.clientWidth + 1 ? "cut" : form.textContent.length; })`;
+  for (const [width, height, cells] of [
+    [1440, 900, 100],
+    [1024, 768, 60],
+    [320, 640, 20],
+    [390, 844, 20],
+  ]) {
+    await resize(tab, width, height);
+    const spare = await evaluate(tab, `(() => { const end = (e) => e.getBoundingClientRect().right; const cells = [...document.querySelectorAll("#timeline .t-row > *")].filter((c) => c.checkVisibility()); return Math.round(end(document.getElementById("timeline")) - Math.max(...cells.map(end))); })()`);
+    check(spare <= 1, `${width}px: TIMELINE's columns fill it (${spare} px left)`);
+    const drawn = await evaluate(tab, strips);
+    check(drawn.length > 0 && drawn.every((/** @type {any} */ n) => n === cells), `${width}px: TIMELINE draws each row's hour whole in ${cells} cells (${[...new Set(drawn)].join(" ")})`);
+    if (dir !== undefined) {
+      await evaluate(tab, `document.getElementById("timeline-pane").scrollIntoView()`);
+      await capture(tab, join(dir, `web-dark-${width}x${height}-timeline.png`));
+      await evaluate(tab, `window.scrollTo(0, 0)`);
+    }
+  }
+
   const cut = await evaluate(tab, `[...document.querySelectorAll("#helpers td")].filter((c) => c.scrollWidth > c.clientWidth + 1).length`);
   check(cut === 0, `390px: HELPERS wraps its labels and details rather than cut them (${cut} cut)`);
   if (dir !== undefined) {
@@ -1197,21 +1256,26 @@ async function fontsOf(tab, selector) {
 /** A cell's width in px and how many cells the bar, the table and PLAN have. */
 const ROOM = `(() => { const cell = ${CELL}; const cells = (id) => { const e = document.getElementById(id); const s = getComputedStyle(e); return Math.floor((e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)) / cell); }; return \`a cell is \${cell.toFixed(2)} px; bar \${cells("bar")}, table \${cells("agents")}, PLAN \${cells("plan-body")} cells\`; })()`;
 
-/** The CPU time a process has used, in ms, or null where this script cannot read it. @param {number} pid */
-function cpuMs(pid) {
-  if (WINDOWS) {
-    const out = spawnSync("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${pid}).TotalProcessorTime.TotalMilliseconds`], { encoding: "utf8" });
-    const ms = Number(out.stdout.trim());
-    return Number.isFinite(ms) && out.status === 0 ? ms : null;
-  }
-  if (MACOS) {
-    // [[dd-]hh:]mm:ss.cc
-    const out = spawnSync("ps", ["-o", "time=", "-p", String(pid)], { encoding: "utf8" });
-    const [days, clock = ""] = out.stdout.trim().includes("-") ? out.stdout.trim().split("-") : ["0", out.stdout.trim()];
-    const seconds = clock.split(":").reduce((total, part) => total * 60 + Number(part), 0) + Number(days) * 86_400;
-    return Number.isFinite(seconds) && out.status === 0 && clock !== "" ? Math.round(seconds * 1000) : null;
-  }
+/**
+ * The CPU time a process has used, in ms, or null where this script cannot
+ * read it. It never holds up the checks that run beside it.
+ * @param {number} pid
+ */
+async function cpuMs(pid) {
+  /** @param {string} program @param {string[]} args */
+  const said = async (program, args) => (await promisify(execFile)(program, args, { encoding: "utf8" })).stdout.trim();
   try {
+    if (WINDOWS) {
+      const ms = await said("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${pid}).TotalProcessorTime.TotalMilliseconds`]);
+      return ms !== "" && Number.isFinite(Number(ms)) ? Number(ms) : null;
+    }
+    if (MACOS) {
+      // [[dd-]hh:]mm:ss.cc
+      const time = await said("ps", ["-o", "time=", "-p", String(pid)]);
+      const [days, clock = ""] = time.includes("-") ? time.split("-") : ["0", time];
+      const seconds = clock.split(":").reduce((total, part) => total * 60 + Number(part), 0) + Number(days) * 86_400;
+      return Number.isFinite(seconds) && clock !== "" ? Math.round(seconds * 1000) : null;
+    }
     const fields = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.split(" ") ?? [];
     // utime and stime, in clock ticks of 10 ms.
     return (Number(fields[11]) + Number(fields[12])) * 10;
@@ -1220,191 +1284,271 @@ function cpuMs(pid) {
   }
 }
 
-async function main() {
-  const scratch = mkdtempSync(join(tmpdir(), "ttam-web-smoke-"));
-  /** @type {import("node:child_process").ChildProcess | null} */
-  let ttam = null;
-  /** @type {Awaited<ReturnType<typeof startBrowser>> | null} */
-  let browser = null;
-  try {
-    const started = await startTtam();
-    ttam = started.child;
-    ({ token, run } = started);
-    const { origin } = started;
-    check(started.banner.join(" | ") === "This page can end sessions. Keep the link private. | Ctrl-C stops it.", `the run says what its link can do (${started.banner.join(" | ")})`);
-    const link = `${origin}/#token=${token}&run=${run}`;
-    browser = await startBrowser(join(scratch, "profile"));
-    const { cdp } = browser;
-    const { product } = await cdp.send("Browser.getVersion");
-    note(`browser ${product}, ${process.platform}`);
+/**
+ * A ttam web and a browser of its own, whose first tab shows its page.
+ * @typedef {object} Session
+ * @property {import("node:child_process").ChildProcess | null} ttam
+ * @property {Awaited<ReturnType<typeof startBrowser>> | null} browser
+ * @property {any} cdp
+ * @property {string} origin
+ * @property {string} token
+ * @property {string} link
+ * @property {any} one The first tab.
+ */
 
-    /** Problems of the tabs closed before the end. @type {string[]} */
-    const problemsSeen = [];
-    const one = await openTab(cdp, "first tab", origin);
-    // The browser's first document has the time of the browser's own start:
-    // on a Windows runner it twice took longer than a later load may
-    // (Edge 158, 2026-12).
-    await navigate(one, link, BROWSER_MS);
-    const live = await waitStatus(one, ["live"], LIVE_MS);
-    check(live !== null, `the link shows [data-status="live"] within ${LIVE_MS} ms${live === null ? "" : ` (${live} ms)`}`);
-    check((await evaluate(one, "location.hash")) === "", "the link's fragment left the address bar");
-    note(`page: ${await evaluate(one, `[...document.querySelectorAll("header p")].map((p) => p.textContent).join(" | ")`)}`);
-    const first = await waitFor(one, `document.querySelector("#agents [data-row-id]")?.dataset.rowId ?? null`, LIVE_MS);
-    check(first === FIRST_ROW, `the demo's first row, ${FIRST_ROW}, leads the AGENTS pane (${first})`);
-    note(`AGENTS: ${await evaluate(one, `document.querySelectorAll("#agents [data-row-id]").length`)} rows; ${await evaluate(one, HEADERS)}`);
-    const renders = [];
-    for (let tick = 0; tick < 5; tick += 1) {
-      renders.push(await evaluate(one, `performance.getEntriesByName("render").at(-1)?.duration ?? null`));
-      await sleep(1000);
-    }
-    note(`a render took ${renders.map((ms) => (ms === null ? "?" : ms.toFixed(2))).join(", ")} ms`);
-    const assets = [...one.bytes].filter(([path]) => !path.startsWith("/api/"));
-    note(`assets: ${assets.length} files, ${assets.reduce((sum, [, size]) => sum + size, 0)} bytes received with headers`);
-    const answer = one.bytes.get("/api/snapshot");
-    if (answer !== undefined) note(`a snapshot answer: ${answer} bytes received with headers`);
+/** Starts what `session` has, with the browser's profile in `profile`. @param {Session} session @param {string} profile */
+async function begin(session, profile) {
+  const started = await startTtam();
+  session.ttam = started.child;
+  session.origin = started.origin;
+  session.token = started.token;
+  session.link = `${started.origin}/#token=${started.token}&run=${started.run}`;
+  check(started.banner.join(" | ") === "This page can end sessions. Keep the link private. | Ctrl-C stops it.", `the run says what its link can do (${started.banner.join(" | ")})`);
+  session.browser = await startBrowser(profile);
+  session.cdp = session.browser.cdp;
+  const { product } = await session.cdp.send("Browser.getVersion");
+  note(`browser ${product}, ${process.platform}`);
+  session.one = await openTab(session.cdp, "first tab", session.origin);
+  // The browser's first document has the time of the browser's own start:
+  // on a Windows runner it twice took longer than a later load may
+  // (Edge 158, 2026-12).
+  await navigate(session.one, session.link, BROWSER_MS);
+  const live = await waitStatus(session.one, ["live"], LIVE_MS);
+  check(live !== null, `the link shows [data-status="live"] within ${LIVE_MS} ms${live === null ? "" : ` (${live} ms)`}`);
+}
 
-    if (shots !== undefined) await shoot(one, shots);
-    await openBlock(one, shots);
-    await choose(one, shots);
-    await narrow(one, shots);
-    await changed(one, shots);
-    await endSession(cdp, origin, link, shots);
-    await cdp.send("Target.activateTarget", { targetId: one.targetId });
-    check((await waitStatus(one, ["live"], LIVE_MS)) !== null, "back on the first tab, it is live");
-
-    await load(one, "Page.reload");
-    const reloaded = await waitStatus(one, ["live"], LIVE_MS);
-    check(reloaded !== null, "a reload stays live");
-
-    const asked = one.requests.length;
-    await navigate(one, link);
-    const cleaned = await waitFor(one, `location.hash === "" ? true : null`, LIVE_MS);
-    check(cleaned === true, "the link pasted into the open tab loses its fragment");
-    check((await waitStatus(one, ["live"], LIVE_MS)) !== null && one.requests.slice(asked).some((r) => r.url === "/api/setup"), "and the page starts again from setup, live");
-
-    // Another run's link: what the run before showed goes at once, and an
-    // answer whose mark is not the new link's ends that link.
-    await resize(one, 1440, 900);
-    await click(one, `[data-row-id="${FIRST_ROW}"]`);
-    check((await evaluate(one, DETAILS)) !== null, "a row of the run is chosen");
-    await navigate(one, `${origin}/#token=${token}&run=${"5".repeat(64)}`);
-    const other = await waitStatus(one, ["no_token"], LIVE_MS);
-    const rowsLeft = await evaluate(one, `[...document.querySelectorAll("#agents [data-row-id]")].filter((row) => row.checkVisibility()).length`);
-    const chosenLeft = await evaluate(one, DETAILS);
-    check(other !== null && rowsLeft === 0 && chosenLeft === null, `another run's link shows none of the run before (${rowsLeft} rows, DETAILS ${chosenLeft})`);
-    // Past the page's pace of asking again.
-    const sent = one.requests.length;
-    await sleep(3000);
-    check(one.requests.length === sent, `and it sends the token no more (${one.requests.length - sent} requests in 3 s)`);
-    if (shots !== undefined) await capture(one, join(shots, "web-dark-1440x900-other-run.png"));
-    await navigate(one, link);
-    check((await waitStatus(one, ["live"], LIVE_MS)) !== null, "the printed link is live again");
-
-    const two = await openTab(cdp, "second tab", origin);
-    await navigate(two, `${origin}/`);
-    check((await waitStatus(two, ["no_token"], LIVE_MS)) !== null, "a fresh tab with the cleaned address shows the token state");
-    check(two.requests.every((r) => !r.url.startsWith("/api/")), "and asks the server nothing");
-
-    await cdp.send("Target.activateTarget", { targetId: two.targetId });
-    await sleep(500);
-    const hidden = await evaluate(one, "document.visibilityState");
-    check(hidden === "hidden", `the first tab is hidden behind the second (${hidden})`);
-    await navigate(two, link);
-    check((await waitStatus(two, ["live"], LIVE_MS)) !== null, "the second tab with the link is live");
-    const quietFrom = one.requests.length;
-    const countFrom = two.requests.filter((r) => r.url === "/api/snapshot").length;
-    const connectionsFrom = two.snapshotConnections.length;
-    const generationsFrom = two.generations.length;
-    await sleep(hiddenMs);
-    const hiddenAsks = one.requests.slice(quietFrom).length;
-    check(hiddenAsks === 0, `the hidden tab asks nothing for ${hiddenMs / 1000} s (${hiddenAsks} requests)`);
-    const asks = two.requests.filter((r) => r.url === "/api/snapshot").length - countFrom;
-    const seen = two.generations.slice(generationsFrom);
-    const passes = seen.length === 0 ? 0 : Math.max(...seen) - Math.min(...seen) + 1;
-    const perMinute = (n) => Math.round((n * 60_000) / hiddenMs);
-    check(Math.abs(asks - passes) <= 1, `one visible tab: ${perMinute(asks)} requests and ${perMinute(passes)} passes per minute`);
-    const answered = two.snapshotConnections.slice(connectionsFrom);
-    const connections = new Set(answered).size;
-    check(answered.length >= 2 && connections < answered.length, `and its ${answered.length} answers share ${connections} connection(s)`);
-
-    const back = one.requests.length;
-    await cdp.send("Target.activateTarget", { targetId: one.targetId });
-    check((await waitStatus(one, ["live"], LIVE_MS)) !== null && one.requests.length > back, "shown again, the first tab asks and is live");
-
-    // The only page hidden: ttam web runs no pass and costs next to nothing.
-    await cdp.send("Target.closeTarget", { targetId: two.targetId });
-    const blank = await cdp.send("Target.createTarget", { url: "about:blank" });
-    await cdp.send("Target.activateTarget", { targetId: blank.targetId });
-    const asksFrom = one.requests.length;
-    // The page's open connections close at the server's 5 s idle limit,
-    // which costs a little CPU once; the quiet is measured after that.
-    await sleep(6_000);
-    const idleFrom = cpuMs(/** @type {number} */ (ttam.pid));
-    await sleep(idleMs);
-    const idleTo = cpuMs(/** @type {number} */ (ttam.pid));
-    if (idleFrom === null || idleTo === null) note("the CPU time of ttam web cannot be read here");
-    else check(idleTo - idleFrom < 10 && one.requests.length === asksFrom, `the only page hidden ${idleMs / 1000} s: ttam web used ${(idleTo - idleFrom).toFixed(1)} ms of CPU, the page asked ${one.requests.length - asksFrom} times`);
-    await cdp.send("Target.activateTarget", { targetId: one.targetId });
-    await waitStatus(one, ["live"], LIVE_MS);
-
-    // Three windows, each visible, two of them reloaded: all live, and
-    // the server's passes are those of one page.
-    const windows = [];
-    for (let n = 0; n < 3; n += 1) {
-      const tab = await openTab(cdp, `window ${n + 1}`, origin, true);
-      await navigate(tab, link);
-      windows.push(tab);
-    }
-    for (const tab of windows.slice(1)) await load(tab, "Page.reload");
-    const allLive = await Promise.all(windows.map((tab) => waitStatus(tab, ["live"], LIVE_MS)));
-    const from = Math.max(...windows.map((tab) => tab.generations.at(-1) ?? 0));
-    await sleep(10_000);
-    const to = Math.max(...windows.map((tab) => tab.generations.at(-1) ?? 0));
-    const statuses = await Promise.all(windows.map((tab) => statusOf(tab)));
-    check(allLive.every((ms) => ms !== null) && statuses.every((s) => s === "live") && to - from >= 8 && to - from <= 12, `three windows, two reloaded: all live (${statuses.join(" ")}), ${to - from} passes in 10 s as for one`);
-    for (const tab of windows) {
-      problemsSeen.push(...tab.problems);
-      await cdp.send("Target.closeTarget", { targetId: tab.targetId });
-    }
-
-
-    ended = true;
+/** Ends what `session` started. @param {Session} session */
+async function end({ ttam, browser }) {
+  if (browser !== null) {
+    await browser.cdp.send("Browser.close").catch(() => {});
+    browser.cdp.close();
+    if (!(await exited(browser.child, 5000))) browser.child.kill();
+    await exited(browser.child, 5000);
+  }
+  if (ttam !== null && ttam.exitCode === null && ttam.signalCode === null) {
     ttam.kill();
     await exited(ttam, 5000);
-    const gone = await waitStatus(one, ["disconnected", "stopped"], ENDED_MS);
-    check(gone !== null, `ending ttam web shows disconnected or stopped within ${ENDED_MS} ms${gone === null ? "" : ` (${gone} ms)`}`);
-    check((await evaluate(one, `document.querySelectorAll("#agents [data-row-id]").length`)) > 0, "and the last rows stay");
-    if (shots !== undefined) {
-      await resize(one, 1440, 900);
-      await evaluate(one, `window.scrollTo(0, 0)`);
-      await capture(one, join(shots, `web-dark-1440x900-${await statusOf(one)}.png`));
+  }
+}
+
+/** Whether a tab of `session`, open or closed, met a problem. @param {Session} session */
+function checkProblems({ origin }) {
+  const problems = tabs.filter((tab) => tab.origin === origin).flatMap((tab) => tab.problems);
+  check(problems.length === 0, `no console error, exception or policy violation${problems.length ? `:\n       ${problems.join("\n       ")}` : ""}`);
+}
+
+/**
+ * The page and its checks one after another, up to the end of ttam web; shots
+ * with --shots.
+ * @param {Session} session
+ */
+async function wholePage(session) {
+  const { cdp, origin, token, link, one, ttam } = session;
+  check((await evaluate(one, "location.hash")) === "", "the link's fragment left the address bar");
+  note(`header: ${await evaluate(one, `[...document.querySelectorAll("header p")].map((p) => p.textContent).join(" | ")`)}`);
+  const first = await waitFor(one, `document.querySelector("#agents [data-row-id]")?.dataset.rowId ?? null`, LIVE_MS);
+  check(first === FIRST_ROW, `the demo's first row, ${FIRST_ROW}, leads the AGENTS pane (${first})`);
+  note(`AGENTS: ${await evaluate(one, `document.querySelectorAll("#agents [data-row-id]").length`)} rows; ${await evaluate(one, HEADERS)}`);
+  const renders = [];
+  for (let tick = 0; tick < 5; tick += 1) {
+    renders.push(await evaluate(one, `performance.getEntriesByName("render").at(-1)?.duration ?? null`));
+    await sleep(1000);
+  }
+  note(`a render took ${renders.map((ms) => (ms === null ? "?" : ms.toFixed(2))).join(", ")} ms`);
+  const assets = [...one.bytes].filter(([path]) => !path.startsWith("/api/"));
+  note(`assets: ${assets.length} files, ${assets.reduce((sum, [, size]) => sum + size, 0)} bytes received with headers`);
+  const answer = one.bytes.get("/api/snapshot");
+  if (answer !== undefined) note(`a snapshot answer: ${answer} bytes received with headers`);
+
+  if (shots !== undefined) await shoot(one, shots);
+  await openBlock(one, shots);
+  await choose(one, shots);
+  await narrow(one, shots);
+  await changed(one, shots);
+  await endSession(cdp, origin, link, shots);
+  await cdp.send("Target.activateTarget", { targetId: one.targetId });
+  check((await waitStatus(one, ["live"], LIVE_MS)) !== null, "back on the first tab, it is live");
+
+  await load(one, "Page.reload");
+  const reloaded = await waitStatus(one, ["live"], LIVE_MS);
+  check(reloaded !== null, "a reload stays live");
+
+  const asked = one.requests.length;
+  await navigate(one, link);
+  const cleaned = await waitFor(one, `location.hash === "" ? true : null`, LIVE_MS);
+  check(cleaned === true, "the link pasted into the open tab loses its fragment");
+  check((await waitStatus(one, ["live"], LIVE_MS)) !== null && one.requests.slice(asked).some((r) => r.url === "/api/setup"), "and the page starts again from setup, live");
+
+  // Another run's link: what the run before showed goes at once, and an
+  // answer whose mark is not the new link's ends that link.
+  await resize(one, 1440, 900);
+  await click(one, `[data-row-id="${FIRST_ROW}"]`);
+  check((await evaluate(one, DETAILS)) !== null, "a row of the run is chosen");
+  await navigate(one, `${origin}/#token=${token}&run=${"5".repeat(64)}`);
+  const other = await waitStatus(one, ["no_token"], LIVE_MS);
+  const rowsLeft = await evaluate(one, `[...document.querySelectorAll("#agents [data-row-id]")].filter((row) => row.checkVisibility()).length`);
+  const chosenLeft = await evaluate(one, DETAILS);
+  check(other !== null && rowsLeft === 0 && chosenLeft === null, `another run's link shows none of the run before (${rowsLeft} rows, DETAILS ${chosenLeft})`);
+  // Past the page's pace of asking again.
+  const sent = one.requests.length;
+  await sleep(3000);
+  check(one.requests.length === sent, `and it sends the token no more (${one.requests.length - sent} requests in 3 s)`);
+  if (shots !== undefined) await capture(one, join(shots, "web-dark-1440x900-other-run.png"));
+  await navigate(one, link);
+  check((await waitStatus(one, ["live"], LIVE_MS)) !== null, "the printed link is live again");
+
+  ended.add(origin);
+  ttam?.kill();
+  if (ttam !== null) await exited(ttam, 5000);
+  const gone = await waitStatus(one, ["disconnected", "stopped"], ENDED_MS);
+  check(gone !== null, `ending ttam web shows disconnected or stopped within ${ENDED_MS} ms${gone === null ? "" : ` (${gone} ms)`}`);
+  check((await evaluate(one, `document.querySelectorAll("#agents [data-row-id]").length`)) > 0, "and the last rows stay");
+  if (shots !== undefined) {
+    await resize(one, 1440, 900);
+    await evaluate(one, `window.scrollTo(0, 0)`);
+    await capture(one, join(shots, `web-dark-1440x900-${await statusOf(one)}.png`));
+  }
+  checkProblems(session);
+
+  // The policy is in force, and this script sees what it refuses.
+  const before = one.problems.length;
+  const refused = await evaluate(
+    one,
+    `(() => { try { document.createElement("p").innerHTML = "<b>x</b>"; return "allowed"; } catch (error) { return error.name; } })()`,
+  );
+  await sleep(300);
+  check(refused === "TypeError" && one.problems.length > before, `Trusted Types refuse an HTML string and the refusal is seen (${refused})`);
+}
+
+/**
+ * A tab hidden behind another that shows the page, and then three windows.
+ * @param {Session} session
+ */
+async function hiddenTab(session) {
+  const { cdp, origin, link, one } = session;
+  const two = await openTab(cdp, "second tab", origin);
+  await navigate(two, `${origin}/`);
+  check((await waitStatus(two, ["no_token"], LIVE_MS)) !== null, "a fresh tab with the cleaned address shows the token state");
+  check(two.requests.every((r) => !r.url.startsWith("/api/")), "and asks the server nothing");
+
+  check(await hiddenBehind(session, two.targetId), "the first tab is hidden behind the second");
+  await navigate(two, link);
+  check((await waitStatus(two, ["live"], LIVE_MS)) !== null, "the second tab with the link is live");
+  const quietFrom = one.requests.length;
+  const countFrom = two.requests.filter((r) => r.url === "/api/snapshot").length;
+  const connectionsFrom = two.snapshotConnections.length;
+  const generationsFrom = two.generations.length;
+  await sleep(hiddenMs);
+  const hiddenAsks = one.requests.slice(quietFrom).length;
+  check(hiddenAsks === 0, `the hidden tab asks nothing for ${hiddenMs / 1000} s (${hiddenAsks} requests)`);
+  const asks = two.requests.filter((r) => r.url === "/api/snapshot").length - countFrom;
+  const seen = two.generations.slice(generationsFrom);
+  const passes = seen.length === 0 ? 0 : Math.max(...seen) - Math.min(...seen) + 1;
+  const perMinute = (n) => Math.round((n * 60_000) / hiddenMs);
+  check(Math.abs(asks - passes) <= 1, `one visible tab: ${perMinute(asks)} requests and ${perMinute(passes)} passes per minute`);
+  const answered = two.snapshotConnections.slice(connectionsFrom);
+  const connections = new Set(answered).size;
+  check(answered.length >= 2 && connections < answered.length, `and its ${answered.length} answers share ${connections} connection(s)`);
+
+  check(await shownAgain(session), "shown again, the first tab is live with a new pass");
+
+  // Three windows, each visible, two of them reloaded: all live, and
+  // the server's passes are those of one page.
+  const windows = [];
+  for (let n = 0; n < 3; n += 1) {
+    const tab = await openTab(cdp, `window ${n + 1}`, origin, true);
+    await navigate(tab, link);
+    windows.push(tab);
+  }
+  for (const tab of windows.slice(1)) await load(tab, "Page.reload");
+  const allLive = await Promise.all(windows.map((tab) => waitStatus(tab, ["live"], LIVE_MS)));
+  const from = Math.max(...windows.map((tab) => tab.generations.at(-1) ?? 0));
+  await sleep(10_000);
+  const to = Math.max(...windows.map((tab) => tab.generations.at(-1) ?? 0));
+  const statuses = await Promise.all(windows.map((tab) => statusOf(tab)));
+  check(allLive.every((ms) => ms !== null) && statuses.every((s) => s === "live") && to - from >= 8 && to - from <= 12, `three windows, two reloaded: all live (${statuses.join(" ")}), ${to - from} passes in 10 s as for one`);
+  checkProblems(session);
+}
+
+/**
+ * The only page hidden: ttam web runs no pass and costs next to nothing, and
+ * goes on with new passes once the page is shown again.
+ * @param {Session} session
+ */
+async function onlyPage(session) {
+  const { cdp, one } = session;
+  const pid = /** @type {number} */ (session.ttam?.pid);
+  const blank = await cdp.send("Target.createTarget", { url: "about:blank" });
+  // Hidden and shown once before, so that the quiet below is not only that of
+  // a page hidden for the first time.
+  const once = (await hiddenBehind(session, blank.targetId)) && (await shownAgain(session));
+  check(once, "the only page, hidden and shown again, is live with a new pass");
+  check(await hiddenBehind(session, blank.targetId), "and it is hidden again");
+  const asksFrom = one.requests.length;
+  const quietFrom = performance.now();
+  // The page's open connections close at the server's 5 s idle limit,
+  // which costs a little CPU once; the quiet is measured after that.
+  await sleep(6_000);
+  const idleFrom = await cpuMs(pid);
+  await sleep(idleMs);
+  const idleTo = await cpuMs(pid);
+  if (idleFrom === null || idleTo === null) note("the CPU time of ttam web cannot be read here");
+  else check(idleTo - idleFrom < 10, `the only page hidden ${idleMs / 1000} s: ttam web used ${(idleTo - idleFrom).toFixed(1)} ms of CPU`);
+  const asked = one.requests.slice(asksFrom).map((r) => ` ${r.url} after ${((r.at - quietFrom) / 1000).toFixed(1)} s`);
+  check(asked.length === 0, `and the page asked nothing${asked.length === 0 ? "" : `: it asked${asked.join()}`}`);
+  check(await shownAgain(session), "shown again after that, it is live with a new pass");
+  checkProblems(session);
+}
+
+/**
+ * Puts the tab `targetId` in front of the first page, and whether that page
+ * then says that it is hidden. What it asks before, it asks while it shows.
+ * @param {Session} session @param {string} targetId
+ */
+async function hiddenBehind({ cdp, one }, targetId) {
+  await cdp.send("Target.activateTarget", { targetId });
+  return (await waitFor(one, `document.visibilityState === "hidden" || null`, LIVE_MS)) === true;
+}
+
+/**
+ * Shows the first page again, and whether it is live with a pass newer than
+ * its last within LIVE_MS. A status alone can be the one it had.
+ * @param {Session} session
+ */
+async function shownAgain({ cdp, one }) {
+  const last = one.generations.at(-1) ?? 0;
+  await cdp.send("Target.activateTarget", { targetId: one.targetId });
+  const began = performance.now();
+  while (performance.now() - began <= LIVE_MS) {
+    if ((one.generations.at(-1) ?? 0) > last && (await statusOf(one).catch(() => null)) === "live") return true;
+    await sleep(50);
+  }
+  return false;
+}
+
+async function main() {
+  const scratch = mkdtempSync(join(tmpdir(), "ttam-web-smoke-"));
+  /** @type {Session[]} */
+  const sessions = [];
+  /** @type {[string, (session: Session) => Promise<void>][]} */
+  const parts = [
+    ["page", wholePage],
+    ["hidden tab", hiddenTab],
+    ["only page", onlyPage],
+  ];
+  try {
+    // One start after another: a browser that starts takes the machine.
+    for (const [part] of parts) {
+      const session = { ttam: null, browser: null, cdp: null, origin: "", token: "", link: "", one: null };
+      sessions.push(session);
+      const profile = join(scratch, part.replace(" ", "-"));
+      // Reported before the clean-up, whose waits would blur its time.
+      const begun = await running.run(part, () => begin(session, profile).then(() => true, report));
+      if (!begun) return;
     }
-
-    const problems = [...one.problems, ...two.problems, ...problemsSeen];
-    check(problems.length === 0, `no console error, exception or policy violation${problems.length ? `:\n       ${problems.join("\n       ")}` : ""}`);
-
-    // The policy is in force, and this script sees what it refuses.
-    const before = one.problems.length;
-    const refused = await evaluate(
-      one,
-      `(() => { try { document.createElement("p").innerHTML = "<b>x</b>"; return "allowed"; } catch (error) { return error.name; } })()`,
-    );
-    await sleep(300);
-    check(refused === "TypeError" && one.problems.length > before, `Trusted Types refuse an HTML string and the refusal is seen (${refused})`);
-  } catch (error) {
-    // Reported before the clean-up, whose waits would blur its time.
-    report(error);
+    await Promise.all(parts.map(([part, checks], index) => running.run(part, () => checks(/** @type {Session} */ (sessions[index])).catch(report))));
   } finally {
-    if (browser !== null) {
-      await browser.cdp.send("Browser.close").catch(() => {});
-      browser.cdp.close();
-      if (!(await exited(browser.child, 5000))) browser.child.kill();
-      await exited(browser.child, 5000);
-    }
-    if (ttam !== null && ttam.exitCode === null && ttam.signalCode === null) {
-      ttam.kill();
-      await exited(ttam, 5000);
-    }
+    await Promise.all(sessions.map(end));
     // The browser's helper processes can hold the profile for a moment, on
     // Windows longer than the retries: a folder left in the temporary
     // directory is no failure, and must not hide the one before it.
@@ -1418,7 +1562,7 @@ async function main() {
 
 /** An error that ended the run, with the context of the first failure. @param {any} error */
 function report(error) {
-  console.log(`FAIL ${clean(String(error?.stack ?? error))}`);
+  say("FAIL", String(error?.stack ?? error));
   failFirst();
 }
 

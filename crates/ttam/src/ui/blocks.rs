@@ -3,9 +3,10 @@
 //! slots in every block, so the meters stand under each other.
 
 use super::plan::{
-    Account, Mark, ResetsCell, State, WindowState, account_name, credits_cell, extra_cell,
-    limit_label, limit_text, mark, own_limit, own_periods, passed, period_name, read_age, runs_out,
-    scopes, tier_label, unusable_text, window_for, window_state, windows_of,
+    Account, ResetsCell, State, WindowState, account_name, credits_cell, extra_cell, limit_label,
+    limit_text, own_limit, own_periods, passed, period_name, reached_reason, read_age, runs_out,
+    scopes, tier_label, unusable_text, waits_until, window_for, window_lag, window_state,
+    windows_of,
 };
 use super::*;
 
@@ -49,17 +50,12 @@ impl Limit {
         at_ms: u64,
         t: Theme,
     ) -> Self {
-        let reached = window
-            .and_then(|w| mark(entry, w, at_ms))
-            .map(|mark| match mark {
-                Mark::Reached(_) => true,
-                Mark::Older(_) => false,
-            });
+        let reached = window.is_some_and(|w| reached_reason(w, at_ms).is_some());
         let gap = || seg(" ", Style::default());
         let dashed = || seg("╌".repeat(METER), t.s(Role::Track));
         let (meter_segs, share, reset, marked) = match window_state(window, at_ms) {
             WindowState::Used(pct, reset_in) => {
-                let style = if reached == Some(true) {
+                let style = if reached {
                     t.bold(Role::Text)
                 } else {
                     t.s(Role::Text)
@@ -67,7 +63,7 @@ impl Limit {
                 (
                     tick(
                         meter(pct / 100.0, METER, t),
-                        window.and_then(passed).filter(|_| reached != Some(true)),
+                        window.and_then(passed).filter(|_| !reached),
                         t,
                     ),
                     seg(format!("{:>4}", format!("{pct:.0}%")), style),
@@ -97,10 +93,10 @@ impl Limit {
                 true,
             ),
         };
-        let mark = match reached.filter(|_| marked) {
-            Some(true) => seg("✗ ", t.bold(Role::Red)),
-            Some(false) => seg("○ ", t.s(Role::Dim)),
-            None => seg("  ", Style::default()),
+        let mark = match window.filter(|_| marked) {
+            Some(_) if reached => seg("✗ ", t.bold(Role::Red)),
+            Some(w) if window_lag(entry, w).is_some() => seg("○ ", t.s(Role::Dim)),
+            _ => seg("  ", Style::default()),
         };
         let mut figure = vec![gap()];
         figure.extend(meter_segs);
@@ -110,7 +106,7 @@ impl Limit {
             label,
             out: window
                 .and_then(|w| runs_out(entry, w, at_ms))
-                .map(|at| age(at - at_ms)),
+                .map(|out| age(out.at - at_ms)),
             figure,
         }
     }
@@ -191,7 +187,7 @@ impl Block {
             state: [true, false].map(|full| state.segs(read_ms, full, t)),
             age_w: read_ms.map(|ms| tw(&read_age(ms))),
             limits,
-            own: own_limit(entry).map(limit_text),
+            own: own_limit(entry).map(|reason| format!("account · {}", limit_text(reason))),
             extras,
             reason: reason(entry, state, at_ms),
         }
@@ -364,11 +360,8 @@ fn reason(entry: &AccountUsage, state: State, at_ms: u64) -> Option<String> {
         State::Unusable(why) => Some(unusable_text(entry, why)),
         _ if entry.observed_at_ms.is_some() => None,
         State::Refused => {
-            let wait = entry
-                .status
-                .retry_at_ms
-                .filter(|&at| at >= at_ms.saturating_add(1000))
-                .map(|at| format!("May ask again in {}", age(at - at_ms)));
+            let wait = waits_until(entry, at_ms);
+            let wait = wait.map(|at| format!("May ask again in {}", age(at - at_ms)));
             let parts: Vec<String> = wait.into_iter().chain(error).collect();
             (!parts.is_empty()).then(|| parts.join(" · "))
         }
@@ -462,9 +455,12 @@ impl PlanPane {
 
     /// Draw the pane in `rect`, with the rules between bands while `rules`.
     /// A rule between columns stands only between two blocks.
-    pub(super) fn draw(&self, buf: &mut Buffer, rect: Rect, rules: bool, t: Theme) {
+    /// `more` goes on the lower border.
+    pub(super) fn draw(&self, buf: &mut Buffer, rect: Rect, rules: bool, more: Line<'_>, t: Theme) {
         let inner = card_inner(rect);
-        card_block(t, card_title(t, "PLAN", None), Role::Track).render(rect, buf);
+        card_block(t, card_title(t, "PLAN", None), Role::Track)
+            .title_bottom(more)
+            .render(rect, buf);
         let step = self.width + GAP;
         let bottom = inner.y + inner.height;
         // Each band's first row, height and number of blocks.
@@ -520,8 +516,12 @@ impl PlanPane {
             }
         }
         if let Some(&(_, _, count)) = bands.last() {
-            for c in 1..count {
-                set(rule(c), rect.y + rect.height.saturating_sub(1), "┴");
+            let y = rect.y + rect.height.saturating_sub(1);
+            for x in (1..count).map(rule) {
+                // Not over the note.
+                if x < right && buf[(x, y)].symbol() == "─" {
+                    buf[(x, y)].set_symbol("┴").set_style(style);
+                }
             }
         }
     }
@@ -591,7 +591,7 @@ mod tests {
                 let pane = PlanPane::of(&accounts, inner, NOW, t());
                 let area = Rect::new(0, 0, terminal as u16 - 2, pane.height(true) as u16);
                 let mut buf = Buffer::empty(area);
-                pane.draw(&mut buf, area, true, t());
+                pane.draw(&mut buf, area, true, Line::default(), t());
                 let (columns, width) = (pane.columns, pane.width);
                 let widest = widest(&pane.blocks);
                 let used = columns * width + GAP * (columns - 1);
@@ -795,6 +795,9 @@ mod tests {
             "{all:?}"
         );
         assert!(all[3].starts_with("○ week · Fable "), "{all:?}");
+        entry.windows[2].limited = Some("weekly_limit".into());
+        assert!(lines(&block(&entry), 52)[3].starts_with("✗ week · Fable "));
+        entry.windows[2].limited = None;
         // A missing week has no mark and a dashed track; a share out of
         // range reads as unknown.
         entry.windows.remove(1);
@@ -819,8 +822,9 @@ mod tests {
         assert!(share.style.add_modifier.contains(Modifier::BOLD));
         // The account's own reached limit has a line after the limits.
         entry.status.limited = Some("spend_cap".into());
+        entry.status.limit_from_window = false;
         let all = lines(&super::tests::block(&entry), 52);
-        assert_eq!(all[3], "✗ spend cap");
+        assert_eq!(all[3], "✗ account · spend cap");
     }
 
     /// A week read now, with `used` percent of it used and `passed` of its
@@ -914,6 +918,7 @@ mod tests {
             five.limited = Some("five_hour_limit".into());
             let mut entry = fast.clone();
             entry.status.limited.clone_from(&five.limited);
+            entry.status.limit_from_window = true;
             entry.windows.insert(0, five);
             assert_eq!(out(&entry).as_deref(), Some("21h"));
         }
@@ -954,6 +959,47 @@ mod tests {
         entry.windows[0].observed_at_ms -= 22 * 60 * MIN;
         entry.windows[0].resets_at_ms = entry.windows[0].resets_at_ms.map(|at| at - 22 * 60 * MIN);
         assert_eq!(out(&entry), None);
+    }
+
+    #[test]
+    fn a_limit_of_hours_runs_out_at_the_rate_of_the_last_hour() {
+        let used = |minutes: u64, reset: u64, used: f64, earlier: f64| {
+            let mut entry = week(used, 50);
+            entry.windows = vec![ttam_core::demo::window(
+                None,
+                used,
+                minutes,
+                Some(NOW + reset * MIN),
+                NOW,
+            )];
+            entry.windows[0].earlier = Some(ttam_core::model::EarlierShare {
+                used_percent: earlier,
+                observed_at_ms: NOW - 40 * MIN,
+            });
+            block(&entry).limits.into_iter().find_map(|limit| limit.out)
+        };
+        // Near half of its five hours with 40% used it would last at its
+        // average rate, but not at 20% in 40 minutes.
+        assert_eq!(used(300, 151, 40.0, 20.0).as_deref(), Some("2h00"));
+        assert_eq!(used(300, 150, 40.0, 0.0).as_deref(), Some("1h00"));
+        // And 80% used would not, but does at 1% in 40 minutes, or none.
+        for earlier in [79.0, 80.0, 80.4] {
+            assert_eq!(used(300, 150, 80.0, earlier), None, "{earlier}");
+        }
+        // Two points can be half rounding, however little is left.
+        assert_eq!(used(300, 200, 96.0, 94.0), None);
+        // As the shares left 0.048 and 0.028 come out.
+        let (before, now) = ((1.0 - 0.048) * 100.0, (1.0 - 0.028) * 100.0);
+        assert!(now - before > 2.0);
+        assert_eq!(used(300, 200, now, before), None);
+        assert_eq!(used(300, 200, now, before - 0.1).as_deref(), Some("53m"));
+        assert_eq!(used(300, 200, 97.0, 94.0).as_deref(), Some("40m"));
+        // Still not in its first tenth, or when it runs out in its last one.
+        assert_eq!(used(300, 271, 40.0, 0.0), None);
+        assert_eq!(used(300, 150, 40.0, 20.0), None);
+        // An hour says nothing of a week's rate.
+        assert_eq!(used(10_080, 5_040, 80.0, 40.0).as_deref(), Some("21h"));
+        assert_eq!(used(10_080, 5_040, 40.0, 0.0), None);
     }
 
     #[test]

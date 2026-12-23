@@ -10,7 +10,7 @@
  │ ⠼ working 10m   └─ Explore · Audit renderer pari…   ━━━━━   64k   6% +3.1k     1s  Read        │ 
  │ ⠏ working  4m      └─ scout · scan fixtures         ━━━━━   18k   9% +900      1s  Grep        │ 
  │ ◆ waiting 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │ 
- │ ○ idle          dev-72                              ↳ shared 3812               —              │ 
+ │ ◆ waiting 28m   dev-72                              ↳ shared 3812               —              │ 
  │ ▍CODEX · codex-work   6 sessions               week  71% 4d     ○ 3h00   host 7700 · 3 threads │ 
  │                                                                          host 7900 · 2 threads │ 
  │ ? unknown       Old migration plan                            —                1d              │ 
@@ -21,10 +21,10 @@
  │ ○ idle          Draft release notes                 ━━━━━  372k  93%          10m  shell       │ 
  │ ❯ shell    3m   Release checklist                   ━━━━━  372k  93%           1s  shell       │ 
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m                           │ 
- │ ◆ waiting 50m   Garden planner: compare the spri…   ╌╌╌╌╌   80k    ?          50m  apply_patch │ 
+ │ ○ idle          Garden planner: compare the spri…   ╌╌╌╌╌   80k    ?          50m  apply_patch │ 
  │ ▍ANTIGRAVITY   2 sessions             week · Gemini  30% 6d     ● 0m                           │ 
  │ ○ idle          Fix the flaky upload test           ╌╌╌╌╌   58k    ? +2.6k     6m  run_command │ 
  │ ⠸ working  4m   Port the tile cache to Rust         ╌╌╌╌╌   96k    ? +4.3k    12s  run_command │ 
  │ ⠧ working  3m   └─ Reviewer · Review the cache e…   ╌╌╌╌╌   32k    ? +1.2k     2s  run_command │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  q quit  ↑↓ select  / filter  p e h c panes  E events  u usage  s settings  ? help       ◐ 2 gaps  
+ ╰───────────────────────────────────────────────────────────────────── t timeline · R resources ─╯ 
+  q quit  ↑↓ select  w waiting  / filter  E events  u usage  s settings  ? help           C 2 gaps  

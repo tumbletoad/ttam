@@ -8,9 +8,9 @@
  │   resets 2 · 4d6h   extra 12%                      │                                                     │ 
  ├────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┤ 
  │ ▍Antigravity                                  ● 0m │ ▍codex-team  Team             ! failed · cached 9m  │ 
- │   5h · Gemini                ━━━│━━━━━━  15% 3h10  │   5h                         ━━━│━━━━━━  22% 3h00   │ 
+ │   5h · Gemini    out in 2h04 ━━━│━━━━━━  40% 3h10  │   5h                         ━━━│━━━━━━  22% 3h00   │ 
  │   5h · Claude                ━━━━━━━━━━   0%       │   week                       ━━━━━━━│━━  64% 2d     │ 
- │   week · Gemini  out in 2d7h ━│━━━━━━━━  30% 6d    │ ✗ spend cap                                         │ 
+ │   week · Gemini  out in 2d7h ━│━━━━━━━━  30% 6d    │ ✗ account · spend cap                               │ 
  │   week · Claude              ━━━━━━━━━━   0%       │                                                     │ 
  │   week · Argon               ━━━━━━━━━━   0%       │                                                     │ 
  ├────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┤ 
@@ -35,7 +35,7 @@
  │   Its settings.json sets ANTHROPIC_AUTH_TOKEN:                                                           │ 
  │   Claude Code here may not use the home's saved                                                          │ 
  │   sign-in.                                                                                               │ 
- ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────── U all details ─╯ 
  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ STATE           AGENT                     MODEL               CONTEXT                  LAST ACTIVITY     │ 
  │ ──────────────────────────────────────────────────────────────────────────────────────────────────────── │ 
@@ -47,7 +47,7 @@
  │ ⠼ working 10m   └─ Explore · Audit ren…   opus-5.5·high       ━━━━━   64k   6% +3.1k     1s  Read        │ 
  │ ⠏ working  4m      └─ scout · scan fix…   haiku-5.5·low       ━━━━━   18k   9% +900      1s  Grep        │ 
  │ ◆ waiting 12m   sdk-docs-6f               sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright… │ 
- │ ○ idle          dev-72                    opus-5.5·high       ↳ shared 3812               —              │ 
+ │ ◆ waiting 28m   dev-72                    opus-5.5·high       ↳ shared 3812               —              │ 
  │                                                                                                          │ 
  │ ▍CODEX · codex-work   4 sessions             ✗ week 100% 5d15h  ● 1m  +1           host 7700 · 3 threads │ 
  │ ? unknown       Old migration plan        gpt-6.1-sol·high              —                1d              │ 
@@ -57,34 +57,34 @@
  │ ❯ shell    3m   Release checklist         gpt-6.1-sol·med     ━━━━━  372k  93%           1s  shell       │ 
  │                                                                                                          │ 
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m  +1                                 │ 
- │ ◆ waiting 50m   Garden planner            gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  apply_patch │ 
+ │ ○ idle          Garden planner            gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  apply_patch │ 
  │                                                                                                          │ 
  │ ▍ANTIGRAVITY   2 sessions             week · Gemini  30% 6d     ● 0m                                     │ 
  │ ○ idle          Fix the flaky upload t…   gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command │ 
  │ ⠸ working  4m   Port the tile cache to…   gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command │ 
  │ ⠧ working  3m   └─ Reviewer · Review t…   gemini-4-flash      ╌╌╌╌╌   32k    ? +1.2k     2s  run_command │ 
- ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
- ╭ EVENTS ──────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │   1s  ▲  Claude · haiku-5.5·low · scan fixtures started                                                  │ 
+ ╰─────────────────────────────────────────────────────────────────────────────── t timeline · R resources ─╯ 
+ ╭ EVENTS · 1 more ─────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                │ 
- │   4m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                          │ 
+ │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                  │ 
+ │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                                 │ 
  │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                             │ 
  │   9m  ▼  Antigravity · Draft the tile format notes ended                                                 │ 
+ │  10m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                          │ 
  │  12m  ◆  Claude · sonnet-5.5·med · sdk-docs-6f waiting                                                   │ 
  │  15m  ▼  Claude · sonnet-5.5·med · Lint the workspace ended                                              │ 
+ │  25m  ▲  Claude · opus-5.5·high · Check resize behaviour started                                         │ 
+ │  28m  ◆  Claude · opus-5.5·high · dev-72 waiting                                                         │ 
  │  30m  ▲  Claude · opus-5.5·high · dev-72 started                                                         │ 
- │  50m  ◆  Codex · gpt-6.1·med · Garden planner waiting                                                    │ 
+ │  31m  ◆  Claude · opus-5.5·high · ttam-ui waiting                                                        │ 
+ │  45m  ▲  Claude · sonnet-5.5·med · sdk-docs-6f started                                                   │ 
+ │  52m  ◆  Claude · opus-5.5·high · ttam-ui waiting                                                        │ 
+ │ 1h12  ▲  Claude · opus-5.5·high · ttam-ui started                                                        │ 
+ │ 1h20  ▲  Codex · gpt-6.1·med · Garden planner started                                                    │ 
+ │ 1h30  ▲  Codex · gpt-6.1-sol·high · API documentation started                                            │ 
+ │ 2h00  ‖  Claude · haiku-5.5·low · notes suspended                                                        │ 
  │ 2h18  ▼  Codex · gpt-6.1-sol·high · Nightly import ended                                                 │ 
- │                                                                                                          │ 
- │                                                                                                          │ 
- │                                                                                                          │ 
- │                                                                                                          │ 
- │                                                                                                          │ 
- │                                                                                                          │ 
- │                                                                                                          │ 
- │                                                                                                          │ 
- │                                                                                                          │ 
- │                                                                                                          │ 
- │                                                                                                          │ 
- ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit   ↑↓  select   /  filter   p e h c  panes   E  events   u  usage   s  settings   ?  help  ◐ 2 gaps 
+ │ 2h30  ▲  Claude · haiku-5.5·low · notes started                                                          │ 
+ │ 2h40  ▲  Antigravity · gemini-4-pro · Fix the flaky upload test started                                  │ 
+ ╰─────────────────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
+  q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  u usage  s settings  ? help      C 2 gaps  

@@ -399,18 +399,12 @@ function windowLag(entry, window) {
 }
 
 /**
- * A limit line's mark: reached while the window runs, with the reason, else
- * older, with the window's own read time.
- * @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs
- * @returns {{ kind: "reached", reason: string } | { kind: "older", at: number } | null}
+ * Only the collector can associate a reason with its window before it merges records.
+ * @param {UsageWindow} window @param {number} atMs
+ * @returns {string | null}
  */
-function markOf(entry, window, atMs) {
-  const limited = entry.status.limited;
-  const named = limited === null || window.scope !== null ? null : periodNamed(limited);
-  const reason = window.limited ?? (named !== null && samePeriod(named, periodOf(window)) ? limited : null);
-  if (reason !== null && current(window, atMs)) return { kind: "reached", reason };
-  const at = windowLag(entry, window);
-  return at === null ? null : { kind: "older", at };
+function reachedReason(window, atMs) {
+  return current(window, atMs) ? window.limited : null;
 }
 
 /** How much of its length a window had behind it when it was read (crates/ttam/src/ui/plan.rs, passed). @param {UsageWindow} window */
@@ -421,11 +415,21 @@ function passedOf(window) {
   return length > 0 && left >= 0 && left <= length ? (length - left) / length : null;
 }
 
+/** A share of the time in whole percent, never none or all of it (crates/ttam/src/ui/plan.rs, whole_share). @param {number} share */
+function wholeShare(share) {
+  const percent = fixed(share * 100, 0);
+  return percent === "0" ? "under 1%" : percent === "100" ? "over 99%" : `${percent}%`;
+}
+
+/** What floating point can add to the difference of two shares (crates/ttam-core/src/model.rs, SHARE_ERROR). */
+const SHARE_ERROR = 1e-6;
+
 /**
- * When a window runs out at its average rate so far, where that is well
- * before its reset and no limit stops its use until later
- * (crates/ttam/src/ui/plan.rs, runs_out).
+ * When a window runs out at its rate, where that is well before its reset
+ * and no limit stops its use until later, and the time the rate was taken
+ * over, null for its average so far (crates/ttam/src/ui/plan.rs, runs_out).
  * @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs
+ * @returns {{ at: number, over: number | null } | null}
  */
 function runsOut(entry, window, atMs) {
   const { window_minutes: minutes, resets_at_ms: reset, used_percent: used } = window;
@@ -433,24 +437,30 @@ function runsOut(entry, window, atMs) {
   const tenth = minutes * 6_000;
   const start = reset - 10 * tenth;
   const usedFor = window.observed_at_ms - start;
-  const at = start + Math.round((usedFor * 100) / used);
-  if (usedFor < tenth || at <= atMs || at >= reset - tenth) return null;
+  const earlier = kindOf(window.kind) === "session" ? window.earlier : null;
+  const over = earlier === null ? null : window.observed_at_ms - earlier.observed_at_ms;
+  const gained = used - (earlier?.used_percent ?? 0);
+  const at = window.observed_at_ms + Math.round(((over ?? usedFor) * (100 - used)) / gained);
+  // Half of two points more in the last hour can be rounding.
+  if (usedFor < tenth || gained <= (earlier === null ? 0 : 2 + SHARE_ERROR) || at <= atMs || at >= reset - tenth) return null;
   const scope = scopeOf(window);
   const stops = (/** @type {UsageWindow} */ w) =>
-    (scopeOf(w) === null || sameScope(scopeOf(w), scope)) && spent(entry, w, atMs) && (w.resets_at_ms === null || w.resets_at_ms > at);
-  return entry.windows.some(stops) ? null : at;
+    (scopeOf(w) === null || sameScope(scopeOf(w), scope)) && spent(w, atMs) && (w.resets_at_ms === null || w.resets_at_ms > at);
+  return entry.windows.some(stops) ? null : { at, over };
 }
 
-/** Whether nothing is left of a running window: reached, or all of it used. @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs */
-const spent = (entry, window, atMs) => markOf(entry, window, atMs)?.kind === "reached" || (window.used_percent >= 100 && current(window, atMs));
-
-/** The entry's reached limit that is no window's: it repeats the reason of an account-wide window that runs. @param {AccountUsage} entry */
-function ownLimit(entry) {
-  const reason = entry.status.limited;
-  if (reason === null) return null;
-  const named = periodNamed(reason);
-  return windowsOf(entry, null).some((w) => w.limited === reason || (named !== null && samePeriod(periodOf(w), named))) ? null : reason;
+/** `, +18.0% in 48m`: how much was used since the reading of the last hour (crates/ttam/src/ui/plan.rs, recent_use). @param {UsageWindow} window */
+function recentUse(window) {
+  if (window.earlier === null) return "";
+  const gained = Math.max(window.used_percent - window.earlier.used_percent, 0);
+  return `, +${fixed(gained, 1)}% in ${age(window.observed_at_ms - window.earlier.observed_at_ms)}`;
 }
+
+/** Whether nothing is left of a running window. @param {UsageWindow} window @param {number} atMs */
+const spent = (window, atMs) => (window.limited !== null || window.used_percent >= 100) && current(window, atMs);
+
+/** A window's copy expires with the window. @param {AccountUsage} entry */
+const ownLimit = (entry) => entry.status.limit_from_window ? null : entry.status.limited;
 
 const METER = 10;
 
@@ -484,8 +494,8 @@ function reasonOf(entry, state, atMs) {
   if (state === "expired" || state === "no_account" || state === "sign_in_not_read" || state === "not_shown" || state === "not_used") return unusableText(entry);
   if (entry.observed_at_ms !== null) return null;
   if (state === "refused") {
-    const at = entry.status.retry_at_ms;
-    const parts = [...(at !== null && at >= atMs + 1000 ? [`May ask again in ${age(at - atMs)}`] : []), ...(error === null ? [] : [error])];
+    const at = waitsUntil(entry, atMs);
+    const parts = [...(at === null ? [] : [`May ask again in ${age(at - atMs)}`]), ...(error === null ? [] : [error])];
     return parts.length === 0 ? null : parts.join(" · ");
   }
   if (state === "failed") return error;
@@ -510,24 +520,24 @@ function tick(meter, passed) {
 
 /** A limit line before its label is fitted. @param {AccountUsage} entry @param {string} label @param {string | null} title @param {UsageWindow | null} window @param {number} atMs @returns {Limit} */
 function limitOf(entry, label, title, window, atMs) {
-  const mark = window === null ? null : markOf(entry, window, atMs);
+  const reached = window !== null && reachedReason(window, atMs) !== null;
   const state = windowState(window, atMs);
   const dashed = seg("╌".repeat(METER), "track", "drawn");
   /** @type {[Seg[], Seg, Seg]} */
   let parts;
   if (state.kind === "used") {
     const share = `${fixed(state.percent, 0)}%`.padStart(4);
-    parts = [tick(meter(state.percent / 100, METER), window === null || mark?.kind === "reached" ? null : passedOf(window)), mark?.kind === "reached" ? seg(share, "text", "bold") : seg(share, "text"), seg((state.resetIn === null ? "" : age(state.resetIn)).padEnd(5), "dim")];
+    parts = [tick(meter(state.percent / 100, METER), window === null || reached ? null : passedOf(window)), reached ? seg(share, "text", "bold") : seg(share, "text"), seg((state.resetIn === null ? "" : age(state.resetIn)).padEnd(5), "dim")];
   } else if (state.kind === "reset") parts = [[seg("━".repeat(METER), "track", "drawn")], seg("   –", "shade"), seg("reset", "shade")];
   else parts = [[dashed], state.kind === "missing" ? seg("   —", "shade") : seg("   ?", "dim"), blank("     ")];
   const marked = state.kind === "used" || state.kind === "invalid";
-  const shown = marked ? mark : null;
+  const older = window !== null && windowLag(entry, window) !== null;
   const out = window === null ? null : runsOut(entry, window, atMs);
   return {
-    mark: shown?.kind === "reached" ? seg("✗ ", "red", "bold") : shown?.kind === "older" ? seg("○ ", "dim") : blank("  "),
+    mark: marked && reached ? seg("✗ ", "red", "bold") : marked && older ? seg("○ ", "dim") : blank("  "),
     label,
     title,
-    out: out === null ? null : age(out - atMs),
+    out: out === null ? null : age(out.at - atMs),
     figure: [blank(" "), ...parts[0], blank(" "), parts[1], blank(" "), parts[2]],
   };
 }
@@ -576,7 +586,7 @@ function blockOf(account, providers, atMs) {
     /** The state in words, for a screen reader. */
     spoken: `${STATES[state].full}${read === null ? "" : `, read ${readAge(Math.max(atMs - read, 0))} ago`}`,
     lines: limits.map((l) => l.limit),
-    own: own === null ? null : limitText(own),
+    own: own === null ? null : `account · ${limitText(own)}`,
     extras,
     reason: reasonOf(entry, state, atMs),
     /** What the terminal's `U` panel says of the account, which the block shows when it is open. */
@@ -613,7 +623,7 @@ function mainWindow(entry) {
 function groupUsageOf(account, homeId, providers, atMs) {
   const { entry, state: own } = shownOf(account);
   const main = mainWindow(entry);
-  const reached = main !== null && markOf(entry, main, atMs)?.kind === "reached";
+  const reached = main !== null && reachedReason(main, atMs) !== null;
   const state = windowState(main, atMs);
   /** @type {[Seg, Seg]} */
   let figure;
@@ -630,9 +640,9 @@ function groupUsageOf(account, homeId, providers, atMs) {
   const asking = own !== "asking" && account.homes.some((home) => home.entry.status.refreshing);
   /** @type {string[]} */
   const limits = [];
-  const others = entry.windows.filter((w) => w !== main && markOf(entry, w, atMs)?.kind === "reached").map((w) => scopeOf(w) ?? periodText(entry, w));
-  const ownReason = ownLimit(entry);
-  for (const name of [...others, ...(ownReason === null ? [] : [limitText(ownReason)])]) if (!limits.includes(name)) limits.push(name);
+  const others = entry.windows.filter((w) => w !== main && reachedReason(w, atMs) !== null).map((w) => scopeOf(w) ?? periodText(entry, w));
+  for (const name of others) if (!limits.some((prior) => sameScope(prior, name))) limits.push(name);
+  if (ownLimit(entry) !== null) limits.unshift("account");
   const homes = account.homes.filter((home) => home.entry.home_id !== homeId).map((home) => homeName(providerOf(providers, home.entry.provider), home.entry.profile));
   const [first] = homes;
   return {
@@ -682,34 +692,69 @@ function resetsText(account, atMs) {
   const { reading, error, unavailable } = resets;
   if (reading === null) return error !== null ? `unknown: ${words(error)}` : unavailable !== null ? words(unavailable) : null;
   const end = reading.next_expires_at_ms;
-  let text;
-  if (end !== null && end <= atMs) text = `${reading.available} available when read, one has expired since`;
-  else if (reading.available === 0) text = "none available";
-  else text = `${reading.available} available${end === null ? "" : `, the next expires in ${age(end - atMs)} at ${absoluteUtc(end)}`}`;
-  text += `, read ${age(atMs - reading.observed_at_ms)} ago`;
-  if (error !== null) text += `; refresh failed: ${words(error)}`;
-  else if (unavailable !== null) text += `; now: ${words(unavailable)}`;
-  return text;
+  /** @type {string[]} */
+  const facts = [];
+  if (end !== null && end <= atMs) facts.push(`${reading.available} available when read`, "one has expired since");
+  else if (reading.available === 0) facts.push("none available");
+  else facts.push(`${reading.available} available`, ...(end === null ? [] : [`next expires in ${age(end - atMs)} (${absoluteUtc(end)})`]));
+  facts.push(`read ${age(atMs - reading.observed_at_ms)} ago`);
+  if (error !== null) facts.push(`refresh failed: ${words(error)}`);
+  else if (unavailable !== null) facts.push(`now: ${words(unavailable)}`);
+  return facts.join(" · ");
 }
 
 /**
- * The reached limits after a state: ` · ✗ weekly limit` for each of the
- * windows' and the account's own, each once.
+ * The windows' reached limits after a state, each once.
  * @param {AccountUsage} entry @param {number} atMs @returns {Seg[]}
  */
 function reachedSegs(entry, atMs) {
   /** @type {string[]} */
   const texts = [];
   const reasons = entry.windows.flatMap((w) => {
-    const mark = markOf(entry, w, atMs);
-    return mark?.kind === "reached" ? [mark.reason] : [];
+    const reason = reachedReason(w, atMs);
+    return reason === null ? [] : [reason];
   });
-  const own = ownLimit(entry);
-  for (const reason of [...reasons, ...(own === null ? [] : [own])]) {
+  for (const reason of reasons) {
     const text = limitText(reason);
     if (!texts.includes(text)) texts.push(text);
   }
   return texts.flatMap((text) => [seg(" · ", "dim"), seg(`✗ ${text}`, "red", "bold")]);
+}
+
+/**
+ * Until when TTAM asks a home's provider nothing, while that is a second ahead or more.
+ * @param {AccountUsage} entry @param {number} atMs
+ */
+function waitsUntil(entry, atMs) {
+  const until = entry.status.retry_at_ms;
+  return until !== null && until >= atMs + 1000 ? until : null;
+}
+
+/**
+ * Why a home's latest read gave nothing, and when TTAM may ask again: the line's label, then its
+ * text (crates/ttam/src/ui/plan.rs, trouble).
+ * @param {AccountUsage} entry @param {number} atMs @returns {[string, string] | null}
+ */
+function troubleOf(entry, atMs) {
+  const error = entry.status.error === null ? null : clean(trim(entry.status.error));
+  const at = waitsUntil(entry, atMs);
+  const again = at === null ? null : `TTAM may ask again from ${absoluteUtc(at)}, in ${age(at - atMs)}.`;
+  if (error !== null) return ["error", again === null ? error : `${error} ${again}`];
+  return again === null ? null : ["retry", again];
+}
+
+/** Whether two homes have the same answer about their account's usage resets. @param {AccountUsage} a @param {AccountUsage} b */
+function sameResets(a, b) {
+  const [x, y] = [a.reset_credits, b.reset_credits];
+  if (x === null || y === null) return x === y;
+  const count = x.reading?.available === y.reading?.available && x.reading?.next_expires_at_ms === y.reading?.next_expires_at_ms;
+  return count && x.error === y.error && x.unavailable === y.unavailable;
+}
+
+/** What a home's reading has to add, or why there is none. @param {AccountUsage} entry */
+function noteOf(entry) {
+  const note = entry.note ?? entry.status.unavailable;
+  return note === null ? null : clean(note);
 }
 
 /**
@@ -731,11 +776,10 @@ function detailsOf(account, providers, atMs) {
   const readMs = read === null || state === "live" ? null : Math.max(atMs - read, 0);
   lines.push(["status", [...(asking ? [seg("◌ ", "dim")] : []), ...stateSegs(state, readMs, true), ...reachedSegs(entry, atMs)]]);
   const field = (/** @type {string} */ label, /** @type {string} */ text, /** @type {string} */ role) => lines.push([label, [seg(text, role)]]);
-  const error = entry.status.error === null ? null : clean(trim(entry.status.error));
-  const retry = entry.status.retry_at_ms;
-  const again = retry === null ? null : `TTAM may ask again from ${absoluteUtc(retry)}, in ${age(retry - atMs)}.`;
-  if (error !== null) field("error", again === null ? error : `${error} ${again}`, "yellow");
-  else if (again !== null) field("retry", again, "yellow");
+  const own = ownLimit(entry);
+  if (own !== null) field("account", `✗ ${limitText(own)}`, "red");
+  const trouble = troubleOf(entry, atMs);
+  if (trouble !== null) field(trouble[0], trouble[1], "yellow");
   const windowLine = (/** @type {string} */ label, /** @type {UsageWindow | null} */ window) => {
     const shown = windowState(window, atMs);
     const resetAt = window?.resets_at_ms ?? null;
@@ -743,17 +787,23 @@ function detailsOf(account, providers, atMs) {
     let text;
     if (shown.kind === "missing") text = "no reading";
     else if (shown.kind === "invalid") text = "unreadable percentage";
-    else if (shown.kind === "reset") text = `window restarted at ${at}; the cached figure no longer applies`;
+    else if (shown.kind === "reset") text = resetAt === null ? "reset since the reading · reset time unknown" : `window restarted at ${at} · the cached figure no longer applies`;
     else if (window === null || shown.resetIn === null) text = `${fixed(shown.percent, 1)}% used · reset time unknown`;
     else {
       const passed = passedOf(window);
       const out = runsOut(entry, window, atMs);
-      text = `${fixed(shown.percent, 1)}% used${passed === null ? "" : `, ${fixed(passed * 100, 0)}% of the time passed`} · resets in ${age(shown.resetIn)} (${at})`;
-      if (out !== null) text += ` · at this rate runs out in ${age(out - atMs)} (${absoluteUtc(out)})`;
+      text = `${fixed(shown.percent, 1)}% used${recentUse(window)}${passed === null ? "" : `, ${wholeShare(passed)} of the time passed`} · resets in ${age(shown.resetIn)} (${at})`;
+      if (out !== null) {
+        const rate = out.over === null ? "its average rate" : `its rate over ${age(out.over)}`;
+        text += ` · at ${rate} runs out in ${age(out.at - atMs)} (${absoluteUtc(out.at)})`;
+      }
     }
-    const mark = window === null ? null : markOf(entry, window, atMs);
-    if (mark?.kind === "reached") text += ` · limited: ${limitText(mark.reason)}`;
-    if (mark?.kind === "older") text += ` · read ${stamp(mark.at)}, before the account's reading`;
+    if (window !== null) {
+      const reason = reachedReason(window, atMs);
+      if (reason !== null) text += ` · limited: ${limitText(reason)}`;
+      const earlier = windowLag(entry, window);
+      if (earlier !== null) text += ` · read ${stamp(earlier)}, before the account's reading`;
+    }
     field(label, text, "text");
   };
   for (const period of ownPeriods(entry)) {
@@ -766,14 +816,26 @@ function detailsOf(account, providers, atMs) {
   }
   if (read !== null) field("read", stamp(read), "subtle");
   field("source", clean(entry.source), "subtle");
-  // Each home of a shared account, with its own state, time and source.
+  // Each home of a shared account, with its own state, time and source, and what the lines of the
+  // home shown leave out.
   if (account.homes.length > 1) {
     account.homes.forEach((home, index) => {
       const said = stateSegs(home.state, null, true)
         .map((s) => s[0])
         .join("");
       const at = home.entry.observed_at_ms;
-      field(index === 0 ? "homes" : "", `${nameOf(home.entry)} · ${said}${at === null ? "" : ` · read ${stamp(at)}`} · ${clean(home.entry.source)}`, "subtle");
+      const parts = [nameOf(home.entry), said, ...(at === null ? [] : [`read ${stamp(at)}`]), clean(home.entry.source)];
+      if (index !== account.shown) {
+        const why = troubleOf(home.entry, atMs);
+        if (why !== null) parts.push(why[1]);
+        const note = noteOf(home.entry);
+        // A note beside a reading only describes it.
+        if (note !== null && home.state !== "live" && home.state !== "cached") parts.push(note);
+        // The same answer from two homes is said once.
+        const resets = resetsText(home.entry, atMs);
+        if (resets !== null && !sameResets(home.entry, entry)) parts.push(`resets: ${resets}`);
+      }
+      field(index === 0 ? "homes" : "", parts.join(" · "), "subtle");
     });
   }
   const credits = creditsCell(entry);
@@ -785,7 +847,7 @@ function detailsOf(account, providers, atMs) {
     field("extra", extra.startsWith("extra usage ") ? extra.slice("extra usage ".length) : extra, "subtle");
   }
   // Why an account without a reading has none, which the status line only names.
-  const note = entry.note ?? entry.status.unavailable;
-  if (note !== null) field("note", clean(note), "dim");
+  const note = noteOf(entry);
+  if (note !== null) field("note", note, "dim");
   return lines;
 }

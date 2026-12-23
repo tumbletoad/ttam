@@ -53,6 +53,11 @@ export type Liveness = "confirmed" | "reported" | (string & {});
 /** Latest persisted activity, not proof of token generation. Open set. */
 export type Activity = "working" | "idle" | "waiting" | "shell" | "suspended" | "unknown" | (string & {});
 
+export type Stretch = {
+  readonly activity: Activity;
+  readonly since_ms: SafeUInt;
+};
+
 /** Open set. */
 export type Severity = "info" | "warning" | "error" | (string & {});
 
@@ -132,6 +137,8 @@ export type Agent = {
   readonly activity_source: string;
   /** When the present activity began: the provider's own record of it, else the collection in which TTAM saw it begin. null when neither is known. */
   readonly activity_since_ms: NullableSafeUInt;
+  /** What the row did in the last hour, oldest first: each stretch lasts until the next one begins, and the last one is the present activity. It starts where TTAM first saw the row, or where the activity it then had began. */
+  readonly timeline: readonly Stretch[];
   /** Why the row is shown. */
   readonly evidence: string;
   readonly project: NullableString;
@@ -203,6 +210,14 @@ export type UsageWindow = {
   readonly limited: NullableString;
   /** When this window was read. Can be older than the account's observed_at_ms. */
   readonly observed_at_ms: SafeUInt;
+  /** The oldest reading of the last hour that this TTAM took of the same window, 15 minutes or more before observed_at_ms: how fast the window filled since then. null when it took none, as in one-shot output, after a reset of the usage, for a window without resets_at_ms and for a sign-in TTAM cannot tell. */
+  readonly earlier: EarlierShare | null;
+};
+
+export type EarlierShare = {
+  /** Share of the window used then. Two sources can round one share differently, so it can be up to one point above the window's. */
+  readonly used_percent: number;
+  readonly observed_at_ms: SafeUInt;
 };
 
 export type AccountUsage = {
@@ -247,6 +262,8 @@ export type AccountStatus = {
   readonly live: boolean;
   readonly refreshing: boolean;
   readonly limited: NullableString;
+  /** True when limited repeats a window's reason. False for an independent restriction on the account or no limit. */
+  readonly limit_from_window: boolean;
   readonly credits: Credits | null;
   /** Why the latest live query failed, or why the home, its sign-in or its account could not be read, which needs no query. A reading shown beside it is from an earlier query or a cache. Said only while the reading is not live. An outcome that says the reading may not be the home's account's is said at once and ends its liveness until the provider answers for the sign-in seen or the sign-in changes: the query read another sign-in than the one checked, the provider answered signed out for a sign-in that names an account, the credential or the answer proved to be another account's or organization's, or Antigravity, Cursor or Grok did not accept the sign-in. Anything else, such as a failure, a refusal, a timeout, a service that cannot be reached or a sign-in the query could not read, says nothing of a reading under five minutes old. */
   readonly error: NullableString;
@@ -441,6 +458,7 @@ export interface Wire {
   RowKind: RowKind;
   Liveness: Liveness;
   Activity: Activity;
+  Stretch: Stretch;
   Severity: Severity;
   WindowKind: WindowKind;
   EventKind: EventKind;
@@ -454,6 +472,7 @@ export interface Wire {
   Diagnostic: Diagnostic;
   Event: Event;
   UsageWindow: UsageWindow;
+  EarlierShare: EarlierShare;
   AccountUsage: AccountUsage;
   ResetCredits: ResetCredits;
   Resets: Resets;

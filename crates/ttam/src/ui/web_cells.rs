@@ -1,11 +1,12 @@
 //! The web page's oracle: what the terminal view writes in the top bar, in
-//! every cell of the agents table, in PLAN's blocks, and in DETAILS, EVENTS,
-//! HELPERS and COVERAGE, and around its confirmation to end a session, for
+//! every cell of the agents table, in PLAN's blocks, and in DETAILS, TIMELINE,
+//! EVENTS, HELPERS and COVERAGE, and around its confirmation to end a session, for
 //! the demo and for invented variants, drawn by the terminal's own functions
 //! at a width where nothing is cut, and CONTEXT and LAST in their narrowest
 //! forms. The page's tests format the same snapshots and must write the same
 //! text in the same roles. Refresh with `TTAM_BLESS=1 cargo test web_cells`.
 
+use super::plan::{Account, credit_balance};
 use super::*;
 use serde_json::{Value, json};
 use ttam_core::demo::{FROZEN_NOW_MS as NOW, HOME, snapshot_at, wide_at};
@@ -27,6 +28,7 @@ fn col_id(col: Col) -> &'static str {
         Col::Cpu => "cpu",
         Col::Mem => "mem",
         Col::Pid => "pid",
+        Col::Hour | Col::Worked | Col::Waited => unreachable!("the page has them in TIMELINE"),
     }
 }
 
@@ -206,6 +208,11 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
             })
             .collect::<Vec<_>>(),
         "details": details_value(&view, &ctx, case.at_ms),
+        "timeline": {
+            "long": timeline_value(&view, 100, t),
+            "full": timeline_value(&view, 60, t),
+            "short": timeline_value(&view, 20, t),
+        },
         "cards": cards_value(snapshot, &ctx, case.at_ms),
     })
 }
@@ -231,7 +238,7 @@ fn group_usage(accounts: &[Account<'_>], home_id: &str, at_ms: u64, t: Theme) ->
 /// The `U` panel's lines of an account before they are fitted: a line of
 /// its own without a label, else its label and segments.
 fn details_of(account: &Account<'_>, at_ms: u64, t: Theme) -> Vec<Value> {
-    plan::account_details(account, at_ms, t)
+    plan::account_details(account, at_ms, t, &plan::absolute_utc, true)
         .into_iter()
         .map(|detail| match detail {
             plan::Detail::Own(segs) => json!([null, segs_value(&segs, t)]),
@@ -306,6 +313,28 @@ fn details_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
         .collect()
 }
 
+/// The timeline of each agent of the table, in strips of `cells` cells.
+fn timeline_value(view: &View<'_>, cells: usize, t: Theme) -> Value {
+    let timeline = timeline::Timeline::of(view, cells, t);
+    let hours = view.rows.iter().filter_map(|row| match row {
+        Row::Agent(row) => timeline.rows.get(&row.index),
+        _ => None,
+    });
+    let hours = hours.map(|hour| {
+        json!([
+            segs_value(&hour.strip, t),
+            seg_value(&hour.worked, t),
+            seg_value(&hour.waited, t)
+        ])
+    });
+    json!({
+        "axis": timeline::axis(cells),
+        "rows": hours.collect::<Vec<_>>(),
+        "total": segs_value(&timeline.total, t),
+        "legend": timeline.legend.iter().map(|item| segs_value(item, t)).collect::<Vec<_>>(),
+    })
+}
+
 /// EVENTS, HELPERS and COVERAGE as the terminal writes each line before it
 /// fits the line to its card.
 fn cards_value(s: &Snapshot, ctx: &ViewContext, at_ms: u64) -> Value {
@@ -348,7 +377,7 @@ fn cards_value(s: &Snapshot, ctx: &ViewContext, at_ms: u64) -> Value {
 /// in a narrow table.
 fn compact_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
     let plan = ColumnPlan {
-        ctx: CtxMode::NoMeter,
+        ctx: CtxMode::default(),
         tool: false,
         ..plan_columns(view, ctx, UNLIMITED, 0)
     };
@@ -400,6 +429,7 @@ fn unknowns() -> Snapshot {
         a.last_activity_ms = None;
         a.last_tool = None;
         a.usage.context_tokens = None;
+        a.usage.output_since_start = Some(725);
         a.effort = Some("minimal".into());
     }
     {
@@ -860,7 +890,7 @@ fn account(
 /// limit read from a cache, other periods and odd lengths.
 fn usage_states() -> Snapshot {
     use ttam_core::demo::window;
-    use ttam_core::model::{Credits, ResetCredits, Resets};
+    use ttam_core::model::{Credits, EarlierShare, ResetCredits, Resets};
     const MIN: u64 = 60_000;
     const HOUR: u64 = 60 * MIN;
     let ago = |ms: u64| NOW - ms;
@@ -876,13 +906,20 @@ fn usage_states() -> Snapshot {
             // Longer than any account's name: cut scope lines give room back.
             window(
                 Some("Haiku with a long family name"),
-                70.0,
+                99.0,
                 300,
                 ahead(HOUR),
                 ago(2_000),
             ),
         ],
     );
+    // Two points in 15 minutes give no forecast, also as floating point has
+    // them.
+    lagging.windows[3].used_percent = (1.0 - 0.028) * 100.0;
+    lagging.windows[3].earlier = Some(EarlierShare {
+        used_percent: (1.0 - 0.048) * 100.0,
+        observed_at_ms: ago(15 * MIN + 2_000),
+    });
     lagging.plan = Some("max".into());
     lagging.status.live = true;
     let resets = |available, next_expires_at_ms, read| Resets {
@@ -914,6 +951,10 @@ fn usage_states() -> Snapshot {
         vec![window(None, 12.0, 10_080, ahead(90 * HOUR), ago(10 * MIN))],
     );
     refreshing.status.refreshing = true;
+    refreshing.windows[0].earlier = Some(EarlierShare {
+        used_percent: 9.5,
+        observed_at_ms: ago(50 * MIN),
+    });
     let mut old = account(
         Provider::Claude,
         "claude-2",
@@ -1063,7 +1104,7 @@ fn usage_states() -> Snapshot {
 /// it names and without one.
 fn resolved() -> Snapshot {
     use ttam_core::demo::window;
-    use ttam_core::model::HomeInfo;
+    use ttam_core::model::{HomeInfo, ResetCredits, Resets};
     const MIN: u64 = 60_000;
     const HOUR: u64 = 60 * MIN;
     let ahead = |ms: u64| Some(NOW + ms);
@@ -1096,6 +1137,37 @@ fn resolved() -> Snapshot {
     unread.windows.clear();
     let mut read = codex("read", Some(2 * MIN), 50.0);
     joined(&mut [&mut unread, &mut read]);
+    // Beside the home that shows: a refusal, a sign-in that has expired, and
+    // of the usage resets a reading, a reason and an error.
+    let resets = |reading, error: Option<&str>| {
+        Some(ResetCredits {
+            reading,
+            error: error.map(Into::into),
+            unavailable: None,
+        })
+    };
+    let mut shown = codex("shown", Some(MIN), 50.0);
+    shown.reset_credits = resets(None, Some("the resets were not answered"));
+    let mut turned_away = codex("turned-away", Some(3 * MIN), 45.0);
+    turned_away.status.error = Some("the usage service answered 429".into());
+    turned_away.status.retry_at_ms = ahead(4 * MIN);
+    turned_away.reset_credits = resets(
+        Some(Resets {
+            available: 2,
+            next_expires_at_ms: ahead(30 * HOUR),
+            observed_at_ms: NOW - 3 * MIN,
+        }),
+        None,
+    );
+    let mut ended = codex("ended", None, 0.0);
+    ended.windows.clear();
+    ended.status.unusable = Some(ttam_core::model::Unusable::Expired);
+    ended.note = Some("A synthetic sign-in expired: start the app.".into());
+    ended.reset_credits = Some(ResetCredits {
+        unavailable: Some("not asked: a synthetic sign-in expired".into()),
+        ..ResetCredits::default()
+    });
+    joined(&mut [&mut turned_away, &mut shown, &mut ended]);
     let mut apart = codex("apart", Some(4 * MIN), 70.0);
     apart.same_account = Some("codex:elsewhere".into());
     let unseen = codex("unseen", Some(25 * MIN), 10.0);
@@ -1104,7 +1176,8 @@ fn resolved() -> Snapshot {
     refused.status.retry_at_ms = ahead(2 * MIN);
     let mut held = codex("held", Some(18_000), 10.0);
     held.status.live = true;
-    held.status.retry_at_ms = ahead(MIN);
+    // A wait that is over.
+    held.status.retry_at_ms = Some(NOW - 5_000);
     let mut asked = codex("asked", Some(14 * MIN), 10.0);
     asked.status.refreshing = true;
     let mut asking = codex("asking", None, 0.0);
@@ -1133,6 +1206,11 @@ fn resolved() -> Snapshot {
     reached_older.windows[1].observed_at_ms = NOW - 11 * MIN;
     let mut named = codex("named", Some(MIN), 100.0);
     named.status.limited = Some("seven_day".into());
+    // The account record named the week but had no window. The week
+    // came from another record and cannot clear the account's limit.
+    let mut separate = codex("separate", Some(30 * MIN), 70.0);
+    separate.status.limited = Some("weekly_limit".into());
+    separate.windows[1].resets_at_ms = Some(NOW - 10 * MIN);
     // Fast weeks: one whose use a reached five-hour limit only pauses, one
     // that would run out within that pause, one that its account's own limit
     // stops, and one that would run out when exactly nine tenths of it have
@@ -1143,6 +1221,7 @@ fn resolved() -> Snapshot {
     paused.windows[0].used_percent = 100.0;
     paused.windows[0].limited = Some("five_hour".into());
     paused.status.limited = Some("five_hour".into());
+    paused.status.limit_from_window = true;
     let mut within = codex("within", Some(MIN), 99.9);
     within.windows[0] = paused.windows[0].clone();
     within.status = paused.status.clone();
@@ -1161,6 +1240,14 @@ fn resolved() -> Snapshot {
     stopped.windows[1].limited = Some("weekly_limit".into());
     let mut edge = codex("edge", Some(0), 50.0);
     edge.windows[1].resets_at_ms = ahead(55 * 10_080 * MIN / 100);
+    // Five hours just begun and a week about to reset, each with half a
+    // percent of its time behind or before it, and a millisecond more.
+    let ends = |label, more| {
+        let mut ends = codex(label, Some(0), 20.0);
+        ends.windows[0].resets_at_ms = ahead(300 * MIN - 300 * MIN / 200 - more);
+        ends.windows[1].resets_at_ms = ahead(10_080 * MIN / 200 + more);
+        ends
+    };
     let mut own = codex("own", Some(MIN), 90.0);
     own.status.limited = Some("spend_cap".into());
     own.status.credits = Some(ttam_core::model::Credits {
@@ -1174,6 +1261,18 @@ fn resolved() -> Snapshot {
     repeated.windows[0].limited = Some("synthetic_lock".into());
     repeated.windows[0].resets_at_ms = Some(NOW - MIN);
     repeated.status.limited = Some("synthetic_lock".into());
+    repeated.status.limit_from_window = true;
+    // Same words, but the account's own policy survives the reset.
+    let mut policy = codex("policy", Some(MIN), 40.0);
+    policy.windows.clone_from(&repeated.windows);
+    policy.status.limited.clone_from(&repeated.status.limited);
+    // The independent restriction heads the note even with a reached scope.
+    let mut scoped_week = window(Some("Fable"), 100.0, 10_080, ahead(HOUR), NOW - MIN);
+    scoped_week.limited = Some("weekly_limit".into());
+    policy.windows.push(scoped_week);
+    let mut scoped_five = window(Some("FABLE"), 100.0, 300, ahead(HOUR), NOW - MIN);
+    scoped_five.limited = Some("five_hour_limit".into());
+    policy.windows.push(scoped_five);
     let mut scoped = account(
         Provider::Claude,
         "claude",
@@ -1194,6 +1293,8 @@ fn resolved() -> Snapshot {
                 ahead(50 * HOUR),
                 NOW - 2_000 - 300_000,
             ),
+            // A whole period elapsed without a reported reset time.
+            window(Some("Tools"), 25.0, 300, None, NOW - 6 * HOUR),
         ],
     );
     scoped.status.live = true;
@@ -1202,6 +1303,9 @@ fn resolved() -> Snapshot {
         older,
         tie_a,
         unread,
+        turned_away,
+        shown,
+        ended,
         apart,
         newer,
         tie_b,
@@ -1217,14 +1321,18 @@ fn resolved() -> Snapshot {
         reached,
         reached_older,
         named,
+        separate,
         paused,
         within,
         exact,
         family,
         stopped,
         edge,
+        ends("ends", 0),
+        ends("inner", 1),
         own,
         repeated,
+        policy,
     ]);
     s.homes = s
         .account_usage
@@ -1275,6 +1383,16 @@ fn every_provider() -> Snapshot {
 /// The snapshots the cases draw, but the demo, which is the JSON sample.
 /// Those for the agents table leave out the parts no cell reads.
 fn snapshots() -> Vec<(&'static str, Snapshot)> {
+    let mut output = lone();
+    output.agents[0].usage = ttam_core::model::Usage {
+        output_since_start: Some(725),
+        stored_total_tokens: Some(9_000_000),
+        ..Default::default()
+    };
+    let mut no_capacity = shared_without_window();
+    agent(&mut no_capacity, "claude-dev-72")
+        .usage
+        .output_since_start = Some(12_000_000);
     let mut named = vec![
         ("wide", wide_at(NOW)),
         ("unknowns", unknowns()),
@@ -1287,6 +1405,8 @@ fn snapshots() -> Vec<(&'static str, Snapshot)> {
         ("one label", one_label()),
         ("shared without a window", shared_without_window()),
         ("lone", lone()),
+        ("output only", output),
+        ("output without capacity", no_capacity),
         ("cli row", cli_row()),
         // A Cursor CLI session among the other providers' rows.
         ("more providers", ttam_core::demo::with_providers_at(NOW)),
@@ -1354,6 +1474,8 @@ fn cases() -> Vec<Case> {
         case("one label", "one label", NOW, 0),
         case("shared without a window", "shared without a window", NOW, 0),
         case("lone", "lone", NOW, 0),
+        case("output only", "output only", NOW, 0),
+        case("output without capacity", "output without capacity", NOW, 0),
         case("cli row", "cli row", NOW, 0),
         case("more providers", "more providers", NOW, 0),
         case("providers", "providers", NOW, 0),

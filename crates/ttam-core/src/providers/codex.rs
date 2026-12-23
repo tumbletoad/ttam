@@ -246,6 +246,7 @@ impl CodexCollector {
                 activity: Activity::Unknown,
                 activity_source: "exact live owner; turn state unavailable".into(),
                 activity_since_ms: None,
+                timeline: Vec::new(),
                 evidence: owner.evidence.clone(),
                 project: process.cwd.as_deref().map(crate::wire::display_path),
                 surface: None,
@@ -463,6 +464,7 @@ impl CodexCollector {
             unobserved_parents,
             unchecked_parents,
             unchecked_owners,
+            unread_rows: Default::default(),
             // Every bounded read stops at the deadline, inside an owner's
             // reads too, and the clock only moves on: a pass that met it
             // anywhere ends past it.

@@ -7,7 +7,7 @@
 import { createDom } from "./dom.js";
 import * as end from "./end.js";
 import { startPage } from "./page.js";
-import { NOTHING, afterKey, afterPick, settle } from "./selection.js";
+import { NOTHING, afterKey, afterPick, nextWaiting, settle } from "./selection.js";
 import { present } from "./view.js";
 
 /** @typedef {import("./client.js").View} View */
@@ -22,6 +22,7 @@ function element(id) {
 const version = element("version");
 const status = element("status");
 const captured = element("captured");
+const notice = element("notice");
 const agents = element("agents");
 const pane = element("agents-pane");
 const draw = createDom(document, {
@@ -37,6 +38,10 @@ const draw = createDom(document, {
   eventsPane: element("events-pane"),
   eventsTitle: element("events-heading"),
   events: element("events"),
+  timelinePane: element("timeline-pane"),
+  timelineTitle: element("timeline-heading"),
+  timeline: element("timeline"),
+  timelineLegend: element("timeline-legend"),
   helpersPane: element("helpers-pane"),
   helpersTitle: element("helpers-heading"),
   helpers: element("helpers"),
@@ -69,17 +74,16 @@ endOpen.textContent = end.LABELS.end;
 endForce.textContent = end.LABELS.force;
 endCancel.textContent = end.LABELS.cancel;
 
-const help = /** @type {HTMLDetailsElement} */ (element("help-details"));
-const helpHead = element("help-head");
-const helpPane = element("help-pane");
-
 const still = matchMedia("(prefers-reduced-motion: reduce)");
+const hour = /** @type {HTMLDetailsElement} */ (element("timeline-details"));
 
 /** @type {View | null} */
 let held = null;
 let selection = NOTHING;
 /** @type {readonly string[]} */
 let ids = [];
+/** @type {readonly string[]} */
+let waiting = [];
 /** The PLAN blocks open to their account's details, by their keys. @type {Set<string>} */
 const open = new Set();
 
@@ -88,8 +92,8 @@ function render() {
   // Only the last render's time stays measured, for a check to read.
   performance.clearMeasures("render");
   const began = performance.now();
-  const text = present(held, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches);
-  ids = text.ids;
+  const text = present(held, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, hour.open);
+  ({ ids, waiting } = text);
   const settled = settle(selection, ids);
   if (settled !== selection) {
     selection = settled;
@@ -99,6 +103,7 @@ function render() {
   status.dataset["status"] = text.state;
   write(status, text.status);
   write(captured, text.captured);
+  if (waiting.length > 0) write(notice, "");
   draw.render(text, selection, open);
   endActions.hidden = !held.actions || text.details === null;
   endForce.hidden = held.setup === null || !held.setup.graceful;
@@ -108,6 +113,7 @@ function render() {
 }
 
 still.addEventListener("change", () => render());
+hour.addEventListener("toggle", () => render());
 
 /** The agent row an event happened in. @param {EventTarget | null} target */
 function rowOf(target) {
@@ -123,6 +129,22 @@ function choose(next) {
   if (moved && next.focus !== null) draw.row(next.focus)?.focus();
 }
 
+let noticeEnds = 0;
+// `w` works from anywhere on the page, as in the terminal, and says so where
+// no session waits.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "w" || event.altKey || event.ctrlKey || event.metaKey || dialog.open) return;
+  const next = nextWaiting(selection, ids, waiting);
+  if (next === null) {
+    write(notice, "No session is shown waiting.");
+    clearTimeout(noticeEnds);
+    noticeEnds = setTimeout(() => write(notice, ""), 5000);
+    return;
+  }
+  choose(next);
+  draw.row(next.focus)?.focus();
+});
+
 /** Gives `target` the focus again, or the page's start where it is gone or was nothing. @param {Element | null} target */
 function focusAgain(target) {
   if (target instanceof HTMLElement && target !== document.body) {
@@ -136,33 +158,47 @@ function focusAgain(target) {
   document.body.removeAttribute("tabindex");
 }
 
-// `?` opens HELP with the focus on it, as in the terminal, and `?` or Escape
-// closes it with the page as it was: what had the focus, and how far down.
-/** @type {{ focus: Element | null, y: number } | null} */
-let beforeHelp = null;
-// Whoever closes HELP by hand stays where they are.
-help.addEventListener("toggle", () => {
-  if (!help.open) beforeHelp = null;
-});
-document.addEventListener("keydown", (event) => {
-  if (event.altKey || event.ctrlKey || event.metaKey || dialog.open) return;
-  // A click on its text gives the pane the focus.
-  const reading = help.open && helpPane.contains(document.activeElement);
-  if (event.key !== "?" && !(event.key === "Escape" && reading)) return;
-  if (!help.open) {
-    beforeHelp = { focus: document.activeElement, y: scrollY };
-    help.open = true;
-    helpHead.focus({ preventScroll: true });
-    helpPane.scrollIntoView();
-    return;
-  }
-  // Whoever went on from HELP to another place stays there.
-  const before = reading ? beforeHelp : null;
-  help.open = false;
-  if (before === null) return;
-  focusAgain(before.focus);
-  scrollTo(scrollX, before.y);
-});
+/**
+ * A pane that shows its title until it is asked for: `key` opens it with the
+ * focus on it, as in the terminal, and `key` or Escape closes it with the page
+ * as it was: what had the focus, and how far down.
+ * @param {string} key @param {string} name
+ */
+function opensOnKey(key, name) {
+  const details = /** @type {HTMLDetailsElement} */ (element(`${name}-details`));
+  const pane = element(`${name}-pane`);
+  /** @type {{ focus: Element | null, y: number } | null} */
+  let opened = null;
+  // Whoever closes it by hand stays where they are.
+  details.addEventListener("toggle", () => {
+    if (!details.open) opened = null;
+  });
+  document.addEventListener("keydown", (event) => {
+    // Closing one pane can give the focus back to another, for which the
+    // same key was not meant.
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.repeat || dialog.open || pane.hidden) return;
+    // A click on its text gives the pane the focus.
+    const reading = details.open && pane.contains(document.activeElement);
+    if (event.key !== key && !(event.key === "Escape" && reading)) return;
+    event.preventDefault();
+    if (!details.open) {
+      opened = { focus: document.activeElement, y: scrollY };
+      details.open = true;
+      render();
+      element(`${name}-head`).focus({ preventScroll: true });
+      pane.scrollIntoView();
+      return;
+    }
+    // Whoever went on from it to another place stays there.
+    const before = reading ? opened : null;
+    details.open = false;
+    if (before === null) return;
+    focusAgain(before.focus);
+    scrollTo(scrollX, before.y);
+  });
+}
+opensOnKey("?", "help");
+opensOnKey("t", "timeline");
 agents.addEventListener("keydown", (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   const from = rowOf(event.target);

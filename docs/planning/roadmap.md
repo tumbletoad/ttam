@@ -10,15 +10,6 @@ far as its sessions and limits can be observed truthfully. What TTAM does today 
 
 These wait for nothing.
 
-### Known defects
-
-- **Events from a row that was unreadable for one pass.** A registration that cannot be read for
-  one pass gives `ended` and then a second `started`. A row whose evidence is missing should be
-  held, not ended.
-- **Saving a setting freezes input while the save hangs.** Saving from the live view runs on the
-  input thread, so a save to a folder that hangs freezes input until it returns. The save moves to
-  a thread with a "saving" state.
-
 ### Actions on rows
 
 Rows will list the actions they allow in an additive `actions` field. Actions stay separate
@@ -56,16 +47,14 @@ program before it is claimed.
 
 ### Known collection gaps
 
-- A cold one-shot can spend the shared 100 ms identity-probe budget on root bootstrap searches and
-  omit workflow members, with diagnostics. A separate budget for bootstrap searches would fix it.
 - In a session with hundreds of child files not read yet, a cold one-shot can omit a child that
   the live view shows some cycles later.
 - After a compaction, a cold start whose re-appended history fills the 48 KiB recent sample can
   show the pre-compaction context until the next call.
-- Registrations beyond the 512-entry sessions listing are never visited, and a malformed
-  registration, or one rewritten every cycle, is read again each cycle. Each leaves the home's
-  registration pass incomplete, with a diagnostic, so a Claude CLI whose environment does not say
-  its home, or that has no registration read, stays unknown there.
+- Outside the first 512 entries in a Claude home's `sessions` folder, only the usual registration
+  names for up to 128 live processes known to use that home are checked. Malformed or changing
+  files can use up the read budget every pass. A process whose environment does not say its home
+  can still be missing whenever a scan is incomplete.
 
 ## Waiting for something
 

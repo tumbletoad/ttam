@@ -77,6 +77,16 @@
       "activity": "working",
       "activity_source": "agy's newest step, a run_command call, is running",
       "activity_since_ms": 1794385740000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794385710000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794385740000
+        }
+      ],
       "evidence": "open conversation database; native process start ticks verified",
       "project": "/home/synthetic/projects/synthetic-project",
       "surface": "acp",
@@ -130,6 +140,12 @@
       "activity": "working",
       "activity_source": "persisted session registration status",
       "activity_since_ms": 1794385700000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385700000
+        }
+      ],
       "evidence": "Linux registration PID and exact start ticks",
       "project": "/home/synthetic/projects/synthetic-project",
       "surface": "cli",
@@ -181,6 +197,12 @@
       "activity": "working",
       "activity_source": "unfinished child with a recent transcript record",
       "activity_since_ms": null,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385710000
+        }
+      ],
       "evidence": "native child transcript identity and current-incarnation run start",
       "project": "/home/synthetic/projects/synthetic-project",
       "surface": null,
@@ -234,6 +256,12 @@
       "activity": "working",
       "activity_source": "unfinished child with a recent transcript record",
       "activity_since_ms": null,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385710000
+        }
+      ],
       "evidence": "native child transcript identity and current-incarnation run start",
       "project": "/home/synthetic/projects/synthetic-project",
       "surface": null,
@@ -287,6 +315,12 @@
       "activity": "working",
       "activity_source": "unfinished child with a recent transcript record",
       "activity_since_ms": 1794385770000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385770000
+        }
+      ],
       "evidence": "workflow run without a summary yet: unmatched journal (key, agentId) start, member transcript identity and a first record no older than the live parent process",
       "project": "/home/synthetic/projects/synthetic-project",
       "surface": null,
@@ -344,6 +378,12 @@
       "activity": "unknown",
       "activity_source": "unknown",
       "activity_since_ms": null,
+      "timeline": [
+        {
+          "activity": "unknown",
+          "since_ms": 1794385710000
+        }
+      ],
       "evidence": "live CLI --resume UUID (shared conversation may be ambiguous)",
       "project": "/home/synthetic/projects/synthetic-project",
       "surface": null,
@@ -398,6 +438,12 @@
       "activity": "working",
       "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
       "activity_since_ms": 1794385440000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794385440000
+        }
+      ],
       "evidence": "open per-thread writer resource; native process start ticks verified",
       "project": "/home/synthetic/projects/synthetic-project",
       "surface": "t3-code",
@@ -452,6 +498,16 @@
       "activity": "working",
       "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
       "activity_since_ms": 1794385745000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794385260000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794385745000
+        }
+      ],
       "evidence": "open per-thread writer resource; native process start ticks verified",
       "project": "/home/synthetic/projects/synthetic-project",
       "surface": "t3-code",
@@ -508,6 +564,12 @@
       "activity": "idle",
       "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
       "activity_since_ms": 1794383400000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794383400000
+        }
+      ],
       "evidence": "open per-thread writer resource; native process start ticks verified",
       "project": "/home/synthetic/projects/synthetic-project",
       "surface": "app-server",
@@ -562,6 +624,12 @@
       "activity": "unknown",
       "activity_source": "TTAM does not yet read whether a Cursor chat is working or idle",
       "activity_since_ms": null,
+      "timeline": [
+        {
+          "activity": "unknown",
+          "since_ms": 1794385710000
+        }
+      ],
       "evidence": "open chat store; native process start ticks verified",
       "project": "/home/synthetic/projects/synthetic-project",
       "surface": "cli",
@@ -613,6 +681,12 @@
       "activity": "idle",
       "activity_source": "events.jsonl: the newest turn ended",
       "activity_since_ms": 1794383460000,
+      "timeline": [
+        {
+          "activity": "idle",
+          "since_ms": 1794383460000
+        }
+      ],
       "evidence": "open session events file; native process start ticks verified",
       "project": "/home/synthetic/projects/synthetic-project",
       "surface": "cli",
@@ -833,7 +907,8 @@
           "window_minutes": 300,
           "resets_at_ms": 1794394560000,
           "limited": null,
-          "observed_at_ms": 1794385798000
+          "observed_at_ms": 1794385798000,
+          "earlier": null
         },
         {
           "scope": "Synthetic model",
@@ -843,7 +918,8 @@
           "window_minutes": null,
           "resets_at_ms": 1794558600000,
           "limited": null,
-          "observed_at_ms": 1794385500000
+          "observed_at_ms": 1794385500000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385798000,
@@ -853,6 +929,7 @@
         "live": true,
         "refreshing": false,
         "limited": null,
+        "limit_from_window": false,
         "credits": null,
         "error": null,
         "retry_at_ms": null,
@@ -876,6 +953,7 @@
         "live": false,
         "refreshing": false,
         "limited": null,
+        "limit_from_window": false,
         "credits": null,
         "error": null,
         "retry_at_ms": null,
@@ -900,7 +978,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794645000000,
           "limited": "weekly",
-          "observed_at_ms": 1794385750000
+          "observed_at_ms": 1794385750000,
+          "earlier": null
         },
         {
           "scope": "synthetic-bucket",
@@ -910,7 +989,8 @@
           "window_minutes": 300,
           "resets_at_ms": null,
           "limited": "rate_limit_reached",
-          "observed_at_ms": 1794385680000
+          "observed_at_ms": 1794385680000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385750000,
@@ -920,6 +1000,7 @@
         "live": true,
         "refreshing": false,
         "limited": "weekly",
+        "limit_from_window": true,
         "credits": {
           "has_credits": true,
           "unlimited": false,

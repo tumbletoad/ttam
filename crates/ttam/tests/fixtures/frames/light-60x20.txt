@@ -10,11 +10,11 @@
  │ ⠼ working     └─ Explore · Audit…      64k   6%     1s │ 
  │ ⠏ working        └─ scout · scan…      18k   9%     1s │ 
  │ ◆ waiting     sdk-docs-6f             185k  18%    12m │ 
- │ ○ idle        dev-72                 ↳ 3812          — │ 
+ │ ◆ waiting     dev-72                 ↳ 3812          — │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent          │ 
  │ ? unknown     Old migration plan         —          1d │ 
  │ ○ idle        Debug Bluetooth pai…     50k  12%   3h57 │ 
  │ ⠹ working     API documentation       121k  30%     2s │ 
  │ ⠦ working     └─ explorer · Map e…     33k   8%     4s │ 
- ╰───────────────────────────────────────── 1–14 of 21 ↓ ─╯ 
-  q quit  ↑↓ select  / filter  E events  ? help   ◐ 2 gaps  
+ ╰────────────── t timeline · R resources · 1–14 of 21 ↓ ─╯ 
+  q quit  ↑↓ select  / filter  E events  ? help   C 2 gaps  

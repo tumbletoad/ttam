@@ -6,6 +6,7 @@
 //! words apart lets the layout change without touching them.
 
 use super::*;
+use ttam_core::model::{HomeInfo, SHARE_ERROR};
 
 /// An account's name: the product for the default home, and the home's
 /// label for any other, after the provider unless the label begins with it
@@ -15,37 +16,6 @@ use super::*;
 /// labels are given or made, no other home gets one.
 pub(super) fn account_name(account: &AccountUsage) -> String {
     home_name(account.provider, &account.profile)
-}
-
-/// The other homes of `accounts` signed in to the same account as
-/// `account`, where there are.
-pub(super) fn same_account_text(
-    account: &AccountUsage,
-    accounts: &[AccountUsage],
-) -> Option<String> {
-    let same = account.same_account.as_ref()?;
-    let others: Vec<String> = accounts
-        .iter()
-        .filter(|other| {
-            other.home_id != account.home_id && other.same_account.as_ref() == Some(same)
-        })
-        .map(account_name)
-        .collect();
-    (!others.is_empty()).then(|| format!("same account as {}", others.join(", ")))
-}
-
-/// Why the reading failed, and after a refusal how long TTAM still waits
-/// before it asks again.
-pub(super) fn error_text(account: &AccountUsage, at_ms: u64) -> Option<String> {
-    let error = clean(account.status.error.as_deref()?.trim());
-    let waits = account.status.retry_at_ms;
-    Some(match waits.filter(|&at| at >= at_ms.saturating_add(1000)) {
-        Some(at) => format!(
-            "{error} TTAM waits at least {} before it asks again.",
-            age(at - at_ms)
-        ),
-        None => error,
-    })
 }
 
 /// A home's name in the views: the product alone for the default home.
@@ -233,37 +203,6 @@ pub(super) fn own_periods(account: &AccountUsage) -> Vec<Period> {
     periods
 }
 
-/// How text names a window: its period, after its scope when it has one. An
-/// account whose every scope has one usual week, as Claude's model limits
-/// do, leaves that week out.
-pub(super) fn window_name(account: &AccountUsage, window: &UsageWindow) -> String {
-    let Some(scope) = scope_of(window) else {
-        return period_text(account, window);
-    };
-    match scope_period(account, window) {
-        Some(period) => format!("{scope} {period}"),
-        None => scope,
-    }
-}
-
-/// The period a scoped window's name carries: none when each scope of the
-/// account has only a usual week. Beside a scope that names its periods, a
-/// bare figure would read as any of them.
-pub(super) fn scope_period(account: &AccountUsage, window: &UsageWindow) -> Option<String> {
-    let lone_week = |window: &UsageWindow| {
-        scope_of(window).is_some_and(|scope| windows_of(account, Some(&scope)).count() == 1)
-            && window.kind == WindowKind::Weekly
-            && odd_length(window).is_none()
-    };
-    let unnamed = scope_of(window).is_some()
-        && account
-            .windows
-            .iter()
-            .filter(|w| w.scope.is_some())
-            .all(lone_week);
-    (!unnamed).then(|| period_text(account, window))
-}
-
 pub(super) enum WindowState {
     Missing,
     Invalid,
@@ -302,23 +241,6 @@ pub(super) fn limit_text(reason: &str) -> String {
         Some(_) => "5h limit".into(),
         None if reason.is_empty() => "limit reached".into(),
         None => reason.replace('_', " "),
-    }
-}
-
-pub(super) fn credits_text(account: &AccountUsage) -> Option<String> {
-    let credits = account.status.credits.as_ref()?;
-    if credits.unlimited {
-        return Some("unlimited credits".into());
-    }
-    match credits
-        .balance
-        .as_deref()
-        .map(str::trim)
-        .filter(|b| !b.is_empty())
-    {
-        Some(balance) => Some(format!("credits {}", credit_balance(balance))),
-        None if credits.has_credits => Some("credits".into()),
-        None => None,
     }
 }
 
@@ -460,7 +382,7 @@ pub(super) enum State {
 }
 
 impl State {
-    pub(super) fn of(entry: &AccountUsage, homes: &[ttam_core::model::HomeInfo]) -> Self {
+    pub(super) fn of(entry: &AccountUsage, homes: &[HomeInfo]) -> Self {
         let status = &entry.status;
         let unseen = homes
             .iter()
@@ -567,10 +489,7 @@ impl<'a> Account<'a> {
 /// The accounts of `entries` in their order: entries with the same
 /// `same_account` are one account, at the place of the first. On a tie of
 /// read times, or without any reading, the first home's entry shows.
-pub(super) fn accounts<'a>(
-    entries: &'a [AccountUsage],
-    homes: &[ttam_core::model::HomeInfo],
-) -> Vec<Account<'a>> {
+pub(super) fn accounts<'a>(entries: &'a [AccountUsage], homes: &[HomeInfo]) -> Vec<Account<'a>> {
     let mut accounts: Vec<Account<'a>> = Vec::new();
     for entry in entries {
         let home = (entry, State::of(entry, homes));
@@ -606,29 +525,10 @@ pub(super) fn window_lag(entry: &AccountUsage, window: &UsageWindow) -> Option<u
     (at.saturating_add(OLDER_MS) <= entry.observed_at_ms?).then_some(at)
 }
 
-/// The mark of a limit line. A reached limit wins over an older read.
-pub(super) enum Mark<'a> {
-    /// `✗`, with the provider's reason.
-    Reached(&'a str),
-    /// `○`, with the window's own read time.
-    Older(u64),
-}
-
-pub(super) fn mark<'a>(
-    entry: &'a AccountUsage,
-    window: &'a UsageWindow,
-    at_ms: u64,
-) -> Option<Mark<'a>> {
-    let named =
-        |reason: &&str| window.scope.is_none() && Period::named_by(reason) == Some(window.period());
-    let reason = window
-        .limited
-        .as_deref()
-        .or_else(|| entry.status.limited.as_deref().filter(named));
-    match reason {
-        Some(reason) if window.current(at_ms) => Some(Mark::Reached(reason)),
-        _ => window_lag(entry, window).map(Mark::Older),
-    }
+/// The collector attaches a reason to a window in the record that gave
+/// it. After merging reports, a window of that period can be unrelated.
+pub(super) fn reached_reason(window: &UsageWindow, at_ms: u64) -> Option<&str> {
+    window.limited.as_deref().filter(|_| window.current(at_ms))
 }
 
 /// How much of its length a window had behind it when it was read, from 0
@@ -639,12 +539,45 @@ pub(super) fn passed(window: &UsageWindow) -> Option<f64> {
     (length > 0 && left <= length).then(|| (length - left) as f64 / length as f64)
 }
 
-/// When a window runs out, if its use goes on at its average rate since the
-/// window began. A rate says nothing in a window's first tenth, and running
-/// out in its last tenth is no news. `None` too while a limit keeps the
-/// account from using it until after that time: a spent window of its own
-/// scope or of the whole account, or the account's own limit.
-pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -> Option<u64> {
+/// A share of the time as `U` says it, in whole percent. Rounding never
+/// makes it none or all of the time while the window runs.
+fn whole_share(share: f64) -> String {
+    match format!("{:.0}", share * 100.0).as_str() {
+        "0" => "under 1%".into(),
+        "100" => "over 99%".into(),
+        percent => format!("{percent}%"),
+    }
+}
+
+/// When a window runs out, if its use goes on at its rate.
+pub(super) struct RunsOut {
+    pub(super) at: u64,
+    /// The time its rate was taken over, where that is not all of the
+    /// window so far.
+    over: Option<u64>,
+}
+
+impl RunsOut {
+    /// `at its rate over 48m runs out in 35m`.
+    pub(super) fn words(&self, at_ms: u64) -> String {
+        let rate = match self.over {
+            Some(over) => format!("its rate over {}", age(over)),
+            None => "its average rate".into(),
+        };
+        format!("at {rate} runs out in {}", age(self.at - at_ms))
+    }
+}
+
+/// The rate is the average since the window began, and for a window of
+/// hours that of the last hour, where TTAM read it then: who works faster
+/// now than before has less time left than the average says. A week has
+/// nights in it, so an hour says nothing of its rate.
+///
+/// A rate says nothing in a window's first tenth, and running out in its
+/// last tenth is no news. `None` too while a limit keeps the account from
+/// using the window until after that time: a spent window of its own scope
+/// or of the whole account, or the account's own limit.
+pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -> Option<RunsOut> {
     let length = window.window_minutes?.checked_mul(60_000)?;
     let reset = window.resets_at_ms?;
     let start = reset.checked_sub(length)?;
@@ -653,61 +586,75 @@ pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -
     if used_for < tenth || window.used_percent >= 100.0 || own_limit(entry).is_some() {
         return None;
     }
-    let full_after = (used_for as f64 * 100.0 / window.used_percent).round();
-    let at = start.saturating_add(full_after as u64);
+    let recent = window
+        .earlier
+        .filter(|_| window.kind == WindowKind::Session);
+    // Most providers give whole percents, so half of two points more since
+    // the earlier reading can be rounding.
+    let (used, over, nothing) = match recent {
+        Some(earlier) => (
+            window.used_percent - earlier.used_percent,
+            window.observed_at_ms.saturating_sub(earlier.observed_at_ms),
+            2.0 + SHARE_ERROR,
+        ),
+        None => (window.used_percent, used_for, 0.0),
+    };
+    if used <= nothing {
+        return None;
+    }
+    let left = (over as f64 * (100.0 - window.used_percent) / used).round();
+    let at = window.observed_at_ms.saturating_add(left as u64);
     let scope = scope_of(window);
     let stops = |w: &UsageWindow| {
         let theirs = scope_of(w);
         (theirs.is_none() || same_scope(theirs.as_deref(), scope.as_deref()))
-            && spent(entry, w, at_ms)
+            && spent(w, at_ms)
             && w.resets_at_ms.is_none_or(|reset| reset > at)
     };
-    (at > at_ms && at < reset - tenth && !entry.windows.iter().any(stops)).then_some(at)
+    (at > at_ms && at < reset - tenth && !entry.windows.iter().any(stops)).then_some(RunsOut {
+        at,
+        over: recent.map(|_| over),
+    })
+}
+
+/// `, +18.0% in 48m`: how much of a window was used since the reading of
+/// the last hour beside it, nothing without one.
+fn recent_use(window: &UsageWindow) -> String {
+    window.earlier.map_or_else(String::new, |earlier| {
+        format!(
+            ", +{:.1}% in {}",
+            (window.used_percent - earlier.used_percent).max(0.0),
+            age(window.observed_at_ms.saturating_sub(earlier.observed_at_ms))
+        )
+    })
 }
 
 /// Whether nothing is left of a running window: its provider says it is
 /// reached, or, as not every provider says so, all of it is used.
-fn spent(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -> bool {
-    matches!(mark(entry, window, at_ms), Some(Mark::Reached(_)))
-        || window.used_percent >= 100.0 && window.current(at_ms)
+fn spent(window: &UsageWindow, at_ms: u64) -> bool {
+    (window.limited.is_some() || window.used_percent >= 100.0) && window.current(at_ms)
 }
 
-/// The entry's reached limit that is no window's: the account's own
-/// reason. The entry repeats the reason of an account-wide window that
-/// runs, and that one is the window's, also once the window has reset.
+/// A window's copy is already counted with the window and expires with it.
 pub(super) fn own_limit(entry: &AccountUsage) -> Option<&str> {
-    let reason = entry.status.limited.as_deref()?;
-    let named = Period::named_by(reason);
-    let of_window =
-        |w: &UsageWindow| Some(w.period()) == named || w.limited.as_deref() == Some(reason);
-    (!windows_of(entry, None).any(of_window)).then_some(reason)
+    entry
+        .status
+        .limited
+        .as_deref()
+        .filter(|_| !entry.status.limit_from_window)
 }
 
-/// The reached limits among `windows` and the entry's own after them, each
-/// once, in [`limit_text`]'s words.
-fn reached<'a>(
-    entry: &'a AccountUsage,
-    windows: impl Iterator<Item = &'a UsageWindow>,
-    at_ms: u64,
-) -> Vec<String> {
-    let reasons = windows.filter_map(|window| match mark(entry, window, at_ms) {
-        Some(Mark::Reached(reason)) => Some(reason),
-        _ => None,
-    });
+/// The reasons of the windows reached at `at_ms`, each once, in
+/// [`limit_text`]'s words: a bucket can repeat one on every window.
+fn reached(windows: &[UsageWindow], at_ms: u64) -> Vec<String> {
     let mut texts: Vec<String> = Vec::new();
-    for reason in reasons.chain(own_limit(entry)) {
+    for reason in windows.iter().filter_map(|w| reached_reason(w, at_ms)) {
         let text = limit_text(reason);
         if !texts.contains(&text) {
             texts.push(text);
         }
     }
     texts
-}
-
-/// Every reached limit of the entry, in [`limit_text`]'s words: its
-/// windows' and its own.
-pub(super) fn reached_limits(entry: &AccountUsage, at_ms: u64) -> Vec<String> {
-    reached(entry, entry.windows.iter(), at_ms)
 }
 
 /// Each reached limit after a state: ` · ✗ weekly limit`.
@@ -778,7 +725,7 @@ fn scope_word(entry: &AccountUsage, scope: &str) -> String {
 
 /// Which parts of the usage a group line keeps: a short line gives them up
 /// in this order, then the label narrows to `slot` cells, and last the
-/// heading gives up its session count.
+/// heading gives up its session count and the gaps narrow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Form {
     pub(super) sessions: bool,
@@ -787,6 +734,7 @@ pub(super) struct Form {
     pub(super) full_state: bool,
     pub(super) reset: bool,
     pub(super) slot: usize,
+    pub(super) tight: bool,
 }
 
 /// What a group line says of its home's account: the main limit, the
@@ -801,15 +749,36 @@ pub(super) struct GroupUsage {
     pub(super) state: [Vec<Seg>; 2],
     /// `✗ 5h +1`: the other reached limits.
     pub(super) note: Vec<Seg>,
+    warning: Option<AccountWarning>,
     others: Vec<String>,
+}
+
+struct AccountWarning {
+    badge: Seg,
+    /// State segments to keep beside the badge, including any query mark.
+    keep: usize,
+}
+
+// Keep part of the model family when “week · Fable” would read “week ·…”.
+fn group_label(label: &str, width: usize) -> String {
+    if tw(label) > width
+        && let Some((period, family)) = label.rsplit_once(" · ")
+    {
+        let short = match period {
+            "week" => "wk",
+            "month" => "mo",
+            other => other,
+        };
+        return truncate(&format!("{short}·{family}"), width);
+    }
+    truncate(label, width)
 }
 
 impl GroupUsage {
     pub(super) fn of(account: &Account<'_>, home_id: &str, at_ms: u64, t: Theme) -> Self {
         let entry = account.entry();
         let main = main_window(entry);
-        let reached =
-            main.is_some_and(|window| matches!(mark(entry, window, at_ms), Some(Mark::Reached(_))));
+        let reached = main.is_some_and(|window| reached_reason(window, at_ms).is_some());
         let blank = |cells: usize| seg(" ".repeat(cells), Style::default());
         let (share, reset) = match window_state(main, at_ms) {
             WindowState::Missing => (blank(4), blank(5)),
@@ -835,9 +804,10 @@ impl GroupUsage {
             None => (account.state(), entry.observed_at_ms),
         };
         let read_ms = read_at.map(|at| at_ms.saturating_sub(at));
+        let asking = account.asking();
         let state = [true, false].map(|full| {
             let mut segs = Vec::new();
-            if account.asking() {
+            if asking {
                 segs.push(seg("◌ ", t.s(Role::Dim)));
             }
             segs.extend(state.segs(read_ms, full, t));
@@ -848,13 +818,32 @@ impl GroupUsage {
             .windows
             .iter()
             .filter(|window| !main.is_some_and(|main| std::ptr::eq(main, *window)))
-            .filter(|window| matches!(mark(entry, window, at_ms), Some(Mark::Reached(_))))
+            .filter(|window| reached_reason(window, at_ms).is_some())
             .map(|window| scope_of(window).unwrap_or_else(|| period_text(entry, window)));
-        for name in others.chain(own_limit(entry).map(limit_text)) {
-            if !limits.contains(&name) {
+        for name in others {
+            if !limits
+                .iter()
+                .any(|known| same_scope(Some(known), Some(&name)))
+            {
                 limits.push(name);
             }
         }
+        let warning = if own_limit(entry).is_some() {
+            // A lone warning may need the space after the state mark.
+            // With several limits, keep the age for context too.
+            let (badge, keep) = if limits.is_empty() {
+                (" ✗acct".to_owned(), 1 + usize::from(asking))
+            } else {
+                (format!(" ✗acct+{}", limits.len()), state[1].len())
+            };
+            limits.insert(0, "account".to_owned());
+            Some(AccountWarning {
+                badge: seg(badge, t.bold(Role::Red)),
+                keep,
+            })
+        } else {
+            None
+        };
         let mut note = Vec::new();
         if let Some(first) = limits.first() {
             note.push(seg(format!("✗ {first}"), t.bold(Role::Red)));
@@ -868,6 +857,7 @@ impl GroupUsage {
             reset,
             state,
             note,
+            warning,
             others: account
                 .homes
                 .iter()
@@ -875,6 +865,10 @@ impl GroupUsage {
                 .map(|(home, _)| account_name(home))
                 .collect(),
         }
+    }
+
+    pub(super) fn account_limited(&self) -> bool {
+        self.warning.is_some()
     }
 
     /// The cells the mark and the label take whole.
@@ -887,12 +881,14 @@ impl GroupUsage {
     /// `✗ week 58% 2d3h  ● 18s  ✗ 5h  also codex-ci`, with the mark and the
     /// label right-aligned in `form.slot` cells. A slot of no cells, where no
     /// line has a main limit, leaves out the blank share and reset too.
-    pub(super) fn segs(&self, form: Form, t: Theme) -> Vec<Seg> {
+    pub(super) fn segs(&self, form: Form, t: Theme, available: usize) -> Vec<Seg> {
         let mut segs = Vec::new();
+        let gap = if form.tight { " " } else { "  " };
         let (mark, label) = match &self.label {
             Some((reached, label)) => {
                 let mark = if *reached { "✗ " } else { "" };
-                (mark, truncate(label, form.slot.saturating_sub(tw(mark))))
+                let width = form.slot.saturating_sub(tw(mark));
+                (mark, group_label(label, width))
             }
             None => ("", String::new()),
         };
@@ -913,16 +909,36 @@ impl GroupUsage {
                 segs.push(seg(" ", Style::default()));
                 segs.push(self.reset.clone());
             }
-            segs.push(seg("  ", Style::default()));
+            segs.push(seg(gap, Style::default()));
         }
+        let before_state = segs.len();
         segs.extend(self.state[usize::from(!form.full_state)].iter().cloned());
+        // Join the mark to its word or age on a tight line: “●0m”.
+        if form.tight
+            && let Some(part) = segs[before_state..]
+                .iter_mut()
+                .find(|p| p.text.starts_with(' '))
+        {
+            part.text.remove(0);
+        }
+        let before_note = segs.len();
         if !self.note.is_empty() {
-            segs.push(seg("  ", Style::default()));
+            segs.push(seg(gap, Style::default()));
             segs.extend(self.note.iter().cloned());
         }
+        let after_note = segs.len();
         if let Some(cue) = self.cue(form.long_cue) {
-            segs.push(seg("  ", Style::default()));
+            segs.push(seg(gap, Style::default()));
             segs.push(seg(cue, t.s(Role::Dim)));
+        }
+        if form.tight
+            && let Some(warning) = &self.warning
+            && width_of(&segs) > available
+        {
+            segs.splice(before_note..after_note, [warning.badge.clone()]);
+            if width_of(&segs) > available {
+                segs.drain(before_state + warning.keep..before_note);
+            }
         }
         segs
     }
@@ -995,14 +1011,11 @@ impl ResetsCell {
 }
 
 /// What is known of a Claude account's usage resets, in words, with `stamp`
-/// for when the next one ends. `None` where they are not asked. With
-/// `errors_only`, an account that has no resets to read for a reason that
-/// is no failure, such as one outside the programme, says nothing.
+/// for when the next one ends. `None` where they are not asked.
 pub(super) fn resets_text(
     account: &AccountUsage,
     at_ms: u64,
     stamp: &dyn Fn(u64) -> String,
-    errors_only: bool,
 ) -> Option<String> {
     let resets = account.reset_credits.as_ref()?;
     let why = resets
@@ -1013,36 +1026,29 @@ pub(super) fn resets_text(
     let Some(reading) = resets.reading else {
         return match (&resets.error, &resets.unavailable) {
             (Some(error), _) => Some(format!("unknown: {}", clean(error.trim()))),
-            (None, Some(reason)) if !errors_only => Some(clean(reason.trim())),
+            (None, Some(reason)) => Some(clean(reason.trim())),
             _ => None,
         };
     };
-    let mut text = match reading.at(at_ms) {
-        Some(0) => "none available".to_owned(),
+    let mut facts = match reading.at(at_ms) {
+        Some(0) => vec!["none available".to_owned()],
         Some(count) => {
-            let mut text = format!("{count} available");
-            if let Some(end) = reading.next_expires_at_ms {
-                text.push_str(&format!(
-                    ", the next expires in {} at {}",
-                    age(end.saturating_sub(at_ms)),
-                    stamp(end)
-                ));
-            }
-            text
+            let end = reading.next_expires_at_ms.map(|end| {
+                let left = age(end.saturating_sub(at_ms));
+                format!("next expires in {left} ({})", stamp(end))
+            });
+            let count = format!("{count} available");
+            std::iter::once(count).chain(end).collect()
         }
-        None => format!(
-            "{} available when read, one has expired since",
-            reading.available
-        ),
+        None => vec![
+            format!("{} available when read", reading.available),
+            "one has expired since".to_owned(),
+        ],
     };
-    text.push_str(&format!(
-        ", read {} ago",
-        age(at_ms.saturating_sub(reading.observed_at_ms))
-    ));
-    if let Some((what, why)) = why {
-        text.push_str(&format!("; {what}: {}", clean(why.trim())));
-    }
-    Some(text)
+    let read_ago = age(at_ms.saturating_sub(reading.observed_at_ms));
+    facts.push(format!("read {read_ago} ago"));
+    facts.extend(why.map(|(what, why)| format!("{what}: {}", clean(why.trim()))));
+    Some(facts.join(" · "))
 }
 
 /// The extra usage item: `on`, `off` or the share used.
@@ -1085,19 +1091,55 @@ pub(super) enum Detail {
     Field(String, String, Role),
 }
 
+/// Until when TTAM asks a home's provider nothing, while that is a second
+/// ahead or more.
+pub(super) fn waits_until(entry: &AccountUsage, at_ms: u64) -> Option<u64> {
+    let until = entry.status.retry_at_ms?;
+    (until >= at_ms.saturating_add(1000)).then_some(until)
+}
+
+/// Why a home's latest read gave nothing, and when TTAM may ask again: the
+/// line's label, then its text.
+fn trouble(
+    entry: &AccountUsage,
+    at_ms: u64,
+    moment: &dyn Fn(u64) -> String,
+) -> Option<(&'static str, String)> {
+    let error = entry.status.error.as_deref().map(|e| clean(e.trim()));
+    let again = waits_until(entry, at_ms).map(|at| {
+        format!(
+            "TTAM may ask again from {}, in {}.",
+            moment(at),
+            age(at - at_ms)
+        )
+    });
+    match (error, again) {
+        (Some(error), Some(again)) => Some(("error", format!("{error} {again}"))),
+        (Some(error), None) => Some(("error", error)),
+        (None, again) => again.map(|again| ("retry", again)),
+    }
+}
+
+/// What a home's reading has to add, or why there is none.
+fn note_of(entry: &AccountUsage) -> Option<String> {
+    let note = entry.note.as_ref().or(entry.status.unavailable.as_ref());
+    note.map(|note| clean(note))
+}
+
 /// What the `U` panel says of one account: its name and plan, its state,
-/// each limit with its figure, reset and mark, where the reading comes from,
-/// each home's own state, and its extras.
-pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<Detail> {
+/// each limit with its figure, reset and mark, where the reading comes from
+/// if `origin`, each home's own state, and its extras. `moment` writes a
+/// time.
+pub(super) fn account_details(
+    joint: &Account<'_>,
+    at_ms: u64,
+    t: Theme,
+    moment: &dyn Fn(u64) -> String,
+    origin: bool,
+) -> Vec<Detail> {
     let account = joint.entry();
     let state = joint.state();
-    let stamp = |at: u64| {
-        format!(
-            "{} ago ({})",
-            age(at_ms.saturating_sub(at)),
-            absolute_utc(at)
-        )
-    };
+    let stamp = |at: u64| format!("{} ago ({})", age(at_ms.saturating_sub(at)), moment(at));
     let mut lines = vec![Detail::Own(vec![
         seg(joint.name(), t.s(Role::Bright)),
         seg(
@@ -1115,24 +1157,18 @@ pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<
         .filter(|_| state != State::Live)
         .map(|at| at_ms.saturating_sub(at));
     status.extend(state.segs(read_ms, true, t));
-    status.extend(limit_segs(&reached_limits(account, at_ms), t));
+    status.extend(limit_segs(&reached(&account.windows, at_ms), t));
     lines.push(Detail::Cut("status", status));
     let field = |label: &str, text: String, role: Role| Detail::Field(label.into(), text, role);
-    let error = account.status.error.as_deref().map(|e| clean(e.trim()));
-    let again = account.status.retry_at_ms.map(|at| {
-        format!(
-            "TTAM may ask again from {}, in {}.",
-            absolute_utc(at),
-            age(at.saturating_sub(at_ms))
-        )
-    });
-    match (error, again) {
-        (Some(error), Some(again)) => {
-            lines.push(field("error", format!("{error} {again}"), Role::Yellow))
-        }
-        (Some(error), None) => lines.push(field("error", error, Role::Yellow)),
-        (None, Some(again)) => lines.push(field("retry", again, Role::Yellow)),
-        (None, None) => {}
+    if let Some(reason) = own_limit(account) {
+        lines.push(field(
+            "account",
+            format!("✗ {}", limit_text(reason)),
+            Role::Red,
+        ));
+    }
+    if let Some((label, text)) = trouble(account, at_ms, moment) {
+        lines.push(field(label, text, Role::Yellow));
     }
     // A window's line: its period in the label column, then its figure and
     // what its mark stands for.
@@ -1140,43 +1176,41 @@ pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<
         let mut text = match (window_state(window, at_ms), window) {
             (WindowState::Missing, _) => "no reading".to_owned(),
             (WindowState::Invalid, _) => "unreadable percentage".to_owned(),
-            (WindowState::Reset, Some(w)) => format!(
-                "window restarted at {}; the cached figure no longer applies",
-                w.resets_at_ms.map(absolute_utc).unwrap_or_default()
-            ),
+            (WindowState::Reset, Some(w)) => match w.resets_at_ms {
+                Some(at) => format!(
+                    "window restarted at {} · the cached figure no longer applies",
+                    moment(at)
+                ),
+                None => "reset since the reading · reset time unknown".to_owned(),
+            },
             (WindowState::Used(pct, Some(left)), Some(w)) => {
-                let mut text = format!("{pct:.1}% used");
+                let mut text = format!("{pct:.1}% used{}", recent_use(w));
                 if let Some(passed) = passed(w) {
-                    text.push_str(&format!(", {:.0}% of the time passed", passed * 100.0));
+                    text.push_str(&format!(", {} of the time passed", whole_share(passed)));
                 }
                 text.push_str(&format!(
                     " · resets in {} ({})",
                     age(left),
-                    w.resets_at_ms.map(absolute_utc).unwrap_or_default()
+                    w.resets_at_ms.map(moment).unwrap_or_default()
                 ));
-                if let Some(at) = runs_out(account, w, at_ms) {
-                    let left = age(at - at_ms);
-                    text.push_str(&format!(
-                        " · at this rate runs out in {left} ({})",
-                        absolute_utc(at)
-                    ));
+                if let Some(out) = runs_out(account, w, at_ms) {
+                    text.push_str(&format!(" · {} ({})", out.words(at_ms), moment(out.at)));
                 }
                 text
             }
             (WindowState::Used(pct, None), _) => format!("{pct:.1}% used · reset time unknown"),
             _ => "—".to_owned(),
         };
-        match window.and_then(|w| mark(account, w, at_ms)) {
-            Some(Mark::Reached(reason)) => {
+        if let Some(window) = window {
+            if let Some(reason) = reached_reason(window, at_ms) {
                 text.push_str(&format!(" · limited: {}", limit_text(reason)));
             }
-            Some(Mark::Older(at)) => {
+            if let Some(at) = window_lag(account, window) {
                 text.push_str(&format!(
                     " · read {}, before the account's reading",
                     stamp(at)
                 ));
             }
-            None => {}
         }
         Detail::Field(label, text, Role::Text)
     };
@@ -1198,35 +1232,51 @@ pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<
             ));
         }
     }
-    if let Some(at) = account.observed_at_ms {
-        lines.push(field("read", stamp(at), Role::Subtle));
+    if origin {
+        if let Some(at) = account.observed_at_ms {
+            lines.push(field("read", stamp(at), Role::Subtle));
+        }
+        lines.push(field("source", clean(&account.source), Role::Subtle));
     }
-    lines.push(field("source", clean(&account.source), Role::Subtle));
-    // Each home of a shared account, with its own state, time and source.
+    // A note beside a reading only describes it.
+    let read = |state| matches!(state, State::Live | State::Cached);
+    // Each home of a shared account, with its own state, time and source, and
+    // what the lines of the home shown leave out.
     if joint.homes.len() > 1 {
-        for (index, (home, state)) in joint.homes.iter().enumerate() {
-            let state: String = state
-                .segs(None, true, t)
-                .into_iter()
-                .map(|s| s.text)
-                .collect();
-            let mut text = format!("{} · {state}", account_name(home));
-            if let Some(at) = home.observed_at_ms {
-                text.push_str(&format!(" · read {}", stamp(at)));
+        let answer = |entry: &AccountUsage| {
+            let resets = entry.reset_credits.clone()?;
+            let count = resets.reading.map(|r| (r.available, r.next_expires_at_ms));
+            Some((count, resets.error, resets.unavailable))
+        };
+        for (index, &(home, home_state)) in joint.homes.iter().enumerate() {
+            let read_at = home.observed_at_ms;
+            let cached = read_at.filter(|_| !origin && home_state != State::Live);
+            let cached = cached.map(|at| at_ms.saturating_sub(at));
+            let said = home_state.segs(cached, true, t);
+            let mut parts = vec![account_name(home)];
+            parts.push(said.into_iter().map(|s| s.text).collect());
+            if origin {
+                parts.extend(read_at.map(|at| format!("read {}", stamp(at))));
+                parts.push(clean(&home.source));
             }
-            text.push_str(&format!(" · {}", clean(&home.source)));
-            lines.push(field(
-                if index == 0 { "homes" } else { "" },
-                text,
-                Role::Subtle,
-            ));
+            if index != joint.shown {
+                parts.extend(trouble(home, at_ms, moment).map(|(_, text)| text));
+                parts.extend(note_of(home).filter(|_| !read(home_state)));
+                // The same answer from two homes is said once.
+                if answer(home) != answer(account) {
+                    let resets = resets_text(home, at_ms, moment);
+                    parts.extend(resets.map(|resets| format!("resets: {resets}")));
+                }
+            }
+            let label = if index == 0 { "homes" } else { "" };
+            lines.push(field(label, parts.join(" · "), Role::Subtle));
         }
     }
     // The field label already names them.
     if let Some(credits) = credits_cell(account) {
         lines.push(field("credits", credits, Role::Subtle));
     }
-    if let Some(resets) = resets_text(account, at_ms, &|at| absolute_utc(at), false) {
+    if let Some(resets) = resets_text(account, at_ms, moment) {
         lines.push(field("resets", resets, Role::Subtle));
     }
     if let Some(extra) = &account.status.extra_usage {
@@ -1236,12 +1286,8 @@ pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<
     }
     // Why an account without a reading has none, which the status line only
     // names.
-    if let Some(note) = account
-        .note
-        .as_ref()
-        .or(account.status.unavailable.as_ref())
-    {
-        lines.push(field("note", clean(note), Role::Dim));
+    if let Some(note) = note_of(account).filter(|_| origin || !read(state)) {
+        lines.push(field("note", note, Role::Dim));
     }
     lines
 }
@@ -1269,7 +1315,7 @@ pub(super) fn usage_detail_lines(
         if n > 0 {
             lines.push(Line::default());
         }
-        for detail in account_details(joint, at_ms, t) {
+        for detail in account_details(joint, at_ms, t, &absolute_utc, true) {
             match detail {
                 Detail::Own(segs) => lines.push(Line::from(fit(segs, width, Align::Left))),
                 Detail::Cut(label, segs) => {
@@ -1307,145 +1353,77 @@ pub(super) fn usage_detail_lines(
     lines
 }
 
-/// `ttam usage` as text: one line per account, at `at_ms`, with reset times
-/// in local time.
-pub fn format_usage(accounts: &[AccountUsage], at_ms: u64) -> String {
-    format_usage_with(accounts, at_ms, &local_offset_seconds)
+/// The accounts as plain text, each as the `U` panel shows it, with local
+/// times: `ttam usage`, and without the `origin` of a reading the usage in
+/// `--once`.
+pub fn format_usage(
+    entries: &[AccountUsage],
+    homes: &[HomeInfo],
+    at_ms: u64,
+    origin: bool,
+) -> String {
+    format_usage_with(entries, homes, at_ms, origin, &local_offset_seconds)
 }
 
 /// [`format_usage`] with the UTC offset, in seconds, that applies at a given
 /// instant.
 pub(super) fn format_usage_with(
-    accounts: &[AccountUsage],
+    entries: &[AccountUsage],
+    homes: &[HomeInfo],
     at_ms: u64,
+    origin: bool,
     offset: &dyn Fn(u64) -> i32,
 ) -> String {
-    let mut out = String::new();
-    if accounts.is_empty() {
-        out.push_str(&format!(
-            "No {} home was found.\n",
-            ttam_core::providers::joined(|spec| spec.label, "or")
-        ));
+    if entries.is_empty() {
+        let providers = ttam_core::providers::joined(|spec| spec.label, "or");
+        return format!("No {providers} home was found.\n");
     }
-    for account in accounts {
-        out.push_str(&usage_line(account, accounts, at_ms, offset));
-        out.push('\n');
+    let mut entries = entries.to_vec();
+    for status in entries.iter_mut().map(|entry| &mut entry.status) {
+        // Nothing asks on once a one-shot command prints.
+        if std::mem::take(&mut status.refreshing) && !status.live && status.error.is_none() {
+            status.error = Some("The live query did not finish.".into());
+        }
     }
-    out
+    let t = Theme::new(Palette::Mono);
+    let moment = |at| local_stamp(at, offset(at));
+    let words = |segs: Vec<Seg>| segs.into_iter().map(|s| s.text).collect::<String>();
+    let block = |joint: &Account<'_>| {
+        let details = account_details(joint, at_ms, t, &moment, origin);
+        let lines = details.into_iter().map(|detail| match detail {
+            Detail::Own(segs) => words(segs) + "\n",
+            Detail::Cut(label, segs) => format!("{label:<LABEL_W$}{}\n", folded(&words(segs))),
+            Detail::Field(label, text, _) if tw(&label) >= LABEL_W => {
+                format!("{label}\n{:LABEL_W$}{}\n", "", folded(&text))
+            }
+            Detail::Field(label, text, _) => format!("{label:<LABEL_W$}{}\n", folded(&text)),
+        });
+        lines.collect::<String>()
+    };
+    let blocks: Vec<String> = accounts(&entries, homes).iter().map(block).collect();
+    blocks.join("\n")
 }
 
-fn usage_line(
-    account: &AccountUsage,
-    accounts: &[AccountUsage],
-    at_ms: u64,
-    offset: &dyn Fn(u64) -> i32,
-) -> String {
-    let mut parts = vec![account_name(account)];
-    parts.extend(same_account_text(account, accounts));
-    if account
-        .plan
-        .as_deref()
-        .is_some_and(|p| !p.trim().is_empty())
-    {
-        parts.push(tier_label(account.plan.as_deref()));
+/// `text` beside its label, on as many lines as keep it within 80 columns
+/// with the indent of `--once`. A line breaks only between two facts, so one
+/// that is longer stays whole and can be copied and searched for.
+fn folded(text: &str) -> String {
+    const WIDTH: usize = 78 - LABEL_W;
+    const INDENT: usize = 2;
+    let mut lines = String::new();
+    let mut used = 0;
+    for fact in text.split(" · ") {
+        if used > 0 && used + 3 + tw(fact) > WIDTH {
+            lines.push_str(&format!("\n{:1$}", "", LABEL_W + INDENT));
+            used = INDENT;
+        } else if used > 0 {
+            lines.push_str(" · ");
+            used += 3;
+        }
+        lines.push_str(fact);
+        used += tw(fact);
     }
-    let read = account.observed_at_ms;
-    let mut resets = resets_text(account, at_ms, &|at| local_stamp(at, offset(at)), true)
-        .map(|resets| format!("usage resets {resets}"));
-    let window = |label: &str, window: Option<&UsageWindow>| match window_state(window, at_ms) {
-        WindowState::Missing => format!("{label} unknown"),
-        WindowState::Invalid => format!("{label} unreadable"),
-        WindowState::Reset => format!("{label} reset since the reading"),
-        WindowState::Used(pct, reset_in) => {
-            let mut text = format!("{label} {pct:.0}% used, {:.0}% left", 100.0 - pct);
-            if let (Some(reset_in), Some(at)) = (reset_in, window.and_then(|w| w.resets_at_ms)) {
-                text.push_str(&format!(
-                    ", resets in {} at {}",
-                    age(reset_in),
-                    local_stamp(at, offset(at))
-                ));
-            }
-            if let Some(at) = window.and_then(|w| runs_out(account, w, at_ms)) {
-                text.push_str(&format!(
-                    ", at this rate runs out in {} at {}",
-                    age(at - at_ms),
-                    local_stamp(at, offset(at))
-                ));
-            }
-            text
-        }
-    };
-    if read.is_some() {
-        for period in own_periods(account) {
-            let found = window_for(account, None, &period);
-            parts.push(window(
-                &found.map_or_else(|| period_name(&period), |w| period_text(account, w)),
-                found,
-            ));
-        }
-        for limit in account.windows.iter().filter(|w| w.scope.is_some()) {
-            let mut text = window(&window_name(account, limit), Some(limit));
-            if let Some(at) = window_lag(account, limit) {
-                text.push_str(&format!(" (read {} ago)", age(at_ms.saturating_sub(at))));
-            }
-            if let Some(reason) = limit.limited.as_ref().filter(|_| limit.current(at_ms)) {
-                text.push_str(&format!(" (limited: {})", limit_text(reason)));
-            }
-            parts.push(text);
-        }
-        if let Some(credits) = credits_text(account) {
-            parts.push(credits);
-        }
-        if let Some(extra) = extra_cell(account) {
-            parts.push(format!("extra usage {extra}"));
-        }
-        parts.extend(resets.take());
-        if let Some(limit) = &account.status.limited {
-            parts.push(format!("limit reached: {}", limit_text(limit)));
-        }
-    }
-    // The resets are read apart from the usage, so they are shown also
-    // without a usage reading.
-    parts.extend(resets);
-    let error = error_text(account, at_ms);
-    let kind = if account.status.live {
-        "live"
-    } else {
-        "cached"
-    };
-    let read = read.map(|at| format!("{kind}, read {} ago", age(at_ms.saturating_sub(at))));
-    let unavailable = account
-        .status
-        .unavailable
-        .as_deref()
-        .map(|r| clean(r.trim()));
-    parts.push(match (read, error) {
-        (read, None) if let Some(why) = account.status.unusable => match read {
-            Some(read) => format!("{read}; {}", unusable_text(account, why)),
-            None => format!("no reading: {}", unusable_text(account, why)),
-        },
-        (None, error) if let Some(reason) = unavailable => match error {
-            Some(error) => format!(
-                "no plan usage: {}; error: {error}",
-                reason.trim_end_matches('.')
-            ),
-            None => format!("no plan usage: {reason}"),
-        },
-        // The error is a failed query's, or why the home or its sign-in
-        // could not be read, when no query need have run.
-        (Some(read), Some(error)) => format!("{read}; error: {error}"),
-        (None, Some(error)) => format!("no reading: {error}"),
-        (Some(read), None) if account.status.refreshing => {
-            format!("{read}; live query did not finish")
-        }
-        (None, None) if account.status.refreshing => "no reading: live query did not finish".into(),
-        (None, None) => match account.note.as_deref().map(str::trim) {
-            Some(note) if !note.is_empty() => format!("no reading: {}", clean(note)),
-            _ => "no reading".into(),
-        },
-        (Some(read), None) => read,
-    });
-    parts.join(" · ")
+    lines
 }
 
 /// A local date and time, for example `Nov 18 02:30`.
@@ -1482,226 +1460,167 @@ mod tests {
         snapshot_at(NOW)
     }
 
-    #[test]
-    fn a_window_without_a_reset_read_longer_ago_than_its_length_shows_as_reset() {
-        let mut rows = demo().account_usage;
-        let session = rows[0]
-            .windows
-            .iter_mut()
-            .find(|w| w.scope.is_none() && w.kind == WindowKind::Session)
-            .unwrap();
-        session.resets_at_ms = None;
-        session.window_minutes = Some(300);
-        session.observed_at_ms = NOW - 6 * 3_600_000;
-        let text = format_usage_with(&rows, NOW, &|_| 0);
-        let claude = text.lines().next().unwrap();
-        assert!(claude.contains(" · 5h reset since the reading"), "{text}");
+    /// The blocks of `rows` in UTC, in the homes of the demo.
+    fn usage_text(rows: &[AccountUsage]) -> String {
+        format_usage_with(rows, &demo().homes, NOW, true, &|_| 0)
     }
 
-    /// After a refusal the words say until when TTAM waits, rounded down so
-    /// that "at least" holds, and nothing of a wait that is over; a second
-    /// home of one account names the other.
+    /// A whole block, as `ttam usage` prints it: the `U` panel's lines with
+    /// local times, broken between two facts where they pass 80 columns.
     #[test]
-    fn usage_text_says_the_wait_after_a_refusal_and_a_shared_account() {
-        let mut rows = demo().account_usage;
-        rows[0].status.error = Some("The service turned the request away.".into());
-        rows[1].provider = rows[0].provider;
-        let id = rows[0].home_id.clone();
-        for row in &mut rows[..2] {
-            row.same_account = Some(id.clone());
-        }
-        let first = account_name(&rows[0]);
-        let second = account_name(&rows[1]);
-        for (left, said) in [
-            (
-                Some(119_999),
-                " TTAM waits at least 1m before it asks again.",
-            ),
-            (
-                Some(59_000),
-                " TTAM waits at least 59s before it asks again.",
-            ),
-            (Some(999), ""),
-            (Some(0), ""),
-            (None, ""),
-        ] {
-            rows[0].status.retry_at_ms = left.map(|left| NOW + left);
-            let text = format_usage_with(&rows, NOW, &|_| 0);
-            let lines: Vec<&str> = text.lines().collect();
-            let error = format!("error: The service turned the request away.{said}");
-            assert!(lines[0].contains(&error), "{text}");
-            assert!(
-                lines[0].contains(&format!(" · same account as {second}")),
-                "{text}"
-            );
-            assert!(
-                lines[1].contains(&format!(" · same account as {first}")),
-                "{text}"
-            );
-        }
-    }
-
-    #[test]
-    fn usage_text_has_one_line_per_account_with_what_is_left_and_when_it_resets() {
+    fn usage_text_is_a_block_per_account_with_local_times() {
         let s = demo();
-        let text = format_usage_with(&s.account_usage, NOW, &|_| 0);
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 4, "{text}");
-        let reset = |w: Option<&UsageWindow>| local_stamp(w.unwrap().resets_at_ms.unwrap(), 0);
-        let claude = &s.account_usage[0];
+        let text = usage_text(&s.account_usage);
+        let blocks: Vec<&str> = text.split("\n\n").collect();
+        assert_eq!(blocks.len(), 4, "{text}");
         assert_eq!(
-            lines[0],
-            format!(
-                "Claude Code · Max 20x · 5h 6% used, 94% left, resets in 2h26 at {} \
-                 · week 36% used, 64% left, resets in 2d18h at {} \
-                 · Fable 58% used, 42% left, resets in 2d18h at {} \
-                 · extra usage 12% · usage resets 2 available, the next expires in 4d6h at {}, \
-                 read 40s ago · live, read 2s ago",
-                reset(own(claude, WindowKind::Session)),
-                reset(own(claude, WindowKind::Weekly)),
-                reset(own(claude, WindowKind::Weekly)),
-                local_stamp(
-                    claude
-                        .reset_credits
-                        .as_ref()
-                        .unwrap()
-                        .reading
-                        .unwrap()
-                        .next_expires_at_ms
-                        .unwrap(),
-                    0
-                ),
-            )
+            blocks[0],
+            "Claude Code  Max 20x\n\
+             status    ● live\n\
+             5h        6.0% used, 51% of the time passed · resets in 2h26 (Nov 11 10:56)\n\
+             week      36.0% used, 61% of the time passed · resets in 2d18h (Nov 14 02:30)\n\
+             Fable\n  \
+               week    58.0% used, 61% of the time passed · resets in 2d18h (Nov 14 02:30)\n\
+             read      2s ago (Nov 11 08:29)\n\
+             source    live Claude usage service\n\
+             resets    2 available · next expires in 4d6h (Nov 15 14:30) · read 40s ago\n\
+             extra     12%"
         );
         // An expired window shows no stale percentage.
         assert!(
-            lines[1]
-                .starts_with("codex-work · Business · 5h reset since the reading · week 71% used")
-                && lines[1].ends_with(" · cached, read 3h00 ago")
-                && !lines[1].contains("88%"),
-            "{}",
-            lines[1]
-        );
-        assert!(
-            lines[2].starts_with("codex-personal · Plus · 5h unknown · week 100% used, 0% left")
-                && lines[2].contains(" · credits 1,200 · limit reached: weekly limit · ")
-                && lines[2].ends_with(" · live, read 1m ago"),
-            "{}",
-            lines[2]
-        );
-        // A line per model family, and no plan: the quota summary names none.
-        assert!(
-            lines[3].starts_with("Antigravity · Gemini Models 5h 15% used, 85% left")
-                && lines[3].contains(" · Claude and GPT models 5h 0% used, 100% left · ")
-                && lines[3].ends_with(" · live, read 20s ago"),
-            "{}",
-            lines[3]
-        );
-        // Reset times are local.
-        let east = format_usage_with(&s.account_usage, NOW, &|_| 3600);
-        let at = own(claude, WindowKind::Session)
-            .unwrap()
-            .resets_at_ms
-            .unwrap();
-        assert!(east.contains(&local_stamp(at, 3600)), "{east}");
-        assert_ne!(local_stamp(at, 3600), local_stamp(at, 0));
-
-        // Without a reading the line says why.
-        let mut accounts = s.account_usage[..3].to_vec();
-        let blank = |account: &mut AccountUsage| {
-            account.windows.clear();
-            account.observed_at_ms = None;
-            account.status = AccountStatus::default();
-        };
-        blank(&mut accounts[0]);
-        accounts[0].note = Some("No cached usage reading available.".into());
-        blank(&mut accounts[1]);
-        accounts[1].status.error = Some("synthetic failure".into());
-        blank(&mut accounts[2]);
-        accounts[2].status.refreshing = true;
-        let text = format_usage_with(&accounts, NOW, &|_| 0);
-        assert_eq!(
-            text,
-            "Claude Code · Max 20x · usage resets 2 available, the next expires in 4d6h at Nov 15 \
-             14:30, read 40s ago · no reading: No cached usage reading available.\n\
-             codex-work · Business · no reading: synthetic failure\n\
-             codex-personal · Plus · no reading: live query did not finish\n"
-        );
-        // An account without plan usage says so calmly, also when a later
-        // check fails.
-        accounts[1].status.error = None;
-        accounts[1].status.unavailable = Some("Synthetic API key sign-in.".into());
-        accounts[2].status.refreshing = false;
-        accounts[2].status.unavailable = Some("Synthetic API key sign-in.".into());
-        accounts[2].status.error = Some("synthetic failure".into());
-        let text = format_usage_with(&accounts, NOW, &|_| 0);
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(
-            lines[1..],
-            [
-                "codex-work · Business · no plan usage: Synthetic API key sign-in.",
-                "codex-personal · Plus · no plan usage: Synthetic API key sign-in; error: synthetic failure",
-            ]
-        );
-        // A failed query keeps the earlier reading and says so.
-        let mut accounts = s.account_usage.clone();
-        accounts[2].status.error = Some("synthetic failure".into());
-        accounts[2].status.live = false;
-        let text = format_usage_with(&accounts, NOW, &|_| 0);
-        assert!(
-            text.lines()
-                .nth(2)
-                .unwrap()
-                .ends_with(" · cached, read 1m ago; error: synthetic failure"),
-            "{text}"
-        );
-        // An Antigravity sign-in TTAM cannot use says why: expired without a
-        // reading, expired beside a cached one, and kept where TTAM does not
-        // read it, which is no lack of plan usage.
-        let expired_words = ttam_core::antigravity_usage::WORDS.expired;
-        let antigravity = &s.account_usage[3];
-        let mut unread = antigravity.clone();
-        unread.windows.clear();
-        unread.observed_at_ms = None;
-        unread.status = AccountStatus {
-            unusable: Some(Unusable::Expired),
-            unavailable: Some(expired_words.into()),
-            ..AccountStatus::default()
-        };
-        let mut cached = antigravity.clone();
-        cached.observed_at_ms = Some(NOW - 40 * 60_000);
-        cached.note = Some(expired_words.into());
-        cached.status = AccountStatus {
-            unusable: Some(Unusable::Expired),
-            ..AccountStatus::default()
-        };
-        let mut elsewhere = unread.clone();
-        elsewhere.status = AccountStatus {
-            unusable: Some(Unusable::NotReadHere),
-            unavailable: Some("Synthetic sign-in kept elsewhere.".into()),
-            ..AccountStatus::default()
-        };
-        let text = format_usage_with(&[unread, cached, elsewhere], NOW, &|_| 0);
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(
-            lines[0], "Antigravity · no reading: sign-in expired: start Antigravity",
+            blocks[1].contains("window restarted at") && !blocks[1].contains("88.0%"),
             "{text}"
         );
         assert!(
-            lines[1].ends_with(" · cached, read 40m ago; sign-in expired: start Antigravity"),
+            blocks[1].contains(
+                "\nweek      71.0% used, 41% of the time passed · resets in 4d (Nov 15 08:30)\n\
+                 \x20           at its average rate runs out in 1d1h (Nov 12 "
+            ),
             "{text}"
         );
+        assert!(text.lines().all(|line| tw(line) <= 78), "{text}");
+        assert!(text.ends_with("quota summary\n"), "{text}");
+        // Each time in the offset of its own day: the clocks change in between.
+        let change = NOW + 24 * 60 * MIN;
+        let offset = |at| if at < change { 3600 } else { 7200 };
+        let east = format_usage_with(&s.account_usage, &s.homes, NOW, true, &offset);
+        assert!(east.contains("resets in 2h26 (Nov 11 11:56)"), "{east}");
+        assert!(east.contains("resets in 2d18h (Nov 14 04:30)"), "{east}");
         assert_eq!(
-            lines[2], "Antigravity · no reading: Synthetic sign-in kept elsewhere.",
-            "{text}"
-        );
-        assert_eq!(
-            format_usage_with(&[], NOW, &|_| 0),
+            format_usage_with(&[], &[], NOW, true, &|_| 0),
             format!(
                 "No {} home was found.\n",
                 ttam_core::providers::joined(|spec| spec.label, "or")
             )
         );
+    }
+
+    /// A one-shot command that gave up on its query says so, and says nothing
+    /// of it beside an answer or an error.
+    #[test]
+    fn usage_text_says_that_a_query_did_not_finish() {
+        let unfinished = "\nerror     The live query did not finish.\n";
+        let mut row = demo().account_usage.remove(1);
+        row.status.refreshing = true;
+        let text = usage_text(std::slice::from_ref(&row));
+        assert!(text.contains(unfinished), "{text}");
+        assert!(!text.contains('◌'), "nothing asks on: {text}");
+        row.status.live = true;
+        assert!(!usage_text(std::slice::from_ref(&row)).contains("error"));
+        row.status.live = false;
+        row.status.error = Some("synthetic failure".into());
+        let text = usage_text(&[row]);
+        assert!(text.contains("\nerror     synthetic failure\n"), "{text}");
+    }
+
+    /// `--once` leaves out when and where a reading was taken, and what only
+    /// describes one, not why a home has none.
+    #[test]
+    fn usage_text_without_origins_says_what_the_readings_say() {
+        let s = demo();
+        let brief = |rows: &[AccountUsage]| format_usage_with(rows, &s.homes, NOW, false, &|_| 0);
+        let text = brief(&s.account_usage);
+        for label in ["read ", "source ", "note "] {
+            let named = |text: &str| text.lines().any(|line| line.starts_with(label));
+            assert!(named(&usage_text(&s.account_usage)), "{label}");
+            assert!(!named(&text), "{label}\n{text}");
+        }
+        assert!(text.contains("\nresets    2 available · "), "{text}");
+        let mut expired = s.account_usage[1].clone();
+        expired.status.unusable = Some(Unusable::Expired);
+        expired.note = Some("Start the app to renew it.".into());
+        let text = brief(&[expired]);
+        assert!(text.contains("\nnote      Start the app"), "{text}");
+    }
+
+    /// The home that shows does not hide what the others say of their own
+    /// reads, and of the usage resets where that differs.
+    #[test]
+    fn the_homes_of_one_account_keep_their_own_troubles_and_resets() {
+        use ttam_core::model::{ResetCredits, Resets};
+        let read = |available, read| ResetCredits {
+            reading: Some(Resets {
+                available,
+                next_expires_at_ms: Some(NOW + 102 * 60 * MIN),
+                observed_at_ms: NOW - read,
+            }),
+            ..ResetCredits::default()
+        };
+        let mut rows = [
+            entry("a", Some(9 * MIN)),
+            entry("b", Some(MIN)),
+            entry("c", None),
+        ];
+        for row in &mut rows {
+            row.same_account = Some("codex:a".into());
+        }
+        rows[0].status.error = Some("turned away".into());
+        rows[0].status.retry_at_ms = Some(NOW + 2 * MIN);
+        rows[0].reset_credits = Some(read(2, 40_000));
+        rows[2].status.refreshing = true;
+        let said = |rows: &[AccountUsage], part: &str| {
+            let text = usage_text(rows) + "\n";
+            assert!(text.contains(part), "{part}\n{text}");
+            assert!(text.lines().all(|line| tw(line) <= 78), "{text}");
+        };
+        said(
+            &rows,
+            " · invented a\n\
+             \x20           turned away TTAM may ask again from Nov 11 08:32, in 2m.\n\
+             \x20           resets: 2 available · next expires in 4d6h (Nov 15 14:30)\n\
+             \x20           read 40s ago\n",
+        );
+        said(
+            &rows,
+            "c · ! failed · invented c · The live query did not finish.\n",
+        );
+        // Another answer in the home shown, with a reason or an error.
+        rows[1].reset_credits = Some(ResetCredits {
+            unavailable: Some("not eligible".into()),
+            ..ResetCredits::default()
+        });
+        said(&rows, "\nresets    not eligible\n");
+        said(&rows, "  resets: 2 available · next expires in 4d6h ");
+        rows.swap(0, 1);
+        said(&rows, "\nresets    not eligible\n");
+        rows.swap(0, 1);
+        rows[1].reset_credits = Some(read(1, 50_000));
+        rows[0].reset_credits = Some(ResetCredits {
+            error: Some("no answer".into()),
+            ..ResetCredits::default()
+        });
+        said(&rows, "\nresets    1 available · next expires in 4d6h ");
+        said(&rows, "  resets: unknown: no answer\n");
+        // One answer is said once.
+        rows[0].reset_credits = Some(read(1, 70_000));
+        assert_eq!(usage_text(&rows).matches("1 available").count(), 1);
+        // Without origins a home has its state and what it needs.
+        let brief = format_usage_with(&rows, &[], NOW, false, &|_| 0);
+        assert!(
+            brief.contains("\n          Codex · b · ○ cached 1m\n"),
+            "{brief}"
+        );
+        assert!(!brief.contains("invented"), "{brief}");
     }
 
     const MIN: u64 = 60_000;
@@ -1733,8 +1652,8 @@ mod tests {
         }
     }
 
-    fn home(entry: &AccountUsage, present: Option<bool>) -> ttam_core::model::HomeInfo {
-        ttam_core::model::HomeInfo {
+    fn home(entry: &AccountUsage, present: Option<bool>) -> HomeInfo {
+        HomeInfo {
             id: entry.home_id.clone(),
             provider: entry.provider,
             label: entry.profile.clone(),
@@ -1900,50 +1819,72 @@ mod tests {
         assert_eq!(read(&[asking]), "◌ asking");
     }
 
-    /// A window read five minutes or more before the reading is older; at
-    /// 4:59 it is the same reading. A reached limit wins the mark.
+    /// A window read five minutes or more before the reading is older,
+    /// including when the limit is reached.
     #[test]
-    fn a_line_is_older_from_five_minutes_and_a_reached_limit_wins() {
+    fn a_window_is_older_from_five_minutes_even_when_reached() {
         let mut row = entry("work", Some(0));
         row.windows[1].observed_at_ms = NOW - 5 * MIN + 1_000;
-        assert!(mark(&row, &row.windows[1], NOW).is_none());
+        assert!(window_lag(&row, &row.windows[1]).is_none());
         row.windows[1].observed_at_ms = NOW - 5 * MIN;
-        assert!(
-            matches!(mark(&row, &row.windows[1], NOW), Some(Mark::Older(at)) if at == NOW - 5 * MIN)
-        );
+        assert_eq!(window_lag(&row, &row.windows[1]), Some(NOW - 5 * MIN));
         row.windows[1].limited = Some("weekly_limit".into());
-        assert!(matches!(
-            mark(&row, &row.windows[1], NOW),
-            Some(Mark::Reached("weekly_limit"))
-        ));
+        assert_eq!(window_lag(&row, &row.windows[1]), Some(NOW - 5 * MIN));
+        assert_eq!(reached_reason(&row.windows[1], NOW), Some("weekly_limit"));
     }
 
-    /// A window's own reason, and an account's reason that names a shown
-    /// window, mark it while it runs; a reason that names none is the
-    /// account's own.
+    /// The limits a block marks: its windows', then the account's own.
+    fn limits(row: &AccountUsage) -> Vec<String> {
+        let mut limits = reached(&row.windows, NOW);
+        limits.extend(own_limit(row).map(limit_text));
+        limits
+    }
+
+    #[test]
+    fn a_matching_period_cannot_transfer_an_account_limit_to_a_window() {
+        let mut row = entry("work", Some(MIN));
+        row.status.limited = Some("weekly_limit".into());
+        row.windows[1].observed_at_ms = NOW - 30 * MIN;
+        let group = group_text(&[row.clone()], &[], 0);
+        assert!(
+            group.contains("✗ account") && !group.starts_with("✗"),
+            "{group}"
+        );
+        row.windows[1].limited = Some("independent_window_reason".into());
+        assert_eq!(limits(&row), ["independent window reason", "weekly limit"]);
+        row.windows[1].resets_at_ms = Some(NOW);
+        assert_eq!(limits(&row), ["weekly limit"]);
+    }
+
     #[test]
     fn reached_limits_are_marked_while_their_window_runs() {
-        let read = |row: &AccountUsage| reached_limits(row, NOW);
         let mut row = entry("work", Some(MIN));
         row.windows[1].limited = Some("weekly_limit".into());
-        assert_eq!(read(&row), ["weekly limit"]);
+        assert_eq!(limits(&row), ["weekly limit"]);
         // The week has restarted since.
         row.windows[1].resets_at_ms = Some(NOW - 1);
-        assert!(read(&row).is_empty());
+        assert!(limits(&row).is_empty());
         let mut row = entry("work", Some(MIN));
         row.status.limited = Some("five_hour".into());
+        assert_eq!(own_limit(&row), Some("five_hour"));
+        assert_eq!(limits(&row), ["5h limit"]);
+        row.windows[0].limited = Some("five_hour".into());
+        row.status.limit_from_window = true;
         assert!(own_limit(&row).is_none());
-        assert_eq!(read(&row), ["5h limit"]);
+        assert_eq!(limits(&row), ["5h limit"]);
+        row.windows[0].limited = None;
         row.status.limited = Some("spend_cap".into());
+        row.status.limit_from_window = false;
         assert_eq!(own_limit(&row), Some("spend_cap"));
-        assert_eq!(read(&row), ["spend cap"]);
+        assert_eq!(limits(&row), ["spend cap"]);
         // A window's reason that names no period, which the entry repeats
         // while the window runs, is said once, and not after its reset.
         row.windows[0].limited = Some("synthetic_lock".into());
         row.status.limited = Some("synthetic_lock".into());
-        assert_eq!(read(&row), ["synthetic lock"]);
+        row.status.limit_from_window = true;
+        assert_eq!(limits(&row), ["synthetic lock"]);
         row.windows[0].resets_at_ms = Some(NOW - 1);
-        assert!(read(&row).is_empty());
+        assert!(limits(&row).is_empty());
     }
 
     /// Homes of one account are one account at the first one's place, named
@@ -2064,11 +2005,7 @@ mod tests {
 
     /// A group line's usage in the fullest form, with the label's slot six
     /// cells wide.
-    fn group_text(
-        entries: &[AccountUsage],
-        homes: &[ttam_core::model::HomeInfo],
-        at: usize,
-    ) -> String {
+    fn group_text(entries: &[AccountUsage], homes: &[HomeInfo], at: usize) -> String {
         let t = Theme::new(Palette::Dark);
         let id = &entries[at].home_id;
         let all = accounts(entries, homes);
@@ -2083,8 +2020,9 @@ mod tests {
             full_state: true,
             reset: true,
             slot: 6,
+            tight: false,
         };
-        words(GroupUsage::of(account, id, NOW, t).segs(form, t))
+        words(GroupUsage::of(account, id, NOW, t).segs(form, t, usize::MAX))
     }
 
     /// The main limit, its reset and the account's state, and what stands
@@ -2142,13 +2080,13 @@ mod tests {
             full_state: true,
             reset: true,
             slot: 0,
+            tight: false,
         };
-        assert_eq!(words(usage.segs(form, t)), "— not read");
+        assert_eq!(words(usage.segs(form, t, usize::MAX)), "— not read");
     }
 
-    /// A reached main limit is marked; other reached limits are a note
-    /// that names the first and counts the rest, a scope once; the
-    /// account's own reason counts too.
+    /// The main limit keeps its mark. Among other reached limits, the
+    /// account comes first and each scope counts once.
     #[test]
     fn a_group_line_marks_its_reached_limits() {
         let mut row = entry("work", Some(MIN));
@@ -2170,11 +2108,16 @@ mod tests {
         week.window_minutes = Some(10_080);
         week.kind = WindowKind::Weekly;
         week.limited = Some("weekly".into());
+        week.scope = Some("FABLE".into());
         row.windows.extend([five, week]);
+        assert_eq!(
+            group_text(&[row.clone()], &[], 0),
+            "  week  40% 2d2h   ○ cached 1m  ✗ 5h +1"
+        );
         row.status.limited = Some("credits_exhausted".into());
         assert_eq!(
             group_text(&[row], &[], 0),
-            "  week  40% 2d2h   ○ cached 1m  ✗ 5h +2"
+            "  week  40% 2d2h   ○ cached 1m  ✗ account +2"
         );
     }
 
@@ -2236,8 +2179,12 @@ mod tests {
             full_state: false,
             reset: false,
             slot: 4,
+            tight: false,
         };
         let usage = GroupUsage::of(&all[0], "codex:codex-c", NOW, t);
-        assert_eq!(words(usage.segs(short, t)), "week  55%  ○ 1m  +2");
+        assert_eq!(
+            words(usage.segs(short, t, usize::MAX)),
+            "week  55%  ○ 1m  +2"
+        );
     }
 }
