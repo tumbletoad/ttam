@@ -6665,6 +6665,49 @@ mod tests {
     }
 
     #[test]
+    fn a_deferred_header_recheck_cannot_restore_an_identity_from_before_a_rewrite() {
+        for initially_valid in [false, true] {
+            let f = Fixture::new();
+            let journal = f.workflow("running", &started("child"));
+            let path = journal.with_file_name("agent-child.jsonl");
+            let header = |valid| {
+                if valid {
+                    header_line()
+                } else {
+                    header_line().replace("child", "other")
+                }
+            };
+            let visible = |reader: &mut ClaudeCollector| {
+                f.collect(reader)
+                    .agents
+                    .iter()
+                    .any(|a| a.kind == RowKind::WorkflowAgent)
+            };
+            let mut reader = ClaudeCollector::new();
+            fs::write(&path, header(initially_valid)).unwrap();
+            assert_eq!(visible(&mut reader), initially_valid);
+            fs::write(&path, header(!initially_valid) + &filler(2300, 128)).unwrap();
+
+            // The changed tail invalidates the first scan. No allowance
+            // remains to learn the replacement identity on this pass.
+            reader.startup.headers.remaining = 0;
+            let data = reader.scan(
+                &path,
+                StreamKind::Transcript,
+                2,
+                &mut Budget::default(),
+                &mut ProviderResult::default(),
+            );
+            assert!(data.first_at.is_none());
+            let expected = visible(&mut ClaudeCollector::new());
+            assert_ne!(expected, initially_valid);
+            for _ in 0..2 {
+                assert_eq!(visible(&mut reader), expected);
+            }
+        }
+    }
+
+    #[test]
     fn a_failed_header_read_retries_without_waiting_for_more_bytes() {
         let f = Fixture::new();
         let journal = f.workflow("running", &started("child"));
