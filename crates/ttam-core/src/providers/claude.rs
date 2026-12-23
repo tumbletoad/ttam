@@ -8485,6 +8485,32 @@ mod tests {
     }
 
     #[test]
+    fn bootstrap_search_charges_a_short_read_and_retries_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("synthetic.jsonl");
+        let record = call("latest", 2000, "synthetic-model", 9_000);
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut out = ProviderResult::default();
+        let mut search = |startup: &mut StartupBudget| {
+            let mut file = File::open(&path).unwrap();
+            startup.history.spend(|budget| {
+                stream.bootstrap_search(&mut file, record.len() as u64, true, budget, &mut out)
+            })
+        };
+
+        // The size came from metadata before the file shrank by one byte.
+        fs::write(&path, &record[..record.len() - 1]).unwrap();
+        let mut startup = history_budget(record.len());
+        assert!(!search(&mut startup));
+        assert!(startup.history.remaining <= 1);
+        assert_eq!(startup.headers.remaining, STARTUP_BYTES);
+
+        fs::write(&path, &record).unwrap();
+        assert!(search(&mut roomy_startup()));
+        assert_eq!(stream.data().usage.context_tokens, Some(10_110));
+    }
+
+    #[test]
     fn bootstrap_search_is_bounded_deferred_by_the_startup_budget_and_retried() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("synthetic.jsonl");
