@@ -852,6 +852,11 @@ summary:focus-visible {
   text-align: end;
 }
 
+/* A bold label can be wider than its cells: it runs into the gap. */
+#resources [scope="col"] {
+  overflow: visible;
+}
+
 #resources button {
   padding: 0;
   border: 0;
@@ -862,6 +867,19 @@ summary:focus-visible {
 
 #resources button:hover {
   text-decoration: underline;
+}
+
+/* A sign that the page's font lacks comes from another one, in its width. It
+   has its cells all the same: a longer bar is cut and a mark laps the space
+   after it, so that no figure moves out of its column. */
+#resources [aria-hidden] {
+  display: inline-block;
+  width: calc(var(--cells) * 1ch);
+  vertical-align: top;
+}
+
+#resources :is(.u-share, .u-recent) > [aria-hidden] {
+  overflow-x: clip;
 }
 
 #resources .u-cpu {
@@ -889,9 +907,8 @@ summary:focus-visible {
   width: 9ch;
 }
 
-/* A cell more than its text: a spinner from another font is wider than one. */
 #resources .u-agents {
-  width: 17ch;
+  width: 16ch;
 }
 
 #resources .u-app {
@@ -900,8 +917,8 @@ summary:focus-visible {
 
 /* As in the terminal, SHARE loses its bar first and then the columns go in
    turn, so that the name keeps 17 cells, and 21 beside AGENTS. SHARE goes
-   sooner: a phone cannot point at a cut name to see the whole one. */
-@container resources (width < 117ch) {
+   sooner, so that a phone has more of the name. */
+@container resources (width < 116ch) {
   #resources .u-share {
     width: 7ch;
   }
@@ -911,7 +928,7 @@ summary:focus-visible {
   }
 }
 
-@container resources (width < 107ch) {
+@container resources (width < 106ch) {
   #resources .u-agents {
     display: none;
   }
@@ -1003,9 +1020,18 @@ summary:focus-visible {
 
   /* A touch screen has no pointer to show a cut label's whole text. */
   #helpers .h-label,
-  #helpers .h-detail {
+  #helpers .h-detail,
+  .u-lines {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  /* A session can have its first prompt for a name, so it gets two lines. */
+  .u-lines {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
   }
 }
 

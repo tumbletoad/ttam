@@ -432,12 +432,13 @@ fn paused() -> Snapshot {
 
 /// Hosts whose agents have been idle for exactly an hour and for just less,
 /// that have several which are idle, wait or work together, with a time that is
-/// not known, or none; two that use the same, a rate not known, and a helper of
-/// no provider.
+/// not known, or none; one whose subagent is listed before it, two that use the
+/// same, a rate not known, and a helper of no provider.
 fn hosts() -> Snapshot {
     use Activity::{Idle, Suspended, Waiting, Working};
     const HOUR: u64 = 3_600_000;
     let mut s = snapshot_at(NOW);
+    let mut child = agent(&mut s, "agy-atlas-reviewer").clone();
     s.agents.retain(|agent| agent.parent_id.is_none());
     // Milliseconds before the scan.
     let hosts: [&[(Activity, Option<u64>)]; 7] = [
@@ -462,6 +463,9 @@ fn hosts() -> Snapshot {
             agent.started_at_ms = Some(NOW - 48 * HOUR);
         }
     }
+    child.owner = s.agents.last().unwrap().owner;
+    child.activity = Idle;
+    s.agents.insert(0, child);
     let rates = [Some(312.5), Some(0.03), Some(2.5), Some(2.5), None];
     for (host, rate) in s.resources.iter_mut().zip(rates) {
         host.cpu_percent = rate;

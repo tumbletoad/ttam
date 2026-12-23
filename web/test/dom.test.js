@@ -24,7 +24,8 @@ class Element {
     this.title = "";
     this.hidden = false;
     /** @type {Record<string, string>} */
-    this.style = {};
+    const drawn = {};
+    this.style = { drawn, setProperty: (/** @type {string} */ name, /** @type {string} */ value) => void (drawn[name] = value) };
     /** @type {Record<string, string | undefined>} */
     this.dataset = new Proxy(
       {},
@@ -216,6 +217,9 @@ test("a worktree goes by its repository, and by its own folder where another ses
       assert.deepEqual(node?.children.map((part) => [part.className, part.textContent]), [...folders, ["branch", branch]], what);
       assert.equal(title, `${repository}${branch}  ${own}`);
     }
+    const process = at.resources.children.find((row) => row.children[5]?.textContent === "41230")?.children[8];
+    const session = "ttam-ui · T3 Code · ";
+    assert.deepEqual([process?.textContent, process?.title], [`${session}${always ? own : repository}${branch}`, `${session}${repository}${branch}  ${own}`], what);
     // PAUSES cuts a folder for its branch only where it needs both.
     assert.equal(pause?.children[0]?.className, always ? "c-project whole" : "c-project", what);
   }
@@ -707,7 +711,10 @@ test("RESOURCES names its columns, says which one sorts it, and keeps the lines 
   const [head, first] = at.resources.children;
   assert.equal(at.resources.children.length, 16);
   assert.deepEqual(first?.children.map((cell) => cell.textContent), ["23.4%", "━━━━━━━━━━  61%", "412M", "▂▂▃▆▅▄▆█▆▅▄▅", "40.0%", "41230", "⠹ working  26m", "Claude", "ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout"]);
-  assert.deepEqual([first?.children[8]?.attributes["scope"], first?.children[8]?.title], ["row", "ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout"]);
+  assert.deepEqual([first?.children[8]?.attributes["scope"], first?.children[8]?.title], ["row", "ttam-ui · T3 Code · ~/Projects/ttam feature/wide-layout  ~/.t3/worktrees/ttam/t3-5e1f0c2d"]);
+  // A drawn run says how many cells it has, for app.css to give it those in any font.
+  const cellsOf = (/** @type {number} */ index) => first?.children[index]?.children.map((part) => part.style.drawn["--cells"]);
+  assert.deepEqual([cellsOf(1), cellsOf(3), cellsOf(6)], [["6", "4", undefined], Array(12).fill("1"), ["1", undefined]]);
   show(START_MS, 2);
   assert.deepEqual([at.resources.children[0], at.resources.children[1]], [head, first]);
   show(START_MS, 3, NOTHING, new Set(), "mem");

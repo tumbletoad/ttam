@@ -986,8 +986,9 @@ async function changed(tab, dir) {
   await click(tab, "#pauses-head");
 
   // RESOURCES sums its processes up while it is closed. Open, it has the
-  // columns that there is room for and cuts none but a name, and a button in
-  // its first line sorts it and keeps the focus.
+  // columns that there is room for and cuts none but a name, also with signs
+  // half a cell wider than the page's font has them, as another font may draw
+  // them. A button in its first line sorts it and keeps the focus.
   const uses = `document.getElementById("resources").checkVisibility()`;
   const sums = await evaluate(tab, `document.getElementById("resources-head").textContent`);
   check(!(await evaluate(tab, uses)) && sums.startsWith("all 10 hosts + 5 helpers · CPU "), `RESOURCES is closed and says what the processes use together (${sums})`);
@@ -1007,10 +1008,14 @@ async function changed(tab, dir) {
   ])) {
     await resize(tab, width, height);
     const shown = await evaluate(tab, `(() => {
+      const [sheet] = document.styleSheets;
+      const wider = sheet.insertRule("#resources [aria-hidden] { letter-spacing: 0.5ch }", sheet.cssRules.length);
       const [head, ...rows] = [...document.querySelectorAll("#resources tr")].map((row) => [...row.children].filter((cell) => cell.checkVisibility()));
       const id = (cell) => cell.classList[1].slice(2);
-      const cut = [head, ...rows].flat().filter((cell) => id(cell) !== "name" && cell.scrollWidth > cell.clientWidth + 1).map((cell) => cell.textContent);
-      return { columns: head.map(id).join(" "), rows: rows.length, same: rows.every((row) => row.length === head.length), cut, name: head.at(-1).getBoundingClientRect().width / ${CELL} };
+      const cut = [head, ...rows].flat().filter((cell) => id(cell) !== "name" && cell.scrollWidth > cell.clientWidth + (cell.scope === "col" ? ${CELL} : 1)).map((cell) => cell.textContent);
+      const moved = [...document.querySelectorAll("#resources [aria-hidden]")].filter((run) => run.checkVisibility() && Math.abs(run.getBoundingClientRect().width / ${CELL} - Number(run.style.getPropertyValue("--cells") || NaN)) > 0.1).map((run) => run.textContent);
+      sheet.deleteRule(wider);
+      return { columns: head.map(id).join(" "), rows: rows.length, same: rows.every((row) => row.length === head.length), cut: [...cut, ...moved], name: head.at(-1).getBoundingClientRect().width / ${CELL} };
     })()`);
     check(shown.columns === columns && shown.rows === 15 && shown.same, `${width}px: RESOURCES has the columns there is room for (${shown.columns}; ${shown.rows} rows)`);
     check(shown.cut.length === 0 && shown.name >= cells + 2, `${width}px: RESOURCES cuts none but a name, which has ${cells} cells (${shown.cut.join(", ")}; ${shown.name.toFixed(1)} with the gap)`);
