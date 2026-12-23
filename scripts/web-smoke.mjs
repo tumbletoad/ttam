@@ -827,6 +827,16 @@ async function changed(tab, dir) {
     await resize(tab, 1920, 1080);
     const marks = await evaluate(tab, BRANCHES);
     check(marks.length > 0 && marks.every((b) => b.wrong === "" && !b.whole), `1920px with the longest values: a path and its branch have half of their cell each (${marks.length}${wrong(marks)})`);
+    // By 9 cells of each agents.js tells whether two sessions can look the same.
+    await press(tab, "W");
+    for (const [id, cells] of [["agents", 200], ["pauses", 150]]) {
+      await resize(tab, 1920, 1080);
+      const spare = await evaluate(tab, `document.getElementById("${id}").getBoundingClientRect().width - ${cells} * ${CELL}`);
+      await resize(tab, 1920 - Math.floor(spare), 1080);
+      const rooms = await evaluate(tab, `[...document.querySelectorAll("#${id} .c-project:not(.whole) > *")].filter((e) => e.checkVisibility() && e.parentElement.querySelector(".branch")).map((e) => e.getBoundingClientRect().width / ${CELL})`);
+      check(rooms.length > 0 && Math.min(...rooms) >= 10, `${id} at ${cells} cells: a cut path and a cut branch have 9 cells and their … (${Math.min(...rooms).toFixed(1)})`);
+    }
+    await press(tab, "W");
   });
 
   const unusable = (/** @type {any} */ s) => {

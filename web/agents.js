@@ -4,7 +4,7 @@
 // nothing is cut. app.css sizes the columns, cuts their text and leaves
 // columns out on a narrow page; CONTEXT and LAST also carry the short form a
 // narrow table shows.
-import { age, ageCells, blank, bytes, clean, contextShare, f32, fixed, percent, plural, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, tokens, toolLabel, trim } from "./cells.js";
+import { age, ageCells, blank, bytes, clean, contextShare, f32, fixed, percent, plural, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, takeWidth, tokens, toolLabel, trim } from "./cells.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").Snapshot} Snapshot */
@@ -322,20 +322,28 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs) {
     return { kind: "own", resource: resources.get(owner) ?? null };
   };
 
-  // The folders that go by one repository, or by one folder.
+  // The sessions' folders by what is sure to show of them.
   /** @type {Map<string, Set<string>>} */
-  const folders = new Map();
-  for (const agent of agents) {
-    if (agent.project === null) continue;
-    const named = repositoryOf(agent) ?? agent.project;
-    folders.set(named, (folders.get(named) ?? new Set()).add(agent.project));
+  const alike = new Map();
+  for (const { project, branch, worktree_of } of agents) {
+    if (project === null || branch === null) continue;
+    for (const named of [project, worktree_of ?? project]) {
+      const sure = sureOf(named, branch);
+      alike.set(sure, (alike.get(sure) ?? new Set()).add(plainPath(project)));
+    }
   }
 
-  return { snapshot, providers, shown, isRoot, hostRoots, resources, surface, lines, folders, owned };
+  return { snapshot, providers, shown, isRoot, hostRoots, resources, surface, lines, alike, owned };
 }
 
-/** The repository a worktree on a branch is of. @param {Agent} agent */
-const repositoryOf = (agent) => (agent.branch === null ? null : agent.worktree_of);
+/** The cells that a folder and a branch each have at least where PROJECT shows both (app.css). */
+const SURE = 9;
+
+/** A path by which two folders are compared: Windows takes both separators, and a drive in either case. @param {string} path */
+const plainPath = (path) => path.replaceAll("\\", "/").replace(/\/+$/u, "").replace(/^[a-z]:/u, (drive) => drive.toUpperCase());
+
+/** What is sure to show of a folder, which keeps its end, and of its branch. @param {string} folder @param {string} branch */
+const sureOf = (folder, branch) => JSON.stringify([takeWidth(plainPath(folder), SURE, true).text, takeWidth(clean(branch), SURE).text]);
 
 /** @typedef {ReturnType<typeof tableOf>} Table */
 
@@ -514,10 +522,10 @@ function contextSegs(agent, mode) {
 }
 
 /**
- * What PROJECT says of a session. A worktree goes by the repository it is of.
- * Its `own` folder shows where its branch has no room, and `always` where the
- * table has another folder of that repository: the browser cuts a branch, and
- * two cut ones can look the same.
+ * What PROJECT says of a session. A worktree on a branch goes by the
+ * repository it is of. Its `own` folder shows where the branch has no room,
+ * and `always` where a session in another folder could look the same: the
+ * browser cuts both, and does not say where.
  * @param {Table} table
  * @param {Agent} agent
  * @param {string} project
@@ -527,11 +535,11 @@ function contextSegs(agent, mode) {
  */
 export function projectOf(table, agent, project, home, dim = false) {
   const path = (/** @type {string} */ folder) => seg(shortPath(folder, home), dim ? "dim" : "soft");
-  const repository = repositoryOf(agent);
-  const segs = [path(repository ?? project)];
-  if (agent.branch !== null) segs.push(blank(" "), seg(clean(agent.branch), dim ? "dim" : "purple"));
+  const { branch, worktree_of: repository } = agent;
+  if (branch === null) return { segs: [path(project)] };
+  const segs = [path(repository ?? project), blank(" "), seg(clean(branch), dim ? "dim" : "purple")];
   if (repository === null) return { segs };
-  return { segs, own: { path: path(project), always: (table.folders.get(repository)?.size ?? 0) > 1 } };
+  return { segs, own: { path: path(project), always: (table.alike.get(sureOf(repository, branch))?.size ?? 0) > 1 } };
 }
 
 /**

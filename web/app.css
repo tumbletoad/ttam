@@ -770,8 +770,11 @@ summary:focus-visible {
   width: 12ch;
 }
 
-/* As in AGENTS, a branch shows only where the names have their room. */
+/* As in AGENTS, a branch shows only where the names have their room. A folder
+   is cut for it only where a worktree goes by its repository. */
 @container pauses (width >= 150ch) {
+  .c-project.whole { grid-template-columns: auto minmax(0, 1fr); }
+
   .c-project > .branch,
   .c-project > .own + .path {
     display: block;

@@ -701,7 +701,7 @@ export function createDom(doc, at) {
           const node = holding(id === "agent" ? "th" : "td", `cell p-${id} a-${align}`, segs);
           if (id === "agent") node.setAttribute("scope", "row");
           if (id === "project") {
-            const project = element("div", "c-project");
+            const project = element("div", own?.always === false ? "c-project" : "c-project whole");
             writeProject(project, segs, own);
             node.replaceChildren(project);
           }

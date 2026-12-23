@@ -852,9 +852,9 @@ HELPERS and COVERAGE, and HELP, which opens to the page's keys and the live view
 `[panes]`, `[layout]` and the live view's keys do not change it. Each line says what the live view
 says; the browser sizes the panes, and a narrow table leaves columns out in the live view's order. A
 cut name, path or label shows in full when you point at it. A worktree goes by its own folder there
-where the table is narrow or has another folder of its repository. When a limit would run out goes
-under its label where the live view shortens it or leaves it out. The page is dark or light as the
-browser asks.
+where the table is narrow, or where a session in another folder could look the same once the browser
+cuts its folder and branch. When a limit would run out goes under its label where the live view
+shortens it or leaves it out. The page is dark or light as the browser asks.
 
 A click or tap on a PLAN block, or Enter or Space on its head, opens it to what the live view's
 `U` panel says of that account and of live usage, and closes it again. A group line of the session
