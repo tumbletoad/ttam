@@ -10,7 +10,7 @@
  │ ▍Antigravity                                  ● 0m │ ▍codex-team  Team             ! failed · cached 9m  │ 
  │   5h · Gemini    out in 2h04 ━━━│━━━━━━  40% 3h10  │   5h                         ━━━│━━━━━━  22% 3h00   │ 
  │   5h · Claude                ━━━━━━━━━━   0%       │   week                       ━━━━━━━│━━  64% 2d     │ 
- │   week · Gemini  out in 2d7h ━│━━━━━━━━  30% 6d    │ ✗ spend cap                                         │ 
+ │   week · Gemini  out in 2d7h ━│━━━━━━━━  30% 6d    │ ✗ account · spend cap                               │ 
  │   week · Claude              ━━━━━━━━━━   0%       │                                                     │ 
  │   week · Argon               ━━━━━━━━━━   0%       │                                                     │ 
  ├────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┤ 

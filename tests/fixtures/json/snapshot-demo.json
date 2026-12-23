@@ -1348,6 +1348,7 @@
         "live": true,
         "refreshing": false,
         "limited": null,
+        "limit_from_window": false,
         "credits": null,
         "error": null,
         "retry_at_ms": null,
@@ -1402,6 +1403,7 @@
         "live": false,
         "refreshing": false,
         "limited": null,
+        "limit_from_window": false,
         "credits": null,
         "error": null,
         "retry_at_ms": null,
@@ -1425,7 +1427,7 @@
           "used_percent": 100.0,
           "window_minutes": 10080,
           "resets_at_ms": 1794871800000,
-          "limited": null,
+          "limited": "weekly",
           "observed_at_ms": 1794385740000,
           "earlier": null
         }
@@ -1437,6 +1439,7 @@
         "live": true,
         "refreshing": false,
         "limited": "weekly",
+        "limit_from_window": true,
         "credits": {
           "has_credits": true,
           "unlimited": false,
@@ -1523,6 +1526,7 @@
         "live": true,
         "refreshing": false,
         "limited": null,
+        "limit_from_window": false,
         "credits": null,
         "error": null,
         "retry_at_ms": null,

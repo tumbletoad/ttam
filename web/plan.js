@@ -399,18 +399,12 @@ function windowLag(entry, window) {
 }
 
 /**
- * A limit line's mark: reached while the window runs, with the reason, else
- * older, with the window's own read time.
- * @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs
- * @returns {{ kind: "reached", reason: string } | { kind: "older", at: number } | null}
+ * Only the collector can associate a reason with its window before it merges records.
+ * @param {UsageWindow} window @param {number} atMs
+ * @returns {string | null}
  */
-function markOf(entry, window, atMs) {
-  const limited = entry.status.limited;
-  const named = limited === null || window.scope !== null ? null : periodNamed(limited);
-  const reason = window.limited ?? (named !== null && samePeriod(named, periodOf(window)) ? limited : null);
-  if (reason !== null && current(window, atMs)) return { kind: "reached", reason };
-  const at = windowLag(entry, window);
-  return at === null ? null : { kind: "older", at };
+function reachedReason(window, atMs) {
+  return current(window, atMs) ? window.limited : null;
 }
 
 /** How much of its length a window had behind it when it was read (crates/ttam/src/ui/plan.rs, passed). @param {UsageWindow} window */
@@ -447,7 +441,7 @@ function runsOut(entry, window, atMs) {
   if (usedFor < tenth || gained <= 0 || at <= atMs || at >= reset - tenth) return null;
   const scope = scopeOf(window);
   const stops = (/** @type {UsageWindow} */ w) =>
-    (scopeOf(w) === null || sameScope(scopeOf(w), scope)) && spent(entry, w, atMs) && (w.resets_at_ms === null || w.resets_at_ms > at);
+    (scopeOf(w) === null || sameScope(scopeOf(w), scope)) && spent(w, atMs) && (w.resets_at_ms === null || w.resets_at_ms > at);
   return entry.windows.some(stops) ? null : { at, over };
 }
 
@@ -458,16 +452,11 @@ function recentUse(window) {
   return `, +${fixed(gained, 1)}% in ${age(window.observed_at_ms - window.earlier.observed_at_ms)}`;
 }
 
-/** Whether nothing is left of a running window: reached, or all of it used. @param {AccountUsage} entry @param {UsageWindow} window @param {number} atMs */
-const spent = (entry, window, atMs) => markOf(entry, window, atMs)?.kind === "reached" || (window.used_percent >= 100 && current(window, atMs));
+/** Whether nothing is left of a running window. @param {UsageWindow} window @param {number} atMs */
+const spent = (window, atMs) => (window.limited !== null || window.used_percent >= 100) && current(window, atMs);
 
-/** The entry's reached limit that is no window's: it repeats the reason of an account-wide window that runs. @param {AccountUsage} entry */
-function ownLimit(entry) {
-  const reason = entry.status.limited;
-  if (reason === null) return null;
-  const named = periodNamed(reason);
-  return windowsOf(entry, null).some((w) => w.limited === reason || (named !== null && samePeriod(periodOf(w), named))) ? null : reason;
-}
+/** A window's copy expires with the window. @param {AccountUsage} entry */
+const ownLimit = (entry) => entry.status.limit_from_window ? null : entry.status.limited;
 
 const METER = 10;
 
@@ -527,21 +516,21 @@ function tick(meter, passed) {
 
 /** A limit line before its label is fitted. @param {AccountUsage} entry @param {string} label @param {string | null} title @param {UsageWindow | null} window @param {number} atMs @returns {Limit} */
 function limitOf(entry, label, title, window, atMs) {
-  const mark = window === null ? null : markOf(entry, window, atMs);
+  const reached = window !== null && reachedReason(window, atMs) !== null;
   const state = windowState(window, atMs);
   const dashed = seg("╌".repeat(METER), "track", "drawn");
   /** @type {[Seg[], Seg, Seg]} */
   let parts;
   if (state.kind === "used") {
     const share = `${fixed(state.percent, 0)}%`.padStart(4);
-    parts = [tick(meter(state.percent / 100, METER), window === null || mark?.kind === "reached" ? null : passedOf(window)), mark?.kind === "reached" ? seg(share, "text", "bold") : seg(share, "text"), seg((state.resetIn === null ? "" : age(state.resetIn)).padEnd(5), "dim")];
+    parts = [tick(meter(state.percent / 100, METER), window === null || reached ? null : passedOf(window)), reached ? seg(share, "text", "bold") : seg(share, "text"), seg((state.resetIn === null ? "" : age(state.resetIn)).padEnd(5), "dim")];
   } else if (state.kind === "reset") parts = [[seg("━".repeat(METER), "track", "drawn")], seg("   –", "shade"), seg("reset", "shade")];
   else parts = [[dashed], state.kind === "missing" ? seg("   —", "shade") : seg("   ?", "dim"), blank("     ")];
   const marked = state.kind === "used" || state.kind === "invalid";
-  const shown = marked ? mark : null;
+  const older = window !== null && windowLag(entry, window) !== null;
   const out = window === null ? null : runsOut(entry, window, atMs);
   return {
-    mark: shown?.kind === "reached" ? seg("✗ ", "red", "bold") : shown?.kind === "older" ? seg("○ ", "dim") : blank("  "),
+    mark: marked && reached ? seg("✗ ", "red", "bold") : marked && older ? seg("○ ", "dim") : blank("  "),
     label,
     title,
     out: out === null ? null : age(out.at - atMs),
@@ -593,7 +582,7 @@ function blockOf(account, providers, atMs) {
     /** The state in words, for a screen reader. */
     spoken: `${STATES[state].full}${read === null ? "" : `, read ${readAge(Math.max(atMs - read, 0))} ago`}`,
     lines: limits.map((l) => l.limit),
-    own: own === null ? null : limitText(own),
+    own: own === null ? null : `account · ${limitText(own)}`,
     extras,
     reason: reasonOf(entry, state, atMs),
     /** What the terminal's `U` panel says of the account, which the block shows when it is open. */
@@ -630,7 +619,7 @@ function mainWindow(entry) {
 function groupUsageOf(account, homeId, providers, atMs) {
   const { entry, state: own } = shownOf(account);
   const main = mainWindow(entry);
-  const reached = main !== null && markOf(entry, main, atMs)?.kind === "reached";
+  const reached = main !== null && reachedReason(main, atMs) !== null;
   const state = windowState(main, atMs);
   /** @type {[Seg, Seg]} */
   let figure;
@@ -647,9 +636,9 @@ function groupUsageOf(account, homeId, providers, atMs) {
   const asking = own !== "asking" && account.homes.some((home) => home.entry.status.refreshing);
   /** @type {string[]} */
   const limits = [];
-  const others = entry.windows.filter((w) => w !== main && markOf(entry, w, atMs)?.kind === "reached").map((w) => scopeOf(w) ?? periodText(entry, w));
-  const ownReason = ownLimit(entry);
-  for (const name of [...others, ...(ownReason === null ? [] : [limitText(ownReason)])]) if (!limits.includes(name)) limits.push(name);
+  const others = entry.windows.filter((w) => w !== main && reachedReason(w, atMs) !== null).map((w) => scopeOf(w) ?? periodText(entry, w));
+  for (const name of others) if (!limits.some((prior) => sameScope(prior, name))) limits.push(name);
+  if (ownLimit(entry) !== null) limits.unshift("account");
   const homes = account.homes.filter((home) => home.entry.home_id !== homeId).map((home) => homeName(providerOf(providers, home.entry.provider), home.entry.profile));
   const [first] = homes;
   return {
@@ -710,19 +699,17 @@ function resetsText(account, atMs) {
 }
 
 /**
- * The reached limits after a state: ` · ✗ weekly limit` for each of the
- * windows' and the account's own, each once.
+ * The windows' reached limits after a state, each once.
  * @param {AccountUsage} entry @param {number} atMs @returns {Seg[]}
  */
 function reachedSegs(entry, atMs) {
   /** @type {string[]} */
   const texts = [];
   const reasons = entry.windows.flatMap((w) => {
-    const mark = markOf(entry, w, atMs);
-    return mark?.kind === "reached" ? [mark.reason] : [];
+    const reason = reachedReason(w, atMs);
+    return reason === null ? [] : [reason];
   });
-  const own = ownLimit(entry);
-  for (const reason of [...reasons, ...(own === null ? [] : [own])]) {
+  for (const reason of reasons) {
     const text = limitText(reason);
     if (!texts.includes(text)) texts.push(text);
   }
@@ -748,6 +735,8 @@ function detailsOf(account, providers, atMs) {
   const readMs = read === null || state === "live" ? null : Math.max(atMs - read, 0);
   lines.push(["status", [...(asking ? [seg("◌ ", "dim")] : []), ...stateSegs(state, readMs, true), ...reachedSegs(entry, atMs)]]);
   const field = (/** @type {string} */ label, /** @type {string} */ text, /** @type {string} */ role) => lines.push([label, [seg(text, role)]]);
+  const own = ownLimit(entry);
+  if (own !== null) field("account", `✗ ${limitText(own)}`, "red");
   const error = entry.status.error === null ? null : clean(trim(entry.status.error));
   const retry = entry.status.retry_at_ms;
   const again = retry === null ? null : `TTAM may ask again from ${absoluteUtc(retry)}, in ${age(retry - atMs)}.`;
@@ -760,7 +749,7 @@ function detailsOf(account, providers, atMs) {
     let text;
     if (shown.kind === "missing") text = "no reading";
     else if (shown.kind === "invalid") text = "unreadable percentage";
-    else if (shown.kind === "reset") text = `window restarted at ${at}; the cached figure no longer applies`;
+    else if (shown.kind === "reset") text = resetAt === null ? "reset since the reading · reset time unknown" : `window restarted at ${at}; the cached figure no longer applies`;
     else if (window === null || shown.resetIn === null) text = `${fixed(shown.percent, 1)}% used · reset time unknown`;
     else {
       const passed = passedOf(window);
@@ -771,9 +760,12 @@ function detailsOf(account, providers, atMs) {
         text += ` · at ${rate} runs out in ${age(out.at - atMs)} (${absoluteUtc(out.at)})`;
       }
     }
-    const mark = window === null ? null : markOf(entry, window, atMs);
-    if (mark?.kind === "reached") text += ` · limited: ${limitText(mark.reason)}`;
-    if (mark?.kind === "older") text += ` · read ${stamp(mark.at)}, before the account's reading`;
+    if (window !== null) {
+      const reason = reachedReason(window, atMs);
+      if (reason !== null) text += ` · limited: ${limitText(reason)}`;
+      const earlier = windowLag(entry, window);
+      if (earlier !== null) text += ` · read ${stamp(earlier)}, before the account's reading`;
+    }
     field(label, text, "text");
   };
   for (const period of ownPeriods(entry)) {

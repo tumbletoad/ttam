@@ -150,7 +150,16 @@ The last line has a Claude account's usage resets (`resets 2 · 4d6h`), extra us
 dim line says what the state leaves open. `U` lists every account, window, reset, read time and
 source.
 
-Missing data is unavailable, never zero. A window past its reset no longer shows its old share.
+When an older limit is also reached, PLAN shows `✗` and `U` gives both the reason and the reading's
+age. A window past its reset loses its old share and any limit tied to it. A separate account
+restriction stays, even when it uses the same words. Where usage fits on the group line,
+`✗ account` takes priority after the main limit. In `✗ account +1`, one other limit or model
+family has reached its cap. At narrow widths the same warnings read `✗acct` and `✗acct+1`.
+The state can shrink to its mark. PLAN and `U` give the reason, and `U` keeps the reading time.
+Without a reset time, TTAM knows the window is over once its full length has passed since the
+reading. With neither a reset time nor a length, TTAM keeps the limit until the reading changes.
+
+Missing data is unavailable, never zero.
 
 ### Layout
 

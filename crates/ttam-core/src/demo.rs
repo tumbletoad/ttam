@@ -938,19 +938,23 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             profile: "codex-personal".into(),
             same_account: None,
             plan: Some("plus".into()),
-            windows: vec![window(
-                None,
-                100.0,
-                10_080,
-                Some(now + 5 * DAY + 15 * HOUR),
-                ago(MIN),
-            )],
+            windows: vec![UsageWindow {
+                limited: Some("weekly".into()),
+                ..window(
+                    None,
+                    100.0,
+                    10_080,
+                    Some(now + 5 * DAY + 15 * HOUR),
+                    ago(MIN),
+                )
+            }],
             observed_at_ms: Some(ago(MIN)),
             source: crate::live_usage::CODEX_LIVE_SOURCE.into(),
             note: None,
             status: AccountStatus {
                 live: true,
                 limited: Some("weekly".into()),
+                limit_from_window: true,
                 credits: Some(Credits {
                     has_credits: true,
                     unlimited: false,

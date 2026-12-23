@@ -820,6 +820,7 @@ export const documents = {
           "live",
           "refreshing",
           "limited",
+          "limit_from_window",
           "credits",
           "error",
           "retry_at_ms",
@@ -836,6 +837,9 @@ export const documents = {
           },
           "limited": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableString"
+          },
+          "limit_from_window": {
+            "type": "boolean"
           },
           "credits": {
             "anyOf": [

@@ -606,29 +606,10 @@ pub(super) fn window_lag(entry: &AccountUsage, window: &UsageWindow) -> Option<u
     (at.saturating_add(OLDER_MS) <= entry.observed_at_ms?).then_some(at)
 }
 
-/// The mark of a limit line. A reached limit wins over an older read.
-pub(super) enum Mark<'a> {
-    /// `✗`, with the provider's reason.
-    Reached(&'a str),
-    /// `○`, with the window's own read time.
-    Older(u64),
-}
-
-pub(super) fn mark<'a>(
-    entry: &'a AccountUsage,
-    window: &'a UsageWindow,
-    at_ms: u64,
-) -> Option<Mark<'a>> {
-    let named =
-        |reason: &&str| window.scope.is_none() && Period::named_by(reason) == Some(window.period());
-    let reason = window
-        .limited
-        .as_deref()
-        .or_else(|| entry.status.limited.as_deref().filter(named));
-    match reason {
-        Some(reason) if window.current(at_ms) => Some(Mark::Reached(reason)),
-        _ => window_lag(entry, window).map(Mark::Older),
-    }
+/// The collector attaches a reason to a window in the record that gave
+/// it. After merging reports, a window of that period can be unrelated.
+pub(super) fn reached_reason(window: &UsageWindow, at_ms: u64) -> Option<&str> {
+    window.limited.as_deref().filter(|_| window.current(at_ms))
 }
 
 /// How much of its length a window had behind it when it was read, from 0
@@ -705,7 +686,7 @@ pub(super) fn runs_out(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -
     let stops = |w: &UsageWindow| {
         let theirs = scope_of(w);
         (theirs.is_none() || same_scope(theirs.as_deref(), scope.as_deref()))
-            && spent(entry, w, at_ms)
+            && spent(w, at_ms)
             && w.resets_at_ms.is_none_or(|reset| reset > at)
     };
     (at > at_ms && at < reset - tenth && !entry.windows.iter().any(stops)).then_some(RunsOut {
@@ -728,35 +709,29 @@ fn recent_use(window: &UsageWindow) -> String {
 
 /// Whether nothing is left of a running window: its provider says it is
 /// reached, or, as not every provider says so, all of it is used.
-fn spent(entry: &AccountUsage, window: &UsageWindow, at_ms: u64) -> bool {
-    matches!(mark(entry, window, at_ms), Some(Mark::Reached(_)))
-        || window.used_percent >= 100.0 && window.current(at_ms)
+fn spent(window: &UsageWindow, at_ms: u64) -> bool {
+    (window.limited.is_some() || window.used_percent >= 100.0) && window.current(at_ms)
 }
 
-/// The entry's reached limit that is no window's: the account's own
-/// reason. The entry repeats the reason of an account-wide window that
-/// runs, and that one is the window's, also once the window has reset.
+/// A window's copy is already counted with the window and expires with it.
 pub(super) fn own_limit(entry: &AccountUsage) -> Option<&str> {
-    let reason = entry.status.limited.as_deref()?;
-    let named = Period::named_by(reason);
-    let of_window =
-        |w: &UsageWindow| Some(w.period()) == named || w.limited.as_deref() == Some(reason);
-    (!windows_of(entry, None).any(of_window)).then_some(reason)
+    entry
+        .status
+        .limited
+        .as_deref()
+        .filter(|_| !entry.status.limit_from_window)
 }
 
-/// The reached limits among `windows` and the entry's own after them, each
-/// once, in [`limit_text`]'s words.
+/// Each reason once, in [`limit_text`]'s words. A bucket can repeat
+/// the same reason on every window.
 fn reached<'a>(
-    entry: &'a AccountUsage,
     windows: impl Iterator<Item = &'a UsageWindow>,
     at_ms: u64,
+    own: Option<&'a str>,
 ) -> Vec<String> {
-    let reasons = windows.filter_map(|window| match mark(entry, window, at_ms) {
-        Some(Mark::Reached(reason)) => Some(reason),
-        _ => None,
-    });
+    let reasons = windows.filter_map(|window| reached_reason(window, at_ms));
     let mut texts: Vec<String> = Vec::new();
-    for reason in reasons.chain(own_limit(entry)) {
+    for reason in reasons.chain(own) {
         let text = limit_text(reason);
         if !texts.contains(&text) {
             texts.push(text);
@@ -765,10 +740,39 @@ fn reached<'a>(
     texts
 }
 
-/// Every reached limit of the entry, in [`limit_text`]'s words: its
-/// windows' and its own.
-pub(super) fn reached_limits(entry: &AccountUsage, at_ms: u64) -> Vec<String> {
-    reached(entry, entry.windows.iter(), at_ms)
+/// Plain reports give scoped limits separately, with the scope's name.
+fn account_limits(entry: &AccountUsage, at_ms: u64) -> Vec<String> {
+    reached(windows_of(entry, None), at_ms, own_limit(entry))
+}
+
+/// `--once` puts the reasons together. `usage` puts each scoped
+/// reason beside its window instead.
+pub(super) fn once_limits(entry: &AccountUsage, at_ms: u64) -> Vec<String> {
+    let mut account: Vec<_> = account_limits(entry, at_ms)
+        .into_iter()
+        .map(|reason| (reason, Vec::new()))
+        .collect();
+    let mut scoped = Vec::new();
+    for scope in scopes(entry) {
+        for reason in reached(windows_of(entry, Some(&scope)), at_ms, None) {
+            if let Some((_, names)) = account.iter_mut().find(|(limit, _)| *limit == reason) {
+                names.push(scope.clone());
+            } else {
+                scoped.push(format!("{scope} ({reason})"));
+            }
+        }
+    }
+    account
+        .into_iter()
+        .map(|(reason, names)| {
+            if names.is_empty() {
+                reason
+            } else {
+                format!("{reason} (account-wide and {})", names.join(", "))
+            }
+        })
+        .chain(scoped)
+        .collect()
 }
 
 /// Each reached limit after a state: ` · ✗ weekly limit`.
@@ -839,7 +843,7 @@ fn scope_word(entry: &AccountUsage, scope: &str) -> String {
 
 /// Which parts of the usage a group line keeps: a short line gives them up
 /// in this order, then the label narrows to `slot` cells, and last the
-/// heading gives up its session count.
+/// heading gives up its session count and the gaps narrow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Form {
     pub(super) sessions: bool,
@@ -848,6 +852,7 @@ pub(super) struct Form {
     pub(super) full_state: bool,
     pub(super) reset: bool,
     pub(super) slot: usize,
+    pub(super) tight: bool,
 }
 
 /// What a group line says of its home's account: the main limit, the
@@ -862,15 +867,36 @@ pub(super) struct GroupUsage {
     pub(super) state: [Vec<Seg>; 2],
     /// `✗ 5h +1`: the other reached limits.
     pub(super) note: Vec<Seg>,
+    warning: Option<AccountWarning>,
     others: Vec<String>,
+}
+
+struct AccountWarning {
+    badge: Seg,
+    /// State segments to keep beside the badge, including any query mark.
+    keep: usize,
+}
+
+// Keep part of the model family when “week · Fable” would read “week ·…”.
+fn group_label(label: &str, width: usize) -> String {
+    if tw(label) > width
+        && let Some((period, family)) = label.rsplit_once(" · ")
+    {
+        let short = match period {
+            "week" => "wk",
+            "month" => "mo",
+            other => other,
+        };
+        return truncate(&format!("{short}·{family}"), width);
+    }
+    truncate(label, width)
 }
 
 impl GroupUsage {
     pub(super) fn of(account: &Account<'_>, home_id: &str, at_ms: u64, t: Theme) -> Self {
         let entry = account.entry();
         let main = main_window(entry);
-        let reached =
-            main.is_some_and(|window| matches!(mark(entry, window, at_ms), Some(Mark::Reached(_))));
+        let reached = main.is_some_and(|window| reached_reason(window, at_ms).is_some());
         let blank = |cells: usize| seg(" ".repeat(cells), Style::default());
         let (share, reset) = match window_state(main, at_ms) {
             WindowState::Missing => (blank(4), blank(5)),
@@ -896,9 +922,10 @@ impl GroupUsage {
             None => (account.state(), entry.observed_at_ms),
         };
         let read_ms = read_at.map(|at| at_ms.saturating_sub(at));
+        let asking = account.asking();
         let state = [true, false].map(|full| {
             let mut segs = Vec::new();
-            if account.asking() {
+            if asking {
                 segs.push(seg("◌ ", t.s(Role::Dim)));
             }
             segs.extend(state.segs(read_ms, full, t));
@@ -909,13 +936,32 @@ impl GroupUsage {
             .windows
             .iter()
             .filter(|window| !main.is_some_and(|main| std::ptr::eq(main, *window)))
-            .filter(|window| matches!(mark(entry, window, at_ms), Some(Mark::Reached(_))))
+            .filter(|window| reached_reason(window, at_ms).is_some())
             .map(|window| scope_of(window).unwrap_or_else(|| period_text(entry, window)));
-        for name in others.chain(own_limit(entry).map(limit_text)) {
-            if !limits.contains(&name) {
+        for name in others {
+            if !limits
+                .iter()
+                .any(|known| same_scope(Some(known), Some(&name)))
+            {
                 limits.push(name);
             }
         }
+        let warning = if own_limit(entry).is_some() {
+            // A lone warning may need the space after the state mark.
+            // With several limits, keep the age for context too.
+            let (badge, keep) = if limits.is_empty() {
+                (" ✗acct".to_owned(), 1 + usize::from(asking))
+            } else {
+                (format!(" ✗acct+{}", limits.len()), state[1].len())
+            };
+            limits.insert(0, "account".to_owned());
+            Some(AccountWarning {
+                badge: seg(badge, t.bold(Role::Red)),
+                keep,
+            })
+        } else {
+            None
+        };
         let mut note = Vec::new();
         if let Some(first) = limits.first() {
             note.push(seg(format!("✗ {first}"), t.bold(Role::Red)));
@@ -929,6 +975,7 @@ impl GroupUsage {
             reset,
             state,
             note,
+            warning,
             others: account
                 .homes
                 .iter()
@@ -936,6 +983,10 @@ impl GroupUsage {
                 .map(|(home, _)| account_name(home))
                 .collect(),
         }
+    }
+
+    pub(super) fn account_limited(&self) -> bool {
+        self.warning.is_some()
     }
 
     /// The cells the mark and the label take whole.
@@ -948,12 +999,14 @@ impl GroupUsage {
     /// `✗ week 58% 2d3h  ● 18s  ✗ 5h  also codex-ci`, with the mark and the
     /// label right-aligned in `form.slot` cells. A slot of no cells, where no
     /// line has a main limit, leaves out the blank share and reset too.
-    pub(super) fn segs(&self, form: Form, t: Theme) -> Vec<Seg> {
+    pub(super) fn segs(&self, form: Form, t: Theme, available: usize) -> Vec<Seg> {
         let mut segs = Vec::new();
+        let gap = if form.tight { " " } else { "  " };
         let (mark, label) = match &self.label {
             Some((reached, label)) => {
                 let mark = if *reached { "✗ " } else { "" };
-                (mark, truncate(label, form.slot.saturating_sub(tw(mark))))
+                let width = form.slot.saturating_sub(tw(mark));
+                (mark, group_label(label, width))
             }
             None => ("", String::new()),
         };
@@ -974,16 +1027,36 @@ impl GroupUsage {
                 segs.push(seg(" ", Style::default()));
                 segs.push(self.reset.clone());
             }
-            segs.push(seg("  ", Style::default()));
+            segs.push(seg(gap, Style::default()));
         }
+        let before_state = segs.len();
         segs.extend(self.state[usize::from(!form.full_state)].iter().cloned());
+        // Join the mark to its word or age on a tight line: “●0m”.
+        if form.tight
+            && let Some(part) = segs[before_state..]
+                .iter_mut()
+                .find(|p| p.text.starts_with(' '))
+        {
+            part.text.remove(0);
+        }
+        let before_note = segs.len();
         if !self.note.is_empty() {
-            segs.push(seg("  ", Style::default()));
+            segs.push(seg(gap, Style::default()));
             segs.extend(self.note.iter().cloned());
         }
+        let after_note = segs.len();
         if let Some(cue) = self.cue(form.long_cue) {
-            segs.push(seg("  ", Style::default()));
+            segs.push(seg(gap, Style::default()));
             segs.push(seg(cue, t.s(Role::Dim)));
+        }
+        if form.tight
+            && let Some(warning) = &self.warning
+            && width_of(&segs) > available
+        {
+            segs.splice(before_note..after_note, [warning.badge.clone()]);
+            if width_of(&segs) > available {
+                segs.drain(before_state + warning.keep..before_note);
+            }
         }
         segs
     }
@@ -1176,9 +1249,17 @@ pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<
         .filter(|_| state != State::Live)
         .map(|at| at_ms.saturating_sub(at));
     status.extend(state.segs(read_ms, true, t));
-    status.extend(limit_segs(&reached_limits(account, at_ms), t));
+    let windows = reached(account.windows.iter(), at_ms, None);
+    status.extend(limit_segs(&windows, t));
     lines.push(Detail::Cut("status", status));
     let field = |label: &str, text: String, role: Role| Detail::Field(label.into(), text, role);
+    if let Some(reason) = own_limit(account) {
+        lines.push(field(
+            "account",
+            format!("✗ {}", limit_text(reason)),
+            Role::Red,
+        ));
+    }
     let error = account.status.error.as_deref().map(|e| clean(e.trim()));
     let again = account.status.retry_at_ms.map(|at| {
         format!(
@@ -1201,10 +1282,13 @@ pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<
         let mut text = match (window_state(window, at_ms), window) {
             (WindowState::Missing, _) => "no reading".to_owned(),
             (WindowState::Invalid, _) => "unreadable percentage".to_owned(),
-            (WindowState::Reset, Some(w)) => format!(
-                "window restarted at {}; the cached figure no longer applies",
-                w.resets_at_ms.map(absolute_utc).unwrap_or_default()
-            ),
+            (WindowState::Reset, Some(w)) => match w.resets_at_ms {
+                Some(at) => format!(
+                    "window restarted at {}; the cached figure no longer applies",
+                    absolute_utc(at)
+                ),
+                None => "reset since the reading · reset time unknown".to_owned(),
+            },
             (WindowState::Used(pct, Some(left)), Some(w)) => {
                 let mut text = format!("{pct:.1}% used{}", recent_use(w));
                 if let Some(passed) = passed(w) {
@@ -1227,17 +1311,16 @@ pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<
             (WindowState::Used(pct, None), _) => format!("{pct:.1}% used · reset time unknown"),
             _ => "—".to_owned(),
         };
-        match window.and_then(|w| mark(account, w, at_ms)) {
-            Some(Mark::Reached(reason)) => {
+        if let Some(window) = window {
+            if let Some(reason) = reached_reason(window, at_ms) {
                 text.push_str(&format!(" · limited: {}", limit_text(reason)));
             }
-            Some(Mark::Older(at)) => {
+            if let Some(at) = window_lag(account, window) {
                 text.push_str(&format!(
                     " · read {}, before the account's reading",
                     stamp(at)
                 ));
             }
-            None => {}
         }
         Detail::Field(label, text, Role::Text)
     };
@@ -1449,7 +1532,7 @@ fn usage_line(
             if let Some(at) = window_lag(account, limit) {
                 text.push_str(&format!(" (read {} ago)", age(at_ms.saturating_sub(at))));
             }
-            if let Some(reason) = limit.limited.as_ref().filter(|_| limit.current(at_ms)) {
+            if let Some(reason) = reached_reason(limit, at_ms) {
                 text.push_str(&format!(" (limited: {})", limit_text(reason)));
             }
             parts.push(text);
@@ -1461,8 +1544,8 @@ fn usage_line(
             parts.push(format!("extra usage {extra}"));
         }
         parts.extend(resets.take());
-        if let Some(limit) = &account.status.limited {
-            parts.push(format!("limit reached: {}", limit_text(limit)));
+        for limit in account_limits(account, at_ms) {
+            parts.push(format!("limit reached: {limit}"));
         }
     }
     // The resets are read apart from the usage, so they are shown also
@@ -1961,30 +2044,42 @@ mod tests {
         assert_eq!(read(&[asking]), "◌ asking");
     }
 
-    /// A window read five minutes or more before the reading is older; at
-    /// 4:59 it is the same reading. A reached limit wins the mark.
+    /// A window read five minutes or more before the reading is older,
+    /// including when the limit is reached.
     #[test]
-    fn a_line_is_older_from_five_minutes_and_a_reached_limit_wins() {
+    fn a_window_is_older_from_five_minutes_even_when_reached() {
         let mut row = entry("work", Some(0));
         row.windows[1].observed_at_ms = NOW - 5 * MIN + 1_000;
-        assert!(mark(&row, &row.windows[1], NOW).is_none());
+        assert!(window_lag(&row, &row.windows[1]).is_none());
         row.windows[1].observed_at_ms = NOW - 5 * MIN;
-        assert!(
-            matches!(mark(&row, &row.windows[1], NOW), Some(Mark::Older(at)) if at == NOW - 5 * MIN)
-        );
+        assert_eq!(window_lag(&row, &row.windows[1]), Some(NOW - 5 * MIN));
         row.windows[1].limited = Some("weekly_limit".into());
-        assert!(matches!(
-            mark(&row, &row.windows[1], NOW),
-            Some(Mark::Reached("weekly_limit"))
-        ));
+        assert_eq!(window_lag(&row, &row.windows[1]), Some(NOW - 5 * MIN));
+        assert_eq!(reached_reason(&row.windows[1], NOW), Some("weekly_limit"));
     }
 
-    /// A window's own reason, and an account's reason that names a shown
-    /// window, mark it while it runs; a reason that names none is the
-    /// account's own.
+    #[test]
+    fn a_matching_period_cannot_transfer_an_account_limit_to_a_window() {
+        let mut row = entry("work", Some(MIN));
+        row.status.limited = Some("weekly_limit".into());
+        row.windows[1].observed_at_ms = NOW - 30 * MIN;
+        let group = group_text(&[row.clone()], &[], 0);
+        assert!(
+            group.contains("✗ account") && !group.starts_with("✗"),
+            "{group}"
+        );
+        row.windows[1].limited = Some("independent_window_reason".into());
+        assert_eq!(
+            account_limits(&row, NOW),
+            ["independent window reason", "weekly limit"]
+        );
+        row.windows[1].resets_at_ms = Some(NOW);
+        assert_eq!(account_limits(&row, NOW), ["weekly limit"]);
+    }
+
     #[test]
     fn reached_limits_are_marked_while_their_window_runs() {
-        let read = |row: &AccountUsage| reached_limits(row, NOW);
+        let read = |row: &AccountUsage| account_limits(row, NOW);
         let mut row = entry("work", Some(MIN));
         row.windows[1].limited = Some("weekly_limit".into());
         assert_eq!(read(&row), ["weekly limit"]);
@@ -1993,15 +2088,22 @@ mod tests {
         assert!(read(&row).is_empty());
         let mut row = entry("work", Some(MIN));
         row.status.limited = Some("five_hour".into());
+        assert_eq!(own_limit(&row), Some("five_hour"));
+        assert_eq!(read(&row), ["5h limit"]);
+        row.windows[0].limited = Some("five_hour".into());
+        row.status.limit_from_window = true;
         assert!(own_limit(&row).is_none());
         assert_eq!(read(&row), ["5h limit"]);
+        row.windows[0].limited = None;
         row.status.limited = Some("spend_cap".into());
+        row.status.limit_from_window = false;
         assert_eq!(own_limit(&row), Some("spend_cap"));
         assert_eq!(read(&row), ["spend cap"]);
         // A window's reason that names no period, which the entry repeats
         // while the window runs, is said once, and not after its reset.
         row.windows[0].limited = Some("synthetic_lock".into());
         row.status.limited = Some("synthetic_lock".into());
+        row.status.limit_from_window = true;
         assert_eq!(read(&row), ["synthetic lock"]);
         row.windows[0].resets_at_ms = Some(NOW - 1);
         assert!(read(&row).is_empty());
@@ -2144,8 +2246,9 @@ mod tests {
             full_state: true,
             reset: true,
             slot: 6,
+            tight: false,
         };
-        words(GroupUsage::of(account, id, NOW, t).segs(form, t))
+        words(GroupUsage::of(account, id, NOW, t).segs(form, t, usize::MAX))
     }
 
     /// The main limit, its reset and the account's state, and what stands
@@ -2203,13 +2306,13 @@ mod tests {
             full_state: true,
             reset: true,
             slot: 0,
+            tight: false,
         };
-        assert_eq!(words(usage.segs(form, t)), "— not read");
+        assert_eq!(words(usage.segs(form, t, usize::MAX)), "— not read");
     }
 
-    /// A reached main limit is marked; other reached limits are a note
-    /// that names the first and counts the rest, a scope once; the
-    /// account's own reason counts too.
+    /// The main limit keeps its mark. Among other reached limits, the
+    /// account comes first and each scope counts once.
     #[test]
     fn a_group_line_marks_its_reached_limits() {
         let mut row = entry("work", Some(MIN));
@@ -2231,11 +2334,16 @@ mod tests {
         week.window_minutes = Some(10_080);
         week.kind = WindowKind::Weekly;
         week.limited = Some("weekly".into());
+        week.scope = Some("FABLE".into());
         row.windows.extend([five, week]);
+        assert_eq!(
+            group_text(&[row.clone()], &[], 0),
+            "  week  40% 2d2h   ○ cached 1m  ✗ 5h +1"
+        );
         row.status.limited = Some("credits_exhausted".into());
         assert_eq!(
             group_text(&[row], &[], 0),
-            "  week  40% 2d2h   ○ cached 1m  ✗ 5h +2"
+            "  week  40% 2d2h   ○ cached 1m  ✗ account +2"
         );
     }
 
@@ -2297,8 +2405,12 @@ mod tests {
             full_state: false,
             reset: false,
             slot: 4,
+            tight: false,
         };
         let usage = GroupUsage::of(&all[0], "codex:codex-c", NOW, t);
-        assert_eq!(words(usage.segs(short, t)), "week  55%  ○ 1m  +2");
+        assert_eq!(
+            words(usage.segs(short, t, usize::MAX)),
+            "week  55%  ○ 1m  +2"
+        );
     }
 }
