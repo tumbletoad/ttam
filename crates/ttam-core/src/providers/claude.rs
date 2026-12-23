@@ -7024,6 +7024,51 @@ mod tests {
     }
 
     #[test]
+    fn a_child_read_gap_survives_eviction_but_a_replaced_stream_loses_its_baseline() {
+        for evict in [false, true] {
+            let f = Fixture::new();
+            let [parent, nested] = nested_pair(&f, false);
+            let mut reader = ClaudeCollector::new();
+            let first = f.collect(&mut reader);
+            let ids: HashSet<_> = first
+                .agents
+                .iter()
+                .filter(|a| a.child_id.is_some())
+                .map(|a| a.id.clone())
+                .collect();
+            assert_eq!(ids.len(), 2);
+            let output = |pass: ProviderResult| {
+                pass.agents
+                    .iter()
+                    .find(|a| a.child_id.as_deref() == Some("nested"))
+                    .and_then(|a| a.usage.output_since_start)
+            };
+            append(&nested, &assistant("first", 100));
+            assert_eq!(output(f.collect(&mut reader)), Some(10));
+            let parked = parent.with_extension("parked");
+            fs::rename(&parent, &parked).unwrap();
+            if evict {
+                reader.streams.clear();
+            } else {
+                // Same row ID, but a new header and a shorter file during the gap.
+                f.native("nested", Some("child"), 1800, false);
+            }
+            for _ in 0..2 {
+                let gap = f.collect(&mut reader);
+                assert_eq!(gap.agents.len(), 1);
+                assert_eq!(gap.unread_rows, ids);
+                if evict {
+                    reader.streams.clear();
+                }
+            }
+            fs::rename(&parked, &parent).unwrap();
+            assert_eq!(output(f.collect(&mut reader)), Some(0));
+            append(&nested, &assistant("next", 200));
+            assert_eq!(output(f.collect(&mut reader)), Some(10));
+        }
+    }
+
+    #[test]
     fn interrupted_child_output_resumes_only_for_the_same_child_and_process() {
         for workflow in [false, true] {
             for change in ["none", "process", "header", "consumed bytes"] {
