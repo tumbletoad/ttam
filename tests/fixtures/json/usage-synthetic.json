@@ -120,7 +120,8 @@
           "window_minutes": 300,
           "resets_at_ms": 1794394560000,
           "limited": null,
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         },
         {
           "scope": "Synthetic model",
@@ -130,7 +131,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794558600000,
           "limited": null,
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385799000,
@@ -197,7 +199,8 @@
           "window_minutes": null,
           "resets_at_ms": null,
           "limited": null,
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385799000,
@@ -232,7 +235,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794645000000,
           "limited": "weekly",
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         },
         {
           "scope": "synthetic-bucket",
@@ -242,7 +246,8 @@
           "window_minutes": 300,
           "resets_at_ms": null,
           "limited": "rate_limit_reached",
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385799000,
@@ -329,7 +334,8 @@
           "window_minutes": 300,
           "resets_at_ms": 1794396600000,
           "limited": null,
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         },
         {
           "scope": "Gemini Models",
@@ -339,7 +345,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794731400000,
           "limited": null,
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         },
         {
           "scope": "Claude and GPT models",
@@ -349,7 +356,8 @@
           "window_minutes": 300,
           "resets_at_ms": 1794389400000,
           "limited": null,
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         },
         {
           "scope": "Claude and GPT models",
@@ -359,7 +367,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794817800000,
           "limited": null,
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         },
         {
           "scope": "Gemini Argon",
@@ -369,7 +378,8 @@
           "window_minutes": 300,
           "resets_at_ms": null,
           "limited": null,
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         },
         {
           "scope": "Gemini Argon",
@@ -379,7 +389,8 @@
           "window_minutes": 10080,
           "resets_at_ms": null,
           "limited": null,
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385799000,
@@ -414,7 +425,8 @@
           "window_minutes": 43200,
           "resets_at_ms": 1796113800000,
           "limited": null,
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         },
         {
           "scope": "Auto and Composer",
@@ -424,7 +436,8 @@
           "window_minutes": 43200,
           "resets_at_ms": 1796113800000,
           "limited": null,
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         },
         {
           "scope": "Other models",
@@ -434,7 +447,8 @@
           "window_minutes": 43200,
           "resets_at_ms": 1796113800000,
           "limited": null,
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385799000,
@@ -493,7 +507,8 @@
           "window_minutes": 10080,
           "resets_at_ms": 1794817800000,
           "limited": null,
-          "observed_at_ms": 1794385799000
+          "observed_at_ms": 1794385799000,
+          "earlier": null
         }
       ],
       "observed_at_ms": 1794385799000,

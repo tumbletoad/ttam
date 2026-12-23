@@ -890,7 +890,7 @@ fn account(
 /// limit read from a cache, other periods and odd lengths.
 fn usage_states() -> Snapshot {
     use ttam_core::demo::window;
-    use ttam_core::model::{Credits, ResetCredits, Resets};
+    use ttam_core::model::{Credits, EarlierShare, ResetCredits, Resets};
     const MIN: u64 = 60_000;
     const HOUR: u64 = 60 * MIN;
     let ago = |ms: u64| NOW - ms;
@@ -906,13 +906,20 @@ fn usage_states() -> Snapshot {
             // Longer than any account's name: cut scope lines give room back.
             window(
                 Some("Haiku with a long family name"),
-                70.0,
+                99.0,
                 300,
                 ahead(HOUR),
                 ago(2_000),
             ),
         ],
     );
+    // Two points in 15 minutes give no forecast, also as floating point has
+    // them.
+    lagging.windows[3].used_percent = (1.0 - 0.028) * 100.0;
+    lagging.windows[3].earlier = Some(EarlierShare {
+        used_percent: (1.0 - 0.048) * 100.0,
+        observed_at_ms: ago(15 * MIN + 2_000),
+    });
     lagging.plan = Some("max".into());
     lagging.status.live = true;
     let resets = |available, next_expires_at_ms, read| Resets {
@@ -944,6 +951,10 @@ fn usage_states() -> Snapshot {
         vec![window(None, 12.0, 10_080, ahead(90 * HOUR), ago(10 * MIN))],
     );
     refreshing.status.refreshing = true;
+    refreshing.windows[0].earlier = Some(EarlierShare {
+        used_percent: 9.5,
+        observed_at_ms: ago(50 * MIN),
+    });
     let mut old = account(
         Provider::Claude,
         "claude-2",
