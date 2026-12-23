@@ -2096,6 +2096,42 @@ mod tests {
     }
 
     #[test]
+    fn hidden_controls_cannot_change_a_setting_or_schedule_a_save() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let mut state = file_page(&path);
+        select(&mut state, "panes.helpers");
+        render(&mut state, 80, 24);
+        state.resized(Size::new(19, 24));
+        assert_eq!(press(&mut state, Enter), InputResult::Ignored);
+        render(&mut state, 19, 24);
+        state.resized(Size::new(80, 24));
+        assert_eq!(press(&mut state, Char(' ')), InputResult::Ignored);
+        assert!(!state.settings.saving());
+
+        render(&mut state, 80, 24);
+        select(&mut state, "claude.binary");
+        press(&mut state, Enter);
+        typed(&mut state, "draft");
+        let hidden = render(&mut state, 80, 4);
+        assert!(
+            hidden.contains("Esc cancel") && !hidden.contains("quit"),
+            "{hidden}"
+        );
+        for code in [Char('q'), Backspace, Enter] {
+            assert_eq!(press(&mut state, code), InputResult::Ignored);
+        }
+        assert!(!state.settings.saving() && !path.exists());
+        assert!(render(&mut state, 80, 24).contains("draft"));
+        press(&mut state, Enter);
+        assert!(state.settings.saving());
+        render(&mut state, 0, 0);
+        assert_eq!(press(&mut state, Char('q')), InputResult::Changed);
+        assert!(render(&mut state, 19, 24).contains("q quit now"));
+        assert_eq!(press(&mut state, Char('q')), InputResult::Quit);
+    }
+
+    #[test]
     fn a_save_request_leaves_disk_and_the_live_view_unchanged_until_serviced() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("config.toml");
