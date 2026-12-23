@@ -271,7 +271,7 @@ fn decide(
                     .or_default()
                     .insert(turn.thread.clone(), host);
             }
-        } else if (delegate.is_some() || unread.contains(&turn.thread))
+        } else if (host.is_some() || unread.contains(&turn.thread))
             && let Some(&host) = next.get(turn)
         {
             held_delegates

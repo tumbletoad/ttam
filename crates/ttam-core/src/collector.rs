@@ -4701,6 +4701,42 @@ mod tests {
     }
 
     #[test]
+    fn a_cached_wait_is_not_extended_by_a_delegate_with_no_verified_host() {
+        use crate::providers::t3_code::tests::{expire_answer, process};
+        let both = handoff_rows();
+        let mut h = Handoff::new();
+        h.pass(&both, None, 1_000);
+        assert_eq!(h.pass(&both[1..], None, 2_000).0.len(), 1);
+        // A visible row without a process link cannot confirm anything
+        // about a wait while the lead's home is hidden.
+        let host = process(
+            T3_HOST.pid,
+            T3_HOST.started,
+            None,
+            "C:/Programs/T3 Code/T3 Code (Beta).exe",
+        );
+        let owner = both[1].owner;
+        let delegate = process(owner.pid, owner.started, None, "claude.exe");
+        let mut held = Held::default();
+        held.homes.insert(both[0].home_id.clone());
+        t3_pass(
+            &mut h.state,
+            &mut h.history,
+            h.home.path(),
+            &both[1..],
+            &[host, delegate],
+            &held,
+            29_000,
+        );
+        h.update("PRAGMA journal_mode = DELETE");
+        expire_answer(&mut h.state);
+        h.unread_homes.insert(both[1].home_id.clone());
+        let deadline = 2_000 + GRACE.as_millis() as u64;
+        let ended = (EventKind::Ended, both[0].id.clone(), deadline);
+        assert_eq!(h.pass(&[], None, deadline), (vec![], vec![ended]));
+    }
+
+    #[test]
     fn a_cached_wait_starts_grace_at_the_last_read_even_when_first_parked_later() {
         let both = handoff_rows();
         let mut handoff = Handoff::new();

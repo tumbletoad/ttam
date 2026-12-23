@@ -277,10 +277,14 @@ threads it started still run, and starts it again for the thread's next turn. Su
 an agent while it waits: HELPERS lists it on the T3 Code process, for example
 `T3 Code thread · waiting for 2 delegates`, and it is in no count. Its row gives no `ended` event
 then, and its next turn's row no `started` event. It waits while T3 Code's state says the thread
-is open and a delegate of it is running, and that delegate has a row. After its last delegate it
-stays while its next turn is under way, and for up to 30 seconds between the two, as long as the
-T3 Code process that ran its delegates runs. Otherwise, or when the thread was archived or deleted,
-a thread with no row of its own ends. `explain` lists each waiting thread.
+is open and a running delegate has a row on a verified T3 Code process. After its last delegate
+it stays while its next turn is under way, and for up to 30 seconds between the two, as long as
+one of the last hosts still runs. Archived and deleted threads cannot confirm a wait.
+`explain` lists each waiting thread.
+
+If a thread's delegates run on different T3 Code processes, TTAM verifies each separately.
+HELPERS shows the thread once, on the host with the lowest PID among those delegates.
+Its CPU and memory figures belong to that process alone.
 
 T3 Code writes its state often, so a read can find it changing. Then the last answer stands for up
 to 30 seconds while the same T3 Code process runs, with a coverage note. A delegate on a
@@ -291,9 +295,10 @@ as a running delegate. Other threads can still wait for their own verified deleg
 
 If a delegate goes missing this way and its host still runs, the 30 seconds count from the
 last fresh read that confirmed the same running delegate, even if both homes were unreadable.
-A cached answer cannot renew that time. A broken link needs a visible delegate to establish
-another wait. If the waiting thread's own home is unreadable, TTAM defers its end even if
-the host exits. The thread may already have returned on another host.
+Seeing the wait for the first time from a cached answer does not restart the clock.
+A broken link needs a visible delegate to establish another wait. If the waiting thread's
+own home is unreadable, TTAM defers its end even if the host exits. The thread may already
+have returned on another host.
 
 Known limits:
 
