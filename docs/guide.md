@@ -163,9 +163,9 @@ weekly limits, a missing one as `—`. `– reset` marks a window that restarted
 `✗` a reached limit, and `○` a limit read five minutes or more before the rest of the account. A
 limit on part of an account, such as one model family, always shows its scope.
 
-Only exact readings show `0%` or `100%`. When rounding would hide a fraction, PLAN and the
-group lines show `<1%` or `>99%`. The detailed view (`U`), `ttam usage` and `--once` show
-`<0.1%` or `>99.9%` at their finer precision. A provider can report a reached limit at any share.
+Only exact readings show `0%` or `100%`. When rounding would hide a fraction, PLAN, the group
+lines and `--once` show `<1%` or `>99%`. The detailed view (`U`) and `ttam usage` show `<0.1%` or
+`>99.9%` at their finer precision. A provider can report a reached limit at any share.
 
 `│` in a meter stands where the limit's time had come to when it was read: a meter filled beyond it
 is used faster than the time passes. Where a limit would run out well before its reset at the rate
