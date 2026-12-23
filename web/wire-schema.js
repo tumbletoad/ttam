@@ -184,6 +184,21 @@ export const documents = {
           }
         ]
       },
+      "Stretch": {
+        "type": "object",
+        "required": [
+          "activity",
+          "since_ms"
+        ],
+        "properties": {
+          "activity": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Activity"
+          },
+          "since_ms": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/SafeUInt"
+          }
+        }
+      },
       "Severity": {
         "anyOf": [
           {
@@ -375,6 +390,7 @@ export const documents = {
           "activity",
           "activity_source",
           "activity_since_ms",
+          "timeline",
           "evidence",
           "project",
           "surface",
@@ -451,6 +467,13 @@ export const documents = {
           },
           "activity_since_ms": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableSafeUInt"
+          },
+          "timeline": {
+            "type": "array",
+            "items": {
+              "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Stretch"
+            },
+            "maxItems": 100
           },
           "evidence": {
             "type": "string"
@@ -1366,6 +1389,7 @@ export const refs = {
   "RowKind": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/RowKind",
   "Liveness": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Liveness",
   "Activity": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Activity",
+  "Stretch": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Stretch",
   "Severity": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Severity",
   "WindowKind": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/WindowKind",
   "EventKind": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/EventKind",

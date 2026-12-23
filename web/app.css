@@ -602,6 +602,97 @@ summary:focus-visible {
   text-indent: -2ch;
 }
 
+/* A row of AGENTS in the hour: the strip and the totals keep their cells and
+   the name takes the rest, up to 44 cells, which the browser cuts. */
+#timeline-pane {
+  scroll-margin-block-start: 1lh;
+  container: timeline / inline-size;
+}
+
+#timeline {
+  width: min(100%, 162ch);
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+#timeline .cell {
+  padding: 0;
+  font-weight: normal;
+  text-align: start;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#timeline .t-strip {
+  width: 102ch;
+  padding-inline-start: 2ch;
+  text-overflow: clip;
+}
+
+.t-strip .full {
+  display: none;
+}
+
+#timeline .t-time {
+  width: 8ch;
+  text-align: end;
+}
+
+#timeline :is(.t-group, .t-total) .cell {
+  padding-top: 1lh;
+}
+
+#timeline .t-head + .t-group .cell {
+  padding-top: 0;
+}
+
+#timeline-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 3ch;
+  white-space: pre;
+}
+
+@container timeline (width < 160ch) {
+  #timeline {
+    width: min(100%, 122ch);
+  }
+
+  .t-strip .long {
+    display: none;
+  }
+
+  .t-strip .full {
+    display: inline;
+  }
+
+  #timeline .t-strip {
+    width: 62ch;
+  }
+}
+
+@container timeline (width < 104ch) {
+  .t-strip .full {
+    display: none;
+  }
+
+  .t-strip .short {
+    display: inline;
+  }
+
+  #timeline .t-strip {
+    width: 22ch;
+  }
+}
+
+/* As in the terminal, the totals go last. */
+@container timeline (width < 46ch) {
+  #timeline .t-time {
+    display: none;
+  }
+}
+
 /* The label takes at most 26 cells and half the card, as in the terminal;
    the detail takes the rest, and the browser cuts either. */
 #helpers {

@@ -5,6 +5,7 @@
 // and a text selection are not disturbed by the 1 s tick.
 import { providerRole } from "./agents.js";
 import { tabStop } from "./selection.js";
+import { STRIPS, axis } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./agents.js").RowView} RowView */
@@ -92,6 +93,10 @@ function setHidden(node, hidden) {
  * @property {HTMLElement} eventsPane
  * @property {HTMLElement} eventsTitle
  * @property {HTMLElement} events
+ * @property {HTMLElement} timelinePane
+ * @property {HTMLElement} timelineTitle
+ * @property {HTMLElement} timeline
+ * @property {HTMLElement} timelineLegend
  * @property {HTMLElement} helpersPane
  * @property {HTMLElement} helpersTitle
  * @property {HTMLElement} helpers
@@ -189,6 +194,12 @@ export function createDom(doc, at) {
   let eventsTitle = new Map();
   /** @type {Shown} */
   let events = new Map();
+  /** @type {Shown} */
+  let timelineTitle = new Map();
+  /** @type {Shown} */
+  let timeline = new Map();
+  /** @type {Shown} */
+  let timelineLegend = new Map();
   /** @type {Shown} */
   let helpersTitle = new Map();
   /** @type {Shown} */
@@ -565,6 +576,91 @@ export function createDom(doc, at) {
   /** @param {HTMLElement} place @param {Shown} shown @param {readonly Seg[]} title */
   const titled = (place, shown, title) => sync(place, shown, title.map((seg, index) => ({ key: String(index), said: JSON.stringify(seg), make: () => span(seg) })));
 
+  /** @param {Text["timeline"]} text */
+  function writeTimeline(text) {
+    setHidden(at.timelinePane, text === null);
+    timelineTitle = titled(at.timelineTitle, timelineTitle, text?.title ?? []);
+    /** Each form of a strip or its axis, and in their place what a screen reader says. @param {string} tag @param {{ long: readonly Seg[], full: readonly Seg[], short: readonly Seg[] }} segs @param {string} spoken */
+    const strip = (tag, segs, spoken) => {
+      const drawn = element("span", "strip");
+      drawn.setAttribute("aria-hidden", "true");
+      drawn.replaceChildren(holding("span", "long", segs.long), holding("span", "full", segs.full), holding("span", "short", segs.short));
+      const word = element("span", "visually-hidden");
+      word.textContent = spoken;
+      const node = element(tag, "cell t-strip");
+      node.replaceChildren(drawn, word);
+      return node;
+    };
+    /** @param {string} tag @param {readonly HTMLElement[]} cells */
+    const row = (tag, cells) => {
+      const node = element("tr", tag);
+      node.replaceChildren(...cells);
+      return node;
+    };
+    /** @param {string} name @param {string} scope */
+    const head = (name, scope) => {
+      const node = holding("th", name, []);
+      node.setAttribute("scope", scope);
+      return node;
+    };
+    /** @type {Child[]} */
+    const children = [];
+    if (text !== null && text.lines.length > 0) {
+      children.push({
+        key: "head",
+        said: "",
+        make: () => {
+          const heads = ["AGENT", "WORKED", "WAITED"].map((label, index) => {
+            const node = head(index === 0 ? "cell t-name" : "cell t-time a-right", "col");
+            node.replaceChildren(span([label, "dim"]));
+            return node;
+          });
+          /** @param {number} cells @returns {Seg[]} */
+          const axisOf = (cells) => [[axis(cells), "dim"]];
+          const ticks = strip("th", { long: axisOf(STRIPS.long), full: axisOf(STRIPS.full), short: axisOf(STRIPS.short) }, "THE LAST HOUR");
+          ticks.setAttribute("scope", "col");
+          return row("t-head", [/** @type {HTMLElement} */ (heads[0]), ticks, ...heads.slice(1)]);
+        },
+      });
+      for (const line of text.lines) {
+        children.push({
+          key: line.key,
+          said: JSON.stringify(line),
+          make: () => {
+            const name = holding("th", "cell t-name", line.name);
+            name.setAttribute("scope", line.strip === null ? "rowgroup" : "row");
+            // The browser cuts a long name: the title keeps it whole.
+            name.title = textOf(line.name.slice(1));
+            if (line.strip === null || line.worked === undefined || line.waited === undefined) {
+              // Not over the totals, which a narrow pane leaves out.
+              name.setAttribute("colspan", "2");
+              return row("t-group", [name, ...[0, 1].map(() => element("td", "cell t-time"))]);
+            }
+            return row("t-row", [name, strip("td", line.strip, line.strip.spoken), holding("td", "cell t-time a-right", [line.worked]), holding("td", "cell t-time a-right", [line.waited])]);
+          },
+        });
+      }
+      const [sessions, worked, waited] = text.total;
+      children.push({
+        key: "total",
+        said: JSON.stringify(text.total),
+        make: () => {
+          const name = holding("th", "cell t-name", sessions === undefined ? [] : [sessions]);
+          name.setAttribute("scope", "row");
+          name.title = textOf(sessions === undefined ? [] : [sessions]);
+          const times = [worked, waited].map((time) => holding("td", "cell t-time a-right", time === undefined ? [] : [time]));
+          return row("t-total", [name, element("td", "cell t-strip"), ...times]);
+        },
+      });
+    }
+    timeline = sync(at.timeline, timeline, children);
+    timelineLegend = sync(
+      at.timelineLegend,
+      timelineLegend,
+      (text?.legend ?? []).map((segs, index) => ({ key: String(index), said: JSON.stringify(segs), make: () => holding("span", "item", segs) })),
+    );
+  }
+
   /** @param {Text} text */
   function writeCards(text) {
     setHidden(at.eventsPane, text.events === null);
@@ -660,6 +756,7 @@ export function createDom(doc, at) {
       if (text.plan !== null) writePlan(text.plan, open);
       writeDetails(text.details);
       writeCards(text);
+      writeTimeline(text.timeline);
       writeHelp(text.help);
     },
     /** The element of an agent row, to give it the keyboard's focus. @param {string} id */

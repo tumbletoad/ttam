@@ -40,11 +40,11 @@
  │ version   0.167.0                                                 model     gpt-6.1-sol                                             output    +5.1k since TTAM started                             │ 
  │ surface   CLI · Codex thread row originator "codex-tui"           effort    xhigh                                                   stored    450k tokens · historical total, not context          │ 
  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
- ╭ EVENTS · 5 more · E ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ ╭ EVENTS · 7 more · E ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   1s  ▲  Claude · haiku-5.5·low · scan fixtures started                                                                                                                                            │ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                                                                                                          │ 
  │   4m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                                                                                                                    │ 
  │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                                                                                                                       │ 
  │   9m  ▼  Antigravity · Draft the tile format notes ended                                                                                                                                           │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit    ↑↓  select    /  filter    Esc  clear    Enter  open    x  kill    p e h c  panes    E  events    u  usage    s  settings    ?  help                      ◐ 2 coverage gaps · scan 38 ms  
+   q  quit    ↑↓  select    /  filter    Esc  clear    Enter  open    x  kill    p e h c  panes    E  events    t  timeline    u  usage    s  settings    ?  help       ◐ 2 coverage gaps · scan 38 ms  
