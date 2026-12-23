@@ -20,5 +20,5 @@
  │ e            show or hide EVENTS                                                               │ 
  │ h            show or hide HELPERS, the helper processes                                        │ 
  │ c / C        show or hide COVERAGE / read all notes, gaps first                                │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 76 ↓ ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 77 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  

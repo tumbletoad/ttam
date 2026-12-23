@@ -486,6 +486,23 @@ pub struct UsageWindow {
     /// reading, for example when a newer source updated only some windows.
     #[serde(with = "crate::wire::safe")]
     pub observed_at_ms: u64,
+    /// The oldest reading of the last hour that this TTAM took of the same
+    /// window, 15 minutes or more before this one. `None` when it has none,
+    /// for a window that names no reset, and in a reading that is not shown
+    /// yet.
+    pub earlier: Option<EarlierShare>,
+}
+
+/// What floating point can add to the difference of two shares, in percent:
+/// a provider's 0.048 and 0.028 left are 95.19999999999999% and 97.2% used.
+pub const SHARE_ERROR: f64 = 1e-6;
+
+/// How much of a window was used when it was read before.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct EarlierShare {
+    pub used_percent: f64,
+    #[serde(with = "crate::wire::safe")]
+    pub observed_at_ms: u64,
 }
 
 /// At most this many limits are kept and shown per account.
@@ -1334,6 +1351,7 @@ mod tests {
             resets_at_ms: None,
             limited: None,
             observed_at_ms: 0,
+            earlier: None,
         }
     }
 

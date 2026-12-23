@@ -143,12 +143,17 @@ weekly limits, a missing one as `—`. `– reset` marks a window that restarted
 limit on part of an account, such as one model family, always shows its scope.
 
 `│` in a meter stands where the limit's time had come to when it was read: a meter filled beyond it
-is used faster than the time passes. Where a limit would run out well before its reset at the
-average rate since its window began, the time until then stands in yellow before the meter
-(`week  out in 1d4h`, or `~1d4h` where there is less room). It shows once a tenth of the window has
-passed, and only for a limit that would run out more than a tenth of the window before its reset,
-while no spent limit stops its use until after that time. A limit whose length or reset the provider
-does not say has neither. A reset of the usage within a window makes the average too low.
+is used faster than the time passes. Where a limit would run out well before its reset at the rate
+it is used, the time until then stands in yellow before the meter (`week  out in 1d4h`, or `~1d4h`
+where there is less room). It shows once a tenth of the window has passed, and only for a limit that
+would run out more than a tenth of the window before its reset, while no spent limit stops its use
+until after that time. A limit whose length or reset the provider does not say has neither.
+
+The rate is the average since the window began. For a window of hours, such as the five-hour one, it
+is the rate of the last hour as soon as TTAM has readings 15 minutes apart, so the forecast follows
+what you do now. With two points or less used between them it shows no forecast, as half of that can
+be rounding. `U` says which of the two rates it is, and how much of a limit the last hour used
+(`40.0% used, +26.0% in 54m`). A reset of the usage within a window makes the average too low.
 
 The last line has a Claude account's usage resets (`resets 2 · 4d6h`), extra usage and credits. A
 dim line says what the state leaves open. `U` lists every account, window, reset, read time and
