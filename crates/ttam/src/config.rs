@@ -13,6 +13,9 @@ use ttam_core::settings::{self, Env, Given, LiveQuery, ProviderTable, Settings, 
 pub struct Config {
     pub settings: Settings,
     pub theme: String,
+    /// Whether the live view rings the terminal's bell when a session starts
+    /// to wait for you.
+    pub bell: bool,
     /// Pane visibility and layout of the live view.
     pub layout: LayoutSettings,
     /// The configuration file that was read, if one existed.
@@ -185,6 +188,7 @@ struct FileConfig {
     providers: PerProvider<ProviderConfig>,
     interval_seconds: Option<f64>,
     theme: Option<String>,
+    bell: Option<bool>,
     usage: UsageConfig,
     panes: PanesConfig,
     layout: LayoutConfig,
@@ -194,13 +198,21 @@ struct FileConfig {
 enum Key {
     Interval,
     Theme,
+    Bell,
     Usage,
     Panes,
     Layout,
     Provider(Provider),
 }
 
-const SETTING_KEYS: [&str; 5] = ["interval_seconds", "theme", "usage", "panes", "layout"];
+const SETTING_KEYS: [&str; 6] = [
+    "interval_seconds",
+    "theme",
+    "bell",
+    "usage",
+    "panes",
+    "layout",
+];
 
 /// Every top-level key, for the error that names an unknown one.
 static KEYS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
@@ -222,6 +234,7 @@ impl<'de> Deserialize<'de> for Key {
                 Ok(match key {
                     "interval_seconds" => Key::Interval,
                     "theme" => Key::Theme,
+                    "bell" => Key::Bell,
                     "usage" => Key::Usage,
                     "panes" => Key::Panes,
                     "layout" => Key::Layout,
@@ -253,6 +266,7 @@ impl<'de> Deserialize<'de> for FileConfig {
                     match key {
                         Key::Interval => file.interval_seconds = Some(map.next_value()?),
                         Key::Theme => file.theme = Some(map.next_value()?),
+                        Key::Bell => file.bell = Some(map.next_value()?),
                         Key::Usage => file.usage = map.next_value()?,
                         Key::Panes => file.panes = map.next_value()?,
                         Key::Layout => file.layout = map.next_value()?,
@@ -375,6 +389,7 @@ fn read_text(path: &Path) -> Result<String> {
 /// views' settings resolved, collection's as written.
 struct Parsed {
     theme: Option<String>,
+    bell: bool,
     layout: LayoutSettings,
     written: Written,
 }
@@ -387,6 +402,7 @@ fn parse_file(text: &str) -> Result<Parsed> {
     }
     Ok(Parsed {
         theme: file.theme,
+        bell: file.bell.unwrap_or(false),
         layout,
         written: Written {
             interval_seconds: file.interval_seconds,
@@ -492,6 +508,7 @@ impl Config {
         Self {
             settings,
             theme: "auto".into(),
+            bell: false,
             layout: LayoutSettings::default(),
             loaded_from: None,
             save_path: None,
@@ -513,6 +530,7 @@ impl Config {
         };
         let Parsed {
             theme,
+            bell,
             layout,
             written,
         } = parse_file(&text)?;
@@ -524,6 +542,7 @@ impl Config {
         Ok(Self {
             settings,
             theme: theme.unwrap_or_else(|| "auto".into()),
+            bell,
             layout,
             loaded_from: source.read,
             save_path: Some(source.save),
@@ -540,6 +559,7 @@ impl Config {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileSettings {
     pub theme: Option<String>,
+    pub bell: bool,
     pub interval_seconds: Option<f64>,
     pub layout: LayoutSettings,
     pub live_usage: Option<bool>,
@@ -560,6 +580,7 @@ impl FileSettings {
         }
         let Parsed {
             theme,
+            bell,
             layout,
             written,
         } = parse_file(text)?;
@@ -576,6 +597,7 @@ impl FileSettings {
         Ok(Self {
             queries,
             theme,
+            bell,
             interval_seconds: written.interval_seconds,
             layout,
             live_usage: written.live_usage,
@@ -1122,10 +1144,15 @@ mod tests {
     fn usage_setting_is_kept_when_set_and_theme_is_validated() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("config.toml");
-        fs::write(&path, "theme = 'light'\n[usage]\nlive = true\n").unwrap();
+        fs::write(
+            &path,
+            "theme = 'light'\nbell = true\n[usage]\nlive = true\n",
+        )
+        .unwrap();
         let config = load(&path).unwrap();
         assert_eq!(config.settings.live_usage, Some(true));
         assert_eq!(config.theme, "light");
+        assert!(config.bell);
         assert_eq!(config.settings.keychain, cfg!(target_os = "macos"));
         fs::write(&path, "[usage]\nlive = false\nkeychain = true\n").unwrap();
         let config = load(&path).unwrap();
@@ -1136,6 +1163,7 @@ mod tests {
         fs::write(&path, "").unwrap();
         let config = load(&path).unwrap();
         assert_eq!(config.settings.live_usage, None);
+        assert!(!config.bell);
         assert_eq!(config.settings.keychain, cfg!(target_os = "macos"));
         assert!(!config.settings.live_usage_for(false));
         assert!(config.settings.live_usage_for(true));
