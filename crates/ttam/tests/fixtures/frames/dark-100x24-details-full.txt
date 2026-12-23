@@ -20,5 +20,5 @@
  │                                                                                                │ 
  │ RESOURCES AND USAGE                                                                            │ 
  │ cpu/mem   host 7700 · 1.2% · 340M · counted once for 3 threads                                 │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 26 ↓ ─╯ 
+ ╰ ← session 10 of 17 → ─────────────────────────────────────────────────────────── 1–20 of 26 ↓ ─╯ 
    q  quit   ↑↓  scroll   PgUp PgDn  page   Esc  back   ?  help     ◐ 2 coverage gaps · scan 38 ms  
