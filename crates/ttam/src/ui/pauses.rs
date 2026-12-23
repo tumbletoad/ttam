@@ -200,6 +200,7 @@ impl Heading {
                     hints.push(seg(order, dim));
                 }
                 if let Some(line) = &mut bottom
+                    && width_of(&title) + width_of(&hints) + tw(close) > room
                     && line.width() + tw(" E closes ") <= below
                 {
                     line.push_span(Span::styled(" E closes ", dim));
@@ -210,26 +211,32 @@ impl Heading {
             }
             Self::Pauses { filter, hints } => {
                 let filtered = !filter.is_empty();
-                let wide = if filtered {
-                    "PAUSES 1h · filtered"
+                let short = "PAUSES 1h";
+                let wide = "PAUSES · last hour";
+                // Keep a short query intact before expanding Tab to Tab events.
+                let marker = " · filtered";
+                let cue = if !filtered {
+                    String::new()
+                } else if tw(&filter) + 2 <= tw(marker) {
+                    format!(" /{filter}")
                 } else {
-                    "PAUSES · last hour"
+                    marker.to_owned()
                 };
-                let full = tw(wide) + width_of(&hints);
-                let minimum = "PAUSES 1h".len() + if filtered { 2 + tw(&filter).min(3) } else { 0 };
+                let minimum = tw(short) + tw(&cue);
+                let full = if filtered { minimum } else { tw(wide) } + width_of(&hints);
                 let tab = switch(" events", minimum, full);
                 let width = room.saturating_sub(width_of(&tab));
                 let name = if !filtered && width >= full {
                     wide
                 } else if width >= minimum {
-                    "PAUSES 1h"
+                    short
                 } else {
                     "PAUSES"
                 };
                 let mut title = card_title(t, name, None);
                 let spare = width.saturating_sub(tw(name));
-                if filtered && spare >= tw(" · filtered") {
-                    title.push(seg(" · filtered", t.s(Role::Subtle)));
+                if filtered && spare >= tw(&cue) {
+                    title.push(seg(cue, t.s(Role::Subtle)));
                 } else if filtered && spare >= 3 {
                     let query = cut_middle(&filter, spare - 2);
                     title.push(seg(format!(" /{query}"), t.s(Role::Subtle)));

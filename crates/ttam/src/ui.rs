@@ -13720,12 +13720,18 @@ mod tests {
         for width in 26..=34 {
             let frame = text(&render(&s, &mut state, width, 5));
             let title = frame.lines().find(|l| l.contains("PAUSES")).expect(&frame);
-            assert!(title.contains(" /ttam-ui") && title.contains(" Tab"), "{title}");
+            assert!(
+                title.contains(" /ttam-ui") && title.contains(" Tab"),
+                "{title}"
+            );
         }
         key(&mut state, &s, KeyCode::Tab);
         let all = text(&render(&s, &mut state, 32, 8));
         let title = all.lines().find(|l| l.contains("EVENTS")).expect(&all);
-        assert!(!title.contains("filtered") && !title.contains(" /"), "{title}");
+        assert!(
+            !title.contains("filtered") && !title.contains(" /"),
+            "{title}"
+        );
     }
 
     #[test]
