@@ -57,34 +57,36 @@ struct OutputCounter {
     previous: Option<u64>,
     observed_at_ms: Option<u64>,
     observed: u64,
-    written: Written,
 }
 
 impl OutputCounter {
     /// Take the reading of `usage`, which is one of the `totals` that the
-    /// rollout's tail holds.
-    fn observe(&mut self, usage: &mut Usage, totals: &[Total]) {
+    /// rollout's tail holds, and tell what is new. `None` if it has no count.
+    fn observe(&mut self, usage: &mut Usage, totals: &[Total]) -> Option<Written> {
+        let mut written = None;
         // Re-reading the bounded tail never replays its historical totals. A
         // decreasing counter starts a new baseline (compaction/fork/reset).
         if let Some(total) = usage.output_tokens
             && !matches!((self.observed_at_ms, usage.observed_at_ms), (Some(old), Some(new)) if new < old)
         {
+            let written = written.insert(Written::default());
             if let Some(previous) = self.previous {
-                self.observed = self.observed.saturating_add(total.saturating_sub(previous));
-                if let Some((old, new)) = self.observed_at_ms.zip(usage.observed_at_ms) {
-                    self.date((old, previous), (new, total), totals);
+                match self.observed_at_ms.zip(usage.observed_at_ms) {
+                    Some((old, new)) => self.date((old, previous), (new, total), totals, written),
+                    None => self.count(None, total.saturating_sub(previous), written),
                 }
             }
             self.previous = Some(total);
             self.observed_at_ms = usage.observed_at_ms;
         }
         usage.output_since_start = self.previous.map(|_| self.observed);
+        written
     }
 
     /// Date what was written from the total `old` to `new` by the ones
     /// between them. Where the tail begins after `old`, nobody read some of
     /// them.
-    fn date(&mut self, old: Total, new: Total, totals: &[Total]) {
+    fn date(&mut self, old: Total, new: Total, totals: &[Total], written: &mut Written) {
         let place = |total| totals.iter().rposition(|known| *known == total);
         let alone = [new];
         let read = place(new).map_or(&alone[..], |end| &totals[..=end]);
@@ -94,9 +96,20 @@ impl OutputCounter {
         let mut before = old.1;
         for &(at_ms, total) in &read[next..] {
             let from_ms = unread_ms.take().unwrap_or(at_ms);
-            let wrote = total.saturating_sub(before);
-            self.written.add_between(from_ms, at_ms, wrote);
+            self.count(
+                Some((from_ms, at_ms)),
+                total.saturating_sub(before),
+                written,
+            );
             before = total;
+        }
+    }
+
+    fn count(&mut self, between: Option<(u64, u64)>, tokens: u64, written: &mut Written) {
+        self.observed = self.observed.saturating_add(tokens);
+        match between {
+            Some((from_ms, to_ms)) => written.add_between(from_ms, to_ms, tokens),
+            None => written.add(None, tokens),
         }
     }
 }
@@ -417,19 +430,19 @@ impl CodexCollector {
                     .and_then(project_basename)
                     .unwrap_or_else(|| format!("Codex {}", short_id(&owner.session_id)));
             }
-            let output = self
+            let written = self
                 .output
                 .entry(home.path.clone())
                 .or_default()
                 .entry((owner.session_id.clone(), owner.owner))
-                .or_default();
-            output.observe(
-                &mut agent.usage,
-                rollouts
-                    .get(&owner.session_id)
-                    .map_or(&[], |cached| &cached.reading.totals),
-            );
-            output_written.insert(agent.id.clone(), output.written.clone());
+                .or_default()
+                .observe(
+                    &mut agent.usage,
+                    rollouts
+                        .get(&owner.session_id)
+                        .map_or(&[], |cached| &cached.reading.totals),
+                );
+            output_written.extend(written.map(|written| (agent.id.clone(), written)));
             if process.suspended {
                 agent.activity = Activity::Suspended;
                 agent.activity_source = "native process suspension state".into();
@@ -3014,26 +3027,27 @@ mod tests {
         let date = |time: &str| format!("2026-11-11T{time}Z");
         let at = |time: &str| parse_timestamp(&date(time)).unwrap();
         let wrote = |time, total| append(&path, &token_line(&date(time), 42, total));
-        // The tokens of the hour, and since when they are counted.
+        // The tokens of the hour, since when they are counted, and whether
+        // the row has been read twice.
         let mut pass = |time: &str, budget| {
             collector.budget = budget;
             let (home, owners) = (&fixture.home, std::slice::from_ref(&owner));
             let result = collector.collect(home, std::slice::from_ref(&fixture.process), owners);
             let agent = &result.agents[0];
-            let written = &result.output_written[&agent.id];
-            row.read(agent.usage.output_since_start, written, at(time));
+            row.read(result.output_written.get(&agent.id), at(time));
             let from_ms = crate::output::hour_from([&row].into_iter(), at(time));
             let hour = row.hour(from_ms.unwrap_or(0));
-            (hour.tokens, hour.since_ms)
+            (hour.tokens, hour.since_ms, row.is_counted())
         };
         fs::write(&path, rollout_with_tokens(&date("06:20:00"), 42, 500)).unwrap();
         let first = Some(at("06:20:05"));
-        assert_eq!(pass("06:20:05", None), (0, first));
+        assert_eq!(pass("06:20:05", None), (0, first, false));
         wrote("06:21:00", 3_500);
-        assert_eq!(pass("08:20:00", Some(Duration::ZERO)), (0, first));
-        assert_eq!(pass("08:20:05", None), (0, first));
+        let (none, all) = (Some(Duration::ZERO), None);
+        assert_eq!(pass("06:22:00", none), (0, first, false));
+        assert_eq!(pass("08:20:05", all), (0, first, true));
         wrote("08:20:10", 3_510);
-        assert_eq!(pass("08:20:10", None), (10, first));
+        assert_eq!(pass("08:20:10", all), (10, first, true));
         let turn = |started: u64| {
             let sql = "UPDATE thread_turns SET started_at=?1";
             let started = i64::try_from(started / 1_000).unwrap();
@@ -3041,17 +3055,17 @@ mod tests {
         };
         wrote("08:21:00", 3_600);
         turn(at("08:22:00"));
-        assert_eq!(pass("08:22:00", None), (10, first));
+        assert_eq!(pass("08:22:00", all), (10, first, true));
         wrote("08:23:00", 3_607);
-        assert_eq!(pass("08:23:00", None), (107, first));
+        assert_eq!(pass("08:23:00", all), (107, first, true));
         // What the bounded tail does not show has no date but the last
         // count and the next.
         wrote("08:24:00", 3_700);
         append(&path, &"{}\n".repeat(MAX_ROLLOUT_TAIL / 3 + 1));
         wrote("08:50:00", 4_000);
         wrote("08:51:00", 4_001);
-        assert_eq!(pass("08:52:00", None), (501, first));
-        assert_eq!(pass("09:24:00", None), (1, Some(at("08:50:00"))));
+        assert_eq!(pass("08:52:00", all), (501, first, true));
+        assert_eq!(pass("09:24:00", all), (1, Some(at("08:50:00")), true));
     }
 
     #[test]
@@ -3203,9 +3217,17 @@ mod tests {
             counter.observe(&mut usage, &[]);
             assert_eq!(usage.output_since_start, Some(expected));
         }
+        // It also began again between two passes: what came before counts.
+        let mut usage = Usage {
+            output_tokens: Some(9),
+            observed_at_ms: Some(16),
+            ..Usage::default()
+        };
+        counter.observe(&mut usage, &[(13, 8), (14, 30), (15, 2), (16, 9)]);
+        assert_eq!(usage.output_since_start, Some(52));
         let mut unavailable = Usage::default();
-        counter.observe(&mut unavailable, &[]);
-        assert_eq!(unavailable.output_since_start, Some(23));
+        assert!(counter.observe(&mut unavailable, &[]).is_none());
+        assert_eq!(unavailable.output_since_start, Some(52));
     }
 
     #[test]

@@ -531,6 +531,7 @@ struct Transcript {
     gap: bool,
     /// Output tokens of the model calls recorded since the first read.
     output: u64,
+    /// Those that no pass told yet.
     written: Written,
     /// A read skipped records, so `output` misses some.
     skipped: bool,
@@ -723,9 +724,7 @@ impl Transcript {
         if counted {
             let tokens = record.output_tokens.unwrap_or(0);
             self.output = self.output.saturating_add(tokens);
-            if let Some(at) = self.reading.last_at {
-                self.written.add(at, tokens);
-            }
+            self.written.add(at, tokens);
         }
     }
 }
@@ -1538,11 +1537,15 @@ impl AntigravityCollector {
                         agent.notes.push(note.into());
                         agent.last_tool = tool;
                     }
-                    None => transcript.show(&mut agent, tool),
+                    None => {
+                        transcript.show(&mut agent, tool);
+                        let written = std::mem::take(&mut transcript.written);
+                        if !transcript.lost {
+                            out.output_written.insert(agent.id.clone(), written);
+                        }
+                    }
                 }
                 agent.usage.output_since_start = (!transcript.lost).then_some(transcript.output);
-                out.output_written
-                    .insert(agent.id.clone(), transcript.written.clone());
                 if transcript.lost {
                     agent.notes.push(
                         "Output since start is unknown: TTAM let go of an earlier reading on this process while a conversation was not shown, and cannot tell whether it was this one."
@@ -2628,6 +2631,15 @@ mod tests {
             let at_ms = timestamp(&format!("2026-11-22T{at}Z")).unwrap();
             assert_eq!(written.hour(at_ms), (tokens, None));
         }
+        // One without a time was written at any time since the last reading.
+        let mut undated = planner("", 2_000, 0, 7, None);
+        undated.as_object_mut().unwrap().remove("created_at");
+        f.transcript(ROOT, &[undated]);
+        let later = collector.collect(&f.home, processes, &Missed::default(), &owners);
+        assert_eq!(later.agents[0].usage.output_since_start, Some(61));
+        let written = &later.output_written[&later.agents[0].id];
+        let at_ms = timestamp("2026-11-22T05:46:00Z").unwrap();
+        assert_eq!(written.hour(at_ms), (0, Some(0)));
     }
 
     #[test]

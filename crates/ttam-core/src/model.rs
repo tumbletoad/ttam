@@ -1168,7 +1168,8 @@ pub struct ProviderResult {
     /// Previously observed rows whose identity could not be rechecked.
     /// Keep their history without publishing a current observation.
     pub unread_rows: std::collections::HashSet<String>,
-    /// When each row wrote its `Usage::output_since_start`, by row ID.
+    /// What is new in each row's `Usage::output_since_start`, by row ID, of
+    /// the rows whose records this pass read to their end.
     pub(crate) output_written: std::collections::HashMap<String, crate::output::Written>,
     /// A bounded read ran out of its budget, or a pass could not read all
     /// it needed, so another cycle may show more.

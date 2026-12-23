@@ -811,7 +811,7 @@ impl History {
         paused: &Paused,
     ) {
         self.observe(&snapshot.agents, snapshot.captured_at_ms, gap, held, paused);
-        self.read_output(&snapshot.agents, written, snapshot.captured_at_ms);
+        self.read_output(written, snapshot.captured_at_ms);
         self.date(&mut snapshot.agents);
         snapshot.events = self.events();
         snapshot.waits_begun = self.waits_begun;
@@ -995,19 +995,12 @@ impl History {
         self.rows = Some(current);
     }
 
-    /// Read what the `agents` of the pass just observed, at `at_ms`, wrote,
-    /// and when: `written` says it by row.
-    fn read_output(&mut self, agents: &[Agent], written: &HashMap<String, Written>, at_ms: u64) {
+    /// Add what is new in the rows of the pass just observed, at `at_ms`:
+    /// `written` has it by row.
+    fn read_output(&mut self, written: &HashMap<String, Written>, at_ms: u64) {
         let rows = self.rows.get_or_insert_default();
-        let counts: HashMap<_, _> = agents
-            .iter()
-            .map(|a| (a.id.as_str(), a.usage.output_since_start))
-            .collect();
-        let unknown = Written::default();
         for (id, seen) in &mut *rows {
-            let count = counts.get(id.as_str()).copied().flatten();
-            let written = written.get(id).unwrap_or(&unknown);
-            seen.output.read(count, written, at_ms);
+            seen.output.read(written.get(id), at_ms);
         }
         let outputs = rows.values().map(|seen| &seen.output);
         self.hour_from_ms = hour_from(outputs, at_ms).unwrap_or(0);
@@ -4297,12 +4290,13 @@ mod tests {
                 .map(|&(id, parent, output)| {
                     let mut row = row(id, id, 30, parent, RowKind::Session);
                     let records = records.entry(id).or_default();
-                    written.insert(id.into(), records.count(&mut row.usage, output, at_ms));
+                    let new = records.count(&mut row.usage, output, at_ms);
+                    written.extend(new.map(|new| (id.to_owned(), new)));
                     row
                 })
                 .collect();
             history.observe(&rows, at_ms, false, held, &Paused::default());
-            history.read_output(&rows, &written, at_ms);
+            history.read_output(&written, at_ms);
             history.date(&mut rows);
         }
         let usage = &rows.iter().find(|row| row.id == id).unwrap().usage;
@@ -4436,22 +4430,18 @@ mod tests {
         let mut told = Vec::new();
         let mut written: HashMap<_, Written> = HashMap::new();
         let a = written.entry("a".into()).or_default();
-        a.add(at(5), 7);
-        a.add(at(44), 2);
+        a.add(Some(at(5)), 7);
+        a.add(Some(at(44)), 2);
         a.add_between(at(30), at(48), 3);
-        a.add(at(49), 4);
+        a.add(Some(at(49)), 4);
         let b = written.entry("b".into()).or_default();
         b.add_between(at(0), at(40), 50);
-        for (minute, a, b) in [(0, 0, 0), (50, 16, 50), (70, 16, 50)] {
-            let new = |id: &str, count| {
-                let mut row = row(id, id, 30, None, RowKind::Session);
-                row.usage.output_since_start = Some(count);
-                row
-            };
-            let mut rows = [new("a", a), new("b", b)];
+        let first = HashMap::from(["a", "b"].map(|id| (id.to_owned(), Written::default())));
+        for (minute, written) in [(0, &first), (50, &written), (70, &first)] {
+            let mut rows = ["a", "b"].map(|id| row(id, id, 30, None, RowKind::Session));
             let (held, idle) = (Held::default(), Paused::default());
             history.observe(&rows, at(minute), false, &held, &idle);
-            history.read_output(&rows, &written, at(minute));
+            history.read_output(written, at(minute));
             history.date(&mut rows);
             let hour = |row: &Agent| {
                 (
@@ -4733,8 +4723,8 @@ mod tests {
             let mut row = |id: &'static str, session, pid, output| {
                 let mut row = t3_row(id, session, pid, RowKind::Session);
                 let records = records.entry(id).or_default();
-                let output = records.count(&mut row.usage, Some(output), at_ms);
-                written.insert(id.into(), output);
+                let new = records.count(&mut row.usage, Some(output), at_ms);
+                written.extend(new.map(|new| (id.to_owned(), new)));
                 row
             };
             let mut rows = vec![row("delegate", "delegate-session", 20, 7)];
@@ -4745,7 +4735,7 @@ mod tests {
             }
             let thread = lead_thread((15..45).contains(&minute), false);
             history.observe(&rows, at_ms, false, &Held::default(), &thread);
-            history.read_output(&rows, &written, at_ms);
+            history.read_output(&written, at_ms);
             history.date(&mut rows);
             let lead = rows.iter().find(|row| row.id != "delegate");
             let lead = lead.map(|row| &row.usage);

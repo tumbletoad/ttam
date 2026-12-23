@@ -1197,6 +1197,10 @@ impl ClaudeCollector {
             unkept.insert(Stream::new(kind))
         };
         stream.generation = generation;
+        if stream.told.is_some_and(|told| told != generation) {
+            stream.told = None;
+            stream.output_written = Written::default();
+        }
         // A retained stream owns its result. Take the backup out before
         // every scan so a reset or failed recheck cannot resurrect it.
         if matches!(kind, StreamKind::Transcript)
@@ -1222,7 +1226,15 @@ impl ClaudeCollector {
         {
             self.headers.insert(path.to_owned(), memo);
         }
-        stream.data()
+        let mut data = stream.data();
+        if data.output_written.is_some() {
+            stream.told = Some(generation);
+        }
+        // A stream that is not kept begins anew each time, so it tells nothing.
+        if unkept.is_some() {
+            data.output_written = None;
+        }
+        data
     }
 
     /// Carry counts between consecutive appearances of a row. Across a
@@ -2478,8 +2490,9 @@ fn transcript_activity(agent: &mut Agent, last_at: Option<u64>, now: u64) -> (Ac
 
 fn apply_transcript(agent: &mut Agent, data: &StreamData, out: &mut ProviderResult) {
     agent.usage = data.usage.clone();
+    let written = data.output_written.clone();
     out.output_written
-        .insert(agent.id.clone(), data.output_written.clone());
+        .extend(written.map(|written| (agent.id.clone(), written)));
     if data.model.is_some() {
         agent.model = data.model.clone();
     }
@@ -3289,7 +3302,9 @@ struct StreamData {
     /// A later pass may be able to check the original identity.
     interrupted: bool,
     usage: Usage,
-    output_written: Written,
+    /// What is new in `usage.output_since_start`, if the stream was read to
+    /// its end.
+    output_written: Option<Written>,
     model: Option<String>,
     /// A reply of the model to this session was read: the session had a
     /// turn, also where its model is no longer current.
@@ -3364,7 +3379,11 @@ struct Stream {
     messages: HashMap<String, MessageUsage>,
     baseline_end: Option<u64>,
     output_since_start: u64,
+    /// What of it was counted since the pass that last told it.
     output_written: Written,
+    /// The pass that told `output_written`, to every row that shows this
+    /// stream.
+    told: Option<u64>,
     /// Withhold identity and activity until the original header and
     /// consumed bytes both agree with this stream's last observation.
     recheck: bool,
@@ -3496,6 +3515,7 @@ impl Stream {
             baseline_end: None,
             output_since_start: 0,
             output_written: Written::default(),
+            told: None,
             recheck: false,
             child_output: None,
             message_order: 0,
@@ -4348,9 +4368,7 @@ impl Stream {
                 if after_baseline {
                     let new = old.counts.output.unwrap_or(0).saturating_sub(before);
                     self.output_since_start = self.output_since_start.saturating_add(new);
-                    if let Some(at) = at.or(self.state.last_at) {
-                        self.output_written.add(at, new);
-                    }
+                    self.output_written.add(at, new);
                 }
                 self.state.usage.observed_at_ms = self.state.usage.observed_at_ms.max(at);
             }
@@ -4438,7 +4456,8 @@ impl Stream {
         }
         if !matches!(self.kind, StreamKind::Journal) {
             data.usage.output_since_start = Some(self.output_since_start);
-            data.output_written = self.output_written.clone();
+            let told = self.state.complete && !data.interrupted;
+            data.output_written = told.then(|| self.output_written.clone());
         }
         data
     }
@@ -7485,56 +7504,66 @@ mod tests {
         )
     }
 
+    /// What a row wrote in the hour before the last of `passes`, each with
+    /// its minute and what was appended before it.
+    fn wrote(passes: &[(u64, String)]) -> Option<u64> {
+        let f = Fixture::new();
+        let path = transcript(&f, &[]);
+        let mut collector = ClaudeCollector::new();
+        let mut row = crate::output::Output::default();
+        for (minute, lines) in passes {
+            let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            file.write_all(lines.as_bytes()).unwrap();
+            let result = f.collect(&mut collector);
+            let written = result.output_written.get(&result.agents[0].id);
+            row.read(written, minute * 60_000);
+        }
+        row.is_counted().then(|| row.hour(0).tokens)
+    }
+
+    fn call_at(id: &str, minute: u64) -> String {
+        call(id, minute * 60_000, "synthetic-model", 10)
+    }
+
+    /// A record dates the output it reports, however late a pass reads it.
+    /// One without a time was written since the reading before. Half a record
+    /// is no reading.
     #[test]
     fn a_record_dates_the_output_it_reports() {
-        let f = Fixture::new();
-        let path = f.project.join(format!("{SESSION}.jsonl"));
-        let at = |time: &str| format!("2026-11-22T{time}Z");
-        let record = |id: &str, time: &str| {
-            let time = format!("\"timestamp\":\"{}\"", at(time));
-            assistant(id, 100).replace("\"timestamp\":2000", &time)
-        };
-        fs::write(&path, record("first", "05:00:00")).unwrap();
-        let mut collector = ClaudeCollector::new();
-        f.collect(&mut collector);
-        let more = record("old", "05:10:00") + &record("new", "07:00:00");
-        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
-        file.write_all(more.as_bytes()).unwrap();
-        let result = f.collect(&mut collector);
-        let row = &result.agents[0];
-        assert_eq!(row.usage.output_since_start, Some(20));
-        let at_ms = Scalar::Text(at("07:00:05")).timestamp().unwrap();
-        assert_eq!(result.output_written[&row.id].hour(at_ms), (10, None));
+        let new = call_at("new", 190);
+        let undated = new.replace("\"timestamp\":11400000,", "");
+        assert_ne!(new, undated);
+        let half = |line: &str| line[..40].to_owned();
+        for (passes, tokens) in [
+            (vec![], None),
+            (vec![(191, String::new())], Some(0)),
+            (vec![(191, call_at("late", 110) + &new)], Some(10)),
+            (vec![(190, String::new()), (191, undated)], Some(10)),
+            (vec![(191, half(&new))], None),
+            (vec![(191, half(&new)), (192, new[40..].into())], Some(10)),
+        ] {
+            let passes = [vec![(100, call_at("first", 10))], passes].concat();
+            assert_eq!(wrote(&passes), tokens, "{passes:?}");
+        }
     }
 
     /// A compaction writes old calls again after the newest one, under the
-    /// same ID or another. That takes nothing from the newest, whether or not
-    /// a pass read it before.
+    /// same ID or another. However many they are, that takes nothing from the
+    /// newest, whether or not a pass read it before.
     #[test]
     fn a_compaction_leaves_the_newest_output_in_its_minute() {
-        let call = |id: &str, minute: u64| call(id, minute * 60_000, "synthetic-model", 10);
-        let new = call("new", 80);
-        for old in ["old", "old again"] {
-            let compacted = boundary(81 * 60_000, 9_000) + &call(old, 10) + &new;
-            for appended in [vec![new.clone() + &compacted], vec![new.clone(), compacted]] {
-                let f = Fixture::new();
-                let path = transcript(&f, &[call("old", 10)]);
-                let mut collector = ClaudeCollector::new();
-                let mut row = crate::output::Output::default();
-                let mut read = || {
-                    let result = f.collect(&mut collector);
-                    let agent = &result.agents[0];
-                    let count = agent.usage.output_since_start;
-                    row.read(count, &result.output_written[&agent.id], 82 * 60_000);
-                    row.hour(0).tokens
-                };
-                assert_eq!(read(), 0);
-                for lines in &appended {
-                    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
-                    file.write_all(lines.as_bytes()).unwrap();
-                    assert_eq!(read(), 10, "{old} {}", appended.len());
-                }
-            }
+        let new = call_at("new", 400);
+        for (calls, name) in [(1, "a"), (1, "b"), (256, "a"), (256, "b")] {
+            let old = |name: &str| -> String {
+                let call = |minute| call_at(&format!("{name} {minute}"), minute);
+                (1..=calls).map(call).collect()
+            };
+            let first = (399, old("a") + &filler(398 * 60_000, 52 * 1024));
+            let compacted = boundary(401 * 60_000, 9_000) + &old(name) + &new;
+            let once = [first.clone(), (402, new.clone() + &compacted)];
+            assert_eq!(wrote(&once), Some(10), "{calls} {name}");
+            let twice = [first, (400, new.clone()), (402, compacted)];
+            assert_eq!(wrote(&twice), Some(10), "{calls} {name}");
         }
     }
 
