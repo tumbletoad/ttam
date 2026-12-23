@@ -250,8 +250,9 @@ terminal's bell when a session starts to wait for you: once for all that start i
 collection, and also for a session that the filter hides. What you notice is the terminal's own
 choice, such as a sound, a flash or a mark on its tab, and tmux can mark the window.
 
-It rings when EVENTS lists a session as waiting. So it is silent for a session that already waited
-when TTAM started, and for Codex, Antigravity and Cursor sessions, which record no wait.
+It rings for a session that TTAM sees start to wait, and for a new one that waits when TTAM first
+sees it, which EVENTS lists as started. It is silent for sessions that already waited when TTAM
+started, for Codex, Antigravity and Cursor sessions, which record no wait, and in the demo.
 
 ## Sessions
 

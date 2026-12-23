@@ -575,10 +575,9 @@ fn event_loop(
         // pass for it even if the next screen refresh is not due.
         if state.kill_request.is_some() || now.duration_since(last_read) >= FRAME_TIME {
             if let Some(fresh) = fresh(shared, &current)? {
-                if state.bell && starts_to_wait(&current, &fresh) {
-                    io::stdout().write_all(b"\x07")?;
-                    io::stdout().flush()?;
-                }
+                // Nothing starts in the demo, whose events move with the clock.
+                let on = state.bell && !state.demo;
+                ring(on, &current, &fresh, &mut io::stdout())?;
                 current = fresh;
                 state.reconcile(&current, now_ms());
                 dirty = true;
@@ -771,16 +770,25 @@ fn is_stale(snapshot: &Snapshot, at_ms: u64, interval: Duration) -> bool {
     snapshot.generation > 0 && at_ms.saturating_sub(snapshot.captured_at_ms) > stale_after(interval)
 }
 
-/// Whether EVENTS gained a session that waits for you between two snapshots.
-fn starts_to_wait(before: &Snapshot, now: &Snapshot) -> bool {
+/// Ring the terminal's bell, if it is `on`, once for the sessions waiting for
+/// you that EVENTS gained between two snapshots. The clock can go back, so an
+/// event is new when it was not there before, whatever its time.
+fn ring(on: bool, before: &Snapshot, now: &Snapshot, terminal: &mut impl Write) -> io::Result<()> {
+    let known = |event: &Event| {
+        // The model can come later.
+        let key = |e: &Event| (e.at_ms, e.kind, e.row_id.clone());
+        before.events.iter().any(|e| key(e) == key(event))
+    };
     let waits = |id: &String| {
         let mut agents = now.agents.iter();
         agents.any(|a| a.id == *id && a.activity == Activity::Waiting)
     };
-    now.events
-        .iter()
-        .filter(|e| e.at_ms > before.captured_at_ms && e.at_ms <= now.captured_at_ms)
-        .any(|e| e.row_id.as_ref().is_some_and(waits))
+    let mut gained = now.events.iter().filter(|e| !known(e));
+    if on && gained.any(|e| e.row_id.as_ref().is_some_and(waits)) {
+        terminal.write_all(b"\x07")?;
+        terminal.flush()?;
+    }
+    Ok(())
 }
 
 /// The terminal's title: how many sessions wait for you and work, as the top
@@ -11457,41 +11465,60 @@ mod tests {
         }
     }
 
-    /// The bell follows EVENTS: once for a session that starts to wait or
-    /// appears waiting, and not for one that goes on, stops or ends.
+    /// The bell follows EVENTS: once for the sessions that start to wait or
+    /// appear waiting, and not for one that goes on, stops or ends.
     #[test]
     fn the_bell_rings_when_a_session_starts_to_wait() {
-        let id = |s: &Snapshot| s.agents[0].id.clone();
-        let mut before = demo();
-        before.agents.truncate(1);
-        before.agents[0].activity = Activity::Working;
-        before.events.clear();
-        let mut now = before.clone();
-        now.captured_at_ms += 1_000;
-        assert!(!starts_to_wait(&before, &now), "nothing happened");
-        now.agents[0].activity = Activity::Waiting;
-        now.events = vec![LifecycleEvent {
-            at_ms: now.captured_at_ms,
-            message: "Synthetic: waiting".into(),
-            kind: EventKind::State,
-            provider: None,
-            label: "Synthetic".into(),
-            row_id: Some(id(&now)),
-            model: None,
-            effort: None,
-        }];
-        assert!(starts_to_wait(&before, &now));
-        // It still waits in the next pass, and EVENTS still lists it.
-        let mut next = now.clone();
-        next.captured_at_ms += 1_000;
-        assert!(!starts_to_wait(&now, &next), "the same wait");
-        now.agents[0].activity = Activity::Suspended;
-        assert!(!starts_to_wait(&before, &now), "a stopped process");
-        now.agents.clear();
-        assert!(!starts_to_wait(&before, &now), "a session that ended");
-        // The demo's events keep their age, so none is new.
-        let later = ttam_core::demo::next_at(&demo(), NOW + 1_000);
-        assert!(!starts_to_wait(&demo(), &later), "the demo");
+        let rung = |on, before: &Snapshot, now: &Snapshot| {
+            let mut terminal = Vec::new();
+            ring(on, before, now, &mut terminal).unwrap();
+            terminal
+        };
+        // Both sessions, `seconds` after the start, with an event for each.
+        let pass = |last: &Snapshot, seconds: u64, activity| {
+            let mut s = last.clone();
+            s.captured_at_ms = NOW + seconds * 1_000;
+            for agent in &mut s.agents {
+                agent.activity = activity;
+                s.events.push(LifecycleEvent {
+                    at_ms: s.captured_at_ms,
+                    message: "Synthetic".into(),
+                    kind: EventKind::State,
+                    provider: None,
+                    label: "Synthetic".into(),
+                    row_id: Some(agent.id.clone()),
+                    model: None,
+                    effort: None,
+                });
+            }
+            s
+        };
+        let mut start = demo();
+        start.agents.truncate(2);
+        start.events.clear();
+        let waiting = pass(&start, 3, Activity::Waiting);
+        assert_eq!(rung(true, &start, &waiting), b"\x07", "once for both");
+        assert_eq!(rung(false, &start, &waiting), b"", "it is off");
+        // They go on waiting, also when the clock goes back and on again.
+        let mut later = waiting.clone();
+        for event in &mut later.events {
+            event.model = Some("synthetic".into());
+        }
+        let mut last = waiting.clone();
+        for seconds in [6, 0, 3] {
+            later.captured_at_ms = NOW + seconds * 1_000;
+            assert_eq!(rung(true, &last, &later), b"", "the same wait");
+            last = later.clone();
+        }
+        let working = pass(&last, 4, Activity::Working);
+        assert_eq!(rung(true, &last, &working), b"", "back at work");
+        let again = pass(&working, 5, Activity::Waiting);
+        assert_eq!(rung(true, &working, &again), b"\x07", "the next wait");
+        let stopped = pass(&start, 3, Activity::Suspended);
+        assert_eq!(rung(true, &start, &stopped), b"", "stopped processes");
+        let mut ended = waiting.clone();
+        ended.agents.clear();
+        assert_eq!(rung(true, &start, &ended), b"", "sessions that ended");
     }
 
     /// `w` goes down the sessions that wait and round again, within the
