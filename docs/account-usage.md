@@ -477,7 +477,7 @@ Codex · Plus · 5h unknown · week 100% used, 0% left, resets in 5d15h at Nov 2
 Each line names the account, its plan, its windows with their scope, credits, extra usage, a
 Claude account's resets, a reached limit and the reading's age; reset times are local. A window
 that would run out well before its reset [at its average rate so far](guide.md#plan) says when
-(`at this rate runs out in 1d1h at Nov 18 19:20`). It asks
+(`at its average rate runs out in 1d1h at Nov 18 19:20`). It asks
 live by default and can take up to about 25 seconds. `--cached` asks nothing and reports what the
 providers cached, which leaves out Antigravity, Cursor and Grok. `--json` prints a
 [usage report](json-schema.md#usage-report). `ttam --demo usage` prints synthetic accounts.
