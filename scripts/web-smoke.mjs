@@ -601,8 +601,8 @@ async function helpByKey(tab, ids, dir) {
   }
 }
 
-/** The filter by keys and by pointer, from the row `from` and back; shots with `dir`. @param {any} tab @param {string} from @param {string} [dir] */
-async function filterByKey(tab, from, dir) {
+/** The filter by keys and by pointer, from a row and back; shots with `dir`. @param {any} tab @param {string} [dir] */
+async function filterByKey(tab, dir) {
   const state = `(() => {
     const rows = [...document.querySelectorAll("#agents > .agent")];
     return [document.activeElement?.id || document.activeElement?.dataset.rowId, document.getElementById("filter").value, document.getElementById("filter-found").textContent, rows.length, rows.filter((row) => row.tabIndex >= 0).length].join(" | ");
@@ -610,17 +610,18 @@ async function filterByKey(tab, from, dir) {
   const type = async (/** @type {string} */ text) => {
     for (const key of text) await press(tab, key);
   };
+  // The row is first the parent of a match and then gone.
+  const from = "claude-ttam-ui-explore";
   await evaluate(tab, `document.querySelector('[data-row-id="${from}"]').focus()`);
   await press(tab, "/");
   // Keys that open a pane elsewhere are only letters here.
-  await type("tRW?");
+  await type("scouttRW?");
   const typed = await evaluate(tab, state);
-  check(typed === "filter | tRW? | 0 of 17 | 0 | 0" && !(await evaluate(tab, `[...document.querySelectorAll("details")].some((pane) => pane.open)`)), `/ goes to the filter, where a key is a letter (${typed})`);
+  check(typed === "filter | scouttRW? | 0 of 17 | 0 | 0" && !(await evaluate(tab, `[...document.querySelectorAll("details")].some((pane) => pane.open)`)), `/ goes to the filter, where a key is a letter (${typed})`);
   await press(tab, "Escape");
   check((await evaluate(tab, state)) === `${from} |  |  | 17 | 1`, `Escape clears the filter and goes back to the row (${await evaluate(tab, state)})`);
   await press(tab, "/");
   await type("scout");
-  if (dir !== undefined) await capture(tab, join(dir, "web-dark-1440x900-filter.png"));
   await press(tab, "Enter");
   const found = await evaluate(tab, state);
   check(found === "claude-ttam-ui-scout | scout | 1 of 17 + 2 parents | 3 | 1", `Enter goes to the match, below two parents that are not to choose (${found})`);
@@ -630,10 +631,28 @@ async function filterByKey(tab, from, dir) {
   check(details !== null && (await evaluate(tab, DETAILS)) === details && (await evaluate(tab, state)) === "claude-ttam-ui-scout |  |  | 17 | 1", "Escape on a row clears the filter first and keeps DETAILS");
   await press(tab, "Escape");
   check((await evaluate(tab, DETAILS)) === null, "and then hides DETAILS");
-  for (const [width, height] of [[390, 844], [320, 640]]) {
+  await press(tab, "/");
+  await type("working");
+  await press(tab, "Enter");
+  const working = await evaluate(tab, FOCUSED);
+  await rewritten(tab, (s) => (s.agents.find((/** @type {any} */ agent) => agent.row_id === working).activity = "idle"), async () => {
+    const next = await evaluate(tab, FOCUSED);
+    check(working === "claude-ttam-ui-scout" && next === "claude-ttam-ui", `the focus goes on to a match when its row is none any more (${working}, ${next})`);
+  });
+  await click(tab, "#filter");
+  await press(tab, "Escape");
+  check((await evaluate(tab, state)).endsWith(" |  |  | 17 | 1") && (await evaluate(tab, FOCUSED)) !== null, "Escape after a click into the filter goes to a row");
+  for (const [width, height] of [[1440, 900], [390, 844], [320, 640]]) {
     await resize(tab, width, height);
-    await evaluate(tab, `window.scrollTo(0, 0)`);
+    // From the page's start, and from its end.
+    const y = await evaluate(tab, `window.scrollTo(0, ${width === 390 ? 0 : "document.body.scrollHeight"}), scrollY`);
     await press(tab, "/");
+    const seen = await evaluate(tab, `document.getElementById("filter-bar").getBoundingClientRect().top`);
+    check(seen >= 2 && seen < height / 2, `${width}px: / brings the filter into view from ${y} px down (${seen.toFixed(1)})`);
+    await tab.send("Input.insertText", { text: "11111111-2222-4333-8444-555555555555" });
+    const sideways = await evaluate(tab, SIDEWAYS);
+    check((await evaluate(tab, state)).includes(" | 0 of 17 | 0") && sideways === "", `${width}px: a long filter without a match scrolls nothing sideways (${sideways})`);
+    await evaluate(tab, `document.getElementById("filter").select()`);
     await type("scout");
     const room = await evaluate(tab, `[document.getElementById("filter-bar").getBoundingClientRect().top, innerHeight - document.querySelector('[data-row-id="claude-ttam-ui-scout"]').getBoundingClientRect().bottom]`);
     check(Math.min(...room) >= 2, `${width}px: the filter and what it finds are in view (${room.map((n) => n.toFixed(1)).join(", ")})`);
@@ -641,7 +660,7 @@ async function filterByKey(tab, from, dir) {
     check(bar[0] <= 0 && bar[1] <= 0 && bar[2] >= 5, `${width}px: the filter, its count and its button fit (${bar.map((n) => n.toFixed(1)).join(", ")})`);
     if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x${height}-filter.png`));
     await click(tab, "#filter-clear");
-    check((await evaluate(tab, state)).endsWith(" |  |  | 17 | 1") && (await evaluate(tab, "scrollY")) === 0, `${width}px: the button clears it and the page is where it was`);
+    check((await evaluate(tab, state)).endsWith(" |  |  | 17 | 1") && (await evaluate(tab, "scrollY")) === y, `${width}px: the button clears it and the page is where it was`);
   }
   await resize(tab, 1440, 900);
 }
@@ -695,7 +714,7 @@ async function choose(tab, dir) {
   });
   check((await evaluate(tab, notice)) === "", "and no longer once one does");
   await press(tab, "Escape");
-  await filterByKey(tab, fourth, dir);
+  await filterByKey(tab, dir);
   await helpByKey(tab, rows.map(([id]) => id), dir);
   await resize(tab, 390, 844);
   const second = rows[1][0];

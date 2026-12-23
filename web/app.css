@@ -390,7 +390,9 @@ main {
 .c-cpu { grid-column: cpu; }
 .c-mem { grid-column: mem; }
 .c-pid { grid-column: pid; }
-.c-all { grid-column: state / end; padding-inline-start: 0; color: var(--fg-dim); }
+/* What stands in place of the rows. It wraps in the columns' room and sizes
+   none of them: a filter can be long. */
+.c-all { grid-column: state / end; contain: inline-size; padding-inline-start: 0; color: var(--fg-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* A group's line and a shared host's: the title from the start, the
    group's usage 3 cells after it, the host's label just before its CPU,

@@ -121,12 +121,15 @@ function render() {
   write(filterFound, text.found);
   filterClear.hidden = filter.value === "";
   if (waiting.length > 0) write(notice, "");
+  const row = rowOf(document.activeElement);
   draw.render(text, selection, open);
   endActions.hidden = !held.actions || text.details === null;
   endForce.hidden = held.setup === null || !held.setup.graceful;
   const snapshot = held.line?.snapshot;
   act(held.actions ? end.rows(ending, snapshot?.agents.map((agent) => agent.row_id) ?? [], snapshot?.homes ?? []) : end.withdrawn(ending));
   performance.measure("render", { start: began });
+  // The keys go on in the table when the row they were on is gone from it.
+  if (row !== null && !ids.includes(row)) draw.row(tabStop(selection, ids) ?? "")?.focus({ preventScroll: true });
 }
 
 still.addEventListener("change", () => render());
@@ -227,23 +230,28 @@ element("resources").addEventListener("click", (event) => {
   /** @type {HTMLElement | null} */ (document.querySelector(`#resources [data-order="${order}"]`))?.focus();
 });
 
-/** What had the focus when `/` asked for the filter, and how far down the page was. @type {{ focus: Element | null, y: number } | null} */
+/** What had the focus when `/` asked for the filter, the row it was, and how far down the page was. @type {{ focus: Element | null, row: string | null, y: number } | null} */
 let filteredFrom = null;
 /** Clears the filter. Whoever was typing in it goes back to where they were. */
 function clearFilter() {
   const typing = document.activeElement === filter || document.activeElement === filterClear;
   filter.value = "";
   render();
-  const focus = filteredFrom?.focus ?? null;
-  // A row that the filter hid is drawn anew.
-  if (typing) focusAgain(focus?.isConnected === false ? draw.row(rowOf(focus) ?? "") : focus);
-  if (typing && filteredFrom !== null) scrollTo(scrollX, filteredFrom.y);
+  const from = filteredFrom;
   filteredFrom = null;
+  if (!typing) return;
+  // A row that the filter hid is drawn anew. Whoever came by pointer, or from
+  // a row that is gone, goes on in the table.
+  const row = ids.find((id) => id === from?.row) ?? tabStop(selection, ids);
+  focusAgain(from === null || from.row !== null ? draw.row(row ?? "") : from.focus);
+  if (from !== null) scrollTo(scrollX, from.y);
 }
 filter.addEventListener("input", () => render());
-// What it finds stands below it, where a phone's keyboard can be.
+// What it finds stands below it, where a phone's keyboard can be. A browser
+// brings no more than the field itself into view, without its outline.
 filter.addEventListener("focus", () => {
-  if (filter.getBoundingClientRect().top > innerHeight / 2) pane.scrollIntoView();
+  const { top } = filter.getBoundingClientRect();
+  if (top < 4 || top > innerHeight / 2) pane.scrollIntoView();
 });
 filterClear.addEventListener("click", clearFilter);
 filter.addEventListener("keydown", (event) => {
@@ -258,7 +266,7 @@ document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || dialog.open || pane.hidden) return;
   if (event.key === "/" && event.target !== filter) {
     event.preventDefault();
-    filteredFrom = { focus: document.activeElement, y: scrollY };
+    if (document.activeElement !== filterClear) filteredFrom = { focus: document.activeElement, row: rowOf(document.activeElement), y: scrollY };
     filter.select();
   } else if (event.key === "Escape" && (filter.value !== "" || event.target === filter)) {
     event.preventDefault();
