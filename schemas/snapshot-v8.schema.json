@@ -216,6 +216,8 @@
         "context_source",
         "context_observed_at_ms",
         "output_since_start",
+        "output_last_hour",
+        "output_counted_since_ms",
         "context_capacity_source"
       ],
       "properties": {
@@ -240,6 +242,11 @@
           "$ref": "#/$defs/NullableSafeUInt",
           "description": "Output tokens observed since this TTAM process first saw the row."
         },
+        "output_last_hour": {
+          "$ref": "#/$defs/NullableSafeUInt",
+          "description": "Output tokens of the last hour, counted since output_counted_since_ms, with those of the row's subagents."
+        },
+        "output_counted_since_ms": { "$ref": "#/$defs/NullableSafeUInt" },
         "context_capacity_source": { "$ref": "#/$defs/NullableString" }
       }
     },

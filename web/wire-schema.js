@@ -328,6 +328,8 @@ export const documents = {
           "context_source",
           "context_observed_at_ms",
           "output_since_start",
+          "output_last_hour",
+          "output_counted_since_ms",
           "context_capacity_source"
         ],
         "properties": {
@@ -365,6 +367,12 @@ export const documents = {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableSafeUInt"
           },
           "output_since_start": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableSafeUInt"
+          },
+          "output_last_hour": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableSafeUInt"
+          },
+          "output_counted_since_ms": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableSafeUInt"
           },
           "context_capacity_source": {

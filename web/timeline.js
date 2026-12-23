@@ -1,9 +1,9 @@
 // TIMELINE as the terminal writes it (crates/ttam/src/ui/timeline.rs): what
 // each row of AGENTS did in the last hour, as a strip of cells, with the
-// time it worked and the time it waited. app.css shows the strip that fits the
-// pane.
+// time it worked, the time it waited and the tokens it wrote. app.css shows
+// the strip that fits the pane.
 import { SHOWN, groupTitle, nameSegs, providerOf, stateOf } from "./agents.js";
-import { age, blank, plural, seg } from "./cells.js";
+import { age, blank, plural, seg, tokens } from "./cells.js";
 import { cardTitle } from "./cards.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -86,6 +86,9 @@ function marks(strip) {
 /** A time in WORKED or WAITED. None at all beside a state not known is no zero. @param {number} ms @param {boolean} unknown @param {string} role */
 const timeSeg = (ms, unknown, role) => (ms === 0 ? seg(unknown ? "?" : "0", "shade") : seg(age(ms), role));
 
+/** Output tokens in WROTE, which are unknown where nothing counts them. @param {number | null} wrote */
+const wroteSeg = (wrote) => (wrote === null ? seg("—", "shade") : wrote === 0 ? seg("0", "shade") : seg(tokens(wrote), "text"));
+
 /** How many minutes ago each quarter or half of a strip begins, and `now` at its end. @param {number} cells */
 export function axis(cells) {
   const labels = cells >= 40 ? ["60m", "45m", "30m", "15m"] : ["60m", "30m"];
@@ -99,6 +102,7 @@ export function axis(cells) {
  * @property {{ long: Seg[], full: Seg[], short: Seg[], spoken: string } | null} strip Null on a group's line.
  * @property {Seg} [worked]
  * @property {Seg} [waited]
+ * @property {Seg} [wrote] With what its subagents wrote.
  */
 
 /**
@@ -113,6 +117,9 @@ export function timelinePane(table, open = true) {
   // What a pass read holds for that pass, however old it is by now.
   const end = table.snapshot.captured_at_ms;
   let [sessions, worked, waited, unsure] = [0, 0, 0, false];
+  /** @type {number | null} */
+  let wrote = null;
+  let since = end;
   /** @type {Set<Shown | null>} */
   const seen = new Set();
   /** @type {Line[]} */
@@ -132,6 +139,11 @@ export function timelinePane(table, open = true) {
       worked += work;
       waited += wait;
       unsure ||= unknown;
+      const { output_last_hour: output, output_counted_since_ms: counted } = agent.usage;
+      if (output !== null) {
+        wrote = (wrote ?? 0) + output;
+        since = Math.min(since, counted ?? end);
+      }
     }
     const [long, full, short] = [STRIPS.long, STRIPS.full, STRIPS.short].map((cells) => stripOf(hour, end, cells));
     // Which of the three shows is for app.css to say.
@@ -143,15 +155,17 @@ export function timelinePane(table, open = true) {
       strip: { long: marks(long ?? []), full: marks(full ?? []), short: marks(short ?? []), spoken: spoken.map(({ shown, ms }) => `${SHOWN[shown].label} ${age(ms)}`).join(", ") },
       worked: timeSeg(work, unknown, "green"),
       waited: timeSeg(wait, unknown, "yellow"),
+      wrote: wroteSeg(agent.usage.output_last_hour),
     });
   }
   /** @type {Seg[][]} */
   const legend = STATES.filter((shown) => seen.has(shown)).map((shown) => [seg(markOf(shown), SHOWN[shown].role, "drawn"), seg(` ${SHOWN[shown].label}`, "dim")]);
   if (seen.has(null)) legend.push([seg("blank: no history", "dim")]);
+  if (wrote !== null && end - since < HOUR_MS) legend.push([seg(`WROTE: in ${age(end - since)}`, "dim")]);
   return {
     title,
     lines,
-    total: [seg(plural(sessions, "session", "sessions"), "subtle"), timeSeg(worked, unsure, "green"), timeSeg(waited, unsure, "yellow")],
+    total: [seg(plural(sessions, "session", "sessions"), "subtle"), timeSeg(worked, unsure, "green"), timeSeg(waited, unsure, "yellow"), wroteSeg(wrote)],
     legend,
   };
 }

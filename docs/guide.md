@@ -175,6 +175,12 @@ room, as in a narrower window, and a second `t` brings them back. The line above
 the sessions, without their subagents, and with a filter only those that match. On the browser page
 `t` opens the same as a pane.
 
+WROTE, in a window with room for it, is the output tokens of that hour. A row's number includes its
+subagents, also those that have ended, so the line above the table counts each token once. TTAM
+counts from when it first reads a session: `wrote 12k in 23m` is a TTAM that has counted for 23
+minutes. A plan limit counts input as well, so WROTE hints at which session uses a limit up and does
+not measure it. A dash is a session whose app records no output.
+
 A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
 session that ends takes its row along. A state shorter than the pace of the collections can be

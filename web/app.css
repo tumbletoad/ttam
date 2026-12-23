@@ -610,7 +610,7 @@ summary:focus-visible {
 }
 
 #timeline {
-  width: min(100%, 162ch);
+  width: min(100%, 170ch);
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -654,9 +654,9 @@ summary:focus-visible {
   white-space: pre;
 }
 
-@container timeline (width < 160ch) {
+@container timeline (width < 168ch) {
   #timeline {
-    width: min(100%, 122ch);
+    width: min(100%, 130ch);
   }
 
   .t-strip .long {
@@ -672,7 +672,7 @@ summary:focus-visible {
   }
 }
 
-@container timeline (width < 104ch) {
+@container timeline (width < 112ch) {
   .t-strip .full {
     display: none;
   }
@@ -686,7 +686,14 @@ summary:focus-visible {
   }
 }
 
-/* As in the terminal, the totals go last. */
+/* As in the terminal, WROTE goes before the name does, and the rest of the
+   totals last. */
+@container timeline (width < 62ch) {
+  #timeline .t-wrote {
+    display: none;
+  }
+}
+
 @container timeline (width < 46ch) {
   #timeline .t-time {
     display: none;

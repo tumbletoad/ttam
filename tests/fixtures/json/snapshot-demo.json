@@ -125,6 +125,8 @@
         "context_source": "newest assistant call in the transcript",
         "context_observed_at_ms": 1794385797000,
         "output_since_start": 12400,
+        "output_last_hour": 16400,
+        "output_counted_since_ms": 1794381480000,
         "context_capacity_source": "statusline cache context_window_size for this session"
       },
       "notes": [
@@ -184,6 +186,8 @@
         "context_source": "newest assistant call in the transcript",
         "context_observed_at_ms": 1794385799000,
         "output_since_start": 3100,
+        "output_last_hour": 4000,
+        "output_counted_since_ms": 1794385200000,
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
@@ -243,6 +247,8 @@
         "context_source": "newest assistant call in the transcript",
         "context_observed_at_ms": 1794385799000,
         "output_since_start": 900,
+        "output_last_hour": 900,
+        "output_counted_since_ms": 1794385560000,
         "context_capacity_source": "statusline cache context_window_size for this session"
       },
       "notes": [
@@ -302,6 +308,8 @@
         "context_source": "newest assistant call in the transcript",
         "context_observed_at_ms": 1794384720000,
         "output_since_start": null,
+        "output_last_hour": null,
+        "output_counted_since_ms": null,
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
@@ -361,7 +369,9 @@
         "source": "transcript per-message deduplicated request totals",
         "context_source": "newest assistant call in the transcript",
         "context_observed_at_ms": 1794342600000,
-        "output_since_start": null,
+        "output_since_start": 0,
+        "output_last_hour": 0,
+        "output_counted_since_ms": 1794367800000,
         "context_capacity_source": "documented model table: claude-opus-5-5 (2026-11)"
       },
       "notes": [
@@ -450,6 +460,8 @@
         "context_source": "newest assistant call in the transcript",
         "context_observed_at_ms": 1794385080000,
         "output_since_start": 2200,
+        "output_last_hour": 2200,
+        "output_counted_since_ms": 1794383100000,
         "context_capacity_source": "statusline cache context_window_size for this session"
       },
       "notes": [
@@ -508,7 +520,9 @@
         "source": "transcript per-message deduplicated request totals",
         "context_source": "newest assistant call in the transcript",
         "context_observed_at_ms": 1794378600000,
-        "output_since_start": null,
+        "output_since_start": 0,
+        "output_last_hour": 0,
+        "output_counted_since_ms": 1794376800000,
         "context_capacity_source": "statusline cache context_window_size for this session"
       },
       "notes": [
@@ -575,6 +589,8 @@
         "context_source": null,
         "context_observed_at_ms": null,
         "output_since_start": null,
+        "output_last_hour": null,
+        "output_counted_since_ms": null,
         "context_capacity_source": null
       },
       "notes": [
@@ -639,6 +655,8 @@
         "context_source": "rollout token_count last_token_usage",
         "context_observed_at_ms": 1794382800000,
         "output_since_start": null,
+        "output_last_hour": null,
+        "output_counted_since_ms": null,
         "context_capacity_source": null
       },
       "notes": [
@@ -734,6 +752,8 @@
         "context_source": "rollout token_count last_token_usage",
         "context_observed_at_ms": 1794385798000,
         "output_since_start": 8700,
+        "output_last_hour": 8700,
+        "output_counted_since_ms": 1794380400000,
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -793,6 +813,8 @@
         "context_source": "rollout token_count last_token_usage",
         "context_observed_at_ms": 1794385796000,
         "output_since_start": null,
+        "output_last_hour": null,
+        "output_counted_since_ms": null,
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -852,6 +874,8 @@
         "context_source": "rollout token_count last_token_usage",
         "context_observed_at_ms": 1794371580000,
         "output_since_start": 5100,
+        "output_last_hour": 0,
+        "output_counted_since_ms": 1794370800000,
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -915,6 +939,8 @@
         "context_source": "rollout token_count last_token_usage",
         "context_observed_at_ms": 1794385799000,
         "output_since_start": null,
+        "output_last_hour": null,
+        "output_counted_since_ms": null,
         "context_capacity_source": "Codex token_count.info.model_context_window (same reading)"
       },
       "notes": [
@@ -974,6 +1000,8 @@
         "context_source": null,
         "context_observed_at_ms": null,
         "output_since_start": null,
+        "output_last_hour": null,
+        "output_counted_since_ms": null,
         "context_capacity_source": null
       },
       "notes": [
@@ -1086,6 +1114,8 @@
         "context_source": "agy transcript: input and cache-read tokens of the newest model call",
         "context_observed_at_ms": 1794385440000,
         "output_since_start": 2600,
+        "output_last_hour": 2600,
+        "output_counted_since_ms": 1794376200000,
         "context_capacity_source": null
       },
       "notes": [
@@ -1181,6 +1211,8 @@
         "context_source": "agy transcript: input and cache-read tokens of the newest model call",
         "context_observed_at_ms": 1794385788000,
         "output_since_start": 4300,
+        "output_last_hour": 5500,
+        "output_counted_since_ms": 1794367800000,
         "context_capacity_source": null
       },
       "notes": [
@@ -1241,6 +1273,8 @@
         "context_source": "agy transcript: input and cache-read tokens of the newest model call",
         "context_observed_at_ms": 1794385798000,
         "output_since_start": 1200,
+        "output_last_hour": 1200,
+        "output_counted_since_ms": 1794385620000,
         "context_capacity_source": null
       },
       "notes": [

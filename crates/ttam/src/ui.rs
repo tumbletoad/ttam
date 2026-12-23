@@ -4785,6 +4785,7 @@ enum Col {
     Hour,
     Worked,
     Waited,
+    Wrote,
 }
 
 const COLUMN_ORDER: [Col; 11] = [
@@ -5051,7 +5052,7 @@ fn plan_columns(view: &View<'_>, ctx: &ViewContext, inner: usize, spacing: usize
         Col::Cpu => has_cpu.then_some(12),
         Col::Model => (model_content > 0).then_some(model_natural),
         Col::State | Col::Agent | Col::Context | Col::Last => None,
-        Col::Hour | Col::Worked | Col::Waited => None,
+        Col::Hour | Col::Worked | Col::Waited | Col::Wrote => None,
     };
     let mut optional: Vec<(Col, usize)> = DROP_ORDER
         .into_iter()
@@ -5589,6 +5590,7 @@ fn column_header(col: Col, width: usize, state: StateMode) -> (String, Align) {
         Col::Hour => return (timeline::axis(width), Align::Left),
         Col::Worked => ("WORKED", Align::Right),
         Col::Waited => ("WAITED", Align::Right),
+        Col::Wrote => ("WROTE", Align::Right),
     };
     (label.to_owned(), align)
 }
@@ -6149,12 +6151,13 @@ fn cell(
             ),
             _ => (vec![], Align::Right),
         },
-        Col::Hour | Col::Worked | Col::Waited => {
+        Col::Hour | Col::Worked | Col::Waited | Col::Wrote => {
             let hour = plan.hour.as_ref().and_then(|t| t.rows.get(&row.index));
             match (hour, col) {
                 (Some(hour), Col::Hour) => (hour.strip.clone(), Align::Left),
                 (Some(hour), Col::Worked) => (vec![hour.worked.clone()], Align::Right),
-                (Some(hour), _) => (vec![hour.waited.clone()], Align::Right),
+                (Some(hour), Col::Waited) => (vec![hour.waited.clone()], Align::Right),
+                (Some(hour), _) => (vec![hour.wrote.clone()], Align::Right),
                 (None, _) => (vec![], Align::Left),
             }
         }
@@ -7462,7 +7465,7 @@ const TERMS: [(&str, &str); 11] = [
     ),
     (
         "last hour",
-        "each cell of the timeline has the state that took most of it: ▆ is working, ▁ idle and ║ suspended, and the other marks are STATE's. A shorter wait counts in WAITED all the same. Codex and Antigravity record no wait for an approval, so theirs counts as work. A strip is blank where TTAM has no history of the row, and ? where TTAM does not know. TTAM keeps it in memory, so it begins anew with TTAM",
+        "each cell of the timeline has the state that took most of it: ▆ is working, ▁ idle and ║ suspended, and the other marks are STATE's. A shorter wait counts in WAITED all the same. Codex and Antigravity record no wait for an approval, so theirs counts as work. WROTE counts output tokens, those of subagents too, also of ones that ended. A strip is blank where TTAM has no history of the row, and ? where TTAM does not know. TTAM keeps it in memory, so it begins anew with TTAM",
     ),
 ];
 

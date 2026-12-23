@@ -1,4 +1,5 @@
 use crate::live_usage::{Admission, Starts, Working};
+use crate::output::Output;
 use crate::pace::Paces;
 use crate::providers::t3_code::{Delegates, GRACE, Paused, T3Code, Thread, Waiting, may_be_hosted};
 use crate::watch::Subject;
@@ -481,6 +482,8 @@ struct Seen {
     /// When the row's agent started.
     started_ms: Option<u64>,
     timeline: Vec<Stretch>,
+    output: Output,
+    parent: Option<String>,
     provider: Provider,
     model: Option<String>,
     effort: Option<String>,
@@ -545,6 +548,46 @@ fn begin(timeline: &mut Vec<Stretch>, activity: Activity, since_ms: u64) {
     }
     if timeline.last().is_none_or(|last| last.activity != activity) {
         timeline.push(Stretch { activity, since_ms });
+    }
+}
+
+/// The rows above the row `id`, its parent first.
+fn ancestors<'a>(
+    rows: &'a HashMap<String, Seen>,
+    id: &str,
+) -> impl Iterator<Item = (&'a str, &'a Seen)> {
+    let parent = |id: &str| {
+        let (id, seen) = rows.get_key_value(rows.get(id)?.parent.as_deref()?)?;
+        Some((id.as_str(), seen))
+    };
+    // No row is its own ancestor. The bound ends the walk if one were.
+    std::iter::successors(parent(id), move |(id, _)| parent(id)).take(rows.len())
+}
+
+/// Move what each row that ended wrote to the nearest row above it that
+/// `stays`, or to the topmost, which can be parked. A row that comes back
+/// counts from then on.
+fn hand_on(rows: &mut HashMap<String, Seen>, stays: impl Fn(&str, &Seen) -> bool) {
+    let ended = rows.iter().filter(|(id, seen)| !stays(id, seen));
+    let heirs: Vec<(String, String)> = ended
+        .filter_map(|(id, _)| {
+            let mut heir = None;
+            for (above, seen) in ancestors(rows, id) {
+                heir = Some(above.to_owned());
+                if stays(above, seen) {
+                    break;
+                }
+            }
+            Some((id.clone(), heir?))
+        })
+        .collect();
+    for (id, heir) in heirs {
+        let output = rows
+            .get_mut(&id)
+            .map(|seen| std::mem::take(&mut seen.output));
+        if let Some((output, seen)) = output.zip(rows.get_mut(&heir)) {
+            seen.output.absorb(&output);
+        }
     }
 }
 
@@ -756,6 +799,8 @@ impl History {
                     missed: false,
                     started_ms: a.started_at_ms,
                     timeline: Vec::new(),
+                    output: Output::default(),
+                    parent: a.parent_id.clone(),
                     provider: a.provider,
                     model: a.model.clone(),
                     effort: a.effort.clone(),
@@ -772,7 +817,12 @@ impl History {
             self.last_answer_ms = at_ms;
         }
         let live: HashSet<_> = current.values().filter_map(|s| s.thread.clone()).collect();
-        let previous = self.rows.take();
+        let mut previous = self.rows.take();
+        if let Some(previous) = &mut previous {
+            hand_on(previous, |id, seen| {
+                current.contains_key(id) || held.holds(&seen.home_id, seen.owner)
+            });
+        }
         for (id, seen) in previous.iter().flatten() {
             if !current.contains_key(id)
                 && !held.holds(&seen.home_id, seen.owner)
@@ -832,7 +882,14 @@ impl History {
             // A thread that comes back goes on with its hour, and without a
             // process it had no state that a pass could read.
             let unread = gap || old.is_none_or(|old| !old.read_lately(at_ms));
-            seen.timeline = timeline(old.or(parked(seen)), seen, at_ms, unread);
+            let old = old.or(parked(seen));
+            seen.output = old.map_or_else(Output::default, |old| old.output.clone());
+            seen.timeline = timeline(old, seen, at_ms, unread);
+        }
+        for agent in agents {
+            if let Some(seen) = current.get_mut(&agent.id) {
+                seen.output.read(agent.usage.output_since_start, at_ms);
+            }
         }
         // A row often has no model yet in the pass that first shows it.
         for event in self.events.iter_mut().filter(|e| e.model.is_none()) {
@@ -874,6 +931,7 @@ impl History {
         for (id, mut seen) in previous.into_iter().flatten() {
             if held.holds(&seen.home_id, seen.owner) {
                 seen.missed = true;
+                seen.output.read(None, at_ms);
                 current.entry(id).or_insert(seen);
             }
         }
@@ -884,8 +942,24 @@ impl History {
     /// Date the state of each row of the pass just observed, and tell its
     /// last hour. Nothing dates an unknown state.
     pub(crate) fn date(&self, agents: &mut [Agent]) {
+        let mut wrote: HashMap<&str, u64> = HashMap::new();
+        for (rows, id) in self
+            .rows
+            .iter()
+            .flat_map(|rows| rows.keys().map(move |id| (rows, id)))
+        {
+            let tokens = rows[id].output.tokens();
+            for id in std::iter::once(id.as_str()).chain(ancestors(rows, id).map(|(id, _)| id)) {
+                let sum = wrote.entry(id).or_default();
+                *sum = sum.saturating_add(tokens);
+            }
+        }
         for agent in agents {
             let seen = self.rows.as_ref().and_then(|rows| rows.get(&agent.id));
+            let counted = seen.and_then(|seen| seen.output.since_ms());
+            agent.usage.output_counted_since_ms = counted;
+            agent.usage.output_last_hour =
+                counted.and_then(|_| wrote.get(agent.id.as_str()).copied());
             agent.activity_since_ms = seen
                 .filter(|_| agent.activity != Activity::Unknown)
                 .and_then(|seen| seen.since_ms);
@@ -4056,6 +4130,106 @@ mod tests {
         };
         assert_eq!(held_for(20_000), Some(NOW + 20_000));
         assert_eq!(held_for(3_600_000), None);
+    }
+
+    /// A row's id, its parent and its output count.
+    type Wrote = (&'static str, Option<&'static str>, Option<u64>);
+
+    /// What the last of `passes`, each with its minute, says of the row `id`:
+    /// the tokens of the hour, and the minute they are counted from.
+    fn wrote(passes: &[(u64, Vec<Wrote>)], held: &Held, id: &str) -> (Option<u64>, Option<u64>) {
+        use crate::kill::test_support::{NOW, row};
+        let mut history = History::default();
+        let mut rows = Vec::new();
+        for (minute, pass) in passes {
+            rows = pass
+                .iter()
+                .map(|&(id, parent, output)| {
+                    let mut row = row(id, id, 30, parent, RowKind::Session);
+                    row.usage.output_since_start = output;
+                    row
+                })
+                .collect();
+            let at_ms = NOW + minute * 60_000;
+            history.observe(&rows, at_ms, false, held, &Paused::default());
+            history.date(&mut rows);
+        }
+        let usage = &rows.iter().find(|row| row.id == id).unwrap().usage;
+        let since = usage.output_counted_since_ms.map(|at| (at - NOW) / 60_000);
+        (usage.output_last_hour, since)
+    }
+
+    /// What a row wrote before the first pass is unknown, and the rest leaves
+    /// the hour as it ages. A count that begins again counts from zero.
+    #[test]
+    fn a_row_tells_what_it_wrote_in_the_last_hour() {
+        let pass = |minute, output| (minute, vec![("a", None, output)]);
+        for (passes, expected) in [
+            (vec![pass(0, Some(900))], (Some(0), Some(0))),
+            (vec![pass(0, None)], (None, None)),
+            (vec![pass(0, None), pass(9, Some(900))], (Some(0), Some(9))),
+            (
+                vec![pass(0, Some(900)), pass(5, Some(999))],
+                (Some(99), Some(0)),
+            ),
+            (
+                vec![pass(0, Some(900)), pass(5, Some(999)), pass(8, None)],
+                (Some(99), Some(0)),
+            ),
+            (
+                vec![
+                    pass(0, Some(900)),
+                    pass(5, Some(999)),
+                    pass(30, Some(1_019)),
+                    pass(70, Some(3)),
+                ],
+                (Some(23), Some(0)),
+            ),
+        ] {
+            assert_eq!(
+                wrote(&passes, &Held::default(), "a"),
+                expected,
+                "{passes:?}"
+            );
+        }
+    }
+
+    /// Each row has the rows below it, and keeps what they wrote once they
+    /// ended, whichever ends first.
+    #[test]
+    fn a_row_tells_what_its_subagents_wrote() {
+        let a = |output| ("a", None, Some(output));
+        let b = |output| ("b", Some("a"), Some(output));
+        let c = |output| ("c", Some("b"), Some(output));
+        let after = |passes: &[(u64, Vec<Wrote>)], held: &Held, id| {
+            let all = [(0, vec![a(0), b(0), c(0)]), (1, vec![a(1), b(20), c(300)])];
+            wrote(&[&all, passes].concat(), held, id)
+        };
+        let none = Held::default();
+        for (id, tokens) in [("a", 321), ("b", 320), ("c", 300)] {
+            assert_eq!(after(&[], &none, id), (Some(tokens), Some(0)), "{id}");
+        }
+        for ends in [
+            vec![(2, vec![a(1)])],
+            vec![(2, vec![a(1), b(20)]), (3, vec![a(1)])],
+        ] {
+            assert_eq!(after(&ends, &none, "a"), (Some(321), Some(0)), "{ends:?}");
+        }
+        // One that comes back counts anew, so nothing counts twice.
+        let back = [
+            (2, vec![a(1)]),
+            (3, vec![a(1), b(25)]),
+            (4, vec![a(1), b(29)]),
+        ];
+        assert_eq!(after(&back, &none, "a"), (Some(325), Some(0)));
+        assert_eq!(after(&back, &none, "b"), (Some(4), Some(3)));
+        // One that a pass could not tell of has not ended.
+        let held = Held {
+            homes: HashSet::from(["claude-home".into()]),
+            ..Held::default()
+        };
+        let missing = [(2, vec![a(1), b(20)])];
+        assert_eq!(after(&missing, &held, "b"), (Some(320), Some(0)));
     }
 
     #[test]

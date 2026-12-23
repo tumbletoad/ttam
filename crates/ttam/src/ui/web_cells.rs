@@ -27,7 +27,9 @@ fn col_id(col: Col) -> &'static str {
         Col::Cpu => "cpu",
         Col::Mem => "mem",
         Col::Pid => "pid",
-        Col::Hour | Col::Worked | Col::Waited => unreachable!("the page has them in TIMELINE"),
+        Col::Hour | Col::Worked | Col::Waited | Col::Wrote => {
+            unreachable!("the page has them in TIMELINE")
+        }
     }
 }
 
@@ -323,13 +325,15 @@ fn timeline_value(view: &View<'_>, cells: usize, t: Theme) -> Value {
         json!([
             segs_value(&hour.strip, t),
             seg_value(&hour.worked, t),
-            seg_value(&hour.waited, t)
+            seg_value(&hour.waited, t),
+            seg_value(&hour.wrote, t)
         ])
     });
     json!({
         "axis": timeline::axis(cells),
         "rows": hours.collect::<Vec<_>>(),
         "total": segs_value(&timeline.total, t),
+        "counted": timeline.counted,
         "legend": timeline.legend.iter().map(|item| segs_value(item, t)).collect::<Vec<_>>(),
     })
 }
