@@ -12,7 +12,7 @@
  │ ❯ shell       Release checklist       372k  93%     1s │ 
  │ ▍CODEX · codex-personal     ✗ week 100%  ● 1m          │ 
  │ ○ idle        Garden planner           80k    ?    50m │ 
- │ ▍ANTIGRAVITY               week ·…  30%  ● 0m          │ 
+ │ ▍ANTIGRAVITY              wk·Gemi…  30%  ● 0m          │ 
  │ ○ idle        Fix the flaky uploa…     58k    ?     6m │ 
  │ ⠸ working     Port the tile cache…     96k    ?    12s │ 
  │›⠧ working     └─ Reviewer · Revie…     32k    ?     2s │ 
