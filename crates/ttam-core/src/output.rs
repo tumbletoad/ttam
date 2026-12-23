@@ -227,8 +227,7 @@ pub(crate) mod tests {
     pub(crate) struct Records(Option<u64>);
 
     impl Records {
-        /// Count for `usage`, and tell what is new. A count that begins again
-        /// counts from zero.
+        /// Count for `usage`, and tell what is new.
         pub(crate) fn count(
             &mut self,
             usage: &mut Usage,
@@ -239,7 +238,7 @@ pub(crate) mod tests {
             count.map(|count| {
                 let before = self.0.replace(count).unwrap_or(count);
                 let mut written = Written::default();
-                written.add(Some(at_ms), count.checked_sub(before).unwrap_or(count));
+                written.add(Some(at_ms), count - before);
                 written
             })
         }

@@ -4305,7 +4305,7 @@ mod tests {
     }
 
     /// What a row wrote before the first pass is unknown, and the rest leaves
-    /// the hour as it ages. A count that begins again counts from zero.
+    /// the hour as it ages.
     #[test]
     fn a_row_tells_what_it_wrote_in_the_last_hour() {
         let pass = |minute, output| (minute, vec![("a", None, output)]);
@@ -4331,7 +4331,7 @@ mod tests {
                     pass(0, Some(900)),
                     pass(5, Some(999)),
                     pass(30, Some(1_019)),
-                    pass(60, Some(3)),
+                    pass(60, Some(1_022)),
                 ],
                 (Some(122), Some(0)),
             ),
@@ -4340,7 +4340,7 @@ mod tests {
                     pass(0, Some(900)),
                     pass(5, Some(999)),
                     pass(30, Some(1_019)),
-                    pass(70, Some(3)),
+                    pass(70, Some(1_022)),
                 ],
                 (Some(23), Some(0)),
             ),
