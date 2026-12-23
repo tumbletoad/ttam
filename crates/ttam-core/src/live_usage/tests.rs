@@ -368,8 +368,6 @@ fn settle(service: &mut Live, at_ms: u64, passive: &[AccountUsage]) -> Vec<Accou
     rows
 }
 
-// Re-executed only with a synthetic CODEX_HOME, through `mock_launcher`. The
-// ignored entry is not a real account integration test.
 #[test]
 #[ignore = "synthetic child-process protocol fixture"]
 fn mock_app_server() {
@@ -1357,7 +1355,7 @@ impl LiveUsageService {
     }
 
     /// This service with the queries of Claude and Codex, where it queries
-    /// them, run by the synthetic fixture `mode` of the tests below.
+    /// them, run by `mock_app_server` in `mode`.
     pub(crate) fn mocked(mut self, mode: &str) -> Self {
         for provider in [Provider::Claude, Provider::Codex] {
             if self.sources[provider].is_some() {
