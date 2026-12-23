@@ -289,8 +289,9 @@ for `unknown`.
 and the last one is the row's present `activity`. The first begins where TTAM first saw the row, or
 where the activity it then had began, so it can be older than the hour. More than a minute in which
 TTAM made no collection or could not read the row's home is `unknown`, except for the part that the
-provider's own record dates. A row has at most 100 stretches: the oldest go first. The first
-collection of a run gives one.
+provider's own record dates. The last stretch can begin after `activity_since_ms`, where that is the
+start of a turn that has stopped or waited since. A row has at most 100 stretches: the oldest go
+first. The first collection of a run gives one.
 
 **`surface`** by provider:
 
