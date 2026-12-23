@@ -3746,6 +3746,7 @@ fn draw_footer(
     let mut keys: Vec<(String, String, u8)> = Vec::new();
     let mut right: Vec<Seg> = Vec::new();
     let mut right_short: Vec<Seg>;
+    let mut save_label = None;
     let mut message = state
         .message
         .as_ref()
@@ -3761,11 +3762,16 @@ fn draw_footer(
             {
                 return hint;
             }
-            match (hint, state.settings.dashboard_notice(view.at_ms)) {
-                (Some((hint, _)), Some((text, role))) if !state.settings.quitting() => {
-                    Some((format!("{hint} · {text}"), role))
-                }
-                (hint, status) => status.or(hint),
+            let Some((text, role, label)) = state.settings.dashboard_notice(view.at_ms) else {
+                return hint;
+            };
+            save_label = Some(label);
+            if let Some((hint, _)) = hint
+                && !state.settings.quitting()
+            {
+                Some((format!("{hint} · {text}"), role))
+            } else {
+                Some((text, role))
             }
         });
     if state.kill.is_some() && state.kill_shown.is_none() {
@@ -3846,7 +3852,8 @@ fn draw_footer(
             ));
         }
         keys.push(("s".into(), "settings".into(), 5));
-        keys.push(("?".into(), "help".into(), u8::MAX));
+        let help_rank = if save_label.is_some() { 10 } else { u8::MAX };
+        keys.push(("?".into(), "help".into(), help_rank));
     }
     if message.is_some() {
         // Set below, once the width of the keys is known.
@@ -3917,7 +3924,14 @@ fn draw_footer(
         let (_, before, after) = insets(2);
         let room =
             width.saturating_sub(width_of(&render_keys(&kept, 2, false, 2)) + before + after);
-        right = vec![seg(truncate(text, room), t.s(*role))];
+        let text = if let Some(label) = save_label
+            && tw(text) > room
+        {
+            label.to_owned()
+        } else {
+            truncate(text, room)
+        };
+        right = vec![seg(text, t.s(*role))];
         right_short = right.clone();
     }
     // 0 full status, 1 short, 2 none.
@@ -8423,12 +8437,14 @@ pub mod export {
                     .review(),
             );
         }
-        out.push(
-            Scenario::new("dark-100x24-saving-dashboard", demo.clone(), 100, 24)
-                .settings(file.clone())
-                .with(open(4, &[Step::Key(Enter), Step::Key(Esc)]))
-                .review(),
-        );
+        for (w, h) in [(20, 5), (100, 24)] {
+            out.push(
+                Scenario::new(format!("dark-{w}x{h}-saving-dashboard"), demo.clone(), w, h)
+                    .settings(file.clone())
+                    .with(open(4, &[Step::Key(Enter), Step::Key(Esc)]))
+                    .review(),
+            );
+        }
         out.push(
             Scenario::new("dark-120x40-settings", demo.clone(), 120, 40)
                 .settings(file.clone())

@@ -447,6 +447,15 @@ enum Notice {
 }
 
 impl Notice {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Saved(_) => "Saved",
+            Self::Error(_) => "Not saved",
+            Self::Unconfirmed => "Check file",
+            Self::Info(..) => "auto-save",
+        }
+    }
+
     fn details(&self) -> (&str, Role) {
         match self {
             Self::Saved(text) => (text, Role::Green),
@@ -554,20 +563,22 @@ impl SettingsPage {
         }
     }
 
-    pub(super) fn dashboard_notice(&self, at_ms: u64) -> Option<(String, Role)> {
+    pub(super) fn dashboard_notice(&self, at_ms: u64) -> Option<(String, Role, &'static str)> {
         if self.open {
             return None;
         }
         if let Some(save) = &self.saving {
-            return Some((save.notice(), Role::Yellow));
+            return Some((save.notice(), Role::Yellow, "Saving"));
         }
         // A file error can contain a full path. Keep it on the page.
-        match self.status.as_ref()? {
-            Notice::Error(_) => Some(("Not saved. Press s for details.".into(), Role::Red)),
-            Notice::Unconfirmed => Some(("Save unconfirmed. Check the file.".into(), Role::Yellow)),
-            Notice::Saved(text) if at_ms < self.report_until => Some((text.clone(), Role::Green)),
-            _ => None,
-        }
+        let notice = self.status.as_ref()?;
+        let (text, role) = match notice {
+            Notice::Error(_) => ("Not saved. Press s for details.".into(), Role::Red),
+            Notice::Unconfirmed => ("Save unconfirmed. Check the file.".into(), Role::Yellow),
+            Notice::Saved(text) if at_ms < self.report_until => (text.clone(), Role::Green),
+            _ => return None,
+        };
+        Some((text, role, notice.label()))
     }
 
     pub(super) fn quitting(&self) -> bool {
@@ -1405,16 +1416,17 @@ pub(super) fn draw_settings(buf: &mut Buffer, body: Rect, state: &mut UiState, c
             "demo"
         }
     } else if status.is_empty() {
-        match page.status.as_ref() {
-            Some(Notice::Error(_)) => "Not saved",
-            Some(Notice::Saved(_)) => "Saved",
-            Some(Notice::Unconfirmed) => "Check file",
-            _ => "auto-save",
-        }
+        page.status.as_ref().map_or("auto-save", Notice::label)
     } else {
         "auto-save"
     };
-    let title = card_title(t, "SETTINGS", Some(heading.into()));
+    let mut title = card_title(t, "SETTINGS", None);
+    let gap = if width_of(&title) + 3 + tw(heading) <= width {
+        " · "
+    } else {
+        " "
+    };
+    title.push(seg(format!("{gap}{heading}"), t.s(Role::Dim)));
     let top: Vec<Line> = path.into_iter().chain(notes).collect();
     let mut bottom_lines = Vec::new();
     if rule {
@@ -2168,10 +2180,13 @@ mod tests {
         let pending = render(&mut state, 120, 40);
         assert!(pending.contains("Saving panes.helpers"), "{pending}");
         let small = render(&mut state, 20, 5);
-        assert!(
-            small.contains("Saving") && small.contains("q quit"),
-            "{small}"
-        );
+        let footer = small
+            .lines()
+            .last()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>();
+        assert_eq!(footer, ["q", "quit", "Saving"], "{small}");
         assert_eq!(state.poll_save(0), InputResult::Ignored);
         assert!(!path.exists());
 
