@@ -264,6 +264,7 @@ fn unknown_row() -> Agent {
         shared_with: None,
         activity: Activity::Idle,
         activity_source: "synthetic activity".into(),
+        activity_since_ms: Some(NOW + 3_000),
         evidence: "synthetic evidence".into(),
         project: Some(style.path("projects/synthetic-project")),
         surface: None,
@@ -588,7 +589,8 @@ fn json_samples_include_the_query_conversations() {
 /// recorded pass observed lies after it.
 #[test]
 fn the_recorded_passes_observed_nothing_after_they_finished() {
-    const OBSERVED: [&str; 5] = [
+    const OBSERVED: [&str; 6] = [
+        "activity_since_ms",
         "at_ms",
         "last_activity_ms",
         "observed_at_ms",
@@ -635,6 +637,25 @@ fn the_recorded_passes_observed_nothing_after_they_finished() {
         }
     }
     assert!(found.is_empty(), "later than captured_at_ms: {found:?}");
+}
+
+/// The conversation shows a consumer how a state that no provider dates gets
+/// its time: from the pass that saw it begin, and from then on.
+#[test]
+fn the_recorded_passes_carry_the_time_a_state_began() {
+    let passes = conversation_passes(true, &PASSES, false);
+    let began = NOW + PASSES[1].0;
+    for (name, activity) in [
+        ("Port the parser", Activity::Idle),
+        ("Run the tests", Activity::Working),
+    ] {
+        for pass in &passes[1..] {
+            let agents = &pass.snapshot.agents;
+            let agent = agents.iter().find(|a| a.name == name).unwrap();
+            let state = (agent.activity, agent.activity_since_ms);
+            assert_eq!(state, (activity, Some(began)), "{name}");
+        }
+    }
 }
 
 #[test]
