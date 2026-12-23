@@ -14,7 +14,7 @@ use serde::{
     Deserialize,
     de::{IgnoredAny, SeqAccess, Visitor},
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata};
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -1258,10 +1258,7 @@ impl ClaudeCollector {
         {
             stream.restore_header(memo);
         }
-        let allowance = budget.remaining.min(match kind {
-            StreamKind::Journal => JOURNAL_READ_BYTES,
-            _ => STREAM_READ_BYTES,
-        });
+        let allowance = budget.remaining.min(kind.limit());
         let mut stream_budget = budget.part(allowance);
         stream.update_scoped(path, &mut stream_budget, &mut self.startup, out);
         budget.remaining -= allowance - stream_budget.remaining;
@@ -1701,21 +1698,22 @@ impl ClaudeCollector {
         }
     }
 
-    /// Once a log needs reading, save room for one full read of the largest
-    /// kind in this batch, up to half its initial bytes. Finished records take
-    /// no share. The next batch can use every byte the logs leave behind.
+    /// Once a log needs reading, leave room for a full read of the largest
+    /// kind in this batch, up to half its initial bytes. A small journal
+    /// can still lead to many member transcripts. Finished records take no
+    /// share.
     fn readers(
         &mut self,
         root: &Root,
-        units: &mut std::iter::Peekable<impl Iterator<Item = Unit>>,
+        units: &mut VecDeque<Unit>,
         budget: &mut Budget,
         tally: &mut Tally,
         out: &mut ProviderResult,
-    ) -> Vec<Reader> {
+    ) -> Vec<(usize, Reader)> {
         let limit = budget.remaining / 2;
         let mut reserve = 0;
         let mut readers = Vec::new();
-        while let Some(unit) = units.next_if(|unit| {
+        while let Some(unit) = units.pop_front_if(|unit| {
             readers.is_empty() || unit.read_len() <= budget.remaining.saturating_sub(reserve)
         }) {
             let reader = match unit {
@@ -1723,15 +1721,18 @@ impl ClaudeCollector {
                 Unit::Run(run) => self.run_metadata(root, run, budget, tally, out),
             };
             if let Some(reader) = reader {
-                reserve = limit.min(reserve.max(reader.limit()));
-                readers.push(reader);
+                let kind = reader.kind();
+                reserve = limit.min(reserve.max(kind.limit()));
+                let competing = !readers.is_empty() || !units.is_empty();
+                let bytes = kind.demand(self.turn == 1 && competing, || reader.path());
+                readers.push((bytes, reader));
             }
         }
         readers
     }
 
-    /// Check possibly live children first, reserving half the bytes when
-    /// other children await a first read. Each group rotates between scans.
+    /// Check possibly live children first. Once we have observations, protect
+    /// half the bytes for new metadata. Each group rotates between scans.
     fn children(
         &mut self,
         home: &Home,
@@ -1742,55 +1743,60 @@ impl ClaudeCollector {
         candidates: &mut Vec<Candidate>,
     ) {
         let Children {
-            live,
-            unread,
+            mut live,
+            mut unread,
             mut tally,
         } = children;
+        for units in [&mut live, &mut unread] {
+            if !units.is_empty() {
+                let start = (self.turn % units.len() as u64) as usize;
+                units.rotate_left(start);
+            }
+        }
+        let first = self.turn == 1;
+        if first {
+            // Before the first observation, runs without summaries and
+            // children with metadata need to share the same pool. Neither
+            // group has a previous reading to protect.
+            if unread.len() > budget.files_left {
+                unread.sort_by_key(|unit| std::cmp::Reverse(unit.stamp().map(|(_, time)| time)));
+            }
+            live.append(&mut unread);
+        }
         let live_bytes = (!unread.is_empty()).then_some(budget.remaining / 2);
-        for (mut units, cap, needs_metadata) in [(live, live_bytes, false), (unread, None, true)] {
+        for (units, cap) in [(live, live_bytes), (unread, None)] {
             if units.is_empty() {
                 continue;
             }
-            let start = (self.turn % units.len() as u64) as usize;
-            units.rotate_left(start);
-            // A cold pass has no cache of finished children. When the metadata
-            // cap binds, try recent files first, never using a time to admit
-            // a row. Later passes rotate even if those files keep changing.
-            if needs_metadata && self.turn == 1 && units.len() > budget.files_left {
-                units.sort_by_key(|unit| std::cmp::Reverse(unit.stamp().map(|(_, time)| time)));
-            }
             let bytes = cap.unwrap_or(budget.remaining);
             let mut group = budget.part(bytes);
-            let mut units = units.into_iter().peekable();
-            while units.peek().is_some() {
-                let mut readers = self.readers(root, &mut units, &mut group, &mut tally, out);
-                // A new stream starts with no cursor. Let short reads return
-                // their unused bytes before a long one gets its share. On
-                // later scans file size says little about what is left.
-                if self.turn == 1 && readers.len() > 1 {
-                    readers.sort_by_cached_key(Reader::opening_bytes);
-                }
-                // While metadata reads remain, leave half for the next batch.
-                let more = group.files_left > 0 && units.peek().is_some();
-                let reserve = if more { group.remaining / 2 } else { 0 };
-                let count = readers.len();
-                for (index, reader) in readers.into_iter().enumerate() {
-                    let given = (group.remaining - reserve) / (count - index);
-                    let mut share = group.part(given);
-                    match reader {
+            let mut units = VecDeque::from(units);
+            while !units.is_empty() {
+                let readers = self.readers(root, &mut units, &mut group, &mut tally, out);
+                let pending = units
+                    .iter()
+                    .filter(|unit| unit.needs_read())
+                    .take(group.files_left)
+                    .map(Unit::read_len)
+                    .sum();
+                share_bytes(
+                    readers,
+                    first,
+                    &mut group,
+                    pending,
+                    |reader, share| match reader {
                         Reader::Native(child) => {
                             if let Some(candidate) =
-                                self.native_child(home, root, child, &mut share, out)
+                                self.native_child(home, root, child, share, out)
                             {
                                 candidates.push(candidate);
                             }
                         }
                         Reader::Run(run) => {
-                            self.run_unit(home, root, run, &mut share, &mut tally, out, candidates);
+                            self.run_unit(home, root, run, share, &mut tally, out, candidates);
                         }
-                    }
-                    group.settle(given, share);
-                }
+                    },
+                );
             }
             budget.settle(bytes, group);
         }
@@ -2023,20 +2029,21 @@ impl ClaudeCollector {
         if summary.is_none() && absent(&summary_path) != Some(true) {
             return;
         }
-        let mut open: Vec<_> = journal
+        // Only a complete journal tells us which member logs to budget.
+        let first = self.turn == 1;
+        let competing = first && journal.open.len() > 1;
+        let mut members: Vec<_> = journal
             .open
             .into_iter()
             .filter(|((_, id), _)| safe_id(id))
-            .map(|((_, id), event)| (id, event))
+            .map(|((_, id), event)| {
+                let bytes = StreamKind::Transcript
+                    .demand(competing, || dir.join(format!("agent-{id}.jsonl")));
+                (bytes, (id, event))
+            })
             .collect();
-        open.sort_by(|a, b| a.0.cmp(&b.0));
-        // Each open member gets an equal part of what is left of the share,
-        // so each gets a recent transcript sample for model and context.
-        let mut left = open.len();
-        for (id, event) in open {
-            let given = budget.remaining / left;
-            let mut share = budget.part(given);
-            left -= 1;
+        members.sort_by(|(_, (a, _)), (_, (b, _))| a.cmp(b));
+        share_bytes(members, first, budget, 0, |(id, event), share| {
             let candidate = self.member(
                 home,
                 root,
@@ -2046,16 +2053,15 @@ impl ClaudeCollector {
                 id,
                 event,
                 generation,
-                &mut share,
+                share,
                 out,
             );
-            budget.settle(given, share);
             if let Some(candidate) = candidate
                 && !candidates.iter().any(|c| c.key == candidate.key)
             {
                 candidates.push(candidate);
             }
-        }
+        });
     }
 
     /// One open member of a run, within its part of the run's share.
@@ -2246,21 +2252,61 @@ enum Reader {
 }
 
 impl Reader {
-    fn limit(&self) -> usize {
+    fn kind(&self) -> StreamKind {
         match self {
-            Self::Native(_) => STREAM_READ_BYTES,
-            Self::Run(_) => JOURNAL_READ_BYTES,
+            Self::Native(_) => StreamKind::Transcript,
+            Self::Run(_) => StreamKind::Journal,
         }
     }
 
-    /// Scheduling only. The scan opens and checks the file itself. A
-    /// workflow's open members are known only after reading its journal.
-    fn opening_bytes(&self) -> u64 {
-        let path = match self {
+    fn path(&self) -> PathBuf {
+        match self {
             Self::Native(child) => child.transcript(),
             Self::Run(run) => run.dir.join("journal.jsonl"),
+        }
+    }
+}
+
+/// Meet short opening reads first. Offer each reader the larger of an
+/// equal share and the bytes its siblings won't need. This lets a run
+/// read its members after the journal without shortening a sibling's sample
+/// when all the openings fit. After the first pass, cursors make file lengths
+/// a poor guide, so keep the rotating order and divide the remaining bytes.
+fn share_bytes<T>(
+    mut reads: Vec<(usize, T)>,
+    first: bool,
+    budget: &mut Budget,
+    pending_metadata: usize,
+    mut read: impl FnMut(T, &mut Budget),
+) {
+    if first {
+        reads.sort_by_key(|(bytes, _)| *bytes);
+    }
+    let mut needed: usize = reads.iter().map(|(bytes, _)| bytes).sum();
+    // Keep half for later candidates under pressure. When all known reads
+    // fit, holding more than the remaining metadata costs could shorten an
+    // earlier sample for no gain. Unused bytes go back to the next batch.
+    let half = budget.remaining / 2;
+    let reserve = if pending_metadata == 0 {
+        0
+    } else if first && needed + pending_metadata <= budget.remaining {
+        pending_metadata.min(half)
+    } else {
+        half
+    };
+    let count = reads.len();
+    for (i, (bytes, reader)) in reads.into_iter().enumerate() {
+        needed -= bytes;
+        let available = budget.remaining - reserve;
+        let equal = available / (count - i);
+        let given = if first {
+            equal.max(available.saturating_sub(needed))
+        } else {
+            equal
         };
-        fs::symlink_metadata(path).map_or(0, |m| m.len().min(self.limit() as u64))
+        let mut share = budget.part(given);
+        read(reader, &mut share);
+        budget.settle(given, share);
     }
 }
 
@@ -3235,11 +3281,6 @@ impl TimedRead {
     }
 }
 
-/// Whether a stream reads that much in order from its own share of a pass.
-fn fits(backlog: u64, budget: &Budget) -> bool {
-    backlog <= budget.remaining.max(MAX_RECORD + 1) as u64
-}
-
 struct HeaderReader<'a> {
     file: &'a mut File,
     budget: &'a mut TimedRead,
@@ -3601,6 +3642,43 @@ enum StreamKind {
     RootTranscript,
     Transcript,
     Journal,
+}
+
+enum ReadPlan {
+    Forward(usize),
+    Recent(usize),
+}
+
+impl StreamKind {
+    fn limit(self) -> usize {
+        match self {
+            Self::Journal => JOURNAL_READ_BYTES,
+            _ => STREAM_READ_BYTES,
+        }
+    }
+
+    /// Scheduling and the actual read must choose the same window. A
+    /// transcript longer than one record can cost *less* than a short one.
+    /// Keep a record and its newline in order even when only part of it
+    /// fits this pass. A journal always needs every byte in order.
+    fn plan(self, backlog: u64, available: usize) -> ReadPlan {
+        if matches!(self, Self::Journal) || backlog <= available.max(MAX_RECORD + 1) as u64 {
+            ReadPlan::Forward(backlog.min(available as u64) as usize)
+        } else {
+            ReadPlan::Recent(available.min(RECENT_BYTES))
+        }
+    }
+
+    /// Scheduling only. The reader opens the file and checks it again.
+    fn demand(self, estimate: bool, path: impl FnOnce() -> PathBuf) -> usize {
+        if !estimate {
+            return self.limit();
+        }
+        let len = fs::symlink_metadata(path()).map_or(0, |m| m.len());
+        match self.plan(len, self.limit()) {
+            ReadPlan::Forward(n) | ReadPlan::Recent(n) => n,
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -4158,7 +4236,12 @@ impl Stream {
             // A burst after the first reading is read in order, as far as the
             // home's allowance goes: a large tool result must not hide the
             // calls beside it.
-            if self.offset >= baseline_end && !fits(len - self.offset, budget) {
+            if self.offset >= baseline_end
+                && matches!(
+                    self.kind.plan(len - self.offset, budget.remaining),
+                    ReadPlan::Recent(_)
+                )
+            {
                 startup.history.spend(|read| {
                     let until = Some(read.deadline);
                     self.read_lines(&mut file, len, &mut read.remaining, until, out);
@@ -4375,11 +4458,11 @@ impl Stream {
                 if line.is_empty() || line.len() > MAX_RECORD {
                     continue;
                 }
-                // A child's first share can end without a single complete
-                // record. The search already has the line the sample cut.
-                // Recover its date only if it ended the opening transcript.
+                // The sample can cut the last dated record, even when it
+                // ends in complete, undated lines. Recover that record's
+                // date only in the opening transcript, never after a burst.
                 let record = if matches!(self.kind, StreamKind::Transcript)
-                    && self.baseline_end == Some(before)
+                    && self.baseline_end.is_some_and(|end| before <= end)
                     && line_start + line.len() as u64 + 1 == before
                 {
                     let record = serde_json::from_slice::<TranscriptRecord>(line).ok();
@@ -4631,18 +4714,16 @@ impl Stream {
         budget: &Budget,
         out: &mut ProviderResult,
     ) -> Option<u64> {
-        // Consume a bounded append in order. A complete valid record can be
-        // larger than the bootstrap tail, and tail validation may leave less
-        // than one record's allowance this cycle. Preserve its partial bytes
-        // across cycles instead of discarding it as an old-history backlog.
-        if fits(len.saturating_sub(self.offset), budget) {
+        let ReadPlan::Recent(span) = self
+            .kind
+            .plan(len.saturating_sub(self.offset), budget.remaining)
+        else {
             return None;
-        }
-        let span = budget.remaining.min(RECENT_BYTES) as u64;
+        };
         if span == 0 {
             return None;
         }
-        let start = len.saturating_sub(span);
+        let start = len.saturating_sub(span as u64);
         if start <= self.offset {
             return None;
         }
@@ -6115,6 +6196,71 @@ mod tests {
                 .iter()
                 .any(|a| a.kind == RowKind::WorkflowAgent)
         );
+    }
+
+    #[test]
+    fn full_records_and_tail_samples_fit_together_on_the_first_scan() {
+        let now = 1_700_000_000_000;
+        let old = now - 20 * 60_000;
+        // Eight tail samples and one shorter file read in full fit together.
+        // So do four tails, a large journal and its member's whole file.
+        for (native, members, padding, finished) in [
+            (9, 0, 0, 0),
+            (0, 9, 0, 0),
+            (8, 1, 0, 0),
+            (4, 1, 192_000, 0),
+            // The workflow and 50 large metadata records need two batches.
+            (0, 4, 0, 50),
+        ] {
+            let f = Fixture::new();
+            let dir = f.session.join("subagents");
+            if members > 0 {
+                let mut journal = format!(
+                    "{LAUNCHED}{}{}",
+                    started("done"),
+                    result("done").replace("ignored", &"x".repeat(padding))
+                );
+                let ids: Vec<_> = (0..members).map(|i| format!("k{i:04}")).collect();
+                for id in &ids {
+                    journal.push_str(&started(id));
+                }
+                let entries: Vec<_> = ids.iter().map(|id| (id.as_str(), old, old)).collect();
+                f.unsummarized("run-one", &journal, &entries);
+            }
+            for i in 0..finished {
+                fs::write(
+                    dir.join(format!("agent-z{i:04}.meta.json")),
+                    json!({"finished":true,"padding":"z".repeat(5000)}).to_string(),
+                )
+                .unwrap();
+            }
+            for i in 0..native + members {
+                let id = format!("k{i:04}");
+                let path = if i < members {
+                    dir.join("workflows/run-one")
+                } else {
+                    f.native(&id, None, old, false);
+                    dir.clone()
+                };
+                let path = path.join(format!("agent-{id}.jsonl"));
+                append(&path, &filler(old, 60_000));
+                if i > 0 {
+                    append(&path, &filler(old, 56_000));
+                }
+                append(&path, &filler(now - 1000, 3000));
+            }
+            let result = ClaudeCollector::new().collect_with(&f.home, &[f.process], &[], now);
+            let children = result.agents.iter().filter(|a| a.child_id.is_some());
+            assert_eq!(children.clone().count(), native + members);
+            for child in children {
+                assert_eq!(
+                    child.last_activity_ms,
+                    Some(now - 1000),
+                    "{native} + {members}"
+                );
+                assert_eq!(child.activity, Activity::Working);
+            }
+        }
     }
 
     #[test]
@@ -8829,25 +8975,38 @@ mod tests {
 
     #[test]
     fn a_small_first_read_inside_the_last_record_recovers_its_date() {
-        let f = Fixture::new();
-        f.native("small", None, 2000, false);
-        let path = f.session.join("subagents/agent-small.jsonl");
-        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
-        write!(file, "{}{}", filler(3000, 70_000), filler(6000, 4000)).unwrap();
-        drop(file);
-        let mut stream = Stream::new(StreamKind::Transcript);
-        let mut out = ProviderResult::default();
-        let mut startup = roomy_startup();
-        startup.history.remaining = 0;
-        let mut budget = Budget {
-            remaining: 512,
-            ..Budget::default()
-        };
-        stream.update_scoped(&path, &mut budget, &mut startup, &mut out);
-        assert_ne!(stream.data().last_at, Some(6000));
-        stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-        assert_eq!(stream.data().last_at, Some(6000));
-        assert_eq!(stream.data().first_at, Some(2000));
+        for suffix in ["", "{\"type\":\"custom-title\",\"customTitle\":\"demo\"}\n"] {
+            let f = Fixture::new();
+            f.native("small", None, 2000, false);
+            let path = f.session.join("subagents/agent-small.jsonl");
+            let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            write!(
+                file,
+                "{}{}{suffix}",
+                filler(3000, 70_000),
+                filler(6000, 4000)
+            )
+            .unwrap();
+            drop(file);
+            let mut stream = Stream::new(StreamKind::Transcript);
+            let mut out = ProviderResult::default();
+            let mut startup = roomy_startup();
+            startup.history.remaining = 0;
+            let mut budget = Budget {
+                remaining: 512,
+                ..Budget::default()
+            };
+            stream.update_scoped(&path, &mut budget, &mut startup, &mut out);
+            assert_ne!(stream.data().last_at, Some(6000));
+            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+            assert_eq!(stream.data().last_at, Some(6000));
+            assert_eq!(stream.data().first_at, Some(2000));
+            // A re-appended call from before that date is still history.
+            append(&path, &call("copy", 5000, "test-model", 100));
+            append(&path, &call("new", 7000, "test-model", 100));
+            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+            assert_eq!(stream.data().usage.output_since_start, Some(10));
+        }
     }
 
     #[test]
