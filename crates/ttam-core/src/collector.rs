@@ -604,7 +604,12 @@ impl Parked {
         if waiting == Some(last) {
             return;
         }
-        let held = paused.held_delegates.get(&last.thread);
+        // A newly verified host cannot vouch for a delegate hidden
+        // since a different host ran it.
+        let held = paused
+            .held_delegates
+            .get(&last.thread)
+            .filter(|_| waiting.is_none_or(|w| w.host == last.host));
         last.delegates
             .retain(|d| held.is_some_and(|links| links.contains(d)));
         if let Some(waiting) = waiting {

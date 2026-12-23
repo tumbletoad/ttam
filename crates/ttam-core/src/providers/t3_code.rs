@@ -197,9 +197,22 @@ impl T3Code {
         if fresh {
             self.wait_hosts
                 .retain(|lead, _| paused.held_delegates.contains_key(lead));
-            self.wait_hosts
-                .extend(paused.waiting.iter().map(|w| (w.thread.clone(), w.host)));
+            // A wait can begin between database reads. While the lead
+            // still has a row, remember where its delegates must run.
+            let leads: HashSet<_> = last.turns.iter().filter_map(|t| t.lead.as_ref()).collect();
+            if !leads.is_empty() {
+                for agent in agents.iter().filter(|a| may_be_hosted(a)) {
+                    let thread = (agent.provider, agent.conversation.session_id.clone());
+                    if leads.contains(&thread)
+                        && let Some(host) = host_of(agent.owner, processes)
+                    {
+                        self.wait_hosts.insert(thread, host);
+                    }
+                }
+            }
         }
+        self.wait_hosts
+            .extend(paused.waiting.iter().map(|w| (w.thread.clone(), w.host)));
         if unhosted {
             diagnostics.push(Diagnostic::info(
                 "t3 code",
