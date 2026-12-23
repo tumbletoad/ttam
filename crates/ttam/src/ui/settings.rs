@@ -2167,6 +2167,11 @@ mod tests {
         assert!(id.is_some());
         let pending = render(&mut state, 120, 40);
         assert!(pending.contains("Saving panes.helpers"), "{pending}");
+        let small = render(&mut state, 20, 5);
+        assert!(
+            small.contains("Saving") && small.contains("q quit"),
+            "{small}"
+        );
         assert_eq!(state.poll_save(0), InputResult::Ignored);
         assert!(!path.exists());
 
@@ -2182,6 +2187,7 @@ mod tests {
             "[panes]\nhelpers = true\n"
         );
         assert!(render(&mut state, 120, 40).contains("Saved"));
+        assert!(render(&mut state, 20, 5).contains("Saved"));
         assert_eq!(state.poll_save(0), InputResult::Ignored);
     }
 
@@ -2241,6 +2247,7 @@ mod tests {
             frame.contains("Not saved") && !frame.contains("private-dir"),
             "{frame}"
         );
+        assert!(render(&mut state, 20, 5).contains("Not saved"));
         press(&mut state, Char('s'));
         assert_eq!(state.settings.edit, Edit::Number("2.5".into()));
         assert!(status(&state).contains("private-dir"));
@@ -2261,9 +2268,11 @@ mod tests {
         );
         let dashboard = render(&mut state, 120, 40);
         assert!(dashboard.contains("Save unconfirmed"), "{dashboard}");
+        assert!(render(&mut state, 20, 5).contains("Check file"));
         assert!(!state.shown.shown(Pane::Helpers));
         press(&mut state, Char('s'));
         assert!(status(&state).contains("Check the file"));
+        assert!(render(&mut state, 20, 5).contains("Check file"));
     }
 
     #[test]
