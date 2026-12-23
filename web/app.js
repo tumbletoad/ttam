@@ -240,19 +240,23 @@ element("resources").addEventListener("click", (event) => {
 
 /** What had the focus when `/` asked for the filter, the row it was, and how far down the page was. @type {{ focus: Element | null, row: string | null, y: number } | null} */
 let filteredFrom = null;
-/** Clears the filter. Whoever was typing in it goes back to where they were. */
-function clearFilter() {
+/** Clears the filter. Whoever was typing in it goes back to where they were. @param {boolean} byKey */
+function clearFilter(byKey) {
   const typing = document.activeElement === filter || document.activeElement === filterClear;
   filter.value = "";
   render();
   const from = filteredFrom;
   filteredFrom = null;
-  if (!typing) return;
-  // A row that the filter hid is drawn anew. Whoever came by pointer, or from
-  // a row that is gone, goes on in the table.
-  const row = ids.find((id) => id === from?.row) ?? tabStop(selection, ids);
-  focusAgain(from === null || from.row !== null ? draw.row(row ?? "") : from.focus);
-  if (from !== null) scrollTo(scrollX, from.y);
+  if (typing) {
+    // A row that the filter hid is drawn anew. Whoever came by pointer, or from
+    // a row that is gone, goes on in the table.
+    const row = ids.find((id) => id === from?.row) ?? tabStop(selection, ids);
+    focusAgain(from === null || from.row !== null ? draw.row(row ?? "") : from.focus);
+    if (from !== null) scrollTo(scrollX, from.y);
+    if (from !== null && from.row === row) return;
+  }
+  // The rows that are back can push the one that the keys go on from out of view.
+  if (byKey) draw.row(rowOf(document.activeElement) ?? "")?.scrollIntoView({ block: "nearest" });
 }
 filter.addEventListener("input", () => render());
 // What it finds stands below it, where a phone's keyboard can be. A browser
@@ -261,7 +265,7 @@ filter.addEventListener("focus", () => {
   const { top } = filter.getBoundingClientRect();
   if (top < 4 || top > innerHeight / 2) pane.scrollIntoView();
 });
-filterClear.addEventListener("click", clearFilter);
+filterClear.addEventListener("click", () => clearFilter(false));
 filter.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" && event.key !== "ArrowDown") return;
   const first = tabStop(selection, ids);
@@ -278,7 +282,7 @@ document.addEventListener("keydown", (event) => {
     filter.select();
   } else if (event.key === "Escape" && (filter.value !== "" || event.target === filter)) {
     event.preventDefault();
-    clearFilter();
+    clearFilter(true);
   }
 });
 agents.addEventListener("keydown", (event) => {

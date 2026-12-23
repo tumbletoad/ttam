@@ -642,20 +642,50 @@ async function filterByKey(tab, dir) {
     const next = await evaluate(tab, FOCUSED);
     check(working === "claude-ttam-ui-scout" && below !== undefined && next === below, `the focus goes on to the next match when its row is none any more (${working}, ${next})`);
   });
-  await press(tab, "/");
-  await type("scout working");
-  await press(tab, "Enter");
+  const onlyMatch = async () => {
+    await press(tab, "/");
+    await type("scout working");
+    await press(tab, "Enter");
+  };
+  for (const keys of [["Escape"], ["/", "Escape"]]) {
+    await onlyMatch();
+    await rewritten(tab, idles, async () => {
+      const none = await evaluate(tab, state);
+      for (const key of keys) await press(tab, key);
+      const back = await evaluate(tab, FOCUSED);
+      await press(tab, "ArrowDown");
+      const next = await evaluate(tab, FOCUSED);
+      check(none === " | scout working | 0 of 17 | 0 | 0" && back === working && next !== null && next !== back, `${keys.join(" ")}: the keys go on from the only match once it is none any more (${none}, ${back}, ${next})`);
+    });
+  }
+  await onlyMatch();
+  await evaluate(tab, `document.getElementById("help-head").focus()`);
   await rewritten(tab, idles, async () => {
     const none = await evaluate(tab, state);
-    await press(tab, "Escape");
-    const back = await evaluate(tab, FOCUSED);
-    await press(tab, "ArrowDown");
-    const next = await evaluate(tab, FOCUSED);
-    check(none === " | scout working | 0 of 17 | 0 | 0" && back === working && next !== null && next !== back, `the keys go on from the only match once it is none any more (${none}, ${back}, ${next})`);
+    check(none === "help-head | scout working | 0 of 17 | 0 | 0", `another pane keeps the focus when the only match goes (${none})`);
   });
+  const again = await evaluate(tab, state);
+  check(again === "help-head | scout working | 1 of 17 + 2 parents | 3 | 1", `and when it is back (${again})`);
+  await press(tab, "Escape");
   await click(tab, "#filter");
   await press(tab, "Escape");
   check((await evaluate(tab, state)).endsWith(" |  |  | 17 | 1") && (await evaluate(tab, FOCUSED)) !== null, "Escape after a click into the filter goes to a row");
+  for (const [width, height] of [[1366, 768], [320, 640]]) {
+    await resize(tab, width, height);
+    await evaluate(tab, `window.scrollTo(0, 0)`);
+    await press(tab, "/");
+    await type("antigravity");
+    for (const key of ["Enter", "ArrowDown", "ArrowDown"]) await press(tab, key);
+    const inView = `(() => { const row = document.activeElement, { top, bottom } = row.getBoundingClientRect(); return top > -1 && bottom < innerHeight + 1 ? row.dataset.rowId : null; })()`;
+    const found = await evaluate(tab, inView);
+    await press(tab, "Escape");
+    const back = await evaluate(tab, inView);
+    check(back !== null && back === found, `${width}px: a match far down stays in view when Escape brings the other rows back (${found}, ${back})`);
+    await evaluate(tab, `window.scrollTo(0, 0)`);
+    await click(tab, "#filter");
+    await press(tab, "Escape");
+    check((await evaluate(tab, inView)) === found, `${width}px: so does the row that Escape goes to after a click into the filter`);
+  }
   for (const [width, height] of [[1440, 900], [390, 844], [320, 640]]) {
     await resize(tab, width, height);
     // From the page's start, and from its end.
