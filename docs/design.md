@@ -110,8 +110,8 @@ Claude Code 2.1.330:
 - When `/clear` gives a process another session, it merges only `sessionId` and `updatedAt` into the
   registration and keeps `status` and `statusUpdatedAt`. It writes the status again, with a fresh
   `statusUpdatedAt`, when a dialog opens or closes (read in its program text, 2026-11-24).
-  Whether that date stays as it is while one dialog is open was not watched. The bell relies on it:
-  a later date on a row that waits is another question.
+  Whether that date stays as it is while one dialog is open was not watched. The bell and the
+  history rely on it to tell successive questions apart.
 - It writes a transcript's `user` record also for meta lines, local commands and their output, tool
   results and compaction summaries, so a `user` record shows no prompt.
 - It writes an `api-request` record as a request of the main thread or a subagent starts, where its

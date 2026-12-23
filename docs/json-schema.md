@@ -288,8 +288,9 @@ approval request or your answer to it. A Cursor process that resumed a chat has 
 process started, while `last_activity_ms` keeps the end of the turn before. Without a record it is
 the `captured_at_ms` of the collection in which TTAM saw that `activity` begin, and null where it
 can have begun unseen: in a row that was already there, after `unknown`, and after a minute in which
-TTAM made no collection or could not read or identify the row's home. An `activity` that ends and
-begins again between two collections goes on without a break. It is null for `unknown`.
+TTAM made no collection or could not read or identify the row's home. Without a recorded date an
+`activity` that ends and begins again between two collections goes on without a break.
+`activity_since_ms` is null for `unknown`.
 
 **`timeline`** holds stretches of `activity` and `since_ms`. Each lasts until the next one begins,
 and the last one is the row's present `activity`. The first begins where TTAM first saw the row, or
@@ -300,6 +301,13 @@ process. A later date of the provider's can only shorten such time, or place a c
 collections: it never alters what a collection read. So the last stretch can begin after
 `activity_since_ms`, where that is the start of a turn that has stopped or waited since. A row has at
 most 100 stretches: the oldest go first. The first collection of a run gives one.
+
+If two collections both see `waiting`, the provider may date the second question after
+the last collection that saw the first. With dates for both, TTAM starts another
+`waiting` stretch at the new date. If the first stretch began at that last collection,
+it keeps that one millisecond. Any remaining time in between is `unknown`. Two
+`waiting` stretches can therefore be adjacent. The second question also counts as
+entering `waiting` for `events`.
 
 **`surface`** by provider:
 
