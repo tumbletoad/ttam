@@ -4011,6 +4011,7 @@ mod tests {
     struct Handoff {
         home: tempfile::TempDir,
         db: std::path::PathBuf,
+        unread_homes: HashSet<String>,
         state: T3Code,
         history: History,
     }
@@ -4023,6 +4024,7 @@ mod tests {
             Self {
                 db: crate::providers::t3_code::tests::database(&folder),
                 home,
+                unread_homes: HashSet::new(),
                 state: T3Code::default(),
                 history: History::default(),
             }
@@ -4041,7 +4043,10 @@ mod tests {
             at_ms: u64,
         ) -> (Vec<String>, Vec<(EventKind, String, u64)>) {
             use crate::providers::t3_code::tests::process;
-            let mut held = Held::default();
+            let mut held = Held {
+                homes: self.unread_homes.clone(),
+                ..Held::default()
+            };
             if let Some(row) = unread {
                 held.processes.insert(row.owner);
                 held.read.insert(row.home_id.clone());
@@ -4172,6 +4177,46 @@ mod tests {
             handoff.pass(&all[2..], Some(&all[1]), end),
             (vec![], vec![ended])
         );
+    }
+
+    #[test]
+    fn a_broken_link_cannot_survive_a_gap_in_both_homes() {
+        let both = [
+            t3_row("lead", "lead-session", 30, RowKind::Session),
+            Agent {
+                home_id: "another".into(),
+                ..t3_row("delegate", "claude-session", 20, RowKind::Session)
+            },
+        ];
+        let end = 2 + GRACE.as_millis() as u64;
+        for interrupted in [false, true] {
+            let mut handoff = Handoff::new();
+            assert_eq!(handoff.pass(&both, None, 1), (vec![], vec![]));
+            assert_eq!(handoff.pass(&both[1..], None, 2).0.len(), 1);
+            handoff.unread_homes = both.iter().map(|row| row.home_id.clone()).collect();
+            if interrupted {
+                handoff.update(
+                    "UPDATE orchestration_v2_projection_threads SET archived_at='now' WHERE thread_id='claude'",
+                );
+            }
+            assert_eq!(handoff.pass(&[], None, 9_002), (vec![], vec![]));
+            handoff.update(
+                "UPDATE orchestration_v2_projection_threads SET archived_at=NULL WHERE thread_id='claude'",
+            );
+            // Only the lead's home comes back. An uninterrupted link can
+            // still cover the gap, a reopened one needs a visible delegate.
+            handoff.unread_homes.remove(&both[0].home_id);
+            let mut expected = Vec::new();
+            if interrupted {
+                expected.push((EventKind::Ended, both[0].id.clone(), end));
+            }
+            assert_eq!(handoff.pass(&[], None, end), (vec![], expected.clone()));
+            handoff.unread_homes.clear();
+            if interrupted {
+                expected.insert(0, (EventKind::Started, both[0].id.clone(), end + 1));
+            }
+            assert_eq!(handoff.pass(&both, None, end + 1), (vec![], expected));
+        }
     }
 
     #[test]
