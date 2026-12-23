@@ -49,8 +49,8 @@ pub trait Sessions: Send {
     ) -> Option<Verdict>;
 
     /// The processes whose home the latest [`Self::collect`] could not tell
-    /// because a home it did not read may be theirs: the rows last seen of
-    /// them are neither shown nor ended.
+    /// because a home it could not read completely may be theirs. Their
+    /// previous rows in homes still present are neither shown nor ended.
     fn withheld(&self) -> Vec<ProcessKey> {
         Vec::new()
     }
