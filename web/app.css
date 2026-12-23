@@ -829,6 +829,140 @@ summary:focus-visible {
   }
 }
 
+/* A process a line. PROCESS takes what the other columns leave, and the
+   browser cuts it. */
+#resources-pane {
+  scroll-margin-block-start: 1lh;
+  container: resources / inline-size;
+}
+
+#resources {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+#resources .cell {
+  padding: 0 0 0 2ch;
+  font-weight: normal;
+  text-align: start;
+}
+
+#resources .a-right {
+  text-align: end;
+}
+
+/* A bold label can be wider than its cells: it runs into the gap. */
+#resources [scope="col"] {
+  overflow: visible;
+}
+
+#resources button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+#resources button:hover {
+  text-decoration: underline;
+}
+
+/* A sign that the page's font lacks comes from another one, in its width. Its
+   run keeps the cells dom.js gives it: a longer bar is cut and a mark laps the
+   space after it, so that no figure moves out of its column. */
+#resources [aria-hidden] {
+  display: inline-block;
+  vertical-align: top;
+}
+
+#resources :is(.u-share, .u-recent) > [aria-hidden] {
+  overflow-x: clip;
+}
+
+#resources .u-cpu {
+  width: 6ch;
+  padding: 0;
+}
+
+#resources .u-share {
+  width: 17ch;
+}
+
+#resources .u-mem {
+  width: 8ch;
+}
+
+#resources .u-recent {
+  width: 14ch;
+}
+
+#resources .u-peak {
+  width: 10ch;
+}
+
+#resources .u-pid {
+  width: 9ch;
+}
+
+#resources .u-agents {
+  width: 16ch;
+}
+
+#resources .u-app {
+  width: 13ch;
+}
+
+/* As in the terminal, SHARE loses its bar first and then the columns go in
+   turn, so that the name keeps 17 cells, and 21 beside AGENTS. SHARE goes
+   sooner, so that a phone has more of the name. */
+@container resources (width < 116ch) {
+  #resources .u-share {
+    width: 7ch;
+  }
+
+  #resources :is(.u-of, td.u-share > [aria-hidden]:not(:last-child)) {
+    display: none;
+  }
+}
+
+@container resources (width < 106ch) {
+  #resources .u-agents {
+    display: none;
+  }
+}
+
+@container resources (width < 86ch) {
+  #resources .u-app {
+    display: none;
+  }
+}
+
+@container resources (width < 73ch) {
+  #resources .u-recent {
+    display: none;
+  }
+}
+
+@container resources (width < 59ch) {
+  #resources .u-peak {
+    display: none;
+  }
+}
+
+@container resources (width < 56ch) {
+  #resources .u-share {
+    display: none;
+  }
+}
+
+@container resources (width < 42ch) {
+  #resources .u-pid {
+    display: none;
+  }
+}
+
 /* The label takes at most 26 cells and half the card, as in the terminal;
    the detail takes the rest, and the browser cuts either. */
 #helpers {
@@ -885,9 +1019,18 @@ summary:focus-visible {
 
   /* A touch screen has no pointer to show a cut label's whole text. */
   #helpers .h-label,
-  #helpers .h-detail {
+  #helpers .h-detail,
+  .u-lines {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  /* A session can have its first prompt for a name, so it gets two lines. */
+  .u-lines {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
   }
 }
 

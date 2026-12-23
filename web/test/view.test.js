@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { clock } from "../cells.js";
 import { readSetup, readSnapshotAnswer } from "../reader.js";
+import { NOTHING } from "../selection.js";
 import { present } from "../view.js";
 import { SETUP, START_MS, snapshotBody } from "./fakes.js";
 
@@ -107,6 +108,13 @@ test("every pane shows, HELPERS and COVERAGE too", () => {
   assert.ok(held.snapshot.helpers.length > 0, "the demo has helpers");
   const shown = present({ state: "live", line: held, setup: setup(), now_ms: START_MS }, UTC);
   assert.ok(shown.pane !== null && shown.plan !== null && shown.events !== null && shown.helpers !== null && shown.coverage !== null);
+});
+
+test("a closed list has its sums and no lines to keep up", () => {
+  const held = line({ captured_at_ms: START_MS });
+  const resources = (/** @type {boolean} */ open) => present({ state: "live", line: held, setup: setup(), now_ms: START_MS }, UTC, NOTHING, false, { resources: open }).resources;
+  assert.deepEqual(resources(false), { ...resources(true), rows: [] });
+  assert.equal(resources(true)?.rows.length, 15);
 });
 
 test("what the pass waits for shows in the status, also before a snapshot, and in the bar in place of the clock", () => {

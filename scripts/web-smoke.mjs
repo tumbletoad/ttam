@@ -796,7 +796,7 @@ const BRANCHES = `(() => {
   });
 })()`;
 
-/** PLAN at a desktop's and a phone's width; the page with the longest values, an unusable sign-in, the wrapped bar, a reordered refresh, and TIMELINE, PAUSES and HELPERS on a phone; shots with `dir`. */
+/** PLAN at a desktop's and a phone's width; the page with the longest values, an unusable sign-in, the wrapped bar, a reordered refresh, and TIMELINE, PAUSES, RESOURCES and HELPERS on a phone; shots with `dir`. */
 async function changed(tab, dir) {
   const wrong = (/** @type {{ wrong: string }[]} */ found) => found.map((b) => b.wrong && `; ${b.wrong}`).join("");
   for (const [width, height] of [
@@ -984,6 +984,49 @@ async function changed(tab, dir) {
   const listed = await evaluate(tab, `document.querySelectorAll("#pauses tr").length`);
   check((await evaluate(tab, pauses)) && listed > 1, `a click opens PAUSES with its rows (${listed} lines)`);
   await click(tab, "#pauses-head");
+
+  // RESOURCES sums its processes up while it is closed. Open, it has the
+  // columns that there is room for and cuts none but a name, also with signs
+  // half a cell wider than the page's font has them, as another font may draw
+  // them. A button in its first line sorts it and keeps the focus.
+  const uses = `document.getElementById("resources").checkVisibility()`;
+  const sums = await evaluate(tab, `document.getElementById("resources-head").textContent`);
+  check(!(await evaluate(tab, uses)) && sums.startsWith("all 10 hosts + 5 helpers · CPU "), `RESOURCES is closed and says what the processes use together (${sums})`);
+  await press(tab, "R");
+  check((await evaluate(tab, uses)) && (await evaluate(tab, `document.activeElement.id`)) === "resources-head", "R opens RESOURCES with the focus on it");
+  const sorted = `[document.querySelector("#resources [aria-sort]").textContent, document.querySelector("#resources .u-pid:not(th)").textContent, document.activeElement.textContent].join(" ")`;
+  await click(tab, `#resources [data-order="mem"]`);
+  const byMemory = await evaluate(tab, sorted);
+  await press(tab, "Escape");
+  check(byMemory === "MEM↓ 41230 MEM↓" && !(await evaluate(tab, uses)), `MEM sorts it and keeps the focus, and Escape closes it (${byMemory})`);
+  await press(tab, "R");
+  for (const [width, height, columns, cells] of /** @type {const} */ ([
+    [1440, 900, "cpu mem share recent peak pid agents app name", 21],
+    [820, 1180, "cpu mem share recent peak pid app name", 17],
+    [390, 844, "cpu mem pid name", 22],
+    [320, 640, "cpu mem name", 17],
+  ])) {
+    await resize(tab, width, height);
+    const shown = await evaluate(tab, `(() => {
+      const [sheet] = document.styleSheets;
+      const wider = sheet.insertRule("#resources [aria-hidden] { letter-spacing: 0.5ch }", sheet.cssRules.length);
+      const [head, ...rows] = [...document.querySelectorAll("#resources tr")].map((row) => [...row.children].filter((cell) => cell.checkVisibility()));
+      const id = (cell) => cell.classList[1].slice(2);
+      const cut = [head, ...rows].flat().filter((cell) => id(cell) !== "name" && cell.scrollWidth > cell.clientWidth + (cell.scope === "col" ? ${CELL} : 1)).map((cell) => cell.textContent);
+      const moved = [...document.querySelectorAll("#resources [aria-hidden]")].filter((run) => run.checkVisibility() && Math.abs(run.getBoundingClientRect().width / ${CELL} - parseFloat(run.style.width)) > 0.1).map((run) => run.textContent);
+      sheet.deleteRule(wider);
+      return { columns: head.map(id).join(" "), rows: rows.length, same: rows.every((row) => row.length === head.length), cut: [...cut, ...moved], name: head.at(-1).getBoundingClientRect().width / ${CELL} };
+    })()`);
+    check(shown.columns === columns && shown.rows === 15 && shown.same, `${width}px: RESOURCES has the columns there is room for (${shown.columns}; ${shown.rows} rows)`);
+    check(shown.cut.length === 0 && shown.name >= cells + 2, `${width}px: RESOURCES cuts none but a name, which has ${cells} cells (${shown.cut.join(", ")}; ${shown.name.toFixed(1)} with the gap)`);
+    if (dir !== undefined) {
+      await evaluate(tab, `document.getElementById("resources-pane").scrollIntoView()`);
+      await capture(tab, join(dir, `web-dark-${width}x${height}-resources.png`));
+      await evaluate(tab, `window.scrollTo(0, 0)`);
+    }
+  }
+  await resize(tab, 390, 844);
+  await press(tab, "R");
 
   const cut = await evaluate(tab, `[...document.querySelectorAll("#helpers td")].filter((c) => c.scrollWidth > c.clientWidth + 1).length`);
   check(cut === 0, `390px: HELPERS wraps its labels and details rather than cut them (${cut} cut)`);
