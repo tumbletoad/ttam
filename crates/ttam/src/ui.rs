@@ -11301,6 +11301,32 @@ mod tests {
         assert!(!usage(&s).contains("limited:"), "{}", usage(&s));
     }
 
+    /// Rounding makes no running limit's time read as none or all of it.
+    #[test]
+    fn a_running_limit_has_some_of_its_time_behind_it_and_some_left() {
+        const WEEK: u64 = 10_080 * 60_000;
+        // Half a percent of the week, where the rounding turns.
+        const HALF: u64 = WEEK / 200;
+        for (left, said) in [
+            (WEEK, "under 1%"),
+            (WEEK - HALF, "under 1%"),
+            (WEEK - HALF - 1, "1%"),
+            (HALF + 1, "99%"),
+            (HALF, "over 99%"),
+            (60_000, "over 99%"),
+        ] {
+            let mut s = demo();
+            let week = &mut s.account_usage[0].windows[1];
+            week.observed_at_ms = NOW;
+            week.resets_at_ms = Some(NOW + left);
+            let mut state = UiState::new();
+            key(&mut state, &s, KeyCode::Char('U'));
+            let t = text(&render(&s, &mut state, 100, 40));
+            let line = format!("36.0% used, {said} of the time passed · resets in");
+            assert!(t.contains(&line), "{left}: {t}");
+        }
+    }
+
     #[test]
     fn reports_keep_a_newer_account_limit_after_an_older_window_resets() {
         const MIN: u64 = 60_000;

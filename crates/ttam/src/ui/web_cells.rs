@@ -1167,6 +1167,14 @@ fn resolved() -> Snapshot {
     stopped.windows[1].limited = Some("weekly_limit".into());
     let mut edge = codex("edge", Some(0), 50.0);
     edge.windows[1].resets_at_ms = ahead(55 * 10_080 * MIN / 100);
+    // Five hours just begun and a week about to reset, each with half a
+    // percent of its time behind or before it, and a millisecond more.
+    let ends = |label, more| {
+        let mut ends = codex(label, Some(0), 20.0);
+        ends.windows[0].resets_at_ms = ahead(300 * MIN - 300 * MIN / 200 - more);
+        ends.windows[1].resets_at_ms = ahead(10_080 * MIN / 200 + more);
+        ends
+    };
     let mut own = codex("own", Some(MIN), 90.0);
     own.status.limited = Some("spend_cap".into());
     own.status.credits = Some(ttam_core::model::Credits {
@@ -1241,6 +1249,8 @@ fn resolved() -> Snapshot {
         family,
         stopped,
         edge,
+        ends("ends", 0),
+        ends("inner", 1),
         own,
         repeated,
         policy,

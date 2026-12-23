@@ -620,6 +620,16 @@ pub(super) fn passed(window: &UsageWindow) -> Option<f64> {
     (length > 0 && left <= length).then(|| (length - left) as f64 / length as f64)
 }
 
+/// A share of the time as `U` says it, in whole percent. Rounding never
+/// makes it none or all of the time while the window runs.
+fn whole_share(share: f64) -> String {
+    match format!("{:.0}", share * 100.0).as_str() {
+        "0" => "under 1%".into(),
+        "100" => "over 99%".into(),
+        percent => format!("{percent}%"),
+    }
+}
+
 /// When a window runs out, if its use goes on at its average rate since the
 /// window began. A rate says nothing in a window's first tenth, and running
 /// out in its last tenth is no news. `None` too while a limit keeps the
@@ -1166,7 +1176,7 @@ pub(super) fn account_details(joint: &Account<'_>, at_ms: u64, t: Theme) -> Vec<
             (WindowState::Used(pct, Some(left)), Some(w)) => {
                 let mut text = format!("{pct:.1}% used");
                 if let Some(passed) = passed(w) {
-                    text.push_str(&format!(", {:.0}% of the time passed", passed * 100.0));
+                    text.push_str(&format!(", {} of the time passed", whole_share(passed)));
                 }
                 text.push_str(&format!(
                     " · resets in {} ({})",
