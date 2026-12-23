@@ -1,13 +1,20 @@
 //! What PROJECT says: a session's folder, and beside it the Git branch.
 
-use super::*;
+use super::{
+    ViewContext,
+    text::{
+        Seg, clean, cut_middle, cut_path, project_of, seg, short_path, take_width_end, truncate, tw,
+    },
+};
+use ratatui::style::Style;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Bound,
 };
+use ttam_core::model::Agent;
 
 /// The cells for a folder's name or a branch that is not whole. PROJECT has
-/// them for both in its [`columns::PROJECT_MAX`].
+/// them for both in its [`super::columns::PROJECT_MAX`].
 const PART_MIN: usize = 9;
 
 /// The folders of a table's rows, and the repositories of those that are
@@ -27,7 +34,7 @@ pub(super) struct Folders {
 
 #[derive(Clone, Debug, Default)]
 struct Folder {
-    /// Its path made [`plain`].
+    /// Its path made [`plain()`].
     path: String,
     /// PROJECT names it, rather than the repository it is of.
     named: bool,
@@ -238,7 +245,7 @@ fn plain(path: &str) -> String {
     path
 }
 
-/// The parts of a [`plain`] path from its last one on, each with a `/`.
+/// The parts of a [`plain()`] path from its last one on, each with a `/`.
 fn from_end(path: &str) -> String {
     let path = plain(path);
     path.rsplit('/').flat_map(|part| [part, "/"]).collect()

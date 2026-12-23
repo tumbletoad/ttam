@@ -28,6 +28,8 @@ import { STRIPS, axis } from "./timeline.js";
 const CUT = new Set(["surface", "agent", "project", "model", "last"]);
 /** The terminal's mark of a value it does not know. */
 const UNKNOWN = /^\s*[—?]\s*$/u;
+/** The signs of lines, meters and sparklines: box drawing and block elements. */
+const LINES = /[\u2500-\u259f]/u;
 /** What a limit line's mark says to a screen reader. @type {Readonly<Partial<Record<string, string>>>} */
 const MARKS = { "✗ ": "reached", "○ ": "read earlier" };
 
@@ -140,14 +142,19 @@ export function createDom(doc, at) {
     if (role !== undefined) node.setAttribute("role", role);
     return node;
   };
+  /** Signs that no screen reader says. app.css keeps them to their cells in any font. @param {HTMLElement} node @param {string} text */
+  const signs = (node, text) => {
+    node.setAttribute("aria-hidden", "true");
+    node.className = `${node.className} drawn${LINES.test(text) ? " bar" : ""}`.trim();
+    node.style.width = `${text.length}ch`;
+    node.textContent = text;
+    return node;
+  };
   /** A mark that a screen reader says as `spoken`. @param {HTMLElement} node @param {string} text @param {string} spoken */
   const speak = (node, text, spoken) => {
-    const mark = doc.createElement("span");
-    mark.setAttribute("aria-hidden", "true");
-    mark.textContent = text;
     const word = element("span", "visually-hidden");
     word.textContent = spoken;
-    node.replaceChildren(mark, word);
+    node.replaceChildren(signs(doc.createElement("span"), text), word);
     return node;
   };
   /** @param {Seg} seg @param {string} [spoken] What a screen reader says in place of the text. */
@@ -163,9 +170,9 @@ export function createDom(doc, at) {
     if (spoken !== undefined) return speak(node, text, spoken);
     // Meters, sparklines and lines: the numbers and the rows' order say it.
     // So does the word after a state's mark in HELP.
-    if (flags.includes("drawn")) node.setAttribute("aria-hidden", "true");
+    if (flags.includes("drawn")) return signs(node, text);
     // A screen reader says what the mark means.
-    else if (role === "shade" && UNKNOWN.test(text)) return speak(node, text, "unknown");
+    if (role === "shade" && UNKNOWN.test(text)) return speak(node, text, "unknown");
     node.textContent = text;
     return node;
   };
@@ -761,20 +768,12 @@ export function createDom(doc, at) {
         row(
           columns.map(({ id, align }, index) => {
             const segs = cells[index] ?? [];
-            const node = element(id === "name" ? "th" : "td", `cell u-${id} a-${align}`);
-            if (id === "name") {
-              node.setAttribute("scope", "row");
-              node.replaceChildren(holding("span", "u-lines", segs));
-              // The browser cuts a long name: the title keeps it whole.
-              node.title = textOf(whole);
-              return node;
-            }
-            for (const seg of segs) {
-              const part = span(seg);
-              // app.css keeps a drawn run to its cells in any font.
-              if (seg.slice(2).includes("drawn")) part.style.width = `${seg[0].length}ch`;
-              node.append(part);
-            }
+            if (id !== "name") return holding("td", `cell u-${id} a-${align}`, segs);
+            const node = element("th", `cell u-${id} a-${align}`);
+            node.setAttribute("scope", "row");
+            node.replaceChildren(holding("span", "u-lines", segs));
+            // The browser cuts a long name: the title keeps it whole.
+            node.title = textOf(whole);
             return node;
           }),
         ),

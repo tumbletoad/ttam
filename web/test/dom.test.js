@@ -295,7 +295,7 @@ test("the table reads as the terminal's: header, group lines and rows in order",
   const role = scout?.children[0]?.children[1];
   assert.deepEqual([role?.className, role?.textContent], ["r-green italic soft", " working"]);
   const spark = cellIn(byRowId(at.agents).get("claude-ttam-ui"), "cpu")?.children[0];
-  assert.deepEqual([spark?.className, spark?.dataset["provider"]], ["r-provider", "claude"]);
+  assert.deepEqual([spark?.className.split(" ")[0], spark?.dataset["provider"]], ["r-provider", "claude"]);
 });
 
 test("a group's heading carries its whole text as its title, and its host label follows the host's PID", () => {
@@ -318,7 +318,7 @@ test("an unknown value's mark is spoken as unknown, and a drawn meter is not spo
   assert.deepEqual(
     unknown?.children.map((c) => [c.className, c.attributes["aria-hidden"], c.textContent]),
     [
-      ["", "true", "          —"],
+      ["drawn", "true", "          —"],
       ["visually-hidden", undefined, "unknown"],
     ],
   );
@@ -684,6 +684,18 @@ test("EVENTS lists newest first, and each COVERAGE mark says its severity", () =
       ["○", "note"],
     ],
   );
+});
+
+test("each run of a TIMELINE strip has its cells in any font", () => {
+  const { at, show } = page();
+  show(START_MS);
+  const strips = at.timeline.children.filter((row) => row.className === "t-row").map((row) => row.children[1]?.children[0]);
+  assert.equal(strips.length, 17);
+  for (const strip of strips) {
+    assert.deepEqual(strip?.children.map((form) => [form.className, form.textContent.length]), [["long", 100], ["full", 60], ["short", 20]]);
+    const runs = strip?.children.flatMap((form) => form.children) ?? [];
+    for (const run of runs) assert.equal(run.style["width"], run.textContent.trim() === "" ? undefined : `${run.textContent.length}ch`);
+  }
 });
 
 test("PAUSES names its columns and each pause's agent, and an answer keeps the lines that say the same", () => {

@@ -1073,4 +1073,4 @@ The golden frames in `crates/ttam/tests/fixtures/frames/` are the visual referen
 table outranks every card, and cards never take a fixed share of the screen. Narrow and short
 layouts drop whole columns, cards and summary items in a defined order, never by accident. Unknown
 looks unknown: `—` or `?` in the same slot, never a guessed number. Greys dominate; colour marks
-values (`crates/ttam/src/ui.rs`).
+values (`crates/ttam/src/ui/theme.rs`).

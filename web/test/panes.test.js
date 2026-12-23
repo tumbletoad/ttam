@@ -1,6 +1,6 @@
 // The page's panes against the terminal: for each case of cells.json PLAN's
 // blocks, DETAILS of every row, TIMELINE, PAUSES, RESOURCES, and EVENTS, HELPERS and COVERAGE,
-// as crates/ttam/src/ui.rs writes them.
+// as the terminal view writes them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentsPane } from "../agents.js";

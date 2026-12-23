@@ -1,8 +1,27 @@
 //! Pauses in the last hour. A strip can hide a short pause and the
 //! WAITED total cannot distinguish one long wait from several short ones.
 
-use super::{project::Folders, *};
-use ttam_core::model::Stretch;
+use super::{
+    ViewContext,
+    dashboard::{card_title, compact_layout, panel_body},
+    panels::{
+        ScrollTitle, draw_scroll_panel, panel_area, panel_rects, panel_table_width, scroll_area,
+    },
+    project::Folders,
+    session::{header_rows, panel_split},
+    state::{PanelScroll, Scroll, UiState, page_step},
+    table::Window,
+    text::{Align, Seg, clean, cut_middle, fit, plural, put_line, seg, state_age, tw, width_of},
+    theme::{Role, Theme},
+    timeline,
+    view::{Row, Shown, View, matching_agent},
+};
+use ratatui::{
+    buffer::Buffer,
+    layout::{Rect, Size},
+    text::{Line, Span},
+};
+use ttam_core::model::{Activity, Agent, Snapshot, Stretch};
 
 struct Pause {
     index: usize,
@@ -150,9 +169,9 @@ impl Waiting {
         let line = |one: &'static str, two: &'static str, cells| {
             Line::from(vec![
                 Span::styled(one, t.s(Role::Dim)),
-                Span::styled(elapsed(self.any, cells), t.s(Role::Yellow)),
+                Span::styled(timeline::elapsed(self.any, cells), t.s(Role::Yellow)),
                 Span::styled(two, t.s(Role::Dim)),
-                Span::styled(elapsed(self.together, cells), t.s(Role::Yellow)),
+                Span::styled(timeline::elapsed(self.together, cells), t.s(Role::Yellow)),
             ])
         };
         [
@@ -508,23 +527,6 @@ impl Heading {
     }
 }
 
-fn elapsed(ms: u64, width: usize) -> String {
-    let seconds = ms / 1_000;
-    match seconds {
-        0 if ms > 0 => "<1s".into(),
-        60..3600 if !seconds.is_multiple_of(60) => {
-            // In a five-cell column, 59m59 follows the table's 3h57.
-            let unit = if width == 5 && seconds >= 600 {
-                ""
-            } else {
-                "s"
-            };
-            format!("{}m{:02}{unit}", seconds / 60, seconds % 60)
-        }
-        _ => state_age(ms),
-    }
-}
-
 #[derive(Clone, Copy)]
 enum Field {
     Time,
@@ -659,7 +661,7 @@ impl Pause {
         let provider = t.provider_detail(agent.provider);
         let kind = Shown::from(self.stretch.activity);
         let cell = match field {
-            Field::Time => seg(elapsed(self.duration, width), t.bold(kind.role())),
+            Field::Time => seg(timeline::elapsed(self.duration, width), t.bold(kind.role())),
             Field::Kind if width == 1 => seg(kind.glyph(), t.s(kind.role())),
             Field::Kind => seg(
                 format!("{} {}", kind.glyph(), kind.label()),
