@@ -383,7 +383,9 @@ The provider's records say when the tokens were written, however late a pass rea
 record without a time, or a Codex session that recorded more between two passes than TTAM reads
 back, leaves a time in which nobody can place them. They count while all of that time is in the
 hour. After that the hour of every row begins at its end, and `output_counted_since_ms` says so.
-Such times of several sessions that overlap are one.
+Such times of several sessions that overlap are one. When a Claude Code session recorded more
+between two passes than TTAM reads back, it is not known how many tokens were skipped, so the hour
+of every row begins at the later pass at once.
 
 ### Helper
 
