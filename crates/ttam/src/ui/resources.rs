@@ -310,12 +310,8 @@ impl Table {
                     return vec![seg("—", t.s(Role::Shade))];
                 };
                 let fraction = amount / total;
-                let n = (fraction * 100.0).round() as u32;
-                let label = match n {
-                    0 if fraction > 0.0 => "<1%".into(),
-                    100 if fraction < 1.0 => ">99%".into(),
-                    _ => format!("{n}%"),
-                };
+                let rounded = (fraction * 100.0).round() as u128;
+                let label = whole_percent(rounded, fraction > 0.0 && fraction < 1.0);
                 let mut share = if width > 5 {
                     meter_in(fraction, width - 5, Role::Accent, t)
                 } else {

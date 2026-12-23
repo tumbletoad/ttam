@@ -3114,6 +3114,15 @@ enum ContextForm {
     Full,
 }
 
+/// The original reading decides whether a rounded endpoint is exact.
+fn whole_percent(rounded: u128, partial: bool) -> String {
+    match rounded {
+        0 if partial => "<1%".into(),
+        100 if partial => ">99%".into(),
+        _ => format!("{rounded}%"),
+    }
+}
+
 fn context_share(used: u64, capacity: u64, form: ContextForm) -> String {
     // Round the ratio once, ties to even. For example, 109/200 * 100
     // in floating point lies just above 54.5, while 109 * 100/200 is exact.
@@ -3124,11 +3133,9 @@ fn context_share(used: u64, capacity: u64, form: ContextForm) -> String {
     let rounded = whole + u128::from(twice > window || (twice == window && whole % 2 == 1));
     let cell = matches!(form, ContextForm::Cell);
     match rounded {
-        0 if used > 0 => "<1%".into(),
-        100 if used < capacity => ">99%".into(),
         100 if used > capacity => if cell { ">1×" } else { ">100%" }.into(),
         1000.. if cell => ">9×".into(),
-        percent => format!("{percent}%"),
+        _ => whole_percent(rounded, used > 0 && used < capacity),
     }
 }
 
@@ -8626,6 +8633,15 @@ pub mod export {
         snapshot
     }
 
+    pub(super) fn with_fractional_usage(mut demo: Snapshot) -> Snapshot {
+        let windows = &mut demo.account_usage[0].windows;
+        windows[0].used_percent = 0.01;
+        windows[1].used_percent = 99.99;
+        windows[2].used_percent = 99.99;
+        windows[2].resets_at_ms = None;
+        demo
+    }
+
     /// The standard review set, frozen at [`ttam_core::demo::FROZEN_NOW_MS`].
     pub fn scenarios() -> Vec<Scenario> {
         use KeyCode::*;
@@ -8739,6 +8755,14 @@ pub mod export {
         for (w, h) in [(100, 30), (120, 40), (240, 60)] {
             out.push(Scenario::new(format!("dark-{w}x{h}"), demo.clone(), w, h).review());
         }
+        let partial = with_fractional_usage(demo.clone());
+        out.push(Scenario::new("dark-60x20-partial", partial.clone(), 60, 20).review());
+        out.push(Scenario::new("dark-160x50-partial", partial.clone(), 160, 50).review());
+        out.push(
+            Scenario::new("dark-100x32-partial-usage", partial, 100, 32)
+                .with(vec![Step::Key(Char('U'))])
+                .review(),
+        );
         // PLAN with every state of a reading, two homes of one account, a
         // line read before its account's, a reached limit and an account's
         // own; and a scope far longer than a block.
@@ -12522,6 +12546,31 @@ mod tests {
     }
 
     #[test]
+    fn fractional_usage_stays_distinct_from_empty_and_full_in_the_terminal() {
+        let s = export::with_fractional_usage(demo());
+        for width in [60, 120] {
+            let group = group_line(&s, width, "CLAUDE CODE");
+            assert!(group.contains("week >99%"), "{group}");
+        }
+        let plan = plan_pane(&s, 120).join("\n");
+        assert!(plan.contains("<1%") && plan.contains(">99%"), "{plan}");
+        let mut state = UiState::new();
+        key(&mut state, &s, KeyCode::Char('U'));
+        let details = text(&render(&s, &mut state, 120, 40));
+        assert!(details.contains("<0.1% used"), "{details}");
+        assert_eq!(details.matches(">99.9% used").count(), 2, "{details}");
+    }
+
+    #[test]
+    fn fractional_usage_in_both_reports_matches_the_detailed_view() {
+        let s = export::with_fractional_usage(demo());
+        for report in [format_once(&s), usage_text(&s, NOW)] {
+            assert!(report.contains("5h        <0.1% used"), "{report}");
+            assert_eq!(report.matches(">99.9% used").count(), 2, "{report}");
+        }
+    }
+
+    #[test]
     fn an_account_without_a_reading_says_why_in_the_details() {
         let s = ttam_core::demo::with_providers_at(NOW);
         let mut state = UiState::new();
@@ -12696,11 +12745,12 @@ mod tests {
     #[test]
     fn a_small_use_of_the_last_hour_is_some_and_a_large_one_not_all() {
         for (used, earlier, said) in [
+            (0.01, 0.0, "<0.1% used, under 0.1%"),
             (20.0, 20.0, "20.0% used, +0.0%"),
             (20.01, 20.0, "20.0% used, under 0.1%"),
             (20.06, 20.0, "20.1% used, +0.1%"),
             (99.94, 0.0, "99.9% used, +99.9%"),
-            (99.99, 0.0, "used, over 99.9%"),
+            (99.99, 0.0, ">99.9% used, over 99.9%"),
             (100.0, 0.0, "100.0% used, +100.0%"),
             // What floating point adds is no use.
             (0.1 + 0.2, 0.3, "0.3% used, +0.0%"),
