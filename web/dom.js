@@ -872,7 +872,7 @@ export function createDom(doc, at) {
             return node;
           }),
         );
-      children.unshift({ key: "head", said: JSON.stringify([order, showing !== null]), make });
+      children.unshift({ key: "head", said: JSON.stringify([order, columns]), make });
       if (showing) {
         const back = () => {
           const caption = element("caption", "list-trail");
