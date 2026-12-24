@@ -1,8 +1,14 @@
-use super::super::{Root, fixtures::*, rows::root_agent, writer_rank};
+use super::super::{
+    fixtures::*,
+    roots::{Root, writer_rank},
+    rows::root_agent,
+};
 use super::*;
-use crate::model::{Activity, Home, ProcessInfo, VerdictStatus, now_ms};
+use crate::claude_status::StatuslineReading;
+use crate::model::{Activity, Home, ProcessInfo, ProviderResult, Verdict, VerdictStatus, now_ms};
 use crate::platform::PidDomain;
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -45,7 +51,18 @@ fn shared_conversation_has_one_writer_and_one_set_of_children() {
     newest.key.started += 1;
     newest.started_at_ms = 1500;
     let mut collector = ClaudeCollector::new();
-    let result = collector.collect(&f.home, &[f.process.clone(), newest.clone()]);
+    let window = StatuslineReading {
+        session_id: SESSION.into(),
+        written_at_ms: 2000,
+        context_capacity: Some(200_000),
+        windows: Vec::new(),
+    };
+    let result = collector.collect_with(
+        &f.home,
+        &[f.process.clone(), newest.clone()],
+        &[window],
+        now_ms(),
+    );
     assert_eq!(result.agents.len(), 3);
     let shared = result
         .agents
@@ -54,6 +71,11 @@ fn shared_conversation_has_one_writer_and_one_set_of_children() {
         .unwrap();
     assert_eq!(shared.shared_with, Some(newest.key));
     assert_eq!(shared.usage.input_tokens, None);
+    assert_eq!(shared.usage.context_capacity, Some(200_000));
+    let writer = format!("likely writer PID {}", newest.key.pid);
+    let mut verdicts = result.verdicts.iter();
+    let verdict = verdicts.find(|v| v.process == Some(f.process.key)).unwrap();
+    assert!(verdict.details[0].ends_with(&writer), "{verdict:?}");
     let writer = result
         .agents
         .iter()
@@ -98,6 +120,40 @@ fn shared_conversation_has_one_writer_and_one_set_of_children() {
     let result = collector.collect(&f.home, &[f.process.clone(), newest]);
     assert_eq!(result.agents.len(), 2);
     assert!(result.agents.iter().all(|a| a.parent_id.is_none()));
+}
+
+/// Each session of a home gets its part of one read budget, and they take
+/// turns at going first. More than 32 are not read.
+#[test]
+fn the_sessions_of_a_home_share_its_reads_in_turns() {
+    let f = Fixture::new();
+    let processes: Vec<_> = (1..=33)
+        .map(|n| {
+            let session = format!("{n:08}-2222-4333-8444-555555555555");
+            let process = f.other_writer(&session, n, 0);
+            let history = filler(2000, 1024).repeat(64);
+            fs::write(f.project.join(format!("{session}.jsonl")), history).unwrap();
+            process
+        })
+        .collect();
+    let mut collector = ClaudeCollector::new();
+    let passes: Vec<_> = (0..32)
+        .map(|_| collector.collect(&f.home, &processes))
+        .collect();
+    let said = |source: &ProviderResult, text| {
+        let mut said = source.diagnostics.iter();
+        said.any(|diagnostic| diagnostic.message.contains(text))
+    };
+    assert!(said(&passes[0], "512 KiB collection read budget exhausted"));
+    let mut first = BTreeSet::new();
+    for pass in &passes {
+        assert_eq!(pass.agents.len(), 32);
+        assert!(said(pass, "live root limit reached"));
+        let left_out = |v: &&Verdict| v.status == VerdictStatus::Unknown;
+        assert_eq!(pass.verdicts.iter().filter(left_out).count(), 1);
+        first.insert(&pass.agents[0].id);
+    }
+    assert_eq!(first.len(), 32);
 }
 
 #[test]
