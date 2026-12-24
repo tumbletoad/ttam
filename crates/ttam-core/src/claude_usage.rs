@@ -10,8 +10,9 @@
 //! organization. One answer holds the usage and the resets, each taken on
 //! its own ([`Halves`]).
 
-use crate::account_usage::{Stamp, claude_usage};
+use crate::account_usage::claude_usage;
 use crate::claude_sign_in::{self as saved, Fingerprint, Place, Rule, SignIn, Stamps, fingerprint};
+use crate::files::Stamp;
 use crate::http::{
     Bearer, Cancel, Client, HttpError, Limits, Method, Origin, RETRY_AFTER, Request, Response,
     Route,
@@ -1566,20 +1567,18 @@ pub(crate) mod tests {
                 } else {
                     let open = if at == At::BetweenTheReads { 1 } else { 2 };
                     let opens = std::rc::Rc::clone(&opens);
-                    crate::account_usage::tests::set_before_open(Some(Box::new(
-                        move |opened: &Path| {
-                            if opened.ends_with(CREDENTIALS_FILE) {
-                                opens.set(opens.get() + 1);
-                                if opens.get() == open {
-                                    apply();
-                                }
+                    crate::files::tests::set_before_open(Some(Box::new(move |opened: &Path| {
+                        if opened.ends_with(CREDENTIALS_FILE) {
+                            opens.set(opens.get() + 1);
+                            if opens.get() == open {
+                                apply();
                             }
-                        },
-                    )));
+                        }
+                    })));
                     reader
                 };
                 let query = reader.resets(&home.place, Account::Named(id(ACCOUNT)), &running());
-                crate::account_usage::tests::set_before_open(None);
+                crate::files::tests::set_before_open(None);
                 let failure = match change {
                     Change::Grown(_) => Failure::SignInUnreadable,
                     Change::Marker => Failure::NotReadHere(Unread::Elsewhere),
@@ -2242,14 +2241,14 @@ pub(crate) mod tests {
         // A file that changes while it is read.
         let changing = home(&valid());
         let grown = changing.dir.path().join(CREDENTIALS_FILE);
-        crate::account_usage::tests::set_before_open(Some(Box::new(move |opened: &Path| {
+        crate::files::tests::set_before_open(Some(Box::new(move |opened: &Path| {
             if opened == grown {
                 let text = std::fs::read_to_string(&grown).unwrap();
                 std::fs::write(&grown, format!("{text} ")).unwrap();
             }
         })));
         let web = web(&reader, &changing, None);
-        crate::account_usage::tests::set_before_open(None);
+        crate::files::tests::set_before_open(None);
         assert!(
             matches!(
                 web.outcome,
