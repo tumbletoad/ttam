@@ -199,7 +199,7 @@ system.
 | `load_average` | `[number, number, number]` or null | 1, 5 and 15 minute load averages on Linux; null elsewhere. |
 | `homes` | array of Home | Every home. |
 | `agents` | array of Agent | Agent rows. |
-| `ended_sessions` | array of EndedSession | Root rows that ended, and that this TTAM process last read within the hour, the one read last first, at most 100. |
+| `ended_sessions` | array of EndedSession | Rows that ended with no row above them, and that this TTAM process last read within the hour, the one read last first, at most 100. |
 | `helpers` | array of Helper | Provider processes that own no row, among them the processes of sessions with no prompt seen, and each T3 Code process with threads that wait for their delegates. |
 | `resources` | array of ResourceUsage | CPU and memory, exactly once per process that owns rows. |
 | `diagnostics` | array of Diagnostic | Coverage gaps and limits of this observation. |
@@ -406,7 +406,7 @@ row that ends leaves what it wrote to a row above it. So these and the rows of `
 
 That is not always all of it. What TTAM cannot tell of for now is in neither, such as a session
 whose home cannot be read, or a T3 Code thread that waits for its delegates without a process of its
-own. Of more than 100 that ended, the 100 that were read last are here.
+own. And TTAM keeps at most 100 rows here: past that it drops those read longest ago.
 
 | Field | Type | Notes |
 |---|---|---|
