@@ -411,6 +411,14 @@ export function createDom(doc, at) {
     });
   }
 
+  /** @param {HTMLElement} node @param {string | null} id @param {Selection} selection @param {string | null} stop */
+  function mark(node, id, selection, stop) {
+    const chosen = id !== null && id === selection.chosen;
+    setData(node, "chosen", chosen ? "" : null);
+    setAttribute(node, "aria-selected", id === null ? null : String(chosen));
+    setAttribute(node, "tabindex", id === null ? null : id === stop ? "0" : "-1");
+  }
+
   /** @param {NonNullable<Text["pane"]>} shown @param {Selection} selection @param {readonly string[]} order */
   function writePane(shown, selection, order) {
     const ids = shown.columns.map((column) => column.id);
@@ -431,12 +439,10 @@ export function createDom(doc, at) {
       setData(node, "provider", row.provider);
       if (row.kind === "agent") {
         // A row that only shows where a match belongs is not one to choose.
-        setData(node, "rowId", row.found ? row.row_id : null);
+        const id = row.found ? row.row_id : null;
+        setData(node, "rowId", id);
         setData(node, "state", row.shown);
-        const chosen = selection.chosen === row.row_id;
-        setData(node, "chosen", chosen ? "" : null);
-        setAttribute(node, "aria-selected", row.found ? String(chosen) : null);
-        setAttribute(node, "tabindex", !row.found ? null : row.row_id === stop ? "0" : "-1");
+        mark(node, id, selection, stop);
       }
       children.push({ key: row.key, said: "", make: () => node });
     }
@@ -996,6 +1002,20 @@ export function createDom(doc, at) {
       writeList("projects", text.projects, text.projects?.showing);
       writeList("resources", text.resources, text.resources?.showing);
       writeHelp(text.help);
+    },
+    /**
+     * While the rows are the same, only the old and new picks and Tab stops can change.
+     * @param {Selection} before @param {Selection} selection @param {readonly string[]} order
+     * @param {Text["details"]} details
+     */
+    select(before, selection, order, details) {
+      const stop = tabStop(selection, order);
+      for (const id of new Set([tabStop(before, order), stop, before.chosen, selection.chosen])) {
+        if (id === null) continue;
+        const node = this.row(id);
+        if (node !== null) mark(node, id, selection, stop);
+      }
+      writeDetails(details);
     },
     /** The element of an agent row, to give it the keyboard's focus. @param {string} id */
     row(id) {
