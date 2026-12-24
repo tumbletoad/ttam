@@ -21,19 +21,28 @@ use ratatui::{
     text::{Line, Span},
 };
 use std::collections::HashMap;
-use ttam_core::model::Agent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Order {
     Worked,
     Wrote,
+    Waited,
 }
 
 impl Order {
-    pub(super) fn other(self) -> Self {
+    pub(super) fn next(self) -> Self {
         match self {
             Self::Worked => Self::Wrote,
+            Self::Wrote => Self::Waited,
+            Self::Waited => Self::Worked,
+        }
+    }
+
+    pub(super) fn previous(self) -> Self {
+        match self {
+            Self::Worked => Self::Waited,
             Self::Wrote => Self::Worked,
+            Self::Waited => Self::Wrote,
         }
     }
 
@@ -41,6 +50,7 @@ impl Order {
         match self {
             Self::Worked => "WORKED",
             Self::Wrote => "WROTE",
+            Self::Waited => "WAITED",
         }
     }
 
@@ -48,22 +58,39 @@ impl Order {
         match self {
             Self::Worked => spent.worked(),
             Self::Wrote => spent.wrote,
+            Self::Waited => spent.waited(),
         }
     }
 }
 
 /// The folder of a session, in a worktree the same one of its repository.
-fn folder(agent: &Agent) -> Option<&str> {
-    agent.worktree_of.as_deref().or(agent.project.as_deref())
+fn folder<'a>(worktree_of: &'a Option<String>, project: &'a Option<String>) -> Option<&'a str> {
+    worktree_of.as_deref().or(project.as_deref())
 }
 
 pub(super) struct Project<'a> {
     /// Nothing where no folder is recorded.
     folder: Option<&'a str>,
     sessions: usize,
+    /// How many more ended in the hour, and how long ago the last of them.
+    ended: usize,
+    ended_ago: Option<u64>,
     spent: Together,
-    /// What its agents do now, subagents included.
-    state: Joint,
+    /// What its agents do now, subagents included, if it has any.
+    state: Option<Joint>,
+}
+
+impl<'a> Project<'a> {
+    fn new(folder: Option<&'a str>) -> Self {
+        Self {
+            folder,
+            sessions: 0,
+            ended: 0,
+            ended_ago: None,
+            spent: Together::default(),
+            state: None,
+        }
+    }
 }
 
 /// Every project, and what all their sessions did together.
@@ -79,22 +106,31 @@ impl<'a> List<'a> {
         let mut projects = HashMap::<Option<String>, Project<'_>>::new();
         let mut all = Together::default();
         for (index, &root) in tree::roots(&parents).iter().enumerate() {
-            let folder = folder(&agents[root]);
+            let folder = folder(&agents[root].worktree_of, &agents[root].project);
             let state = Joint::of(view, index);
             let project = projects
                 .entry(folder.map(project::plain))
-                .and_modify(|project| project.state = project.state.join(state))
-                .or_insert_with(|| Project {
-                    folder,
-                    sessions: 0,
-                    spent: Together::default(),
-                    state,
-                });
+                .or_insert_with(|| Project::new(folder));
+            project.state = Some(project.state.map_or(state, |all| all.join(state)));
             if index == root {
                 project.sessions += 1;
                 for spent in [&mut project.spent, &mut all] {
                     spent.add(view, index);
                 }
+            }
+        }
+        for session in &view.s.ended_sessions {
+            let folder = folder(&session.worktree_of, &session.project);
+            let project = projects
+                .entry(folder.map(project::plain))
+                .or_insert_with(|| Project::new(folder));
+            project.ended += 1;
+            // The latest is first.
+            project
+                .ended_ago
+                .get_or_insert(view.at_ms.saturating_sub(session.last_seen_ms));
+            for spent in [&mut project.spent, &mut all] {
+                spent.add_ended(session, view.s.captured_at_ms);
             }
         }
         Self {
@@ -139,7 +175,7 @@ impl<'a> List<'a> {
         if sums.is_empty() {
             let tab = if width < 24 { " Tab" } else { " · Tab" };
             title.push(seg(tab, t.s(Role::Dim)));
-            title.push(seg(format!(" {}", order.other().label()), t.s(Role::Dim)));
+            title.push(seg(format!(" {}", order.next().label()), t.s(Role::Dim)));
         }
         title.extend(sums);
         let (area, win) = scroll_area(
@@ -159,11 +195,17 @@ impl<'a> List<'a> {
 }
 
 fn rank(rows: &mut [Project<'_>], order: Order) {
+    use Order::*;
+    let [second, third] = match order {
+        Worked => [Wrote, Waited],
+        Wrote => [Worked, Waited],
+        Waited => [Worked, Wrote],
+    };
     rows.sort_unstable_by(|a, b| {
         let cmp = |by: Order| by.amount(&b.spent).cmp(&by.amount(&a.spent));
         cmp(order)
-            .then_with(|| cmp(order.other()))
-            .then_with(|| b.spent.waited().cmp(&a.spent.waited()))
+            .then_with(|| cmp(second))
+            .then_with(|| cmp(third))
             .then_with(|| a.folder.cmp(&b.folder))
     });
 }
@@ -172,7 +214,6 @@ fn rank(rows: &mut [Project<'_>], order: Order) {
 enum Column {
     Metric(Order),
     Share,
-    Waited,
     Agents,
     Sessions,
     Name,
@@ -195,11 +236,11 @@ impl Table {
         width: usize,
         ctx: &ViewContext,
     ) -> Self {
-        // `WORKED↓` and `WROTE↓`, so that Tab moves no column.
-        let (worked, wrote) = (7, 6);
-        let metric = match order {
-            Order::Worked => worked,
-            Order::Wrote => wrote,
+        // Keep the project name in place when all three metrics fit.
+        // WORKED and WAITED can share the extra cell for the sort arrow.
+        let (metric, last) = match order {
+            Order::Worked | Order::Waited => (7, 6),
+            Order::Wrote => (6, 7),
         };
         // Add columns in priority order, with one gap each, as RESOURCES does.
         let mut gaps = 1;
@@ -214,8 +255,8 @@ impl Table {
             gaps += 1;
             cells
         };
-        let waited = take(6, 8);
-        let other = take(worked + wrote - metric, 10);
+        let second = take(6, 8);
+        let third = take(last, 10);
         let agents = take(resources::AGENTS, 10);
         let mut share = take(5, 16);
         let sessions = take(8, 16);
@@ -230,22 +271,26 @@ impl Table {
             share += extra;
             free -= extra;
         }
-        let [worked, wrote] = match order {
-            Order::Worked => [metric, other],
-            Order::Wrote => [other, metric],
+        // With room for two numbers, pair waits with work unless sorting by output.
+        let [worked, wrote, waited] = match order {
+            Order::Worked => [metric, third, second],
+            Order::Wrote => [third, metric, second],
+            Order::Waited => [second, third, metric],
         };
         let mut columns = [
             (Column::Metric(Order::Worked), worked),
             (Column::Metric(Order::Wrote), wrote),
             (Column::Share, share),
-            (Column::Waited, waited),
+            (Column::Metric(Order::Waited), waited),
             (Column::Agents, agents),
             (Column::Sessions, sessions),
             (Column::Name, free),
         ];
         // SHARE stands beside what it is a share of.
-        if order == Order::Worked {
-            columns.swap(1, 2);
+        match order {
+            Order::Worked => columns.swap(1, 2),
+            Order::Wrote => {}
+            Order::Waited => columns.swap(2, 3),
         }
         let mut folders = Folders::default();
         for folder in rows.iter().filter_map(|row| row.folder) {
@@ -288,9 +333,9 @@ impl Table {
             Column::Share if width >= 11 => match self.order {
                 Order::Worked => "WORK SHARE",
                 Order::Wrote => "WROTE SHARE",
+                Order::Waited => "WAIT SHARE",
             },
             Column::Share => "SHARE",
-            Column::Waited => "WAITED",
             Column::Agents => "AGENTS",
             Column::Sessions => "SESSIONS",
             Column::Name => "PROJECT",
@@ -304,15 +349,28 @@ impl Table {
         let value = match col {
             Column::Metric(Order::Worked) => worked,
             Column::Metric(Order::Wrote) => wrote,
-            Column::Waited => waited,
+            Column::Metric(Order::Waited) => waited,
             Column::Share => match self.order.amount(&p.spent) {
                 Some(amount) if self.total > 0 => {
                     return resources::share(amount as f64 / self.total as f64, width, t);
                 }
                 _ => seg("—", t.s(Role::Shade)),
             },
-            Column::Agents => return p.state.segs(t),
-            Column::Sessions => seg(p.sessions.to_string(), t.s(Role::Subtle)),
+            Column::Agents => match p.state {
+                Some(state) => return state.segs(t),
+                None => return resources::state("▼", "ended", p.ended_ago, Role::Dim, t),
+            },
+            Column::Sessions => {
+                let mut counts = Vec::new();
+                if p.sessions > 0 {
+                    counts.push(seg(p.sessions.to_string(), t.s(Role::Subtle)));
+                }
+                if p.ended > 0 {
+                    let space = if p.sessions > 0 { " " } else { "" };
+                    counts.push(seg(format!("{space}+{}", p.ended), t.s(Role::Dim)));
+                }
+                return counts;
+            }
             Column::Name => match p.folder {
                 Some(folder) => seg(self.folders.folder(folder, width, ctx), t.s(Role::Bright)),
                 None => seg("no folder recorded", t.s(Role::Dim)),

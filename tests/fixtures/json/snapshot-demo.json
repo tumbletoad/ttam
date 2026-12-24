@@ -1316,6 +1316,58 @@
       ]
     }
   ],
+  "ended_sessions": [
+    {
+      "row_id": "draft-the-tile-format-notes",
+      "provider": "antigravity",
+      "home_id": "antigravity-6eac5ba6dc275c5f",
+      "name": "Draft the tile format notes",
+      "project": "~/Projects/atlas",
+      "worktree_of": null,
+      "last_seen_ms": 1794385260000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794382680000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794383160000
+        },
+        {
+          "activity": "working",
+          "since_ms": 1794383940000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384360000
+        }
+      ],
+      "output_last_hour": 3100,
+      "output_counted_since_ms": 1794382680000
+    },
+    {
+      "row_id": "lint-the-workspace",
+      "provider": "claude",
+      "home_id": "claude-0a9f66380f8f74f2",
+      "name": "Lint the workspace",
+      "project": "~/Dev/tools",
+      "worktree_of": null,
+      "last_seen_ms": 1794384900000,
+      "timeline": [
+        {
+          "activity": "working",
+          "since_ms": 1794384240000
+        },
+        {
+          "activity": "idle",
+          "since_ms": 1794384780000
+        }
+      ],
+      "output_last_hour": 2400,
+      "output_counted_since_ms": 1794384240000
+    }
+  ],
   "helpers": [
     {
       "owner": {

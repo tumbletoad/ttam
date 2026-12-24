@@ -14,6 +14,7 @@ export const documents = {
       "load_average",
       "homes",
       "agents",
+      "ended_sessions",
       "helpers",
       "resources",
       "diagnostics",
@@ -58,6 +59,13 @@ export const documents = {
         "items": {
           "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Agent"
         }
+      },
+      "ended_sessions": {
+        "type": "array",
+        "items": {
+          "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/EndedSession"
+        },
+        "maxItems": 100
       },
       "helpers": {
         "type": "array",
@@ -532,6 +540,59 @@ export const documents = {
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "EndedSession": {
+        "type": "object",
+        "required": [
+          "row_id",
+          "provider",
+          "home_id",
+          "name",
+          "project",
+          "worktree_of",
+          "last_seen_ms",
+          "timeline",
+          "output_last_hour",
+          "output_counted_since_ms"
+        ],
+        "properties": {
+          "row_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "provider": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Provider"
+          },
+          "home_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "project": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableString"
+          },
+          "worktree_of": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableString"
+          },
+          "last_seen_ms": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/SafeUInt"
+          },
+          "timeline": {
+            "type": "array",
+            "items": {
+              "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Stretch"
+            },
+            "maxItems": 100
+          },
+          "output_last_hour": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableSafeUInt"
+          },
+          "output_counted_since_ms": {
+            "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableSafeUInt"
           }
         }
       },
@@ -1414,6 +1475,7 @@ export const refs = {
   "Conversation": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Conversation",
   "Usage": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Usage",
   "Agent": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Agent",
+  "EndedSession": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/EndedSession",
   "Helper": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Helper",
   "ResourceUsage": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/ResourceUsage",
   "Diagnostic": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Diagnostic",

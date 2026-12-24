@@ -8867,6 +8867,36 @@ mod tests {
         assert_eq!(pass(&mut collector, 404, "d"), (10, anew));
     }
 
+    /// Two processes that show one session never count a call twice between
+    /// them. A call before the second reading of a process may count for none.
+    #[test]
+    fn a_session_in_two_processes_counts_no_call_twice() {
+        let f = Fixture::new();
+        let path = transcript(&f, &[]);
+        let mut collector = ClaudeCollector::new();
+        let mut rows: HashMap<String, crate::output::Output> = HashMap::new();
+        let open = ["a", "a", "ab", "ab", "b", "b", "", "a", "a"];
+        let told = open.iter().zip(1..).map(|(open, minute)| {
+            append(&path, &call_at(&format!("call {minute}"), minute));
+            let process = |pid: char| {
+                let mut process = f.process.clone();
+                process.key.pid = pid.into();
+                process
+            };
+            let processes: Vec<_> = open.chars().map(process).collect();
+            let result = collector.collect(&f.home, &processes);
+            assert_eq!(result.agents.len(), processes.len());
+            for agent in result.agents {
+                let written = result.output_written.get(&agent.id);
+                rows.entry(agent.id)
+                    .or_default()
+                    .read(written, minute * 60_000);
+            }
+            rows.values().map(|row| row.hour(0).tokens).sum::<u64>() / 10
+        });
+        assert_eq!(told.collect::<Vec<_>>(), [0, 1, 1, 2, 3, 4, 4, 4, 5]);
+    }
+
     /// However many calls a session makes while TTAM runs, each counts, and
     /// once, also one that another began before its last record, and the
     /// oldest that a compaction writes again.
