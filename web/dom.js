@@ -824,7 +824,7 @@ export function createDom(doc, at) {
               pick.setAttribute("aria-label", `Show sessions in ${textOf(whole)}`);
               node.replaceChildren(pick);
             } else if (row_id != null) {
-              const pick = leading(`contributor ${key}`, row_id, segs, atRow === first);
+              const pick = leading(projectId(key), row_id, segs, atRow === first);
               pick.className += " u-lines";
               node.replaceChildren(pick);
             } else {

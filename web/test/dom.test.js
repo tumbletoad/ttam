@@ -797,6 +797,7 @@ test("PROJECTS opens the sessions of a folder and returns to the overview when i
   const link = live?.children.at(-1)?.children[0];
   assert.equal(link?.tag, "button");
   assert.ok(link?.dataset["row"]);
+  assert.doesNotMatch(link.id, /\s/);
   assert.equal(link.attributes["tabindex"], "0");
   assert.equal(ended?.children.at(-1)?.children[0]?.tag, "span");
   open(3);
