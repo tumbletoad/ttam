@@ -906,7 +906,8 @@ async function eventLines(tab, dir) {
     const lines = await evaluate(tab, `[...document.querySelectorAll("#events .leads")].map((button) => [button.id, button.dataset.row])`);
     const [first, second] = lines;
     const last = JSON.stringify(lines.at(-1)[0]);
-    const room = await evaluate(tab, `(() => { const line = document.getElementById(${last}); line.focus(); line.scrollIntoView({ block: "end" }); return Math.round(innerHeight - line.getBoundingClientRect().bottom); })()`);
+    // Round here. DevTools omits the value for a result of negative zero.
+    const room = Math.round(await evaluate(tab, `(() => { const line = document.getElementById(${last}); line.focus(); line.scrollIntoView({ block: "end" }); return innerHeight - line.getBoundingClientRect().bottom; })()`));
     let count = 4;
     const newer = (/** @type {any} */ s) => s.events.unshift(...s.agents.slice(0, count).map((/** @type {any} */ agent) => ({ ...s.events[0], row_id: agent.row_id, at_ms: s.captured_at_ms - 1000 })));
     await rewritten(tab, newer, async () => {
