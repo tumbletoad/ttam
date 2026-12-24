@@ -45,8 +45,11 @@ export function columnsOf(order, sessions = false) {
 /** A key for a project, including the group without a recorded folder. @param {string | null} folder */
 export const folderKey = (folder) => (folder === null ? "no folder" : `folder ${plainPath(folder)}`);
 
-/** Every project or the sessions contributing to one, and their totals. @param {Table} table @param {number} atMs @param {string | null} picked */
-function projectsOf(table, atMs, picked) {
+/**
+ * Every project or the sessions contributing to one, and their totals.
+ * @param {Table} table @param {number} atMs @param {string | null} picked @param {boolean} open
+ */
+function projectsOf(table, atMs, picked, open) {
   const { agents, captured_at_ms: end, ended_sessions: ended } = table.snapshot;
   const all = together();
   /** @type {Map<string, Project>} */
@@ -58,15 +61,22 @@ function projectsOf(table, atMs, picked) {
     const group = folderKey(folder);
     if (picked !== null && group !== picked) return null;
     const key = picked === null ? group : `session ${session.row_id}`;
-    const project = projects.get(key) ?? { key, folder, row_id: null, session: picked === null ? null : session, sessions: 0, ended: 0, endedAgo: Infinity, spent: together(), state: null };
+    const found = projects.get(key);
+    if (found !== undefined) return found;
+    const project = { key, folder, row_id: null, session: picked === null ? null : session, sessions: 0, ended: 0, endedAgo: Infinity, spent: together(), state: null };
     projects.set(key, project);
     return project;
   };
+  /** @type {(Project | null)[]} */
+  const byRoot = [];
   rootsOf(table).forEach((root, index) => {
-    const project = projectOf(agents[root]);
-    if (project === null) return;
-    const state = stateAt(table, index, atMs);
-    project.state = project.state === null ? state : joined(project.state, state);
+    if (byRoot[root] === undefined) byRoot[root] = projectOf(agents[root]);
+    const project = byRoot[root];
+    if (!project) return;
+    if (open) {
+      const state = stateAt(table, index, atMs);
+      project.state = project.state === null ? state : joined(project.state, state);
+    }
     if (index !== root) return;
     project.sessions += 1;
     if (project.session && table.found.has(index)) project.row_id = project.session.row_id;
@@ -127,7 +137,7 @@ function sumsOf(projects, all) {
  * @returns {(import("./resources.js").List & { showing: { key: string, name: Seg } | null }) | null}
  */
 export function projectsPane(table, home, atMs, order = "worked", open = true, picked = null) {
-  const { projects, all } = projectsOf(table, atMs, picked);
+  const { projects, all } = projectsOf(table, atMs, picked, open);
   // A project leaves when its last session has been gone an hour.
   if (projects.length === 0) return picked === null ? null : projectsPane(table, home, atMs, order, open);
   /** @param {string | null} folder */
