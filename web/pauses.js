@@ -104,12 +104,12 @@ export function pausesPane(table, setup, open = true) {
     const { segs: project, own } = session.project !== null && agent !== null
       ? projectOf(table, agent, session.project, setup.home)
       : { segs: [seg(session.project === null ? "—" : shortPath(session.project, setup.home), "soft")] };
-    const prefix = agent === null ? "▼ " : table.isRoot[pause.index] ? "" : "↳ ";
+    const place = agent === null ? [seg("▼ ", "text", "drawn")] : table.isRoot[pause.index] ? [] : [seg("↳ ", "text", "as:subagent")];
     const cells = {
       time: [seg(lasted(Math.min(pause.to, end) - pause.from), role, "bold")],
       kind: [seg(glyph, role, "drawn"), seg(` ${label}`, role)],
       end: [endSeg(pause, end)],
-      agent: [seg(`${prefix}${clean(trim(session.name))}`, "text")],
+      agent: [...place, seg(clean(trim(session.name)), "text")],
       now: [now === null ? seg("ended", "dim") : seg(now.label, now.role)],
       app: [seg(providerOf(table.providers, session.provider).label, providerRole(session.provider))],
       host: [agent === null ? seg("—", "soft") : seg(String(agent.owner.pid), "subtle")],
