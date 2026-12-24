@@ -22,7 +22,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpus, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -1887,8 +1887,8 @@ async function fontsOf(tab, selector) {
 const ROOM = `(() => { const cell = ${CELL}; const cells = (id) => { const e = document.getElementById(id); const s = getComputedStyle(e); return Math.floor((e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)) / cell); }; return \`a cell is \${cell.toFixed(2)} px; bar \${cells("bar")}, table \${cells("agents")}, PLAN \${cells("plan-body")} cells\`; })()`;
 
 /**
- * The CPU time a process has used, in ms, or null where this script cannot
- * read it. It never holds up the checks that run beside it.
+ * The CPU time a process has used, in ms, or NaN where it cannot be read,
+ * which is within no limit. It never holds up the checks that run beside it.
  * @param {number} pid
  */
 async function cpuMs(pid) {
@@ -1896,21 +1896,24 @@ async function cpuMs(pid) {
   const said = async (program, args) => (await promisify(execFile)(program, args, { encoding: "utf8" })).stdout.trim();
   try {
     if (WINDOWS) {
-      const ms = await said("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${pid}).TotalProcessorTime.TotalMilliseconds`]);
-      return ms !== "" && Number.isFinite(Number(ms)) ? Number(ms) : null;
+      // The CPU time Windows gives is in clock ticks of 15.6 ms, each billed to
+      // the thread that it finds running. The cycles are what a process used.
+      const api = `Add-Type -PassThru -Namespace Smoke -Name Cpu -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);'`;
+      const cycles = await said("powershell", ["-NoProfile", "-Command", `$used = [uint64] 0; if ((${api})::QueryProcessCycleTime((Get-Process -Id ${pid}).Handle, [ref] $used)) { "$used" }`]);
+      return Number.parseInt(cycles, 10) / ((cpus()[0]?.speed || NaN) * 1000);
     }
     if (MACOS) {
       // [[dd-]hh:]mm:ss.cc
       const time = await said("ps", ["-o", "time=", "-p", String(pid)]);
       const [days, clock = ""] = time.includes("-") ? time.split("-") : ["0", time];
       const seconds = clock.split(":").reduce((total, part) => total * 60 + Number(part), 0) + Number(days) * 86_400;
-      return Number.isFinite(seconds) && clock !== "" ? Math.round(seconds * 1000) : null;
+      return Number.isFinite(seconds) && clock !== "" ? Math.round(seconds * 1000) : NaN;
     }
     const fields = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.split(" ") ?? [];
     // utime and stime, in clock ticks of 10 ms.
     return (Number(fields[11]) + Number(fields[12])) * 10;
   } catch {
-    return null;
+    return NaN;
   }
 }
 
@@ -2126,9 +2129,8 @@ async function onlyPage(session) {
   await sleep(6_000);
   const idleFrom = await cpuMs(pid);
   await sleep(idleMs);
-  const idleTo = await cpuMs(pid);
-  if (idleFrom === null || idleTo === null) note("the CPU time of ttam web cannot be read here");
-  else check(idleTo - idleFrom < 10, `the only page hidden ${idleMs / 1000} s: ttam web used ${(idleTo - idleFrom).toFixed(1)} ms of CPU`);
+  const used = (await cpuMs(pid)) - idleFrom;
+  check(used < 10, `the only page hidden ${idleMs / 1000} s: ttam web used ${used.toFixed(1)} ms of CPU`);
   const asked = one.requests.slice(asksFrom).map((r) => ` ${r.url} after ${((r.at - quietFrom) / 1000).toFixed(1)} s`);
   check(asked.length === 0, `and the page asked nothing${asked.length === 0 ? "" : `: it asked${asked.join()}`}`);
   check(await shownAgain(session), "shown again after that, it is live with a new pass");
