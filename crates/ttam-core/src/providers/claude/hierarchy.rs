@@ -92,9 +92,9 @@ pub(super) fn admit(
         for (candidate, parent_key) in candidates.iter_mut().zip(&parents) {
             let parent = match parent_key {
                 // Each was already seen to run in this process.
-                None => Some((root_id.to_owned(), 0)),
+                None => Some((root_id, 0)),
                 Some(None) => None,
-                Some(Some(key)) => admitted.get(key).cloned(),
+                Some(Some(key)) => admitted.get(key).map(|(id, at)| (id.as_str(), *at)),
             };
             let Some((parent_id, _)) = parent.filter(|(_, at)| candidate.started >= *at) else {
                 continue;
@@ -102,7 +102,7 @@ pub(super) fn admit(
             let Some(mut child) = candidate.agent.take() else {
                 continue;
             };
-            child.parent_id = Some(parent_id);
+            child.parent_id = Some(parent_id.to_owned());
             admitted.insert(candidate.key.clone(), (child.id.clone(), candidate.started));
             let shown = verdict(
                 candidate.subject,
