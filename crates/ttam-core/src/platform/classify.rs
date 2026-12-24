@@ -176,8 +176,7 @@ fn runtime(executable: &Path) -> bool {
 }
 
 /// Whether `process`'s CLI is told from a server by its arguments, which
-/// TTAM then reads itself. Not for a runtime whose provider rests on its
-/// arguments: kill never takes one for a CLI.
+/// TTAM then reads itself.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn mode_from_arguments(process: &ProcessInfo) -> bool {
     match provider_for_process(process) {
