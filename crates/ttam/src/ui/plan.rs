@@ -24,8 +24,8 @@ use ratatui::{
     text::{Line, Span},
 };
 use ttam_core::model::{
-    AccountUsage, HomeInfo, Period, Provider, SHARE_ERROR, Snapshot, Unusable, UsageWindow,
-    WindowKind, same_scope,
+    AccountUsage, HomeInfo, HomeOutput, Period, Provider, SHARE_ERROR, Snapshot, Unusable,
+    UsageWindow, WindowKind, same_scope,
 };
 
 /// An account's name: the product for the default home, and the home's
@@ -1169,50 +1169,57 @@ fn note_of(entry: &AccountUsage) -> Option<String> {
 /// The most cells of a session's name among an account's writers.
 const WRITER_W: usize = 24;
 
+/// What a session and its agents wrote in the last hour, and since when that
+/// is counted: the part of each home, or all of it in the session's own.
+fn wrote_by_home<'a>(
+    home: &'a str,
+    wrote: Option<u64>,
+    since_ms: Option<u64>,
+    by_home: &'a [HomeOutput],
+) -> Vec<(&'a str, Option<u64>, Option<u64>)> {
+    if by_home.is_empty() {
+        return vec![(home, wrote, since_ms)];
+    }
+    let part = |part: &'a HomeOutput| {
+        let wrote = Some(part.output_last_hour);
+        (part.home_id.as_str(), wrote, part.output_counted_since_ms)
+    };
+    by_home.iter().map(part).collect()
+}
+
 /// Who wrote on an account in the last hour: all its tokens, and the share of
 /// each session that wrote most of them or whose agents did.
 pub(super) fn writers(joint: &Account<'_>, s: &Snapshot) -> Option<String> {
-    let here = |home: &str| joint.homes.iter().any(|(entry, _)| entry.home_id == home);
+    let short = |name: &str| truncate(&clean(name.trim()), WRITER_W);
     let parents = tree::parents(&s.agents);
-    let open = s
-        .agents
-        .iter()
-        .zip(&parents)
-        .filter(|(_, parent)| parent.is_none());
-    let open = open.map(|(agent, _)| {
+    let open = s.agents.iter().zip(parents).filter_map(|(agent, parent)| {
         let usage = &agent.usage;
-        let wrote = (usage.output_last_hour, usage.output_counted_since_ms);
-        (
+        let parts = wrote_by_home(
             &agent.home_id,
-            &agent.name,
-            "",
-            wrote,
+            usage.output_last_hour,
+            usage.output_counted_since_ms,
             &usage.output_by_home,
-        )
+        );
+        parent.is_none().then(|| (short(&agent.name), parts))
     });
     let ended = s.ended_sessions.iter().map(|session| {
-        let wrote = (session.output_last_hour, session.output_counted_since_ms);
-        let parts = &session.output_by_home;
-        (&session.home_id, &session.name, " (ended)", wrote, parts)
+        let parts = wrote_by_home(
+            &session.home_id,
+            session.output_last_hour,
+            session.output_counted_since_ms,
+            &session.output_by_home,
+        );
+        (short(&session.name) + " (ended)", parts)
     });
     let mut all = Together::default();
     let mut writers = Vec::new();
-    for (home, name, ended, (tokens, since_ms), parts) in open.chain(ended) {
-        // Without parts its own home has all of it.
-        let whole = parts.is_empty().then_some((home, tokens, since_ms));
-        let parts = parts.iter().map(|part| {
-            let wrote = Some(part.output_last_hour);
-            (&part.home_id, wrote, part.output_counted_since_ms)
-        });
-        let mut wrote = 0;
-        for (_, tokens, since_ms) in whole.into_iter().chain(parts).filter(|part| here(part.0)) {
-            all.add_tokens(tokens, since_ms, s.captured_at_ms);
-            wrote += tokens.unwrap_or(0);
+    for (name, mut parts) in open.chain(ended) {
+        parts.retain(|(home, ..)| joint.homes.iter().any(|(entry, _)| entry.home_id == *home));
+        for (_, wrote, since_ms) in &parts {
+            all.add_tokens(*wrote, *since_ms, s.captured_at_ms);
         }
-        if wrote > 0 {
-            let name = truncate(&clean(name.trim()), WRITER_W) + ended;
-            writers.push((wrote, name));
-        }
+        let wrote = parts.iter().filter_map(|(_, wrote, _)| *wrote).sum::<u64>();
+        writers.extend((wrote > 0).then_some((wrote, name)));
     }
     let total = all.wrote?;
     let share = |tokens: u64| {

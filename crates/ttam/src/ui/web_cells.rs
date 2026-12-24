@@ -596,7 +596,10 @@ fn written() -> Snapshot {
     s.agents[2].home_id = "nothing".into();
     s.agents[0].name = " A name\u{7}that is cut, with 漢字漢字 ".into();
     s.ended_sessions[0].name = "\u{85}ended long ago in a home".into();
-    s.ended_sessions[3].output_last_hour = Some(40);
+    s.agents[3].name = "zeta, last by name".into();
+    for (index, tokens) in [(2, 90), (3, 40), (4, 20)] {
+        s.ended_sessions[index].output_last_hour = Some(tokens);
+    }
     let account = |home: &str, same: Option<&str>| AccountUsage {
         home_id: home.into(),
         profile: home.into(),

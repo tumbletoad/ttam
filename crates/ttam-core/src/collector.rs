@@ -4880,75 +4880,70 @@ mod tests {
 
     /// An agent of another home, and one of its own home below that, stay on
     /// the accounts they wrote on: while they are open, once they ended, once
-    /// the session ended too, and when it comes back.
+    /// those above them ended too, and when the session comes back.
     #[test]
     fn output_is_told_by_home_where_another_home_wrote_some_of_it() {
         use crate::kill::test_support::{NOW, row};
         let at = |minute: u64| NOW + minute * 60_000;
-        let agent = |id: &str, home: &str, parent, kind| Agent {
-            home_id: home.into(),
-            ..row(id, id, 30, parent, kind)
-        };
-        let lead = || agent("lead", "one", None, RowKind::Session);
-        let others = [
-            agent("own", "one", Some("lead"), RowKind::Subagent),
-            agent("nested", "two", Some("lead"), RowKind::Session),
-            agent("back", "one", Some("nested"), RowKind::Session),
+        let rows = [
+            ("lead", "one", None, 1),
+            ("own", "one", Some("lead"), 20),
+            ("nested", "two", Some("own"), 300),
+            ("back", "one", Some("nested"), 4_000),
         ];
         let part = |home: &str, tokens| (home.to_owned(), tokens, Some(NOW));
-        let parts = |parts: &[HomeOutput]| -> Vec<_> {
-            let part = |p: &HomeOutput| {
-                let since = p.output_counted_since_ms;
-                (p.home_id.clone(), p.output_last_hour, since)
-            };
-            parts.iter().map(part).collect()
-        };
+        let mixed = |one, two| (Some(one + two), vec![part("one", one), part("two", two)]);
+        let alone = |tokens| (tokens, vec![]);
+        let all = || mixed(4_021, 300);
         let mut history = History::default();
-        for (minute, session, nested) in [
-            (0, true, true),
-            (1, true, true),
-            (2, true, false),
-            (3, false, false),
-            (4, true, false),
-            (62, true, false),
+        for (minute, open, expected) in [
+            (0, 0..4, vec![alone(None); 4]),
+            (
+                1,
+                0..4,
+                vec![
+                    all(),
+                    mixed(4_020, 300),
+                    mixed(4_000, 300),
+                    alone(Some(4_000)),
+                ],
+            ),
+            (2, 0..2, vec![all(), mixed(4_020, 300)]),
+            (3, 0..1, vec![all()]),
+            (4, 0..0, vec![all()]),
+            (5, 0..1, vec![all()]),
+            (62, 0..1, vec![alone(Some(0))]),
         ] {
             let mut snapshot = Snapshot::empty();
             snapshot.captured_at_ms = at(minute);
-            snapshot.agents.extend(session.then(lead));
-            if nested {
-                snapshot.agents.extend(others.clone());
-            }
-            let written = |(id, tokens): (&str, u64)| {
+            let mut wrote = HashMap::new();
+            for (id, home, parent, tokens) in &rows[open] {
                 let mut written = Written::default();
                 if minute == 1 {
-                    written.add(Some(at(1)), tokens);
+                    written.add(Some(at(1)), *tokens);
                 }
-                (id.to_owned(), written)
-            };
-            let wrote = [("lead", 1), ("own", 20), ("nested", 300), ("back", 4_000)];
-            let wrote = wrote.map(written).into_iter();
-            let here = |id: &String| snapshot.agents.iter().any(|a| a.id == *id);
-            let wrote = wrote.filter(|(id, _)| here(id)).collect();
+                wrote.insert((*id).to_owned(), written);
+                snapshot.agents.push(Agent {
+                    home_id: (*home).into(),
+                    ..row(id, id, 30, *parent, RowKind::Session)
+                });
+            }
             let (held, paused) = (Held::default(), Paused::default());
             history.record(&mut snapshot, &wrote, false, &held, &paused);
-            let open = snapshot.agents.iter();
-            let open = open.map(|a| (a.usage.output_last_hour, &a.usage.output_by_home));
+            let open = snapshot.agents.iter().map(|agent| &agent.usage);
+            let open = open.map(|usage| (usage.output_last_hour, &usage.output_by_home));
             let ended = snapshot.ended_sessions.iter();
-            let ended = ended.map(|e| (e.output_last_hour, &e.output_by_home));
-            let told: Vec<_> = open.chain(ended).map(|(n, by)| (n, parts(by))).collect();
-            let all = (Some(4_321), vec![part("one", 4_021), part("two", 300)]);
-            let nothing = |tokens| (tokens, vec![]);
-            let expected = match minute {
-                0 => vec![nothing(None); 4],
-                1 => vec![
-                    all,
-                    nothing(Some(20)),
-                    (Some(4_300), vec![part("one", 4_000), part("two", 300)]),
-                    nothing(Some(4_000)),
-                ],
-                62 => vec![nothing(Some(0))],
-                _ => vec![all],
-            };
+            let ended = ended.map(|past| (past.output_last_hour, &past.output_by_home));
+            let told: Vec<_> = open
+                .chain(ended)
+                .map(|(all, homes)| {
+                    let homes = homes.iter().map(|home| {
+                        let since = home.output_counted_since_ms;
+                        (home.home_id.clone(), home.output_last_hour, since)
+                    });
+                    (all, homes.collect::<Vec<_>>())
+                })
+                .collect();
             assert_eq!(told, expected, "{minute}");
         }
     }
