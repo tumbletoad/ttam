@@ -927,6 +927,42 @@ test("TIMELINE moves the work peak with the hour even when the totals stay the s
   assert.match(chart()?.attributes["aria-label"] ?? "", /peak of 2 occurred most recently in the last minute/);
 });
 
+test("the minute charts keep a single session above the baseline and only the peak at full height", () => {
+  const { at, show } = page((snapshot) => {
+    const source = snapshot.agents.find((/** @type {any} */ a) => a.row_id === "claude-sdk-docs");
+    snapshot.ended_sessions = [];
+    snapshot.agents = Array.from({ length: 32 }, (_, i) => {
+      // In each set of four minutes the counts rise from 1 to 16, 31 and 32.
+      const minutes = i === 0 ? 4 : i < 16 ? 3 : i < 31 ? 2 : 1;
+      const waiting = START_MS - minutes * 60_000;
+      return {
+        ...source,
+        row_id: `row-${i}`,
+        conversation: { ...source.conversation, session_id: `session-${i}` },
+        activity_since_ms: waiting,
+        timeline: [
+          { activity: "working", since_ms: START_MS - (minutes + 5) * 60_000, waiting_for: null },
+          { activity: "idle", since_ms: START_MS - 5 * 60_000, waiting_for: null },
+          { activity: "waiting", since_ms: waiting, waiting_for: "approval" },
+        ],
+      };
+    });
+  });
+  show(START_MS);
+  const work = at.timeline.children.find((row) => row.className === "t-total")?.children[1]?.children[0];
+  const wait = at.pausesHead.children.at(-1)?.children[1];
+  for (const bars of [work?.children.slice(-9, -5), wait?.children.slice(-4)]) {
+    assert.ok(bars);
+    const heights = bars.map((bar) => Number.parseFloat(bar.style.height ?? ""));
+    // At phone size the strip is 0.9em at 13px. Allow for either edge rounding.
+    const pixels = heights.map((height) => 0.9 * 13 * height / 100);
+    assert.ok(pixels[0] >= 2 && pixels[0] < pixels[1], pixels.join(" "));
+    assert.ok(pixels[2] > pixels[1] && pixels[2] <= pixels[3] - 1, pixels.join(" "));
+    assert.equal(heights[1], 50);
+    assert.equal(heights[3], 100);
+  }
+});
+
 test("TIMELINE keeps focus on a session as its strip and totals advance", () => {
   let seconds = 21;
   const { log, at, show } = page((snapshot) => {
