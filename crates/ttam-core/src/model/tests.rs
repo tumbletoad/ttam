@@ -17,6 +17,8 @@ fn lines_hide_direction_controls_but_keep_their_neighbors() {
 fn labels_and_lines_put_a_space_in_place_of_each_control_or_line_break() {
     for (input, shown) in [
         ("!foo bar~", "!foo bar~"),
+        ("F\u{1f}G", "F G"),
+        ("F\u{7f}G", "F G"),
         ("A\0B\tC\nD\rE\u{1b}F\u{7f}G", "A B C D E F G"),
         ("A\u{80}B\u{85}C\u{9f}D\u{2028}E\u{2029}F", "A B C D E F"),
     ] {
