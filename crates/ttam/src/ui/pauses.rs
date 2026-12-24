@@ -194,6 +194,7 @@ impl Waiting {
 
     fn totals(&self, width: usize, peak: usize, t: Theme) -> Line<'static> {
         let count = peak.to_string();
+        let mut fallback = None;
         for (one, two) in [
             ("any session waiting ", " · two or more at once "),
             ("1+ waiting ", " · two or more at once "),
@@ -207,26 +208,28 @@ impl Waiting {
                 line.push_span(Span::styled(count, t.bold(Role::Yellow)));
                 return line;
             }
+            if line.width() <= width && fallback.is_none() {
+                fallback = Some(line);
+            }
         }
         // Give the two durations priority in the smallest tables.
-        self.times("wait ", "  2+ ", if width < 22 { 5 } else { 6 }, t)
+        fallback.unwrap_or_else(|| self.times("wait ", "  2+ ", 5, t))
     }
 
     fn summary(&self, width: usize, t: Theme) -> Line<'static> {
         let peak = self.peak();
         let mut line = self.totals(width, peak, t);
-        // Keep the time axis steady as seconds tick over to minutes.
-        // Leave room for two 59m59s durations and a two-digit peak.
-        let room = width.saturating_sub(line.width().max(65));
-        let (cells, left, right) = match [60, 30, 20, 15, 12, 10, 6]
-            .into_iter()
-            .find(|&n| n + 9 <= room)
-        {
-            Some(n) => (n, "−1h ", " now"),
-            None if room >= 8 => (6, "", ""),
-            None => return line,
+        // Keep the axis steady as seconds tick over to minutes. The long
+        // labels with two 59m59s durations take 63 cells before the count.
+        let reserved = 63 + peak.to_string().len().max(2);
+        // Keep both ends of the hour and at most five minutes per bar.
+        let (left, right) = ("−1h ", " now");
+        let labels = tw(left) + tw(right);
+        let room = width.saturating_sub(line.width().max(reserved) + labels + 1);
+        let Some(cells) = [60, 30, 20, 15, 12].into_iter().find(|&n| n <= room) else {
+            return line;
         };
-        let gap = width - line.width() - cells - tw(left) - tw(right);
+        let gap = width - line.width() - cells - labels;
         line.push_span(Span::styled(format!("{:>gap$}{left}", ""), t.s(Role::Dim)));
         for group in self.minutes.chunks_exact(60 / cells) {
             let count = group.iter().copied().max().unwrap_or(0);

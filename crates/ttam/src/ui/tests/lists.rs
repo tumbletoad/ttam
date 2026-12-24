@@ -446,13 +446,15 @@ fn the_pause_chart_keeps_its_time_scale_as_a_wait_passes_a_minute() {
             }];
         }
         let count = format!("peak {}", s.agents.len());
-        for (width, bars) in [(40, 0), (60, 0), (80, 6), (100, 20), (160, 60)] {
+        for (width, bars) in [(40, 0), (80, 0), (91, 0), (92, 12), (100, 20), (160, 60)] {
             let frame = text(&render(&s, &mut state, width, 18));
             let summary = frame
                 .lines()
                 .find(|line| line.contains(&count))
                 .expect(&frame);
             assert_eq!(summary.matches('█').count(), bars, "{frame}");
+            assert_eq!(summary.contains("−1h "), bars > 0, "{frame}");
+            assert_eq!(summary.contains(" now"), bars > 0, "{frame}");
         }
     }
 }
@@ -540,6 +542,17 @@ fn a_timeline_of_only_a_matching_child_still_offers_pauses() {
             !frame.contains("last hour") && frame.contains("W pauses"),
             "{frame}"
         );
+    }
+}
+
+#[test]
+fn pauses_use_the_space_between_the_short_labels_and_the_peak_count() {
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('W'));
+    for width in [26, 28] {
+        let frame = text(&render(&s, &mut state, width, 18));
+        assert!(frame.contains("waiting 36m · 2+ 14m"), "{frame}");
     }
 }
 
