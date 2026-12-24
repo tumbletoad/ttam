@@ -1,5 +1,5 @@
 use super::super::tests::{Fixture, process, rollout_with_tokens, token_line};
-use super::super::{COLLECTION_BUDGET, CodexCollector};
+use super::super::{COLLECTION_BUDGET, CodexCollector, diagnostics};
 use super::*;
 use crate::model::{Home, ProviderResult, SessionOwner};
 use rusqlite::params;
@@ -134,7 +134,7 @@ fn readable_names_are_bounded_clean_display_metadata_only() {
         .execute("UPDATE threads SET name=?1", ["🦎".repeat(200)])
         .unwrap();
     assert!(fixture.collect(&["session"]).agents[0].name.len() <= 128);
-    let mut diagnostics = Diagnostics::new(&fixture.home);
+    let mut diagnostics = diagnostics(&fixture.home);
     let empty = Connection::open_in_memory().unwrap();
     assert!(
         StateDatabase::new(&empty, &mut diagnostics)
@@ -456,7 +456,7 @@ fn typed_item_class_and_millisecond_timestamp_without_content() {
 #[test]
 fn read_only_connection_rejects_mutations() {
     let fixture = Fixture::new();
-    let mut diagnostics = Diagnostics::new(&fixture.home);
+    let mut diagnostics = diagnostics(&fixture.home);
     let insert = read_database(
         &fixture.home.path.join("state_5.sqlite"),
         Instant::now() + COLLECTION_BUDGET,
@@ -549,9 +549,9 @@ fn surface_names_the_client_from_the_originator_and_never_guesses_from_vscode() 
 
 #[test]
 fn timestamp_parser_and_integer_seconds_preserve_units() {
-    assert_eq!(parse_timestamp("2026-11-11T06:20:00Z"), Some(1794378000000));
-    assert_eq!(parse_timestamp("not-a-time"), None);
-    assert_eq!(parse_timestamp("1900-01-01T00:00:00Z"), None);
+    assert_eq!(unix_ms("2026-11-11T06:20:00Z"), Some(1794378000000));
+    assert_eq!(unix_ms("not-a-time"), None);
+    assert_eq!(unix_ms("1900-01-01T00:00:00Z"), None);
     let conn = Connection::open_in_memory().unwrap();
     let timestamps = conn
         .query_row(

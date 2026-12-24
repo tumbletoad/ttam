@@ -22,6 +22,10 @@ use std::ops::{Index, IndexMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+/// The most diagnostics that the Codex and the Antigravity reader keep of a
+/// home in one pass, besides those of the search for a session's owner.
+const MAX_DIAGNOSTICS: usize = 24;
+
 /// One provider's session collection, which the collector runs once per
 /// pass, the providers in [`Provider::ALL`] order.
 pub trait Sessions: Send {
@@ -58,6 +62,19 @@ pub trait Sessions: Send {
     /// Forget what is kept for `home`, which is no longer listed, so that a
     /// home made again at its path starts anew.
     fn forget(&mut self, home: &Path);
+}
+
+/// An option's name, without its dashes, and the value that follows it after
+/// a `=`.
+fn option(arg: &str) -> Option<(&str, Option<&str>)> {
+    let name = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'))?;
+    if name.is_empty() {
+        return None;
+    }
+    Some(match name.split_once('=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (name, None),
+    })
 }
 
 /// Where `process` runs when the pass did not read its home because the

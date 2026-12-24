@@ -6,6 +6,7 @@
 mod claude;
 mod codex;
 
+use crate::diagnostics::Diagnostics;
 use crate::files::{Stamp, regular_stamp};
 use crate::homes::{Looks, Presence};
 use crate::model::{
@@ -133,7 +134,7 @@ impl AccountUsageCollector {
         now: Moment,
     ) -> (Vec<AccountReading>, Vec<Diagnostic>) {
         let mut rows = Vec::new();
-        let mut diagnostics = Diagnostics::default();
+        let mut diagnostics = diagnostics();
         let mut budget = BYTE_BUDGET;
         for (provider, homes) in homes.iter() {
             let Some(reader) = reader(provider) else {
@@ -211,12 +212,13 @@ impl AccountUsageCollector {
                     }
                 };
                 if let Some(limit) = sign_ins.over_bound(provider, home) {
-                    diagnostics.push(format!(
+                    let message = format!(
                         "The sign-in file of {} home {} is larger than its {} read bound, so an account switch there is not seen.",
                         provider.label(),
                         home.label,
                         size(limit)
-                    ));
+                    );
+                    diagnostics.push(Diagnostic::warning(SOURCE, message));
                 }
                 let subject = crate::watch::Subject::Home(provider, &home.label);
                 let mut row = crate::watch::reading(subject, || match reader {
@@ -340,10 +342,9 @@ impl AccountUsageCollector {
             let directory = crate::claude_status::directory(self.cache_home.as_deref(), user_home);
             let (readings, status_diagnostics) =
                 crate::claude_status::read_directory(user_home, home, &directory, now.at_ms);
-            let remaining = 16_usize.saturating_sub(diagnostics.items.len());
-            diagnostics
-                .items
-                .extend(status_diagnostics.into_iter().take(remaining));
+            for diagnostic in status_diagnostics {
+                diagnostics.push(diagnostic);
+            }
             merge_statusline(&mut reading, &readings, now.at_ms, since_ms);
         }
         reading
@@ -458,24 +459,10 @@ fn empty(provider: Provider, home: &Home) -> AccountUsage {
     }
 }
 
-#[derive(Default)]
-struct Diagnostics {
-    items: Vec<Diagnostic>,
-    seen: HashSet<&'static str>,
-}
-impl Diagnostics {
-    fn warn(&mut self, key: &'static str, message: &str) {
-        if self.seen.insert(key) {
-            self.push(message.into());
-        }
-    }
+const SOURCE: &str = "account_usage";
 
-    fn push(&mut self, message: String) {
-        if self.items.len() < 16 {
-            self.items
-                .push(Diagnostic::warning("account_usage", message));
-        }
-    }
+fn diagnostics() -> Diagnostics {
+    Diagnostics::new(SOURCE, 16)
 }
 
 fn size(bytes: usize) -> String {
@@ -537,12 +524,6 @@ fn percentage(value: f64) -> Option<f64> {
 /// A record's time, read at `at_ms`, is valid up to five minutes ahead.
 fn valid_observation(value: u64, at_ms: u64) -> bool {
     value > 0 && value <= at_ms.saturating_add(300_000)
-}
-fn timestamp(value: &str) -> Option<u64> {
-    time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
-        .ok()
-        .and_then(|value| u64::try_from(value.unix_timestamp_nanos() / 1_000_000).ok())
-        .filter(|value| *value > 0)
 }
 
 #[cfg(test)]

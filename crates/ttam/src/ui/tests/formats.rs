@@ -32,9 +32,16 @@ fn a_state_shows_how_long_it_has_lasted() {
     let since = Some(s.captured_at_ms - 12 * 60_000);
     for a in &mut s.agents {
         (a.activity_since_ms, a.started_at_ms) = (since, since);
+        // Not every record says what a session waits for.
+        a.waiting_for = a.waiting_for.filter(|asks| *asks != WaitingFor::Question);
     }
     let frame = text(&render(&s, &mut UiState::new(), 200, 60));
-    for cell in ["◆ waiting 12m ", " working 12m ", "❯ shell   12m "] {
+    for cell in [
+        "◆ approve 12m ",
+        "◆ waiting 12m ",
+        " working 12m ",
+        "❯ shell   12m ",
+    ] {
         assert!(frame.contains(cell), "{cell:?}\n{frame}");
     }
     for word in ["idle", "quiet", "suspended", "unknown"] {
@@ -51,7 +58,7 @@ fn a_state_shows_how_long_it_has_lasted() {
     let dark = ctx(Palette::Dark, false);
     let earlier = s.captured_at_ms - 13 * 60_000;
     let frame = text(&render_with(&s, &mut state, &dark, 200, 60, earlier));
-    for cell in ["◆ waiting 12m ", "waiting for 12m"] {
+    for cell in ["◆ approve 12m ", "waiting for 12m: approve"] {
         assert!(frame.contains(cell), "{cell:?}\n{frame}");
     }
     // One that was resumed a minute ago has done nothing before that here.
@@ -59,7 +66,7 @@ fn a_state_shows_how_long_it_has_lasted() {
         a.started_at_ms = Some(s.captured_at_ms - 60_000);
     }
     let frame = text(&render(&s, &mut state, 200, 60));
-    for cell in ["◆ waiting  1m ", "waiting for 1m"] {
+    for cell in ["◆ approve  1m ", "waiting for 1m"] {
         assert!(frame.contains(cell), "{cell:?}\n{frame}");
     }
     assert!(format_once(&s).contains("idle for 1m"));
@@ -67,7 +74,7 @@ fn a_state_shows_how_long_it_has_lasted() {
         a.activity_since_ms = None;
     }
     let frame = text(&render(&s, &mut UiState::new(), 200, 60));
-    assert!(frame.contains("◆ waiting       SDK"), "{frame}");
+    assert!(frame.contains("◆ approve       SDK"), "{frame}");
 }
 
 /// A row whose record lies in the future, as after the clock was set back,

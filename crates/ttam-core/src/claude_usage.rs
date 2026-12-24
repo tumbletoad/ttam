@@ -19,11 +19,10 @@ use crate::http::{
 };
 #[cfg(not(test))]
 use crate::model::now_ms;
-use crate::model::{AccountReading, AccountUsage, Resets};
+use crate::model::{AccountReading, AccountUsage, Resets, unix_ms};
 use crate::sign_in::{Account, AccountId};
 use crate::token_usage::{
     Failure, NotAsked, Object, Query, TurnedAway, Unread, Words, lenient, not_asked, object,
-    unix_ms,
 };
 use serde::Deserialize;
 use std::time::Duration;

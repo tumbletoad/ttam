@@ -4,9 +4,11 @@
 use super::is_uuid as uuid;
 use crate::claude_status::StatuslineReading;
 use crate::explain::{OUTPUT_DETAIL, row_details};
+use crate::files::open_regular;
 use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, ProcessKey, Prompt, Provider,
-    ProviderResult, RowKind, TurnFailure, Usage, Verdict, VerdictStatus, now_ms,
+    ProviderResult, RowKind, TurnFailure, Usage, Verdict, VerdictStatus, WaitingFor, now_ms,
+    unix_ms,
 };
 use crate::output::Written;
 use crate::platform::PidDomain;
@@ -20,7 +22,6 @@ use std::fs::{self, File, Metadata};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const CYCLE_BYTES: usize = 512 * 1024;
 const MAX_RECORD: usize = 64 * 1024;
@@ -2793,6 +2794,16 @@ fn writer_rank(root: &Root) -> WriterRank {
     )
 }
 
+/// What a waiting session's registration says it is blocked on.
+fn asked(waiting_for: &serde_json::Value) -> Option<WaitingFor> {
+    Some(match waiting_for.as_str()? {
+        "permission prompt" | "sandbox request" => WaitingFor::Approval,
+        "input needed" => WaitingFor::Question,
+        "dialog open" => WaitingFor::Dialog,
+        _ => return None,
+    })
+}
+
 fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
     let mut agent = session_agent(home, root, root.process.started_at_ms, &root.evidence);
     if let Some(reg) = &root.registration {
@@ -2809,6 +2820,9 @@ fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
             Some("shell") => Activity::Shell,
             _ => Activity::Unknown,
         };
+        if agent.activity == Activity::Waiting {
+            agent.waiting_for = reg.waiting_for.as_ref().and_then(asked);
+        }
         agent.activity_source = "persisted session registration status".into();
         (agent.surface, agent.surface_source) = claude_surface(reg).unzip();
         agent.last_activity_ms = reg.status_updated_at.as_ref().and_then(Scalar::timestamp);
@@ -2830,6 +2844,7 @@ fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
     }
     if root.process.suspended {
         agent.activity = Activity::Suspended;
+        agent.waiting_for = None;
         agent.activity_since_ms = None;
     }
     if root.resumed {
@@ -2888,6 +2903,7 @@ fn session_agent(home: &Home, root: &Root, started: u64, evidence: &str) -> Agen
         activity_source: "unknown".into(),
         failure: None,
         error_id: None,
+        waiting_for: None,
         activity_since_ms: None,
         timeline: Vec::new(),
         evidence: evidence.into(),
@@ -3269,7 +3285,7 @@ impl ClaudeCollector {
     /// transcript, so one that shrank or was replaced is read from its start.
     fn prompt_in(&mut self, path: &Path, budget: &mut Budget) -> Result<(), &'static str> {
         const UNREADABLE: &str = "not read (it could not be opened or read)";
-        let mut file = open_regular(path).map_err(|_| UNREADABLE)?;
+        let mut file = open_regular(path).ok().flatten().ok_or(UNREADABLE)?;
         let meta = file.metadata().map_err(|_| UNREADABLE)?;
         let (identity, len) = (file_identity(&meta), meta.len());
         let scan = self
@@ -3569,31 +3585,6 @@ fn bounded<I: Iterator>(mut iter: I, limit: usize) -> (Vec<I::Item>, bool) {
     (items, true)
 }
 
-fn open_regular(path: &Path) -> std::io::Result<File> {
-    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file");
-    if !fs::symlink_metadata(path)?.file_type().is_file() {
-        return Err(invalid());
-    }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
-    }
-    let file = options.open(path)?;
-    if !file.metadata()?.file_type().is_file() {
-        return Err(invalid());
-    }
-    crate::watch::progress();
-    Ok(file)
-}
-
 /// Bounded metadata read. Err is a short reason for explain; the matching
 /// coverage diagnostic is recorded once per cycle.
 fn read_metadata<T: for<'de> Deserialize<'de>>(
@@ -3626,7 +3617,7 @@ fn metadata_bytes(
             NOT_READ_FILES,
         );
     }
-    let Ok(mut file) = open_regular(path) else {
+    let Ok(Some(mut file)) = open_regular(path) else {
         return fail(
             out,
             "metadata file unreadable",
@@ -3718,9 +3709,7 @@ impl Scalar {
         let Self::Text(s) = self else {
             return None;
         };
-        OffsetDateTime::parse(s, &Rfc3339)
-            .ok()
-            .and_then(|t| u64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok())
+        unix_ms(s)
     }
 }
 
@@ -3738,6 +3727,8 @@ struct Registration {
     kind: Option<String>,
     entrypoint: Option<String>,
     status: Option<String>,
+    #[serde(default)]
+    waiting_for: Option<serde_json::Value>,
     started_at: Option<Scalar>,
     status_updated_at: Option<Scalar>,
 }
@@ -4310,7 +4301,7 @@ impl Stream {
         out: &mut ProviderResult,
     ) {
         self.state.complete = false;
-        let Ok(mut file) = open_regular(path) else {
+        let Ok(Some(mut file)) = open_regular(path) else {
             self.read_failed();
             warn(out, "stream unreadable; coverage is partial");
             return;
@@ -5807,23 +5798,6 @@ mod tests {
                 .count(),
             1
         );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn fifo_and_symlink_sources_are_rejected_without_opening() {
-        use std::os::unix::ffi::OsStrExt;
-        let tmp = tempfile::tempdir().unwrap();
-        let fifo = tmp.path().join("blocked.json");
-        let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
-        // SAFETY: a valid temporary path and ordinary user-only FIFO permissions.
-        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-        assert!(open_regular(&fifo).is_err());
-        let regular = tmp.path().join("regular.json");
-        fs::write(&regular, "{}").unwrap();
-        let link = tmp.path().join("link.json");
-        std::os::unix::fs::symlink(&regular, &link).unwrap();
-        assert!(open_regular(&link).is_err());
     }
 
     #[test]
@@ -11320,6 +11294,40 @@ mod tests {
         let of_error = agent.failure.map(|_| 3000);
         assert_eq!(agent.activity_since_ms, of_error.or(Some(since_ms)));
         (agent.activity, agent.failure)
+    }
+
+    #[test]
+    fn a_waiting_session_says_what_it_asks_of_you() {
+        let mut f = Fixture::new();
+        let mut collector = ClaudeCollector::default();
+        for (waiting_for, asks) in [
+            (json!("permission prompt"), Some(WaitingFor::Approval)),
+            (json!("sandbox request"), Some(WaitingFor::Approval)),
+            (json!("input needed"), Some(WaitingFor::Question)),
+            (json!("dialog open"), Some(WaitingFor::Dialog)),
+            (json!("something of a later build"), None),
+            (json!({"kind": "permission prompt"}), None),
+            (json!(null), None),
+        ] {
+            for (status, suspended, expected) in [
+                ("waiting", false, (Activity::Waiting, asks)),
+                ("waiting", true, (Activity::Suspended, None)),
+                ("busy", false, (Activity::Working, None)),
+            ] {
+                register(
+                    &f,
+                    json!({"pid":55,"procStart":"900","sessionId":SESSION,"cwd":"/fixture","status":status,"waitingFor":waiting_for,"statusUpdatedAt":4000}),
+                );
+                f.process.suspended = suspended;
+                let result = f.collect(&mut collector);
+                let agent = &result.agents[0];
+                assert_eq!(
+                    (agent.activity, agent.waiting_for),
+                    expected,
+                    "{waiting_for}"
+                );
+            }
+        }
     }
 
     #[test]

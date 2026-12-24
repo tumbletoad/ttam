@@ -350,6 +350,7 @@ impl<'a> Row<'a> {
             activity_source: String::new(),
             failure: None,
             error_id: None,
+            waiting_for: None,
             activity_since_ms: None,
             timeline: Vec::new(),
             evidence: session.evidence.into(),
