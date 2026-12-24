@@ -306,7 +306,7 @@ follows the column marked ↓. Press `P` or Esc to return.
 AGENTS says what the project's agents do now, as in [resources](#resources). The times and tokens are
 those of the [timeline](#timeline), and here a session that ended in the hour still counts, up to when
 TTAM last saw it. `2 +1` in SESSIONS is two sessions and one that ended. Where all have ended, AGENTS
-says how long ago the last one did. TTAM keeps the latest hundred.
+says how long ago the last one did. TTAM keeps the hundred that it saw last.
 
 ### Layout
 
