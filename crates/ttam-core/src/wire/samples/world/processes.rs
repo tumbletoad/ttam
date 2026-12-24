@@ -167,8 +167,10 @@ pub(super) fn processes(style: &Style, project: &str, claude: &Path) -> Vec<Proc
     ]
 }
 
-/// The index of the Claude CLI that waits for its first prompt among the
-/// invented processes.
+// Positions used to assign homes, register sessions and identify owners.
+pub(super) const WRITER: usize = 0;
+pub(super) const CODEX_SERVER: usize = 2;
+pub(super) const ANTIGRAVITY_SERVER: usize = 5;
+pub(super) const CURSOR_CLI: usize = 6;
 pub(super) const WAITING: usize = 9;
-/// The index of the Grok TUI among the invented processes.
 pub(super) const GROK: usize = 10;

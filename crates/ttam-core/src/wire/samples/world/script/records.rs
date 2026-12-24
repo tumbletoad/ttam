@@ -1,7 +1,8 @@
+use super::super::processes::{WAITING, WRITER};
 use super::super::{
     AGY, CLAUDE_ACCOUNT, CLAUDE_FIVE_HOURS, CLAUDE_ORGANIZATION, CLAUDE_TOKEN, CURSOR_CHAT,
-    GROK_SESSION, HOUR, MIN, Machine, SESSION, THREADS, WAITING, antigravity_sign_in, append,
-    cursor_store, iso, statusline, touch, turn_id, write,
+    GROK_SESSION, HOUR, MIN, Machine, SESSION, THREADS, antigravity_sign_in, append, cursor_store,
+    iso, statusline, touch, turn_id, write,
 };
 use super::{Call, Step, Turn};
 use crate::providers::{cursor::fixture as cursor_files, grok::fixture as grok_files};
@@ -37,7 +38,7 @@ impl Machine {
     pub(in super::super) fn happen(&mut self, at: u64, step: Step) {
         match step {
             Step::Registration(status) => {
-                let writer = &self.processes[0].info;
+                let writer = &self.processes[WRITER].info;
                 let registration = json!({
                     "pid": writer.key.pid,
                     "sessionId": SESSION,

@@ -27,7 +27,7 @@ use accounts::{
     scripted_service,
 };
 pub(super) use monitor::{Monitor, Pass};
-use processes::{GROK, WAITING, processes};
+use processes::{ANTIGRAVITY_SERVER, CODEX_SERVER, CURSOR_CLI, GROK, WAITING, processes};
 use rusqlite::Connection;
 use script::{Step, timeline};
 use std::collections::{HashMap, VecDeque};
@@ -222,14 +222,14 @@ impl Machine {
             )
             .unwrap();
         let mut processes = processes(&style, &project, &claude.reader.path);
-        for process in &mut processes[6..WAITING] {
+        for process in &mut processes[CURSOR_CLI..WAITING] {
             process.info.provider_home = Some(crate::model::ProcessHome::Resolved(
                 cursor.reader.path.clone(),
             ));
         }
-        let server = processes[2].info.key;
-        let agy_server = processes[5].info.key;
-        let cursor_cli = processes[6].info.key;
+        let server = processes[CODEX_SERVER].info.key;
+        let agy_server = processes[ANTIGRAVITY_SERVER].info.key;
+        let cursor_cli = processes[CURSOR_CLI].info.key;
         processes[GROK].info.provider_home = Some(crate::model::ProcessHome::Resolved(
             grok.reader.path.clone(),
         ));
