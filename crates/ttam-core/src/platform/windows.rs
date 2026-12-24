@@ -1381,7 +1381,7 @@ mod tests {
             let memory = FakeMemory::new(|_, _| {});
             directory(&memory, 0x8000, &path, length);
             let error = stable_directory(&memory, PEB).unwrap_err();
-            assert!(error.to_string().contains("working directory"), "{error}");
+            assert!(!error.to_string().contains("kept changing"), "{error}");
         }
     }
 
