@@ -5927,6 +5927,7 @@ mod tests {
         assert_eq!(member.name, "Synthetic child");
         assert_eq!(member.evidence, UNSUMMARIZED_EVIDENCE);
         assert_eq!(member.liveness, crate::model::Liveness::Reported);
+        assert_eq!(member.prompt, Prompt::Seen);
         assert_eq!(member.activity, Activity::Working);
         assert_eq!(member.started_at_ms, Some(1600));
         // Model and context come from the member transcript, as for native
