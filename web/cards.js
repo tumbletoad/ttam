@@ -14,6 +14,9 @@ export const cardTitle = (name, extra) => [seg(name, "subtle", "bold"), ...(extr
 /** The most events a snapshot holds. */
 const EVENTS_MAX = 30;
 
+/** The events, newest first. @param {Snapshot} snapshot */
+export const newestEvents = (snapshot) => [...snapshot.events].sort((a, b) => b.at_ms - a.at_ms).slice(0, EVENTS_MAX);
+
 /**
  * Each event, newest first: its age, as wide as the widest of them, its mark
  * and what happened, with the model of its row. An event of a kind this page
@@ -24,7 +27,7 @@ const EVENTS_MAX = 30;
  * @returns {Seg[][]}
  */
 export function eventLines(snapshot, providers, atMs) {
-  const events = [...snapshot.events].sort((a, b) => b.at_ms - a.at_ms).slice(0, EVENTS_MAX);
+  const events = newestEvents(snapshot);
   const cells = ageCells(events.map((event) => atMs - event.at_ms));
   return events.map((event) => {
     const known = event.kind === "started" || event.kind === "ended" || event.kind === "state";

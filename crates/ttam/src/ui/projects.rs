@@ -151,9 +151,7 @@ impl Cursor {
         }
         rank(&mut list.rows, order);
         let picked = self.locate(&list.rows);
-        let next = self
-            .page
-            .step(view, size, false, list.rows.len(), picked, step);
+        let next = self.page.step(view, size, 1, list.rows.len(), picked, step);
         let row = &list.rows[next];
         self.picked = Some(match row.session {
             Some(session) => Choice::Session {

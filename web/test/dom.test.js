@@ -698,6 +698,48 @@ test("each run of a TIMELINE strip has its cells in any font", () => {
   }
 });
 
+test("a line of EVENTS leads to its session while the page shows it, and Tab stops at the first that does", () => {
+  /** @type {(string | null)[]} */
+  const ended = [];
+  let [later, newer] = [0, false];
+  const { at, show } = page((snapshot) => {
+    const [first, second] = snapshot.events;
+    ended[0] = first.row_id;
+    if (newer) snapshot.events.unshift({ ...second, at_ms: second.at_ms + 200_000, row_id: "claude-notes" });
+    // It ended and came back in its row a second later.
+    snapshot.events.splice(2, 0, { ...second, at_ms: second.at_ms - 1000, kind: "ended", message: "No longer observed: scan fixtures" });
+    snapshot.agents = snapshot.agents.filter((/** @type {any} */ agent) => !ended.includes(agent.row_id));
+    // The demo dates its events anew on each pass.
+    snapshot.captured_at_ms += later;
+    for (const event of snapshot.events) event.at_ms += later;
+  });
+  const leads = () => at.events.children.map((line) => line.children[2]?.children[0]).map((part) => (part?.tag === "button" ? [part.dataset["row"], part.attributes["tabindex"]] : null));
+  const [scout, explorer] = ["claude-ttam-ui-scout", "codex-work-api-explorer"];
+  show(START_MS);
+  const lines = [...at.events.children];
+  assert.deepEqual(lines.slice(0, 3).map((line) => line.textContent), [
+    "  3m ▲ Antigravity · gemini-4-flash · Review the cache eviction started",
+    "  4m ▲ Claude · haiku-5.5·low · scan fixtures started",
+    "  4m ▼ Claude · haiku-5.5·low · scan fixtures ended",
+  ]);
+  assert.deepEqual(leads().slice(0, 4), [null, [scout, "0"], [scout, "-1"], [explorer, "-1"]]);
+  // The one after it is of a session that ended before this.
+  assert.equal(leads()[5], null);
+  later = 2500;
+  show(START_MS + later, 2);
+  assert.deepEqual(at.events.children, lines);
+  // The focus goes by the link's ID, so a newer line above leaves each its own.
+  const links = () => at.events.children.map((line) => line.children[2]?.children[0]?.id);
+  const before = links();
+  newer = true;
+  show(START_MS + later, 3);
+  assert.deepEqual(links().slice(1), before);
+  newer = false;
+  ended.push(scout);
+  show(START_MS + later, 4);
+  assert.deepEqual(leads().slice(0, 4), [null, null, null, [explorer, "0"]]);
+});
+
 test("TIMELINE announces changed durations even with the same sum and the same minute peaks", () => {
   let offset = 0;
   const { at, show } = page((snapshot) => {
