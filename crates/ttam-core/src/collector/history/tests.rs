@@ -150,6 +150,29 @@ fn an_error_that_ends_a_turn_is_an_event_and_the_end_of_a_wait() {
     assert!(events[0].1.ends_with(": failed"), "{events:?}");
 }
 
+/// A dialog, or a pass that could not read a transcript to its end, comes
+/// between two passes that show one error. The next turn's is another.
+#[test]
+fn an_error_is_one_event_however_often_the_row_comes_back_to_it() {
+    use Activity::{Failed, Idle, Suspended, Waiting, Working};
+    let snapshot = after_passes(&[
+        (100, false, Working, Some(50)),
+        (200, false, Failed, Some(150)),
+        (300, false, Idle, Some(250)),
+        (400, false, Failed, Some(150)),
+        (500, false, Waiting, Some(450)),
+        (600, false, Failed, Some(150)),
+        (700, false, Suspended, None),
+        (800, false, Failed, Some(150)),
+        (1000, false, Idle, Some(950)),
+        (1100, false, Failed, Some(940)),
+        // A date in whole seconds can be before the last pass.
+        (1200, false, Failed, Some(1050)),
+    ]);
+    let events: Vec<_> = snapshot.events.iter().rev().map(|e| e.at_ms).collect();
+    assert_eq!(events, [200, 500, 700, 1100, 1200]);
+}
+
 #[test]
 fn a_question_seen_for_one_instant_stays_in_the_history() {
     use Activity::{Unknown, Waiting, Working};
@@ -1113,10 +1136,17 @@ fn a_row_calls_once_for_each_question_and_error() {
             "resumed with its error",
         ),
         (90_002, vec![(3, Failed, Some(90_001))], 1, "its next error"),
-        (90_003, vec![(3, Idle, None)], 0, "not read to its end"),
-        (90_004, vec![(3, Failed, Some(2))], 0, "an error read late"),
-        (90_005, vec![(3, Idle, None)], 0, "answered"),
-        (90_006, vec![(3, Waiting, Some(2))], 1, "an old question"),
+        (90_003, vec![(4, Idle, None)], 0, "not read to its end"),
+        (90_004, vec![(4, Failed, Some(2))], 0, "an error read late"),
+        (90_005, vec![(4, Idle, None)], 0, "answered"),
+        (90_006, vec![(4, Waiting, Some(2))], 1, "an old question"),
+        (
+            90_007,
+            vec![(4, Failed, None)],
+            1,
+            "an error without a date",
+        ),
+        (90_008, vec![(4, Failed, None)], 0, "the same one"),
     ] {
         let mut snapshot = Snapshot::empty();
         snapshot.captured_at_ms = at_ms;
@@ -1142,10 +1172,10 @@ fn a_row_calls_once_for_each_question_and_error() {
         rows: HashSet::from([rows[0].id.clone()]),
         ..Held::default()
     };
-    history.observe(&rows, 90_007, false, &Held::default(), &Paused::default());
+    history.observe(&rows, 90_010, false, &Held::default(), &Paused::default());
     begun += 1;
-    history.observe(&[], 90_008, false, &held, &Paused::default());
-    history.observe(&rows, 90_009, false, &Held::default(), &Paused::default());
+    history.observe(&[], 90_011, false, &held, &Paused::default());
+    history.observe(&rows, 90_012, false, &Held::default(), &Paused::default());
     assert_eq!(history.calls, begun, "one that a pass could not read");
 }
 

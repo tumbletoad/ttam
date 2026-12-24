@@ -65,7 +65,9 @@ struct Seen {
     timeline: Vec<Stretch>,
     output: Output,
     parent: Option<String>,
-    call: Option<Call>,
+    wait: Option<Wait>,
+    /// The provider's date of the newest error of the row.
+    error_ms: Option<u64>,
     provider: Provider,
     model: Option<String>,
     effort: Option<String>,
@@ -78,37 +80,28 @@ struct Seen {
     thread: Option<Thread>,
 }
 
-/// What a row last called you for: a question, or the error that ended its
-/// turn. It stands while the row is suspended or no pass can tell its state.
+/// A row's wait for you. It goes on while the row is suspended or no pass can
+/// tell its state.
 #[derive(Clone, Copy)]
-struct Call {
+struct Wait {
     /// When the provider says that it began.
     since_ms: Option<u64>,
 }
 
-impl Call {
-    /// The call of a row that is now as `seen`, and whether it is another
-    /// than the `old` one. Compare only provider dates, before the pass
-    /// supplies a missing one: a dialog that you open and close in a session
-    /// that failed leaves the date of its error as it was.
+impl Wait {
+    /// Compare only provider dates, before the pass supplies a missing one.
     fn after(old: Option<Self>, seen: &Seen) -> (Option<Self>, bool) {
         match seen.activity {
             Activity::Waiting => {}
-            // An error of a subagent goes to the agent that started it.
-            Activity::Failed if seen.parent.is_none() => {}
             Activity::Suspended | Activity::Unknown => return (old, false),
             _ => return (None, false),
         }
         let since_ms = seen.since_ms;
         let Some(old) = old else {
-            // What is resumed shows the error it had before, and a long
-            // transcript is read to an old error only after some passes.
-            let news = seen.activity == Activity::Waiting
-                || since_ms.is_none_or(|at| within(LATELY_MS, at, seen.read_ms));
-            return (Some(Self { since_ms }), news);
+            return (Some(Self { since_ms }), true);
         };
         let another = matches!((old.since_ms, since_ms), (Some(old), Some(new)) if new > old);
-        let since_ms = since_ms.max(old.since_ms);
+        let since_ms = since_ms.or(old.since_ms);
         (Some(Self { since_ms }), another)
     }
 }
@@ -139,8 +132,8 @@ fn timeline(old: Option<&Seen>, seen: &Seen, at_ms: u64, between: Between) -> Ve
     timeline.retain(|stretch| stretch.since_ms <= at_ms);
     let started_ms = seen.started_ms.filter(|&at| at <= at_ms).unwrap_or(0);
     if let Between::Calls { read_ms, next_ms } = between {
-        // If the first call appeared at the scan itself, keep that
-        // observed millisecond. Adjacent calls leave no unknown time.
+        // If the first question or error appeared at the scan itself, keep
+        // that observed millisecond. Adjacent ones leave no unknown time.
         let next_ms = next_ms.max(started_ms);
         let point = timeline.last().is_some_and(|s| s.since_ms == read_ms);
         let end_ms = read_ms + u64::from(point);
@@ -500,7 +493,8 @@ impl History {
                     timeline: Vec::new(),
                     output: Output::default(),
                     parent: a.parent_id.clone(),
-                    call: None,
+                    wait: None,
+                    error_ms: None,
                     provider: a.provider,
                     model: a.model.clone(),
                     effort: a.effort.clone(),
@@ -575,16 +569,28 @@ impl History {
             let old = previous.as_ref().and_then(|rows| rows.get(id));
             let parked = seen.thread.as_ref().and_then(|t| resumed.get(t));
             let left = parked.or_else(|| back.get(id));
-            let call = old.or(parked).and_then(|row| row.call);
-            let (call, another) = Call::after(call, seen);
-            seen.call = call;
-            self.calls += u64::from(another && previous.is_some());
+            let wait = old.or(parked).and_then(|row| row.wait);
+            let (wait, asks) = Wait::after(wait, seen);
+            seen.wait = wait;
+            // A row can show one error more than once: a dialog, or a part of
+            // its transcript still to be read, comes in between.
+            let turned = old.is_none_or(|old| old.activity != seen.activity);
+            let failed = seen.activity == Activity::Failed;
+            let error = seen.since_ms.filter(|_| failed);
+            let known = old.or(parked).and_then(|row| row.error_ms);
+            let fails = failed && error.map_or(turned, |_| error > known);
+            seen.error_ms = known.max(error);
+            // An error of a subagent goes to the agent that started it. What is
+            // resumed shows the error it had before, and a long transcript can
+            // take some passes to be read to an old one.
+            let news = seen.parent.is_none() && error.is_none_or(|at| within(LATELY_MS, at, at_ms));
+            self.calls += u64::from(previous.is_some() && (asks || fails && news));
 
             // Between two dated questions or errors we know when the second
             // began, but not when the first ended. Keep what the last pass saw.
             let between = match (old, seen.since_ms) {
                 (Some(last), Some(at))
-                    if another && last.activity == seen.activity && at > last.read_ms =>
+                    if (asks || fails) && last.activity == seen.activity && at > last.read_ms =>
                 {
                     Between::Calls {
                         read_ms: last.read_ms,
@@ -609,10 +615,10 @@ impl History {
                 let kind = match old {
                     None if parked.is_some() => continue,
                     None => EventKind::Started,
-                    Some(_) if matches!(between, Between::Calls { .. }) => EventKind::State,
-                    Some(old) if old.activity != seen.activity && seen.activity.is_event() => {
+                    Some(_) if fails || matches!(between, Between::Calls { .. }) => {
                         EventKind::State
                     }
+                    Some(_) if turned && !failed && seen.activity.is_event() => EventKind::State,
                     _ => continue,
                 };
                 self.events.push_front(seen.event(id, kind, at_ms));
