@@ -280,7 +280,7 @@ export type AccountOutput = {
 export type SessionOutput = {
   /** A row of agents without a parent_row_id, or one of ended_sessions. */
   readonly row_id: string;
-  /** What it wrote in this home, with its subagents: more than 0, and less than the row's own output_last_hour where its agents wrote in several homes. */
+  /** What it wrote on this account in this home, with its subagents: more than 0. The row's own output_last_hour also has what they wrote elsewhere. */
   readonly output_last_hour: SafeUInt;
 };
 

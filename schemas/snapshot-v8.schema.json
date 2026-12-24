@@ -543,7 +543,7 @@
       "required": ["row_id", "output_last_hour"],
       "properties": {
         "row_id": { "type": "string", "minLength": 1, "description": "A row of agents without a parent_row_id, or one of ended_sessions." },
-        "output_last_hour": { "$ref": "#/$defs/SafeUInt", "description": "What it wrote in this home, with its subagents: more than 0, and less than the row's own output_last_hour where its agents wrote in several homes." }
+        "output_last_hour": { "$ref": "#/$defs/SafeUInt", "description": "What it wrote on this account in this home, with its subagents: more than 0. The row's own output_last_hour also has what they wrote elsewhere." }
       }
     },
     "ResetCredits": {
