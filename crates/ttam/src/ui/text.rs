@@ -116,31 +116,25 @@ pub(super) fn wrap_words<'a>(words: impl Iterator<Item = &'a str>, width: usize)
     let width = width.max(1);
     let mut lines = Vec::new();
     let mut line = String::new();
-    for word in words {
-        let mut word = word.to_owned();
-        loop {
-            let need = tw(&word) + usize::from(!line.is_empty());
-            if tw(&line) + need <= width {
-                if !line.is_empty() {
-                    line.push(' ');
-                }
-                line.push_str(&word);
-                break;
-            }
-            if !line.is_empty() {
-                lines.push(std::mem::take(&mut line));
-                continue;
-            }
-            let (head, used) = take_width(&word, width);
-            if used == 0 {
-                break;
-            }
-            lines.push(head.clone());
-            word = word[head.len()..].to_owned();
-            if word.is_empty() {
-                break;
-            }
+    'words: for mut word in words {
+        let mut cells = tw(word);
+        if !line.is_empty() && tw(&line) + 1 + cells > width {
+            lines.push(std::mem::take(&mut line));
         }
+        // Each cut ends on a grapheme boundary, so its cells can be subtracted.
+        while cells > width {
+            let (head, used) = take_width(word, width);
+            if used == 0 {
+                continue 'words;
+            }
+            word = &word[head.len()..];
+            cells -= used;
+            lines.push(head);
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
     }
     if !line.is_empty() || lines.is_empty() {
         lines.push(line);

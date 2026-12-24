@@ -76,20 +76,21 @@ jobs:
       # Cargo.lock is committed, and a build that would change it fails.
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
-      # Only app Rust changes can skip core tests. The core reads neither
-      # the app's golden frames nor these Markdown files. The app tests
-      # check the frames and README and build the binary for smoke checks.
-      # Check both sides of renames and keep the workspace on any doubt.
+      # A change to the app's Rust or its page alone skips the core's tests: the core reads neither
+      # them, nor the app's golden frames, nor these Markdown files, only the schema of the page's
+      # requests. The app tests check the page, the frames and the README, and build the binary for
+      # the smoke checks. The changes are the merge's against its first parent, the base it was
+      # made on: the event can name an older one. Check both sides of renames and keep the
+      # workspace on any doubt.
       - name: Test all targets in the affected packages
         shell: bash
         env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           packages=(--workspace)
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
             merge=$(git rev-list -1 --parents HEAD) &&
-            [ "$merge" = "$GITHUB_SHA $PR_BASE $PR_HEAD" ] &&
+            [[ "$merge" =~ ^"$GITHUB_SHA "[0-9a-f]+" $PR_HEAD"$ ]] &&
             files=$(git diff --no-renames --name-only --ignore-submodules=none HEAD^1 HEAD) &&
             [ -n "$files" ]
           then
@@ -98,8 +99,8 @@ jobs:
               if [[ "$path" =~ $frame ]]; then continue; fi
               case "$path" in
                 README.md|docs/guide.md|docs/planning/roadmap.md) continue ;;
-                */fixtures/*) ;;
-                crates/ttam/src/*.rs|crates/ttam/tests/*.rs|crates/ttam/examples/*.rs)
+                */fixtures/*|web/api.schema.json) ;;
+                crates/ttam/src/*.rs|crates/ttam/tests/*.rs|crates/ttam/examples/*.rs|web/*)
                   packages=(-p ttam)
                   continue ;;
               esac

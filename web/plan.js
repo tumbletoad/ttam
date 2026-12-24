@@ -589,9 +589,10 @@ function blockOf(account, snapshot, providers, atMs) {
   if (credits !== null) extras.push([seg("credits ", "dim"), seg(credits, canSpend(entry) ? "green" : "subtle")]);
   const own = ownLimit(entry);
   const names = account.homes.map((home) => homeName(providerOf(providers, home.entry.provider), home.entry.profile));
+  const homes = account.homes.map((home) => home.entry.home_id);
   return {
-    /** The block's own name across snapshots: its homes' ids. */
-    key: JSON.stringify(account.homes.map((home) => home.entry.home_id)),
+    key: JSON.stringify(homes),
+    homes,
     provider: entry.provider,
     names,
     plan: entry.plan === null || trim(entry.plan) === "" ? null : tierLabel(entry.plan),
