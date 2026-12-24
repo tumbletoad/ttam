@@ -90,6 +90,28 @@ fn an_expired_credential_manager_sign_in_is_renewed_by_agy_and_asked_with_at_onc
     assert!(!scopes(&row).is_empty());
 }
 
+/// An expired sign-in that is another account's by the time the query reads
+/// it starts no `agy`, and nothing is asked with it.
+#[cfg(windows)]
+#[test]
+fn an_expired_sign_in_of_another_account_is_not_renewed() {
+    let user = TempDir::new().unwrap();
+    let google = Bearers::default();
+    let (mut service, home) = agy_renewing(user.path(), "agy-renew", google.clone());
+    agy_credential(&home.path, "ya29.synthetic-expired", EXPIRED);
+    let query = job::Renewing {
+        agy: service.agy.clone().unwrap(),
+        reader: Arc::new(QuotaReader::with_transport(Box::new(google.clone()))),
+        place: service.sign_ins.antigravity_place(&home),
+        expected: Account::of(Some("before@example.invalid")),
+        due: true,
+        timeout: HANG,
+    };
+    query.job(&home)(&[]);
+    assert_eq!(agy_runs(&home), "");
+    assert!(google.0.lock().unwrap().is_empty());
+}
+
 /// With provider programs off, an expired sign-in of the default home
 /// is not renewed: no `agy` starts, nothing is asked with the expired
 /// token, and the row says the sign-in expired.

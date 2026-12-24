@@ -102,7 +102,8 @@ impl Renewing {
         let attempt = |query| endpoint_attempt(&antigravity_usage::WORDS, query, answer);
 
         let (query, store) = self.reader.read_from(&self.place, self.expected, cancel);
-        // Antigravity renews the sign-in in the Credential Manager only.
+        // TTAM starts Antigravity only when the read that found the sign-in
+        // expired took it from the Credential Manager.
         if !expired(&query) || store != Store::CredentialManager {
             return attempt(query).into();
         }
