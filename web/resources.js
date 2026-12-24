@@ -25,18 +25,17 @@ const READINGS = 12;
 /** From the least to the busiest, and then one that waits for you. @type {readonly Shown[]} */
 const BUSY = ["idle", "failed", "suspended", "quiet", "unknown", "shell", "working", "waiting"];
 
-/** The columns from left to right. SHARE follows the one it is of. @param {Order} order @returns {Column[]} */
-export function columnsOf(order) {
+/** The columns from left to right. SHARE follows the one it is of. Only a host has recent uses and agents. @param {Order} order @param {boolean} hosts @returns {Column[]} */
+export function columnsOf(order, hosts) {
   /** @param {string} id @param {string} label @returns {Column} */
   const right = (id, label) => ({ id, label, align: "right" });
   const share = right("share", order === "cpu" ? "CPU SHARE" : "MEM SHARE");
   const [cpu, mem] = [{ ...right("cpu", "CPU"), sorts: true }, { ...right("mem", "MEM"), sorts: true }];
   return [
     ...(order === "cpu" ? [cpu, share, mem] : [cpu, mem, share]),
-    right("recent", "RECENT CPU"),
-    right("peak", "PEAK CPU"),
+    ...(hosts ? [right("recent", "RECENT CPU"), right("peak", "PEAK CPU")] : []),
     right("pid", "PID"),
-    { id: "agents", label: "AGENTS", align: "left" },
+    ...(hosts ? [/** @type {const} */ ({ id: "agents", label: "AGENTS", align: "left" })] : []),
     { id: "app", label: "PROVIDER", align: "left" },
     { id: "name", label: "PROCESS", align: "left" },
   ];
@@ -152,7 +151,7 @@ function sumsOf(table, processes) {
 export function resourcesPane(table, home, atMs, order = "cpu", open = true) {
   const processes = processesOf(table, atMs);
   if (processes.length === 0) return null;
-  const columns = columnsOf(order);
+  const columns = columnsOf(order, table.snapshot.resources.length > 0);
   const pane = { title: cardTitle("RESOURCES", null), head: sumsOf(table, processes), order, columns, rows: [] };
   if (!open) return pane;
   // A rate that is not known comes after a zero.

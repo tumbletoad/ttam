@@ -871,7 +871,7 @@ export function createDom(doc, at) {
             return node;
           }),
         );
-      children.unshift({ key: "head", said: JSON.stringify([order, project !== null]), make });
+      children.unshift({ key: "head", said: JSON.stringify([order, columns]), make });
       if (project) {
         const back = () => {
           const caption = element("caption", "project-trail");

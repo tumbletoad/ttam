@@ -447,9 +447,10 @@ fn list_value(whole: resources::Whole, t: Theme) -> Value {
 
 /// Pauses of every kind: open and over, before the hour and at the scan, one
 /// that a gap ended, shorter than a second, several at once, and three alike
-/// in length and end; and a row whose hour TTAM knows nothing of.
+/// in length and end; a row whose hour TTAM knows nothing of and a session
+/// that ended.
 fn paused() -> Snapshot {
-    use Activity::{Idle, Suspended, Unknown, Waiting, Working};
+    use Activity::{Failed, Idle, Suspended, Unknown, Waiting, Working};
     use ttam_core::model::Stretch;
     let mut s = snapshot_at(NOW);
     // Milliseconds before the scan.
@@ -491,6 +492,13 @@ fn paused() -> Snapshot {
             (800, Waiting),
             (300, Suspended),
         ],
+        &[
+            (800_000, Failed),
+            (650_000, Working),
+            (500_000, Failed),
+            (300_000, Unknown),
+            (0, Failed),
+        ],
         &[],
     ];
     s.agents.truncate(states.len());
@@ -512,6 +520,15 @@ fn paused() -> Snapshot {
     s.agents[1].project = None;
     s.agents[2].worktree_of = Some(format!("{HOME}/Projects/api"));
     s.agents[2].branch = None;
+    s.agents[9].failure = Some(TurnFailure::UsageLimit);
+    s.agents[9].activity_since_ms = Some(NOW);
+    let past = &mut s.ended_sessions[0];
+    past.timeline = [(500_000, Failed), (300_000, Working), (200_000, Failed)]
+        .map(|(ago, activity)| Stretch {
+            activity,
+            since_ms: past.last_seen_ms - ago,
+        })
+        .into();
     s
 }
 
@@ -1327,12 +1344,19 @@ fn empty(generation: u64) -> Snapshot {
     s
 }
 
-/// A snapshot with no rows, for the PLAN card of `accounts`.
-fn accounts_only(accounts: Vec<AccountUsage>) -> Snapshot {
+/// Processes of a provider and no session, as when its app is open.
+fn helpers_alone() -> Snapshot {
     let mut s = empty(4);
-    s.helpers.clear();
+    s.account_usage.clear();
     s.diagnostics.clear();
     s.events.clear();
+    s
+}
+
+/// A snapshot with no rows, for the PLAN card of `accounts`.
+fn accounts_only(accounts: Vec<AccountUsage>) -> Snapshot {
+    let mut s = helpers_alone();
+    s.helpers.clear();
     s.account_usage = accounts;
     s
 }
@@ -1932,6 +1956,7 @@ fn snapshots() -> Vec<(&'static str, Snapshot)> {
         ("every provider", every_provider()),
         ("hosts", hosts()),
         ("written", written()),
+        ("helpers alone", helpers_alone()),
     ]);
     named
 }
@@ -2001,6 +2026,7 @@ fn cases() -> Vec<Case> {
         case("every provider", "every provider", NOW, 0),
         case("hosts", "hosts", NOW, 0),
         case("written", "written", NOW, 0),
+        case("helpers alone", "helpers alone", NOW, 0),
         filtered("a filter that finds sessions and subagents", "gpt WORKING"),
         filtered("a filter that finds subagents alone", "haiku low scout"),
         filtered("a filter that finds nothing", "zz"),

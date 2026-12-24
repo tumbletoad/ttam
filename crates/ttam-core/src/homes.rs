@@ -926,21 +926,17 @@ mod tests {
 
     fn process(executable: &str, home: Option<PathBuf>) -> ProcessInfo {
         ProcessInfo {
-            key: ProcessKey {
-                pid: 4242,
-                started: 1,
-            },
-            parent_pid: None,
-            launcher: None,
-            executable: PathBuf::from(executable),
-            args: vec![],
-            cwd: None,
             started_at_ms: 1,
-            start_uncertainty_ms: 0,
-            cpu_percent: None,
             rss_bytes: 1,
-            suspended: false,
             provider_home: home.map(ProcessHome::Resolved),
+            ..ProcessInfo::new(
+                ProcessKey {
+                    pid: 4242,
+                    started: 1,
+                },
+                executable,
+                vec![],
+            )
         }
     }
 

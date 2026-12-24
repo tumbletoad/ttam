@@ -164,21 +164,16 @@ mod tests {
     #[test]
     fn waiting_threads_are_one_helper_of_their_t3_code_process() {
         let host = ProcessInfo {
-            key: ProcessKey {
-                pid: 10,
-                started: 1,
-            },
-            parent_pid: None,
-            launcher: None,
-            executable: "C:/Programs/T3 Code/T3 Code (Beta).exe".into(),
-            args: Vec::new(),
-            cwd: None,
-            started_at_ms: 0,
-            start_uncertainty_ms: 0,
             cpu_percent: Some(4.0),
             rss_bytes: 300 << 20,
-            suspended: false,
-            provider_home: None,
+            ..ProcessInfo::new(
+                ProcessKey {
+                    pid: 10,
+                    started: 1,
+                },
+                "C:/Programs/T3 Code/T3 Code (Beta).exe",
+                Vec::new(),
+            )
         };
         let thread = |session: &str, delegates| Waiting {
             thread: (Provider::Claude, session.into()),

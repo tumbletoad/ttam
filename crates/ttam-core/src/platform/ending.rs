@@ -267,20 +267,11 @@ fn process_now(key: ProcessKey) -> std::io::Result<Option<ProcessInfo>> {
 }
 
 fn read_again(key: ProcessKey, executable: PathBuf, args: &[std::ffi::OsString]) -> ProcessInfo {
-    ProcessInfo {
+    ProcessInfo::new(
         key,
-        parent_pid: None,
-        launcher: None,
         executable,
-        args: kept_arguments(args.iter().map(|arg| arg.as_os_str())),
-        cwd: None,
-        started_at_ms: 0,
-        start_uncertainty_ms: 0,
-        cpu_percent: None,
-        rss_bytes: 0,
-        suspended: false,
-        provider_home: None,
-    }
+        kept_arguments(args.iter().map(|arg| arg.as_os_str())),
+    )
 }
 
 #[cfg(test)]
