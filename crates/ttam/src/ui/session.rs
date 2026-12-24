@@ -19,7 +19,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::Widget,
 };
-use ttam_core::model::{Agent, Liveness, RowAction};
+use ttam_core::model::{Agent, Liveness, ResourceUsage, RowAction};
 
 pub(super) fn offers_end(agent: &Agent) -> bool {
     agent.actions.contains(&RowAction::End)
@@ -53,6 +53,8 @@ pub(super) fn session_short(id: &str) -> String {
     }
 }
 
+/// What DETAILS says of the agent at `index`. The card gives the widths of the
+/// first and the last section's values, for what is said only where it fits.
 pub(super) fn detail_sections(
     view: &View<'_>,
     index: usize,
@@ -61,269 +63,239 @@ pub(super) fn detail_sections(
     value_widths: Option<(usize, usize)>,
 ) -> Vec<Section> {
     let (identity_width, usage_width) = value_widths.unzip();
-    let s = view.s;
-    let agent = &s.agents[index];
-    let ago = |at: u64| format!("{} ago", age(at_ms.saturating_sub(at)));
-    let mut identity = Vec::new();
-    if let Some(kind) = said(agent.agent_type.as_deref()) {
-        identity.push(field("type", kind, Role::Text));
+    let details = Details {
+        view,
+        index,
+        agent: &view.s.agents[index],
+        ctx,
+        at_ms,
+    };
+    let section = |title, fields| Section { title, fields };
+    vec![
+        section("IDENTITY", details.identity(identity_width)),
+        section("ACTIVITY", details.activity()),
+        section("RESOURCES AND USAGE", details.resources(usage_width)),
+    ]
+}
+
+fn or_dash(text: Option<String>) -> String {
+    text.unwrap_or_else(|| "—".into())
+}
+
+struct Details<'a> {
+    view: &'a View<'a>,
+    index: usize,
+    agent: &'a Agent,
+    ctx: &'a ViewContext,
+    at_ms: u64,
+}
+
+impl Details<'_> {
+    fn since(&self, at: u64) -> String {
+        age(self.at_ms.saturating_sub(at))
     }
-    identity.push(field(
-        "liveness",
-        match agent.liveness {
+
+    fn path(&self, path: &str) -> String {
+        short_path(path, self.ctx.home.as_deref(), usize::MAX)
+    }
+
+    fn threads(&self) -> String {
+        let threads = self.view.host(self.agent.owner).threads;
+        plural(threads, "thread", "threads")
+    }
+
+    fn identity(&self, width: Option<usize>) -> Vec<Field> {
+        let agent = self.agent;
+        let kind = said(agent.agent_type.as_deref());
+        let mut fields: Vec<Field> = kind
+            .map(|kind| field("type", kind, Role::Text))
+            .into_iter()
+            .collect();
+        let liveness = match agent.liveness {
             Liveness::Confirmed => "verified · exact live process identity",
             Liveness::Reported => "reported by the provider · parent process verified",
-        },
-        Role::Text,
-    ));
-    let threads = view.host(agent.owner).threads;
-    let mut pid = match view.owned(index) {
-        Owned::Own(_) => agent.owner.pid.to_string(),
-        Owned::Hosted(host) => format!(
-            "{} · shared by {}",
-            host.pid,
-            plural(threads, "thread", "threads")
-        ),
-        Owned::InParent => format!("{} · in parent process", agent.owner.pid),
-    };
-    // The card gains columns as it grows. Give the refusal priority over
-    // the description, and show it only as a whole.
-    if !offers_end(agent) {
+        };
+        let surface = surface_text(agent.surface.as_deref());
+        let surface = match (surface, &agent.surface_source) {
+            (Some(surface), Some(source)) => format!("{surface} · {}", clean(source)),
+            (surface, _) => or_dash(surface),
+        };
+        let session = session_short(&agent.conversation.session_id);
+        let version = or_dash(agent.version.as_deref().map(clean));
+        let uptime = or_dash(agent.started_at_ms.map(|at| self.since(at)));
+        fields.extend([
+            field("liveness", liveness, Role::Text),
+            field("pid", self.pid(width), Role::Text),
+            field("session", session, Role::Text),
+            field("version", version, Role::Text),
+            field("surface", surface, Role::Text),
+            field("uptime", uptime, Role::Text),
+            field("evidence", clean(&agent.evidence), Role::Subtle),
+        ]);
+        fields
+    }
+
+    fn pid(&self, width: Option<usize>) -> String {
         const WARNING: &str = " · cannot end";
-        let fits = |text: &str| identity_width.is_none_or(|w| tw(text) + tw(WARNING) <= w);
-        if fits(&pid) {
-            pid.push_str(WARNING);
+        let number = self.agent.owner.pid.to_string();
+        let described = match self.view.owned(self.index) {
+            Owned::Own(_) => number.clone(),
+            Owned::Hosted(host) => format!("{} · shared by {}", host.pid, self.threads()),
+            Owned::InParent => format!("{number} · in parent process"),
+        };
+        if offers_end(self.agent) {
+            return described;
+        }
+        // The card gains columns as it grows. Give the refusal priority over
+        // the description, and show it only as a whole.
+        let fits = |text: &str| width.is_none_or(|w| tw(text) + tw(WARNING) <= w);
+        if fits(&described) {
+            described + WARNING
+        } else if fits(&number) {
+            number + WARNING
         } else {
-            let number = agent.owner.pid.to_string();
-            if fits(&number) {
-                pid = number + WARNING;
-            }
+            described
         }
     }
-    identity.push(field("pid", pid, Role::Text));
-    identity.push(field(
-        "session",
-        session_short(&agent.conversation.session_id),
-        Role::Text,
-    ));
-    identity.push(field(
-        "version",
-        agent
-            .version
-            .as_deref()
-            .map(clean)
-            .unwrap_or_else(|| "—".into()),
-        Role::Text,
-    ));
-    identity.push(field(
-        "surface",
-        match (
-            surface_text(agent.surface.as_deref()),
-            &agent.surface_source,
-        ) {
-            (Some(surface), Some(source)) => format!("{surface} · {}", clean(source)),
-            (surface, _) => surface.unwrap_or_else(|| "—".into()),
-        },
-        Role::Text,
-    ));
-    identity.push(field(
-        "uptime",
-        agent
-            .started_at_ms
-            .map(|at| age(at_ms.saturating_sub(at)))
-            .unwrap_or_else(|| "—".into()),
-        Role::Text,
-    ));
-    identity.push(field("evidence", clean(&agent.evidence), Role::Subtle));
 
-    let shown = view.shown[index];
-    let mut activity = vec![field(
-        "state",
-        if shown == Shown::Quiet {
-            format!(
-                "quiet · reported {} with no activity for 15 min",
-                agent.activity.label()
-            )
+    fn activity(&self) -> Vec<Field> {
+        let agent = self.agent;
+        let shown = self.view.shown[self.index];
+        let state = if shown == Shown::Quiet {
+            let reported = agent.activity.label();
+            format!("quiet · reported {reported} with no activity for 15 min")
         } else {
-            state_text(shown, lasted(view.s, agent, at_ms), agent)
-        },
-        shown.role(),
-    )];
-    activity.push(field("source", clean(&agent.activity_source), Role::Subtle));
-    activity.push(field(
-        "last",
-        match (agent.last_activity_ms, &agent.last_tool) {
-            (Some(at), Some(tool)) => format!("{} · {}", ago(at), tool_label(tool)),
-            (Some(at), None) => ago(at),
-            (None, Some(tool)) => tool_label(tool),
-            (None, None) => "—".into(),
-        },
-        if view.silent[index] {
-            Role::Orange
-        } else {
-            Role::Text
-        },
-    ));
-    activity.push(field(
-        "model",
-        agent
-            .model
-            .as_deref()
-            .map(clean)
-            .unwrap_or_else(|| "—".into()),
-        if agent.model.is_some() {
-            Role::Accent
-        } else {
-            Role::Shade
-        },
-    ));
-    activity.push(field(
-        "effort",
-        said(agent.effort.as_deref()).unwrap_or_else(|| "—".into()),
-        Role::Text,
-    ));
-    activity.push(field(
-        "project",
-        agent
-            .project
-            .as_deref()
-            .map(|p| short_path(p, ctx.home.as_deref(), usize::MAX))
-            .unwrap_or_else(|| "—".into()),
-        Role::Subtle,
-    ));
-    if let Some(branch) = &agent.branch {
-        activity.push(field("branch", clean(branch), Role::Purple));
-    }
-    if let Some(main) = &agent.worktree_of {
-        let main = short_path(main, ctx.home.as_deref(), usize::MAX);
-        activity.push(field("worktree", format!("of {main}"), Role::Subtle));
-    }
-    if let Some(parent) = agent
-        .parent_id
-        .as_ref()
-        .and_then(|id| s.agents.iter().find(|a| &a.id == id))
-    {
-        activity.push(field("parent", line_of(&parent.name), Role::Text));
+            state_text(shown, lasted(self.view.s, agent, self.at_ms), agent)
+        };
+        let last = agent
+            .last_activity_ms
+            .map(|at| format!("{} ago", self.since(at)));
+        let last = match (last, agent.last_tool.as_deref().map(tool_label)) {
+            (Some(ago), Some(tool)) => format!("{ago} · {tool}"),
+            (ago, tool) => or_dash(ago.or(tool)),
+        };
+        let last_role = match self.view.silent[self.index] {
+            true => Role::Orange,
+            false => Role::Text,
+        };
+        let model = match agent.model.as_deref() {
+            Some(model) => field("model", clean(model), Role::Accent),
+            None => field("model", "—", Role::Shade),
+        };
+        let effort = or_dash(said(agent.effort.as_deref()));
+        let project = or_dash(agent.project.as_deref().map(|p| self.path(p)));
+        let mut fields = vec![
+            field("state", state, shown.role()),
+            field("source", clean(&agent.activity_source), Role::Subtle),
+            field("last", last, last_role),
+            model,
+            field("effort", effort, Role::Text),
+            field("project", project, Role::Subtle),
+        ];
+        if let Some(branch) = &agent.branch {
+            fields.push(field("branch", clean(branch), Role::Purple));
+        }
+        if let Some(main) = &agent.worktree_of {
+            let main = format!("of {}", self.path(main));
+            fields.push(field("worktree", main, Role::Subtle));
+        }
+        let mut agents = self.view.s.agents.iter();
+        let parent = agent.parent_id.as_ref();
+        if let Some(parent) = parent.and_then(|id| agents.find(|a| &a.id == id)) {
+            fields.push(field("parent", line_of(&parent.name), Role::Text));
+        }
+        fields
     }
 
-    let mut resources = Vec::new();
-    match view.owned(index) {
-        Owned::Own(Some(r)) => resources.push(field(
-            "cpu/mem",
-            format!("{} · {}", cpu_text(r.cpu_percent), bytes(r.rss_bytes)),
-            Role::Text,
-        )),
-        Owned::Own(None) => resources.push(field("cpu/mem", "— · not measured", Role::Shade)),
-        Owned::Hosted(host) => {
-            let numbers = view
-                .host(host)
-                .usage
-                .map(|r| format!(" · {} · {}", cpu_text(r.cpu_percent), bytes(r.rss_bytes)))
-                .unwrap_or_default();
-            resources.push(field(
-                "cpu/mem",
-                format!(
-                    "host {}{numbers} · counted once for {}",
-                    host.pid,
-                    plural(threads, "thread", "threads")
-                ),
+    fn resources(&self, width: Option<usize>) -> Vec<Field> {
+        let agent = self.agent;
+        let usage = &agent.usage;
+        let mut fields = vec![self.process()];
+        fields.extend(self.context(width));
+        fields.push(match usage.output_since_start {
+            Some(n) => {
+                let output = format!("{} since TTAM started", out_tokens(n));
+                field("output", output, Role::Green)
+            }
+            None => field("output", "—", Role::Shade),
+        });
+        if let Some(total) = usage.stored_total_tokens {
+            let total = tokens(total);
+            let stored = format!("{total} tokens · historical total, not context");
+            fields.push(field("stored", stored, Role::Subtle));
+        }
+        if let Some(source) = &usage.source {
+            fields.push(field("usage", clean(source), Role::Dim));
+        }
+        if let Some(writer) = agent.shared_with {
+            let writer = format!("conversation written by PID {}", writer.pid);
+            fields.push(field("shared", writer, Role::Subtle));
+        }
+        let notes = agent.notes.iter().take(8);
+        fields.extend(notes.map(|note| field("note", clean(note), Role::Subtle)));
+        fields
+    }
+
+    fn process(&self) -> Field {
+        let measured = |r: &ResourceUsage| {
+            let (cpu, memory) = (cpu_text(r.cpu_percent), bytes(r.rss_bytes));
+            format!("{cpu} · {memory}")
+        };
+        let (value, role) = match self.view.owned(self.index) {
+            Owned::Own(Some(r)) => (measured(r), Role::Text),
+            Owned::Own(None) => ("— · not measured".into(), Role::Shade),
+            Owned::Hosted(host) => {
+                let usage = self.view.host(host).usage;
+                let numbers = usage.map_or_else(String::new, |r| format!(" · {}", measured(r)));
+                let (pid, threads) = (host.pid, self.threads());
+                let host = format!("host {pid}{numbers} · counted once for {threads}");
+                (host, Role::Text)
+            }
+            Owned::InParent => ("counted on the parent process".into(), Role::Subtle),
+        };
+        field("cpu/mem", value, role)
+    }
+
+    /// The context, then the capacity behind its percentage and where that
+    /// came from.
+    fn context(&self, width: Option<usize>) -> Vec<Field> {
+        let usage = &self.agent.usage;
+        let capacity = usage.context_capacity.filter(|&c| c > 0);
+        let (mut context, window) = match (usage.context_tokens, capacity) {
+            (Some(used), Some(capacity)) => {
+                let (reading, limit) = context_details(used, capacity, width);
+                (reading, Some(limit))
+            }
+            (Some(used), None) => (format!("{} · window unknown", tokens(used)), None),
+            (None, capacity) => {
+                let label = match self.agent.shared_with {
+                    Some(_) => "accounted to the writing process",
+                    None => "unknown",
+                };
+                (label.into(), capacity.map(tokens))
+            }
+        };
+        if let Some(source) = &usage.context_source {
+            context.push_str(&format!(" · {}", clean(source)));
+        }
+        if let Some(at) = usage.context_observed_at_ms {
+            context.push_str(&format!(" · {} ago", self.since(at)));
+        }
+        let mut fields = vec![field("context", context, Role::Text)];
+        if let Some(capacity) = window {
+            let source = usage.context_capacity_source.as_deref().map(clean);
+            let source = source.unwrap_or_else(|| "source not recorded".into());
+            fields.push(field(
+                "window",
+                format!("{capacity} · {source}"),
                 Role::Text,
             ));
+        } else if usage.context_tokens.is_some() {
+            let unknown = "unknown · no measured or documented capacity, so no %";
+            fields.push(field("window", unknown, Role::Subtle));
         }
-        Owned::InParent => resources.push(field(
-            "cpu/mem",
-            "counted on the parent process",
-            Role::Subtle,
-        )),
+        fields
     }
-    let usage = &agent.usage;
-    let (mut context, window) = match (
-        usage.context_tokens,
-        usage.context_capacity.filter(|&c| c > 0),
-    ) {
-        (Some(used), Some(capacity)) => {
-            let (reading, limit) = context_details(used, capacity, usage_width);
-            (reading, Some(limit))
-        }
-        (Some(used), None) => (format!("{} · window unknown", tokens(used)), None),
-        (None, capacity) => {
-            let label = if agent.shared_with.is_some() {
-                "accounted to the writing process"
-            } else {
-                "unknown"
-            };
-            (label.into(), capacity.map(tokens))
-        }
-    };
-    if let Some(source) = &usage.context_source {
-        context.push_str(&format!(" · {}", clean(source)));
-    }
-    if let Some(at) = usage.context_observed_at_ms {
-        context.push_str(&format!(" · {}", ago(at)));
-    }
-    resources.push(field("context", context, Role::Text));
-    // The capacity behind the percentage and where it came from.
-    match (window, &usage.context_capacity_source) {
-        (Some(capacity), source) => resources.push(field(
-            "window",
-            format!(
-                "{capacity} · {}",
-                source
-                    .as_deref()
-                    .map(clean)
-                    .unwrap_or_else(|| "source not recorded".into())
-            ),
-            Role::Text,
-        )),
-        (None, _) if usage.context_tokens.is_some() => resources.push(field(
-            "window",
-            "unknown · no measured or documented capacity, so no %",
-            Role::Subtle,
-        )),
-        (None, _) => {}
-    }
-    resources.push(match usage.output_since_start {
-        Some(n) => field(
-            "output",
-            format!("{} since TTAM started", out_tokens(n)),
-            Role::Green,
-        ),
-        None => field("output", "—", Role::Shade),
-    });
-    if let Some(total) = usage.stored_total_tokens {
-        resources.push(field(
-            "stored",
-            format!("{} tokens · historical total, not context", tokens(total)),
-            Role::Subtle,
-        ));
-    }
-    if let Some(source) = &usage.source {
-        resources.push(field("usage", clean(source), Role::Dim));
-    }
-    if let Some(writer) = agent.shared_with {
-        resources.push(field(
-            "shared",
-            format!("conversation written by PID {}", writer.pid),
-            Role::Subtle,
-        ));
-    }
-    for note in agent.notes.iter().take(8) {
-        resources.push(field("note", clean(note), Role::Subtle));
-    }
-    vec![
-        Section {
-            title: "IDENTITY",
-            fields: identity,
-        },
-        Section {
-            title: "ACTIVITY",
-            fields: activity,
-        },
-        Section {
-            title: "RESOURCES AND USAGE",
-            fields: resources,
-        },
-    ]
 }
 
 pub(super) const LABEL_W: usize = 10;

@@ -163,9 +163,9 @@ pub(super) struct UiState {
     /// A pane just turned on, or DETAILS after a first selection. The next
     /// frame says so if it does not fit.
     pub(super) fit_check: Option<Pane>,
-    /// A pane that could not be shown, its hint and when to forget it.
+    /// A pane notice, longest form first, and when to forget it.
     /// A hint never displaces an action's result in the footer.
-    pub(super) pane_hint: Option<(Pane, String, u64)>,
+    pub(super) pane_hint: Option<(Pane, Vec<String>, u64)>,
     /// Panes the last frame placed, by `Pane as usize`. None before the
     /// first frame and on screens that do not place panes.
     pub(super) placed: Option<[bool; 6]>,
@@ -418,7 +418,11 @@ impl UiState {
         self.pane_hint = None;
         if !shown && self.placed.is_some_and(|placed| !placed[pane as usize]) {
             // Nothing on screen changes, so say what the key did.
-            self.pane_hint = Some((pane, format!("{} hidden", pane_title(pane)), at_ms + 3_000));
+            self.pane_hint = Some((
+                pane,
+                vec![format!("{} hidden", pane_title(pane))],
+                at_ms + 3_000,
+            ));
         }
     }
 

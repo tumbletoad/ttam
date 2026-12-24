@@ -6,24 +6,24 @@
 //! covers the latest persisted turn; startup-only rollouts remain unknown.
 
 mod databases;
+mod owners;
+mod parents;
 mod rollout;
+mod thread;
 
 use super::MAX_DIAGNOSTICS;
 use crate::diagnostics::Diagnostics;
 use crate::model::{
-    Activity, Agent, Conversation, Home, ProcessInfo, Prompt, Provider, ProviderResult,
-    SessionOwner, Usage, Verdict, VerdictStatus,
+    Home, ProcessInfo, Provider, ProviderResult, SessionOwner, Verdict, VerdictStatus,
 };
 pub(crate) use databases::TURN_STATUS;
-use databases::{
-    Edge, History, TurnMeta, discover_databases, is_root_source, read_history, read_state,
-    thread_prompt,
-};
-use rollout::{ROLLOUT_BYTE_BUDGET, Rollout, read_rollout};
-use std::collections::{HashMap, HashSet};
+use owners::Admitted;
+use rollout::Rollout;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use thread::{Pass, context_details};
 
 const MAX_SESSIONS: usize = 256;
 const MAX_HOME_ENTRIES: usize = 4096;
@@ -59,87 +59,12 @@ impl CodexCollector {
     ) -> ProviderResult {
         let mut diagnostics = diagnostics(home);
         let mut verdicts = Vec::new();
-        let owner_verdict = |owner: &SessionOwner, status, reason: &str| {
-            let verdict = Verdict::new(Provider::Codex, "session owner", status, reason)
-                .process(owner.owner)
-                .detail(owner.evidence.clone());
-            if valid_session_id(&owner.session_id) {
-                verdict.session(owner.session_id.clone())
-            } else {
-                verdict
-            }
-        };
-        let live: HashMap<_, _> = processes.iter().map(|p| (p.key, p)).collect();
-        let mut selected = Vec::new();
-        let mut selected_owners = HashMap::new();
-        // Ownership discovery is separately bounded. Still cap our own input and output.
-        for owner in owners.iter().take(MAX_HOME_ENTRIES) {
-            if !valid_session_id(&owner.session_id) {
-                diagnostics.warn("owner-id", "Ignoring an invalid Codex session identity.");
-                verdicts.push(owner_verdict(
-                    owner,
-                    VerdictStatus::Rejected,
-                    "invalid Codex session identity",
-                ));
-                continue;
-            }
-            if !live.contains_key(&owner.owner) {
-                diagnostics.warn(
-                    "owner-process",
-                    "A Codex owner no longer matches a live process creation identity.",
-                );
-                verdicts.push(owner_verdict(
-                    owner,
-                    VerdictStatus::Rejected,
-                    "owner no longer matches a live process creation identity",
-                ));
-                continue;
-            }
-            if selected_owners.contains_key(owner.session_id.as_str()) {
-                diagnostics.info(
-                    "duplicate-owner",
-                    "Multiple ownership observations for a Codex session were deduplicated.",
-                );
-                verdicts.push(owner_verdict(
-                    owner,
-                    VerdictStatus::Rejected,
-                    "duplicate ownership observation; the session is shown through its first owner",
-                ));
-                continue;
-            }
-            if selected.len() == MAX_SESSIONS {
-                diagnostics.warn(
-                    "session-cap",
-                    "Codex live-session limit reached (256); coverage is incomplete.",
-                );
-                verdicts.push(owner_verdict(
-                    owner,
-                    VerdictStatus::Unknown,
-                    "Codex live-session limit (256) reached; not collected",
-                ));
-                break;
-            }
-            selected_owners.insert(owner.session_id.as_str(), owner.owner);
-            selected.push(owner);
-        }
-        // A second observation of the same (thread, process) is harmless.
-        // A thread omitted at either cap, or shown through another process,
-        // would be missing from the count used to decide whether to end it.
-        let unchecked_owners = if owners.len() > MAX_HOME_ENTRIES {
-            diagnostics.warn(
-                "owner-cap",
-                "Codex ownership input exceeded the bounded discovery limit.",
-            );
-            crate::platform::codex_candidates(processes).collect()
-        } else {
-            owners
-                .iter()
-                .filter(|o| selected_owners.get(o.session_id.as_str()) != Some(&o.owner))
-                .map(|o| o.owner)
-                .collect()
-        };
-        if selected.is_empty() {
-            self.rollouts.remove(&home.path);
+        let Admitted {
+            sessions,
+            unchecked: unchecked_owners,
+        } = owners::admit(owners, processes, &mut verdicts, &mut diagnostics);
+        let mut kept = self.rollouts.remove(&home.path).unwrap_or_default();
+        if sessions.is_empty() {
             return ProviderResult {
                 diagnostics: diagnostics.items,
                 verdicts,
@@ -153,261 +78,45 @@ impl CodexCollector {
         #[cfg(test)]
         let budget = self.budget.unwrap_or(COLLECTION_BUDGET);
         let deadline = Instant::now() + budget;
-        let mut files = discover_databases(&home.path, &mut diagnostics);
-        // Why a database holds no row of a thread that this pass looked up.
-        let unread = |path: &Option<PathBuf>| {
-            if !files.complete {
-                "the home's files were not all listed"
-            } else if path.is_none() {
-                "none was found"
-            } else {
-                "it could not be read this pass"
-            }
-        };
-        let state_unread = unread(&files.state);
-        let history_unread = unread(&files.history);
-        if !files.complete {
-            // A partially enumerated home cannot establish which version is newest.
-            files.state = None;
-            files.history = None;
-        }
-        let ids: Vec<&str> = selected.iter().map(|o| o.session_id.as_str()).collect();
-        let mut state = files
-            .state
-            .as_deref()
-            .and_then(|p| read_state(p, &ids, deadline, &mut diagnostics));
-        let mut history = files
-            .history
-            .as_deref()
-            .and_then(|p| read_history(p, &ids, deadline, &mut diagnostics));
-        if files.complete && files.history.is_none() {
-            diagnostics.info("history-absent", "No indexed Codex turn-history database was found; native activity remains unknown.");
-        }
-        let mut agents = Vec::with_capacity(selected.len());
-        let mut parents = HashMap::new();
-        // Session IDs whose parent status was read this cycle: a named parent
-        // or a confirmed root. Kill refuses every other row.
-        let mut checked = HashSet::new();
-        let mut rollout_bytes = ROLLOUT_BYTE_BUDGET;
-        let rollouts = self.rollouts.entry(home.path.clone()).or_default();
-        let home_id = home.id(Provider::Codex);
-
-        // A native thread's context waits for its latest turn to be read
-        // again after its rollout. One read of the history does that for
-        // every thread, since each read rebuilds the index of its log.
-        let mut rows = Vec::with_capacity(selected.len());
-        for owner in selected {
-            let process = live[&owner.owner];
-            // Each thread, a spawned child thread too, is its own conversation.
-            let conversation =
-                Conversation::new(Provider::Codex, home_id.clone(), owner.session_id.clone());
-            let mut agent = Agent {
-                profile: home.label.clone(),
-                activity_source: "exact live owner; turn state unavailable".into(),
-                evidence: owner.evidence.clone(),
-                project: process.cwd.as_deref().map(crate::wire::display_path),
-                started_at_ms: (process.started_at_ms > 0).then_some(process.started_at_ms),
-                ..Agent::session(conversation, owner.owner)
-            };
-            // What the databases hold on the thread was read before the
-            // deadline, so it counts also past it.
-            const NO_TIME: &str = "the time budget ran out before its lookup";
-            let state_row = match state.as_mut() {
-                Some(state) => state.remove(&owner.session_id).ok_or(NO_TIME),
-                None => Err(state_unread),
-            };
-            let history_row = match history.as_mut() {
-                Some(history) => history.rows.remove(&owner.session_id).ok_or(NO_TIME),
-                None => Err(history_unread),
-            };
-            let mut prompt = thread_prompt(&state_row, &history_row);
-            let mut rollout_shows = "rollout: not looked at".to_owned();
-            let mut context = None;
-            if Instant::now() >= deadline {
-                diagnostics.warn("deadline", "Codex metadata collection reached its time budget; remaining live owners have unknown metadata.");
-                agent
-                    .notes
-                    .push("Metadata collection time budget reached.".into());
-            } else {
-                let mut rollout_path = owner.rollout_path.clone();
-                // Only a thread row that was read, and whose source does not
-                // say it is a subagent, can be a root without a spawn edge.
-                let mut root_source = false;
-                let row = state_row.unwrap_or_default();
-                if let Some(meta) = row.thread {
-                    root_source = is_root_source(meta.source.as_deref());
-                    rollout_path =
-                        rollout_path.or_else(|| meta.rollout_path.clone().map(PathBuf::from));
-                    meta.apply(&mut agent);
-                }
-                match row.edge {
-                    Some(Edge::Root) if root_source => {
-                        checked.insert(owner.session_id.clone());
-                    }
-                    Some(Edge::To(Some(parent))) => {
-                        checked.insert(owner.session_id.clone());
-                        parents.insert(owner.session_id.clone(), parent);
-                    }
-                    // An edge without a parent leaves the parent unknown.
-                    _ => {}
-                }
-                let row = history_row.unwrap_or_default();
-                let turn = row.turn;
-                if let Some(turn) = &turn {
-                    turn.apply(&mut agent, &mut diagnostics);
-                }
-                if let Some(item) = row.item {
-                    item.apply(&mut agent);
-                }
-                let rollout = rollouts.entry(owner.session_id.clone()).or_default();
-                context = Some(native_tail(
-                    rollout,
-                    history.as_ref(),
-                    turn.as_ref(),
-                    rollout_path.as_deref(),
-                    &owner.session_id,
-                    &mut rollout_bytes,
-                    deadline,
-                    &mut diagnostics,
-                ));
-                // The thread's identity-checked rollout is read for a turn
-                // when no database showed one: a database elsewhere in the
-                // home, or none read at all, says nothing about this
-                // thread's turns.
-                if prompt.is_err() {
-                    let shown = match &rollout_path {
-                        None => Err("no rollout path is known"),
-                        Some(path) => read_rollout(
-                            rollout,
-                            path,
-                            &owner.session_id,
-                            &mut rollout_bytes,
-                            deadline,
-                            &mut diagnostics,
-                        )
-                        .map(|reading| reading.turn),
-                    };
-                    match shown {
-                        Ok(true) => prompt = Ok(()),
-                        Ok(false) => {
-                            rollout_shows = "rollout: shows no turn in what was read".into();
-                        }
-                        Err(why) => rollout_shows = format!("rollout: not read ({why})"),
-                    }
-                }
-            }
-            agent.prompt = match prompt {
-                Ok(()) => Prompt::Seen,
-                Err(mut why) => {
-                    why.push(rollout_shows);
-                    Prompt::NotSeen(why)
-                }
-            };
-            rows.push((owner, process, agent, context));
-        }
-        let pending: Vec<&str> = rows
-            .iter()
-            .filter(|(.., context)| matches!(context, Some(Ok(_))))
-            .map(|(owner, ..)| owner.session_id.as_str())
+        let mut pass = Pass::open(home, &sessions, deadline, diagnostics);
+        let mut threads: Vec<_> = sessions
+            .into_iter()
+            .map(|(owner, process)| {
+                let rollout = kept.remove(&owner.session_id).unwrap_or_default();
+                pass.read(owner, process, rollout)
+            })
             .collect();
-        let current = match &history {
-            Some(history) if !pending.is_empty() => history.latest_turns(&pending, deadline),
-            _ => HashMap::new(),
-        };
+        let current = pass.latest_turns(&threads);
+        let mut diagnostics = pass.diagnostics;
         let mut output_written = HashMap::new();
-        for (owner, process, mut agent, context) in rows {
-            if let Some(context) = context {
-                let unknown =
-                    match context.and_then(|tail| tail.recheck(current.get(&owner.session_id))) {
-                        Ok((usage, unknown)) => {
-                            merge_rollout_usage(&mut agent.usage, usage);
-                            unknown
-                        }
-                        Err(reason) => Some(reason),
-                    };
-                if let Some(reason) = unknown {
-                    agent.notes.push(format!("Native context unknown: {reason}. Stored tokens_used is cumulative and never shown as context."));
-                    diagnostics.info("native-context", "Native Codex context is unavailable without a fresh session-matched rollout token_count covering the latest persisted turn; startup snapshots and stored totals are excluded.");
-                }
+        for thread in &mut threads {
+            let written = thread.settle(current.get(thread.session()), &mut diagnostics);
+            let agent = &thread.agent;
+            if let Some(written) = written {
+                output_written.insert(agent.id.clone(), written);
             }
-            if agent.name.is_empty() {
-                agent.name = agent
-                    .project
-                    .as_deref()
-                    .and_then(project_basename)
-                    .unwrap_or_else(|| format!("Codex {}", short_id(&owner.session_id)));
-            }
-            if let Some(rollout) = rollouts.get_mut(&owner.session_id) {
-                // Without a count of the newest turn this pass read none.
-                if agent.usage.output_tokens.is_some()
-                    && let Some(written) = rollout.tell(owner.owner)
-                {
-                    output_written.insert(agent.id.clone(), written);
-                }
-                agent.usage.output_since_start = rollout.output.since_start(owner.owner);
-            }
-            if process.suspended {
-                agent.activity = Activity::Suspended;
-                (agent.failure, agent.error_id) = (None, None);
-                agent.activity_source = "native process suspension state".into();
-                agent.activity_since_ms = None;
-            }
-            verdicts.push(context_details(
-                owner_verdict(owner, VerdictStatus::Shown, "exact live process ownership")
-                    .row(agent.id.clone()),
-                &agent,
-            ));
-            agents.push(agent);
-        }
-
-        let live_ids: HashMap<_, _> = agents
-            .iter()
-            .map(|a| (a.conversation.session_id.clone(), a.id.clone()))
-            .collect();
-        rollouts.retain(|id, _| live_ids.contains_key(id));
-        // Rows that name a parent without a resolved parent row. Such a row
-        // may be a child thread inside its parent's process, so kill must
-        // not treat it as a root.
-        let mut unobserved_parents = Vec::new();
-        // Rows whose parent status could not be read this cycle. Such a row
-        // may also be a child thread in its parent's process.
-        let mut unchecked_parents = Vec::new();
-        for agent in &mut agents {
-            if let Some(parent) = parents.get(&agent.conversation.session_id) {
-                if !valid_session_id(parent)
-                    || parent == &agent.conversation.session_id
-                    || has_cycle(&agent.conversation.session_id, &parents)
-                {
-                    agent
-                        .notes
-                        .push("Invalid or cyclic parent metadata ignored.".into());
-                    diagnostics.warn(
-                        "parent-cycle",
-                        "Invalid or cyclic Codex parent metadata was ignored.",
-                    );
-                    unobserved_parents.push(agent.id.clone());
-                } else if let Some(parent_row) = live_ids.get(parent) {
-                    agent.parent_id = Some(parent_row.clone());
-                } else {
-                    agent
-                        .notes
-                        .push("Parent is not among the collected live sessions in this home; shown as a root.".into());
-                    unobserved_parents.push(agent.id.clone());
-                }
-            } else if !checked.contains(&agent.conversation.session_id) {
-                agent
-                    .notes
-                    .push("Parent thread could not be checked this cycle.".into());
-                unchecked_parents.push(agent.id.clone());
-            }
+            let shown = owners::verdict(
+                thread.owner,
+                VerdictStatus::Shown,
+                "exact live process ownership",
+            );
+            verdicts.push(context_details(shown.row(agent.id.clone()), agent));
         }
         verdicts.truncate(crate::model::MAX_VERDICTS);
+        let unlinked = parents::link(&mut threads, &mut diagnostics);
+        let mut agents = Vec::with_capacity(threads.len());
+        let mut rollouts = HashMap::with_capacity(threads.len());
+        for thread in threads {
+            rollouts.insert(thread.session().to_owned(), thread.rollout);
+            agents.push(thread.agent);
+        }
+        self.rollouts.insert(home.path.clone(), rollouts);
         ProviderResult {
             agents,
             diagnostics: diagnostics.items,
             verdicts,
-            unobserved_parents,
-            unchecked_parents,
+            unobserved_parents: unlinked.unobserved,
+            unchecked_parents: unlinked.unchecked,
             unchecked_owners,
             unread_rows: Default::default(),
             output_written,
@@ -494,148 +203,6 @@ pub(crate) fn unowned(process: &ProcessInfo, home: Option<String>) -> Verdict {
     Verdict::new(Provider::Codex, "process", status, reason).process(process.key)
 }
 
-fn merge_rollout_usage(usage: &mut Usage, fresh: Usage) {
-    if fresh.source.is_some() {
-        usage.input_tokens = fresh.input_tokens;
-        usage.output_tokens = fresh.output_tokens;
-        usage.cache_read_tokens = fresh.cache_read_tokens;
-        usage.cache_write_tokens = fresh.cache_write_tokens;
-        usage.stored_total_tokens = fresh.stored_total_tokens.or(usage.stored_total_tokens);
-        usage.source = fresh.source;
-        usage.observed_at_ms = fresh.observed_at_ms;
-    }
-    usage.context_tokens = fresh.context_tokens;
-    usage.context_capacity = fresh.context_capacity;
-    usage.context_capacity_source = fresh.context_capacity_source;
-    usage.context_source = fresh.context_source;
-    usage.context_observed_at_ms = fresh.context_observed_at_ms;
-}
-
-/// The newest rollout reading for a native thread, read after its latest
-/// persisted turn, which must be read again before the reading is used. An
-/// error means no reading is usable at all.
-#[allow(clippy::too_many_arguments)]
-fn native_tail(
-    rollout: &mut Rollout,
-    history: Option<&History>,
-    turn: Option<&TurnMeta>,
-    path: Option<&Path>,
-    id: &str,
-    budget: &mut usize,
-    deadline: Instant,
-    diagnostics: &mut Diagnostics,
-) -> Result<Tail, String> {
-    if history.is_none() {
-        return Err("no readable indexed turn history".into());
-    }
-    let Some(turn) = turn else {
-        return Err("the thread has no persisted turn".into());
-    };
-    let Some(started) = turn.started else {
-        return Err("the latest persisted turn has no start time".into());
-    };
-    let Some(turn_id) = turn.turn_id.clone() else {
-        return Err("the latest persisted turn has no identity to recheck after the read".into());
-    };
-    let Some(path) = path else {
-        return Err("no rollout path is recorded for this thread".into());
-    };
-    let telemetry =
-        read_rollout(rollout, path, id, budget, deadline, diagnostics).map_err(str::to_owned)?;
-    Ok(Tail {
-        usage: telemetry.usage,
-        turn_id,
-        started,
-    })
-}
-
-/// A native thread's rollout reading and the turn it was read in.
-struct Tail {
-    usage: Usage,
-    turn_id: String,
-    started: u64,
-}
-
-impl Tail {
-    /// The reading, limited to what was measured at or after the turn's
-    /// start, plus why context is unknown when it is, given the thread's
-    /// latest turn as read after the reading.
-    fn recheck(self, current: Option<&TurnMeta>) -> Result<(Usage, Option<String>), String> {
-        // A turn started during the tail read must not inherit the
-        // preceding turn's context.
-        match current {
-            Some(current)
-                if current.turn_id.as_deref() == Some(self.turn_id.as_str())
-                    && current.started == Some(self.started) =>
-            {
-                Ok(current_reading(self.usage, self.started))
-            }
-            Some(_) => Err("the latest persisted turn changed before its recheck".into()),
-            None => Err("the latest turn could not be read again after the read".into()),
-        }
-    }
-}
-
-/// Keeps only the parts of a native rollout reading measured at or after the
-/// latest persisted turn start. Native rollouts can stop updating, so an older
-/// reading is never presented as current, even when it is the newest one.
-fn current_reading(mut usage: Usage, started: u64) -> (Usage, Option<String>) {
-    if usage.observed_at_ms.is_none_or(|at| at < started) {
-        usage.input_tokens = None;
-        usage.output_tokens = None;
-        usage.cache_read_tokens = None;
-        usage.cache_write_tokens = None;
-        usage.stored_total_tokens = None;
-        usage.source = None;
-        usage.observed_at_ms = None;
-    }
-    let unknown = match usage.context_observed_at_ms {
-        None => {
-            Some("the readable rollout tail has no timestamped token_count with last_token_usage")
-        }
-        Some(at) if at < started => Some(
-            "the newest token_count predates the latest persisted turn start, so the current turn has no completed model call yet",
-        ),
-        Some(_) => None,
-    };
-    if unknown.is_some() {
-        usage.context_tokens = None;
-        usage.context_capacity = None;
-        usage.context_capacity_source = None;
-        usage.context_source = None;
-        usage.context_observed_at_ms = None;
-    } else if let Some(source) = &mut usage.context_source {
-        source.push_str("; timestamp verified against latest persisted turn start");
-    }
-    (usage, unknown.map(str::to_owned))
-}
-
-/// Explain details for a shown row: sources and reasons, never content.
-fn context_details(mut verdict: Verdict, agent: &Agent) -> Verdict {
-    let usage = &agent.usage;
-    verdict = verdict.detail(crate::explain::surface_detail(agent));
-    verdict = verdict.detail(match usage.context_tokens {
-        Some(tokens) => format!(
-            "context {tokens} tokens ({})",
-            usage.context_source.as_deref().unwrap_or("source unknown")
-        ),
-        None => "context unknown".into(),
-    });
-    verdict = verdict.detail(
-        match (usage.context_capacity, &usage.context_capacity_source) {
-            (Some(capacity), Some(source)) => format!("capacity {capacity} ({source})"),
-            _ => "capacity unknown".into(),
-        },
-    );
-    if let Some(out) = usage.output_since_start {
-        verdict = verdict.detail(format!("output since start {out} tokens"));
-    }
-    for note in agent.notes.iter().take(6) {
-        verdict = verdict.detail(format!("note: {note}"));
-    }
-    verdict
-}
-
 fn clean_metadata(value: String, max: usize) -> Option<String> {
     let clean: String = value
         .chars()
@@ -665,21 +232,6 @@ fn valid_session_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
-fn has_cycle(start: &str, parents: &HashMap<String, String>) -> bool {
-    let mut visited = HashSet::new();
-    let mut cursor = start;
-    for _ in 0..=MAX_SESSIONS {
-        if !visited.insert(cursor) {
-            return true;
-        }
-        let Some(next) = parents.get(cursor) else {
-            return false;
-        };
-        cursor = next;
-    }
-    true
 }
 
 fn diagnostics(home: &Home) -> Diagnostics {
