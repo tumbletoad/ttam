@@ -172,16 +172,17 @@ pub struct Snapshot {
 /// and paragraph separator replaced by a space, so it cannot steer a
 /// terminal.
 pub fn clean_text(value: &str) -> String {
-    value
-        .chars()
-        .map(|c| {
-            if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect()
+    clean_chars(value).collect()
+}
+
+fn clean_chars(value: &str) -> impl Iterator<Item = char> {
+    value.chars().map(|c| {
+        if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
+            ' '
+        } else {
+            c
+        }
+    })
 }
 
 /// [`clean_text`] as a line shows it: also without the characters that only
@@ -189,11 +190,16 @@ pub fn clean_text(value: &str) -> String {
 /// what follows it on the line. A row keeps them for the question before a
 /// kill, which writes them out.
 pub fn line_text(value: &str) -> String {
+    if value.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+        return value.to_owned();
+    }
     let directs = |c: &char| {
         matches!(c, '\u{61C}' | '\u{200E}' | '\u{200F}')
             || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
     };
-    clean_text(value).chars().filter(|c| !directs(c)).collect()
+    let mut line = String::with_capacity(value.len());
+    line.extend(clean_chars(value).filter(|c| !directs(c)));
+    line
 }
 
 impl Snapshot {
