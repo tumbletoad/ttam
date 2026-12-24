@@ -984,8 +984,7 @@ pub struct AccountUsage {
 pub struct AccountOutput {
     #[serde(with = "crate::wire::safe")]
     pub output_last_hour: u64,
-    /// Since when the first of it is counted: never before TTAM saw this
-    /// account take the place of another.
+    /// Since when the first of it is counted, which can be before that hour.
     #[serde(with = "crate::wire::safe")]
     pub output_counted_since_ms: u64,
     /// The sessions that wrote it, the one that wrote the most first.

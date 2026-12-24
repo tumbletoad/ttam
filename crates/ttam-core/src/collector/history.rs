@@ -688,10 +688,9 @@ impl History {
     }
 
     /// Tell each account of the pass just recorded what was written on it in
-    /// the last hour. `signed_in` says of a home when its account took the
-    /// place of another, or 0 where none did, if it is known who is signed
-    /// in. A session is the row of `agents` with none of them above it, or
-    /// one that ended.
+    /// the last hour. `signed_in` says since when a home is signed in to its
+    /// account, as `SignIns::signed_in_since` does. A session is the row of
+    /// `agents` with none of them above it, or one that ended.
     pub(crate) fn attribute(
         &self,
         accounts: &mut [AccountUsage],
