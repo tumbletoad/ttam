@@ -342,6 +342,9 @@ tell.
 - The native tables hold no token counters. Paginated rollouts (observed on 0.150 to 0.167.2) still
   append a `token_count` per model call, but a rollout can stop updating. So the rollout tail may
   supply context only when its measurement is at or after the latest persisted turn start.
+- Codex only adds to the rollout of a running thread, so TTAM reads on where it stopped. Codex's
+  source at `rust-v0.180.0` (read 2026-12-24) opens the file for append, also to go on with an older
+  thread, and compresses only a cold one whose writer lock it can take.
 - Context (`last_token_usage.total_tokens`), capacity (`model_context_window`) and the cumulative
   output behind the output delta all come from that one newest `token_count`.
 - A rollout's identity is `session_meta.payload.id`, the thread. Since 0.150 the payload also

@@ -19,7 +19,7 @@ use databases::{
     Edge, History, TurnMeta, discover_databases, is_root_source, read_history, read_state,
     thread_prompt,
 };
-use rollout::{OutputCounter, ROLLOUT_BYTE_BUDGET, RolloutCache, read_rollout};
+use rollout::{ROLLOUT_BYTE_BUDGET, Rollout, read_rollout};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,11 +37,8 @@ const COLLECTION_BUDGET: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub struct CodexCollector {
-    /// Per home and row: output counters keyed by session and owner, so a
-    /// thread taken over by another process starts a new count.
-    output: HashMap<PathBuf, HashMap<(String, crate::model::ProcessKey), OutputCounter>>,
-    /// Per home and live session: the verified rollout and its last bounded read.
-    rollouts: HashMap<PathBuf, HashMap<String, RolloutCache>>,
+    /// Per home and live session.
+    rollouts: HashMap<PathBuf, HashMap<String, Rollout>>,
     /// Per home: the order its writer locks are asked about in.
     rotations: HashMap<PathBuf, crate::platform::Rotation>,
     /// A test's own collection budget in place of `COLLECTION_BUDGET`.
@@ -142,7 +139,6 @@ impl CodexCollector {
                 .collect()
         };
         if selected.is_empty() {
-            self.output.remove(&home.path);
             self.rollouts.remove(&home.path);
             return ProviderResult {
                 diagnostics: diagnostics.items,
@@ -263,8 +259,9 @@ impl CodexCollector {
                 if let Some(item) = row.item {
                     item.apply(&mut agent);
                 }
+                let rollout = rollouts.entry(owner.session_id.clone()).or_default();
                 context = Some(native_tail(
-                    rollouts,
+                    rollout,
                     history.as_ref(),
                     turn.as_ref(),
                     rollout_path.as_deref(),
@@ -281,7 +278,7 @@ impl CodexCollector {
                     let shown = match &rollout_path {
                         None => Err("no rollout path is known"),
                         Some(path) => read_rollout(
-                            rollouts,
+                            rollout,
                             path,
                             &owner.session_id,
                             &mut rollout_bytes,
@@ -340,23 +337,15 @@ impl CodexCollector {
                     .and_then(project_basename)
                     .unwrap_or_else(|| format!("Codex {}", short_id(&owner.session_id)));
             }
-            let counter = self
-                .output
-                .entry(home.path.clone())
-                .or_default()
-                .entry((owner.session_id.clone(), owner.owner))
-                .or_default();
-            // Without a count of the newest turn this pass read none.
-            if agent.usage.output_tokens.is_some()
-                && let Some(RolloutCache { reading, .. }) = rollouts.get(&owner.session_id)
-            {
-                counter.observe(&reading.totals);
-                if reading.whole {
-                    let written = std::mem::take(&mut counter.written);
+            if let Some(rollout) = rollouts.get_mut(&owner.session_id) {
+                // Without a count of the newest turn this pass read none.
+                if agent.usage.output_tokens.is_some()
+                    && let Some(written) = rollout.tell(owner.owner)
+                {
                     output_written.insert(agent.id.clone(), written);
                 }
+                agent.usage.output_since_start = rollout.output.since_start(owner.owner);
             }
-            agent.usage.output_since_start = counter.last.map(|_| counter.observed);
             if process.suspended {
                 agent.activity = Activity::Suspended;
                 (agent.failure, agent.error_id) = (None, None);
@@ -375,13 +364,6 @@ impl CodexCollector {
             .iter()
             .map(|a| (a.conversation.session_id.clone(), a.id.clone()))
             .collect();
-        let live_rows: HashSet<_> = agents
-            .iter()
-            .map(|a| (a.conversation.session_id.clone(), a.owner))
-            .collect();
-        if let Some(counters) = self.output.get_mut(&home.path) {
-            counters.retain(|row, _| live_rows.contains(row));
-        }
         rollouts.retain(|id, _| live_ids.contains_key(id));
         // Rows that name a parent without a resolved parent row. Such a row
         // may be a child thread inside its parent's process, so kill must
@@ -483,7 +465,6 @@ impl crate::providers::Sessions for CodexCollector {
     }
 
     fn forget(&mut self, home: &Path) {
-        self.output.remove(home);
         self.rollouts.remove(home);
         self.rotations.remove(home);
     }
@@ -535,7 +516,7 @@ fn merge_rollout_usage(usage: &mut Usage, fresh: Usage) {
 /// error means no reading is usable at all.
 #[allow(clippy::too_many_arguments)]
 fn native_tail(
-    rollouts: &mut HashMap<String, RolloutCache>,
+    rollout: &mut Rollout,
     history: Option<&History>,
     turn: Option<&TurnMeta>,
     path: Option<&Path>,
@@ -560,7 +541,7 @@ fn native_tail(
         return Err("no rollout path is recorded for this thread".into());
     };
     let telemetry =
-        read_rollout(rollouts, path, id, budget, deadline, diagnostics).map_err(str::to_owned)?;
+        read_rollout(rollout, path, id, budget, deadline, diagnostics).map_err(str::to_owned)?;
     Ok(Tail {
         usage: telemetry.usage,
         turn_id,

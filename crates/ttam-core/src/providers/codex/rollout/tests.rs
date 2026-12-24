@@ -124,15 +124,20 @@ fn native_output_baseline_survives_missing_reading_and_never_replays_history() {
     let mut owner = fixture.owner("session");
     owner.rollout_path = Some(path.clone());
     let mut collector = CodexCollector::new();
-    // Rollouts are append-only; each cycle sees one more reading.
+    // Rollouts are append-only; each cycle sees what was added.
     fs::write(&path, rollout_with_tokens("2026-11-11T06:19:59Z", 42, 1)).unwrap();
-    for (at, total, expected) in [
-        ("06:20:00", 500, 0),
-        ("06:20:01", 520, 20),
-        ("06:20:02", 5, 20),
-        ("06:20:03", 8, 23),
+    let begins_again: Vec<u64> = std::iter::once(1_008).chain(1..=300).collect();
+    for (at, totals, expected) in [
+        ("06:20:00", &[500][..], 0),
+        ("06:20:01", &[520], 20),
+        ("06:20:02", &[5], 20),
+        ("06:20:03", &[8], 23),
+        ("06:20:04", &begins_again, 1_322),
     ] {
-        append(&path, &token_line(&format!("2026-11-11T{at}Z"), 42, total));
+        for (ms, total) in totals.iter().enumerate() {
+            let at = format!("2026-11-11T{at}.{ms:03}Z");
+            append(&path, &token_line(&at, 42, *total));
+        }
         let result = collector.collect(
             &fixture.home,
             std::slice::from_ref(&fixture.process),
@@ -150,7 +155,7 @@ fn native_output_baseline_survives_missing_reading_and_never_replays_history() {
         &[owner],
     );
     assert_eq!(result.agents[0].usage.context_tokens, None);
-    assert_eq!(result.agents[0].usage.output_since_start, Some(23));
+    assert_eq!(result.agents[0].usage.output_since_start, Some(1_322));
 }
 
 /// Its token counts date the output, however late a pass reads them. A
@@ -205,10 +210,10 @@ fn a_rollout_dates_its_output() {
     assert_eq!(pass("08:22:00", all), (10, first, true));
     wrote("08:23:00", 3_607);
     assert_eq!(pass("08:23:00", all), (107, first, true));
-    // What the bounded tail does not show has no date but the last
-    // count and the next.
+    // More than a pass may read: what the bounded tail does not show has no
+    // date but the last count and the next.
     wrote("08:24:00", 3_700);
-    append(&path, &"{}\n".repeat(MAX_ROLLOUT_TAIL / 3 + 1));
+    append(&path, &format!("{}\n", "x".repeat(ROLLOUT_BYTE_BUDGET)));
     wrote("08:50:00", 4_000);
     wrote("08:51:00", 4_001);
     assert_eq!(pass("08:52:00", all), (501, first, true));
@@ -256,10 +261,26 @@ fn output_since_start_restarts_when_another_process_takes_the_thread_over() {
     // The rollout cache stays with the conversation.
     assert_eq!(row.usage.context_tokens, Some(42));
     append(&path, &token_line("2026-11-11T06:20:03Z", 42, 545));
-    assert_eq!(
-        collect(&process, &owner).agents[0].usage.output_since_start,
-        Some(15)
-    );
+    let mut since_start =
+        |process: &ProcessInfo, owner| collect(process, owner).agents[0].usage.output_since_start;
+    assert_eq!(since_start(&process, &owner), Some(15));
+    // The first process has it for a turn that no pass read a count of.
+    let started = unix_ms("2026-11-11T06:21:00Z").unwrap() / 1_000;
+    fixture
+        .history
+        .execute(
+            "UPDATE thread_turns SET started_at=?1",
+            [i64::try_from(started).unwrap()],
+        )
+        .unwrap();
+    let mut before = owner.clone();
+    before.owner = fixture.process.key;
+    assert_eq!(since_start(&fixture.process, &before), None);
+    append(&path, &token_line("2026-11-11T06:21:01Z", 42, 900));
+    append(&path, &token_line("2026-11-11T06:21:02Z", 42, 910));
+    assert_eq!(since_start(&process, &owner), Some(0));
+    append(&path, &token_line("2026-11-11T06:21:03Z", 42, 914));
+    assert_eq!(since_start(&process, &owner), Some(4));
 }
 
 #[test]
@@ -305,8 +326,10 @@ fn latest_call_context_never_uses_cumulative_total_or_cross_record_capacity() {
 #[test]
 fn output_since_start_counts_only_positive_post_baseline_deltas_and_rebaselines_resets() {
     let mut counter = OutputCounter::default();
+    let row = process().key;
+    let mut dated = 0;
     for (totals, expected) in [
-        (&[(10, 500)][..], 0),
+        (&[(9, 400), (10, 500)][..], 0),
         (&[(10, 500)], 0),
         (&[(10, 500), (11, 520)], 20),
         // An older record is a copy, now and in every later pass.
@@ -322,8 +345,10 @@ fn output_since_start_counts_only_positive_post_baseline_deltas_and_rebaselines_
         (&[(18, 12), (18, 15), (18, 12)], 68),
         (&[], 68),
     ] {
-        counter.observe(totals);
-        assert_eq!(counter.observed, expected, "{totals:?}");
+        totals.iter().for_each(|total| counter.read(*total));
+        dated += counter.tell(row, true).unwrap().hour(20).0;
+        assert_eq!(counter.since_start(row), Some(expected), "{totals:?}");
+        assert_eq!(dated, expected, "{totals:?}");
     }
 }
 
@@ -521,12 +546,19 @@ fn rollout_is_read_once_per_change_and_reverified_when_replaced() {
     paginated(&fixture);
     let path = fixture.home.path.join("root.jsonl");
     let length = fs::metadata(&path).unwrap().len() as usize;
-    let mut cache = HashMap::new();
+    let mut rollout = Rollout::default();
     let mut diagnostics = diagnostics(&fixture.home);
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut read = |budget: &mut usize| {
-        read_rollout(&mut cache, &path, ROOT, budget, deadline, &mut diagnostics)
-            .map(|meta| meta.usage.context_tokens)
+        read_rollout(
+            &mut rollout,
+            &path,
+            ROOT,
+            budget,
+            deadline,
+            &mut diagnostics,
+        )
+        .map(|meta| meta.usage.context_tokens)
     };
     // First read: bounded header plus the (whole, small) tail.
     let mut budget = ROLLOUT_BYTE_BUDGET;
@@ -536,12 +568,12 @@ fn rollout_is_read_once_per_change_and_reverified_when_replaced() {
     let mut budget = ROLLOUT_BYTE_BUDGET;
     assert_eq!(read(&mut budget), Ok(Some(42500)));
     assert_eq!(budget, ROLLOUT_BYTE_BUDGET);
-    // Appended: only the tail is re-read; identity stays verified.
+    // Appended: only what is new is read; identity stays verified.
     append(&path, &token_line("2026-11-11T06:10:20.000Z", 43000, 1700));
     let grown = fs::metadata(&path).unwrap().len() as usize;
     let mut budget = ROLLOUT_BYTE_BUDGET;
     assert_eq!(read(&mut budget), Ok(Some(43000)));
-    assert_eq!(ROLLOUT_BYTE_BUDGET - budget, grown);
+    assert_eq!(ROLLOUT_BYTE_BUDGET - budget, grown - length);
     // Replaced by a shorter file with another identity: re-verified.
     fs::copy(
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -568,148 +600,214 @@ fn rollout_is_read_once_per_change_and_reverified_when_replaced() {
     );
 }
 
+/// A record that is still written is read once it is whole. One that is too
+/// long to matter is passed over, and what did not change is not read again.
 #[test]
-fn a_fold_cut_short_by_the_deadline_is_never_reused_or_current() {
-    let fixture = Fixture::new();
-    paginated(&fixture);
-    let path = fixture.home.path.join("root.jsonl");
-    let mut diagnostics = diagnostics(&fixture.home);
-    let mut file = File::open(&path).unwrap();
-    let length = file.metadata().unwrap().len();
-    let mut budget = ROLLOUT_BYTE_BUDGET;
-    let (meta, complete) = read_tail(
-        &mut file,
-        length,
-        &mut budget,
-        Instant::now(),
-        &mut diagnostics,
-    )
-    .unwrap();
-    assert!(!complete);
-    assert_eq!(meta.usage.context_tokens, None);
-    let mut cache = HashMap::new();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut budget = ROLLOUT_BYTE_BUDGET;
-    read_rollout(
-        &mut cache,
-        &path,
-        ROOT,
-        &mut budget,
-        deadline,
-        &mut diagnostics,
-    )
-    .unwrap();
-    // Simulate a cut-short fold for the unchanged file: it is read again.
-    let cached = cache.get_mut(ROOT).unwrap();
-    cached.complete = false;
-    cached.reading = RolloutReading::default();
-    let mut budget = ROLLOUT_BYTE_BUDGET;
-    let reading = read_rollout(
-        &mut cache,
-        &path,
-        ROOT,
-        &mut budget,
-        deadline,
-        &mut diagnostics,
-    )
-    .unwrap();
-    assert_eq!(reading.usage.context_tokens, Some(42500));
-    assert_eq!(ROLLOUT_BYTE_BUDGET - budget, length as usize);
-    assert!(cache[ROOT].complete);
-}
-
-#[test]
-fn a_tail_shortened_by_the_byte_budget_is_read_again_with_more_budget() {
+fn a_read_goes_on_where_the_last_one_stopped() {
     let fixture = Fixture::new();
     let path = fixture.home.path.join("rollout.jsonl");
-    let filler = format!(
-        "{{\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"content\":\"{}\"}}}}\n",
-        "x".repeat(20 * 1024)
-    );
-    // The newest reading sits about 100 KiB before the end: inside a full
-    // tail, outside one shortened to 64 KiB.
-    let mut text = rollout_with_tokens("2026-11-11T06:20:10Z", 42, 10);
-    for _ in 0..5 {
-        text.push_str(&filler);
-    }
-    fs::write(&path, text).unwrap();
-    let mut cache = HashMap::new();
     let mut diagnostics = diagnostics(&fixture.home);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut read = |budget: &mut usize| {
-        read_rollout(
-            &mut cache,
+    let mut rollout = Rollout::default();
+    let mut read = |rollout: &mut Rollout, deadline: Instant| {
+        let mut budget = ROLLOUT_BYTE_BUDGET;
+        let reading = read_rollout(
+            rollout,
             &path,
             "session",
-            budget,
+            &mut budget,
+            deadline,
+            &mut diagnostics,
+        );
+        let whole = rollout.cache.as_ref().unwrap().whole();
+        let shown = reading.map(|reading| (reading.usage.context_tokens, whole));
+        (shown, ROLLOUT_BYTE_BUDGET - budget)
+    };
+    let later = Instant::now() + Duration::from_secs(60);
+    fs::write(&path, rollout_with_tokens("2026-11-11T06:20:00Z", 42, 10)).unwrap();
+    assert_eq!(read(&mut rollout, later).0, Ok((Some(42), true)));
+    let line = token_line("2026-11-11T06:20:10Z", 43, 20);
+    append(&path, &line[..150]);
+    assert_eq!(read(&mut rollout, later), (Ok((Some(42), false)), 150));
+    assert_eq!(read(&mut rollout, later), (Ok((Some(42), false)), 0));
+    append(&path, &line[150..]);
+    let late = "the rollout byte/time budget for this cycle was reached";
+    assert_eq!(read(&mut rollout, Instant::now()), (Err(late), 0));
+    assert_eq!(
+        read(&mut rollout, later),
+        (Ok((Some(43), true)), line.len())
+    );
+
+    // The longest record that is read, and one that is longer.
+    let long = |context, length| {
+        let line = token_line("2026-11-11T06:20:15Z", context, 25);
+        let record = line.trim_end();
+        format!("{record}{}\n", " ".repeat(length - record.len()))
+    };
+    append(&path, &long(44, MAX_ROLLOUT_LINE));
+    append(&path, &long(45, MAX_ROLLOUT_LINE + 1));
+    assert_eq!(read(&mut rollout, later).0, Ok((Some(44), true)));
+
+    let picture = "x".repeat(MAX_ROLLOUT_LINE + 1);
+    append(&path, &picture);
+    assert_eq!(
+        read(&mut rollout, later),
+        (Ok((Some(44), false)), picture.len())
+    );
+    append(&path, "x");
+    assert_eq!(read(&mut rollout, later), (Ok((Some(44), false)), 1));
+    let end = format!("\n{}", token_line("2026-11-11T06:20:20Z", 45, 30));
+    append(&path, &end);
+    assert_eq!(
+        read(&mut rollout, later),
+        (Ok((Some(45), true)), 1 + end.len())
+    );
+
+    // The time can also end between two records.
+    let line = token_line("2026-11-11T06:20:30Z", 46, 40);
+    append(&path, &line);
+    let Rollout { cache, output } = &mut rollout;
+    let known = cache.as_mut().unwrap();
+    known.length = fs::metadata(&path).unwrap().len();
+    let done = known.read_on(
+        &mut File::open(&path).unwrap(),
+        output,
+        &mut { ROLLOUT_BYTE_BUDGET },
+        Instant::now(),
+        &mut super::super::diagnostics(&fixture.home),
+    );
+    assert!(!done.unwrap());
+    let read = read(&mut rollout, later);
+    assert_eq!(read, (Ok((Some(46), true)), line.len()));
+}
+
+/// Also one that is still longer than its last whole record, and when the pass
+/// that saw its length did not read it to the end.
+#[test]
+fn a_rollout_that_got_shorter_is_verified_again() {
+    let fixture = Fixture::new();
+    let path = fixture.home.path.join("rollout.jsonl");
+    let mut diagnostics = diagnostics(&fixture.home);
+    let later = Instant::now() + Duration::from_secs(60);
+    let session = rollout_with_tokens("2026-11-11T06:20:00Z", 42, 10);
+    let line = token_line("2026-11-11T06:20:10Z", 43, 20);
+    for (longer, deadline) in [
+        (&line[..line.len() - 1], later),
+        (&line.repeat(2), Instant::now()),
+    ] {
+        let mut rollout = Rollout::default();
+        let mut read = |deadline| {
+            let mut budget = ROLLOUT_BYTE_BUDGET;
+            read_rollout(
+                &mut rollout,
+                &path,
+                "session",
+                &mut budget,
+                deadline,
+                &mut diagnostics,
+            )
+            .map(|reading| reading.usage.context_tokens)
+        };
+        fs::write(&path, &session).unwrap();
+        assert_eq!(read(later), Ok(Some(42)));
+        append(&path, longer);
+        let _ = read(deadline);
+        let mut other = session.replace("\"session\"", "\"another\"");
+        other.push_str(&line[..line.len() - 2]);
+        fs::write(&path, other).unwrap();
+        assert_eq!(
+            read(later),
+            Err("the rollout identity differs from the verified owner")
+        );
+    }
+}
+
+/// Every record since the last read is read, so the newest reading stands also
+/// behind a record as long as the tail, such as a picture.
+#[test]
+fn a_long_record_does_not_hide_the_newest_reading() {
+    let fixture = Fixture::new();
+    let path = fixture.home.path.join("rollout.jsonl");
+    let mut diagnostics = diagnostics(&fixture.home);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let line = token_line("2026-11-11T06:20:00Z", 42, 10);
+    let picture = "x".repeat(MAX_ROLLOUT_TAIL - line.len()) + "\n";
+    let mut read = |rollout: &mut Rollout, budget: usize| {
+        read_rollout(
+            rollout,
+            &path,
+            "session",
+            &mut { budget },
             deadline,
             &mut diagnostics,
         )
-        .map(|meta| meta.usage.context_tokens)
+        .map(|reading| reading.usage.context_tokens)
     };
-    let mut short = 2 * MAX_ROLLOUT_HEADER;
-    assert_eq!(read(&mut short), Ok(None));
-    let mut budget = ROLLOUT_BYTE_BUDGET;
-    assert_eq!(read(&mut budget), Ok(Some(42)));
-    assert!(budget < ROLLOUT_BYTE_BUDGET);
+    fs::write(&path, rollout_with_tokens("2026-11-11T06:20:00Z", 42, 10)).unwrap();
+    let mut warm = Rollout::default();
+    assert_eq!(read(&mut warm, ROLLOUT_BYTE_BUDGET), Ok(Some(42)));
+    append(&path, &picture);
+    // It waits for a cycle that can read all of it.
+    assert!(read(&mut warm, picture.len() - 1).is_err());
+    assert_eq!(read(&mut warm, ROLLOUT_BYTE_BUDGET), Ok(Some(42)));
+    // A first read has the tail alone, which begins within the reading.
+    let mut first = Rollout::default();
+    assert_eq!(read(&mut first, ROLLOUT_BYTE_BUDGET), Ok(None));
+    append(&path, &token_line("2026-11-11T06:20:10Z", 43, 20));
+    for rollout in [&mut warm, &mut first] {
+        assert_eq!(read(rollout, ROLLOUT_BYTE_BUDGET), Ok(Some(43)));
+    }
+    let messages: Vec<_> = diagnostics.items.iter().map(|d| &*d.message).collect();
+    assert_eq!(
+        messages,
+        ["Codex rollout telemetry byte/time budget reached; coverage is incomplete."]
+    );
 }
 
+/// Each has a context in the first pass, which is the only one of a one-shot
+/// command, and while all of them write.
 #[test]
-fn unchanged_rollouts_free_the_byte_budget_for_remaining_sessions() {
-    // Nine native sessions whose first reads need more than one cycle's
-    // byte budget: later cycles reach the rest instead of starving them.
+fn nine_busy_sessions_keep_their_context() {
     let fixture = Fixture::new();
     let filler = format!(
         "{{\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"content\":\"{}\"}}}}\n",
         "PRIVATE CONTENT SENTINEL ".repeat(1600)
     );
     let ids: Vec<_> = (0..9).map(|i| format!("session-{i}")).collect();
-    for (index, id) in ids.iter().enumerate() {
+    let path = |id: &str| fixture.home.path.join(format!("{id}.jsonl"));
+    for id in &ids {
         fixture.thread(id);
         fixture.turn(id, 1, "completed");
-        let path = fixture.home.path.join(format!("{id}.jsonl"));
-        let mut text = format!(
-            "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"session_id\":\"{id}\",\"history_mode\":\"paginated\"}}}}\n"
+        let header = format!(
+            "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"session_id\":\"{id}\"}}}}\n"
         );
-        for _ in 0..8 {
-            text.push_str(&filler);
-        }
-        text.push_str(&token_line("2026-11-11T06:20:10Z", 1000 + index as u64, 10));
-        fs::write(&path, text).unwrap();
+        fs::write(path(id), header + &filler.repeat(8)).unwrap();
         fixture
             .state
             .execute(
                 "UPDATE threads SET rollout_path=?1 WHERE id=?2",
-                params![path.to_str().unwrap(), id],
+                params![path(id).to_str().unwrap(), id],
             )
             .unwrap();
     }
     let owners: Vec<_> = ids.iter().map(|id| fixture.owner(id)).collect();
     let mut collector = CodexCollector::new();
-    let mut collect = || {
-        collector.collect(
+    for context in [1_000, 2_000, 3_000] {
+        for id in &ids {
+            append(&path(id), &token_line("2026-11-11T06:20:10Z", context, 10));
+        }
+        let result = collector.collect(
             &fixture.home,
             std::slice::from_ref(&fixture.process),
             &owners,
-        )
-    };
-    let first = collect();
-    let starved: Vec<_> = first
-        .agents
-        .iter()
-        .filter(|a| a.usage.context_tokens.is_none())
-        .collect();
-    assert!(!starved.is_empty());
-    assert!(
-        starved
+        );
+        let shown: Vec<_> = result
+            .agents
             .iter()
-            .all(|a| a.notes.iter().any(|n| n.contains("budget")))
-    );
-    let second = collect();
-    for (index, agent) in second.agents.iter().enumerate() {
-        assert_eq!(agent.usage.context_tokens, Some(1000 + index as u64));
+            .map(|agent| agent.usage.context_tokens)
+            .collect();
+        assert_eq!(shown, [Some(context); 9]);
+        no_private_content(&result);
     }
-    no_private_content(&second);
 }
 
 #[test]
