@@ -1073,8 +1073,8 @@ pub(crate) mod tests {
     }
 
     /// A service whose place holds what each read of the sign-in finds, in
-    /// turn. Its store is the number of reads still to come, and its one
-    /// window ends when the request was made.
+    /// turn. Its store is the number of reads still to come and whether this
+    /// one was cancelled. Its one window ends when the request was made.
     enum Synthetic {}
 
     const SYNTHETIC: Origin = Origin::https("usage.example.invalid");
@@ -1082,12 +1082,17 @@ pub(crate) mod tests {
     impl Service for Synthetic {
         type Place = Mutex<Vec<Saved<()>>>;
         type Kind = ();
-        type Store = usize;
+        type Store = (usize, bool);
         const ORIGINS: &'static [Origin] = &[SYNTHETIC];
 
-        fn saved(place: &Self::Place, _: Cancel<'_>, _: fn() -> u64) -> (Saved<()>, usize) {
+        fn saved(
+            place: &Self::Place,
+            cancel: Cancel<'_>,
+            _: fn() -> u64,
+        ) -> (Saved<()>, Self::Store) {
             let mut reads = place.lock().unwrap();
-            (reads.remove(0), reads.len())
+            let read = reads.remove(0);
+            (read, (reads.len(), crate::http::cancelled(cancel)))
         }
 
         fn request(sign_in: SignIn<()>) -> Request {
@@ -1135,7 +1140,7 @@ pub(crate) mod tests {
         let Query::Asked(account, Ok(reading)) = query else {
             panic!("{query:?}");
         };
-        assert_eq!((account, store), (named("one"), 1));
+        assert_eq!((account, store), (named("one"), (1, false)));
         assert_eq!(reading.observed_at_ms, 101);
         assert_eq!(reading.windows[0].observed_at_ms, 101);
         assert_eq!(reading.windows[0].resets_at_ms, Some(100));
@@ -1151,7 +1156,7 @@ pub(crate) mod tests {
             matches!(query, Query::NotAsked(account, NotAsked::Damaged) if account == one),
             "{query:?}"
         );
-        assert_eq!(store, 1);
+        assert_eq!(store, (1, false));
     }
 
     #[test]
@@ -1159,19 +1164,27 @@ pub(crate) mod tests {
         let (reader, asked) = scripted::<Synthetic>(Ok(b"used".to_vec()));
         let read = |expected: &str, cancel: Cancel<'_>| {
             let place = Mutex::new(vec![valid("one"), valid("one")]);
-            reader.read(&place, Account::Named(named(expected)), cancel)
+            reader.read_from(&place, Account::Named(named(expected)), cancel)
         };
-        let query = read("two", &running());
+        let (query, _) = read("two", &running());
         assert!(
             matches!(query, Query::NotAsked(_, NotAsked::Other)),
             "{query:?}"
         );
-        let query = read("one", &[Arc::default(), Arc::new(AtomicBool::new(true))]);
+        let (query, (_, cancelled)) =
+            read("one", &[Arc::default(), Arc::new(AtomicBool::new(true))]);
+        assert!(cancelled);
         assert!(
             matches!(query, Query::Asked(_, Err(Failure::Cancelled))),
             "{query:?}"
         );
         assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_period_is_told_to_the_nearest_minute() {
+        let minutes = |ms| period(Some(1_000), Some(1_000 + ms)).0;
+        assert_eq!([89_999, 90_000].map(minutes), [Some(1), Some(2)]);
     }
 
     #[test]
