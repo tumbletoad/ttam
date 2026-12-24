@@ -356,9 +356,11 @@ pub struct Event {
     pub effort: Option<String>,
 }
 
-/// A session whose row ended in the last hour. With the session rows these
-/// tell the hour of every session, except a T3 Code thread that waits for its
-/// delegates. Subagents are not listed: what one wrote counts for its session.
+/// A row without a parent that ended, and that a pass last read within the
+/// hour: a session, or a subagent whose parent was gone before it. Any other
+/// row that ended has left what it wrote to a row above it. Neither here nor a
+/// row is a T3 Code thread that waits for its delegates without a process, and
+/// a session while no pass can tell whether it is still open.
 #[derive(Debug, Clone, Serialize)]
 pub struct EndedSession {
     /// The row it had. A session that comes back in the same process has it
