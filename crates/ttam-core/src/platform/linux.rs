@@ -1,7 +1,7 @@
+use super::ending::{identity_mismatch, os_error_text};
 use super::open_files::{OpenFile, file_identity};
 use super::{
-    CpuReading, FileOwners, Stop, TerminateReport, Termination, creation_token, identity_mismatch,
-    os_error_text, parse_linux_stat,
+    CpuReading, FileOwners, Stop, TerminateReport, Termination, creation_token, parse_linux_stat,
 };
 use crate::model::{Home, Missed, OwnershipResult, ProcessInfo, ProcessKey};
 use std::fs;

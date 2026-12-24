@@ -57,7 +57,8 @@ listed.
 
 ## 3. Recognising its processes
 
-`platform/mod.rs` decides what a process is.
+`platform/classify.rs` decides what a process is. `platform/mod.rs` scans for processes, and
+`platform/ending.rs` ends one.
 
 - `plausible_provider_name` is the first filter: a process whose name it does not take is never
   looked at again. Nothing fails to compile when a name is missing here, so add every name the

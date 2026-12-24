@@ -3,11 +3,9 @@
 //! They answer for the user's own processes only: macOS 27 refuses each of
 //! them for another user's process.
 
+use super::ending::{identity_mismatch, os_error_text};
 use super::open_files::OpenFile;
-use super::{
-    CpuReading, FileOwners, Stop, TerminateReport, Termination, creation_token, identity_mismatch,
-    os_error_text,
-};
+use super::{CpuReading, FileOwners, Stop, TerminateReport, Termination, creation_token};
 use crate::model::{Home, Missed, OwnershipResult, ProcessInfo, ProcessKey};
 use std::ffi::{OsString, c_int, c_void};
 use std::io;
