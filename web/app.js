@@ -393,8 +393,9 @@ filter.addEventListener("focus", () => {
 filterClear.addEventListener("click", () => clearFilter());
 filter.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" && event.key !== "ArrowDown") return;
+  if (event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
   const first = tabStop(selection, ids);
-  if (first === null || event.isComposing) return;
+  if (first === null) return;
   event.preventDefault();
   draw.row(first)?.focus();
 });
