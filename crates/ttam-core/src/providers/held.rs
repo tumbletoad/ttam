@@ -727,6 +727,40 @@ mod tests {
     }
 
     #[test]
+    fn the_note_on_a_missed_holder_says_why() {
+        let layout = <crate::providers::grok::Grok as HeldProvider>::LAYOUT;
+        let found = |failed, failure: Option<&str>, unverified, limited| FileOwners {
+            answers: vec![crate::platform::Holders::default()],
+            failed,
+            failure: failure.map(str::to_owned),
+            unverified,
+            limited,
+        };
+        for (found, why) in [
+            (found(1, None, 0, false), "1 failed read"),
+            (
+                found(2, Some("access denied"), 0, true),
+                "2 failed reads (access denied), a bounded read reached its limit",
+            ),
+            (
+                found(0, None, 1, false),
+                "1 holder identity could not be read",
+            ),
+            (
+                found(0, None, 2, false),
+                "2 holder identities could not be read",
+            ),
+            (
+                found(0, None, 0, false),
+                "a process the scan could not read may hold one",
+            ),
+        ] {
+            let note = layout.missed(&found).unwrap();
+            assert!(note.contains(&format!("missed: {why}. ")), "{note}");
+        }
+    }
+
+    #[test]
     fn a_file_over_the_limit_is_not_read_as_what_stands_within_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("signals.json");

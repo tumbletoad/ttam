@@ -72,6 +72,25 @@ fn an_older_session_is_asked_about_only_while_a_process_shows_none() {
     assert_eq!(asked, [f.dir(SESSION).join("events.jsonl")]);
 }
 
+/// A running CLI can resume an older session in the place of its own.
+#[test]
+fn a_process_that_lets_its_session_go_is_looked_for_in_the_older_ones() {
+    let f = Fixture::new();
+    f.session(SESSION, None, None);
+    f.session(OTHER, None, None);
+    let late = ProcessInfo {
+        started_at_ms: crate::model::now_ms() + 60_000,
+        ..f.cli()
+    };
+    let one = std::slice::from_ref(&late);
+    let mut collector = GrokCollector::new();
+    let mut shown = |id: &str| {
+        let (result, _) = f.pass(&mut collector, one, &[(id, late.key)]);
+        result.agents.len()
+    };
+    assert_eq!([SESSION, OTHER, OTHER].map(&mut shown), [1, 0, 1]);
+}
+
 #[test]
 fn an_idle_home_asks_about_new_sessions_and_looks_at_the_older_ones_again_now_and_then() {
     let f = Fixture::new();
