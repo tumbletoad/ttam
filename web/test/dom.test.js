@@ -717,6 +717,41 @@ test("an open block shows the terminal's usage details of its account, and its h
   assert.equal(log.focused, head);
 });
 
+test("PLAN keeps the keyboard with a home when accounts join and split", () => {
+  let stage = "apart";
+  const { at, show, log } = page((snapshot) => {
+    const [claude, work, personal, last] = snapshot.account_usage;
+    if (stage === "joined") work.same_account = personal.same_account = work.home_id;
+    if (stage === "personal") snapshot.account_usage = [claude, personal, last];
+    if (stage === "gone") snapshot.account_usage = [claude, last];
+  });
+  const button = (/** @type {number} */ atIndex) => at.plan.children[atIndex]?.children[0];
+  show(START_MS);
+  const old = button(2);
+  assert.ok(old);
+  old.focus();
+  stage = "joined";
+  show(START_MS, 2);
+  assert.equal(at.plan.children.length, 3);
+  assert.equal(log.focused, button(1));
+  assert.equal(log.focused?.getAttribute("aria-expanded"), "false");
+  stage = "apart";
+  show(START_MS, 3);
+  assert.equal(log.focused, button(1));
+  stage = "joined";
+  show(START_MS, 4);
+  stage = "personal";
+  show(START_MS, 5);
+  assert.equal(log.focused, button(1));
+  stage = "gone";
+  show(START_MS, 6);
+  assert.equal(log.focused, button(1));
+  at.agents.focus();
+  stage = "joined";
+  show(START_MS, 7);
+  assert.equal(log.focused, at.agents);
+});
+
 test("an open block stays open and keeps the focus when an account before it leaves PLAN", () => {
   let gone = false;
   const { at, show, log } = page((snapshot) => {

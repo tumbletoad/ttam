@@ -135,7 +135,8 @@ function render() {
   const focus = document.activeElement;
   const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("details, #events-pane") ?? null];
   const listed = buttonsOf(list);
-  const seen = (row !== null || list !== null) && inView();
+  const onPlan = focus?.classList.contains("b-head");
+  const seen = (row !== null || list !== null || onPlan) && inView();
   draw.render(text, selection, open);
   drawn = text.pane === null ? null : { view, table: text.pane.table };
   const snapshot = view.line?.snapshot;
@@ -143,6 +144,7 @@ function render() {
   performance.measure("render", { start: began });
   if (!kept) noRow = false;
   else if (rowOf(document.activeElement) === null) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids));
+  if (onPlan && document.activeElement === document.body && text.plan?.blocks.length === 0) filter.focus({ preventScroll: true });
   // A link may have disappeared or changed its label.
   if (list !== null && focus?.isConnected === false) {
     const next = goOn(focus.id, listed, buttonsOf(list));
