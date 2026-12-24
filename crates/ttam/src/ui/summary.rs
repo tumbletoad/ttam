@@ -45,7 +45,8 @@ enum Cut {
     Mark,
     /// What a stalled read says besides its time and subject.
     Stall,
-    /// `work` and `wait`, for their glyphs (`⠹5 ◆2`).
+    /// `work` and `wait`, for their glyphs (`⠹5 ◆2`). `CUTS` counts up to
+    /// this step, so it stays the last.
     Glyphs,
 }
 
@@ -69,6 +70,15 @@ impl Fit {
     }
 }
 
+/// What becomes of a pair when space runs out.
+#[derive(Clone, Copy)]
+enum Narrow {
+    Stays,
+    Goes(Cut),
+    /// It stays, in the end with this state's glyph for its label.
+    Glyph(Shown),
+}
+
 /// One `label value` pair of the bar.
 struct Stat {
     label: &'static str,
@@ -76,8 +86,7 @@ struct Stat {
     short: &'static str,
     value: String,
     style: Style,
-    /// When it goes; `None` stays.
-    cut: Option<Cut>,
+    narrow: Narrow,
 }
 
 impl Stat {
@@ -259,6 +268,9 @@ struct Bar<'a> {
     resources: Vec<Stat>,
     host: String,
     status: Status<'a>,
+    /// All that a stalled read says. Made once, as it can be long and `parts`
+    /// is asked for at every step.
+    stalled: String,
     ctx: &'a ViewContext,
     at_ms: u64,
     spacing: usize,
@@ -267,6 +279,7 @@ struct Bar<'a> {
 impl<'a> Bar<'a> {
     fn of(view: &View<'_>, ctx: &'a ViewContext, at_ms: u64, spacing: usize) -> Self {
         let s = view.s;
+        let status = Status::of(s, ctx, at_ms);
         Self {
             counts: if s.generation == 0 {
                 Vec::new()
@@ -275,7 +288,11 @@ impl<'a> Bar<'a> {
             },
             resources: resources(s, ctx.theme),
             host: truncate(&line_of(&s.host), 30),
-            status: Status::of(s, ctx, at_ms),
+            stalled: match status {
+                Status::Stalled(stall) => format!("◌ {}", waiting(stall, at_ms)),
+                _ => String::new(),
+            },
+            status,
             ctx,
             at_ms,
             spacing,
@@ -304,7 +321,7 @@ impl<'a> Bar<'a> {
             l.push(blank(1));
             l.push(seg(APP_TITLE, t.bold(Role::Bright)));
         }
-        let stays = |stat: &&Stat| !stat.cut.is_some_and(|cut| fit.gone(cut));
+        let stays = |stat: &&Stat| !matches!(stat.narrow, Narrow::Goes(cut) if fit.gone(cut));
         let counts: Vec<&Stat> = self.counts.iter().filter(stays).collect();
         let first_short = counts.len().saturating_sub(fit.shortened);
         for (index, stat) in counts.iter().enumerate() {
@@ -312,17 +329,12 @@ impl<'a> Bar<'a> {
             if mark || index > 0 {
                 l.push(blank(gap));
             }
-            let glyph = match stat.label {
-                "working" => Shown::Working.glyph(),
-                "waiting" => Shown::Waiting.glyph(),
-                _ => "",
-            };
-            if fit.gone(Cut::Glyphs) && !glyph.is_empty() {
-                l.push(seg(format!("{glyph}{}", stat.value), stat.style));
-            } else if index >= first_short {
-                l.extend(stat.segs(stat.short, t));
-            } else {
-                l.extend(stat.segs(stat.label, t));
+            match stat.narrow {
+                Narrow::Glyph(shown) if fit.gone(Cut::Glyphs) => {
+                    l.push(seg(format!("{}{}", shown.glyph(), stat.value), stat.style));
+                }
+                _ if index >= first_short => l.extend(stat.segs(stat.short, t)),
+                _ => l.extend(stat.segs(stat.label, t)),
             }
         }
         for (index, stat) in self.resources.iter().filter(stays).enumerate() {
@@ -348,7 +360,7 @@ impl<'a> Bar<'a> {
                 let text = if fit.gone(Cut::Stall) {
                     short_wait(stall, self.at_ms, usize::MAX, false)
                 } else {
-                    format!("◌ {}", waiting(stall, self.at_ms))
+                    self.stalled.clone()
                 };
                 r.push(seg(text, t.bold(Role::Yellow)));
             }
@@ -382,35 +394,37 @@ fn blank(width: usize) -> Seg {
 /// The counts, with those that are usually zero only when they are not.
 fn counts(view: &View<'_>, t: Theme) -> Vec<Stat> {
     let c = view.counts();
-    let stat = |label, short, count: usize, style, cut| {
+    let stat = |label, short, count: usize, style, narrow| {
         Some(Stat {
             label,
             short,
             value: count.to_string(),
             style,
-            cut,
+            narrow,
         })
     };
     let rare = |label, short, count, style, cut| match count {
         0 => None,
-        _ => stat(label, short, count, style, Some(cut)),
+        _ => stat(label, short, count, style, Narrow::Goes(cut)),
     };
+    let working_glyph = Narrow::Glyph(Shown::Working);
+    let waiting_glyph = Narrow::Glyph(Shown::Waiting);
     let working = match c.working {
         0 => t.s(Role::Bright),
         _ => t.bold(Role::Green),
     };
     let waiting = match c.waiting {
         0 => None,
-        n => stat("waiting", "wait", n, t.bold(Role::Yellow), None),
+        n => stat("waiting", "wait", n, t.bold(Role::Yellow), waiting_glyph),
     };
     let plain = t.s(Role::Bright);
     [
-        stat("agents", "", c.agents, t.bold(Role::Bright), None),
-        stat("working", "work", c.working, working, None),
+        stat("agents", "", c.agents, t.bold(Role::Bright), Narrow::Stays),
+        stat("working", "work", c.working, working, working_glyph),
         waiting,
         rare("shell", "sh", c.shell, t.s(Role::Accent), Cut::Shell),
         rare("failed", "fail", c.failed, t.bold(Role::Red), Cut::Failed),
-        stat("idle", "idle", c.idle, plain, Some(Cut::Idle)),
+        stat("idle", "idle", c.idle, plain, Narrow::Goes(Cut::Idle)),
         rare(
             "suspended",
             "susp",
@@ -420,7 +434,13 @@ fn counts(view: &View<'_>, t: Theme) -> Vec<Stat> {
         ),
         rare("quiet", "quiet", c.quiet, t.s(Role::Orange), Cut::Quiet),
         rare("unknown", "unk", c.unknown, t.s(Role::Subtle), Cut::Unknown),
-        stat("subagents", "sub", c.subagents, plain, Some(Cut::Subagents)),
+        stat(
+            "subagents",
+            "sub",
+            c.subagents,
+            plain,
+            Narrow::Goes(Cut::Subagents),
+        ),
     ]
     .into_iter()
     .flatten()
@@ -434,7 +454,7 @@ fn resources(s: &Snapshot, t: Theme) -> Vec<Stat> {
         short: label,
         value,
         style: t.s(role),
-        cut: Some(cut),
+        narrow: Narrow::Goes(cut),
     };
     let mut all = Vec::new();
     if !s.resources.is_empty() {
