@@ -56,7 +56,7 @@
       "type": "array",
       "items": { "$ref": "#/$defs/EndedSession" },
       "maxItems": 100,
-      "description": "Root rows that ended, and that this TTAM process last read within the hour, the latest of them first."
+      "description": "Rows that ended with no row above them, and that this TTAM process last read within the hour, the one read last first."
     },
     "helpers": {
       "type": "array",
@@ -366,7 +366,7 @@
     },
     "EndedSession": {
       "type": "object",
-      "description": "A root row that ended: a session, or a subagent whose parent was gone before it. Its last hour adds to those of the root rows.",
+      "description": "A row that ended with no row above it. Its last hour adds to those of the rows of agents whose parent_row_id is null.",
       "required": ["row_id", "provider", "home_id", "name", "project", "worktree_of", "last_seen_ms", "timeline", "output_last_hour", "output_counted_since_ms"],
       "properties": {
         "row_id": { "type": "string", "minLength": 1, "description": "The row it had. No row of agents has it." },

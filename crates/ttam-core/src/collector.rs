@@ -629,7 +629,7 @@ fn ancestors<'a>(
 /// Move what each row that ended wrote to the nearest row above it that
 /// `stays`, or to the topmost, which can be parked. The topmost ends as a
 /// root row, also where its parent ended in a pass that could not tell of
-/// it. A subagent that comes back counts from then on.
+/// it. A row whose output moved counts from then on when it comes back.
 fn hand_on(rows: &mut HashMap<String, Seen>, stays: impl Fn(&str, &Seen) -> bool) {
     let ended = rows.iter().filter(|(id, seen)| !stays(id, seen));
     let heirs: Vec<(String, Option<String>)> = ended

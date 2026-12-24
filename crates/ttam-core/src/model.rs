@@ -356,11 +356,10 @@ pub struct Event {
     pub effort: Option<String>,
 }
 
-/// A root row that ended, and that a pass last read within the hour. A root
-/// row is a session, or a subagent whose parent is gone. Any other row that
-/// ends leaves what it wrote to a row above it. A root row is neither here nor
-/// an agent while no pass can tell whether it is still open, and while it is a
-/// T3 Code thread that waits for its delegates without a process.
+/// A row that ended with no row above it, and that a pass last read within the
+/// hour. Any other row that ends leaves what it wrote to a row above it, so
+/// these and the root rows count no token twice. What no pass can tell of for
+/// now is in neither, such as a session whose home cannot be read.
 #[derive(Debug, Clone, Serialize)]
 pub struct EndedSession {
     /// The row it had. A session that comes back in the same process has it

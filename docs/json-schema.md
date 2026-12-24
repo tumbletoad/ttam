@@ -199,7 +199,7 @@ system.
 | `load_average` | `[number, number, number]` or null | 1, 5 and 15 minute load averages on Linux; null elsewhere. |
 | `homes` | array of Home | Every home. |
 | `agents` | array of Agent | Agent rows. |
-| `ended_sessions` | array of EndedSession | Root rows that ended, and that this TTAM process last read within the hour, the latest of them first, at most 100. |
+| `ended_sessions` | array of EndedSession | Rows that ended with no row above them, and that this TTAM process last read within the hour, the one read last first, at most 100. |
 | `helpers` | array of Helper | Provider processes that own no row, among them the processes of sessions with no prompt seen, and each T3 Code process with threads that wait for their delegates. |
 | `resources` | array of ResourceUsage | CPU and memory, exactly once per process that owns rows. |
 | `diagnostics` | array of Diagnostic | Coverage gaps and limits of this observation. |
@@ -400,18 +400,17 @@ of every row begins at the later pass at once.
 
 ### EndedSession
 
-A root row that ended, and that a collection last read within the hour. A root row is a session, or
-a subagent whose parent is gone. Any other row that ends leaves what it wrote to a row above it.
-Add these to the root rows of `agents` for what TTAM can tell of the last hour. A root row is in
-neither list:
+A row that ended with no row above it, and that a collection last read within the hour. Any other
+row that ends leaves what it wrote to a row above it. So these and the rows of `agents` whose
+`parent_row_id` is null count no token twice: add them up for what TTAM can tell of the last hour.
 
-- while TTAM cannot tell whether it is still open, as when its home cannot be read;
-- while it is a T3 Code thread that waits for its delegates without a process of its own;
-- when it ended before the latest 100.
+That is not always all of it. What TTAM cannot tell of for now is in neither, such as a session
+whose home cannot be read, or a T3 Code thread that waits for its delegates without a process of its
+own. And TTAM keeps at most 100 rows here: past that it drops those read longest ago.
 
 | Field | Type | Notes |
 |---|---|---|
-| `row_id` | string | The row it had. No row of `agents` has it: a session that the same process opens again has its row again, and its hour goes on there. |
+| `row_id` | string | The row it had. No row of `agents` has it: a session that the same process opens again has its row again, and is not here. Its hour goes on there. |
 | `provider`, `home_id`, `name`, `project`, `worktree_of` | | As the [row](#agent) had them. |
 | `last_seen_ms` | integer | When a collection last read it. The last stretch of its `timeline` lasts until then. |
 | `timeline` | Stretch[] | As the row's. |
