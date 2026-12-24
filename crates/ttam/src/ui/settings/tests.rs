@@ -434,6 +434,33 @@ fn lists_are_reordered_in_place() {
 }
 
 #[test]
+fn navigation_letters_in_a_path_do_not_repeat() {
+    let mut state = opened();
+    select(&mut state, "claude.binary");
+    press(&mut state, Enter);
+    for c in ['j', 'k', 'w'] {
+        press(&mut state, Char(c));
+        let held = KeyEvent::new_with_kind(Char(c), KeyModifiers::NONE, KeyEventKind::Repeat);
+        let result = press_at(&mut state, held, Instant::now());
+        assert_eq!(result, InputResult::Ignored);
+    }
+    assert_eq!(state.settings.edit, Edit::Path("jkw".into()));
+}
+
+#[test]
+fn backspace_in_a_path_keeps_the_previous_character_whole() {
+    let mut state = opened();
+    select(&mut state, "claude.binary");
+    press(&mut state, Enter);
+    typed(&mut state, "/cafe\u{301}/👩🏾‍💻");
+    press(&mut state, Backspace);
+    assert_eq!(state.settings.edit, Edit::Path("/cafe\u{301}/".into()));
+    press(&mut state, Backspace);
+    press(&mut state, Backspace);
+    assert_eq!(state.settings.edit, Edit::Path("/caf".into()));
+}
+
+#[test]
 fn paths_are_typed_and_empty_unsets() {
     let mut state = opened();
     select(&mut state, "claude.binary");

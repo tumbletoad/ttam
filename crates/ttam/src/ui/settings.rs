@@ -11,6 +11,7 @@ mod tests;
 
 use super::{
     state::{InputResult, UiState},
+    text::erase_last,
     theme::Role,
 };
 use crate::config::{Config, ConfigFile, FileSettings, SettingValue};
@@ -239,9 +240,7 @@ impl UiState {
                         self.commit(value, Edit::Path(text));
                         return InputResult::Changed;
                     }
-                    KeyCode::Backspace => {
-                        text.pop();
-                    }
+                    KeyCode::Backspace => erase_last(&mut text),
                     KeyCode::Char(c) if !c.is_control() => {
                         if text.chars().count() < 1024 {
                             text.push(c);
