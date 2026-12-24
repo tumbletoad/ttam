@@ -108,8 +108,13 @@ function nameOf(table, { owner, host, helper }, home) {
 /** What agents do together, and for how long where that has a time. @param {State} state @returns {Seg[]} */
 export function stateSegs(state) {
   const { glyph, label, role } = SHOWN[state.shown];
-  const age = state.lasted === null || state.shown === "quiet" || state.shown === "suspended" ? "" : shortAge(state.lasted);
-  return [seg(glyph, role, "drawn"), seg(` ${label}${age.padStart(12 - label.length)}`, role)];
+  return markSegs(glyph, label, state.shown === "quiet" || state.shown === "suspended" ? null : state.lasted, role);
+}
+
+/** A state in AGENTS, with its time at the end. @param {string} glyph @param {string} label @param {number | null} ms @param {string} role @returns {Seg[]} */
+export function markSegs(glyph, label, ms, role) {
+  const time = ms === null ? "" : shortAge(ms);
+  return [seg(glyph, role, "drawn"), seg(` ${label}${time.padStart(12 - label.length)}`, role)];
 }
 
 /** SHARE: a bar and the percentage, where both are known. @param {number | null} amount @param {number | null} total @returns {Seg[]} */

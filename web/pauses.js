@@ -33,7 +33,7 @@ function pausesOf(table, end) {
     const { index } = line.row;
     if (table.parentsOnly.has(index)) continue;
     const agent = /** @type {Agent} */ (table.snapshot.agents[index]);
-    for (const { shown, since, from, to, next } of stretchesOf(agent, end)) {
+    for (const { shown, since, from, to, next } of stretchesOf(agent.timeline, end)) {
       if (shown !== "waiting" && shown !== "suspended") continue;
       // One that is still open ends after all others.
       pauses.push({ index, waits: shown === "waiting", from, to: next === null ? Infinity : to, gap: next !== null && stateOf(next) === "unknown", key: `${agent.row_id} ${since}` });

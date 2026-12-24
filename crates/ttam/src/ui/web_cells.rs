@@ -477,9 +477,11 @@ fn paused() -> Snapshot {
 /// Sessions of one folder in two spellings and in a worktree, of a folder
 /// below it and of none; with equal times, an hour not known, no tokens
 /// counted, a subagent in another home and two that name each other parent.
+/// Others ended, in two of these folders, in one that has none left and in
+/// none, before the hour that is shown and after.
 fn worked() -> Snapshot {
     use Activity::{Idle, Unknown, Waiting, Working};
-    use ttam_core::model::Stretch;
+    use ttam_core::model::{EndedSession, Stretch};
     type Session = (
         Option<&'static str>,
         &'static [(u64, Activity)],
@@ -516,15 +518,43 @@ fn worked() -> Snapshot {
         (None, &[(60, Unknown), (1, Working)], None),
         (Some("/src/app/docs"), &[(10, Working)], Some((100, 9))),
     ];
+    // The same of those that ended so many minutes ago, the latest first.
+    let ended: [(u64, Session); 6] = [
+        (3, (Some("/src/gone"), &[(4, Working)], Some((70, 59)))),
+        (
+            7,
+            (
+                Some("C:\\src\\app"),
+                &[(65, Idle), (61, Working), (9, Waiting)],
+                Some((3_000, 60)),
+            ),
+        ),
+        (8, (Some("/w/gone"), &[(30, Working), (20, Idle)], None)),
+        (12, (None, &[(70, Unknown)], None)),
+        (12, (Some("/src/c"), &[(12, Working)], Some((0, 12)))),
+        (60, (Some("/src/over"), &[(80, Working)], None)),
+    ];
     let mut s = snapshot_at(NOW);
     s.agents.truncate(sessions.len());
     let homes = [s.agents[0].home_id.clone(), "another".into()];
+    let ago = |minutes: u64| NOW - minutes * 60_000;
+    let stretch = |&(minutes, activity): &(u64, Activity)| Stretch {
+        activity,
+        since_ms: ago(minutes),
+    };
+    let session = |(at, (last, (folder, states, wrote))): (usize, (u64, Session))| EndedSession {
+        row_id: format!("ended {at}"),
+        provider: Provider::Claude,
+        home_id: homes[0].clone(),
+        name: format!("ended {at}"),
+        project: folder.map(Into::into),
+        worktree_of: (folder == Some("/w/gone")).then(|| "/src/gone".into()),
+        last_seen_ms: ago(last),
+        timeline: states.iter().map(stretch).collect(),
+        output_last_hour: wrote.map(|(tokens, _)| tokens),
+        output_counted_since_ms: wrote.map(|(_, minutes)| ago(minutes)),
+    };
     for (agent, (folder, states, wrote)) in s.agents.iter_mut().zip(sessions) {
-        let ago = |minutes: u64| NOW - minutes * 60_000;
-        let stretch = |&(minutes, activity)| Stretch {
-            activity,
-            since_ms: ago(minutes),
-        };
         agent.project = folder.map(Into::into);
         agent.worktree_of = None;
         agent.home_id.clone_from(&homes[0]);
@@ -542,6 +572,7 @@ fn worked() -> Snapshot {
     s.agents[7].parent_id = Some(s.agents[3].id.clone());
     s.agents[8].parent_id = Some(s.agents[9].id.clone());
     s.agents[9].parent_id = Some(s.agents[8].id.clone());
+    s.ended_sessions = ended.into_iter().enumerate().map(session).collect();
     s
 }
 

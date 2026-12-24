@@ -725,7 +725,7 @@ test("PROJECTS sorts by either of its columns, and a folder's title says it whol
   const { at, show } = page();
   show(START_MS);
   assert.deepEqual([at.projectsPane.hidden, at.projectsTitle.textContent], [false, "PROJECTS · the last hour"]);
-  assert.equal(at.projectsHead.textContent, "10 projects · worked 3h18 · waited 50m · wrote 35k");
+  assert.equal(at.projectsHead.textContent, "11 projects · worked 3h42 · waited 50m · wrote 41k");
   const heads = () => at.projects.children[0]?.children.map((cell) => `${cell.textContent} ${cell.children[0]?.dataset["order"] ?? ""} ${cell.attributes["aria-sort"] ?? ""}`.trim());
   const rest = ["WAITED", "AGENTS", "SESSIONS", "PROJECT"];
   assert.deepEqual(heads(), ["WORKED↓ worked descending", "WORK SHARE", "WROTE wrote", ...rest]);

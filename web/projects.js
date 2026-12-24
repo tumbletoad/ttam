@@ -5,15 +5,23 @@
 import { byCodePoint, plainPath, rootsOf } from "./agents.js";
 import { cardTitle } from "./cards.js";
 import { plural, seg, shortPath } from "./cells.js";
-import { joined, shareSegs, stateAt, stateSegs } from "./resources.js";
-import { addHour, countedIn, together, totalsOf } from "./timeline.js";
+import { joined, markSegs, shareSegs, stateAt, stateSegs } from "./resources.js";
+import { addEnded, addHour, countedIn, together, totalsOf } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./agents.js").Table} Table */
 /** @typedef {import("./resources.js").Column} Column */
 /** @typedef {import("./timeline.js").Together} Together */
 /** What the list is sorted by. @typedef {"worked" | "wrote"} Order */
-/** @typedef {{ folder: string | null, sessions: number, spent: Together, state: import("./resources.js").State }} Project `folder` is null where none is recorded, and `state` is what its agents do now, subagents included. */
+/**
+ * @typedef {object} Project
+ * @property {string | null} folder Null where none is recorded.
+ * @property {number} sessions
+ * @property {number} ended How many more ended in the hour.
+ * @property {number} endedAgo How long ago the last of them did, in ms.
+ * @property {Together} spent
+ * @property {import("./resources.js").State | null} state What its agents do now, subagents included, if it has any.
+ */
 
 /** The columns from left to right. SHARE follows the one it is of. @param {Order} order @returns {Column[]} */
 export function columnsOf(order) {
@@ -31,23 +39,32 @@ export function columnsOf(order) {
 
 /** Every project, and what all their sessions did together. @param {Table} table @param {number} atMs */
 function projectsOf(table, atMs) {
-  const { agents } = table.snapshot;
+  const { agents, captured_at_ms: end, ended_sessions: ended } = table.snapshot;
   const all = together();
   /** @type {Map<string | null, Project>} */
   const projects = new Map();
-  rootsOf(table).forEach((root, index) => {
-    const session = agents[root];
-    // In a worktree the same folder of its repository.
+  /** The project of a session: in a worktree the same folder of its repository. @param {{ readonly worktree_of: string | null, readonly project: string | null } | undefined} session */
+  const projectOf = (session) => {
     const folder = session?.worktree_of ?? session?.project ?? null;
     const key = folder === null ? null : plainPath(folder);
-    const state = stateAt(table, index, atMs);
-    const project = projects.get(key) ?? { folder, sessions: 0, spent: together(), state };
-    project.state = joined(project.state, state);
+    const project = projects.get(key) ?? { folder, sessions: 0, ended: 0, endedAgo: Infinity, spent: together(), state: null };
     projects.set(key, project);
+    return project;
+  };
+  rootsOf(table).forEach((root, index) => {
+    const project = projectOf(agents[root]);
+    const state = stateAt(table, index, atMs);
+    project.state = project.state === null ? state : joined(project.state, state);
     if (index !== root) return;
     project.sessions += 1;
     addHour([project.spent, all], table, index);
   });
+  for (const session of ended) {
+    const project = projectOf(session);
+    project.ended += 1;
+    project.endedAgo = Math.min(project.endedAgo, Math.max(Math.max(atMs, end) - session.last_seen_ms, 0));
+    addEnded([project.spent, all], session, end);
+  }
   return { projects: [...projects.values()], all };
 }
 
@@ -84,7 +101,8 @@ function sumsOf(projects, all) {
 }
 
 /**
- * PROJECTS of the sessions, or null while there is none.
+ * PROJECTS of the sessions, those that ended in the hour included, or null
+ * while there is none.
  * @param {Table} table
  * @param {string | null} home
  * @param {number} atMs
@@ -98,7 +116,7 @@ export function projectsPane(table, home, atMs, order = "worked", open = true) {
   const columns = columnsOf(order);
   const pane = { title: cardTitle("PROJECTS", "the last hour"), head: sumsOf(projects, all), order, columns, rows: [] };
   if (!open) return pane;
-  const rows = projects.sort(byAmount(order)).map(({ folder, sessions, spent, state }) => {
+  const rows = projects.sort(byAmount(order)).map(({ folder, sessions, ended, endedAgo, spent, state }) => {
     const { worked, waited, wrote } = totalsOf(spent);
     const name = [folder === null ? seg("no folder recorded", "dim") : seg(shortPath(folder, home), "bright")];
     /** @type {Record<string, Seg[]>} */
@@ -107,8 +125,8 @@ export function projectsPane(table, home, atMs, order = "worked", open = true) {
       wrote: [wrote],
       share: shareSegs(amountOf(spent, order), all[order]),
       waited: [waited],
-      agents: stateSegs(state),
-      sessions: [seg(String(sessions), "subtle")],
+      agents: state === null ? markSegs("▼", "ended", endedAgo, "dim") : stateSegs(state),
+      sessions: [...(sessions > 0 ? [seg(String(sessions), "subtle")] : []), ...(ended > 0 ? [seg(`${sessions > 0 ? " " : ""}+${ended}`, "dim")] : [])],
       folder: name,
     };
     return { key: folder === null ? "no folder" : `folder ${plainPath(folder)}`, cells: columns.map(({ id }) => cells[id] ?? []), whole: name };

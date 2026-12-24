@@ -8,6 +8,7 @@ import { cardTitle } from "./cards.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").Agent} Agent */
+/** @typedef {import("./wire.js").EndedSession} EndedSession */
 /** @typedef {import("./agents.js").Shown} Shown */
 /** @typedef {import("./agents.js").Table} Table */
 /** @typedef {{ shown: Shown, from: number, to: number }} Stretch */
@@ -22,15 +23,16 @@ const STATES = ["working", "waiting", "shell", "idle", "suspended", "quiet", "un
 const markOf = (shown) => (shown === "working" ? "▆" : shown === "idle" ? "▁" : shown === "suspended" ? "║" : SHOWN[shown].glyph);
 
 /**
- * The states of an agent's hour before `end`, each since `since` and up to
- * the activity `next`, which the last one has none of.
- * @param {Agent} agent @param {number} end
+ * The states of the hour before `end` in a `timeline` that lasts until `last`,
+ * each since `since` and up to the activity `next`, which the last one has
+ * none of.
+ * @param {Agent["timeline"]} timeline @param {number} end @param {number} [last]
  */
-export function stretchesOf(agent, end) {
-  return agent.timeline.flatMap(({ activity, since_ms: since }, index) => {
-    const next = agent.timeline[index + 1];
+export function stretchesOf(timeline, end, last = end) {
+  return timeline.flatMap(({ activity, since_ms: since }, index) => {
+    const next = timeline[index + 1];
     const from = Math.max(since, end - HOUR_MS);
-    const to = Math.min(next?.since_ms ?? end, end);
+    const to = Math.min(next?.since_ms ?? last, last);
     return from < to || (next === undefined && from === to) ? [{ shown: stateOf(activity), since, from, to, next: next?.activity ?? null }] : [];
   });
 }
@@ -45,7 +47,7 @@ export function stretchesOf(agent, end) {
  */
 function hourOf(agent, now, end) {
   /** @type {Stretch[]} */
-  const hour = stretchesOf(agent, end);
+  const hour = stretchesOf(agent.timeline, end);
   const last = hour.at(-1);
   if (last !== undefined && now === "quiet") {
     const silent = Math.min(Math.max(agent.last_activity_ms ?? last.from, last.from), last.to);
@@ -150,12 +152,12 @@ const wroteSeg = (wrote) => (wrote === null ? seg("—", "shade") : wrote === 0 
 /** @returns {Together} */
 export const together = () => ({ worked: 0, waited: 0, unsure: false, wrote: null, counted: 0 });
 
-/** Adds the hour of a session to each of `sums`, without its subagents' time. @param {readonly Together[]} sums @param {Table} table @param {number} index */
-export function addHour(sums, { snapshot, shown }, index) {
-  const agent = /** @type {Agent} */ (snapshot.agents[index]);
-  const end = snapshot.captured_at_ms;
-  const hour = hourOf(agent, shown[index], end);
-  const { output_last_hour: wrote, output_counted_since_ms: since } = agent.usage;
+/**
+ * @param {readonly Together[]} sums @param {readonly Stretch[]} hour
+ * @param {Pick<EndedSession, "output_last_hour" | "output_counted_since_ms">} output @param {number} end
+ */
+function add(sums, hour, output, end) {
+  const { output_last_hour: wrote, output_counted_since_ms: since } = output;
   for (const sum of sums) {
     sum.worked += timeIn(hour, "working");
     sum.waited += timeIn(hour, "waiting");
@@ -164,6 +166,18 @@ export function addHour(sums, { snapshot, shown }, index) {
     sum.wrote = (sum.wrote ?? 0) + wrote;
     sum.counted = Math.max(sum.counted, end - (since ?? end));
   }
+}
+
+/** Adds the hour of a session to each of `sums`, without its subagents' time. @param {readonly Together[]} sums @param {Table} table @param {number} index */
+export function addHour(sums, { snapshot, shown }, index) {
+  const agent = /** @type {Agent} */ (snapshot.agents[index]);
+  const end = snapshot.captured_at_ms;
+  add(sums, hourOf(agent, shown[index], end), agent.usage, end);
+}
+
+/** Adds a session that ended, until a pass last saw it. @param {readonly Together[]} sums @param {EndedSession} session @param {number} end */
+export function addEnded(sums, session, end) {
+  add(sums, stretchesOf(session.timeline, end, Math.min(session.last_seen_ms, end)), session, end);
 }
 
 /** How much of the hour the tokens are counted in, if not all. @param {Together} sum */

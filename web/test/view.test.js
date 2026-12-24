@@ -117,7 +117,7 @@ test("a closed list has its sums and no lines to keep up", () => {
     return [projects, resources];
   };
   assert.deepEqual(lists(false), lists(true).map((list) => ({ ...list, rows: [] })));
-  assert.deepEqual(lists(true).map((list) => list?.rows.length), [10, 15]);
+  assert.deepEqual(lists(true).map((list) => list?.rows.length), [11, 15]);
 });
 
 test("a filter leaves its matches to choose, and TIMELINE and PAUSES say that they follow it", () => {
