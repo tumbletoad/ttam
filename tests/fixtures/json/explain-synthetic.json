@@ -130,6 +130,26 @@
     {
       "provider": "claude",
       "home_id": "claude-5f148154e0293a0b",
+      "subject": "native child",
+      "status": "shown",
+      "reason": "native child transcript identity and current-incarnation run start",
+      "process": {
+        "pid": 4242,
+        "started": "134388558000000011"
+      },
+      "session_id": "11111111-2222-4333-8444-555555555555",
+      "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011:a1b2c3d4e5f60718",
+      "details": [
+        "model claude-opus-5-5",
+        "context 27010 tokens (newest deduplicated assistant call: input + cache read + cache creation + output)",
+        "capacity 1000000 (documented model table: claude-opus-5-5 (2026-11))",
+        "output since start 0 tokens",
+        "note: The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified."
+      ]
+    },
+    {
+      "provider": "claude",
+      "home_id": "claude-5f148154e0293a0b",
       "subject": "workflow member",
       "status": "shown",
       "reason": "workflow run without a summary yet: unmatched journal (key, agentId) start, member transcript identity and a first record no older than the live parent process",
@@ -146,26 +166,6 @@
         "output since start 0 tokens",
         "note: The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.",
         "note: Workflow run has no summary yet; Claude Code writes it when the run ends."
-      ]
-    },
-    {
-      "provider": "claude",
-      "home_id": "claude-5f148154e0293a0b",
-      "subject": "native child",
-      "status": "shown",
-      "reason": "native child transcript identity and current-incarnation run start",
-      "process": {
-        "pid": 4242,
-        "started": "134388558000000011"
-      },
-      "session_id": "11111111-2222-4333-8444-555555555555",
-      "row_id": "claude-5f148154e0293a0b:11111111-2222-4333-8444-555555555555:4242:134388558000000011:a1b2c3d4e5f60718",
-      "details": [
-        "model claude-opus-5-5",
-        "context 27010 tokens (newest deduplicated assistant call: input + cache read + cache creation + output)",
-        "capacity 1000000 (documented model table: claude-opus-5-5 (2026-11))",
-        "output since start 0 tokens",
-        "note: The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified."
       ]
     },
     {
