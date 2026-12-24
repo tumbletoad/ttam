@@ -45,18 +45,28 @@ function pausesOf(table, end, demo) {
   return pauses.sort((a, b) => ms(b) - ms(a) || (a.to === b.to ? 0 : b.to - a.to) || Number(a.gap) - Number(b.gap) || a.index - b.index);
 }
 
-/** How long anyone waited, and how long two or more did at once. @param {readonly Pause[]} pauses @param {number} end */
+/** Elapsed waiting and the most sessions waiting at once in each minute, oldest first. @param {readonly Pause[]} pauses @param {number} end */
 function waitedOf(pauses, end) {
   const waits = pauses.filter(({ waits }) => waits);
   const changes = waits.flatMap(({ from, to }) => [{ at: from, by: 1 }, { at: Math.min(to, end), by: -1 }]).sort((a, b) => a.at - b.at);
+  /** @type {number[]} */
+  const minutes = Array(60).fill(0);
+  // A wait that starts at the scan counts now but adds no time.
+  minutes[59] = waits.filter(({ to }) => to === Infinity).length;
   let [any, together, active, before] = [0, 0, 0, 0];
   for (const { at, by } of changes) {
-    if (active > 0) any += at - before;
-    if (active > 1) together += at - before;
+    if (active > 0 && at > before) {
+      any += at - before;
+      if (active > 1) together += at - before;
+      // Only a positive overlap counts, even within the same minute.
+      const first = 60 - Math.ceil((end - before) / 60_000);
+      const after = 60 - Math.floor((end - at) / 60_000);
+      for (let i = first; i < after; i++) minutes[i] = Math.max(minutes[i] ?? 0, active);
+    }
     active += by;
     before = at;
   }
-  return { any, together };
+  return { any, together, minutes };
 }
 
 /** When a pause ended. @param {Pause} pause @param {number} end @returns {Seg} */
@@ -74,7 +84,7 @@ function endSeg({ waits, to, gap }, end) {
  * @param {Table} table
  * @param {{ home: string | null, quiet_after_ms: number, demo: boolean }} setup
  * @param {boolean} [open]
- * @returns {{ title: Seg[], head: Seg[], rows: { key: string, row_id: string, cells: Seg[][], own?: import("./agents.js").Own | undefined }[] } | null}
+ * @returns {{ title: Seg[], head: Seg[], minutes: number[] | null, rows: { key: string, row_id: string, cells: Seg[][], own?: import("./agents.js").Own | undefined }[] } | null}
  */
 export function pausesPane(table, setup, open = true) {
   const { snapshot } = table;
@@ -83,15 +93,20 @@ export function pausesPane(table, setup, open = true) {
   const end = snapshot.captured_at_ms;
   const pauses = pausesOf(table, end, setup.demo);
   const title = cardTitle("PAUSES", `the last hour${table.filtered ? " · filtered" : ""}`);
-  if (pauses.length === 0) return { title, head: [seg("No pauses recorded", "dim")], rows: [] };
+  if (pauses.length === 0) return { title, head: [seg("No pauses recorded", "dim")], minutes: null, rows: [] };
   const waits = pauses.filter(({ waits }) => waits).length;
   const stops = pauses.length - waits;
   const counts = [waits > 0 ? plural(waits, "wait", "waits") : "", stops > 0 ? plural(stops, "stop", "stops") : ""].filter((count) => count !== "");
-  const { any, together } = waitedOf(pauses, end);
-  const head = waits === 0 ? [] : [seg("any session waiting ", "dim"), seg(lasted(any), "yellow"), seg(" · two or more at once ", "dim"), seg(lasted(together), "yellow"), seg(" · ", "dim")];
+  const { any, together, minutes } = waitedOf(pauses, end);
+  const head = waits === 0 ? [] : [
+    seg("any session waiting ", "dim"), seg(lasted(any), "yellow"),
+    seg(" · two or more at once ", "dim"), seg(lasted(together), "yellow"),
+    seg(" · peak ", "dim"), seg(String(Math.max(...minutes)), "yellow", "bold"), seg(" · ", "dim"),
+  ];
   head.push(seg(counts.join(", "), "subtle"));
   if (pauses.some(({ gap }) => gap)) head.push(seg(" · ? gap", "dim"));
-  if (!open) return { title, head, rows: [] };
+  const summary = { title, head, minutes: waits > 0 ? minutes : null };
+  if (!open) return { ...summary, rows: [] };
   const rows = pauses.map((pause) => {
     const agent = /** @type {Agent} */ (snapshot.agents[pause.index]);
     const { glyph, label, role } = SHOWN[pause.waits ? "waiting" : "suspended"];
@@ -109,5 +124,5 @@ export function pausesPane(table, setup, open = true) {
     };
     return { key: pause.key, row_id: agent.row_id, cells: COLUMNS.map(({ id }) => cells[id]), own };
   });
-  return { title, head, rows };
+  return { ...summary, rows };
 }

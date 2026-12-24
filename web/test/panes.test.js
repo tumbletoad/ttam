@@ -83,6 +83,7 @@ for (const at of CELLS.cases) {
     const said = pausesPane(pane.table, setup);
     const shut = pausesPane(pane.table, setup, false);
     assert.deepEqual(shut, said === null ? null : { ...said, rows: [] }, "closed it says all but the rows");
+    assert.deepEqual(said?.minutes ?? null, expected.minutes);
     // Its line has the times and what the terminal's title adds, but the order.
     const hints = expected.hints.map((/** @type {string[]} */ [text]) => (text ?? "").replace(" · ", ""));
     const [counts, gap] = [hints.at(-2), hints.length > 2 ? hints[0] : null];
@@ -149,6 +150,22 @@ test("TIMELINE spells out brief work and waits for screen readers", () => {
   const row = lines.find(({ strip, worked, waited }) => strip && worked[0] === "<1s" && waited[0] === "<1s");
   assert.match(row?.strip?.spoken ?? "", /working less than one second/);
   assert.match(row?.strip?.spoken ?? "", /waiting less than one second/);
+});
+
+test("PAUSES finds simultaneous waits at the edges of a minute and at the scan", () => {
+  const { pane: { table }, setup } = paneOf(CELLS.cases[0]);
+  const { snapshot } = table;
+  const end = snapshot.captured_at_ms;
+  const histories = [
+    [{ activity: "waiting", since_ms: end - 60_001 }, { activity: "working", since_ms: end - 30_000 }],
+    [{ activity: "waiting", since_ms: end - 30_000 }],
+    [{ activity: "waiting", since_ms: end }],
+    [{ activity: "suspended", since_ms: end - 180_000 }],
+  ];
+  const agents = snapshot.agents.map((agent, i) => ({ ...agent, timeline: histories[i] ?? [] }));
+  const shown = pausesPane({ ...table, snapshot: { ...snapshot, agents } }, setup);
+  assert.deepEqual(shown?.minutes, [...Array(58).fill(0), 1, 2]);
+  assert.match(shown?.head.map(([text]) => text).join("") ?? "", /waiting 1m · two or more at once 0s · peak 2/);
 });
 
 test("TIMELINE distinguishes one second from a millisecond less", () => {
