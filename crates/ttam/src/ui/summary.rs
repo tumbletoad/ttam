@@ -33,7 +33,7 @@ struct Stat {
 /// status dot for a fresh snapshot. Rarely nonzero counts go before CPU and memory.
 /// Before replacing `work` and `wait` with glyphs (`⠹5 ◆2`), lose the ◆
 /// mark and shorten a stalled read to its time and subject.
-const SUMMARY_DROPS: [&str; 19] = [
+const SUMMARY_DROPS: [&str; 20] = [
     "brand",
     "host",
     "load",
@@ -46,6 +46,7 @@ const SUMMARY_DROPS: [&str; 19] = [
     "cpu",
     "subagents",
     "suspended",
+    "failed",
     "clock",
     "short",
     "dot",
@@ -221,6 +222,15 @@ pub(super) fn summary(
                 "sh",
                 c.shell.to_string(),
                 t.s(Role::Accent),
+            ));
+        }
+        if c.failed > 0 {
+            counts.push(stat(
+                "failed",
+                "failed",
+                "fail",
+                c.failed.to_string(),
+                t.bold(Role::Red),
             ));
         }
         counts.push(stat(

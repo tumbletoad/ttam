@@ -29,10 +29,11 @@ const SHORT_NAME: usize = 12;
 const LEGEND_GAP: usize = 3;
 
 /// Each state in the order the legend names them.
-const STATES: [Shown; 7] = [
+const STATES: [Shown; 8] = [
     Shown::Working,
     Shown::Waiting,
     Shown::Shell,
+    Shown::Failed,
     Shown::Idle,
     Shown::Suspended,
     Shown::Quiet,

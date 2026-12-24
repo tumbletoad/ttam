@@ -1,4 +1,4 @@
-  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
+  ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00  
                                                                                                     
  ╭ filter "gpt" · 6 of 17 · Esc clears ──────────────────────────────────────────────── W pauses ─╮ 
  │ STATE           AGENT                         CONTEXT                  LAST ACTIVITY           │ 
@@ -10,9 +10,9 @@
  │ ⠦ working  5m   └─ explorer · Map endpoints   ━━━━━   33k   8%           4s  shell             │ 
  │ ❯ shell    3m   Release checklist             ━━━━━  372k  93%           1s  shell             │ 
  │ ▍CODEX · codex-personal   1 session   ✗ week 100% 5d15h  ● 1m                                  │ 
- │ ○ idle          Garden planner                ╌╌╌╌╌   80k    ?          50m  apply_patch       │ 
+ │ ✗ failed        Garden planner                ╌╌╌╌╌   80k    ?          50m  usage limit       │ 
  ╰────────────────────────────────────────────── t timeline · U usage · R resources · P projects ─╯ 
- ╭ EVENTS · 15 more ──────────────────────────────────────────────────────────────────────────────╮ 
+ ╭ EVENTS · 16 more ──────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                        │ 
  │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                       │ 

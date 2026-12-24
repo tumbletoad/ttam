@@ -1,8 +1,8 @@
 // DETAILS of a chosen row as the terminal writes it (crates/ttam/src/ui/session.rs,
 // detail_sections, and timeline.rs, details): its identity, its activity, its
 // resources and usage, and its last hour, each a list of labelled values in a role.
-import { age, bytes, clean, contextShare, cpuText, groupedDigits, outTokens, plural, seg, shortPath, surfaceText, takeWidth, tokens, toolLabel, trim, truncate, width } from "./cells.js";
-import { SHOWN, stateText } from "./agents.js";
+import { age, bytes, clean, contextShare, cpuText, groupedDigits, outTokens, plural, seg, shortPath, surfaceText, takeWidth, tokens, trim, truncate, width } from "./cells.js";
+import { SHOWN, didLast, stateText } from "./agents.js";
 import { lastHour } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -66,8 +66,9 @@ export function detailSections(table, index, setup, atMs) {
   /** @type {Field[]} */
   const activity = [["state", shown === "quiet" ? `quiet · reported ${agent.activity} with no activity for ${Math.round(setup.quiet_after_ms / 60_000)} min` : stateText(shown, agent, atMs), role]];
   activity.push(["source", clean(agent.activity_source), "subtle"]);
-  const { last_activity_ms: at, last_tool: tool } = agent;
-  activity.push(["last", at !== null && tool !== null ? `${ago(at)} · ${toolLabel(tool)}` : at !== null ? ago(at) : tool !== null ? toolLabel(tool) : "—", table.silent[index] === true ? "orange" : "text"]);
+  const { last_activity_ms: at } = agent;
+  const did = didLast(agent);
+  activity.push(["last", at !== null && did !== null ? `${ago(at)} · ${did}` : at !== null ? ago(at) : did ?? "—", table.silent[index] === true ? "orange" : "text"]);
   activity.push(agent.model === null ? ["model", "—", "shade"] : ["model", clean(agent.model), "accent"]);
   activity.push(["effort", agent.effort === null ? "—" : clean(agent.effort), "text"]);
   activity.push(["project", agent.project === null ? "—" : shortPath(agent.project, setup.home), "subtle"]);

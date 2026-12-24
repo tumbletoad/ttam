@@ -131,6 +131,24 @@ fn two_questions_on_successive_passes_are_two_waits() {
 }
 
 #[test]
+fn an_error_that_ends_a_turn_is_an_event_and_the_end_of_a_wait() {
+    use Activity::{Failed, Waiting, Working};
+    let snapshot = after_passes(&[
+        (100, false, Waiting, Some(50)),
+        (200, false, Failed, Some(150)),
+        (300, false, Failed, Some(150)),
+        (400, false, Working, Some(350)),
+    ]);
+    let expected = [(Waiting, 50), (Failed, 150), (Working, 350)];
+    assert_eq!(stretches(&snapshot), expected);
+    let events = snapshot.events.iter();
+    let events: Vec<_> = events.map(|e| (e.at_ms, e.message.as_str())).collect();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].0, 200);
+    assert!(events[0].1.ends_with(": failed"), "{events:?}");
+}
+
+#[test]
 fn a_question_seen_for_one_instant_stays_in_the_history() {
     use Activity::{Unknown, Waiting, Working};
     for date in [Some(90), Some(200)] {

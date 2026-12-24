@@ -46,6 +46,7 @@ export function topBar(table, setup, atMs, offsetMinutes, waiting = null) {
     stat("working", c.working > 0 ? seg(String(c.working), "green", "bold") : seg(String(c.working), "bright"));
     if (c.waiting > 0) stat("waiting", seg(String(c.waiting), "yellow", "bold"));
     if (c.shell > 0) stat("shell", seg(String(c.shell), "accent"));
+    if (c.failed > 0) stat("failed", seg(String(c.failed), "red", "bold"));
     stat("idle", seg(String(c.idle), "bright"));
     if (c.suspended > 0) stat("suspended", seg(String(c.suspended), "purple"));
     if (c.quiet > 0) stat("quiet", seg(String(c.quiet), "orange"));

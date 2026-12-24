@@ -2,7 +2,7 @@
 //! a row for each thread and its spawn edge, and the turn history.
 
 use super::{Diagnostics, MAX_HOME_ENTRIES, clean_metadata, parse_timestamp, project_basename};
-use crate::model::{Activity, Agent};
+use crate::model::{Activity, Agent, TurnFailure};
 use crate::providers::database::{self, Unread};
 use rusqlite::{Connection, OptionalExtension, Row, types::ValueRef};
 use std::collections::{HashMap, HashSet};
@@ -640,8 +640,14 @@ impl<'a> HistoryDatabase<'a> {
                     "NULL".into()
                 }
             };
+            // Only the kind of the error: its message can hold content.
+            let error = if available.contains("error_json") {
+                "CASE WHEN json_valid(error_json) THEN substr(error_json -> '$.codexErrorInfo',1,256) END"
+            } else {
+                "NULL"
+            };
             let sql = format!(
-                "SELECT {},{},{},{},{} FROM thread_turns WHERE thread_id=?1 ORDER BY rollout_ordinal DESC LIMIT 1",
+                "SELECT {},{},{},{},{},{error} FROM thread_turns WHERE thread_id=?1 ORDER BY rollout_ordinal DESC LIMIT 1",
                 text_expr(&available, "status", 64),
                 time("started_at"),
                 time("completed_at"),
@@ -756,6 +762,7 @@ fn turn_row(conn: &Connection, sql: &str, id: &str) -> rusqlite::Result<Option<T
             completed: sql_timestamp(row, 2)?,
             _root_turn: row.get(3)?,
             turn_id: row.get(4)?,
+            error: row.get(5)?,
         })
     })
     .optional()
@@ -794,19 +801,46 @@ impl ItemMeta {
     }
 }
 
+/// The kind of an error as `codexErrorInfo` tells it: a name, or a name with
+/// the status of the provider's answer.
+fn failure(error: Option<&str>) -> TurnFailure {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        #[serde(rename = "httpStatusCode")]
+        status: Option<u16>,
+    }
+    let Some(error) = error else {
+        return TurnFailure::Other;
+    };
+    match serde_json::from_str::<&str>(error) {
+        Ok("usageLimitExceeded") => TurnFailure::UsageLimit,
+        Ok("internalServerError") => TurnFailure::ServerError,
+        Ok(_) => TurnFailure::Other,
+        Err(_) => serde_json::from_str::<HashMap<String, Answer>>(error)
+            .ok()
+            .and_then(|named| named.into_values().next()?.status)
+            .map_or(TurnFailure::Other, TurnFailure::of_status),
+    }
+}
+
 pub(super) struct TurnMeta {
     pub(super) turn_id: Option<String>,
     status: Option<String>,
     pub(super) started: Option<u64>,
     completed: Option<u64>,
     _root_turn: Option<String>,
+    error: Option<String>,
 }
 
 impl TurnMeta {
     pub(super) fn apply(&self, agent: &mut Agent, diagnostics: &mut Diagnostics) {
         (agent.activity, agent.activity_since_ms) = match self.status.as_deref() {
             Some("inProgress") => (Activity::Working, self.started),
-            Some("completed" | "interrupted" | "failed") => (Activity::Idle, self.completed),
+            Some("completed" | "interrupted") => (Activity::Idle, self.completed),
+            Some("failed") => {
+                agent.failure = Some(failure(self.error.as_deref()));
+                (Activity::Failed, self.completed)
+            }
             _ => {
                 diagnostics.info(
                     "turn-status",

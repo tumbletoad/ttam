@@ -6,7 +6,7 @@ use crate::claude_status::StatuslineReading;
 use crate::explain::{OUTPUT_DETAIL, row_details};
 use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, ProcessKey, Prompt, Provider,
-    ProviderResult, RowKind, Usage, Verdict, VerdictStatus, now_ms,
+    ProviderResult, RowKind, TurnFailure, Usage, Verdict, VerdictStatus, now_ms,
 };
 use crate::output::Written;
 use crate::platform::PidDomain;
@@ -2441,6 +2441,7 @@ fn session_agent(home: &Home, root: &Root, started: u64, evidence: &str) -> Agen
             Activity::Unknown
         },
         activity_source: "unknown".into(),
+        failure: None,
         activity_since_ms: None,
         timeline: Vec::new(),
         evidence: evidence.into(),
@@ -2528,6 +2529,13 @@ fn apply_transcript(agent: &mut Agent, data: &StreamData, out: &mut ProviderResu
     agent.last_tool = data.last_tool.clone();
     if let Some(t) = data.last_at {
         agent.last_activity_ms = Some(agent.last_activity_ms.unwrap_or(0).max(t));
+    }
+    if agent.activity == Activity::Idle && data.failure.is_some() {
+        agent.activity = Activity::Failed;
+        agent
+            .activity_source
+            .push_str("; the newest message is an API error");
+        agent.failure = data.failure;
     }
     if data.history_omitted {
         agent.notes.push("recent transcript sample; older request usage was not replayed and totals cover observed messages only".into());
@@ -3350,6 +3358,9 @@ struct StreamData {
     replied: bool,
     effort: Option<String>,
     last_tool: Option<String>,
+    /// The newest message of the session itself is this error, which ended
+    /// its turn.
+    failure: Option<TurnFailure>,
     model_at: Option<u64>,
     tool_at: Option<u64>,
     first_at: Option<u64>,
@@ -3674,6 +3685,7 @@ impl Stream {
         self.message_order = self.message_order.saturating_add(1);
         self.search_order = self.message_order;
         self.bootstrap_from = Some(start);
+        self.state.failure = None;
     }
 
     /// A replay can fill the entire sample with older calls. Only a
@@ -4392,6 +4404,11 @@ impl Stream {
                     self.state.last_at = Some(self.state.last_at.unwrap_or(0).max(t));
                 }
                 let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
+                if record.sidechain != Some(true)
+                    && matches!(record.kind.as_str(), "user" | "assistant")
+                {
+                    self.state.failure = record.failure();
+                }
                 if record.unrelated(self.kind) {
                     return;
                 }
@@ -4572,6 +4589,8 @@ struct TranscriptRecord {
     effort: Option<String>,
     #[serde(rename = "isApiErrorMessage")]
     api_error: Option<bool>,
+    error: Option<serde_json::Value>,
+    api_error_params: Option<serde_json::Value>,
     #[serde(rename = "isSidechain")]
     sidechain: Option<bool>,
     compact_metadata: Option<CompactMetadata>,
@@ -4608,6 +4627,23 @@ impl TranscriptRecord {
             .as_ref()?
             .as_u64()
     }
+    /// The error that this record says ended a turn.
+    fn failure(&self) -> Option<TurnFailure> {
+        if self.api_error != Some(true) {
+            return None;
+        }
+        let of_plan = |params: &serde_json::Value| params["rate_limit_info"].is_object();
+        Some(match self.error.as_ref().and_then(|error| error.as_str()) {
+            Some("rate_limit") if self.api_error_params.as_ref().is_some_and(of_plan) => {
+                TurnFailure::UsageLimit
+            }
+            Some("rate_limit") => TurnFailure::RateLimit,
+            Some("server_error") => TurnFailure::ServerError,
+            Some("authentication_failed") => TurnFailure::SignIn,
+            _ => TurnFailure::Other,
+        })
+    }
+
     /// Claude Code's API-error placeholder messages carry a `<synthetic>`
     /// model and all-zero usage (observed 2026-11-13).
     fn synthetic(&self) -> bool {
@@ -9610,6 +9646,110 @@ mod tests {
         assert_eq!(root.model.as_deref(), Some("claude-fable-5-2"));
         assert_eq!(root.usage.context_tokens, Some(41_110));
         assert_eq!(root.usage.input_tokens, Some(41_100));
+    }
+
+    fn api_error(fields: serde_json::Value) -> String {
+        let mut record = json!({"type":"assistant","timestamp":3000,"isApiErrorMessage":true,
+            "message":{"id":"error","model":"<synthetic>","content":[{"type":"text","text":"ignored"}]}});
+        let fields = fields.as_object().unwrap().clone();
+        record.as_object_mut().unwrap().extend(fields);
+        format!("{record}\n")
+    }
+
+    /// Registers the session as `status` and reads its row.
+    fn failure_as(
+        f: &Fixture,
+        collector: &mut ClaudeCollector,
+        status: &str,
+    ) -> (Activity, Option<TurnFailure>) {
+        register(
+            f,
+            json!({"pid":55,"procStart":"900","sessionId":SESSION,"cwd":"/fixture","status":status,"statusUpdatedAt":4000}),
+        );
+        let agent = f.collect(collector).agents[0].clone();
+        assert_eq!(agent.activity_since_ms, Some(4000));
+        (agent.activity, agent.failure)
+    }
+
+    #[test]
+    fn an_idle_session_names_the_error_that_ended_its_last_turn() {
+        for (fields, failure) in [
+            (
+                json!({"error":"rate_limit","apiErrorParams":{"rate_limit_info":{"status":"rejected"}}}),
+                TurnFailure::UsageLimit,
+            ),
+            (json!({"error":"rate_limit"}), TurnFailure::RateLimit),
+            (
+                json!({"error":"rate_limit","apiErrorParams":{"rate_limit_info":null}}),
+                TurnFailure::RateLimit,
+            ),
+            (json!({"error":"server_error"}), TurnFailure::ServerError),
+            (
+                json!({"error":"authentication_failed"}),
+                TurnFailure::SignIn,
+            ),
+            (json!({"error":"unknown"}), TurnFailure::Other),
+            (
+                json!({"error":{"type":"new"},"apiErrorParams":"new"}),
+                TurnFailure::Other,
+            ),
+            (json!({}), TurnFailure::Other),
+        ] {
+            let f = Fixture::new();
+            transcript(
+                &f,
+                &[call("real", 2000, "claude-opus-5-5", 1), api_error(fields)],
+            );
+            assert_eq!(
+                failure_as(&f, &mut ClaudeCollector::new(), "idle"),
+                (Activity::Failed, Some(failure))
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_is_the_state_of_an_idle_session_until_its_next_message() {
+        let f = Fixture::new();
+        let mut collector = ClaudeCollector::new();
+        let path = transcript(&f, &[call("real", 2000, "claude-opus-5-5", 1)]);
+        let mut then = |record: &str, status: &str| {
+            let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            file.write_all(record.as_bytes()).unwrap();
+            failure_as(&f, &mut collector, status)
+        };
+        let error = api_error(json!({"error":"server_error"}));
+        let failed = (Activity::Failed, Some(TurnFailure::ServerError));
+        // The error of a subagent leaves the session's own turn as it was.
+        let of_subagent = api_error(json!({"error":"server_error","isSidechain":true}));
+        assert_eq!(then(&of_subagent, "idle"), (Activity::Idle, None));
+        // While the turn goes on, the session works or waits.
+        assert_eq!(then(&error, "busy"), (Activity::Working, None));
+        assert_eq!(then("", "waiting"), (Activity::Waiting, None));
+        assert_eq!(then("", "idle"), failed);
+        // What Claude Code itself notes after the turn is no message.
+        assert_eq!(then(&filler(3100, 10), "idle"), failed);
+        let subagent_reply =
+            call("child", 3200, "claude-opus-5-5", 1).replacen('{', "{\"isSidechain\":true,", 1);
+        assert_eq!(then(&subagent_reply, "idle"), failed);
+        let prompt = "{\"type\":\"user\",\"timestamp\":3300,\"message\":{\"content\":\"next\"}}\n";
+        assert_eq!(then(prompt, "idle"), (Activity::Idle, None));
+        assert_eq!(then(&error, "idle"), failed);
+        let reply = call("next", 3400, "claude-opus-5-5", 1);
+        assert_eq!(then(&reply, "idle"), (Activity::Idle, None));
+    }
+
+    /// What a skip leaves unread can hold the next message.
+    #[test]
+    fn an_error_is_not_the_newest_message_after_a_skip() {
+        let f = Fixture::new();
+        let path = transcript(&f, &[api_error(json!({"error":"server_error"}))]);
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut out = ProviderResult::default();
+        stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+        assert_eq!(stream.state.failure, Some(TurnFailure::ServerError));
+        append(&path, &filler(3100, 40 * 1024).repeat(3));
+        skip(&mut stream, &path);
+        assert_eq!(stream.state.failure, None);
     }
 
     #[test]

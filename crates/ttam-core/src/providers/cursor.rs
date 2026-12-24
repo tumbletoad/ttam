@@ -851,6 +851,7 @@ impl CursorCollector {
                 shared_with: None,
                 activity: Activity::Unknown,
                 activity_source: Turn::Unread.source().into(),
+                failure: None,
                 activity_since_ms: None,
                 timeline: Vec::new(),
                 evidence: held.evidence.into(),

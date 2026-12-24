@@ -23,7 +23,7 @@ const LONG_IDLE_MS = 3_600_000;
 /** How many of the last readings RECENT CPU shows. */
 const READINGS = 12;
 /** From the least to the busiest, and then one that waits for you. @type {readonly Shown[]} */
-const BUSY = ["idle", "suspended", "quiet", "unknown", "shell", "working", "waiting"];
+const BUSY = ["idle", "failed", "suspended", "quiet", "unknown", "shell", "working", "waiting"];
 
 /** The columns from left to right. SHARE follows the one it is of. @param {Order} order @returns {Column[]} */
 export function columnsOf(order) {

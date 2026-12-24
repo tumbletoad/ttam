@@ -1253,7 +1253,7 @@ fn a_selection_survives_a_pass_that_reorders_the_groups() {
     let after = View::build(&s, "", NOW).selected_row(chosen.as_ref());
     assert_eq!(state.selected_id, chosen);
     assert_ne!(before, after, "the groups moved");
-    assert!(t.contains("›○ idle          Garden planner"), "{t}");
+    assert!(t.contains("›✗ failed        Garden planner"), "{t}");
 }
 
 #[test]
@@ -1342,7 +1342,7 @@ fn demo_fixture_matches_the_audit_scope() {
             .count(),
         2
     );
-    assert_eq!(s.events.len(), 22);
+    assert_eq!(s.events.len(), 23);
     assert_eq!(s.host, "demo-host");
     // Scenario exports are frozen: the same input renders the same frame.
     let a = export::render(&Scenario::new("x", demo(), 80, 24));

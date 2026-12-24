@@ -8,9 +8,9 @@ use super::{
     plan::{Form, GroupUsage, accounts},
     state::{Panel, UiState},
     text::{
-        Align, ContextForm, Seg, Spinner, age, bytes, clean, context_share, cut_middle, fit,
-        group_title, no_sessions, percent, plural, put, put_line, seg, short_effort, short_model,
-        sparkline, spinner, spinner_phase, state_age, tokens, tool_label, truncate, tw, width_of,
+        Align, ContextForm, Seg, Spinner, age, bytes, clean, context_share, cut_middle, did_last,
+        fit, group_title, no_sessions, percent, plural, put, put_line, seg, short_effort,
+        short_model, sparkline, spinner, spinner_phase, state_age, tokens, truncate, tw, width_of,
     },
     theme::{Palette, Role, Theme},
     timeline,
@@ -1069,16 +1069,16 @@ pub(super) fn cell(
                 None => vec![seg(format!("{:>cells$}", "—"), t.s(Role::Shade))],
             };
             if plan.tool
-                && let Some(tool) = &agent.last_tool
+                && let Some(did) = did_last(agent)
             {
                 segs.push(seg("  ", Style::default()));
-                let role = if view.shown[row.index] == Shown::Working {
-                    Role::Purple
-                } else {
-                    Role::Subtle
+                let role = match view.shown[row.index] {
+                    Shown::Working => Role::Purple,
+                    Shown::Failed => Role::Red,
+                    _ => Role::Subtle,
                 };
                 segs.push(seg(
-                    truncate(&tool_label(tool), width.saturating_sub(cells + 2)),
+                    truncate(&did, width.saturating_sub(cells + 2)),
                     t.s(role),
                 ));
             }

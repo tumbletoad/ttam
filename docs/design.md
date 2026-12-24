@@ -117,6 +117,11 @@ Claude Code 2.1.330:
 - It writes an `api-request` record as a request of the main thread or a subagent starts, where its
   request recording is on, and its own messages and API-error placeholders as `assistant` records
   with the model `<synthetic>`.
+- Such a placeholder ends a turn that an error ended. It has `isApiErrorMessage`, and in `error` its
+  kind: `rate_limit` for a 429, `server_error` for a 500 or 529, `authentication_failed` for a 401
+  and `unknown` for a 400. A limit of the plan is a `rate_limit` with `rate_limit_info` in its
+  `apiErrorParams`. The registration goes back to `idle`, and the next prompt writes a `user` record
+  (2.1.357 with an invented server, Windows 11, 2026-12-24).
 - A process started with `--no-session-persistence` keeps no transcript; `/clear` is allowed in
   print mode with stream-json input, so such a process too can give itself another session (read in
   its program text, 2026-11-24).
@@ -302,6 +307,10 @@ tell.
 - Codex 0.171.0 (Windows 11, 2026-11-23), started with no prompt, held its new thread's writer lock
   for 20 s while the state database had no row for the thread, the turn history no turn and the
   sessions folder no rollout. A thread with a prompt has all three.
+- A turn that an error ended is `failed` in `thread_turns`, and `codexErrorInfo` in its `error_json`
+  names the error: `usageLimitExceeded`, `internalServerError` for a 500, or
+  `responseTooManyFailedAttempts` with the `httpStatusCode` 429 (0.179.0 with an invented server,
+  Windows 11, 2026-12-24). A failed connection is `httpConnectionFailed` with its status.
 - Its `threads.has_user_event` was 0 on a thread that had a first user message and a turn, so it is
   not read.
 - Codex 0.174.0 on macOS 27 (Apple silicon, 2026-12-07): the `codex exec` process holds its

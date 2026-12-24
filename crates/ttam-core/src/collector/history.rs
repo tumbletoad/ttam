@@ -601,10 +601,7 @@ impl History {
                     None if parked.is_some() => continue,
                     None => EventKind::Started,
                     Some(_) if matches!(between, Between::Questions { .. }) => EventKind::State,
-                    Some(old)
-                        if old.activity != seen.activity
-                            && matches!(seen.activity, Activity::Waiting | Activity::Suspended) =>
-                    {
+                    Some(old) if old.activity != seen.activity && seen.activity.is_event() => {
                         EventKind::State
                     }
                     _ => continue,

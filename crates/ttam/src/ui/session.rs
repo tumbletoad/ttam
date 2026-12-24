@@ -6,9 +6,8 @@ use super::{
     plain::{lasted, state_text},
     state::UiState,
     text::{
-        Align, Seg, age, bytes, clean, context_details, cpu_text, fit, out_tokens, plural,
-        put_line, seg, short_path, surface_label, take_width, tokens, tool_label, truncate, tw,
-        wrap,
+        Align, Seg, age, bytes, clean, context_details, cpu_text, did_last, fit, out_tokens,
+        plural, put_line, seg, short_path, surface_label, take_width, tokens, truncate, tw, wrap,
     },
     theme::{Role, Theme},
     view::{Owned, Shown, View},
@@ -134,10 +133,10 @@ pub(super) fn detail_sections(
     activity.push(field("source", clean(&agent.activity_source), Role::Subtle));
     activity.push(field(
         "last",
-        match (agent.last_activity_ms, &agent.last_tool) {
-            (Some(at), Some(tool)) => format!("{} · {}", ago(at), tool_label(tool)),
+        match (agent.last_activity_ms, did_last(agent)) {
+            (Some(at), Some(did)) => format!("{} · {did}", ago(at)),
             (Some(at), None) => ago(at),
-            (None, Some(tool)) => tool_label(tool),
+            (None, Some(did)) => did,
             (None, None) => "—".into(),
         },
         if view.silent[index] {

@@ -1,4 +1,4 @@
-  ◆    agents 12    working 7    waiting 2    shell 1    idle 4    suspended 1    quiet 1    subagents 5    │    cpu 38.6%    mem 2.5G              ● 08:30:00  
+  ◆    agents 12    working 7    waiting 2    shell 1    failed 1    idle 3    suspended 1    subagents 5    │    cpu 38.6%    mem 2.5G             ● 08:30:00  
  ╭ PLAN ─────────────────────────────────────────────┬───────────────────────────────────────────────────┬────────────────────────────────────────────────────╮ 
  │ ▍Claude Code  Max 20x                        ● 0m │ ▍codex-work  Business               ○ cached 3h00 │ ▍Antigravity                                 ● 0m  │ 
  │   5h                        ━━━━━│━━━━   6% 2h26  │   5h                        ━━━━━━━━━━    – reset │   5h · Gemini   out in 2h04 ━━━│━━━━━━  40% 3h10   │ 
@@ -27,13 +27,13 @@
  │ ⠦ working  5m   └─ explorer · Map end…   ━━━━━   33k   8%     4s  shell                                                     ▆▆▆▆       5m        0       — │ 
  │ ❯ shell    3m   Release checklist        ━━━━━  372k  93%     1s  shell                                                   ▆▆▆▆❯❯       4m        0       — │ 
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                        10m        0       — │ 
- │ ○ idle          Garden planner           ╌╌╌╌╌   80k    ?    50m  apply_patch   ▆▆▆▆▆▆▆▆▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁      10m        0       — │ 
+ │ ✗ failed        Garden planner           ╌╌╌╌╌   80k    ?    50m  usage limit   ▆▆▆▆▆▆▆▆✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗      10m        0       — │ 
  │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                                       1h15        0    8.1k │ 
  │ ○ idle          Fix the flaky upload…    ╌╌╌╌╌   58k    ?     6m  run_command   ▆▆▁▁▆▆▆▆▁▆▆▆▆▆▁▁▆▆▆▆▆▆▁▁▁▁▆▆▁▁▆▆▁▁▁▆▆▆▆▆▆▆▆▁▁▁▁▁      37m        0    2.6k │ 
  │ ⠸ working  4m   Port the tile cache t…   ╌╌╌╌╌   96k    ?    12s  run_command   ▁▁▁▁▁▆▆▆▆▆▆▆▆▁▁▆▆▆▁▁▁▁▆▆▆▆▆▆▆▆▆▆▁▁▁▁▆▆▆▆▆▆▁▁▁▆▆▆      38m        0    5.5k │ 
  │ ⠧ working  3m   └─ Reviewer · Review…    ╌╌╌╌╌   32k    ?     2s  run_command                                                ▆▆▆       3m        0    1.2k │ 
- ╰ ▆ working   ◆ waiting   ❯ shell   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ────────────────────────── t hide timeline · R resources ─╯ 
- ╭ EVENTS · 20 more ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ ╰ ▆ working   ◆ waiting   ❯ shell   ✗ failed   ▁ idle   ║ suspended   … quiet   ? unknown   blank: no history ─────────────── t hide timeline · R resources ─╯ 
+ ╭ EVENTS · 21 more ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                                                                  │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                                                                    │ 
  ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── E all events ─╯ 

@@ -217,6 +217,7 @@ impl CodexCollector {
                 owner: owner.owner,
                 activity: Activity::Unknown,
                 activity_source: "exact live owner; turn state unavailable".into(),
+                failure: None,
                 activity_since_ms: None,
                 timeline: Vec::new(),
                 evidence: owner.evidence.clone(),
@@ -383,6 +384,7 @@ impl CodexCollector {
             agent.usage.output_since_start = counter.last.map(|_| counter.observed);
             if process.suspended {
                 agent.activity = Activity::Suspended;
+                agent.failure = None;
                 agent.activity_source = "native process suspension state".into();
                 agent.activity_since_ms = None;
             }

@@ -6,8 +6,8 @@ use super::{
     plan::source_name,
     table::{agent_name_text, model_text},
     text::{
-        ContextForm, age, bytes, clean, context_counts, context_share, cpu_text, group_title,
-        no_sessions, out_tokens, plural, project_of, short_path, tokens, tool_label, total_cpu,
+        ContextForm, age, bytes, clean, context_counts, context_share, cpu_text, did_last,
+        group_title, no_sessions, out_tokens, plural, project_of, short_path, tokens, total_cpu,
     },
     theme::{Palette, Theme},
     tree::{AgentRow, tree_prefix},
@@ -54,6 +54,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     for (n, label) in [
         (c.waiting, "waiting"),
         (c.shell, "shell"),
+        (c.failed, "failed"),
         (c.idle, "idle"),
         (c.suspended, "suspended"),
         (c.quiet, "quiet"),
@@ -294,14 +295,12 @@ fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -
     if let Some(out) = agent.usage.output_since_start.filter(|&n| n > 0) {
         parts.push(format!("{} out", out_tokens(out)));
     }
-    match (agent.last_activity_ms, &agent.last_tool) {
-        (Some(at), Some(tool)) => parts.push(format!(
-            "last {} ago {}",
-            age(at_ms.saturating_sub(at)),
-            tool_label(tool)
-        )),
+    match (agent.last_activity_ms, did_last(agent)) {
+        (Some(at), Some(did)) => {
+            parts.push(format!("last {} ago {did}", age(at_ms.saturating_sub(at))))
+        }
         (Some(at), None) => parts.push(format!("last {} ago", age(at_ms.saturating_sub(at)))),
-        (None, Some(tool)) => parts.push(format!("last tool {}", tool_label(tool))),
+        (None, Some(did)) => parts.push(format!("last {did}")),
         (None, None) => {}
     }
     if let Some(start) = agent.started_at_ms {

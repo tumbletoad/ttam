@@ -39,6 +39,7 @@ export const SHOWN = {
   working: { label: "working", glyph: "⠹", role: "green" },
   waiting: { label: "waiting", glyph: "◆", role: "yellow" },
   shell: { label: "shell", glyph: "❯", role: "accent" },
+  failed: { label: "failed", glyph: "✗", role: "red" },
   idle: { label: "idle", glyph: "○", role: "dim" },
   suspended: { label: "suspended", glyph: "‖", role: "purple" },
   quiet: { label: "quiet", glyph: "…", role: "orange" },
@@ -46,8 +47,20 @@ export const SHOWN = {
 };
 /** @typedef {keyof typeof SHOWN} Shown */
 
+/** The errors that end a turn, as the wire names them. @type {Readonly<Record<string, string>>} */
+const FAILURES = { usage_limit: "usage limit", rate_limit: "rate limit", server_error: "server error", sign_in: "sign-in refused" };
+
+/** What an error that ended a turn is called. One this page does not know is an error. @param {string} failure */
+const failureLabel = (failure) => (Object.hasOwn(FAILURES, failure) ? /** @type {string} */ (FAILURES[failure]) : "error");
+
+/** What a row did last: the error that ended its turn, else its newest tool. @param {Agent} agent */
+export function didLast({ failure, last_tool: tool }) {
+  if (failure !== null) return failureLabel(failure);
+  return tool === null ? null : toolLabel(tool);
+}
+
 /** The activities the wire writes today. @type {ReadonlySet<string>} */
-const ACTIVITIES = new Set(["working", "waiting", "shell", "idle", "suspended", "unknown"]);
+const ACTIVITIES = new Set(["working", "waiting", "shell", "failed", "idle", "suspended", "unknown"]);
 
 /** An activity as a state. One this page does not know is unknown. @param {string} activity @returns {Shown} */
 export const stateOf = (activity) => (ACTIVITIES.has(activity) ? /** @type {Shown} */ (activity) : "unknown");
@@ -161,7 +174,7 @@ export function labelRest(label, name) {
  * @param {Agent} agent @param {Shown} shown @param {string} provider Its label. @param {readonly string[]} words
  */
 function matches(agent, shown, provider, words) {
-  const { model, last_tool: tool, surface } = agent;
+  const { model, last_tool: tool, failure, surface } = agent;
   const said = [
     agent.name,
     provider,
@@ -181,6 +194,7 @@ function matches(agent, shown, provider, words) {
     surfaceText(surface),
     model === null ? null : modelText(agent, model),
     tool === null ? null : toolLabel(tool),
+    failure === null ? null : failureLabel(failure),
   ];
   const text = said.map((part) => part ?? "").join(" ").toLowerCase();
   return words.every((word) => text.includes(word));
@@ -435,7 +449,7 @@ export function rootsOf({ snapshot: { agents }, parentOf }) {
 
 /** The top bar's counts. @param {Table} table */
 export function countsOf(table) {
-  const counts = { agents: 0, subagents: 0, working: 0, waiting: 0, shell: 0, idle: 0, suspended: 0, quiet: 0, unknown: 0 };
+  const counts = { agents: 0, subagents: 0, working: 0, waiting: 0, shell: 0, failed: 0, idle: 0, suspended: 0, quiet: 0, unknown: 0 };
   table.shown.forEach((shown, index) => {
     if (table.isRoot[index]) counts.agents += 1;
     else counts.subagents += 1;
@@ -474,7 +488,7 @@ function planOf(table, atMs) {
     const agent = /** @type {Agent} */ (snapshot.agents[index]);
     const since = stateAge(/** @type {Shown} */ (table.shown[index]), agent, atMs);
     if (since !== null) stateAges.push(since);
-    present.last ||= agent.last_activity_ms !== null || agent.last_tool !== null;
+    present.last ||= agent.last_activity_ms !== null || didLast(agent) !== null;
     if (agent.last_activity_ms !== null) lastAges.push(atMs - agent.last_activity_ms);
     const measured = agent.usage.context_tokens !== null;
     const output = (agent.usage.output_since_start ?? 0) > 0;
@@ -679,8 +693,9 @@ function cellOf(table, plan, row, column, at) {
         agent.last_activity_ms === null
           ? [seg("—".padStart(plan.lastAge), "shade")]
           : [seg(age(at.atMs - agent.last_activity_ms).padStart(plan.lastAge), lastAgeRole(Math.max(at.atMs - agent.last_activity_ms, 0), table.silent[row.index] === true))];
-      if (agent.last_tool === null) return left(segs);
-      return { ...left([...segs, blank("  "), seg(toolLabel(agent.last_tool), shown === "working" ? "purple" : "subtle")]), short: segs };
+      const did = didLast(agent);
+      if (did === null) return left(segs);
+      return { ...left([...segs, blank("  "), seg(did, shown === "working" ? "purple" : shown === "failed" ? "red" : "subtle")]), short: segs };
     }
     case "context": {
       const cell = left(contextSegs(agent, plan.context));

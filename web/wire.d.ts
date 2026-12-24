@@ -53,7 +53,10 @@ export type RowKind = "session" | "subagent" | "workflow_agent" | (string & {});
 export type Liveness = "confirmed" | "reported" | (string & {});
 
 /** Latest persisted activity, not proof of token generation. Open set. */
-export type Activity = "working" | "idle" | "waiting" | "shell" | "suspended" | "unknown" | (string & {});
+export type Activity = "working" | "idle" | "waiting" | "shell" | "failed" | "suspended" | "unknown" | (string & {});
+
+/** The kind of error that ended a turn. Open set. */
+export type TurnFailure = "usage_limit" | "rate_limit" | "server_error" | "sign_in" | "other" | (string & {});
 
 export type Stretch = {
   readonly activity: Activity;
@@ -140,6 +143,8 @@ export type Agent = {
   readonly shared_with: ProcessKey | null;
   readonly activity: Activity;
   readonly activity_source: string;
+  /** The error that ended the row's last turn. null unless activity is failed. */
+  readonly failure: TurnFailure | null;
   /** When the present activity began: the provider's own record of it, else the collection in which TTAM saw it begin. null when neither is known. */
   readonly activity_since_ms: NullableSafeUInt;
   /** What the row did in the last hour, oldest first: each stretch lasts until the next one begins, and the last one is the present activity. It starts where TTAM first saw the row, or where the activity it then had began. */
@@ -485,6 +490,7 @@ export interface Wire {
   RowKind: RowKind;
   Liveness: Liveness;
   Activity: Activity;
+  TurnFailure: TurnFailure;
   Stretch: Stretch;
   Severity: Severity;
   WindowKind: WindowKind;

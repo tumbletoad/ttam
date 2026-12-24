@@ -183,8 +183,25 @@ export const documents = {
               "idle",
               "waiting",
               "shell",
+              "failed",
               "suspended",
               "unknown"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "TurnFailure": {
+        "anyOf": [
+          {
+            "enum": [
+              "usage_limit",
+              "rate_limit",
+              "server_error",
+              "sign_in",
+              "other"
             ]
           },
           {
@@ -405,6 +422,7 @@ export const documents = {
           "shared_with",
           "activity",
           "activity_source",
+          "failure",
           "activity_since_ms",
           "timeline",
           "evidence",
@@ -482,6 +500,16 @@ export const documents = {
           },
           "activity_source": {
             "type": "string"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/TurnFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "activity_since_ms": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/NullableSafeUInt"
@@ -1466,6 +1494,7 @@ export const refs = {
   "RowKind": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/RowKind",
   "Liveness": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Liveness",
   "Activity": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Activity",
+  "TurnFailure": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/TurnFailure",
   "Stretch": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Stretch",
   "Severity": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/Severity",
   "WindowKind": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/WindowKind",

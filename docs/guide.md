@@ -44,6 +44,7 @@ alone, because not every terminal there can bring back the one from before.
 | `⠦` | working | the provider's latest persisted activity says a turn is in progress |
 | `◆` | waiting | waiting for you: an approval or input |
 | `❯` | shell | running a shell command you started |
+| `✗` | failed | an error or a usage limit ended the last turn |
 | `○` | idle | loaded and idle |
 | `‖` | suspended | the process is stopped |
 | `…` | quiet | a reported subagent silent for 15 minutes; display only |
@@ -52,6 +53,10 @@ alone, because not every terminal there can bring back the one from before.
 - **Verified** means an exact live process (PID and creation time) owns the session. A retained,
   completed Codex thread can be loaded and idle.
 - **Working** does not prove that tokens are being generated, nor rule out a hung tool.
+- **Failed** sessions are still open. LAST ACTIVITY and DETAILS name the error: a usage limit, a
+  rate limit, a server error, a refused sign-in or another `error`. The state lasts until the
+  session's next message. Only Claude Code and Codex sessions show it: another can be `idle` after
+  an error.
 - **Reported** children are in-process subagents that Claude's lifecycle files report under a
   verified parent. They stay visible, in a softer style, but do not count as verified, since
   their own liveness cannot be proven.
@@ -65,14 +70,15 @@ MEM and PID. Rows are grouped by provider and home; a group's heading line shows
 main limit, such as `week  36% 2d18h`, and the reading's state.
 
 - **STATE** adds how long a session has been working, waiting for you or in a shell command, in the
-  largest unit: `waiting 12m`. DETAILS and `--once` say it in full, and for `idle` too; DETAILS also
-  for `suspended`. Claude and Grok record that they wait for you, so work that goes on after your
-  answer counts from the answer. Codex and Antigravity do not: their turn counts from its start, and
-  a long `working` can also be an approval you have not given. The time comes from the provider's
-  record where there is one, else from the moment TTAM saw the state begin. In a session that was
-  resumed it counts from its start here at the earliest. No record says when a process was stopped,
-  nor since when Claude's subagents and Antigravity's sessions are in a state. So these show no time
-  for a state that can have begun unseen, such as before TTAM opened, and never in `--once`.
+  largest unit: `waiting 12m`. DETAILS and `--once` say it in full, and for `failed` and `idle` too;
+  DETAILS also for `suspended`. Claude and Grok record that they wait for you, so work that goes on
+  after your answer counts from the answer. Codex and Antigravity do not: their turn counts from its
+  start, and a long `working` can also be an approval you have not given. The time comes from the
+  provider's record where there is one, else from the moment TTAM saw the state begin. In a session
+  that was resumed it counts from its start here at the earliest. No record says when a process was
+  stopped, nor since when Claude's subagents and Antigravity's sessions are in a state. So these
+  show no time for a state that can have begun unseen, such as before TTAM opened, and never in
+  `--once`.
 - **LAST ACTIVITY** turns orange for a working session when the newest activity, model call and
   output recorded of it and of its current subagents are all 15 minutes old or older; so does `last`
   in DETAILS. The session may run a long command, hang, wait for an approval that its provider does
@@ -101,9 +107,9 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
   If the whole PID won't fit, they show `↳ shared`.
 
 On a narrow terminal columns go in this order: PID, UP, MEM, SURFACE, PROJECT, CPU and MODEL. Then
-CONTEXT drops its extra space for output and then its meter, and LAST ACTIVITY its tool. An output
-delta still fits beside `—`. AGENT narrows and finally CONTEXT, the state word with its time and
-LAST ACTIVITY go. Without CPU, MEM and PID a shared server's `host 7700 · 3 threads` stands only
+CONTEXT drops its extra space for output and then its meter, and LAST ACTIVITY its tool or error. An
+output delta still fits beside `—`. AGENT narrows and finally CONTEXT, the state word with its time
+and LAST ACTIVITY go. Without CPU, MEM and PID a shared server's `host 7700 · 3 threads` stands only
 where the account's usage leaves room for it. What a column no longer shows stays in DETAILS. A long
 project path is cut in its middle and keeps its ends, as in `~/Projects/…/docs/reference`.
 
@@ -279,9 +285,9 @@ view. On the browser page PAUSES says how long sessions waited, and `W` opens th
 
 ### Events
 
-Press `E` for the latest 30 events, newest first. `▲` marks a start, `▼` an end, `◆` a wait for you
-and `‖` a suspension. A narrow line can leave out the provider and, if space is tighter,
-show just the mark and the session name. A short provider label stays when it helps tell
+Press `E` for the latest 30 events, newest first. `▲` marks a start, `▼` an end, `◆` a wait for you,
+`✗` a turn that failed and `‖` a suspension. A narrow line can leave out the provider and, if space
+is tighter, show just the mark and the session name. A short provider label stays when it helps tell
 similar names apart. Models appear when every line fits with them at your chosen spacing.
 
 ### Resources

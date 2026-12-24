@@ -131,7 +131,14 @@
     "Activity": {
       "description": "Latest persisted activity, not proof of token generation. Open set.",
       "anyOf": [
-        { "enum": ["working", "idle", "waiting", "shell", "suspended", "unknown"] },
+        { "enum": ["working", "idle", "waiting", "shell", "failed", "suspended", "unknown"] },
+        { "type": "string" }
+      ]
+    },
+    "TurnFailure": {
+      "description": "The kind of error that ended a turn. Open set.",
+      "anyOf": [
+        { "enum": ["usage_limit", "rate_limit", "server_error", "sign_in", "other"] },
         { "type": "string" }
       ]
     },
@@ -274,6 +281,7 @@
         "shared_with",
         "activity",
         "activity_source",
+        "failure",
         "activity_since_ms",
         "timeline",
         "evidence",
@@ -325,6 +333,10 @@
         },
         "activity": { "$ref": "#/$defs/Activity" },
         "activity_source": { "type": "string" },
+        "failure": {
+          "anyOf": [{ "$ref": "#/$defs/TurnFailure" }, { "type": "null" }],
+          "description": "The error that ended the row's last turn. null unless activity is failed."
+        },
         "activity_since_ms": {
           "$ref": "#/$defs/NullableSafeUInt",
           "description": "When the present activity began: the provider's own record of it, else the collection in which TTAM saw it begin. null when neither is known."
