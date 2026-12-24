@@ -424,6 +424,16 @@ fn workflow_unknown_partial_and_old_incarnation_have_no_live_claims() {
 }
 
 #[test]
+fn a_workflow_agent_whose_label_shows_nothing_goes_by_its_id() {
+    let f = Fixture::new();
+    let started = started("child").replace("Synthetic child", " \u{200e}");
+    let journal = format!("{LAUNCHED}{started}");
+    f.unsummarized("wf_live-001", &journal, &[("child", 1600, now_ms())]);
+    let agents = f.collect(&mut ClaudeCollector::new()).agents;
+    assert_eq!(agents[1].name, "Workflow agent child", "{agents:?}");
+}
+
+#[test]
 fn running_run_without_a_summary_shows_its_member_under_the_session() {
     // Observed on Claude Code 2.1.323: a running run has only a journal
     // (`launched`, `started`) and member files. The summary is written

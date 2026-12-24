@@ -30,7 +30,18 @@ pub(super) fn clock(at_ms: u64, offset_s: i32) -> String {
 }
 
 pub(super) fn clean(value: &str) -> String {
-    ttam_core::model::clean_text(value)
+    ttam_core::model::line_text(value)
+}
+
+/// What a line shows of a text, without the space around that.
+pub(super) fn line_of(text: &str) -> String {
+    clean(text).trim().to_owned()
+}
+
+/// What [`line_of`] gives, `None` where that is empty. Whether there is a text
+/// and whether two say the same is decided on this.
+pub(super) fn said(text: Option<&str>) -> Option<String> {
+    text.map(line_of).filter(|text| !text.is_empty())
 }
 
 /// Cells one grapheme cluster takes when the buffer draws it, which skips
@@ -384,13 +395,15 @@ pub(super) fn bytes(value: u64) -> String {
     }
 }
 
+// Switch precision when a tenth would read "100.0". Compare in f64 so
+// the f32 just below 99.95 still rounds to 99.9.
 pub(super) fn percent(value: f32) -> String {
     let value = value.max(0.0);
     if value == 0.0 {
         "0.0".into()
     } else if value < 0.05 {
         "<0.1".into()
-    } else if value < 100.0 {
+    } else if f64::from(value) < 99.95 {
         format!("{value:.1}")
     } else {
         format!("{value:.0}")
@@ -436,20 +449,21 @@ pub(super) fn short_model(model: &str) -> String {
     format!("{}{suffix}", out.join("-"))
 }
 
-pub(super) fn short_effort(effort: &str) -> String {
-    match effort.trim() {
+pub(super) fn short_effort(effort: Option<&str>) -> Option<String> {
+    let effort = said(effort)?;
+    Some(match effort.as_str() {
         "medium" => "med".into(),
         "minimal" => "min".into(),
-        other => clean(other),
-    }
+        _ => effort,
+    })
 }
 
-/// Map raw provider surfaces to readable tags. `cli` is the default and hidden.
+/// Map provider surfaces to readable tags. `cli` is the default and hidden.
 pub(super) fn surface_tag(surface: Option<&str>) -> Option<String> {
-    let raw = surface?.trim();
+    let raw = said(surface)?;
     let lower = raw.to_lowercase();
     let tag = match lower.as_str() {
-        "" | "cli" | "tui" | "terminal" => return None,
+        "cli" | "tui" | "terminal" => return None,
         "t3-code" | "t3code" | "t3" => "T3 Code".into(),
         "vscode" | "vs-code" | "claude-vscode" | "vscode-extension" => "VS Code".into(),
         "exec" => "exec".into(),
@@ -460,7 +474,7 @@ pub(super) fn surface_tag(surface: Option<&str>) -> Option<String> {
         "workflow" => "workflow".into(),
         "background" => "background".into(),
         other if other.starts_with("sdk") => "SDK".into(),
-        _ => truncate(&clean(raw), 12),
+        _ => truncate(&raw, 12),
     };
     Some(tag)
 }
@@ -468,24 +482,19 @@ pub(super) fn surface_tag(surface: Option<&str>) -> Option<String> {
 /// A surface as the SURFACE column shows it: its tag, `CLI` for a terminal,
 /// and None while it is unknown.
 pub(super) fn surface_text(surface: Option<&str>) -> Option<String> {
-    let raw = surface.map(str::trim).filter(|raw| !raw.is_empty())?;
-    Some(surface_tag(Some(raw)).unwrap_or_else(|| "CLI".into()))
-}
-
-pub(super) fn surface_label(surface: Option<&str>) -> String {
-    surface_text(surface).unwrap_or_else(|| "—".into())
+    said(surface).map(|_| surface_tag(surface).unwrap_or_else(|| "CLI".into()))
 }
 
 /// `mcp__server__tool` → `server·tool`; Codex item types → short verbs.
 pub(super) fn tool_label(tool: &str) -> String {
-    let tool = tool.trim();
+    let tool = line_of(tool);
     if let Some(rest) = tool.strip_prefix("mcp__") {
         let parts: Vec<&str> = rest.split("__").filter(|p| !p.is_empty()).collect();
         if parts.len() >= 2 {
-            return clean(&format!("{}·{}", parts[0], parts[parts.len() - 1]));
+            return format!("{}·{}", parts[0], parts[parts.len() - 1]);
         }
     }
-    match tool {
+    match tool.as_str() {
         "commandExecution" => "shell".into(),
         "fileChange" => "edit".into(),
         "mcpToolCall" => "mcp".into(),
@@ -493,7 +502,7 @@ pub(super) fn tool_label(tool: &str) -> String {
         "webSearch" => "web".into(),
         "imageView" => "image".into(),
         "collabAgentToolCall" => "agent".into(),
-        other => clean(other),
+        _ => tool,
     }
 }
 

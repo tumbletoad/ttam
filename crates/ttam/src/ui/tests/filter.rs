@@ -156,6 +156,18 @@ fn narrow_filter_titles_keep_the_cursor_and_count() {
 }
 
 #[test]
+fn enter_leaves_no_filter_of_nothing_that_is_drawn() {
+    let s = demo();
+    let mut state = UiState::new();
+    let without = text(&render(&s, &mut state, 100, 24));
+    for ch in "/ \u{200e} \u{202e}".chars() {
+        key(&mut state, &s, KeyCode::Char(ch));
+    }
+    key(&mut state, &s, KeyCode::Enter);
+    assert_eq!(text(&render(&s, &mut state, 100, 24)), without);
+}
+
+#[test]
 fn filtering_counts_and_selects_only_matches_while_showing_their_parents() {
     let mut s = demo();
     let mut state = UiState::new();

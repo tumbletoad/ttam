@@ -1,7 +1,7 @@
 // DETAILS of a chosen row as the terminal writes it (crates/ttam/src/ui/session.rs,
 // detail_sections, and timeline.rs, details): its identity, its activity, its
 // resources and usage, and its last hour, each a list of labelled values in a role.
-import { age, bytes, clean, contextShare, cpuText, groupedDigits, outTokens, plural, seg, shortPath, surfaceText, takeWidth, tokens, toolLabel, trim, truncate, width } from "./cells.js";
+import { age, bytes, clean, contextShare, cpuText, groupedDigits, lineOf, outTokens, plural, said, seg, shortPath, surfaceText, takeWidth, tokens, toolLabel, truncate, width } from "./cells.js";
 import { SHOWN, stateText } from "./agents.js";
 import { lastHour } from "./timeline.js";
 
@@ -20,7 +20,7 @@ export const offersEnd = (agent) => agent.actions.includes("end");
 
 /** A session ID cut to eight cells. @param {string} id */
 function sessionShort(id) {
-  const text = clean(trim(id));
+  const text = lineOf(id);
   return width(text) > 12 ? `${takeWidth(text, 8).text}…` : text;
 }
 
@@ -39,7 +39,8 @@ export function detailSections(table, index, setup, atMs) {
   const ago = (at) => `${age(Math.max(atMs - at, 0))} ago`;
   /** @type {Field[]} */
   const identity = [];
-  if (agent.agent_type !== null) identity.push(["type", clean(agent.agent_type), "text"]);
+  const type = said(agent.agent_type);
+  if (type !== null) identity.push(["type", type, "text"]);
   // A liveness this page does not know stays unknown.
   identity.push(
     agent.liveness === "confirmed"
@@ -59,8 +60,8 @@ export function detailSections(table, index, setup, atMs) {
   identity.push(["pid", offersEnd(agent) ? pid : `${pid} · cannot end`, "text"]);
   identity.push(["session", sessionShort(agent.conversation.session_id), "text"]);
   identity.push(["version", agent.version === null ? "—" : clean(agent.version), "text"]);
-  const surface = surfaceText(agent.surface) ?? "—";
-  identity.push(["surface", agent.surface_source !== null && agent.surface !== null ? `${surface} · ${clean(agent.surface_source)}` : surface, "text"]);
+  const surface = surfaceText(agent.surface);
+  identity.push(["surface", surface !== null && agent.surface_source !== null ? `${surface} · ${clean(agent.surface_source)}` : surface ?? "—", "text"]);
   identity.push(["uptime", agent.started_at_ms === null ? "—" : age(Math.max(atMs - agent.started_at_ms, 0)), "text"]);
   identity.push(["evidence", clean(agent.evidence), "subtle"]);
 
@@ -72,12 +73,12 @@ export function detailSections(table, index, setup, atMs) {
   const { last_activity_ms: at, last_tool: tool } = agent;
   activity.push(["last", at !== null && tool !== null ? `${ago(at)} · ${toolLabel(tool)}` : at !== null ? ago(at) : tool !== null ? toolLabel(tool) : "—", table.silent[index] === true ? "orange" : "text"]);
   activity.push(agent.model === null ? ["model", "—", "shade"] : ["model", clean(agent.model), "accent"]);
-  activity.push(["effort", agent.effort === null ? "—" : clean(agent.effort), "text"]);
+  activity.push(["effort", said(agent.effort) ?? "—", "text"]);
   activity.push(["project", agent.project === null ? "—" : shortPath(agent.project, setup.home), "subtle"]);
   if (agent.branch !== null) activity.push(["branch", clean(agent.branch), "purple"]);
   if (agent.worktree_of !== null) activity.push(["worktree", `of ${shortPath(agent.worktree_of, setup.home)}`, "subtle"]);
   const parent = agent.parent_row_id === null ? undefined : snapshot.agents.find((a) => a.row_id === agent.parent_row_id);
-  if (parent !== undefined) activity.push(["parent", clean(parent.name), "text"]);
+  if (parent !== undefined) activity.push(["parent", lineOf(parent.name), "text"]);
 
   /** @type {Field[]} */
   const resources = [];
@@ -121,4 +122,4 @@ export function detailSections(table, index, setup, atMs) {
 }
 
 /** DETAILS' title: the pane and the row's name. @param {Agent} agent @returns {Seg[]} */
-export const detailsTitle = (agent) => [seg("DETAILS", "subtle", "bold"), seg(` · ${truncate(clean(agent.name), 40)}`, "dim")];
+export const detailsTitle = (agent) => [seg("DETAILS", "subtle", "bold"), seg(` · ${truncate(lineOf(agent.name), 40)}`, "dim")];

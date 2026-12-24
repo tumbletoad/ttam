@@ -170,12 +170,20 @@ fn projects_rank_waits_across_sessions_even_after_work_resumes() {
 }
 
 #[test]
-fn projects_distinguish_brief_waits_from_zero() {
+fn projects_distinguish_brief_waits_from_zero_and_keep_the_whole_hour() {
     let mut s = placed(&[("ttam-ui", Some("/a"), &[(Activity::Waiting, 1)], None)]);
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('P'));
     key(&mut state, &s, KeyCode::BackTab);
-    for (ms, elapsed) in [(0, "0"), (1, "<1s"), (999, "<1s"), (1_000, "1s")] {
+    for (ms, elapsed) in [
+        (0, "0"),
+        (1, "<1s"),
+        (999, "<1s"),
+        (1_000, "1s"),
+        (60_999, "1m"),
+        (3_599_999, "59m59s"),
+        (3_600_000, "1h00"),
+    ] {
         s.agents[0].timeline[0].since_ms = NOW - ms;
         s.agents[0].activity_since_ms = Some(NOW - ms);
         let shown = panel(&s, &mut state, 120, 44);
@@ -194,6 +202,53 @@ fn projects_distinguish_brief_waits_from_zero() {
         );
         assert_eq!(panel(&s, &mut state, 20, 5)[2], format!("{elapsed} /a"));
     }
+}
+
+#[test]
+fn the_project_heading_keeps_the_output_when_seconds_do_not_fit() {
+    use Activity::{Waiting, Working};
+    let mut s = placed(&[(
+        "ttam-ui",
+        Some("/aa"),
+        &[(Working, 58), (Waiting, 29)],
+        Some(9_500),
+    )]);
+    let agent = &mut s.agents[0];
+    agent.timeline[0].since_ms -= 20_000;
+    agent.timeline[1].since_ms -= 14_000;
+    agent.activity_since_ms = Some(agent.timeline[1].since_ms);
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('P'));
+    for (width, times) in [
+        (77, "worked 29m · waited 29m"),
+        (78, "worked 29m06s · waited 29m14s"),
+    ] {
+        let heading = &panel(&s, &mut state, width, 20)[0];
+        let expected = format!("{times} · wrote 9.5k in 23m");
+        assert!(heading.contains(&expected), "{width} {heading}");
+    }
+}
+
+#[test]
+fn projects_show_seconds_in_the_wait_that_puts_a_folder_first() {
+    let mut s = placed(&[
+        ("ttam-ui", Some("/a"), &[(Activity::Waiting, 15)], None),
+        ("notes", Some("/b"), &[(Activity::Waiting, 15)], None),
+    ]);
+    for agent in &mut s.agents {
+        agent.timeline[0].since_ms -= if agent.name == "notes" { 59_000 } else { 1_000 };
+        agent.activity_since_ms = Some(agent.timeline[0].since_ms);
+    }
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('P'));
+    key(&mut state, &s, KeyCode::BackTab);
+    let shown = panel(&s, &mut state, 20, 6);
+    assert_eq!(&shown[2..4], ["15m59s /b", "15m01s /a"]);
+    key(&mut state, &s, KeyCode::Home);
+    key(&mut state, &s, KeyCode::Enter);
+    let picked = sessions(&s, &mut state);
+    assert!(picked[0].contains("waited 15m59s"), "{picked:?}");
+    assert!(picked[2].contains("15m59s"), "{picked:?}");
 }
 
 #[test]

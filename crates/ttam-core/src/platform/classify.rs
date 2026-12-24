@@ -347,11 +347,7 @@ pub(crate) fn codex_mode(process: &ProcessInfo) -> CodexMode {
                 }
                 possible_cli = true;
             }
-            _ if arg.starts_with(|c: char| c.is_ascii_lowercase())
-                && arg
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') =>
-            {
+            _ if may_be_command(arg) => {
                 return if possible_cli || possible_value {
                     CodexMode::Unknown
                 } else {
@@ -362,6 +358,15 @@ pub(crate) fn codex_mode(process: &ProcessInfo) -> CodexMode {
         }
     }
     CodexMode::Cli
+}
+
+/// Whether a word has the form of a subcommand: lowercase letters, digits and
+/// `-`. A one-word prompt can have it too.
+pub(crate) fn may_be_command(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_lowercase())
+        && word
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// The script a script runtime runs: its first argument that is not one of

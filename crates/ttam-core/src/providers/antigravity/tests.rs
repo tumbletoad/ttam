@@ -149,6 +149,26 @@ fn owner(id: &str, process: &ProcessInfo) -> SessionOwner {
 }
 
 #[test]
+fn a_title_reaches_the_question_with_what_turns_its_text() {
+    let f = Fixture::new();
+    let title = "read\u{202e}me";
+    f.conversation(ROOT, Some(("CASCADE_RUN_STATUS_RUNNING", true, "", title)));
+    let cli = process(4100, &["agy"], Some((90, "pwsh.exe")));
+    let result = AntigravityCollector::new().collect(
+        &f.home,
+        std::slice::from_ref(&cli),
+        &Missed::default(),
+        &[owner(ROOT, &cli)],
+    );
+    let mut snapshot = crate::model::Snapshot::empty();
+    crate::collector::absorb(&mut snapshot, &mut Vec::new(), "synthetic".into(), result);
+    let runs = crate::model::OwnerProcess::cli(Provider::Antigravity);
+    snapshot.owners.insert(cli.key, runs);
+    let target = crate::kill::check_row(&snapshot, &snapshot.agents[0].id, &[]).unwrap();
+    assert_eq!(crate::kill::shown(&target.name), "read<U+202E>me");
+}
+
+#[test]
 fn a_row_whose_steps_database_is_not_in_wal_mode_says_so() {
     let f = Fixture::new();
     f.conversation(ROOT, Some(("CASCADE_RUN_STATUS_RUNNING", true, "", "")));
@@ -357,6 +377,22 @@ fn a_live_conversation_and_its_subagent_show_with_state_model_and_context() {
     assert_eq!(root.usage.context_tokens, Some(11_400));
     assert_eq!(root.usage.output_since_start, Some(56));
     assert_eq!(root.last_tool.as_deref(), Some("run_command"));
+
+    // A model and a tool of which nothing shows leave none before them.
+    let mut newest = planner("2026-11-22T05:42:52Z", 500, 20, 1, Some("\u{202e}"));
+    newest["model"] = "\u{202e}".into();
+    f.transcript(ROOT, &[newest]);
+    let result = collector.collect(
+        &f.home,
+        std::slice::from_ref(&cli),
+        &Missed::default(),
+        &owners[..1],
+    );
+    let root = &result.agents[0];
+    assert_eq!(root.usage.context_tokens, Some(520));
+    for shown in [&root.model, &root.last_tool] {
+        assert_eq!(shown.as_deref(), Some("\u{202e}"));
+    }
 }
 
 #[test]
