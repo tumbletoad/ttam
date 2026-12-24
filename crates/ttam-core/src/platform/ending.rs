@@ -136,7 +136,6 @@ pub(super) fn identity_mismatch(key: ProcessKey) -> Option<Termination> {
 }
 
 /// An OS error without paths or arguments.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn os_error_text(error: &std::io::Error) -> String {
     error
         .raw_os_error()

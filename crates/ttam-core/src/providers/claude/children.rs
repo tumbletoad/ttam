@@ -367,22 +367,27 @@ impl ClaudeCollector {
         };
         // The session's resumed process can send a subagent of an earlier one
         // on, which then writes to its old transcript again.
-        if data.last_at.unwrap_or(started) < root.process.started_by_ms() {
+        let seen = match &data.named {
+            Some(record) if record.session == root.session && record.agent == id => {
+                record.at.max(started)
+            }
+            _ => started,
+        };
+        if seen < root.process.started_by_ms() {
             warn(
                 out,
                 "unfinished native candidate predates live parent incarnation; resumed-run liveness is unknown",
             );
             out.verdict(native_verdict(root, id,
                 VerdictStatus::Unknown,
-                if started < root.process.started_at_ms {
-                    "unfinished child run started before the live parent process; resumed-run liveness is unknown"
+                if seen < root.process.started_at_ms {
+                    "unfinished child run started before the live parent process, and no record of it since then was read; resumed-run liveness is unknown"
                 } else {
                     START_UNCERTAIN
                 },
             ));
             return None;
         }
-        let started = started.max(root.process.started_at_ms);
         let parent = meta.parent_agent_id.or(data.parent_agent_id.clone());
         let mut agent = child_agent(
             home,
@@ -390,8 +395,12 @@ impl ClaudeCollector {
             RowKind::Subagent,
             id,
             id,
-            started,
-            "native child transcript identity and current-incarnation run start",
+            started.max(root.process.started_at_ms),
+            if started < root.process.started_by_ms() {
+                "native child transcript identity and a record of it since the live parent process started"
+            } else {
+                "native child transcript identity and current-incarnation run start"
+            },
         );
         self.bind_child_output(&transcript, &agent);
         agent.agent_type = meta.agent_type;

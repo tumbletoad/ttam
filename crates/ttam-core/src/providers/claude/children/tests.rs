@@ -2,12 +2,12 @@ mod discovery;
 mod recovery;
 mod scheduling;
 
-use super::super::{Candidate, fixtures::*, parent_key};
+use super::super::{Candidate, fixtures::*, parent_key, read::RECENT_BYTES};
 use super::*;
 use crate::model::{
     Activity, Conversation, Prompt, Provider, ProviderResult, RowKind, VerdictStatus, now_ms,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
@@ -231,35 +231,100 @@ fn native_completion_resumed_parent_and_actual_nested_hierarchy() {
     );
 }
 
-#[test]
-fn a_subagent_that_a_resumed_session_sends_on_shows_again() {
-    let mut f = Fixture::new();
-    f.native("sent", None, 2000, false);
-    f.native("left", None, 2000, false);
-    f.process.key.started += 1;
-    f.process.started_at_ms = 3000;
-    let mut collector = ClaudeCollector::new();
-    let mut shown = |f: &Fixture| {
-        let mut rows: Vec<_> = f
-            .collect(&mut collector)
-            .agents
-            .into_iter()
-            .filter_map(|a| Some((a.child_id?, a.started_at_ms)))
-            .collect();
+/// A session resumed at 3000 with an unfinished subagent of before, and what
+/// each new collector then shows: the subagents and since when they run.
+struct Resumed(Fixture);
+
+impl Resumed {
+    fn new(child: &str) -> Self {
+        let mut f = Fixture::new();
+        f.native(child, None, 2000, false);
+        f.process.key.started += 1;
+        f.process.started_at_ms = 3000;
+        Self(f)
+    }
+
+    fn write(&self, child: &str, record: Value) {
+        let transcript = self
+            .0
+            .session
+            .join(format!("subagents/agent-{child}.jsonl"));
+        append(&transcript, &format!("{record}\n"));
+    }
+
+    fn rows(&self) -> Vec<(String, u64)> {
+        let agents = self.0.collect(&mut ClaudeCollector::new()).agents;
+        let mut rows = Vec::new();
+        for a in agents.into_iter().filter(|a| a.child_id.is_some()) {
+            // The row says so where its run did not begin in this process.
+            let since = a.started_at_ms.unwrap();
+            let sent_on = a.evidence.contains("a record of it since");
+            assert_eq!(sent_on, since == 3000, "{}", a.evidence);
+            rows.push((a.child_id.unwrap(), since));
+        }
         rows.sort();
         rows
-    };
-    assert_eq!(shown(&f), []);
-    let record = json!({"type":"user","sessionId":SESSION,"agentId":"sent","timestamp":3500,
-        "message":{"content":"synthetic"}});
-    let transcript = f.session.join("subagents/agent-sent.jsonl");
-    append(&transcript, &format!("{record}\n"));
-    f.native("nested", Some("sent"), 3600, false);
-    let row = |id: &str, started| (id.to_owned(), Some(started));
-    assert_eq!(shown(&f), [row("nested", 3600), row("sent", 3000)]);
+    }
+}
+
+fn message(session: &str, child: &str, at: u64, len: usize) -> Value {
+    json!({"type":"user","sessionId":session,"agentId":child,"message":{"content":"s".repeat(len)},"timestamp":at})
+}
+
+#[test]
+fn a_subagent_that_a_resumed_session_sends_on_shows_again() {
+    let mut s = Resumed::new("sent");
+    s.0.native("left", None, 2000, false);
+    assert_eq!(s.rows(), []);
+    s.write("sent", message(SESSION, "sent", 3500, 9));
+    s.0.native("nested", Some("sent"), 3600, false);
+    let row = |id: &str, started| (id.to_owned(), started);
+    assert_eq!(s.rows(), [row("nested", 3600), row("sent", 3000)]);
     // The record can be of the earlier process where the start is not exact.
-    f.process.start_uncertainty_ms = 1000;
-    assert_eq!(shown(&f), []);
+    s.0.process.start_uncertainty_ms = 1000;
+    assert_eq!(s.rows(), []);
+}
+
+#[test]
+fn only_a_record_of_its_own_shows_that_a_subagent_was_sent_on() {
+    for record in [
+        message(SESSION, "other", 3500, 9),
+        message("other", "left", 3500, 9),
+        json!({"timestamp":3500}),
+    ] {
+        let s = Resumed::new("left");
+        s.write("left", record);
+        assert_eq!(s.rows(), []);
+    }
+}
+
+#[test]
+fn a_large_newest_record_shows_that_a_subagent_was_sent_on() {
+    for len in [RECENT_BYTES / 2, RECENT_BYTES, 900_000] {
+        let s = Resumed::new("sent");
+        s.write("sent", message(SESSION, "sent", 2500, RECENT_BYTES / 2));
+        s.write("sent", message(SESSION, "sent", 3500, len));
+        assert_eq!(s.rows(), [("sent".to_owned(), 3000)], "{len}");
+    }
+}
+
+#[test]
+fn a_subagent_of_this_process_stays_whatever_its_newest_records_date() {
+    let s = Resumed::new("old");
+    s.0.native("new", None, 4500, false);
+    s.write("new", message(SESSION, "new", 4700, 2 * RECENT_BYTES));
+    s.write("new", message(SESSION, "new", 2000, 9));
+    assert_eq!(s.rows(), [("new".to_owned(), 4500)]);
+}
+
+#[test]
+fn a_subagent_older_than_the_one_it_names_as_its_parent_never_shows() {
+    let s = Resumed::new("parent");
+    s.0.native("child", Some("parent"), 1900, false);
+    for id in ["parent", "child"] {
+        s.write(id, message(SESSION, id, 3500, 9));
+    }
+    assert_eq!(s.rows(), [("parent".to_owned(), 3000)]);
 }
 
 #[test]

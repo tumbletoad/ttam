@@ -661,7 +661,8 @@ impl ClaudeCollector {
                         continue;
                     }
                     let parent = match parent_key {
-                        None => Some((root_id.clone(), root.process.started_at_ms)),
+                        // Each was already seen to run in this process.
+                        None => Some((root_id.clone(), 0)),
                         Some(None) => None,
                         Some(Some(key)) => admitted.get(key).cloned(),
                     };

@@ -349,8 +349,8 @@ or error also counts as entering the state for `events`.
 **`started_at_ms`** for Grok: the later of the process's start and the session's creation, so a
 session opened with `/new` begins at its creation and a resumed one at its process's start.
 
-**`started_at_ms`** for a Claude subagent: the later of the process's start and the transcript's
-first record.
+**`started_at_ms`** for a Claude subagent: the later of the process's start and the first dated
+record of its transcript that names its session and itself.
 
 **`started_at_ms`** for Antigravity:
 
