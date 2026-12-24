@@ -46,7 +46,7 @@ impl Source {
     fn name(self, view: &View<'_>) -> String {
         let (prefix, name) = match self {
             Source::Live(i) => (
-                if view.is_root[i] { "" } else { "↳ " },
+                if view.is_root(i) { "" } else { "↳ " },
                 &view.s.agents[i].name,
             ),
             Source::Ended(i) => ("▼ ", &view.s.ended_sessions[i].name),
