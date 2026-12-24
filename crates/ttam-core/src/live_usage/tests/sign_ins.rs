@@ -300,26 +300,27 @@ fn a_locked_sign_in_is_not_taken_for_a_signed_out_home_and_is_asked_again_once_i
 /// refresh: the reading stays live and silent while it is fresh.
 #[test]
 fn a_signed_out_answer_from_a_query_that_met_an_unreadable_sign_in_keeps_the_reading() {
-    let temp = TempDir::new().unwrap();
-    let share = temp.path().join("share");
-    let away = temp.path().join("away");
-    let home = home(&share, "first");
-    // A sign-in that names no account: the provider's word is all there is.
-    let auth = home.path.join("auth.json");
-    fs::write(
-        &auth,
-        r#"{"auth_mode":"chatgpt","tokens":{"access_token":"PRIVATE TOKEN"}}"#,
-    )
-    .unwrap();
-    let mut service = service(vec![home.clone()], "success");
-    service.poll(1000, false, &[]);
-    let row = settle(&mut service, 1000, &[]).remove(0);
-    assert_eq!(row.own(WindowKind::Session).unwrap().used_percent, 42.0);
-    // The next query is out while the home cannot be looked at, or another
-    // process holds the file, and answers as Codex does when it cannot read
-    // its sign-in.
-    service.stopped = true;
-    let signed_out = |service: &mut Live| {
+    // While the query is out its home cannot be looked at, or another
+    // process holds the file.
+    for held in [false, true] {
+        let temp = TempDir::new().unwrap();
+        let share = temp.path().join("share");
+        let home = home(&share, "first");
+        // A sign-in that names no account: the provider's word is all there
+        // is.
+        let auth = home.path.join("auth.json");
+        fs::write(
+            &auth,
+            r#"{"auth_mode":"chatgpt","tokens":{"access_token":"PRIVATE TOKEN"}}"#,
+        )
+        .unwrap();
+        let mut service = service(vec![home.clone()], "success");
+        service.poll(1000, false, &[]);
+        let row = settle(&mut service, 1000, &[]).remove(0);
+        assert_eq!(row.own(WindowKind::Session).unwrap().used_percent, 42.0);
+        // The next query answers as Codex does when it cannot read its
+        // sign-in.
+        service.stopped = true;
         let generation = service.slots[0].seen.unwrap().generation;
         service.slots[0].finished = Some((
             generation,
@@ -329,27 +330,25 @@ fn a_signed_out_answer_from_a_query_that_met_an_unreadable_sign_in_keeps_the_rea
                 now_ms(),
             ))),
         ));
-    };
-    let kept = |row: AccountUsage| {
+        if held {
+            let _lock = Unreadable::new(&auth);
+            if fs::read(&auth).is_ok() {
+                eprintln!("skipped: this user can read any file");
+                continue;
+            }
+            service.poll(2000, false, &[]);
+        } else {
+            let away = temp.path().join("away");
+            fs::rename(&share, &away).unwrap();
+            service.poll(2000, false, &[]);
+            fs::rename(&away, &share).unwrap();
+        }
+        let row = service.poll(2001, false, &[]).remove(0);
         assert_eq!(row.status.unavailable, None);
         assert_eq!(row.own(WindowKind::Session).unwrap().used_percent, 42.0);
         assert!(row.status.live && row.status.error.is_none(), "{row:?}");
-    };
-    signed_out(&mut service);
-    fs::rename(&share, &away).unwrap();
-    service.poll(1500, false, &[]);
-    fs::rename(&away, &share).unwrap();
-    kept(service.poll(1501, false, &[]).remove(0));
-    signed_out(&mut service);
-    let lock = Unreadable::new(&auth);
-    if fs::read(&auth).is_ok() {
-        eprintln!("skipped: this user can read any file");
-        return;
+        service.shutdown();
     }
-    service.poll(2000, false, &[]);
-    drop(lock);
-    kept(service.poll(2001, false, &[]).remove(0));
-    service.shutdown();
 }
 
 #[test]

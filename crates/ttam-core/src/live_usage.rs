@@ -383,8 +383,7 @@ impl LiveUsageService {
         let (kept, gone): (Vec<Slot>, Vec<Slot>) = std::mem::take(&mut self.slots)
             .into_iter()
             .partition(|slot| {
-                slot.provider != provider
-                    || wanted.iter().any(|(id, _)| *id == slot.home.id(provider))
+                slot.provider != provider || wanted.iter().any(|(id, _)| *id == slot.id)
             });
         self.slots = kept;
         for task in gone.into_iter().filter_map(|slot| slot.task) {
@@ -397,7 +396,7 @@ impl LiveUsageService {
             let listed = self
                 .slots
                 .iter_mut()
-                .find(|slot| slot.provider == provider && slot.home.id(provider) == id);
+                .find(|slot| slot.provider == provider && slot.id == id);
             match listed {
                 Some(slot) => slot.home = home.clone(),
                 None => self
@@ -488,7 +487,7 @@ impl LiveUsageService {
             None => UNREACHABLE_TO_CHILD,
         };
         for slot in &mut self.slots {
-            if working.contains(&(slot.provider, slot.home.id(slot.provider))) {
+            if working.contains(&(slot.provider, slot.id.clone())) {
                 slot.active_until = Some(now.at + ACTIVE_FOR);
             }
             if !slot.look(looks.presence(&slot.home.path)) {

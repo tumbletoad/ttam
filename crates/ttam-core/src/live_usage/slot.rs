@@ -43,6 +43,8 @@ pub(super) const STALE_NOTE: &str =
 
 pub(super) struct Slot {
     pub(super) provider: Provider,
+    /// The home's ID, by which its rows name it.
+    pub(super) id: String,
     pub(super) home: Home,
     /// A Claude home whose saved sign-in TTAM may read: asked by request
     /// first, and its usage resets are a fact of their own beside its usage.
@@ -88,6 +90,7 @@ impl Slot {
     pub(super) fn new(provider: Provider, home: Home, routed: bool, program: bool) -> Self {
         Self {
             provider,
+            id: home.id(provider),
             home,
             routed,
             program,
@@ -135,7 +138,7 @@ impl Slot {
 
     /// Whether `row` is about this home.
     pub(super) fn is_for(&self, row: &AccountUsage) -> bool {
-        row.home_id == self.home.id(self.provider)
+        row.home_id == self.id
     }
 
     /// Move the result of a query that has finished to `finished`.
@@ -291,8 +294,9 @@ impl Slot {
 
     /// Weigh a finished query, once a check could read the sign-in. After
     /// `threshold` requests in a row that did not reach Claude's usage service
-    /// its home is read through Claude Code. A refusal waits a share of
-    /// `jitter` more. Returns whether the home's sign-in is read again.
+    /// its home is read through Claude Code, where TTAM may start it. A
+    /// refusal waits a share of `jitter` more. Returns whether the home's
+    /// sign-in is read again.
     pub(super) fn weigh(&mut self, now: Moment, threshold: u32, jitter: fn() -> f64) -> bool {
         let Some(seen) = self.seen.filter(|_| self.unknown.is_none()) else {
             return false;
