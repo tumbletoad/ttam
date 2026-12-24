@@ -34,7 +34,8 @@ use ttam_core::{
     name = "ttam",
     version,
     about = "Your coding agents at a glance",
-    long_about = long_about()
+    long_about = long_about(),
+    max_term_width = 100
 )]
 struct Cli {
     #[command(subcommand)]
@@ -42,75 +43,99 @@ struct Cli {
     #[command(flatten)]
     options: Options,
 }
+/// The headings of the options in the help.
+const OUTPUT: &str = "Output";
+const HOMES: &str = "Homes and configuration";
+const USAGE: &str = "Account usage";
 /// The options, before or after the subcommand. Each command declares them
 /// all, and [`parse`] merges both sides, as clap's global options keep only
 /// the occurrences after the subcommand, and refuses what [`uses`] does not
 /// list.
 #[derive(Args, Default)]
 struct Options {
-    /// Print one plain snapshot, then exit.
-    #[arg(long)]
-    once: bool,
-    /// Print one versioned JSON snapshot, then exit.
-    #[arg(long)]
-    json: bool,
-    /// Plain snapshot stream instead of the interactive view.
-    #[arg(long)]
-    plain: bool,
-    /// Show synthetic data without reading processes or agent homes.
+    /// Time between collections (default 1, on Windows 3).
+    ///
+    /// Between 0.25 and 60 seconds.
+    #[arg(short = 'i', long, value_name = "SECONDS", value_parser = interval_seconds)]
+    interval: Option<f64>,
+    /// Colours of the live view: auto, dark, light or ansi.
+    ///
+    /// Auto follows the terminal's background where it can be told.
+    #[arg(long, value_parser = ["auto", "dark", "light", "ansi"], hide_possible_values = true)]
+    theme: Option<String>,
+    /// Show invented data and read no process or agent home.
     #[arg(long)]
     demo: bool,
-    /// Collection interval in seconds (0.25–60; default 1, on Windows 3).
-    #[arg(short = 'i', long, value_parser = interval_seconds)]
-    interval: Option<f64>,
-    /// Explicit TOML configuration file (default ~/.ttam/config.toml).
-    #[arg(long)]
+    /// Print one snapshot as text, then exit.
+    ///
+    /// What TTAM does by itself where its output is not a terminal.
+    #[arg(long, help_heading = OUTPUT)]
+    once: bool,
+    /// Print each snapshot as text in place of the live view.
+    #[arg(long, help_heading = OUTPUT)]
+    plain: bool,
+    /// Print one JSON document, then exit.
+    ///
+    /// The snapshot, or the report of `explain` or `usage`.
+    #[arg(long, help_heading = OUTPUT)]
+    json: bool,
+    /// Configuration file (default ~/.ttam/config.toml).
+    #[arg(long, value_name = "FILE", help_heading = HOMES)]
     config: Option<PathBuf>,
     #[arg(
         long,
         value_name = "ID:LABEL=PATH",
-        help = home_help(),
+        help_heading = HOMES,
+        help = "Add a home, such as claude:work=/srv/claude",
+        long_help = home_help(),
         value_parser = OsStringValueParser::new().try_map(|v| HomeArg::parse(&v))
     )]
     home: Vec<HomeArg>,
-    /// Query account usage, also in one-shot modes (no model calls),
-    /// whatever `[usage] live` says. On by default in the live view. A
-    /// provider with `usage = false` in its table stays off.
-    #[arg(long)]
+    /// Ask the providers how much of each plan is used.
+    ///
+    /// The live view, `ttam web` and `ttam usage` do so by default, and `ttam
+    /// query` for a request with `"usage":"live"`. With this option `ttam
+    /// stream` and the reports that print once do so too. It overrides
+    /// `[usage] live = false`. No model call is made. A provider with
+    /// `usage = false` in its table stays off.
+    #[arg(long, help_heading = USAGE)]
     live_usage: bool,
-    /// Disable account usage queries, also when configured.
-    #[arg(long)]
+    /// Ask no provider, whatever `[usage] live` says.
+    #[arg(long, help_heading = USAGE)]
     no_live_usage: bool,
-    /// Make no usage request of TTAM's own with a saved sign-in, whatever
-    /// `[usage] requests` says: Claude is then asked by Claude Code alone,
-    /// and Antigravity, Cursor and Grok not at all.
-    #[arg(long)]
+    /// Make no request of TTAM's own with a saved sign-in.
+    ///
+    /// Whatever `[usage] requests` says. Claude is then asked by Claude Code
+    /// alone, and Antigravity, Cursor and Grok not at all.
+    #[arg(long, help_heading = USAGE)]
     no_usage_requests: bool,
-    /// Start no provider program, to ask usage or to renew a sign-in,
-    /// whatever `[usage] programs` says: Claude is then asked by request
-    /// alone, and Codex not at all.
-    #[arg(long)]
+    /// Start no program of a provider.
+    ///
+    /// Neither to ask usage nor to renew a sign-in, whatever `[usage] programs`
+    /// says. Claude is then asked by request alone, and Codex not at all.
+    #[arg(long, help_heading = USAGE)]
     no_usage_programs: bool,
-    /// On macOS, read the sign-ins that Claude Code, Antigravity and the
-    /// Cursor CLI keep in the login keychain for account usage, through
-    /// Apple's security tool, also when `[usage] keychain = false`. On by
-    /// default.
-    #[arg(long)]
+    /// Read sign-ins from the macOS keychain (the default).
+    ///
+    /// Those that Claude Code, Antigravity and the Cursor CLI keep in the login
+    /// keychain, through Apple's security tool, also when
+    /// `[usage] keychain = false`.
+    #[arg(long, help_heading = USAGE)]
     keychain: bool,
-    /// Read no sign-in from the macOS keychain, whatever `[usage] keychain`
-    /// says.
-    #[arg(long)]
+    /// Read no sign-in from the macOS keychain.
+    ///
+    /// Whatever `[usage] keychain` says.
+    #[arg(long, help_heading = USAGE)]
     no_keychain: bool,
     #[arg(
         long,
         value_name = "ID=PATH",
+        help_heading = USAGE,
         help = binary_help(),
+        long_help = binary_help() + ", in place of the one found. Once per provider.",
         value_parser = OsStringValueParser::new().try_map(|v| BinaryArg::parse(&v))
     )]
     binary: Vec<BinaryArg>,
-    /// Terminal palette. Auto follows terminal background where detectable.
-    #[arg(long, value_parser = ["auto", "dark", "light", "ansi"])]
-    theme: Option<String>,
     /// `home` and `binary` as the whole command line gives them, once
     /// [`parse`] has checked them.
     #[arg(skip)]
@@ -140,8 +165,8 @@ impl Options {
             json: flag("--json", self.json, after.json)?,
             plain: flag("--plain", self.plain, after.plain)?,
             demo: flag("--demo", self.demo, after.demo)?,
-            interval: once("--interval <INTERVAL>", self.interval, after.interval)?,
-            config: once("--config <CONFIG>", self.config, after.config)?,
+            interval: once("--interval <SECONDS>", self.interval, after.interval)?,
+            config: once("--config <FILE>", self.config, after.config)?,
             home,
             live_usage: flag("--live-usage", self.live_usage, after.live_usage)?,
             no_live_usage: flag("--no-live-usage", self.no_live_usage, after.no_live_usage)?,
@@ -262,20 +287,18 @@ fn long_about() -> String {
         ttam_core::providers::joined(|spec| spec.label, "and"),
     )
 }
-fn provider_ids() -> String {
-    ttam_core::providers::joined(|spec| spec.id, "or")
-}
 fn home_help() -> String {
+    let ids = ttam_core::providers::joined_where(|p| p.spec().takes_homes(), |spec| spec.id, "or");
     format!(
-        "Add a home to the ones found, ID:LABEL=PATH with ID {}; repeat for more.",
-        provider_ids()
+        "Add a home, such as claude:work=/srv/claude.
+
+First the agent app, which is {ids}, then the label to show and the folder. Repeat for more."
     )
 }
 fn binary_help() -> String {
-    format!(
-        "Explicit native executable for a provider's live usage queries, ID=PATH with ID {}; once per provider.",
-        ttam_core::providers::joined_where(|p| p.spec().executable.is_some(), |spec| spec.id, "or")
-    )
+    let ids =
+        ttam_core::providers::joined_where(|p| p.spec().executable.is_some(), |spec| spec.id, "or");
+    format!("Native program of {ids} to ask with")
 }
 fn usage_about() -> String {
     let named = |keep: fn(ttam_core::model::Provider) -> bool| {
@@ -334,7 +357,9 @@ enum Command {
     /// Print how much of each account's plan is used.
     #[command(long_about = usage_about())]
     Usage {
-        /// Read only cached usage: start no provider process and make no request.
+        /// Show saved readings only.
+        ///
+        /// Start no provider process and make no request.
         #[arg(long)]
         cached: bool,
         #[command(flatten)]
@@ -781,11 +806,11 @@ mod tests {
             ),
             (
                 &["-i", "2", "doctor", "-i", "3"],
-                "'--interval <INTERVAL>' cannot be used multiple times",
+                "'--interval <SECONDS>' cannot be used multiple times",
             ),
             (
                 &["--config", "a", "usage", "--config", "b"],
-                "'--config <CONFIG>' cannot be used multiple times",
+                "'--config <FILE>' cannot be used multiple times",
             ),
             (
                 &["--theme", "dark", "usage", "--theme", "ansi"],
@@ -884,6 +909,30 @@ mod tests {
         }
     }
 
+    /// At 80 columns the short help says each option in one line, under a
+    /// heading of what it is for.
+    #[test]
+    fn the_short_help_has_a_line_for_each_option() {
+        let line = command_line();
+        let help = line.clone().term_width(80).render_help().to_string();
+        for (heading, option) in [
+            (OUTPUT, "--once"),
+            (HOMES, "--home <ID:LABEL=PATH>"),
+            (USAGE, "--live-usage"),
+        ] {
+            let (_, part) = help.split_once(&format!("\n{heading}:\n")).unwrap();
+            let part = part.split("\n\n").next().unwrap();
+            assert!(part.contains(option), "{heading}: {help}");
+        }
+        for command in std::iter::once(&line).chain(line.get_subcommands()) {
+            let help = command.clone().term_width(80).render_help().to_string();
+            let (_, options) = help.split_once("\nOptions:\n").unwrap();
+            for line in options.lines().filter(|line| line.starts_with(' ')) {
+                assert!(line.trim_start().starts_with('-'), "{help}");
+            }
+        }
+    }
+
     /// `prefix` and a code unit no UTF-8 string holds.
     fn not_utf8(prefix: &str) -> std::ffi::OsString {
         #[cfg(unix)]
@@ -899,6 +948,17 @@ mod tests {
             let mut wide: Vec<u16> = prefix.encode_utf16().collect();
             wide.push(0xd800);
             std::ffi::OsString::from_wide(&wide)
+        }
+    }
+
+    /// The Cursor CLI has one home, so none is added for it.
+    #[test]
+    fn the_help_names_the_apps_that_take_a_home() {
+        let help = home_help();
+        for provider in ttam_core::model::Provider::ALL {
+            let id = provider.id();
+            let taken = options(&["--home", &format!("{id}:work=/w")]).is_ok();
+            assert_eq!(help.contains(&format!(" {id}")), taken, "{id}: {help}");
         }
     }
 
