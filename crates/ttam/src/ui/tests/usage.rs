@@ -1,4 +1,5 @@
 use super::*;
+use ttam_core::model::EndedSession;
 
 fn usage_fixture() -> Snapshot {
     let mut s = demo();
@@ -324,7 +325,7 @@ fn details_and_plain_output_carry_scoped_windows() {
         "{t}"
     );
     // What the last hour used, and the rate a forecast goes by.
-    let t = text(&render(&s, &mut state, 200, 60));
+    let t = text(&render(&s, &mut state, 200, 80));
     let line = t
         .lines()
         .find(|l| l.contains("40.0% used, +26.0% in 54m, 37% of"));
@@ -1545,4 +1546,75 @@ fn a_frame_says_whether_it_drew_account_usage() {
     let mut state = UiState::new();
     render(&Snapshot::empty(), &mut state, 160, 40);
     assert!(state.usage_drawn, "before the first collection");
+}
+
+/// All sessions of an account count, in each of its homes and also once they
+/// ended, each with its subagents.
+#[test]
+fn usage_details_say_which_sessions_wrote_on_an_account() {
+    let mut s = demo();
+    const MIN: u64 = 60_000;
+    let template = s.ended_sessions[0].clone();
+    s.ended_sessions.clear();
+    let mut homes = s.account_usage[..2].to_vec();
+    for entry in &mut homes {
+        entry.same_account = Some("shared".into());
+    }
+    let [one, two] = [0, 1].map(|n: usize| homes[n].home_id.clone());
+    let mut other = s.account_usage[2].clone();
+    other.home_id = "other".into();
+    homes.push(other);
+    s.account_usage = homes;
+    let agent = s.agents.iter().find(|a| a.parent_id.is_some()).unwrap();
+    let parent = agent.parent_id.clone().unwrap();
+    s.agents
+        .retain(|a| a.id == parent || a.parent_id.as_ref() == Some(&parent));
+    for agent in &mut s.agents {
+        agent.home_id = one.clone();
+        let own = agent.id == parent;
+        agent.usage.output_last_hour = Some(if own { 600 } else { 250 });
+        agent.usage.output_counted_since_ms = Some(NOW - 23 * MIN);
+        agent.name = if own { "lead" } else { "helper" }.into();
+    }
+    let wrote = |s: &Snapshot| {
+        let accounts = accounts(&s.account_usage, &s.homes);
+        accounts
+            .iter()
+            .map(|account| plan::writers(account, s))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        wrote(&s),
+        [Some("600 tokens in 23m · lead 100%".into()), None]
+    );
+    let ended = |home: &str, name: &str, tokens| EndedSession {
+        home_id: home.into(),
+        name: name.into(),
+        output_last_hour: tokens,
+        output_counted_since_ms: tokens.map(|_| NOW - 60 * MIN),
+        ..template.clone()
+    };
+    s.ended_sessions = vec![
+        ended(&two, "Rename the settings of the sign-in", Some(1_400)),
+        ended(&one, "b", Some(3)),
+        ended("other", "elsewhere", Some(0)),
+        ended(&two, "uncounted", None),
+        ended(&two, "a", Some(3)),
+    ];
+    let named = "2.0k tokens in 1h · Rename the settings of… (ended) 70% · lead 30%";
+    assert_eq!(
+        wrote(&s),
+        [
+            Some(format!("{named} · a (ended) <1% · b (ended) <1%")),
+            Some("0 tokens in 1h".into())
+        ]
+    );
+    s.ended_sessions.push(ended(&one, "c", Some(300)));
+    assert_eq!(
+        wrote(&s)[0].as_deref(),
+        Some(
+            "2.3k tokens in 1h · Rename the settings of… (ended) 61% · lead 26% \
+             · c (ended) 13% · 2 others <1%"
+        )
+    );
 }

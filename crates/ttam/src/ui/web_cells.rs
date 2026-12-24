@@ -279,17 +279,23 @@ fn group_usage(accounts: &[Account<'_>], home_id: &str, at_ms: u64, t: Theme) ->
 
 /// The `U` panel's lines of an account before they are fitted: a line of
 /// its own without a label, else its label and segments.
-fn details_of(account: &Account<'_>, at_ms: u64, t: Theme) -> Vec<Value> {
-    plan::account_details(account, at_ms, t, &plan::absolute_utc)
-        .into_iter()
-        .map(|detail| match detail {
-            plan::Detail::Own(segs) => json!([null, segs_value(&segs, t)]),
-            plan::Detail::Cut(label, segs) => json!([label, segs_value(&segs, t)]),
-            plan::Detail::Field(label, text, role) => {
-                json!([label, segs_value(&[seg(text, t.s(role))], t)])
-            }
-        })
-        .collect()
+fn details_of(account: &Account<'_>, s: &Snapshot, at_ms: u64, t: Theme) -> Vec<Value> {
+    plan::account_details(
+        account,
+        plan::writers(account, s),
+        at_ms,
+        t,
+        &plan::absolute_utc,
+    )
+    .into_iter()
+    .map(|detail| match detail {
+        plan::Detail::Own(segs) => json!([null, segs_value(&segs, t)]),
+        plan::Detail::Cut(label, segs) => json!([label, segs_value(&segs, t)]),
+        plan::Detail::Field(label, text, role) => {
+            json!([label, segs_value(&[seg(text, t.s(role))], t)])
+        }
+    })
+    .collect()
 }
 
 /// What each block of PLAN says before it is fitted to a width: its head's
@@ -322,7 +328,7 @@ fn plan_blocks(s: &Snapshot, at_ms: u64, t: Theme) -> Vec<Value> {
                 "own": block.own,
                 "extras": block.extras.iter().map(|item| segs_value(item, t)).collect::<Vec<_>>(),
                 "reason": block.reason,
-                "details": details_of(account, at_ms, t),
+                "details": details_of(account, s, at_ms, t),
             })
         })
         .collect()
@@ -573,6 +579,35 @@ fn worked() -> Snapshot {
     s.agents[8].parent_id = Some(s.agents[9].id.clone());
     s.agents[9].parent_id = Some(s.agents[8].id.clone());
     s.ended_sessions = ended.into_iter().enumerate().map(session).collect();
+    s
+}
+
+/// Accounts and who wrote on them: one with two homes and more sessions than
+/// are named, one with the most that are, of which three wrote the same, one
+/// whose session wrote nothing, and one without a session.
+fn written() -> Snapshot {
+    let mut s = worked();
+    let shared = [s.agents[0].home_id.clone(), "another".into()];
+    for index in [3, 4, 5, 10] {
+        s.agents[index].home_id = "four".into();
+    }
+    s.agents[2].home_id = "nothing".into();
+    s.agents[0].name = " A name\u{7}that is cut, with 漢字漢字 ".into();
+    s.ended_sessions[0].name = "\u{85}ended long ago in a home".into();
+    s.ended_sessions[3].output_last_hour = Some(40);
+    let account = |home: &str, same: Option<&str>| AccountUsage {
+        home_id: home.into(),
+        profile: home.into(),
+        same_account: same.map(Into::into),
+        ..s.account_usage[0].clone()
+    };
+    s.account_usage = vec![
+        account(&shared[0], Some("shared")),
+        account(&shared[1], Some("shared")),
+        account("four", None),
+        account("nothing", None),
+        account("nobody", None),
+    ];
     s
 }
 
@@ -1797,6 +1832,7 @@ fn snapshots() -> Vec<(&'static str, Snapshot)> {
         ("resolved", resolved()),
         ("every provider", every_provider()),
         ("hosts", hosts()),
+        ("written", written()),
     ]);
     named
 }
@@ -1865,6 +1901,7 @@ fn cases() -> Vec<Case> {
         case("resolved", "resolved", NOW, 0),
         case("every provider", "every provider", NOW, 0),
         case("hosts", "hosts", NOW, 0),
+        case("written", "written", NOW, 0),
         filtered("a filter that finds sessions and subagents", "gpt WORKING"),
         filtered("a filter that finds subagents alone", "haiku low scout"),
         filtered("a filter that finds nothing", "zz"),

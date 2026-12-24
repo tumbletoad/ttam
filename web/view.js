@@ -90,8 +90,8 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
   if (line === null || setup === null) return text;
   const { snapshot } = line;
   const collected = snapshot.generation > 0;
-  const plan = collected ? { ...planPane(snapshot, setup.providers, now_ms), live: setup.live_usage } : null;
   const pane = agentsPane(snapshot, setup, now_ms, still, groupUsages(snapshot, setup.providers, now_ms), asked.filter);
+  const plan = collected ? { ...planPane(pane.table, setup.providers, now_ms), live: setup.live_usage } : null;
   const ids = pane.rows.flatMap((row) => (row.kind === "agent" && row.found ? [row.row_id] : []));
   const index = selection.chosen === null ? -1 : snapshot.agents.findIndex((agent) => agent.row_id === selection.chosen);
   const chosen = snapshot.agents[index];

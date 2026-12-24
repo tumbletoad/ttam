@@ -2,8 +2,9 @@
 // account with its head, a line per limit, the account's own reached limit,
 // its extras and a reason. The lines are as the terminal writes them before
 // it fits them to a block; app.css lays the blocks out in columns.
-import { age, blank, clean, fixed, groupedDigits, seg, trim, wholePercent } from "./cells.js";
-import { byCodePoint, homeName, meter, providerOf, severity } from "./agents.js";
+import { age, blank, clean, fixed, groupedDigits, seg, tokens, trim, truncate, wholePercent } from "./cells.js";
+import { byCodePoint, homeName, meter, providerOf, rootsOf, severity } from "./agents.js";
+import { addTokens, countedIn, together } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").AccountUsage} AccountUsage */
@@ -11,6 +12,7 @@ import { byCodePoint, homeName, meter, providerOf, severity } from "./agents.js"
 /** @typedef {import("./wire.js").ProviderInfo} ProviderInfo */
 /** @typedef {import("./wire.js").Snapshot} Snapshot */
 /** @typedef {import("./wire.js").Home} Home */
+/** @typedef {import("./agents.js").Table} Table */
 
 /** How a usage column tells windows apart. @typedef {{ kind: string, label: string | null, minutes: number | null }} Period */
 
@@ -560,9 +562,9 @@ function limitOf(entry, label, title, window, atMs) {
 /**
  * One account's block (crates/ttam/src/ui/blocks.rs, Block): its head's parts, a line
  * per limit, the account's own reached limit, its extras and its reason.
- * @param {Account} account @param {readonly ProviderInfo[]} providers @param {number} atMs
+ * @param {Account} account @param {readonly Writer[]} writers @param {readonly ProviderInfo[]} providers @param {number} atMs
  */
-function blockOf(account, providers, atMs) {
+function blockOf(account, writers, providers, atMs) {
   const { entry, state } = shownOf(account);
   const read = entry.observed_at_ms;
   /** @type {{ period: Period, limit: Limit }[]} */
@@ -605,15 +607,58 @@ function blockOf(account, providers, atMs) {
     extras,
     reason: reasonOf(entry, state, atMs),
     /** What the terminal's `U` panel says of the account, which the block shows when it is open. */
-    details: detailsOf(account, providers, atMs),
+    details: detailsOf(account, writers, providers, atMs),
   };
 }
 
 /** @typedef {ReturnType<typeof blockOf>} Block */
 
-/** PLAN: each account's block. @param {Snapshot} snapshot @param {readonly ProviderInfo[]} providers @param {number} atMs */
-export function planPane(snapshot, providers, atMs) {
-  return { blocks: accountsOf(snapshot.account_usage, snapshot.homes).map((account) => blockOf(account, providers, atMs)) };
+/** PLAN: each account's block. @param {Table} table @param {readonly ProviderInfo[]} providers @param {number} atMs */
+export function planPane(table, providers, atMs) {
+  const { account_usage: entries, homes } = table.snapshot;
+  const writers = writersOf(table);
+  return { blocks: accountsOf(entries, homes).map((account) => blockOf(account, writers, providers, atMs)) };
+}
+
+/** A session, and what it and its subagents wrote. @typedef {{ home: string, name: string, output: import("./timeline.js").Output, end: number }} Writer */
+
+/** Every session of the last hour, also those that ended. @param {Table} table @returns {Writer[]} */
+function writersOf(table) {
+  const { agents, captured_at_ms: end, ended_sessions: ended } = table.snapshot;
+  const nameOf = (/** @type {string} */ name) => truncate(clean(trim(name)), 24);
+  const roots = rootsOf(table);
+  return [
+    ...agents.filter((_, index) => roots[index] === index).map(({ home_id: home, name, usage }) => ({ home, name: nameOf(name), output: usage, end })),
+    ...ended.map((session) => ({ home: session.home_id, name: `${nameOf(session.name)} (ended)`, output: session, end })),
+  ];
+}
+
+/**
+ * Who wrote on an account in the last hour (crates/ttam/src/ui/plan.rs, writers): the tokens of
+ * all its sessions, and the share of each that wrote most of them.
+ * @param {Account} account @param {readonly Writer[]} writers
+ */
+function writersText(account, writers) {
+  const all = together();
+  /** @type {{ name: string, wrote: number }[]} */
+  const wrote = [];
+  for (const { home, name, output, end } of writers) {
+    if (!account.homes.some(({ entry }) => entry.home_id === home)) continue;
+    addTokens(all, output, end);
+    if (output.output_last_hour) wrote.push({ name, wrote: output.output_last_hour });
+  }
+  const total = all.wrote;
+  if (total === null) return null;
+  const share = (/** @type {number} */ part) => wholePercent(String(Math.round((part / total) * 100)), part < total);
+  wrote.sort((a, b) => b.wrote - a.wrote || byCodePoint(a.name, b.name));
+  // One more takes no more room than to say that there is one.
+  const named = wrote.length > 4 ? 3 : 4;
+  const others = wrote.slice(named);
+  return [
+    `${tokens(total)} tokens in ${countedIn(all) ?? "1h"}`,
+    ...wrote.slice(0, named).map((one) => `${one.name} ${share(one.wrote)}`),
+    ...(others.length > 0 ? [`${others.length} others ${share(others.reduce((sum, one) => sum + one.wrote, 0))}`] : []),
+  ].join(" · ");
 }
 
 /**
@@ -776,10 +821,10 @@ function noteOf(entry) {
  * What the terminal's `U` panel says of one account (crates/ttam/src/ui/plan.rs,
  * account_details): each line's label, `null` for a line of its own, and
  * its segments.
- * @param {Account} account @param {readonly ProviderInfo[]} providers @param {number} atMs
+ * @param {Account} account @param {readonly Writer[]} writers @param {readonly ProviderInfo[]} providers @param {number} atMs
  * @returns {[string | null, Seg[]][]}
  */
-function detailsOf(account, providers, atMs) {
+function detailsOf(account, writers, providers, atMs) {
   const { entry, state } = shownOf(account);
   const stamp = (/** @type {number} */ at) => `${age(atMs - at)} ago (${absoluteUtc(at)})`;
   const nameOf = (/** @type {AccountUsage} */ e) => homeName(providerOf(providers, e.provider), e.profile);
@@ -829,6 +874,8 @@ function detailsOf(account, providers, atMs) {
     lines.push([null, [seg(scope, "subtle")]]);
     for (const window of windowsOf(entry, scope)) windowLine(`  ${periodText(entry, window)}`, window);
   }
+  const wrote = writersText(account, writers);
+  if (wrote !== null) field("wrote", wrote, "text");
   if (read !== null) field("read", stamp(read), "subtle");
   field("source", clean(entry.source), "subtle");
   // Each home of a shared account, with its own state, time and source, and what the lines of the
