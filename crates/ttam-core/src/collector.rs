@@ -166,7 +166,7 @@ impl Collector {
     }
     /// Whether the latest pass may be incomplete, so another one is worth
     /// asking for: the first pass, the pass after a gap, and a pass in which
-    /// a bounded read ran out of its budget.
+    /// what a provider read is incomplete ([`ProviderResult::incomplete`]).
     pub fn settling(&self) -> bool {
         self.settling
     }
@@ -470,7 +470,7 @@ struct Read {
     held: Held,
     /// The output of each row, by row ID.
     written: HashMap<String, crate::output::Written>,
-    /// Whether a bounded read ran out of its budget.
+    /// Whether what a provider read is incomplete ([`ProviderResult::incomplete`]).
     incomplete: bool,
 }
 

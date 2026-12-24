@@ -1092,14 +1092,49 @@ fn a_stopped_pass_starts_no_usage_query() {
     assert!(pass(), "a pass that runs to its end attempts the query");
 }
 
+/// Counts its passes, and `stop` ends the collector during each of them.
+struct Counted {
+    passes: Arc<std::sync::atomic::AtomicUsize>,
+    stop: bool,
+}
+
+impl Sessions for Counted {
+    fn collect(
+        &mut self,
+        _: &PassHomes,
+        _: &mut [ProcessInfo],
+        _: &Missed,
+        stop: &AtomicBool,
+    ) -> Vec<(String, ProviderResult)> {
+        self.passes.fetch_add(1, Ordering::Relaxed);
+        stop.store(self.stop, Ordering::Relaxed);
+        Vec::new()
+    }
+
+    fn unowned(&self, _: &ProcessInfo, _: &[Home], _: &[Home], _: &mut Looks) -> Option<Verdict> {
+        None
+    }
+
+    fn forget(&mut self, _: &std::path::Path) {}
+}
+
 #[test]
 fn a_stopped_pass_reads_no_further_provider() {
-    let mut collector = Collector::new(synthetic_settings(Vec::new()), Admission::Queued);
-    let codex = codex_in(None);
-    for stopped in [true, false] {
-        collector.stop.store(stopped, Ordering::Relaxed);
-        let (_, verdicts) = decisions_about(&mut collector, vec![codex.clone()], codex.key);
-        assert_eq!(verdicts.is_empty(), stopped, "{verdicts:?}");
+    for (stopping, read) in [(Some(Provider::Codex), 2), (None, Provider::ALL.len())] {
+        let passes = Arc::default();
+        let mut collector = Collector::new(synthetic_settings(Vec::new()), Admission::Queued);
+        collector.sessions = PerProvider::from_fn(|provider| {
+            Box::new(Counted {
+                passes: Arc::clone(&passes),
+                stop: stopping == Some(provider),
+            }) as Box<dyn Sessions>
+        });
+        collector.collect_from(
+            ProcessSnapshot::default(),
+            Instant::now(),
+            UsageMode::Cached,
+        );
+        assert_eq!(passes.load(Ordering::Relaxed), read, "{stopping:?}");
     }
 }
 
