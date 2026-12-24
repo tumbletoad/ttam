@@ -1399,7 +1399,7 @@ mod tests {
     #[test]
     fn diagnostics_do_not_format_path_bearing_os_errors() {
         let error = io::Error::new(io::ErrorKind::PermissionDenied, "secret/path and argument");
-        let diagnostic = locks_unread(&source, &error);
+        let diagnostic = locks_unread("codex:spare", &error);
         assert!(!diagnostic.message.contains("secret"));
         assert!(diagnostic.message.contains("PermissionDenied"));
     }
