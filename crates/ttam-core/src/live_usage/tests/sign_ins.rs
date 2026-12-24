@@ -157,6 +157,35 @@ fn a_home_that_could_not_be_looked_at_is_held_as_it_is() {
     assert_eq!(calls(), 2);
 }
 
+/// A home that is gone keeps nothing it answered: back with the same
+/// sign-in, it is asked as for the first time.
+#[test]
+fn a_home_that_is_gone_keeps_nothing_it_answered() {
+    let temp = TempDir::new().unwrap();
+    let home = home(temp.path(), "first");
+    let away = temp.path().join("away");
+    let mut service = service(vec![home.clone()], "success");
+    sign_in(&home.path, "synthetic-a");
+    service.poll(1000, false, &[]);
+    assert!(settle(&mut service, 1000, &[])[0].status.live);
+    // A second answer waits when the home goes.
+    service.poll(1000, true, &[]);
+    wait_until("no answer", || answer_waits(&service));
+    fs::rename(&home.path, &away).unwrap();
+    let gone = service.poll(1001, false, &[]).remove(0);
+    assert!(
+        gone.sign_in.is_none() && gone.windows.is_empty(),
+        "{gone:?}"
+    );
+    fs::rename(&away, &home.path).unwrap();
+    let back = service.poll(1002, false, &[]).remove(0);
+    assert!(
+        back.sign_in.is_some() && back.windows.is_empty(),
+        "{back:?}"
+    );
+    assert!(settle(&mut service, 1002, &[])[0].status.live);
+}
+
 /// `ttam usage` asks nothing of a home its pass could not look at, also
 /// when the home is back while it runs, and is incomplete.
 #[test]
@@ -271,43 +300,55 @@ fn a_locked_sign_in_is_not_taken_for_a_signed_out_home_and_is_asked_again_once_i
 /// refresh: the reading stays live and silent while it is fresh.
 #[test]
 fn a_signed_out_answer_from_a_query_that_met_an_unreadable_sign_in_keeps_the_reading() {
-    let temp = TempDir::new().unwrap();
-    let home = home(temp.path(), "first");
-    // A sign-in that names no account: the provider's word is all there is.
-    let auth = home.path.join("auth.json");
-    fs::write(
-        &auth,
-        r#"{"auth_mode":"chatgpt","tokens":{"access_token":"PRIVATE TOKEN"}}"#,
-    )
-    .unwrap();
-    let mut service = service(vec![home.clone()], "success");
-    service.poll(1000, false, &[]);
-    let row = settle(&mut service, 1000, &[]).remove(0);
-    assert_eq!(row.own(WindowKind::Session).unwrap().used_percent, 42.0);
-    // The next query is out while another process holds the file, and
-    // answers as Codex does when it cannot read its sign-in.
-    service.stopped = true;
-    let generation = service.slots[0].seen.unwrap().generation;
-    service.slots[0].finished = Some((
-        generation,
-        Instant::now(),
-        Done::from(Attempt::Provider(Answer::signed_out(
-            "Codex home has no signed-in account.",
-            now_ms(),
-        ))),
-    ));
-    let lock = Unreadable::new(&auth);
-    if fs::read(&auth).is_ok() {
-        eprintln!("skipped: this user can read any file");
-        return;
+    // While the query is out its home cannot be looked at, or another
+    // process holds the file.
+    for held in [false, true] {
+        let temp = TempDir::new().unwrap();
+        let share = temp.path().join("share");
+        let home = home(&share, "first");
+        // A sign-in that names no account: the provider's word is all there
+        // is.
+        let auth = home.path.join("auth.json");
+        fs::write(
+            &auth,
+            r#"{"auth_mode":"chatgpt","tokens":{"access_token":"PRIVATE TOKEN"}}"#,
+        )
+        .unwrap();
+        let mut service = service(vec![home.clone()], "success");
+        service.poll(1000, false, &[]);
+        let row = settle(&mut service, 1000, &[]).remove(0);
+        assert_eq!(row.own(WindowKind::Session).unwrap().used_percent, 42.0);
+        // The next query answers as Codex does when it cannot read its
+        // sign-in.
+        service.stopped = true;
+        let generation = service.slots[0].seen.unwrap().generation;
+        service.slots[0].finished = Some((
+            generation,
+            Instant::now(),
+            Done::from(Attempt::Provider(Answer::signed_out(
+                "Codex home has no signed-in account.",
+                now_ms(),
+            ))),
+        ));
+        if held {
+            let _lock = Unreadable::new(&auth);
+            if fs::read(&auth).is_ok() {
+                eprintln!("skipped: this user can read any file");
+                continue;
+            }
+            service.poll(2000, false, &[]);
+        } else {
+            let away = temp.path().join("away");
+            fs::rename(&share, &away).unwrap();
+            service.poll(2000, false, &[]);
+            fs::rename(&away, &share).unwrap();
+        }
+        let row = service.poll(2001, false, &[]).remove(0);
+        assert_eq!(row.status.unavailable, None);
+        assert_eq!(row.own(WindowKind::Session).unwrap().used_percent, 42.0);
+        assert!(row.status.live && row.status.error.is_none(), "{row:?}");
+        service.shutdown();
     }
-    service.poll(2000, false, &[]);
-    drop(lock);
-    let row = service.poll(2001, false, &[]).remove(0);
-    assert_eq!(row.status.unavailable, None);
-    assert_eq!(row.own(WindowKind::Session).unwrap().used_percent, 42.0);
-    assert!(row.status.live && row.status.error.is_none(), "{row:?}");
-    service.shutdown();
 }
 
 #[test]
