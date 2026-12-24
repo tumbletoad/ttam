@@ -1093,15 +1093,13 @@ fn a_stopped_pass_starts_no_usage_query() {
 }
 
 #[test]
-fn a_stopped_pass_decides_on_no_process() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = made_home(tmp.path(), "home");
-    let mut collector = Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
-    let cli = FakeCli::start(Some(&home));
+fn a_stopped_pass_reads_no_further_provider() {
+    let mut collector = Collector::new(synthetic_settings(Vec::new()), Admission::Queued);
+    let codex = codex_in(None);
     for stopped in [true, false] {
         collector.stop.store(stopped, Ordering::Relaxed);
-        pass(&mut collector, &[&cli]);
-        assert_eq!(collector.verdicts().is_empty(), stopped);
+        let (_, verdicts) = decisions_about(&mut collector, vec![codex.clone()], codex.key);
+        assert_eq!(verdicts.is_empty(), stopped, "{verdicts:?}");
     }
 }
 
