@@ -63,20 +63,20 @@ pub(super) struct Cursor {
 struct Choice {
     session: String,
     ended: bool,
-    stretch: Stretch,
+    activity: Activity,
+    since_ms: u64,
     demo_at: Option<u64>,
 }
 
 impl Choice {
-    fn at(&self, snapshot: &Snapshot) -> Stretch {
+    fn matches(&self, snapshot: &Snapshot, stretch: Stretch) -> bool {
         // The demo recreates every timestamp at the same age on each
         // pass. Live history keeps the recorded start instead.
-        let mut stretch = self.stretch;
-        if let Some(at) = self.demo_at {
-            let age = at.saturating_sub(stretch.since_ms);
-            stretch.since_ms = snapshot.captured_at_ms.saturating_sub(age);
-        }
-        stretch
+        let since_ms = self.demo_at.map_or(self.since_ms, |at| {
+            let age = at.saturating_sub(self.since_ms);
+            snapshot.captured_at_ms.saturating_sub(age)
+        });
+        stretch.activity == self.activity && stretch.since_ms == since_ms
     }
 }
 
@@ -90,9 +90,8 @@ impl Cursor {
 
     fn locate(&self, view: &View<'_>, list: &List) -> Option<usize> {
         let choice = self.picked.as_ref()?;
-        let stretch = choice.at(view.s);
         list.rows.iter().position(|row| {
-            row.stretch == stretch
+            choice.matches(view.s, row.stretch)
                 && row.source.ended() == choice.ended
                 && row.source.id(view.s) == choice.session
         })
@@ -100,10 +99,9 @@ impl Cursor {
 
     pub(super) fn take(&mut self, snapshot: &Snapshot, filter: &str, at_ms: u64) -> Option<String> {
         let choice = self.picked.take_if(|picked| !picked.ended)?;
-        let stretch = choice.at(snapshot);
         let owner = matching_agent(snapshot, &choice.session, filter, at_ms)?;
         timeline::stretches(owner, snapshot.captured_at_ms)
-            .any(|(s, ..)| s == stretch)
+            .any(|(s, ..)| choice.matches(snapshot, s))
             .then_some(choice.session)
     }
 
@@ -127,7 +125,8 @@ impl Cursor {
         self.picked = Some(Choice {
             session: row.source.id(view.s).into(),
             ended: row.source.ended(),
-            stretch: row.stretch,
+            activity: row.stretch.activity,
+            since_ms: row.stretch.since_ms,
             demo_at: demo.then_some(view.s.captured_at_ms),
         });
     }
@@ -671,14 +670,17 @@ impl Pause {
                 (&s.name, "▼ ", s.provider, None)
             }
         };
-        let kind = Shown::from(self.stretch.activity);
+        let kind = self.kind;
         let cell = match field {
             Field::Time => seg(timeline::elapsed(self.duration, width), t.bold(kind.role())),
             Field::Kind if width == 1 => seg(kind.glyph(), t.s(kind.role())),
-            Field::Kind => seg(
-                format!("{} {}", kind.glyph(), kind.label()),
-                t.s(kind.role()),
-            ),
+            Field::Kind => {
+                let label = match (kind, self.stretch.waiting_for) {
+                    (Shown::Waiting, Some(request)) => request.label(),
+                    _ => kind.label(),
+                };
+                seg(format!("{} {label}", kind.glyph()), t.s(kind.role()))
+            }
             Field::End => match self.end {
                 End::Open => seg("open", t.bold(kind.role())),
                 End::Observed { ago, gap } => {

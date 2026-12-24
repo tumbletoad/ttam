@@ -59,8 +59,11 @@ const failureLabel = (failure) => (Object.hasOwn(FAILURES, failure) ? /** @type 
 /** What a waiting row asks of you, by the wire's name for it. @type {ReadonlyMap<string, string>} */
 const ASKS = new Map([["approval", "approve"], ["question", "answer"], ["dialog", "dialog"]]);
 
-/** What a row asks of you, or null: also for a word this page does not know. @param {Agent} agent */
-const asksOf = ({ waiting_for: asks }) => (asks === null ? null : ASKS.get(asks) ?? null);
+/** Unknown requests have no label. @param {Agent["waiting_for"]} reason */
+export const requestLabel = (reason) => (reason === null ? null : ASKS.get(reason) ?? null);
+
+/** @param {Agent} agent */
+const asksOf = (agent) => requestLabel(agent.waiting_for);
 
 /** What a row did last: the error that ended its turn, else its newest tool. @param {Agent} agent */
 function didLast({ failure, last_tool: tool }) {

@@ -16,9 +16,9 @@
  │  TIME↓  PAUSE            END  AGENT               AT SCAN    APP     HOST PID  PROJECT         │ 
  │     1h  ‖ suspended     open  notes               suspended  Claude      5120  ~/notes         │ 
  │    50m  ✗ failed        open  Garden planner      failed     Codex       9001  garden main     │ 
- │    28m  ◆ waiting       open  dev-72              waiting    Claude      6001  ~/Dev           │ 
- │    12m  ◆ waiting       open  sdk-docs-6f         waiting    Claude      5520  reference main  │ 
- │     5m  ◆ waiting    26m ago  ttam-ui             working    Claude     41230  ttam …/wide-la… │ 
- │     5m  ◆ waiting    47m ago  ttam-ui             working    Claude     41230  ttam …/wide-la… │ 
+ │    28m  ◆ answer        open  dev-72              waiting    Claude      6001  ~/Dev           │ 
+ │    12m  ◆ approve       open  sdk-docs-6f         waiting    Claude      5520  reference main  │ 
+ │     5m  ◆ approve    26m ago  ttam-ui             working    Claude     41230  ttam …/wide-la… │ 
+ │     5m  ◆ answer     47m ago  ttam-ui             working    Claude     41230  ttam …/wide-la… │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    ↑↓  pick    PgUp PgDn  page    Esc  back    ?  help   ◐ 2 coverage gaps · scan 38 ms  
