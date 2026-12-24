@@ -894,12 +894,39 @@ async function linesByKey(tab, dir) {
     check(same(await evaluate(tab, stands), ["filter", true]), "the filter takes the focus when the last session leaves TIMELINE");
   });
   check(same(await evaluate(tab, stands), ["filter", true]), "TIMELINE returning leaves the filter in view");
+  // Put the fold just above the bottom of the filter. It fits at the top
+  // of the page only while the sessions are gone.
+  const bottom = await evaluate(tab, 'document.getElementById("filter").getBoundingClientRect().bottom + scrollY');
+  await resize(tab, 320, Math.round(bottom) - 10);
   await evaluate(tab, 'document.getElementById("timeline-head").focus(); window.scrollTo(0, 0)');
   const away = await evaluate(tab, stands);
   await rewritten(tab, (s) => (s.agents = []), async () => {
     check(same(away, ["timeline-head", false]) && (await evaluate(tab, 'document.activeElement.id === "filter" && scrollY === 0')), "losing TIMELINE leaves a reader at the top of the page");
   });
+  check(await evaluate(tab, 'document.activeElement.id === "filter" && scrollY === 0'), "returning sessions leave the reader there too");
+  await tab.send("Input.insertText", { text: "scout" });
+  check(same(await evaluate(tab, stands), ["filter", true]), "typing brings the filter back into view");
+  await press(tab, "Escape");
+
+  // A click can focus the pane itself, even if only its top is in view.
+  await evaluate(tab, 'document.getElementById("timeline-details").open = true');
+  await afterPaint(tab, "open TIMELINE");
+  const frame = 'document.getElementById("timeline-pane")';
+  await evaluate(tab, `${frame}.focus(); ${frame}.scrollIntoView(); scrollBy(0, 60 - innerHeight)`);
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    check(same(await evaluate(tab, stands), ["filter", true]), "the filter takes the focus from a partly visible pane");
+  });
   await resize(tab, 1440, 900);
+  await evaluate(tab, `${frame}.focus(); ${frame}.scrollIntoView({block:"end"}); scrollBy(0, 4)`);
+  const title = `${frame}.getBoundingClientRect().top`;
+  const top = await evaluate(tab, title);
+  await rewritten(tab, (s) => {
+    const agent = s.agents.find((/** @type {any} */ a) => a.row_id === "claude-dev-72");
+    s.agents.push({ ...agent, row_id: "extra", conversation: { ...agent.conversation, session_id: "extra" } });
+  }, async () => {
+    check(Math.abs((await evaluate(tab, title)) - top) <= 1, "a growing TIMELINE keeps its title in place");
+  });
+  await evaluate(tab, 'document.getElementById("timeline-details").open = false');
 }
 
 /** The lines of EVENTS that lead to a session, which no key opens; shots with `dir`. @param {any} tab @param {string} [dir] */
