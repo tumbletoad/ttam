@@ -665,13 +665,20 @@ fn sums(named: usize, all: &Together, room: usize, t: Theme) -> Vec<Seg> {
         let count = plural(named, "project", "projects");
         short.push(seg(format!(" · {count}"), t.s(Role::Subtle)));
     }
-    let [worked, waited, wrote] = all.segs(t);
-    short.extend([dim(" · worked "), worked, dim(" · waited "), waited]);
-    let mut long = short.clone();
-    long.extend([dim(" · wrote "), wrote]);
-    long.extend(all.counted().map(|age| dim(&format!(" in {age}"))));
-    let mut forms = [long, short].into_iter();
-    forms
+    let forms = |[worked, waited, wrote]: [Seg; 3]| {
+        let mut brief = short.clone();
+        brief.extend([dim(" · worked "), worked, dim(" · waited "), waited]);
+        let mut long = brief.clone();
+        long.extend([dim(" · wrote "), wrote]);
+        long.extend(all.counted().map(|age| dim(&format!(" in {age}"))));
+        [long, brief]
+    };
+    let [full, _] = forms(all.segs(t));
+    if width_of(&full) <= room {
+        return full;
+    }
+    forms(all.compact(t))
+        .into_iter()
         .find(|form| width_of(form) <= room)
         .unwrap_or_default()
 }

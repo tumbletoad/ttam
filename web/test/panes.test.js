@@ -195,6 +195,14 @@ test("HOST names a single request, keeping the aggregate and unfamiliar requests
   assert.ok(host.cells.some((parts) => parts.some(([text]) => text.includes("waiting"))));
 });
 
+test("TIMELINE reads the same seconds it shows after adding up separate waits", () => {
+  const at = CELLS.cases.find((/** @type {{name: string}} */ entry) => entry.name === "pauses");
+  const lines = timelinePane(paneOf(at).pane.table)?.lines ?? [];
+  const row = lines.find(({ strip, waited }) => strip && waited[0] === "6m01s");
+  assert.equal(row?.worked[0], "8m59s");
+  assert.match(row?.strip?.spoken ?? "", /working 8m59s, waiting 6m01s/);
+});
+
 test("TIMELINE spells out brief work and waits for screen readers", () => {
   const at = CELLS.cases.find((/** @type {{name: string}} */ entry) => entry.name === "pauses");
   const lines = timelinePane(paneOf(at).pane.table)?.lines ?? [];
