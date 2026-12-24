@@ -11,7 +11,7 @@ use super::held::{
 use super::option;
 use crate::model::{
     Activity, Home, ProcessInfo, ProcessKey, Prompt, Provider, ProviderResult, VerdictStatus,
-    unix_ms,
+    WaitingFor, unix_ms,
 };
 use crate::platform::FileOwners;
 use crate::token_usage::lenient;
@@ -484,6 +484,8 @@ fn fill(row: &mut Row<'_>) -> bool {
         agent.activity_source = "its process is suspended".into();
         agent.activity_since_ms = None;
     }
+    // Grok records no other wait than for an approval.
+    agent.waiting_for = (agent.activity == Activity::Waiting).then_some(WaitingFor::Approval);
     agent.model = summary
         .current_model_id
         .as_deref()
@@ -889,12 +891,17 @@ mod tests {
                 events(&dir, all);
                 let (result, _) = f.pass(&mut collector, std::slice::from_ref(&cli), &held);
                 let row = &result.agents[0];
-                (row.activity, row.last_tool.clone())
+                (row.activity, row.waiting_for, row.last_tool.clone())
             };
             let tool = tool.map(String::from);
-            assert_eq!(shown(&all), (Activity::Waiting, tool.clone()), "{name}");
+            let approval = Some(WaitingFor::Approval);
+            assert_eq!(
+                shown(&all),
+                (Activity::Waiting, approval, tool.clone()),
+                "{name}"
+            );
             all.push(json!({"ts": TS, "type": "permission_resolved", "tool_name": name}));
-            assert_eq!(shown(&all), (Activity::Working, tool), "{name}");
+            assert_eq!(shown(&all), (Activity::Working, None, tool), "{name}");
         }
     }
 

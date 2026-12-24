@@ -78,6 +78,7 @@
       "activity": "working",
       "activity_source": "agy's newest step, a run_command call, is running",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794385740000,
       "timeline": [
         {
@@ -149,6 +150,7 @@
       "activity": "working",
       "activity_source": "persisted session registration status",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794385700000,
       "timeline": [
         {
@@ -212,6 +214,7 @@
       "activity": "working",
       "activity_source": "unfinished child with a recent transcript record",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": null,
       "timeline": [
         {
@@ -277,6 +280,7 @@
       "activity": "working",
       "activity_source": "unfinished child with a recent transcript record",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": null,
       "timeline": [
         {
@@ -342,6 +346,7 @@
       "activity": "working",
       "activity_source": "unfinished child with a recent transcript record",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794385770000,
       "timeline": [
         {
@@ -413,6 +418,7 @@
       "activity": "unknown",
       "activity_source": "unknown",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": null,
       "timeline": [
         {
@@ -479,6 +485,7 @@
       "activity": "working",
       "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794385440000,
       "timeline": [
         {
@@ -545,6 +552,7 @@
       "activity": "working",
       "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794385745000,
       "timeline": [
         {
@@ -617,6 +625,7 @@
       "activity": "idle",
       "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794383400000,
       "timeline": [
         {
@@ -683,6 +692,7 @@
       "activity": "unknown",
       "activity_source": "the chat's store records no end of its newest turn, which runs, waits for you or was stopped without a record",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": null,
       "timeline": [
         {
@@ -746,6 +756,7 @@
       "activity": "idle",
       "activity_source": "events.jsonl: the newest turn ended",
       "failure": null,
+      "waiting_for": null,
       "activity_since_ms": 1794383460000,
       "timeline": [
         {
