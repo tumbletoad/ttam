@@ -1908,7 +1908,7 @@ const CYCLES = `Add-Type -Namespace Smoke -Name Cycles -MemberDefinition '
       var watch = System.Diagnostics.Stopwatch.StartNew();
       if (!QueryThreadCycleTime(thisThread, out from)) return 0;
       while (watch.ElapsedMilliseconds < 20) {}
-      if (!QueryThreadCycleTime(thisThread, out to)) return 0;
+      if (!QueryThreadCycleTime(thisThread, out to) || to < from) return 0;
       most = Math.Max(most, (ulong) ((to - from) / watch.Elapsed.TotalMilliseconds));
     }
     return most;
