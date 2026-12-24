@@ -15,7 +15,7 @@ use ratatui::{
     style::Style,
     text::{Line, Span},
 };
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 use ttam_core::model::{Agent, Provider, Snapshot};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -459,31 +459,24 @@ pub(super) fn short_effort(effort: Option<&str>) -> Option<String> {
     })
 }
 
-/// Map provider surfaces to readable tags. `cli` is the default and hidden.
-pub(super) fn surface_tag(surface: Option<&str>) -> Option<String> {
+/// The tag used in SURFACE, DETAILS and the filter. Known tags share their text.
+pub(super) fn surface_text(surface: Option<&str>) -> Option<Cow<'static, str>> {
     let raw = said(surface)?;
-    let lower = raw.to_lowercase();
-    let tag = match lower.as_str() {
-        "cli" | "tui" | "terminal" => return None,
-        "t3-code" | "t3code" | "t3" => "T3 Code".into(),
-        "vscode" | "vs-code" | "claude-vscode" | "vscode-extension" => "VS Code".into(),
-        "exec" => "exec".into(),
-        "app-server" | "app_server" | "appserver" => "app-server".into(),
-        "mcp" => "MCP".into(),
-        "desktop" | "claude-desktop" | "codex-desktop" => "Desktop".into(),
-        "jetbrains" => "JetBrains".into(),
-        "workflow" => "workflow".into(),
-        "background" => "background".into(),
-        other if other.starts_with("sdk") => "SDK".into(),
-        _ => truncate(&raw, 12),
+    let tag = match raw.to_lowercase().as_str() {
+        "cli" | "tui" | "terminal" => "CLI",
+        "t3-code" | "t3code" | "t3" => "T3 Code",
+        "vscode" | "vs-code" | "claude-vscode" | "vscode-extension" => "VS Code",
+        "exec" => "exec",
+        "app-server" | "app_server" | "appserver" => "app-server",
+        "mcp" => "MCP",
+        "desktop" | "claude-desktop" | "codex-desktop" => "Desktop",
+        "jetbrains" => "JetBrains",
+        "workflow" => "workflow",
+        "background" => "background",
+        other if other.starts_with("sdk") => "SDK",
+        _ => return Some(Cow::Owned(truncate(&raw, 12))),
     };
-    Some(tag)
-}
-
-/// A surface as the SURFACE column shows it: its tag, `CLI` for a terminal,
-/// and None while it is unknown.
-pub(super) fn surface_text(surface: Option<&str>) -> Option<String> {
-    said(surface).map(|_| surface_tag(surface).unwrap_or_else(|| "CLI".into()))
+    Some(Cow::Borrowed(tag))
 }
 
 /// `mcp__server__tool` → `server·tool`; Codex item types → short verbs.

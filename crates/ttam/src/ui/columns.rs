@@ -333,7 +333,7 @@ impl Content {
         self.agent = self
             .agent
             .max(tw(&tree_prefix(row)) + tw(&agent_name_text(agent, row.depth)));
-        if let Some(surface) = &view.surface[row.index] {
+        if let Some(surface) = view.row_surface(row.index) {
             self.surface = self.surface.max(tw(surface));
         }
         if row.depth == 0

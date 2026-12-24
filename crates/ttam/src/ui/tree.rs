@@ -1,7 +1,6 @@
 //! The session tree in display order. Every link is an index in the
 //! snapshot. Filtering and walking a tree both visit each link at most once.
 
-use super::view::{Shown, Words, matches_filter};
 use std::collections::{HashMap, HashSet};
 use ttam_core::model::Agent;
 
@@ -88,21 +87,19 @@ impl Tree {
     pub(super) fn new(
         agents: &[Agent],
         parents: &[Option<usize>],
-        shown: &[Shown],
-        words: &Words,
+        filter: Option<impl Fn(usize) -> bool>,
     ) -> Self {
-        let mut nodes: Vec<_> = agents
-            .iter()
+        let mut nodes: Vec<_> = parents_in_home(agents, parents)
+            .into_iter()
             .enumerate()
-            .zip(parents_in_home(agents, parents))
-            .map(|((i, a), parent)| Node {
+            .map(|(i, parent)| Node {
                 parent,
                 children: Vec::new(),
-                pending: matches_filter(a, shown[i], words),
+                pending: filter.as_ref().is_none_or(|matches| matches(i)),
             })
             .collect();
         let mut parents_only = HashSet::new();
-        if !words.none() {
+        if filter.is_some() {
             // Mark all direct matches first. A matching parent is selectable.
             for i in 0..nodes.len() {
                 if !nodes[i].pending {

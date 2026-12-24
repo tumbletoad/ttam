@@ -92,6 +92,35 @@ fn filter_words_match_one_agent_across_visible_and_recorded_labels() {
 }
 
 #[test]
+fn a_child_matches_its_own_surface_even_when_the_table_omits_a_repeated_tag() {
+    let mut s = demo();
+    for agent in &mut s.agents {
+        match agent.id.as_str() {
+            "codex-work-api" => agent.surface = Some("terminal".into()),
+            "codex-work-api-explorer" => agent.surface = Some("tui".into()),
+            _ => {}
+        }
+    }
+    for filter in ["endpoints cli", "endpoints tui"] {
+        let mut state = UiState::new();
+        state.filter = filter.into();
+        key(&mut state, &s, KeyCode::Home);
+        let buf = render(&s, &mut state, 180, 40);
+        let child = selected_line(&buf).unwrap();
+        assert!(
+            child.contains("Map endpoints") && !child.contains("CLI"),
+            "{child}"
+        );
+        let parent = lines(&buf)
+            .into_iter()
+            .find(|row| row.contains("API documentation"))
+            .unwrap();
+        assert!(parent.contains("CLI"), "{parent}");
+    }
+    assert_eq!(View::build(&s, "endpoints terminal", NOW).match_count(), 0);
+}
+
+#[test]
 fn a_matching_parent_and_child_are_both_selectable() {
     let s = demo();
     let mut state = UiState::new();

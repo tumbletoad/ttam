@@ -260,7 +260,7 @@ fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -
             Liveness::Reported => "reported".into(),
         },
     ];
-    if let Some(surface) = &view.surface[row.index] {
+    if let Some(surface) = view.row_surface(row.index) {
         parts.push(format!("surface {surface}"));
     }
     match view.owned(row.index) {

@@ -123,10 +123,11 @@ fn compact_formats() {
     );
     assert_eq!(tool_label("commandExecution"), "shell");
     assert_eq!(tool_label("fileChange"), "edit");
-    assert_eq!(surface_tag(Some("cli")), None);
-    assert_eq!(surface_tag(Some("t3-code")).as_deref(), Some("T3 Code"));
-    assert_eq!(surface_tag(Some("sdk-ts")).as_deref(), Some("SDK"));
-    assert_eq!(surface_tag(Some("vscode")).as_deref(), Some("VS Code"));
+    assert_eq!(surface_text(None), None);
+    assert_eq!(surface_text(Some("cli")).as_deref(), Some("CLI"));
+    assert_eq!(surface_text(Some("t3-code")).as_deref(), Some("T3 Code"));
+    assert_eq!(surface_text(Some("sdk-ts")).as_deref(), Some("SDK"));
+    assert_eq!(surface_text(Some("vscode")).as_deref(), Some("VS Code"));
     assert_eq!(
         short_path(
             "/home/demo/Dev/Bookstore/docs/sdk/reference",
@@ -452,12 +453,7 @@ fn spare_width_goes_to_names_and_paths_up_to_their_longest_value() {
             .map(|a| {
                 let agent = &s.agents[a.index];
                 match col {
-                    Col::Agent => {
-                        let tag = surface_tag(agent.surface.as_deref())
-                            .filter(|_| a.depth == 0)
-                            .map_or(0, |tag| 2 + tw(&tag));
-                        tw(&tree_prefix(a)) + tw(&agent_name_text(agent, a.depth)) + tag
-                    }
+                    Col::Agent => tw(&tree_prefix(a)) + tw(&agent_name_text(agent, a.depth)),
                     _ => agent
                         .project
                         .as_deref()

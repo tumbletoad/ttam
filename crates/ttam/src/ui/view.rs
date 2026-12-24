@@ -9,7 +9,10 @@ use super::{
     theme::Role,
     tree::{self, AgentRow},
 };
-use std::collections::{HashMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 use ttam_core::model::{
     Activity, Agent, EndedSession, Liveness, ProcessKey, Provider, ResourceUsage, Snapshot,
     TurnFailure, WaitingFor,
@@ -175,16 +178,18 @@ pub(super) struct View<'a> {
     pub(super) shown: Vec<Shown>,
     /// Working, and silent like every agent below it, by agent index.
     pub(super) silent: Vec<bool>,
-    pub(super) is_root: Vec<bool>,
-    parent_owner: Vec<Option<ProcessKey>>,
+    parents: Vec<Option<usize>>,
     pub(super) hosts: HashMap<ProcessKey, Host<'a>>,
-    /// What each agent's SURFACE cell shows, by agent index.
-    pub(super) surface: Vec<Option<String>>,
+    surfaces: Vec<Option<Cow<'static, str>>>,
     /// Ancestors kept in the tree only to show where a match belongs.
     pub(super) parents_only: HashSet<usize>,
     words: Words,
     pub(super) agent_rows: usize,
     pub(super) at_ms: u64,
+}
+
+fn in_parent(agents: &[Agent], parents: &[Option<usize>], index: usize) -> bool {
+    parents[index].is_some_and(|p| agents[p].owner == agents[index].owner)
 }
 
 impl<'a> View<'a> {
@@ -199,36 +204,21 @@ impl<'a> View<'a> {
             .zip(heard)
             .map(|(&shown, heard)| shown == Shown::Working && !heard)
             .collect();
-        let is_root = parents.iter().map(Option::is_none).collect();
-        let parent_owner: Vec<_> = parents
-            .iter()
-            .map(|parent| parent.map(|p| s.agents[p].owner))
-            .collect();
         let mut hosts = HashMap::<ProcessKey, Host<'_>>::new();
         for resource in &s.resources {
             hosts.entry(resource.owner).or_default().usage = Some(resource);
         }
         for (index, agent) in s.agents.iter().enumerate() {
-            if parent_owner[index] != Some(agent.owner) {
+            if !in_parent(&s.agents, &parents, index) {
                 let host = hosts.entry(agent.owner).or_default();
                 host.first.get_or_insert(agent);
                 host.threads += 1;
             }
         }
-        // A child repeats no surface: it shows one only when it differs
-        // from its parent's.
-        let surface: Vec<Option<String>> = (0..s.agents.len())
-            .map(|i| {
-                let own = surface_text(s.agents[i].surface.as_deref())?;
-                match parents[i] {
-                    Some(p)
-                        if surface_text(s.agents[p].surface.as_deref()).as_ref() == Some(&own) =>
-                    {
-                        None
-                    }
-                    _ => Some(own),
-                }
-            })
+        let surfaces: Vec<_> = s
+            .agents
+            .iter()
+            .map(|agent| surface_text(agent.surface.as_deref()))
             .collect();
 
         // A group per home, in the order of `homes`, where PLAN lists the
@@ -264,7 +254,10 @@ impl<'a> View<'a> {
             )
         };
         let mut rows = Vec::new();
-        let mut ordered = tree::Tree::new(&s.agents, &parents, &shown, &words);
+        let filter = (!words.none()).then_some(|i: usize| {
+            matches_filter(&s.agents[i], shown[i], &words, surfaces[i].as_deref())
+        });
+        let mut ordered = tree::Tree::new(&s.agents, &parents, filter);
         let mut agent_rows = 0;
         for mut members in groups {
             members.sort_by_key(sort_key);
@@ -304,15 +297,30 @@ impl<'a> View<'a> {
             rows,
             shown,
             silent,
-            is_root,
-            parent_owner,
+            parents,
             hosts,
-            surface,
+            surfaces,
             parents_only: ordered.parents_only,
             words,
             agent_rows,
             at_ms,
         }
+    }
+
+    pub(super) fn is_root(&self, index: usize) -> bool {
+        self.parents[index].is_none()
+    }
+
+    pub(super) fn surface(&self, index: usize) -> Option<&str> {
+        self.surfaces[index].as_deref()
+    }
+
+    /// The table and --once omit a repeated tag. DETAILS and filtering still
+    /// use the child's own label, even when its parent is in another home.
+    pub(super) fn row_surface(&self, index: usize) -> Option<&str> {
+        let own = self.surface(index)?;
+        let parent = self.parents[index].and_then(|p| self.surface(p));
+        (parent != Some(own)).then_some(own)
     }
 
     /// Ended sessions have no current row, PID, branch or model to search.
@@ -415,7 +423,7 @@ impl<'a> View<'a> {
     pub(super) fn owned(&self, index: usize) -> Owned<'a> {
         let agent = &self.s.agents[index];
         let host = self.host(agent.owner);
-        if self.parent_owner[index] == Some(agent.owner) {
+        if in_parent(&self.s.agents, &self.parents, index) {
             Owned::InParent
         } else if host.threads >= 2 {
             Owned::Hosted(agent.owner)
@@ -427,7 +435,7 @@ impl<'a> View<'a> {
     pub(super) fn counts(&self) -> Counts {
         let mut counts = Counts::default();
         for (index, agent) in self.s.agents.iter().enumerate() {
-            if self.is_root[index] {
+            if self.is_root(index) {
                 counts.agents += 1;
             } else {
                 counts.subagents += 1;
@@ -473,15 +481,17 @@ pub(super) fn matching_agent<'a>(
     at_ms: u64,
 ) -> Option<&'a Agent> {
     let agent = snapshot.agents.iter().find(|a| a.id == id)?;
-    matches_filter(agent, Shown::of(agent, at_ms), &Words::of(filter)).then_some(agent)
+    let words = Words::of(filter);
+    if words.none() {
+        return Some(agent);
+    }
+    let surface = surface_text(agent.surface.as_deref());
+    matches_filter(agent, Shown::of(agent, at_ms), &words, surface.as_deref()).then_some(agent)
 }
 
 /// Every term must belong to this agent. Keep both the recorded strings and
 /// the labels a user can copy from SURFACE, MODEL and LAST ACTIVITY.
-pub(super) fn matches_filter(agent: &Agent, shown: Shown, words: &Words) -> bool {
-    if words.none() {
-        return true;
-    }
+fn matches_filter(agent: &Agent, shown: Shown, words: &Words, surface: Option<&str>) -> bool {
     let labels = [
         agent.name.as_str(),
         agent.provider.label(),
@@ -502,7 +512,7 @@ pub(super) fn matches_filter(agent: &Agent, shown: Shown, words: &Words) -> bool
             "verified"
         },
         &agent.owner.pid.to_string(),
-        &surface_text(agent.surface.as_deref()).unwrap_or_default(),
+        surface.unwrap_or_default(),
         &agent
             .model
             .as_deref()
@@ -521,7 +531,7 @@ pub(super) fn matches_filter(agent: &Agent, shown: Shown, words: &Words) -> bool
 
 /// The words of a filter. They and what they are looked for in are compared as
 /// a line shows them, in lower case.
-pub(super) struct Words(Vec<String>);
+struct Words(Vec<String>);
 
 impl Words {
     fn of(filter: &str) -> Self {
@@ -529,7 +539,7 @@ impl Words {
         Self(filter.split_whitespace().map(str::to_owned).collect())
     }
 
-    pub(super) fn none(&self) -> bool {
+    fn none(&self) -> bool {
         self.0.is_empty()
     }
 

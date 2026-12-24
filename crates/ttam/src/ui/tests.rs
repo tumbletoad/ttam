@@ -21,7 +21,7 @@ use super::{
     terminal::{Input, KEPT_PANICS, KeptPanics, PanicGuard, title_text},
     text::{
         Align, age, bytes, clock, cut_middle, cut_path, draw_whole, fit, group_title, no_sessions,
-        out_tokens, seg, short_model, short_path, state_age, surface_tag, take_width,
+        out_tokens, seg, short_model, short_path, state_age, surface_text, take_width,
         take_width_end, tokens, tool_label, truncate, turn, tw, width_of, wrap,
     },
     theme::{Ground, Palette, Role, Theme, roles, web_theme_css},
