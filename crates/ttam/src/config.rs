@@ -743,7 +743,7 @@ pub fn edit_config_text(
         .is_some_and(|(first, _)| first.ends_with('\r'))
     {
         let windows = new.replace("\r\n", "\n").replace('\n', "\r\n");
-        if FileSettings::parse(&windows).is_ok_and(|same| same == values) {
+        if FileSettings::parse(&windows)? == values {
             return Ok((windows, values));
         }
     }
@@ -1432,6 +1432,10 @@ homes = { work = '~/.codex-synthetic' }
             let binary = Some(PathBuf::from(format!("/synthetic/one{within}two")));
             for value in [Some(SettingValue::Bool(true)), None] {
                 let (text, values) = edit_config_text(&text, "bell", value.as_ref()).unwrap();
+                if end == within {
+                    let lines = text.matches('\n').count();
+                    assert_eq!(lines, text.matches("\r\n").count(), "{text:?}");
+                }
                 for values in [FileSettings::parse(&text).unwrap(), values] {
                     assert_eq!(values.bell, value.is_some());
                     assert_eq!(values.queries[Provider::Claude].binary, binary);
@@ -1697,6 +1701,27 @@ homes = { work = '~/.codex-synthetic' }
                 save_setting(&path, "theme", Some(&SettingValue::Text("dark".into()))).unwrap_err();
             assert!(!format!("{error:#}").is_empty());
             assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+        }
+    }
+
+    #[test]
+    fn a_save_fills_the_file_to_its_limit_and_no_further() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        for end in ["\n", "\r\n"] {
+            let room = CONFIG_MAX_BYTES - format!("bell = true{end}").len();
+            let lines = format!("#{end}").repeat(room / (1 + end.len()));
+            let fits = format!("{}{lines}", "#".repeat(room - lines.len()));
+            fs::write(&path, &fits).unwrap();
+            let save = || save_setting(&path, "bell", Some(&SettingValue::Bool(true)));
+            let saved = save().unwrap();
+            assert_eq!(saved.text.len(), CONFIG_MAX_BYTES);
+            assert!(saved.text.split_inclusive('\n').all(|l| l.ends_with(end)));
+
+            let over = format!("#{fits}");
+            fs::write(&path, &over).unwrap();
+            assert!(save().is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), over);
         }
     }
 
