@@ -254,21 +254,26 @@ includes a collection that takes longer than ten seconds.
 
 Press `W` to see individual pauses in that hour, longest first. Two five-minute waits
 have separate lines even if the agent has gone back to work. `◆` means waiting for you and
-`‖` means the process was suspended. The list includes subagents and follows the AGENTS filter.
-Parents shown only for context stay out.
+`‖` means the process was suspended. The list includes subagents still in AGENTS and
+the [ended sessions](#projects) that TTAM keeps for the hour. `▼` marks an ended session.
+The AGENTS filter applies here too. For ended sessions it searches the name, provider,
+folder, repository and the label `▼ ended`. The filter searches parts of words, so `ended`
+also finds `suspended`. Use the `▼` mark to match ended sessions. Parents shown only for
+context stay out.
 
-Use ↑ and ↓ to pick a pause. When AGENTS fits above the list, it highlights that session.
-Press Enter to select the session, even if it has gone back to work. Esc keeps your previous
-selection. The marker follows the pause as the list changes and clears if the pause leaves
-the list. Without a marked pause, Enter leaves PAUSES open.
+Use ↑ and ↓ to pick a pause. For a live session, AGENTS highlights it when the table fits
+above the list. Press Enter to select it, even if it has gone back to work. Esc keeps your
+previous selection. The marker follows the pause as the list changes. It clears if the pause
+leaves the list or its session ends or returns. Enter stays in PAUSES on an ended session
+or without a pick.
 
 When space permits, PAUSES shows how long any of those sessions waited for you, and how much
 of that time had two or more waiting at once (`1+` and `2+` for short). If two sessions wait
 for ten minutes each and overlap for four, that makes sixteen minutes with someone waiting,
 four with both. Only recorded waits count. A suspended process adds no time to either figure.
 
-`peak` is the most sessions waiting at once. A question first seen at the last scan counts
-towards the peak even though its wait still reads `0s`. Where there is room, the bars run
+`peak` is the most sessions waiting at once. A question seen just once still counts
+at that scan, even if its wait reads `0s`. Where there is room, the bars run
 from an hour ago on the left to the last scan on the right. A bar covers one minute, or up
 to five in a narrower terminal. It shows the most sessions waiting at once in that interval.
 The baseline means no wait. A full bar reached the peak. Two waits in the same bar count
@@ -276,8 +281,9 @@ as two only if they overlap.
 In the browser, open PAUSES and point to a bar to see that minute’s count.
 
 TIME counts just the part in that hour. END says how long before the last scan the pause ended, or
-`open` if it was still in progress. A time with `?` marks the start of a gap in coverage. TTAM
-cannot tell when that pause ended. A wait seen again after the gap gets a separate line.
+`open` if it was still in progress. A time with `?` marks the start of a gap in coverage
+or the last scan that saw an ended session still waiting or suspended. TTAM stops counting there
+because it cannot tell when that pause ended. A wait after a gap gets a separate line.
 
 An agent can ask again before the next scan. If the provider dates both questions and
 the second began after TTAM last saw the first, TTAM counts a new wait. Only the time
@@ -331,7 +337,12 @@ repository, and a folder below another one has its own line.
 Projects start in order of time worked. Press Shift+Tab to see where sessions spent the most time
 waiting for you, even if they have since resumed. Tab cycles through WORKED, WROTE and WAITED.
 SHARE follows the column marked ↓. A project with 15 of the 30 minutes spent waiting has a 50%
-wait share. Press `P` or Esc to return.
+wait share.
+
+Pick a project with ↑ or ↓ and press Enter to see which sessions contributed. Each share is
+now of that project's total. Tab and Shift+Tab sort either list and keep the pick. Pick a
+session and press Enter to select it in AGENTS. This works only if the session is still
+there and matches the filter. Esc goes back to the project list. Press `P` to close either list.
 
 AGENTS says what the project's agents do now, as in [resources](#resources). The times and tokens
 are those of the [timeline](#timeline), and here a session that ended in the hour still counts, up
@@ -339,8 +350,10 @@ to when TTAM last saw it. `2 +1` in SESSIONS is two sessions and one that ended.
 ended, AGENTS says how long ago TTAM last saw one of them. TTAM keeps at most a hundred ended
 sessions: past that it drops those it saw longest ago.
 
-On the browser page PROJECTS says what all sessions did together, and `P` opens the list. A click on
-WORKED, WROTE or WAITED in its first line sorts it.
+On the browser page, press `P` to open PROJECTS. Click a project or pick one with ↑ or ↓ and
+press Enter. Do the same on a live session that matches the filter to go to its row. From
+that row, `P` returns to the list. WORKED, WROTE and WAITED sort either list. Click
+All projects or press Esc in the list to go back.
 
 ### Layout
 
@@ -369,7 +382,7 @@ an open confirmation takes the key.
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
 | `E` | all events, newest first. Tab switches between events and pauses |
 | `R` | processes by CPU or memory, Tab to switch |
-| `P` | [projects](#projects) by work, output or time waiting in the last hour, Tab or Shift+Tab to switch |
+| `P` | [projects](#projects) in the last hour. Tab or Shift+Tab to sort, ↑ or ↓ then Enter for sessions and again to select a match |
 | `C` | the current stalled read, if any, then all coverage notes, gaps first |
 | `U` | usage details |
 | `t` | show or hide the [timeline](#timeline): what each session did in the last hour |
@@ -964,9 +977,10 @@ The filter stands above the sessions, and `/` goes to it. It finds what the live
 finds. TIMELINE and PAUSES follow it, and the other panes stay about every session. Enter goes on
 to the matches, and Escape clears the filter before it hides DETAILS.
 
-A line of TIMELINE or PAUSES leads to its session, also when that is back at work. A click shows
-the session's DETAILS. The arrow keys go along the lines, and Enter goes to the session's row, with
-as much of DETAILS as has room below it; `t` or `W` then goes back to the line.
+A line of TIMELINE or PAUSES leads to its session, even when it is back at work. A click
+shows DETAILS. The arrow keys move between live sessions, and Enter goes to the session's row
+with as much of DETAILS as fits below it. `t` or `W` goes back to the line. An ended session
+in PAUSES has no link.
 
 A pass runs only while a visible page asks for one, at `--interval`: a hidden or closed tab asks
 nothing, and open pages share each pass. Ending a session is the page's one action: it cannot change

@@ -72,7 +72,7 @@ const STATUS = {
  * @param {(ms: number) => number} offsetMinutes The local time's offset from UTC at an instant.
  * @param {Selection} [selection]
  * @param {boolean} [still] Whether nothing moves on its own, as under reduced motion.
- * @param {{ timeline?: boolean, pauses?: boolean, projects?: boolean, resources?: boolean, order?: Partial<Orders>, filter?: string }} [asked] Which of these panes show more than their title, what the lists are sorted by, and the words that AGENTS is filtered by.
+ * @param {{ timeline?: boolean, pauses?: boolean, projects?: boolean, project?: string | null, resources?: boolean, order?: Partial<Orders>, filter?: string }} [asked] Which of these panes show more than their title, what the lists are sorted by, and the words that AGENTS is filtered by.
  * @returns {Text}
  */
 export function present(view, offsetMinutes, selection = NOTHING, still = false, asked = {}) {
@@ -105,7 +105,7 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
     events: collected ? { title: cardTitle("EVENTS", null), lines: eventLines(snapshot, setup.providers, now_ms), empty: snapshot.events.length === 0 ? seg("No starts or exits since TTAM opened.", "shade") : null } : null,
     timeline: timelinePane(pane.table, asked.timeline === true),
     pauses: pausesPane(pane.table, setup, asked.pauses === true),
-    projects: projectsPane(pane.table, setup.home, now_ms, asked.order?.projects, asked.projects === true),
+    projects: projectsPane(pane.table, setup.home, now_ms, asked.order?.projects, asked.projects === true, asked.projects ? asked.project : null),
     resources: collected ? resourcesPane(pane.table, setup.home, now_ms, asked.order?.resources, asked.resources === true) : null,
     helpers: collected && snapshot.helpers.length > 0 ? { title: cardTitle("HELPERS", "not counted as agents"), lines: helperLines(snapshot) } : null,
     coverage: collected ? { title: coverageTitle(snapshot), lines: coverageLines(snapshot, setup.providers, setup.interval_ms) } : null,

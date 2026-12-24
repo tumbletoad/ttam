@@ -8,15 +8,15 @@ import { PAGE } from "./selection.js";
 
 /** @type {readonly (readonly [string, string])[]} */
 const KEYS = [
-  ["↑ ↓", "go to the next or the previous session, or line of TIMELINE and PAUSES"],
+  ["↑ ↓", "go to the next or previous live session, also in TIMELINE and PAUSES"],
   ["PgUp PgDn", `go ${PAGE} sessions up or down`],
   ["Home End", "go to the first or the last session"],
   ["w", "go to the next session shown waiting, with its DETAILS; after the last one comes the first"],
-  ["Enter Space", "show or hide DETAILS of the session, as a click on its row does. On a line of TIMELINE or PAUSES go to its session, from which t or W goes back to the line"],
+  ["Enter Space", "show or hide DETAILS of the session, as a click on its row does. On a live line of TIMELINE or PAUSES go to its session, from which t or W goes back to the line"],
   ["/", "show the sessions that match words from their name, project, branch, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working"],
   ["t", "show or hide TIMELINE: what each session did in the last hour"],
-  ["W", "show or hide PAUSES: each time in the last hour that a session waited for you or was stopped"],
-  ["P", "show or hide PROJECTS: how long the sessions of each worked and waited in the last hour, and the tokens they wrote. WORKED, WROTE and WAITED in its first line sort it"],
+  ["W", "show or hide PAUSES for the last hour. ▼ marks an ended session"],
+  ["P", "show or hide PROJECTS. Click a project for its sessions or use ↑ and ↓ then Enter. Repeat on a matching live session to go to AGENTS. WORKED, WROTE and WAITED sort either list. Esc goes back"],
   ["R", "show or hide RESOURCES: what each host and helper uses. CPU and MEM in its first line sort it"],
   ["Esc", "clear the filter, then hide DETAILS; or hide TIMELINE, PAUSES, PROJECTS, RESOURCES or this help while you read it"],
   ["?", "show or hide this help"],

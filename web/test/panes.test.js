@@ -7,7 +7,7 @@ import { agentsPane } from "../agents.js";
 import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines } from "../cards.js";
 import { COLUMNS, pausesPane } from "../pauses.js";
 import { planPane } from "../plan.js";
-import { projectsPane } from "../projects.js";
+import { folderKey, projectsPane } from "../projects.js";
 import { resourcesPane } from "../resources.js";
 import { STRIPS, axis, timelinePane } from "../timeline.js";
 import { detailSections, detailsTitle } from "../details.js";
@@ -96,18 +96,26 @@ for (const at of CELLS.cases) {
     assert.deepEqual((said?.rows ?? []).map(({ cells }) => cells.map(whole)), expected.rows);
   });
 
-  test(`each line of TIMELINE and PAUSES leads to a row that can be chosen: ${at.name}`, () => {
+  test(`each live line of TIMELINE and PAUSES leads to a row that can be chosen: ${at.name}`, () => {
     const { pane, setup } = paneOf(at);
     const found = pane.rows.flatMap((row) => (row.kind === "agent" && row.found ? [row.row_id] : []));
     assert.deepEqual((timelinePane(pane.table)?.lines ?? []).flatMap(({ row_id }) => row_id ?? []), found);
-    for (const { row_id } of pausesPane(pane.table, setup)?.rows ?? []) assert.ok(found.includes(row_id), row_id);
+    for (const { row_id, cells } of pausesPane(pane.table, setup)?.rows ?? []) {
+      if (cells[4]?.[0]?.[0] === "ended") assert.equal(row_id, null);
+      else assert.ok(row_id !== null && found.includes(row_id), row_id ?? "missing session link");
+    }
   });
 
   test(`PROJECTS and RESOURCES say what the terminal's say: ${at.name}`, () => {
     const { setup, pane } = paneOf(at);
     const text = (/** @type {readonly import("../cells.js").Seg[]} */ segs) => segs.map(([said]) => said).join("");
+    const byProject = /** @type {const} */ (["worked", "wrote", "waited"]);
     const lists = [
-      ...(/** @type {const} */ (["worked", "wrote", "waited"])).map((order) => ({ order, expected: at.projects[order], pane: (/** @type {boolean} */ open) => projectsPane(pane.table, setup.home, at.now_ms, order, open) })),
+      ...byProject.map((order) => ({ order, expected: at.projects[order], pane: (/** @type {boolean} */ open) => projectsPane(pane.table, setup.home, at.now_ms, order, open) })),
+      ...(at.project_sessions ? byProject.map((order) => ({
+        order, expected: at.project_sessions[order],
+        pane: (/** @type {boolean} */ open) => projectsPane(pane.table, setup.home, at.now_ms, order, open, folderKey(at.project_sessions.folder)),
+      })) : []),
       ...(/** @type {const} */ (["cpu", "mem"])).map((order) => ({ order, expected: at.resources[order], pane: (/** @type {boolean} */ open) => resourcesPane(pane.table, setup.home, at.now_ms, order, open) })),
     ];
     for (const { order, expected, pane } of lists) {
@@ -150,6 +158,26 @@ test("TIMELINE spells out brief work and waits for screen readers", () => {
   const row = lines.find(({ strip, worked, waited }) => strip && worked[0] === "<1s" && waited[0] === "<1s");
   assert.match(row?.strip?.spoken ?? "", /working less than one second/);
   assert.match(row?.strip?.spoken ?? "", /waiting less than one second/);
+});
+
+test("ended PAUSES keep the last sighting in the peak and filter by the fields still known", () => {
+  const { snapshot, setup } = paneOf(CELLS.cases[0]);
+  const end = snapshot.captured_at_ms;
+  const last = end - 60_000;
+  const ended = snapshot.ended_sessions.map((session, i) => ({
+    ...session, name: i === 0 ? "Archive" : "Copy", project: "/work/report", worktree_of: "/src/calendar",
+    last_seen_ms: last, timeline: [{ activity: "waiting", since_ms: last }],
+  }));
+  assert.equal(ended.length, 2);
+  const closed = { ...snapshot, agents: [], ended_sessions: ended };
+  const show = (filter = "") => pausesPane(agentsPane(closed, setup, end, false, undefined, filter).table, setup);
+  const all = show();
+  assert.deepEqual(all?.minutes, [...Array(59).fill(0), 2]);
+  assert.match(all?.head.map(([text]) => text).join("") ?? "", /waiting 0s · two or more at once 0s · peak 2/);
+  const one = show("archiVE report Calendar ended");
+  assert.deepEqual(one?.rows.map(({ row_id, cells }) => [row_id, cells.slice(0, 5).map((parts) => parts.map(([text]) => text).join(""))]), [[null, ["0s", "◆ waiting", "1m?", "▼ Archive", "ended"]]]);
+  assert.deepEqual(show("▼")?.rows, all?.rows);
+  assert.equal(show("archive missing"), null);
 });
 
 test("PAUSES finds simultaneous waits at the edges of a minute and at the scan", () => {

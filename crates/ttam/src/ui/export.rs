@@ -561,6 +561,24 @@ pub fn scenarios() -> Vec<Scenario> {
                 .review(),
         );
     }
+    {
+        use ttam_core::model::{Activity::*, Stretch};
+        let mut closed = demo.clone();
+        let past = &mut closed.ended_sessions[0];
+        past.timeline = [(45, Waiting), (13, Working), (11, Suspended)]
+            .map(|(minutes, activity)| Stretch {
+                since_ms: now - minutes * 60_000,
+                activity,
+            })
+            .into();
+        out.push(
+            Scenario::new("dark-100x24-pauses-ended", closed, 100, 24).with(vec![
+                Step::Key(Char('W')),
+                Step::Key(Down),
+                Step::Key(Down),
+            ]),
+        );
+    }
     for (w, h) in [(32, 8), (60, 12)] {
         let pauses = "/ttam-ui"
             .chars()
@@ -647,7 +665,20 @@ pub fn scenarios() -> Vec<Scenario> {
                 .with(vec![Step::Key(Char('P'))])
                 .review(),
         );
+        let mut sessions =
+            Scenario::new(format!("dark-{w}x{h}-project-sessions"), demo.clone(), w, h).with(vec![
+                Step::Key(Char('P')),
+                Step::Key(Down),
+                Step::Key(Enter),
+            ]);
+        sessions.golden = w == 100;
+        out.push(sessions);
     }
+    out.push(
+        Scenario::new("dark-100x24-project-picked", demo.clone(), 100, 24)
+            .with(vec![Step::Key(Char('P')), Step::Key(Down)])
+            .review(),
+    );
     out.push(
         Scenario::new("dark-100x24-projects-wrote", demo.clone(), 100, 24)
             .with(vec![Step::Key(Char('P')), Step::Key(Tab)])

@@ -140,13 +140,13 @@ function page(change = () => {}) {
   const dom = createDom(/** @type {any} */ (doc), /** @type {any} */ (at));
   const setup = readSetup(SETUP);
   assert.ok(setup.ok);
-  /** @param {number} now @param {number} [generation] @param {import("../selection.js").Selection} [selection] @param {ReadonlySet<string>} [open] */
-  const show = (now, generation = 1, selection = NOTHING, open = new Set(), order = {}) => {
+  /** @param {number} now @param {number} [generation] @param {import("../selection.js").Selection} [selection] @param {ReadonlySet<string>} [open] @param {Partial<import("../view.js").Orders>} [order] @param {string | null} [project] */
+  const show = (now, generation = 1, selection = NOTHING, open = new Set(), order = {}, project = null) => {
     const body = JSON.parse(snapshotBody({ captured_at_ms: START_MS, generation }));
     change(body.snapshot);
     const line = readSnapshotAnswer(JSON.stringify(body));
     assert.ok(line.ok);
-    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection, false, { timeline: true, pauses: true, resources: true, projects: true, order: { projects: "worked", resources: "cpu", ...order } }), selection, open);
+    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection, false, { timeline: true, pauses: true, resources: true, projects: true, project, order: { projects: "worked", resources: "cpu", ...order } }), selection, open);
   };
   const blank = () => dom.render(present({ state: "connecting", line: null, setup: setup.value, now_ms: START_MS }, () => 0), NOTHING);
   return { log, at: /** @type {Record<string, Element>} */ (at), show, blank, dom, setup: setup.value };
@@ -705,6 +705,30 @@ test("Tab stops at the first line of TIMELINE that leads to a session", () => {
   assert.deepEqual(buttons.map((button) => button.attributes["tabindex"]), Array.from({ length: 17 }, (_, index) => (index === 0 ? "0" : "-1")));
 });
 
+test("PAUSES keeps ended sessions readable and gives the first live one the tab stop", () => {
+  let closed = false;
+  const { at, show } = page((snapshot) => {
+    const past = snapshot.ended_sessions[0];
+    past.name = "Review notes";
+    past.timeline = [{ activity: "waiting", since_ms: START_MS - 60 * 60_000 }];
+    if (closed) snapshot.agents = [];
+    else snapshot.agents = snapshot.agents.filter((/** @type {any} */ agent) => agent.activity !== "suspended");
+  });
+  show(START_MS);
+  const [, past, current] = at.pauses.children;
+  assert.equal(past?.children[3]?.textContent, "▼ Review notes");
+  assert.equal(past?.children[3]?.attributes["aria-label"], "Ended session Review notes");
+  assert.equal(past?.children[4]?.textContent, "ended");
+  assert.equal(past?.children[6]?.textContent, "—");
+  assert.equal(past?.children[3]?.children.some((part) => part.tag === "button"), false);
+  assert.equal(current?.children[3]?.children[0]?.attributes["tabindex"], "0");
+  closed = true;
+  show(START_MS, 2);
+  assert.equal(at.pausesPane.hidden, false);
+  assert.equal(at.pauses.children.length, 2);
+  assert.equal(at.pauses.children[1], past);
+});
+
 test("PAUSES names its columns and each pause's agent, and an answer keeps the lines that say the same", () => {
   const { at, show } = page();
   show(START_MS);
@@ -755,7 +779,7 @@ test("PROJECTS sorts by each of its three amounts, and a folder's title says it 
   assert.deepEqual(heads(), ["WORKED↓ worked descending", "WORK SHARE", "WROTE wrote", "WAITED waited", ...rest]);
   const folders = () => at.projects.children.slice(1).map((row) => row.children.at(-1));
   const long = folders()[4];
-  assert.deepEqual([long?.textContent, long?.title, long?.attributes["scope"], long?.children[0]?.className], [...Array(2).fill("~/Dev/Bookstore/docs/sdk/reference"), "row", "path"]);
+  assert.deepEqual([long?.textContent, long?.title, long?.attributes["scope"], long?.children[0]?.className], [...Array(2).fill("~/Dev/Bookstore/docs/sdk/reference"), "row", "path leads"]);
   assert.equal(folders().at(-1)?.textContent, "~/notes");
   show(START_MS, 2, NOTHING, new Set(), { projects: "wrote" });
   assert.deepEqual(heads(), ["WORKED worked", "WROTE↓ wrote descending", "WROTE SHARE", "WAITED waited", ...rest]);
@@ -763,6 +787,50 @@ test("PROJECTS sorts by each of its three amounts, and a folder's title says it 
   assert.equal(folders().at(-1)?.textContent, "~/Dev/release");
   show(START_MS, 2, NOTHING, new Set(), { projects: "waited" });
   assert.deepEqual(heads(), ["WORKED worked", "WROTE wrote", "WAITED↓ waited descending", "WAIT SHARE", ...rest]);
+});
+
+test("PROJECTS opens the sessions of a folder and returns to the overview when it leaves", () => {
+  let gone = false;
+  const { at, show } = page((snapshot) => {
+    if (!gone) return;
+    for (const list of [snapshot.agents, snapshot.ended_sessions]) {
+      for (const session of list) {
+        session.project = "/other";
+        session.worktree_of = null;
+      }
+    }
+  });
+  show(START_MS);
+  const buttons = at.projects.children.slice(1).map((row) => row.children.at(-1)?.children[0]);
+  assert.ok(buttons.every((button, index) => button?.tag === "button" && button.attributes["tabindex"] === (index === 0 ? "0" : "-1")));
+  const folder = buttons[0]?.dataset["folder"];
+  assert.ok(folder && buttons[0]?.attributes["aria-label"]?.includes("atlas"));
+  assert.doesNotMatch(buttons[0]?.id ?? "", /\s/);
+  const open = (/** @type {number} */ generation) => show(START_MS, generation, NOTHING, new Set(), {}, folder);
+  open(2);
+  const [caption, head, live, ended] = at.projects.children;
+  assert.equal(caption?.tag, "caption");
+  assert.equal(caption?.children[0]?.textContent, "‹ All projects");
+  assert.ok(caption?.textContent.endsWith("~/Projects/atlas"));
+  assert.equal(at.projectsHead.textContent, "worked 53m · waited 0 · wrote 8.6k");
+  assert.equal(head?.children.at(-1)?.textContent, "SESSION");
+  assert.equal(live?.children[0]?.textContent, "38m");
+  assert.equal(ended?.children[0]?.textContent, "15m");
+  assert.equal(ended?.children.at(-1)?.children[0]?.children[0]?.textContent, "ended ");
+  assert.equal(live?.children.at(-1)?.title, "Port the tile cache to Rust");
+  const link = live?.children.at(-1)?.children[0];
+  assert.equal(link?.tag, "button");
+  assert.ok(link?.dataset["row"]);
+  assert.doesNotMatch(link.id, /\s/);
+  assert.equal(link.attributes["tabindex"], "0");
+  assert.equal(ended?.children.at(-1)?.children[0]?.tag, "span");
+  open(3);
+  assert.deepEqual(at.projects.children, [caption, head, live, ended]);
+  gone = true;
+  open(4);
+  assert.equal(at.projects.children.length, 2);
+  assert.equal(at.projects.children[0]?.children.at(-1)?.textContent, "PROJECT");
+  assert.equal(at.projects.children[1]?.children.at(-1)?.textContent, "/other");
 });
 
 test("RESOURCES names its columns, says which one sorts it, and keeps the lines that say the same", () => {
