@@ -1738,7 +1738,7 @@
     {
       "severity": "warning",
       "source": "codex:codex-work",
-      "message": "Codex has no turn on record for a live session, so TTAM cannot tell if it is working."
+      "message": "TTAM cannot tell if a session is working: Codex has no turn on record for it."
     },
     {
       "severity": "info",
