@@ -193,40 +193,47 @@ impl Memory for ProcessMemory<'_> {
     }
 }
 
-/// The environment block, copied while the process may change it. A copy
-/// counts only when two copies agree and the parameter and environment
-/// pointers are the same before and after them, so a block that was replaced
-/// or edited in place during the copy is never taken. After
+/// What `copy` reads of a process that may change it meanwhile. A copy counts
+/// only when two copies agree and `place` finds it in the same place before and
+/// after them. Edits in place that both copies read alike go unseen. After
 /// [`STABLE_ATTEMPTS`] changing copies it is an error: unknown for now, and
 /// read again at the next scan.
-fn stable_block(memory: &impl Memory, peb: usize) -> io::Result<Vec<u16>> {
+fn stable<P: PartialEq>(
+    what: &str,
+    place: impl Fn() -> io::Result<P>,
+    copy: impl Fn(&P) -> io::Result<Vec<u16>>,
+) -> io::Result<Vec<u16>> {
     for _ in 0..STABLE_ATTEMPTS {
-        let pointers = |memory: &dyn Memory| -> io::Result<(usize, usize)> {
-            let parameters = read_pointer(memory, peb, PROCESS_PARAMETERS)?;
-            Ok((parameters, read_pointer(memory, parameters, ENVIRONMENT)?))
-        };
-        let before = pointers(memory)?;
-        let first = copy_block(memory, before.1);
-        let second = copy_block(memory, before.1);
-        if pointers(memory)? != before {
+        let before = place()?;
+        let copies = (copy(&before), copy(&before));
+        if place()? != before {
             continue;
         }
-        match (first, second) {
+        match copies {
             (Ok(first), Ok(second)) if first == second => return Ok(first),
-            (Ok(_), Ok(_)) => continue,
-            // The same block, unreadable or too large both times.
+            // The same place, unreadable or too large both times.
             (Err(error), Err(_)) => return Err(error),
-            _ => continue,
+            _ => {}
         }
     }
-    Err(io::Error::other(
-        "environment block kept changing while it was read",
-    ))
+    let error = format!("{what} kept changing while it was read");
+    Err(io::Error::other(error))
+}
+
+/// The environment block, found by the parameter and environment pointers.
+fn stable_block(memory: &impl Memory, peb: usize) -> io::Result<Vec<u16>> {
+    let place = || {
+        let parameters = read_pointer(memory, peb, PROCESS_PARAMETERS)?;
+        Ok((parameters, read_pointer(memory, parameters, ENVIRONMENT)?))
+    };
+    stable("environment block", place, |&(_, start)| {
+        copy_block(memory, start)
+    })
 }
 
 /// The block at `start` up to its terminator, at most [`ENVIRONMENT_MAX`]
 /// bytes, one page at a time.
-fn copy_block(memory: &(impl Memory + ?Sized), start: usize) -> io::Result<Vec<u16>> {
+fn copy_block(memory: &impl Memory, start: usize) -> io::Result<Vec<u16>> {
     if !start.is_multiple_of(2) {
         return Err(io::Error::other("environment block is misaligned"));
     }
@@ -256,7 +263,7 @@ fn copy_block(memory: &(impl Memory + ?Sized), start: usize) -> io::Result<Vec<u
 }
 
 /// A pointer-sized value at `base + offset` in the process's memory.
-fn read_pointer(memory: &(impl Memory + ?Sized), base: usize, offset: usize) -> io::Result<usize> {
+fn read_pointer(memory: &impl Memory, base: usize, offset: usize) -> io::Result<usize> {
     if base == 0 {
         return Err(io::Error::other("null process structure"));
     }
@@ -268,12 +275,10 @@ fn read_pointer(memory: &(impl Memory + ?Sized), base: usize, offset: usize) -> 
     Ok(usize::from_ne_bytes(bytes))
 }
 
-/// The working directory, copied while the process may change it, as
-/// [`stable_block`] copies the environment: a copy counts only when two
-/// copies agree and the parameter pointer and the path's length and buffer
-/// are the same before and after them.
+/// The working directory, found by the parameter pointer and the path's length
+/// and buffer.
 fn stable_directory(memory: &impl Memory, peb: usize) -> io::Result<Vec<u16>> {
-    let header = |memory: &dyn Memory| -> io::Result<(usize, u16, usize)> {
+    let place = || {
         let parameters = read_pointer(memory, peb, PROCESS_PARAMETERS)?;
         let mut length = [0u8; 2];
         let at = parameters
@@ -283,28 +288,14 @@ fn stable_directory(memory: &impl Memory, peb: usize) -> io::Result<Vec<u16>> {
         let buffer = read_pointer(memory, parameters, DIRECTORY_BUFFER)?;
         Ok((parameters, u16::from_ne_bytes(length), buffer))
     };
-    for _ in 0..STABLE_ATTEMPTS {
-        let before = header(memory)?;
-        let first = copy_path(memory, before.1, before.2);
-        let second = copy_path(memory, before.1, before.2);
-        if header(memory)? != before {
-            continue;
-        }
-        match (first, second) {
-            (Ok(first), Ok(second)) if first == second => return Ok(first),
-            (Ok(_), Ok(_)) => continue,
-            (Err(error), Err(_)) => return Err(error),
-            _ => continue,
-        }
-    }
-    Err(io::Error::other(
-        "working directory kept changing while it was read",
-    ))
+    stable("working directory", place, |&(_, length, at)| {
+        copy_path(memory, length, at)
+    })
 }
 
 /// The `length` bytes of a counted path at `at`. A path that is empty, of
 /// an odd number of bytes or with a NUL inside is not a whole path.
-fn copy_path(memory: &(impl Memory + ?Sized), length: u16, at: usize) -> io::Result<Vec<u16>> {
+fn copy_path(memory: &impl Memory, length: u16, at: usize) -> io::Result<Vec<u16>> {
     if length == 0 || !length.is_multiple_of(2) || at == 0 || !at.is_multiple_of(2) {
         return Err(io::Error::other("working directory is not whole"));
     }
@@ -1389,8 +1380,9 @@ mod tests {
         ] {
             let memory = FakeMemory::new(|_, _| {});
             directory(&memory, 0x8000, &path, length);
-            let error = stable_directory(&memory, PEB).unwrap_err();
-            assert!(error.to_string().contains("working directory"), "{error}");
+            let error = stable_directory(&memory, PEB).unwrap_err().to_string();
+            assert!(error.contains("working directory"), "{error}");
+            assert!(!error.contains("kept changing"), "{error}");
         }
     }
 
