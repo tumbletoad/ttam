@@ -398,6 +398,52 @@ fn a_long_path_loses_its_middle_and_keeps_the_file_name() {
 }
 
 #[test]
+fn a_cluster_wider_than_the_field_does_not_hide_the_rest_of_a_path() {
+    let path = format!("/demo/ {}क /tail", "क्".repeat(16));
+    let mut state = opened();
+    select(&mut state, "claude.binary");
+    press(&mut state, Enter);
+    typed(&mut state, &path);
+    for h in [5, 9, 12, 20] {
+        let page = render(&mut state, 20, h);
+        let (_, after) = page.split_once("/tail").expect("path ending");
+        assert!(page.contains('…'), "{page}");
+        assert!(after.trim_start().starts_with('▏'), "{page}");
+    }
+    assert_eq!(state.settings.edit, Edit::Path(path.clone()));
+    let mut file = file_page(std::path::Path::new(&path));
+    let page = render(&mut file, 20, 20);
+    assert!(page.contains("/tail"), "{page}");
+}
+
+#[test]
+fn homes_keep_spaces_in_wrapped_paths() {
+    let mut state = opened();
+    state.settings.values.homes[Provider::Claude].push((
+        "work".into(),
+        "/srv/one  two/a long folder  name/claude-home".into(),
+    ));
+    select(&mut state, "claude.homes");
+    let page = render(&mut state, 60, 24);
+    assert!(page.contains("work = /srv/one  two"), "{page}");
+}
+
+#[test]
+fn a_path_in_progress_gets_the_file_line_when_that_makes_it_fit() {
+    let mut state = opened();
+    select(&mut state, "claude.binary");
+    press(&mut state, Enter);
+    let path = format!("/opt/{}tail", "a".repeat(85));
+    typed(&mut state, &path);
+    let page = render(&mut state, 94, 8);
+    assert!(page.contains("/opt/") && page.contains("tail▏"), "{page}");
+    assert!(
+        !page.contains('…') && page.contains("Enter accept"),
+        "{page}"
+    );
+}
+
+#[test]
 fn the_file_line_preserves_spaces_and_cleans_controls_before_wrapping() {
     let path = std::path::Path::new("one  two/bi\u{200e}n\tfile.toml");
     let mut state = file_page(path);
@@ -427,6 +473,8 @@ fn a_short_page_keeps_the_path_key_and_the_end_being_edited() {
         assert!(page.contains("claude.binary"), "{page}");
         assert!(page.contains('…') && page.contains("/tool▏"), "{page}");
     }
+    let hints = render(&mut state, 40, 7);
+    assert!(hints.contains("Backspace"), "{hints}");
     press(&mut state, Backspace);
     let small = render(&mut state, 40, 8);
     assert!(small.contains("one  two/too▏"), "{small}");

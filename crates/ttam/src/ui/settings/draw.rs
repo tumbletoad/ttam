@@ -13,12 +13,13 @@ use crate::ui::{
     state::UiState,
     table::{Window, scroll_note},
     text::{
-        Align, Seg, clean, fit, put, put_line, seg, take_width, take_width_end, truncate, tw,
+        Align, Seg, clean, fit, gw, put, put_line, seg, take_width, take_width_end, truncate, tw,
         width_of, wrap, wrap_words,
     },
     theme::{Role, Theme},
 };
 use ratatui::{buffer::Buffer, layout::Rect, style::Style, text::Line, widgets::Widget};
+use unicode_segmentation::UnicodeSegmentation;
 
 const INDENT: usize = 6;
 
@@ -62,12 +63,20 @@ fn hint_lines(pairs: &[(&str, String)], width: usize, t: Theme, max: usize) -> V
 /// loses its middle, so the file name at its end stays.
 pub(super) fn path_parts(path: &str, width: usize, max: usize) -> Vec<String> {
     let max = max.max(1);
-    let parts = wrap_words(std::iter::once(path), width);
+    // A single cluster can exceed the whole row. Mark just that omission
+    // before wrapping so it cannot hide the rest of the path.
+    let drawable: String = path
+        .graphemes(true)
+        .map(|g| if gw(g) > width { "…" } else { g })
+        .collect();
+    let path = drawable.as_str();
+    let mut parts = wrap_words(std::iter::once(path), width);
     if parts.len() <= max || width < 2 {
-        return parts.into_iter().take(max).collect();
+        parts.truncate(max);
+        return parts;
     }
     // A wide character can leave a cell unused at a line break. Fit from
-    // the end so we never lose the last character or the typing cursor.
+    // the end so that the last line keeps the file name or typing cursor.
     let mut lines = Vec::with_capacity(max);
     let mut rest = path;
     for _ in 1..max {
@@ -323,8 +332,8 @@ impl SettingsPage {
                 lines.push(Line::from(fit(head, width, Align::Left)));
             } else {
                 lines.push(Line::from(fit(head, width, Align::Left)));
-                let parts = if matches!(def.kind, Kind::Path) {
-                    wrap_words(std::iter::once(value_text.as_str()), rest)
+                let parts = if matches!(def.kind, Kind::Path | Kind::ReadOnly) {
+                    path_parts(&value_text, rest, usize::MAX)
                 } else {
                     wrap(&value_text, rest)
                 };
@@ -496,7 +505,6 @@ pub(in crate::ui) fn draw_settings(
         " "
     };
     title.push(seg(format!("{gap}{heading}"), t.s(Role::Dim)));
-    let top: Vec<Line> = path.into_iter().chain(notes).collect();
     let mut bottom_lines = Vec::new();
     if rule {
         bottom_lines.push(Line::from(fit(
@@ -509,6 +517,10 @@ pub(in crate::ui) fn draw_settings(
     let needs_action = hints.is_empty() && !page.saving();
     bottom_lines.extend(hints);
     let bottom = bottom_lines.len();
+    if matches!(page.edit, Edit::Path(_)) && path.len() + field.len() + bottom > height {
+        path.clear();
+    }
+    let top: Vec<Line> = path.into_iter().chain(notes).collect();
     let list_h = height.saturating_sub(top.len() + bottom);
     if field.len() > list_h
         && list_h >= 2
