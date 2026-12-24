@@ -470,7 +470,8 @@ fn a_cut_record_after_the_opening_does_not_hide_new_output() {
     append(&path, &filler(3000, 60_000));
     append(&path, &filler(3000, 10_000));
     append(&path, &filler(6000, 4000));
-    let mut startup = history_budget(0);
+    let mut startup = roomy_startup();
+    startup.history.remaining = 0;
     let mut budget = Budget {
         remaining: 512,
         ..Budget::default()
@@ -488,13 +489,19 @@ fn a_small_first_read_can_defer_the_date_without_counting_a_copy() {
         let f = Fixture::new();
         f.native("child", None, 2000, false);
         let path = f.session.join("subagents/agent-child.jsonl");
-        append(
-            &path,
-            &(filler(3000, 70_000) + &filler(6000, 4000) + suffix),
-        );
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        write!(
+            file,
+            "{}{}{suffix}",
+            filler(3000, 70_000),
+            filler(6000, 4000)
+        )
+        .unwrap();
+        drop(file);
         let mut stream = Stream::new(StreamKind::Transcript);
         let mut out = ProviderResult::default();
-        let mut startup = history_budget(0);
+        let mut startup = roomy_startup();
+        startup.history.remaining = 0;
         let mut budget = Budget {
             remaining: 512,
             ..Budget::default()
@@ -827,7 +834,7 @@ fn huge_first_root_does_not_starve_second_root_or_child_metadata() {
         STARTUP_BYTES - collector.startup.headers.remaining < 1024,
         "only small child identity headers use the identity allowance"
     );
-    assert_eq!(collector.startup.children.remaining, STARTUP_BYTES);
+    assert_eq!(collector.startup.history.remaining, STARTUP_BYTES);
 }
 
 #[test]
@@ -846,7 +853,7 @@ fn eight_and_half_mib_child_header_streams_identity_at_end_without_retaining_con
     assert_eq!(stream.state.first_at, Some(2000));
     assert_eq!(stream.data().usage.input_tokens, Some(75));
     assert!(STARTUP_BYTES - startup.headers.remaining < 9 * 1024 * 1024);
-    assert!(STARTUP_BYTES - startup.children.remaining <= BOOTSTRAP_SEARCH_BYTES as usize);
+    assert_eq!(startup.history.remaining, STARTUP_BYTES);
     assert!(CYCLE_BYTES - budget.remaining <= RECENT_BYTES);
     assert!(stream.partial.is_empty());
     assert!(stream.partial.capacity() <= MAX_RECORD);

@@ -63,15 +63,12 @@ impl Budget {
 }
 
 /// Recovering context from older transcript records must not prevent
-/// verification of another session's children, and the older records of
-/// children not that of a session, which is read after them. Each allowance
-/// covers all streams in the home for this pass.
+/// verification of another session's children. Each allowance covers
+/// all streams in the home for this pass.
 #[derive(Default)]
 pub(super) struct StartupBudget {
     pub(super) headers: Allowance,
     pub(super) history: Allowance,
-    /// The older records of the children's transcripts.
-    pub(super) children: Allowance,
 }
 
 pub(super) struct Allowance {

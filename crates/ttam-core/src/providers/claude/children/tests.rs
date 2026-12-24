@@ -396,30 +396,19 @@ fn a_large_record_shows_that_a_subagent_was_sent_on() {
 }
 
 #[test]
-fn older_records_written_again_do_not_hide_that_a_subagent_was_sent_on() {
+fn records_written_again_after_a_compaction_do_not_hide_that_a_subagent_was_sent_on() {
     for len in [RECENT_BYTES / 8, 2 * RECENT_BYTES] {
-        for (looked, compacted) in [(false, false), (true, false), (false, true), (true, true)] {
-            let s = Resumed::new("sent");
-            let mut kept = ClaudeCollector::new();
-            s.write("sent", message(SESSION, "sent", 3500, 9));
-            assert_eq!(s.rows_of(&mut kept), ["sent 3000 3500 Unknown"]);
-            s.write("sent", message(SESSION, "sent", LATELY, 9));
-            let working = [format!("sent 3000 {LATELY} Working")];
-            if looked {
-                assert_eq!(s.rows_of(&mut kept), working);
+        let s = Resumed::new("sent");
+        let mut kept = ClaudeCollector::new();
+        for (at, activity) in [(3500, "Unknown"), (LATELY, "Working")] {
+            s.write("sent", json!({"type":"system","subtype":"compact_boundary",
+                "sessionId":SESSION,"agentId":"sent","timestamp":at,"compactMetadata":{"postTokens":11}}));
+            for old in 2200..2212 {
+                s.write("sent", call(SESSION, "sent", old, "Read", len));
             }
-            for at in 2200..2212 {
-                s.write("sent", call(SESSION, "sent", at, "Read", len));
-                if compacted && at == 2205 {
-                    s.write(
-                        "sent",
-                        json!({"type":"system","subtype":"compact_boundary","sessionId":SESSION,
-                            "agentId":"sent","timestamp":at,"compactMetadata":{"postTokens":11}}),
-                    );
-                }
-            }
-            assert_eq!(s.rows_of(&mut kept), working, "{len} {looked} {compacted}");
-            assert_eq!(s.rows(), working, "{len} {compacted}");
+            let sent = [format!("sent 3000 {at} {activity}")];
+            assert_eq!(s.rows_of(&mut kept), sent, "{len}");
+            assert_eq!(s.rows(), sent, "{len}");
         }
     }
 }
@@ -465,30 +454,20 @@ fn many_subagents_sent_on_with_large_records_all_show() {
 }
 
 #[test]
-fn the_search_for_subagents_is_limited_and_leaves_the_session_its_own() {
+fn a_long_history_of_many_subagents_hides_nothing_of_them_at_the_first_look() {
     let s = Resumed::new("c0");
-    let ids: Vec<String> = (0..7).map(|n| format!("c{n}")).collect();
+    let ids: Vec<String> = (0..20).map(|n| format!("c{n}")).collect();
     for id in &ids {
         s.0.native(id, None, 2000, false);
-        s.write(id, message(SESSION, id, LATELY, 9));
-        for at in 2100..2104 {
-            s.write(id, message(SESSION, id, at, 900_000));
-        }
-        s.write(id, call(SESSION, id, 2300, "Read", 9));
+        s.write(id, message(SESSION, id, 2100, 1024 * 1024));
+        s.write(id, call(SESSION, id, LATELY, "Read", 9));
     }
-    let root = assistant("root", 100) + &filler(3100, 2 * RECENT_BYTES);
-    fs::write(s.0.project.join(format!("{SESSION}.jsonl")), root).unwrap();
-    let mut kept = ClaudeCollector::new();
-    let processes = std::slice::from_ref(&s.0.process);
-    let first = kept.collect_with(&s.0.home, processes, &[], RESUMED_NOW);
-    let shown = first.agents.iter().filter(|a| a.child_id.is_some()).count();
-    assert!(shown < ids.len(), "{shown}");
-    let session = first.agents.iter().find(|a| a.child_id.is_none()).unwrap();
-    assert_eq!(session.usage.context_tokens, Some(180));
-    assert!(
-        (0..20).any(|_| s.rows_of(&mut kept).len() == ids.len()),
-        "each is found in a later pass"
-    );
+    let agents = s.agents_of(&mut ClaudeCollector::new());
+    assert_eq!(agents.len(), ids.len());
+    for agent in agents {
+        assert_eq!(agent.last_activity_ms, Some(LATELY));
+        assert_eq!(agent.usage.context_tokens, Some(37));
+    }
 }
 
 #[test]

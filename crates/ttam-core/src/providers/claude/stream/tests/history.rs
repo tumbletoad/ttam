@@ -121,7 +121,7 @@ fn an_unfinished_search_never_exports_the_model_it_found() {
         let mut short = history_budget(160 * 1024);
         stream.update_scoped(&path, &mut small_share(), &mut short, &mut out);
         assert!(stream.bootstrap_from.is_some(), "the search was deferred");
-        assert_eq!(short.history.remaining.min(short.children.remaining), 0);
+        assert_eq!(short.history.remaining, 0);
         let pending = stream.data();
         assert_eq!(pending.model, None);
         assert_eq!(pending.effort, None);
@@ -431,7 +431,6 @@ fn a_deferred_cold_search_withholds_replayed_context_until_the_retry() {
         let mut out = ProviderResult::default();
         let mut expired = roomy_startup();
         expired.history.time = Duration::ZERO;
-        expired.children.time = Duration::ZERO;
         stream.update_scoped(&path, &mut small_share(), &mut expired, &mut out);
         assert_eq!(stream.data().usage.context_tokens, None);
         assert!(
@@ -539,6 +538,32 @@ fn a_partial_final_write_does_not_hide_the_last_complete_reading() {
         f.collect(&mut collector).agents[0].usage.context_tokens,
         Some(201)
     );
+}
+
+#[test]
+fn a_sidechain_record_in_skipped_history_is_no_time_of_its_session() {
+    for skipped in [boundary(9_940_000, 991), sized_call("side", 990, 9_940_000)] {
+        let f = Fixture::new();
+        let mut sidechain: serde_json::Value = serde_json::from_str(&skipped).unwrap();
+        sidechain["isSidechain"] = json!(true);
+        let records = [
+            format!("{sidechain}\n"),
+            filler(2200, 40 * 1024),
+            filler(2300, 40 * 1024),
+            sized_call("old1", 100, 2000),
+        ];
+        let path = transcript(&f, &records);
+        let mut collector = ClaudeCollector::new();
+        for _ in 0..2 {
+            let root = f.collect(&mut collector).agents[0].clone();
+            assert_eq!(root.last_activity_ms, Some(2300));
+        }
+        append(&path, &sized_call("own1", 111, 3000));
+        let root = f.collect(&mut collector).agents[0].clone();
+        assert_eq!(root.last_activity_ms, Some(3000));
+        assert_eq!(root.usage.context_tokens, Some(112));
+        assert_eq!(root.usage.output_since_start, Some(1));
+    }
 }
 
 #[test]

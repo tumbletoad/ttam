@@ -257,16 +257,12 @@ pub(super) fn header_line() -> String {
 pub(super) fn history_budget(bytes: usize) -> StartupBudget {
     let mut budget = roomy_startup();
     budget.history.remaining = bytes;
-    budget.children.remaining = bytes;
     budget
 }
 
 impl StartupBudget {
     pub(super) fn bytes_read(&self) -> usize {
-        [&self.headers, &self.history, &self.children]
-            .map(|allowance| STARTUP_BYTES - allowance.remaining)
-            .iter()
-            .sum()
+        (STARTUP_BYTES - self.headers.remaining) + (STARTUP_BYTES - self.history.remaining)
     }
 }
 
@@ -274,7 +270,6 @@ pub(super) fn roomy_startup() -> StartupBudget {
     let mut budget = StartupBudget::default();
     budget.headers.time = BYTE_TEST_DEADLINE;
     budget.history.time = BYTE_TEST_DEADLINE;
-    budget.children.time = BYTE_TEST_DEADLINE;
     budget
 }
 

@@ -508,6 +508,7 @@ struct Marks {
 /// until the search completes.
 #[derive(Default)]
 struct Staged {
+    /// Of a child's transcript only.
     last_at: Option<u64>,
     context: Option<Reading>,
     model: Option<StagedModel>,
@@ -894,10 +895,6 @@ impl Stream {
             return;
         }
         let len = meta.len();
-        let history = match self.kind {
-            StreamKind::Transcript => &mut startup.children,
-            _ => &mut startup.history,
-        };
         if !matches!(self.kind, StreamKind::Journal) {
             let share = budget.remaining;
             let opening = matches!(self.kind, StreamKind::Transcript) && self.offset < baseline_end;
@@ -923,7 +920,7 @@ impl Stream {
                 self.offset
             };
             if self.offset < through {
-                history.spend(|read| {
+                startup.history.spend(|read| {
                     let until = Some(read.deadline);
                     self.read_lines(&mut file, through, &mut read.remaining, until, out);
                 });
@@ -954,7 +951,9 @@ impl Stream {
         if self.offset == meta.len()
             && !self.jump_skip
             && let Some(from) = self.bootstrap_from
-            && history.spend(|budget| self.bootstrap_search(&mut file, from, budget, out))
+            && startup
+                .history
+                .spend(|budget| self.bootstrap_search(&mut file, from, budget, out))
         {
             self.bootstrap_from = None;
         }
@@ -1049,9 +1048,10 @@ impl Stream {
     /// search for context ends at the first compaction boundary, because
     /// everything before a boundary is older than it; the search for a model
     /// ends at one newer than the marked model. In a child's transcript it
-    /// also looks for the newest time, which any record can have, and so to
-    /// its end. What it finds counts only once it completes. An interrupted
-    /// or deferred search retries from the start on the next cycle.
+    /// also finds when the child was last at work: the newest time of the
+    /// first dated record it meets and of the calls and compactions behind
+    /// that. What it finds counts only once it completes. An interrupted or
+    /// deferred search retries from the start on the next cycle.
     fn bootstrap_search(
         &mut self,
         file: &mut (impl Read + Seek),
@@ -1062,23 +1062,19 @@ impl Stream {
         let mut need_model = !self.model_current();
         let has_context = self.current_context().is_some();
         let mut found_context = has_context && self.sampled_boundary();
-        let times = matches!(self.kind, StreamKind::Transcript);
-        if found_context && !need_model && !times {
+        if found_context && !need_model {
             return true;
         }
         let mut floor = before.saturating_sub(BOOTSTRAP_SEARCH_BYTES);
-        let sampled = !need_model && has_context;
-        if sampled {
-            // Include the newline before the first skipped record.
-            floor = floor.max(self.skip_covers.saturating_sub(1));
-        }
         // A complete sample only needs a marker check, not older calls.
         // Share the history deadline, but reserve the decoder's byte budget
         // for samples missing a reading. Otherwise four ordinary long logs
         // can leave every later session without context in a one-shot.
-        let boundary_only = sampled && !times;
+        let boundary_only = !need_model && has_context;
         let mut check;
         let budget = if boundary_only {
+            // Include the newline before the first skipped record.
+            floor = floor.max(self.skip_covers.saturating_sub(1));
             check = TimedRead {
                 remaining: BOOTSTRAP_SEARCH_BYTES as usize,
                 deadline: budget.deadline,
@@ -1087,6 +1083,9 @@ impl Stream {
         } else {
             budget
         };
+        // A child's newest record can stand in what the sample left out. A
+        // complete sample has it.
+        let dates = !boundary_only && matches!(self.kind, StreamKind::Transcript);
         let mut staged = Staged::default();
         // The start of the oldest line examined: every record from here to
         // `before` has been examined.
@@ -1095,15 +1094,11 @@ impl Stream {
         // is read, and the line before the last one examined ends at `end`.
         let mut window = vec![0_u8; (before - floor) as usize];
         let (mut read, mut end) = (window.len(), window.len());
-        while read > 0 && (times || !found_context || need_model) {
+        while read > 0 && (!found_context || need_model) {
             if budget.exhausted() {
                 warn(
                     out,
-                    if sampled {
-                        "search for the newest record of a child transcript deferred by the history budget. A later one than shown may be missing"
-                    } else {
-                        "bootstrap context search deferred by the history budget. Context or model may remain unknown"
-                    },
+                    "bootstrap context search deferred by the history budget. Context or model may remain unknown",
                 );
                 // What it found is dropped: an unfinished search exports
                 // nothing.
@@ -1122,7 +1117,7 @@ impl Stream {
             }
             let mut unsearched = start..read;
             read = start;
-            while times || !found_context || need_model {
+            while !found_context || need_model {
                 let newline = window[unsearched.clone()].iter().rposition(|b| *b == b'\n');
                 let line = match newline {
                     Some(n) => {
@@ -1138,13 +1133,12 @@ impl Stream {
                 if line.is_empty() || line.len() > MAX_LINE {
                     continue;
                 }
-                let record = if times {
-                    let record = serde_json::from_slice(&window[line]).ok();
-                    record.filter(|record| !self.of_another(record))
+                let record = if dates && staged.last_at.is_none() {
+                    serde_json::from_slice(&window[line]).ok()
                 } else {
                     TranscriptRecord::bootstrap(&window[line], boundary_only)
                 };
-                if let Some(record) = record {
+                if let Some(record) = record.filter(|record| !self.of_another(record)) {
                     self.bootstrap_record(record, &mut found_context, &mut staged, &mut need_model);
                 }
             }
@@ -1188,7 +1182,9 @@ impl Stream {
             }
         };
         let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
-        staged.last_at = staged.last_at.max(at);
+        if matches!(self.kind, StreamKind::Transcript) {
+            staged.last_at = staged.last_at.max(at);
+        }
         if record.unrelated(self.kind) {
             return;
         }
