@@ -451,18 +451,12 @@ pub(super) fn columns(count: usize, inner: usize, natural: usize) -> usize {
     count.clamp(1, ((inner + GAP) / (natural + GAP)).max(1))
 }
 
-/// The width the longest label of `blocks` needs, with a slot of at least
-/// [`SLOT`] cells.
-fn natural(blocks: &[Block]) -> usize {
+/// Widths for the longest label, alone and with room for a forecast.
+fn widths(blocks: &[Block]) -> (usize, usize) {
     let longest = blocks.iter().map(Block::label_w).max().unwrap_or(0);
-    longest.max(SLOT) + LINE
-}
-
-/// The width at which the longest label of `blocks` has room for a forecast
-/// in words beside it.
-fn widest(blocks: &[Block]) -> usize {
-    let longest = blocks.iter().map(Block::label_w).max().unwrap_or(0);
-    (longest + 1 + OUT).max(SLOT) + LINE
+    let natural = longest.max(SLOT) + LINE;
+    let widest = (longest + 1 + OUT).max(SLOT) + LINE;
+    (natural, widest)
 }
 
 /// Which blocks each column has, from top to bottom: in their order down one
@@ -525,6 +519,8 @@ fn packed(heights: &[usize], columns: usize) -> Vec<Vec<usize>> {
 /// The blocks of a pane and where they stand.
 pub(super) struct PlanPane {
     pub(super) blocks: Vec<Block>,
+    /// Rows per block at this width, including wrapped reasons.
+    heights: Vec<usize>,
     /// The blocks of each column, from top to bottom.
     columns: Vec<Vec<usize>>,
     /// Every block's width.
@@ -536,12 +532,14 @@ impl PlanPane {
     /// longest line needs; what is left stays open at the right.
     pub(super) fn of(accounts: &[Account<'_>], inner: usize, at_ms: u64, t: Theme) -> Self {
         let blocks: Vec<Block> = accounts.iter().map(|a| Block::of(a, at_ms, t)).collect();
-        let columns = columns(blocks.len(), inner, natural(&blocks));
+        let (natural, widest) = widths(&blocks);
+        let columns = columns(blocks.len(), inner, natural);
         let share = inner.saturating_sub(GAP * (columns - 1)) / columns;
-        let width = share.min(widest(&blocks));
+        let width = share.min(widest);
         let heights: Vec<usize> = blocks.iter().map(|b| b.height(width)).collect();
         Self {
             columns: stacks(&heights, columns),
+            heights,
             width,
             blocks,
         }
@@ -550,8 +548,7 @@ impl PlanPane {
     /// The pane's height in rows, with its borders, and with the rules between
     /// the blocks of a column while `rules`.
     pub(super) fn height(&self, rules: bool) -> usize {
-        let heights: Vec<usize> = self.blocks.iter().map(|b| b.height(self.width)).collect();
-        2 + rows(&self.columns, &heights, rules)
+        2 + rows(&self.columns, &self.heights, rules)
     }
 
     /// Draw the pane in `rect`, with a rule between two columns and, while
@@ -736,7 +733,7 @@ mod tests {
                 let mut buf = Buffer::empty(area);
                 pane.draw(&mut buf, area, true, Line::default(), t());
                 let (columns, width) = (pane.columns.len(), pane.width);
-                let widest = widest(&pane.blocks);
+                let (_, widest) = widths(&pane.blocks);
                 let used = columns * width + GAP * (columns - 1);
                 // At their widest, or sharing the width with less than a
                 // cell per column left over.

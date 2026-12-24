@@ -330,6 +330,35 @@ fn block_head(t: &str, name: &str) -> String {
 }
 
 #[test]
+fn reopening_plan_fits_the_latest_reason_to_the_current_width() {
+    let mut s = demo();
+    s.account_usage.truncate(2);
+    let mut state = UiState::new();
+    let wide = text(&render(&s, &mut state, 120, 40));
+    assert!(wide.contains("╭ PLAN"), "{wide}");
+    key(&mut state, &s, KeyCode::Char('p'));
+
+    let reason = "The account cannot be checked right now.";
+    let entry = &mut s.account_usage[1];
+    entry.observed_at_ms = None;
+    entry.windows.clear();
+    entry.status = AccountStatus {
+        error: Some(reason.into()),
+        ..AccountStatus::default()
+    };
+    let hidden = text(&render(&s, &mut state, 41, 40));
+    assert!(!hidden.contains("╭ PLAN"), "{hidden}");
+
+    key(&mut state, &s, KeyCode::Char('p'));
+    let narrow = text(&render(&s, &mut state, 41, 40));
+    assert!(narrow.contains("The account cannot be checked"), "{narrow}");
+    assert!(narrow.contains("right now."), "{narrow}");
+    assert!(!narrow.contains(reason), "{narrow}");
+    let wide = text(&render(&s, &mut state, 120, 40));
+    assert!(wide.contains(reason), "{wide}");
+}
+
+#[test]
 fn details_and_plain_output_carry_scoped_windows() {
     let s = demo();
     let usage = usage_text(&s, NOW);
