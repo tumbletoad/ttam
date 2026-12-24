@@ -204,8 +204,9 @@ fn a_search_that_falls_short_never_exports_a_reading_older_than_a_marked_one() {
         fs::write(
             &path,
             format!(
-                "{}{}",
+                "{}{}{}",
                 header_line(),
+                filler(3000, 100 * 1024),
                 call("seen", 4000, "newer-model", 100)
             ),
         )
@@ -213,6 +214,7 @@ fn a_search_that_falls_short_never_exports_a_reading_older_than_a_marked_one() {
         let mut stream = Stream::new(kind);
         let mut out = ProviderResult::default();
         stream.update(&path, &mut Budget::default(), &mut out);
+        assert_eq!(stream.data().usage.context_tokens, Some(1210));
         let mut burst: Vec<String> = (0..72).map(|i| filler(5000 + i, 60 * 1024)).collect();
         burst.push(call("olde", 2000, "older-model", 200));
         append(&path, &burst.concat());
@@ -349,20 +351,25 @@ fn bootstrap_search_reads_the_call_cut_by_the_recent_sample() {
             let f = Fixture::new();
             let old = call("old", 1000, "claude-haiku-5-5", 1);
             let path = transcript(&f, &[filler(500, 40 * 1024), old]);
-            let mut collector = ClaudeCollector::new();
+            let mut stream = Stream::new(StreamKind::RootTranscript);
             if !first_look {
-                f.collect(&mut collector);
+                let out = &mut ProviderResult::default();
+                stream.update(&path, &mut Budget::default(), out);
+                assert_eq!(stream.data().usage.context_tokens, Some(1111));
             }
             let newest = json!({"type":"assistant","timestamp":2000,"_pad":"x".repeat(size),
                 "message":{"id":"newest","model":"claude-opus-5-5","content":[],
                 "usage":{"input_tokens":58_890,"cache_read_input_tokens":1000,"cache_creation_input_tokens":100,"output_tokens":10}}});
+            append(&path, &filler(1500, 40 * 1024));
             append(&path, &format!("{newest}\n"));
             for i in 0..fillers {
                 append(&path, &filler(3000 + i, 20 * 1024));
             }
-            let root = f.collect(&mut collector).agents[0].clone();
-            assert_eq!(root.usage.context_tokens, Some(60_000));
-            assert_eq!(root.model.as_deref(), Some("claude-opus-5-5"));
+            skip(&mut stream, &path);
+            let data = stream.data();
+            assert!(data.history_omitted);
+            assert_eq!(data.usage.context_tokens, Some(60_000));
+            assert_eq!(data.model.as_deref(), Some("claude-opus-5-5"));
         }
     }
 }
