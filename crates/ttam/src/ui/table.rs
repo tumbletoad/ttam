@@ -5,21 +5,16 @@ use super::{
     columns::{CPU_SPARK, Col, ColumnPlan, CtxMode, StateMode, ctx_width, plan_columns},
     dashboard::{card_block, card_inner, key_note, noted},
     is_stale,
-    plan::{
-        accounts,
-        group::{Form, GroupUsage},
-    },
     state::{Panel, UiState},
     text::{
         Align, ContextForm, Seg, Spinner, age, bytes, clean, context_share, cut_middle, did_last,
-        fit, group_title, line_of, no_sessions, percent, plural, put, put_line, said, seg,
-        short_effort, short_model, sparkline, spinner, spinner_phase, state_age, tokens, truncate,
-        tw, width_of,
+        fit, line_of, no_sessions, percent, put, put_line, said, seg, short_effort, short_model,
+        sparkline, spinner, spinner_phase, state_age, tokens, truncate, tw, width_of,
     },
     theme::{Palette, Role, Theme},
     timeline,
     tree::{AgentRow, tree_prefix},
-    view::{GroupRow, Owned, Row, Shown, View},
+    view::{Owned, Row, Shown, View},
 };
 use crate::config::Pane;
 use ratatui::{
@@ -27,10 +22,13 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Borders, Widget},
+    widgets::{Block, Borders, Widget},
 };
-use std::collections::HashMap;
-use ttam_core::model::{Agent, Liveness, ProcessKey, Provider, ResourceUsage};
+use ttam_core::model::{Agent, Liveness, Provider, ResourceUsage};
+
+pub(super) mod groups;
+
+use groups::GroupLines;
 
 pub(super) fn model_text(agent: &Agent, model: &str) -> String {
     match short_effort(agent.effort.as_deref()) {
@@ -158,14 +156,91 @@ pub(super) fn draw_table(
     gaps: bool,
     bordered: bool,
 ) {
-    let t = ctx.theme;
-    let s = view.s;
     if rect.height < 3 || rect.width < 8 {
         return;
     }
-    let mut title = Vec::new();
-    if state.searching || !state.filter.is_empty() {
-        let room = usize::from(rect.width.saturating_sub(4));
+    let inner = if bordered {
+        card_inner(rect)
+    } else {
+        Rect::new(rect.x + 1, rect.y, rect.width - 2, rect.height)
+    };
+    let width = usize::from(inner.width);
+    let spacing = state.layout.spacing.into();
+    let plan = if state.timeline {
+        // The border's own two cells, and the two beside it.
+        let borderless = if bordered { 0 } else { 4 };
+        timeline::plan_with_hour(view, ctx, width, borderless, spacing)
+    } else {
+        plan_columns(view, ctx, width, spacing)
+    };
+    let table = Table {
+        view,
+        ctx,
+        plan,
+        inner,
+        bordered,
+        at_ms,
+    };
+    let mut frame = table.frame(rect, state);
+    table.draw_header(buf);
+    let place = if view.agent_rows == 0 {
+        table.draw_empty(buf, state);
+        None
+    } else {
+        let place = table.draw_rows(buf, state, gaps);
+        frame = table.with_legend(frame, place.as_deref());
+        place
+    };
+    let place = place.as_deref();
+    noted(
+        frame.block,
+        ctx.theme,
+        &frame.keys,
+        place,
+        frame.room,
+        bordered,
+    )
+    .render(frame.area, buf);
+}
+
+/// What every part of the table is drawn from.
+struct Table<'a> {
+    view: &'a View<'a>,
+    ctx: &'a ViewContext,
+    plan: ColumnPlan,
+    /// The header, the rule under it and the rows.
+    inner: Rect,
+    /// Without a border, that rule carries the title, the scroll note and the
+    /// stale colour, and the cell left of the table the selection mark.
+    bordered: bool,
+    at_ms: u64,
+}
+
+struct Frame<'a> {
+    block: Block<'a>,
+    area: Rect,
+    /// The keys that show more of the table.
+    keys: Vec<(&'static str, String)>,
+    /// The cells that these have, with the place in the list.
+    room: usize,
+}
+
+impl Table<'_> {
+    fn width(&self) -> usize {
+        self.inner.width.into()
+    }
+
+    /// How many rows fit.
+    fn lines(&self) -> usize {
+        self.inner.height.saturating_sub(2).into()
+    }
+
+    /// The filter and how much it finds, in at most `room` cells.
+    fn filter_title(&self, state: &UiState, room: usize) -> Vec<Seg> {
+        if !state.searching && state.filter.is_empty() {
+            return Vec::new();
+        }
+        let t = self.ctx.theme;
         let value = if state.searching {
             format!("{}▏", clean(&state.filter))
         } else {
@@ -175,7 +250,9 @@ pub(super) fn draw_table(
         let value_width = tw(&value);
         let preferred = if state.searching { short } else { "filter " };
         let count_room = |prefix: &str| room.saturating_sub(prefix.len() + value_width + 3);
-        let count = view.filter_count(count_room(preferred), count_room(short));
+        let count = self
+            .view
+            .filter_count(count_room(preferred), count_room(short));
         let mut suffix = format!(" · {count}");
         let hint = " · Esc clears";
         if !state.searching && short.len() + value_width + tw(&suffix) + tw(hint) <= room {
@@ -187,100 +264,92 @@ pub(super) fn draw_table(
         } else {
             short
         };
-        title.push(seg(prefix, t.s(Role::Dim)));
-        title.push(seg(
-            cut_middle(&value, space.saturating_sub(prefix.len())),
-            t.s(Role::Bright),
-        ));
-        title.push(seg(suffix, t.s(Role::Dim)));
+        let value = cut_middle(&value, space.saturating_sub(prefix.len()));
+        vec![
+            seg(prefix, t.s(Role::Dim)),
+            seg(value, t.s(Role::Bright)),
+            seg(suffix, t.s(Role::Dim)),
+        ]
     }
-    let stale = is_stale(s, at_ms, ctx.interval);
-    let spacing = state.layout.spacing.into();
-    let width = rect.width.saturating_sub(if bordered { 4 } else { 2 }) as usize;
-    let plan = if state.timeline {
-        // The border's own two cells, and the two beside it.
-        let borderless = if bordered { 0 } else { 4 };
-        timeline::plan_with_hour(view, ctx, width, borderless, spacing)
-    } else {
-        plan_columns(view, ctx, width, spacing)
-    };
-    // The keys that show more of the table, for its frame.
-    let mut keys = Vec::new();
-    if view.agent_rows > 0 {
-        let hides = if state.timeline { "hide " } else { "" };
-        keys.push(("t", format!("{hides}timeline")));
-    }
-    // PLAN names this one in its own frame.
-    let plan_shown = state
-        .placed
-        .is_some_and(|placed| placed[Pane::Plan as usize]);
-    if !plan_shown && (!s.account_usage.is_empty() || ctx.live_usage.any()) {
-        keys.push(("U", "usage".into()));
-    }
-    if !s.resources.is_empty() || !s.helpers.is_empty() {
-        keys.push(("R", "resources".into()));
-    }
-    let pauses = state.on_dashboard() && view.agent_rows > 0;
-    let has_total = plan.hour.as_ref().is_some_and(|hour| hour.total.is_some());
-    if let Some(hour) = &plan.hour {
-        // Without a border the scroll note needs its room on the same rule,
-        // and so do the keys before the long form of the summary.
-        let (note, spare) = match bordered {
-            true => (5, 0),
-            false => (22, key_note(t, &keys, None).width()),
-        };
-        let room = width.saturating_sub(width_of(&title) + note);
-        let summary = hour.summary(room, spare, pauses, t);
-        if !title.is_empty() && !summary.is_empty() {
-            title.push(seg(" · ", t.s(Role::Dim)));
+
+    fn frame<'b>(&self, rect: Rect, state: &UiState) -> Frame<'b> {
+        let t = self.ctx.theme;
+        let s = self.view.s;
+        let mut keys = Vec::new();
+        if self.view.agent_rows > 0 {
+            let hides = if state.timeline { "hide " } else { "" };
+            keys.push(("t", format!("{hides}timeline")));
         }
-        title.extend(summary);
-    }
-    if !state.on_dashboard() {
-        keys.clear();
-    } else if pauses && !bordered && !has_total {
-        keys.push(("W", "pauses".into()));
-    }
-    // TIMELINE's legend grows into the cells that would be left for this one.
-    if pauses && !state.timeline {
-        keys.push(("P", "projects".into()));
-    }
-    // On one rule the title comes first.
-    let room = match bordered {
-        true => width,
-        false => width.saturating_sub(width_of(&title) + 2),
-    };
-    // Without a border, the rule under the header carries the title, the
-    // scroll note and the stale colour, and the cell left of the table the
-    // selection mark.
-    let (mut block, inner) = if bordered {
+        // PLAN names this one in its own frame.
+        let plan_shown = state
+            .placed
+            .is_some_and(|placed| placed[Pane::Plan as usize]);
+        if !plan_shown && (!s.account_usage.is_empty() || self.ctx.live_usage.any()) {
+            keys.push(("U", "usage".into()));
+        }
+        if !s.resources.is_empty() || !s.helpers.is_empty() {
+            keys.push(("R", "resources".into()));
+        }
+        let pauses = state.on_dashboard() && self.view.agent_rows > 0;
+        let hour = self.plan.hour.as_ref();
+        let has_total = hour.is_some_and(|hour| hour.total.is_some());
+        let room = self.width() - if self.bordered { 0 } else { 2 };
+        let mut title = self.filter_title(state, room);
+        if let Some(hour) = hour {
+            // Without a border the scroll note needs its room on the same rule,
+            // and so do the keys before the long form of the summary.
+            let (note, spare) = match self.bordered {
+                true => (5, 0),
+                false => (22, key_note(t, &keys, None).width()),
+            };
+            let room = self.width().saturating_sub(width_of(&title) + note);
+            let summary = hour.summary(room, spare, pauses, t);
+            if !title.is_empty() && !summary.is_empty() {
+                title.push(seg(" · ", t.s(Role::Dim)));
+            }
+            title.extend(summary);
+        }
+        if !state.on_dashboard() {
+            keys.clear();
+        } else if pauses && !self.bordered && !has_total {
+            keys.push(("W", "pauses".into()));
+        }
+        // TIMELINE's legend grows into the cells that would be left for this one.
+        if pauses && !state.timeline {
+            keys.push(("P", "projects".into()));
+        }
+        let beside = room.saturating_sub(width_of(&title));
+        let stale = is_stale(s, self.at_ms, self.ctx.interval);
+        if !self.bordered {
+            let rule = if stale { Role::Red } else { Role::Rule };
+            return Frame {
+                block: card_block(t, title, rule).borders(Borders::TOP),
+                area: Rect::new(self.inner.x, self.inner.y + 1, self.inner.width, 1),
+                keys,
+                // On one rule the title comes first.
+                room: beside,
+            };
+        }
         let border = if stale { Role::Red } else { Role::Track };
-        let spare = width.saturating_sub(width_of(&title));
         let mut block = card_block(t, title, border);
         if pauses && !has_total {
             let hint = key_note(t, &[("W", "pauses")], None);
-            if hint.width() <= spare {
+            if hint.width() <= beside {
                 block = block.title_top(hint);
             }
         }
-        (block, card_inner(rect))
-    } else {
-        let rule = if stale { Role::Red } else { Role::Rule };
-        let block = card_block(t, title, rule).borders(Borders::TOP);
-        (
+        Frame {
             block,
-            Rect::new(rect.x + 1, rect.y, rect.width - 2, rect.height),
-        )
-    };
-    let frame = if bordered {
-        rect
-    } else {
-        Rect::new(inner.x, inner.y + 1, inner.width, 1)
-    };
-    let data_lines = inner.height.saturating_sub(2) as usize;
+            area: rect,
+            keys,
+            room,
+        }
+    }
 
-    // Header and rule.
-    if inner.height >= 1 {
+    /// The columns' names and, in a border, the rule under them.
+    fn draw_header(&self, buf: &mut Buffer) {
+        let t = self.ctx.theme;
+        let Self { plan, inner, .. } = self;
         let mut header = Vec::new();
         for (index, &(col, w)) in plan.cols.iter().enumerate() {
             if index > 0 {
@@ -289,26 +358,25 @@ pub(super) fn draw_table(
             let (label, align) = column_header(col, w, plan.state);
             header.extend(fit(vec![seg(label, t.s(Role::Dim))], w, align));
         }
-        put_line(buf, inner.x, inner.y, width, &Line::from(header));
-    }
-    if bordered && inner.height >= 2 {
-        put(
-            buf,
-            inner.x,
-            inner.y + 1,
-            width,
-            vec![seg("─".repeat(width), t.s(Role::Rule))],
-            Align::Left,
-        );
+        put_line(buf, inner.x, inner.y, self.width(), &Line::from(header));
+        if !self.bordered || inner.height < 2 {
+            return;
+        }
+        let y = inner.y + 1;
+        let rule = vec![seg("─".repeat(self.width()), t.s(Role::Rule))];
+        put(buf, inner.x, y, self.width(), rule, Align::Left);
         if let Some(hour) = &plan.hour
             && let Some((before, cells)) = plan.span(Col::Hour)
             && let Some(work) = hour.work_line(before, plan.width(Col::Worked) > 0, t)
         {
-            put(buf, inner.x, inner.y + 1, before + cells, work, Align::Left);
+            put(buf, inner.x, y, before + cells, work, Align::Left);
         }
     }
-    if view.agent_rows == 0 {
-        let message = if s.generation == 0 {
+
+    /// Why there are no rows.
+    fn draw_empty(&self, buf: &mut Buffer, state: &mut UiState) {
+        let width = self.width();
+        let message = if self.view.s.generation == 0 {
             "◌ collecting…".to_owned()
         } else if !state.filter.is_empty() {
             let detail = format!(
@@ -327,199 +395,139 @@ pub(super) fn draw_table(
                 .filter(|long| long.chars().count() <= width)
                 .unwrap_or_else(|| "No sessions found.".to_owned())
         };
-        if data_lines > 0 {
-            put(
-                buf,
-                inner.x,
-                inner.y + 2,
-                width,
-                vec![seg(message, t.s(Role::Dim))],
-                Align::Left,
-            );
+        if self.lines() > 0 {
+            let message = vec![seg(message, self.ctx.theme.s(Role::Dim))];
+            let (x, y) = (self.inner.x, self.inner.y + 2);
+            put(buf, x, y, width, message, Align::Left);
         }
-        noted(block, t, &keys, None, room, bordered).render(frame, buf);
-        state.viewport = data_lines;
-        return;
+        state.viewport = self.lines();
     }
 
-    // Rows, with blank gaps between groups only when everything fits.
-    let rows: Vec<Row> = if gaps {
-        let mut out = Vec::new();
-        for (index, row) in view.rows.iter().enumerate() {
-            if index > 0 && row.is_group() {
-                out.push(Row::Gap);
+    /// Draw the rows in view and say which of them these are, if not all.
+    /// `gaps` puts a blank line between two groups.
+    fn draw_rows(&self, buf: &mut Buffer, state: &mut UiState, gaps: bool) -> Option<String> {
+        let Self {
+            view, plan, inner, ..
+        } = self;
+        let (width, t) = (self.width(), self.ctx.theme);
+        let mut rows = Vec::with_capacity(view.rows.len());
+        for row in &view.rows {
+            if gaps && row.is_group() && !rows.is_empty() {
+                rows.push(Row::Gap);
             }
-            out.push(row.clone());
+            rows.push(row.clone());
         }
-        out
-    } else {
-        view.rows.clone()
-    };
-    // Preview the pause's session above the list, without moving the
-    // dashboard's selection or scroll position until Enter.
-    let preview = match state.panel {
-        Panel::Pauses => state.pauses.session(),
-        Panel::Events => state.events.session(view, state.demo),
-        _ => None,
-    };
-    let selected = preview.or(state.selected_id.as_deref()).and_then(|id| {
-        rows.iter()
-            .position(|row| matches!(row, Row::Agent(a) if s.agents[a.index].id == id))
-    });
-    let mut offset = state.offset;
-    if state.viewport != data_lines && state.viewport > 0 && data_lines > 0 {
-        // Keep the selection at the same relative height across a resize.
-        if let Some(sel) = selected {
-            let rel = sel.saturating_sub(state.offset).min(state.viewport - 1);
-            let scaled = rel * data_lines / state.viewport;
-            offset = sel.saturating_sub(scaled.min(data_lines - 1));
+        let (win, selected) = self.scroll(&rows, state);
+        let groups = GroupLines::new(view, plan, width, self.at_ms, t);
+        let shown = win.sticky.into_iter().chain(win.start..win.end);
+        for (y, pos) in (inner.y + 2..).zip(shown) {
+            match &rows[pos] {
+                Row::Group(group) => {
+                    state.usage_drawn |= groups.draw(buf, (inner.x, y, width), group);
+                }
+                Row::Host(provider, host) => {
+                    groups.draw_host(buf, (inner.x, y), vec![], (*provider, Some(*host)));
+                }
+                Row::Agent(row) => {
+                    let line = Line::from(agent_cells(view, row, plan, self.ctx, self.at_ms));
+                    put_line(buf, inner.x, y, width, &line);
+                    if view.shown[row.index] == Shown::Working
+                        && let Some((x, _)) = plan.span(Col::State)
+                    {
+                        state.spinners.push(Spinner {
+                            x: inner.x + x as u16,
+                            y,
+                            cell: Cell::default(),
+                            phase: spinner_phase(&view.s.agents[row.index]),
+                        });
+                    }
+                    if Some(pos) == selected {
+                        self.mark_selected(buf, y);
+                    }
+                }
+                Row::Gap => {}
+            }
         }
+        scroll_note(&win, rows.len())
     }
-    scroll_to(&rows, data_lines, &mut offset, selected);
-    if preview.is_none() {
-        state.offset = offset;
-        state.viewport = data_lines;
-    }
-    let win = window(&rows, data_lines, offset);
-    // Beside none of its values, a host's label says least.
-    let labels_go = HOST_COLUMNS.iter().all(|&col| plan.span(col).is_none());
-    let lefts = |width| {
-        let lefts = group_lefts(
-            view,
-            |g, form| group_heading(g, form.sessions, form.subagents, t),
-            |g, left| title_room(view, g, left, &plan, width, t),
-            (width, labels_go),
-            at_ms,
-            t,
-        );
-        (lefts, width)
-    };
-    // Whether every group line has its heading, its usage with the reset and
-    // its shared host's label.
-    let whole = |(lefts, width): &(HashMap<&str, GroupLeft>, usize)| {
-        let mut groups = rows.iter().filter_map(|row| match row {
-            Row::Group(group) => Some(group),
+
+    /// The rows in view, scrolled to the selected one, and which that is.
+    fn scroll(&self, rows: &[Row], state: &mut UiState) -> (Window, Option<usize>) {
+        let lines = self.lines();
+        // Preview the pause's session above the list, without moving the
+        // dashboard's selection or scroll position until Enter.
+        let preview = match state.panel {
+            Panel::Pauses => state.pauses.session(),
+            Panel::Events => state.events.session(self.view, state.demo),
             _ => None,
+        };
+        let agents = &self.view.s.agents;
+        let selected = preview.or(state.selected_id.as_deref()).and_then(|id| {
+            rows.iter()
+                .position(|row| matches!(row, Row::Agent(a) if agents[a.index].id == id))
         });
-        groups.all(|group| {
-            let left = &lefts[group.home_id.as_str()];
-            let host = group.hosts.first().copied().filter(|_| left.label);
-            let host = (group.provider, host);
-            let placed = host_line(view, left.segs.clone(), host, &plan, *width, t);
-            let cells = |piece| {
-                let placed = placed.iter().find(|placed| placed.piece == piece);
-                placed.map_or(0, |placed| placed.width)
-            };
-            let labelled = group.hosts.is_empty() || cells(Piece::Label) > 0;
-            left.whole && labelled && cells(Piece::Title) >= width_of(&left.segs)
-        })
-    };
-    // In a window with WROTE the totals of a group's hour stand under WORKED,
-    // WAITED and WROTE. They take no line's room where the table has CPU, MEM
-    // or PID, before which a shared host's line ends. Else they need whole
-    // lines beside them.
-    let before = plan.span(Col::Wrote).and(plan.span(Col::Worked));
-    let beside = before.map(|(x, _)| lefts(x.saturating_sub(plan.gap)));
-    let beside = beside.filter(|beside| !labels_go || whole(beside));
-    let totals = plan.hour.as_ref().filter(|_| beside.is_some());
-    let (lefts, left_width) = beside.unwrap_or_else(|| lefts(width));
-    let mut draw_group = |buf: &mut Buffer, y: u16, g: &GroupRow| {
-        let left = lefts[g.home_id.as_str()].clone();
-        state.usage_drawn |= left.usage;
-        let host = g.hosts.first().copied().filter(|_| left.label);
-        let at = (inner.x, y, left_width);
-        draw_host_line(buf, at, view, left.segs, (g.provider, host), &plan, t);
-        let rest = inner.x + left_width as u16;
-        put(buf, rest, y, width - left_width, vec![], Align::Left);
-        let totals = totals.and_then(|hour| hour.groups.get(&g.home_id));
-        for (col, total) in timeline::Timeline::TOTALS
-            .into_iter()
-            .zip(totals.into_iter().flatten())
-        {
-            if let Some((x, width)) = plan.span(col) {
-                let x = inner.x + x as u16;
-                put(buf, x, y, width, vec![total.clone()], Align::Right);
+        let mut offset = state.offset;
+        if state.viewport != lines && state.viewport > 0 && lines > 0 {
+            // Keep the selection at the same relative height across a resize.
+            if let Some(sel) = selected {
+                let rel = sel.saturating_sub(state.offset).min(state.viewport - 1);
+                let scaled = rel * lines / state.viewport;
+                offset = sel.saturating_sub(scaled.min(lines - 1));
             }
         }
-    };
-    let mut y = inner.y + 2;
-    if let Some(group) = win.sticky
-        && let Row::Group(g) = &rows[group]
-    {
-        draw_group(buf, y, g);
-        y += 1;
+        scroll_to(rows, lines, &mut offset, selected);
+        if preview.is_none() {
+            state.offset = offset;
+            state.viewport = lines;
+        }
+        (window(rows, lines, offset), selected)
     }
-    for (pos, row) in rows.iter().enumerate().take(win.end).skip(win.start) {
-        match row {
-            Row::Group(g) => draw_group(buf, y, g),
-            Row::Host(provider, host) => draw_host_line(
-                buf,
-                (inner.x, y, left_width),
-                view,
-                vec![],
-                (*provider, Some(*host)),
-                &plan,
-                ctx.theme,
-            ),
-            Row::Agent(a) => {
-                let line = Line::from(agent_cells(view, a, &plan, ctx, at_ms));
-                put_line(buf, inner.x, y, width, &line);
-                if view.shown[a.index] == Shown::Working
-                    && let Some((x, _)) = plan.span(Col::State)
-                {
-                    state.spinners.push(Spinner {
-                        x: inner.x + x as u16,
-                        y,
-                        cell: Cell::default(),
-                        phase: spinner_phase(&s.agents[a.index]),
-                    });
-                }
-                if Some(pos) == selected {
-                    let row_rect = Rect::new(inner.x - 1, y, inner.width + 2, 1);
-                    buf.set_style(row_rect, t.selected());
-                    if let Some(cell) = buf.cell_mut((inner.x - 1, y)) {
-                        cell.set_symbol("›").set_style(t.s(Role::Bright));
-                    }
-                    // Strong text on the selected row.
-                    let (name_x, name_w) = plan.span(Col::Agent).unwrap_or((0, 0));
-                    let (name_x, name_w) = (inner.x + name_x as u16, name_w as u16);
-                    for cx in name_x..name_x + name_w {
-                        if let Some(cell) = buf.cell_mut((cx, y))
-                            && cell.symbol() != " "
-                            && cell.style().fg != t.color(Role::Shade)
-                        {
-                            cell.modifier.insert(Modifier::BOLD);
-                            if let Some(color) = t.color(Role::Bright) {
-                                cell.fg = color;
-                            }
-                        }
-                    }
+
+    /// The selected row's colour and mark, with strong text for its name.
+    fn mark_selected(&self, buf: &mut Buffer, y: u16) {
+        let t = self.ctx.theme;
+        let inner = self.inner;
+        buf.set_style(Rect::new(inner.x - 1, y, inner.width + 2, 1), t.selected());
+        if let Some(cell) = buf.cell_mut((inner.x - 1, y)) {
+            cell.set_symbol("›").set_style(t.s(Role::Bright));
+        }
+        let (x, width) = self.plan.span(Col::Agent).unwrap_or((0, 0));
+        let start = inner.x + x as u16;
+        for x in start..start + width as u16 {
+            if let Some(cell) = buf.cell_mut((x, y))
+                && cell.symbol() != " "
+                && cell.style().fg != t.color(Role::Shade)
+            {
+                cell.modifier.insert(Modifier::BOLD);
+                if let Some(color) = t.color(Role::Bright) {
+                    cell.fg = color;
                 }
             }
-            Row::Gap => {}
         }
-        y += 1;
     }
-    let total = rows.len();
-    let place = scroll_note(&win, total);
-    let mut room = room;
-    if bordered && let Some(hour) = &plan.hour {
+
+    /// `frame` with what the marks of the hour mean on its lower border.
+    fn with_legend<'b>(&self, mut frame: Frame<'b>, place: Option<&str>) -> Frame<'b> {
+        let Some(hour) = self.plan.hour.as_ref().filter(|_| self.bordered) else {
+            return frame;
+        };
         // Of the legend and the keys, the last entry of the legend goes first,
         // then R, the rest of the legend, U and `t`.
         let beside = |shown: usize| {
-            let keys = key_note(t, &keys[..shown], place.as_deref()).width();
-            room.saturating_sub(keys + 2)
+            let keys = key_note(self.ctx.theme, &frame.keys[..shown], place).width();
+            frame.room.saturating_sub(keys + 2)
         };
-        let before_r = keys.iter().take_while(|(key, _)| *key != "R").count();
-        let legend = hour.legend_line(beside(before_r), beside(keys.len()));
+        let before_r = frame.keys.iter().take_while(|(key, _)| *key != "R").count();
+        let legend = hour.legend_line(beside(before_r), beside(frame.keys.len()));
         if !legend.is_empty() {
-            room = room.saturating_sub(width_of(&legend) + 2);
+            frame.room = frame.room.saturating_sub(width_of(&legend) + 2);
             let marks = legend.into_iter().map(|s| Span::styled(s.text, s.style));
             let marks = std::iter::once(Span::raw(" ")).chain(marks);
-            block = block.title_bottom(Line::from_iter(marks.chain([Span::raw(" ")])));
+            let line = Line::from_iter(marks.chain([Span::raw(" ")]));
+            frame.block = frame.block.title_bottom(line);
         }
+        frame
     }
-    noted(block, t, &keys, place.as_deref(), room, bordered).render(frame, buf);
 }
 
 /// A column's header in `width` cells, and how the column aligns.
@@ -553,371 +561,6 @@ pub(super) fn column_header(col: Col, width: usize, state: StateMode) -> (String
     (label.to_owned(), align)
 }
 
-/// `▍CODEX · codex-work   4 sessions · 1 subagent`, the counts only with
-/// `sessions` and the subagents only with `subagents` too.
-pub(super) fn group_heading(
-    group: &GroupRow,
-    sessions: bool,
-    subagents: bool,
-    t: Theme,
-) -> Vec<Seg> {
-    let mut left = group_title_segs(group.provider, &group.profile, t);
-    if !sessions {
-        return left;
-    }
-    left.push(seg("   ", Style::default()));
-    left.push(seg(
-        plural(group.sessions, "session", "sessions"),
-        t.s(Role::Dim),
-    ));
-    if subagents && group.subagents > 0 {
-        left.push(seg(" · ", t.s(Role::Dim)));
-        left.push(seg(
-            plural(group.subagents, "subagent", "subagents"),
-            t.s(Role::Dim),
-        ));
-    }
-    left
-}
-
-/// What a shared host's line does without where it has no room for all.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum HostLine {
-    Whole,
-    NoLabel,
-    NoUsage,
-}
-
-/// A group line's part before its host's label.
-#[derive(Clone)]
-struct GroupLeft {
-    segs: Vec<Seg>,
-    /// It has the usage of its home's account.
-    usage: bool,
-    /// It has that, if any, with the time until the reset.
-    whole: bool,
-    /// The label of its shared host stands after it, where there is room.
-    label: bool,
-}
-
-/// Each group line's left part by home: its heading and the usage of its
-/// home's account, at one column for every line. A line fits
-/// where it ends within its `room`; a shared host narrows that room below
-/// `width`. Try to keep labels and session counts whole. Where an account
-/// warning competes with a shared host, try shorter headings first. If host
-/// lines still cannot fit, they lose their labels where `labels_go`, and else
-/// their usage, which stays on the other lines. Only a visible account
-/// warning justifies narrowing the gaps.
-fn group_lefts<'v>(
-    view: &'v View<'_>,
-    heading: impl Fn(&GroupRow, &Form) -> Vec<Seg>,
-    room: impl Fn(&GroupRow, &[Seg]) -> usize,
-    (width, labels_go): (usize, bool),
-    at_ms: u64,
-    t: Theme,
-) -> HashMap<&'v str, GroupLeft> {
-    let groups: Vec<&GroupRow> = view
-        .rows
-        .iter()
-        .filter_map(|row| match row {
-            Row::Group(group) => Some(group),
-            _ => None,
-        })
-        .collect();
-    let accounts = accounts(&view.s.account_usage, &view.s.homes);
-    let usages: Vec<Option<GroupUsage>> = groups
-        .iter()
-        .map(|group| {
-            let account = accounts
-                .iter()
-                .find(|a| a.homes.iter().any(|(e, _)| e.home_id == group.home_id))?;
-            Some(GroupUsage::of(account, &group.home_id, at_ms, t))
-        })
-        .collect();
-    let widest = usages.iter().flatten().map(GroupUsage::label_width).max();
-    let has_account_limit = usages.iter().flatten().any(GroupUsage::account_limited);
-    let full = Form {
-        sessions: true,
-        subagents: true,
-        long_cue: true,
-        full_state: true,
-        reset: true,
-        slot: widest.unwrap_or(0).min(20),
-        tight: false,
-    };
-    let mut forms = vec![full];
-    let steps: [fn(&mut Form); 4] = [
-        |form| form.subagents = false,
-        |form| form.long_cue = false,
-        |form| form.full_state = false,
-        |form| form.reset = false,
-    ];
-    for step in steps {
-        let mut form = forms[forms.len() - 1];
-        step(&mut form);
-        forms.push(form);
-    }
-    let whole = forms.len();
-    let last = forms[whole - 1];
-    forms.extend((8..last.slot).rev().map(|slot| Form { slot, ..last }));
-    let names = Form {
-        sessions: false,
-        ..forms[forms.len() - 1]
-    };
-    forms.push(names);
-    if has_account_limit {
-        forms.push(Form {
-            tight: true,
-            ..names
-        });
-    }
-    let without = |group: &GroupRow, usage: &Option<_>| GroupLeft {
-        segs: heading(group, &full),
-        usage: false,
-        whole: usage.is_none(),
-        label: true,
-    };
-    let lay = |form: &Form, host: HostLine| {
-        let headings: Vec<Vec<Seg>> = groups.iter().map(|group| heading(group, form)).collect();
-        let gap = if form.tight { 1 } else { 3 };
-        let start = headings.iter().map(|h| width_of(h)).max().unwrap_or(0) + gap;
-        let mut lines = Vec::new();
-        let mut shows_account_limit = false;
-        for ((group, mut left), usage) in groups.iter().zip(headings).zip(&usages) {
-            if let Some(usage) = usage {
-                let room = match host {
-                    HostLine::NoLabel => width,
-                    HostLine::Whole | HostLine::NoUsage => room(group, &left),
-                };
-                let segs = usage.segs(*form, t, room.saturating_sub(start));
-                if start + width_of(&segs) <= room {
-                    shows_account_limit |= usage.account_limited();
-                    left.push(seg(" ".repeat(start - width_of(&left)), Style::default()));
-                    left.extend(segs);
-                    let left = GroupLeft {
-                        segs: left,
-                        usage: true,
-                        whole: form.reset,
-                        label: host != HostLine::NoLabel,
-                    };
-                    lines.push((group.home_id.as_str(), left));
-                    continue;
-                }
-                if host != HostLine::NoUsage || room == width {
-                    return None;
-                }
-            }
-            lines.push((group.home_id.as_str(), without(group, usage)));
-        }
-        // A note crowded out by a shared host must not lower the threshold
-        // for ordinary usage on other lines. It also governs live queries.
-        (!form.tight || shows_account_limit).then_some(lines)
-    };
-    let laid = widest.and_then(|_| {
-        // An account warning can cost more or less space than the period it
-        // precedes. Try shorter headings before a shared host's line loses
-        // anything.
-        let all = if has_account_limit {
-            &forms[..]
-        } else {
-            &forms[..whole]
-        };
-        let first = |forms: &[Form], host| forms.iter().find_map(|form| lay(form, host));
-        first(all, HostLine::Whole)
-            .or_else(|| first(&forms, HostLine::NoLabel).filter(|_| labels_go))
-            .or_else(|| first(&forms, HostLine::NoUsage))
-    });
-    laid.unwrap_or_else(|| {
-        let lines = groups.iter().zip(&usages);
-        lines
-            .map(|(group, usage)| (group.home_id.as_str(), without(group, usage)))
-            .collect()
-    })
-    .into_iter()
-    .collect()
-}
-
-/// The cells a group line's `left` part may fill in a table `width` cells
-/// wide: up to its shared host's label or first column.
-fn title_room(
-    view: &View<'_>,
-    group: &GroupRow,
-    left: &[Seg],
-    plan: &ColumnPlan,
-    width: usize,
-    t: Theme,
-) -> usize {
-    let host = (group.provider, group.hosts.first().copied());
-    host_line(view, left.to_vec(), host, plan, width, t)
-        .into_iter()
-        .find(|placed| placed.piece == Piece::Title)
-        .map_or(0, |placed| placed.width)
-}
-
-/// A shared host's line: `left` from the start, then the host's CPU, memory
-/// and PID in the table's own CPU, MEM and PID columns, aligned like a
-/// session row's. `host · 3 threads` sits in the free cells just left of the
-/// first of those columns, with the PID after `host` when the PID column is
-/// not shown. The thread count goes first when `left` needs the room.
-/// Without any of those columns `host PID · 3 threads` ends at the table's
-/// last column, where the title and the usage leave room for it.
-fn draw_host_line(
-    buf: &mut Buffer,
-    (x, y, width): (u16, u16, usize),
-    view: &View<'_>,
-    left: Vec<Seg>,
-    host: (Provider, Option<ProcessKey>),
-    plan: &ColumnPlan,
-    t: Theme,
-) {
-    // Blank the line first: the pieces below leave cells between them.
-    put(buf, x, y, width, vec![], Align::Left);
-    for placed in host_line(view, left, host, plan, width, t) {
-        put(
-            buf,
-            x + placed.x as u16,
-            y,
-            placed.width,
-            placed.segs,
-            placed.align,
-        );
-    }
-}
-
-/// The columns in which a shared host's line has the host's own values.
-const HOST_COLUMNS: [Col; 3] = [Col::Cpu, Col::Mem, Col::Pid];
-
-/// What a part of a group's header line or a shared host's line holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Piece {
-    Title,
-    Label,
-    Cpu,
-    Mem,
-    Pid,
-}
-
-pub(super) struct Placed {
-    pub(super) piece: Piece,
-    x: usize,
-    width: usize,
-    pub(super) segs: Vec<Seg>,
-    align: Align,
-}
-
-/// The pieces of [`draw_host_line`] that fit in `width` cells.
-pub(super) fn host_line(
-    view: &View<'_>,
-    left: Vec<Seg>,
-    (provider, host): (Provider, Option<ProcessKey>),
-    plan: &ColumnPlan,
-    width: usize,
-    t: Theme,
-) -> Vec<Placed> {
-    let mut pieces: Vec<Placed> = Vec::new();
-    let mut label = None;
-    if let Some(host) = host {
-        let resource = view.host(host).usage;
-        let mut column = |piece, col, segs| {
-            if let Some((x, width)) = plan.span(col) {
-                pieces.push(Placed {
-                    piece,
-                    x,
-                    width,
-                    segs,
-                    align: Align::Right,
-                });
-            }
-        };
-        column(
-            Piece::Cpu,
-            Col::Cpu,
-            match resource {
-                Some(r) => cpu_segs(r, provider, plan, t),
-                None => vec![seg("—", t.s(Role::Shade))],
-            },
-        );
-        if let Some(r) = resource {
-            column(
-                Piece::Mem,
-                Col::Mem,
-                vec![seg(bytes(r.rss_bytes), t.s(Role::Soft))],
-            );
-        }
-        column(
-            Piece::Pid,
-            Col::Pid,
-            vec![seg(host.pid.to_string(), t.s(Role::Faint))],
-        );
-        let pid = plan.span(Col::Pid);
-        // The label ends just left of the first host column, or without any
-        // of them at the end of the table's last column.
-        let end = match pieces.iter().map(|piece| piece.x).min() {
-            Some(anchor) => anchor.saturating_sub(plan.gap),
-            None => plan.end().min(width),
-        };
-        let mut segs = vec![seg("host", t.s(Role::Dim))];
-        if pid.is_none() {
-            segs.push(seg(format!(" {}", host.pid), t.s(Role::Faint)));
-        }
-        let threads = view.host(host).threads;
-        let note = seg(
-            format!(" · {}", plural(threads, "thread", "threads")),
-            t.s(Role::Dim),
-        );
-        // The thread count goes first when the title needs the room.
-        if width_of(&left) + 2 + width_of(&segs) + tw(&note.text) <= end {
-            segs.push(note);
-        }
-        // Without room for the label, the title keeps the line, and without
-        // host columns the label never cuts the title. A line of its own
-        // always shows the label, cut when it must be.
-        label = if left.is_empty() {
-            let shown = width_of(&segs).min(end);
-            Some((end - shown, segs))
-        } else if pieces.is_empty() && width_of(&left) + 2 + width_of(&segs) > end {
-            None
-        } else {
-            end.checked_sub(width_of(&segs) + 2)
-                .map(|start| (start + 2, segs))
-        };
-    }
-    // The title gives way to the host's label and values, never the other
-    // way round.
-    let room = match &label {
-        Some((start, _)) => start.saturating_sub(2),
-        None => pieces
-            .iter()
-            .map(|piece| piece.x.saturating_sub(1))
-            .min()
-            .unwrap_or(width),
-    };
-    if !left.is_empty() {
-        pieces.insert(
-            0,
-            Placed {
-                piece: Piece::Title,
-                x: 0,
-                width: room.min(width),
-                segs: left,
-                align: Align::Left,
-            },
-        );
-    }
-    if let Some((start, segs)) = label {
-        let shown = width_of(&segs).min(width - start.min(width));
-        pieces.push(Placed {
-            piece: Piece::Label,
-            x: start,
-            width: shown,
-            segs,
-            align: Align::Left,
-        });
-    }
-    pieces.retain(|placed| placed.x + placed.width <= width);
-    pieces
-}
-
 /// The latest CPU readings, then the current rate or a dash.
 fn cpu_segs(r: &ResourceUsage, provider: Provider, plan: &ColumnPlan, t: Theme) -> Vec<Seg> {
     let spark = sparkline(&r.cpu_history, CPU_SPARK, t.provider_detail(provider), t);
@@ -930,21 +573,6 @@ fn cpu_segs(r: &ResourceUsage, provider: Provider, plan: &ColumnPlan, t: Theme) 
     let role = r.cpu_percent.map_or(Role::Shade, cpu_role);
     let digits = plan.width(Col::Cpu).saturating_sub(CPU_SPARK + 1);
     segs.push(seg(format!(" {rate:>digits$}"), t.s(role)));
-    segs
-}
-
-/// `▍CODEX · codex-work`: the provider in bold, a named profile in the same hue.
-fn group_title_segs(provider: Provider, profile: &str, t: Theme) -> Vec<Seg> {
-    let role = t.provider(provider);
-    let title = group_title(provider, profile);
-    let mut segs = vec![seg("▍", t.s(role))];
-    match title.split_once(" · ") {
-        Some((base, rest)) => {
-            segs.push(seg(base.to_owned(), t.bold(role)));
-            segs.push(seg(format!(" · {rest}"), t.s(role)));
-        }
-        None => segs.push(seg(title, t.bold(role))),
-    }
     segs
 }
 
