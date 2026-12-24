@@ -1237,9 +1237,14 @@ async function changed(tab, dir) {
       const id = (cell) => cell.classList[1].slice(2);
       const over = (cell) => id(cell) === "project" ? cell.lastElementChild.getBoundingClientRect().right > cell.getBoundingClientRect().right + 1 : cell.scrollWidth > cell.clientWidth + 1;
       const cut = [head, ...rows].flat().filter((cell) => id(cell) !== "agent" && over(cell)).map((cell) => cell.textContent);
+      const panel = document.getElementById("pauses-pane").getBoundingClientRect();
+      const chart = document.querySelector("#pauses-head .wait-chart").getBoundingClientRect();
+      const bars = [...document.querySelectorAll(".wait-minutes > span")].map((cell) => cell.getBoundingClientRect());
+      const peaks = bars.length === 60 && bars.every((bar) => bar.width > 0) && bars.at(-1).height > bars[0].height && chart.left >= panel.left && chart.right <= panel.right;
       const ch = document.getElementById("pauses").getBoundingClientRect().width;
-      return { columns: head.map(id).join(" "), rows: rows.length, same: rows.every((row) => row.length === head.length), cut, name: head.find((cell) => id(cell) === "agent").getBoundingClientRect().width / ch };
+      return { peaks, columns: head.map(id).join(" "), rows: rows.length, same: rows.every((row) => row.length === head.length), cut, name: head.find((cell) => id(cell) === "agent").getBoundingClientRect().width / ch };
     })()`);
+    check(shown.peaks, `${width}px: PAUSES shows all sixty minutes and the latest peak`);
     check(shown.columns === columns && shown.rows > 0 && shown.same, `${width}px: PAUSES has the columns there is room for (${shown.columns}; ${shown.rows} rows)`);
     check(shown.cut.length === 0 && shown.name > 0.15, `${width}px: PAUSES cuts none but a name or the start of a project (${shown.cut.join(", ")}; the name has ${Math.round(shown.name * 100)}%)`);
     if (dir !== undefined) {

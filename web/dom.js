@@ -631,8 +631,10 @@ export function createDom(doc, at) {
     );
   }
 
+  /** @param {readonly Seg[]} title @returns {Child[]} */
+  const titleParts = (title) => title.map((seg, index) => ({ key: String(index), said: JSON.stringify(seg), make: () => span(seg) }));
   /** @param {HTMLElement} place @param {Shown} shown @param {readonly Seg[]} title */
-  const titled = (place, shown, title) => sync(place, shown, title.map((seg, index) => ({ key: String(index), said: JSON.stringify(seg), make: () => span(seg) })));
+  const titled = (place, shown, title) => sync(place, shown, titleParts(title));
 
   /** @param {Text["timeline"]} text */
   function writeTimeline(text) {
@@ -716,11 +718,36 @@ export function createDom(doc, at) {
     );
   }
 
+  /** @param {readonly number[]} minutes */
+  function waitChart(minutes) {
+    const peak = Math.max(...minutes);
+    const ago = minutes.length - 1 - minutes.lastIndexOf(peak);
+    const last = ago === 0 ? "in the last minute" : `between ${ago} and ${ago + 1} minutes ago`;
+    const chart = element("span", "wait-chart", "img");
+    chart.setAttribute("aria-label", `Most sessions waiting at once in each minute of the hour. The peak of ${peak} occurred most recently ${last}.`);
+    const bars = element("span", "wait-minutes");
+    bars.replaceChildren(...minutes.map((count, i) => {
+      const bar = element("span", count ? "r-yellow" : "r-track");
+      if (count) bar.style.height = `${Math.max(14, 100 * count / peak)}%`;
+      const before = minutes.length - 1 - i;
+      const when = before === 0 ? "Last minute" : `${before}–${before + 1} min ago`;
+      bar.title = `${when} · peak ${count} waiting`;
+      return bar;
+    }));
+    chart.replaceChildren(span(["−1h", "dim"]), bars, span(["now", "dim"]));
+    return chart;
+  }
+
   /** @param {Text["pauses"]} text */
   function writePauses(text) {
     setHidden(at.pausesPane, text === null);
     pausesTitle = titled(at.pausesTitle, pausesTitle, text?.title ?? []);
-    pausesHead = titled(at.pausesHead, pausesHead, text?.head ?? []);
+    const parts = titleParts(text?.head ?? []);
+    if (text?.rows.length && text.minutes) {
+      const { minutes } = text;
+      parts.push({ key: "minutes", said: JSON.stringify(minutes), make: () => waitChart(minutes) });
+    }
+    pausesHead = sync(at.pausesHead, pausesHead, parts);
     /** @param {(column: typeof PAUSE_COLUMNS[number], index: number) => HTMLElement} cell */
     const row = (cell) => {
       const node = element("tr", "pause");
