@@ -22,8 +22,8 @@ use std::ops::{Index, IndexMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-/// The most diagnostics that the Codex and the Antigravity reader give of a
-/// home in one pass.
+/// The most diagnostics that the Codex and the Antigravity reader keep of a
+/// home in one pass, besides those of the search for a session's owner.
 const MAX_DIAGNOSTICS: usize = 24;
 
 /// One provider's session collection, which the collector runs once per
