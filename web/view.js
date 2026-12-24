@@ -11,6 +11,7 @@ import { detailSections, detailsTitle } from "./details.js";
 import { helpSections } from "./help.js";
 import { pausesPane } from "./pauses.js";
 import { groupUsages, planPane } from "./plan.js";
+import { projectsPane } from "./projects.js";
 import { resourcesPane } from "./resources.js";
 import { NOTHING } from "./selection.js";
 import { timelinePane } from "./timeline.js";
@@ -41,6 +42,7 @@ import { timelinePane } from "./timeline.js";
  * @property {EventsText | null} events
  * @property {ReturnType<typeof timelinePane>} timeline Null without a row.
  * @property {ReturnType<typeof pausesPane>} pauses Null without a row.
+ * @property {ReturnType<typeof projectsPane>} projects Null without a row.
  * @property {ReturnType<typeof resourcesPane>} resources Null without a process.
  * @property {HelpersText | null} helpers Null without a helper process.
  * @property {CoverageText | null} coverage
@@ -50,6 +52,8 @@ import { timelinePane } from "./timeline.js";
  * @property {string} found How many rows match the filter. Empty without one.
  * @property {boolean} stale Whether the snapshot is older than the setup's bound, as the terminal draws it red.
  */
+
+/** What each list that can be sorted is sorted by. @typedef {{ projects: import("./projects.js").Order, resources: import("./resources.js").Order }} Orders */
 
 /** @type {Record<Shown, string>} */
 const STATUS = {
@@ -68,7 +72,7 @@ const STATUS = {
  * @param {(ms: number) => number} offsetMinutes The local time's offset from UTC at an instant.
  * @param {Selection} [selection]
  * @param {boolean} [still] Whether nothing moves on its own, as under reduced motion.
- * @param {{ timeline?: boolean, pauses?: boolean, resources?: boolean, order?: import("./resources.js").Order, filter?: string }} [asked] Which of these panes show more than their title, what RESOURCES is sorted by, and the words that AGENTS is filtered by.
+ * @param {{ timeline?: boolean, pauses?: boolean, projects?: boolean, resources?: boolean, order?: Partial<Orders>, filter?: string }} [asked] Which of these panes show more than their title, what the lists are sorted by, and the words that AGENTS is filtered by.
  * @returns {Text}
  */
 export function present(view, offsetMinutes, selection = NOTHING, still = false, asked = {}) {
@@ -81,7 +85,7 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
   // The status says what the pass waits for, also before the first snapshot.
   const waiting = view.waiting ? ` The pass is ${waitingText(view.waiting, now_ms)}.` : "";
   /** @type {Text} */
-  const text = { version, state: view.state, status: `${STATUS[view.state]}${waiting}`, captured: "", bar: null, pane: null, plan: null, details: null, events: null, timeline: null, pauses: null, resources: null, helpers: null, coverage: null, help: null, ids: [], waiting: [], found: "", stale: false };
+  const text = { version, state: view.state, status: `${STATUS[view.state]}${waiting}`, captured: "", bar: null, pane: null, plan: null, details: null, events: null, timeline: null, pauses: null, projects: null, resources: null, helpers: null, coverage: null, help: null, ids: [], waiting: [], found: "", stale: false };
   if (setup !== null) text.help = { title: cardTitle("HELP", null), sections: helpSections(setup.legend) };
   if (line === null || setup === null) return text;
   const { snapshot } = line;
@@ -101,7 +105,8 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
     events: collected ? { title: cardTitle("EVENTS", null), lines: eventLines(snapshot, setup.providers, now_ms), empty: snapshot.events.length === 0 ? seg("No starts or exits since TTAM opened.", "shade") : null } : null,
     timeline: timelinePane(pane.table, asked.timeline === true),
     pauses: pausesPane(pane.table, setup, asked.pauses === true),
-    resources: collected ? resourcesPane(pane.table, setup.home, now_ms, asked.order, asked.resources === true) : null,
+    projects: projectsPane(pane.table, setup.home, now_ms, asked.order?.projects, asked.projects === true),
+    resources: collected ? resourcesPane(pane.table, setup.home, now_ms, asked.order?.resources, asked.resources === true) : null,
     helpers: collected && snapshot.helpers.length > 0 ? { title: cardTitle("HELPERS", "not counted as agents"), lines: helperLines(snapshot) } : null,
     coverage: collected ? { title: coverageTitle(snapshot), lines: coverageLines(snapshot, setup.providers, setup.interval_ms) } : null,
     ids,

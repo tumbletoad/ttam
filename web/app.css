@@ -395,8 +395,8 @@ main {
 .c-surface { grid-column: surface; min-width: 6ch; }
 .c-agent { grid-column: agent; min-width: 16ch; }
 .c-project { grid-column: project; min-width: 9ch; display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); }
-.c-project > .path { overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
-.c-project > .path > * { direction: ltr; unicode-bidi: isolate; }
+:is(.c-project, .u-folder) > .path { overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+:is(.c-project, .u-folder) > .path > * { direction: ltr; unicode-bidi: isolate; }
 .c-project > .branch,
 .c-project > .own + .path { display: none; }
 .c-model { grid-column: model; min-width: 7ch; }
@@ -907,35 +907,47 @@ summary:focus-visible {
   }
 }
 
-/* A process a line. PROCESS takes what the other columns leave, and the
-   browser cuts it. */
+/* The two lists that their headings sort, a project or a process a line. The
+   last column takes what the others leave, and the browser cuts it. */
+#projects-pane,
 #resources-pane {
   scroll-margin-block-start: 1lh;
+}
+
+#projects-pane {
+  container: projects / inline-size;
+}
+
+#resources-pane {
   container: resources / inline-size;
 }
 
-#resources {
+.list {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
 }
 
-#resources .cell {
+.list .cell {
   padding: 0 0 0 2ch;
   font-weight: normal;
   text-align: start;
 }
 
-#resources .a-right {
+.list .cell:first-child {
+  padding: 0;
+}
+
+.list .a-right {
   text-align: end;
 }
 
 /* A bold label can be wider than its cells: it runs into the gap. */
-#resources [scope="col"] {
+.list [scope="col"] {
   overflow: visible;
 }
 
-#resources button,
+.list button,
 .leads {
   padding: 0;
   border: 0;
@@ -944,7 +956,7 @@ summary:focus-visible {
   cursor: pointer;
 }
 
-#resources button:hover,
+.list button:hover,
 tr:hover .leads {
   text-decoration: underline;
 }
@@ -969,13 +981,16 @@ tr:has(.leads:focus-visible) {
   outline: 2px dashed var(--fg-accent);
 }
 
-#resources .u-cpu {
-  width: 6ch;
-  padding: 0;
+.list .u-share {
+  width: 17ch;
 }
 
-#resources .u-share {
-  width: 17ch;
+.list .u-agents {
+  width: 16ch;
+}
+
+#resources .u-cpu {
+  width: 6ch;
 }
 
 #resources .u-mem {
@@ -992,10 +1007,6 @@ tr:has(.leads:focus-visible) {
 
 #resources .u-pid {
   width: 9ch;
-}
-
-#resources .u-agents {
-  width: 16ch;
 }
 
 #resources .u-app {
@@ -1047,6 +1058,57 @@ tr:has(.leads:focus-visible) {
 
 @container resources (width < 42ch) {
   #resources .u-pid {
+    display: none;
+  }
+}
+
+#projects .u-worked {
+  width: 7ch;
+}
+
+#projects .u-wrote {
+  width: 8ch;
+}
+
+#projects .u-waited {
+  width: 9ch;
+}
+
+#projects .u-sessions {
+  width: 10ch;
+}
+
+/* A folder is cut at its start. */
+.u-folder > .path {
+  display: block;
+}
+
+/* As in the terminal, SESSIONS goes first, then SHARE and then AGENTS, so that
+   the folder keeps 16 cells. */
+@container projects (width < 85ch) {
+  #projects .u-share {
+    width: 7ch;
+  }
+
+  #projects :is(.u-of, td.u-share > [aria-hidden]:not(:last-child)) {
+    display: none;
+  }
+}
+
+@container projects (width < 75ch) {
+  #projects .u-sessions {
+    display: none;
+  }
+}
+
+@container projects (width < 65ch) {
+  #projects .u-share {
+    display: none;
+  }
+}
+
+@container projects (width < 58ch) {
+  #projects .u-agents {
     display: none;
   }
 }
@@ -1108,6 +1170,7 @@ tr:has(.leads:focus-visible) {
   /* A touch screen has no pointer to show a cut label's whole text. */
   #helpers .h-label,
   #helpers .h-detail,
+  .u-folder > .path,
   .u-lines {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -1119,6 +1182,13 @@ tr:has(.leads:focus-visible) {
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
+  }
+
+  /* So the numbers stand at the first line of a name that wraps, and two such
+     names do not read as one. */
+  .list .cell {
+    padding-block-end: 4px;
+    vertical-align: top;
   }
 }
 
