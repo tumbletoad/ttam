@@ -95,6 +95,118 @@ fn projects_add_up_sessions_of_every_app_and_worktrees_by_their_repository() {
     assert_eq!(text(&render(&s, &mut state, 120, 44)), before);
 }
 
+#[test]
+fn projects_rank_waits_across_sessions_even_after_work_resumes() {
+    use Activity::*;
+    let mut s = placed(&[
+        (
+            "ttam-ui",
+            Some("/w/one"),
+            &[(Waiting, 12), (Working, 4)],
+            Some(1_000),
+        ),
+        (
+            "API documentation",
+            Some("/src/app"),
+            &[(Waiting, 11), (Idle, 4)],
+            Some(2_000),
+        ),
+        (
+            "Garden planner",
+            Some("/src/other"),
+            &[(Waiting, 10)],
+            Some(9_000),
+        ),
+        ("notes", None, &[(Idle, 60)], None),
+    ]);
+    let one = s.agents.iter_mut().find(|agent| agent.name == "ttam-ui");
+    one.unwrap().worktree_of = Some("/src/app".into());
+    let mut state = UiState::new();
+    state.filter = "garden".into();
+    key(&mut state, &s, KeyCode::Char('P'));
+    key(&mut state, &s, KeyCode::BackTab);
+    let waited = panel(&s, &mut state, 120, 44);
+    assert!(waited[1].contains("WAITED↓ WAIT SHARE"), "{waited:?}");
+    assert!(
+        waited[2].contains("15m ━━━━━━━━━━ 60%") && waited[2].ends_with("2 /src/app │"),
+        "{waited:?}"
+    );
+    assert!(
+        waited[3].contains("10m ━━━━━━━━━━ 40%") && waited[3].ends_with("1 /src/other │"),
+        "{waited:?}"
+    );
+    assert!(waited[4].contains("0 ━━━━━━━━━━ 0%"), "{waited:?}");
+    let narrow = panel(&s, &mut state, 33, 12);
+    assert_eq!(narrow[1], "│ WORKED WAITED↓ PROJECT │");
+    assert_eq!(narrow[2], "│ 4m 15m /src/app │");
+
+    // Terminals can report Shift+Tab as BackTab or a modified Tab.
+    let keys = KeyContext {
+        view: &export::context(Palette::Dark, LiveUsage::default()),
+        refresh: None,
+        at_ms: NOW,
+    };
+    state.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT), &s, &keys);
+    let wrote = panel(&s, &mut state, 120, 44);
+    assert!(
+        wrote[1].contains("WROTE↓") && wrote[2].contains("/src/other"),
+        "{wrote:?}"
+    );
+    key(&mut state, &s, KeyCode::Tab);
+    assert_eq!(panel(&s, &mut state, 120, 44), waited);
+    key(&mut state, &s, KeyCode::Tab);
+    let worked = panel(&s, &mut state, 120, 44);
+    assert!(worked[1].contains("WORKED↓"), "{worked:?}");
+}
+
+#[test]
+fn projects_distinguish_brief_waits_from_zero() {
+    let mut s = placed(&[("ttam-ui", Some("/a"), &[(Activity::Waiting, 1)], None)]);
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('P'));
+    key(&mut state, &s, KeyCode::BackTab);
+    for (ms, elapsed) in [(0, "0"), (1, "<1s"), (999, "<1s"), (1_000, "1s")] {
+        s.agents[0].timeline[0].since_ms = NOW - ms;
+        s.agents[0].activity_since_ms = Some(NOW - ms);
+        let shown = panel(&s, &mut state, 120, 44);
+        assert!(
+            shown[0].contains(&format!("· waited {elapsed} ·")),
+            "{shown:?}"
+        );
+        let share = if ms == 0 {
+            "—"
+        } else {
+            "━━━━━━━━━━ 100%"
+        };
+        assert!(
+            shown[2].contains(&format!(" {elapsed} {share} ")),
+            "{shown:?}"
+        );
+        assert_eq!(panel(&s, &mut state, 20, 5)[2], format!("{elapsed} /a"));
+    }
+}
+
+#[test]
+fn projects_sort_by_wait_even_when_the_rounded_times_match() {
+    use Activity::*;
+    let mut s = placed(&[
+        ("ttam-ui", Some("/a"), &[(Waiting, 5)], Some(9_000)),
+        ("notes", Some("/b"), &[(Waiting, 5)], None),
+    ]);
+    let longer = s.agents.iter_mut().find(|a| a.name == "notes").unwrap();
+    longer.timeline[0].since_ms -= 1;
+    longer.activity_since_ms = Some(longer.timeline[0].since_ms);
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('P'));
+    assert!(panel(&s, &mut state, 20, 5)[2].ends_with("/a"));
+    key(&mut state, &s, KeyCode::End);
+    assert!(panel(&s, &mut state, 20, 5)[2].ends_with("/b"));
+    key(&mut state, &s, KeyCode::BackTab);
+    let shown = panel(&s, &mut state, 20, 5);
+    assert_eq!(shown[1], "WAITED↓ PROJECT");
+    assert_eq!(shown[2], "5m /b");
+}
+
 /// An hour that TTAM knows nothing of is no idle one, and nobody knows whether
 /// sessions without a folder have the same project.
 #[test]
@@ -102,7 +214,7 @@ fn projects_claim_nothing_of_what_is_not_known() {
     use Activity::*;
     let mut rows = [
         ("ttam-ui", None, &[(Working, 20)][..], Some(1_000)),
-        ("API documentation", None, &[(Idle, 60)], Some(1_000)),
+        ("API documentation", None, &[(Idle, 60)], Some(2_000)),
     ];
     let mut state = UiState::new();
     key(&mut state, &demo(), KeyCode::Char('P'));
@@ -120,11 +232,26 @@ fn projects_claim_nothing_of_what_is_not_known() {
     );
     for (row, starts) in shown[2..].iter().zip([
         "│ 20m ━━━━━━━━━━ 100% 1.0k 0 ",
-        "│ 0 ━━━━━━━━━━ 0% 1.0k 0 ",
+        "│ 0 ━━━━━━━━━━ 0% 2.0k 0 ",
         "│ ? — 9.0k ? ",
     ]) {
         assert!(row.starts_with(starts), "{shown:?}");
     }
+    key(&mut state, &s, KeyCode::BackTab);
+    let shown = panel(&s, &mut state, 120, 44);
+    assert!(shown[2].starts_with("│ 20m 1.0k 0 — "), "{shown:?}");
+    assert!(shown[3].starts_with("│ 0 2.0k 0 — "), "{shown:?}");
+    assert!(shown[4].starts_with("│ ? 9.0k ? — "), "{shown:?}");
+
+    // With a positive total only a measured zero may claim a zero share.
+    rows[0].2 = &[(Waiting, 5)];
+    let s = placed(&[rows[0], rows[1], unknown]);
+    let shown = panel(&s, &mut state, 120, 44);
+    assert!(
+        shown[3].starts_with("│ 0 2.0k 0 ━━━━━━━━━━ 0% "),
+        "{shown:?}"
+    );
+    assert!(shown[4].starts_with("│ ? 9.0k ? — "), "{shown:?}");
 }
 
 /// Agent apps spell the drive and the separators of one folder differently.
@@ -192,12 +319,11 @@ fn projects_with_equal_sums_go_on_by_the_next_one() {
     ]);
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('P'));
-    for _ in 0..2 {
+    let by_output = ["/src/wrote", "/src/waited", "/src/last"];
+    let by_wait = ["/src/waited", "/src/wrote", "/src/last"];
+    for expected in [by_output, by_output, by_wait] {
         let shown = panel(&s, &mut state, 120, 44);
-        for (row, folder) in shown[2..]
-            .iter()
-            .zip(["/src/wrote", "/src/waited", "/src/last"])
-        {
+        for (row, folder) in shown[2..].iter().zip(expected) {
             assert!(row.contains(folder), "{shown:?}");
         }
         key(&mut state, &s, KeyCode::Tab);
@@ -210,7 +336,11 @@ fn projects_gain_columns_as_the_window_widens() {
     let s = placed(&[("ttam-ui", Some("/src/ab/cd/ef/gh"), working, Some(1_000))]);
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('P'));
-    for other in ["WROTE", "WORKED"] {
+    for (other, previous) in [
+        ("WROTE", "WAITED"),
+        ("WAITED", "WORKED"),
+        ("WORKED", "WROTE"),
+    ] {
         let mut before = 0;
         for w in 20..=160 {
             let shown = panel(&s, &mut state, w, 44);
@@ -229,8 +359,8 @@ fn projects_gain_columns_as_the_window_widens() {
         }
         assert_eq!(before, 9);
         let frame = panel(&s, &mut state, 160, 44);
-        let tab = format!("Tab by {other}");
-        assert!(frame.iter().any(|line| line.contains(&tab)), "{frame:?}");
+        let hints = format!("Tab by {other} Shift+Tab by {previous}");
+        assert!(frame.iter().any(|line| line.contains(&hints)), "{frame:?}");
         key(&mut state, &s, KeyCode::Tab);
     }
 }
