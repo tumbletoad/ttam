@@ -393,7 +393,7 @@ pub struct Agent {
 
 impl Agent {
     /// The row of the session that the verified process `owner` runs, of which
-    /// nothing more is known yet.
+    /// nothing more is known yet, so no prompt has been seen either.
     pub fn session(conversation: Conversation, owner: ProcessKey) -> Self {
         Self {
             id: crate::wire::row_id(&conversation, owner, None),
@@ -430,7 +430,7 @@ impl Agent {
             started_at_ms: None,
             usage: Usage::default(),
             notes: Vec::new(),
-            prompt: Prompt::Seen,
+            prompt: Prompt::NotSeen(Vec::new()),
             error_id: None,
         }
     }

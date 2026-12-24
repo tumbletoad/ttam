@@ -13,8 +13,8 @@ use super::held::{
 };
 use super::option;
 use crate::model::{
-    Activity, Diagnostic, Home, ProcessInfo, ProcessKey, Provider, ProviderResult, VerdictStatus,
-    now_ms,
+    Activity, Diagnostic, Home, ProcessInfo, ProcessKey, Prompt, Provider, ProviderResult,
+    VerdictStatus, now_ms,
 };
 use crate::platform::FileOwners;
 use rusqlite::{OptionalExtension, params};
@@ -648,6 +648,8 @@ impl HeldProvider for Cursor {
                 meta.as_ref().and_then(|m| m.title.as_deref()),
             );
             let (process, agent) = (row.process, &mut row.agent);
+            // A new chat has no store before its first prompt.
+            agent.prompt = Prompt::Seen;
             if runs == Mode::Cli {
                 agent.surface = Some("cli".into());
                 agent.surface_source = Some(

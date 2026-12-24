@@ -663,6 +663,7 @@ pub mod test_support {
             evidence: "synthetic".into(),
             project: Some("/synthetic/project".into()),
             started_at_ms: Some(NOW - 2 * 3_600_000 - 13 * 60_000),
+            prompt: crate::model::Prompt::Seen,
             ..Agent::session(
                 Conversation::new(Provider::Claude, "claude-home", session),
                 key(pid),

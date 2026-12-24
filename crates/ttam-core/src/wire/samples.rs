@@ -274,6 +274,7 @@ fn unknown_row() -> Agent {
         model: Some("example-model-1".into()),
         last_activity_ms: Some(NOW + 3_000),
         started_at_ms: Some(NOW + 2_900),
+        prompt: Prompt::Seen,
         ..Agent::session(conversation, owner)
     }
 }

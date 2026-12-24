@@ -702,6 +702,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             started_at_ms: row.up.map(ago),
             usage,
             notes,
+            prompt: Prompt::Seen,
             ..Agent::session(conversation, key(row.pid))
         });
     }
@@ -1246,6 +1247,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
             ..Usage::default()
         },
         notes: vec!["Synthetic demo row.".into()],
+        prompt: Prompt::Seen,
         ..Agent::session(conversation, cli)
     });
     s.resources.push(ResourceUsage {
@@ -1333,6 +1335,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
             ..Usage::default()
         },
         notes: vec!["Synthetic demo row.".into()],
+        prompt: Prompt::Seen,
         ..Agent::session(conversation, tui)
     });
     s.resources.push(ResourceUsage {

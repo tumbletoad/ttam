@@ -476,9 +476,11 @@ fn fill(row: &mut Row<'_>) -> bool {
     }
     let turned = tail.as_ref().is_some_and(|t| t.turned)
         || signals.as_ref().and_then(|s| s.turn_count).unwrap_or(0) > 0;
-    if !turned {
-        agent.prompt = Prompt::NotSeen(vec![agent.activity_source.clone()]);
-    }
+    agent.prompt = if turned {
+        Prompt::Seen
+    } else {
+        Prompt::NotSeen(vec![agent.activity_source.clone()])
+    };
     if process.suspended {
         agent.activity = Activity::Suspended;
         agent.activity_source = "its process is suspended".into();

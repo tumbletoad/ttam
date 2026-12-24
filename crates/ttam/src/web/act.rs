@@ -371,6 +371,7 @@ mod tests {
             activity_source: "synthetic".into(),
             evidence: "synthetic".into(),
             project: Some("/synthetic/project".into()),
+            prompt: ttam_core::model::Prompt::Seen,
             ..Agent::session(
                 Conversation::new(Provider::Claude, "claude-home", format!("s-{id}")),
                 owner,

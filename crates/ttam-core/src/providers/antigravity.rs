@@ -273,11 +273,12 @@ impl Pass<'_> {
             (None, Some(_)) => Err("summary: none found"),
             (None, None) => Err("summary: not read (the summaries could not be read)"),
         };
-        if let (Err(steps), Err(transcript), Err(summary)) =
-            (steps_show, transcript_shows, summary_shows)
-        {
-            agent.prompt = Prompt::NotSeen([steps, transcript, summary].map(String::from).into());
-        }
+        agent.prompt = match (steps_show, transcript_shows, summary_shows) {
+            (Err(steps), Err(transcript), Err(summary)) => {
+                Prompt::NotSeen([steps, transcript, summary].map(String::from).into())
+            }
+            _ => Prompt::Seen,
+        };
         agent.started_at_ms = row_start(process, summary, first_record);
         if agent.started_at_ms.is_none() {
             agent.notes.push(

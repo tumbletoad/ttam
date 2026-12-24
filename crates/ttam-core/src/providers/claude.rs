@@ -2920,6 +2920,8 @@ fn child_agent(
     agent.kind = kind;
     agent.child_id = Some(child_id.into());
     agent.liveness = crate::model::Liveness::Reported;
+    // A child exists because of a prompt.
+    agent.prompt = Prompt::Seen;
     agent.name = format!("Agent {child_id}");
     agent.notes.push("The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.".into());
     agent
