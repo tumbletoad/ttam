@@ -150,12 +150,12 @@ for (const at of CELLS.cases) {
     const { snapshot, setup } = paneOf(at);
     const cards = at.cards;
     assert.deepEqual(cardTitle("EVENTS", null), cards.events_title);
-    assert.deepEqual(eventLines(snapshot, setup.providers, at.now_ms), cards.events);
+    assert.deepEqual(eventLines(snapshot, setup.providers, at.now_ms).map(plain), cards.events);
     assert.deepEqual(cardTitle("HELPERS", "not counted as agents"), cards.helpers_title);
-    assert.deepEqual(helperLines(snapshot), cards.helpers);
+    assert.deepEqual(helperLines(snapshot).map(plain), cards.helpers);
     assert.deepEqual(coverageTitle(snapshot), cards.coverage_title);
     assert.deepEqual(
-      coverageLines(snapshot, setup.providers, at.interval_ms).map((line) => line.segs),
+      coverageLines(snapshot, setup.providers, at.interval_ms).map(plain),
       cards.coverage,
     );
   });

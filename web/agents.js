@@ -530,7 +530,7 @@ const modelText = ({ effort }, model) => (effort === null || trim(effort) === ""
 /** The agent's name behind its place in the tree; it recedes for a stopped one, and for one that only shows where a match belongs. @param {Table} table @param {TreeRow} row @returns {Seg[]} */
 export function nameSegs(table, row) {
   const agent = /** @type {Agent} */ (table.snapshot.agents[row.index]);
-  const segs = [seg(treePrefix(row), "track", "drawn")];
+  const segs = [seg(treePrefix(row), "track", row.depth === 0 ? "drawn" : "as:subagent")];
   const name = clean(trim(agent.name));
   const text = nameText(agent, row.depth);
   if (text !== name) {
@@ -676,7 +676,7 @@ function cellOf(table, plan, row, column, at) {
       // Under reduced motion the spinner rests on its own glyph.
       const mark = shown === "working" && !at.still ? spinner(agent.row_id, at.atMs) : glyph;
       const italic = agent.liveness === "reported";
-      const markSeg = reported ? seg(mark, role, "soft") : seg(mark, role);
+      const markSeg = reported ? seg(mark, role, "soft", "drawn") : seg(mark, role, "drawn");
       const word = (/** @type {string} */ text) => seg(text, role, ...(italic ? /** @type {const} */ (["italic"]) : []), ...(reported ? /** @type {const} */ (["soft"]) : []));
       const since = stateAge(shown, agent, at.atMs);
       return left([markSeg, word(` ${label}`), ...(since === null ? [] : [word(shortAge(since).padStart(8 - label.length + plan.stateAge))])]);
@@ -713,7 +713,7 @@ function cellOf(table, plan, row, column, at) {
     case "cpu": {
       const owned = table.owned(row.index);
       if (owned.kind === "own") return right(owned.resource === null ? dash() : cpuSegs(owned.resource, agent.provider));
-      if (owned.kind === "hosted") return left([seg(`↳ ${owned.host.pid}`, "dim")]);
+      if (owned.kind === "hosted") return left([seg(`↳ ${owned.host.pid}`, "dim", `as:in process ${owned.host.pid}`)]);
       return left([]);
     }
     case "project": {

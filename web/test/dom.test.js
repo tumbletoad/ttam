@@ -161,8 +161,11 @@ const cellIn = (row, column) => row?.children.find((cell) => cell.className.spli
 const partsOf = (cell) => (cell?.children[0]?.className === "full" ? cell.children[0].children : cell?.children ?? []);
 /** A group's or a host's title cell's part by its class. @param {Element | undefined} row @param {string} part */
 const partIn = (row, part) => row?.children[0]?.children.find((node) => node.className === part);
-/** What a wide table shows of `node`: without the short forms and a host's PID in its label. @param {Element | undefined} node @returns {string} */
-const wide = (node) => (node === undefined || ["short", "l-pid"].includes(node.className) ? "" : node.children.length > 0 ? node.children.map(wide).join("") : node.textContent);
+/** What a wide table shows of `node`: without the short forms, a host's PID in its label and what only a screen reader gets. @param {Element | undefined} node @returns {string} */
+const wide = (node) => (node === undefined || ["short", "l-pid", "visually-hidden"].includes(node.className) ? "" : node.children.length > 0 ? node.children.map(wide).join("") : node.textContent);
+/** What a screen reader says of `node` in a wide table. @param {Element | undefined} node @returns {string} */
+const heard = (node) =>
+  node === undefined || node.className === "short" || node.attributes["aria-hidden"] === "true" ? "" : node.children.length > 0 ? node.children.map(heard).join(" ").replace(/\s+/gu, " ").trim() : node.textContent;
 
 test("a row keeps its element across answers, and a cell is written again only when it changed", () => {
   const { log, at, show } = page();
@@ -290,7 +293,7 @@ test("the table reads as the terminal's: header, group lines and rows in order",
     ],
   );
   const scout = byRowId(at.agents).get("claude-ttam-ui-scout");
-  assert.equal(cellIn(scout, "agent")?.textContent, "   └─ scout · scan fixtures");
+  assert.equal(wide(cellIn(scout, "agent")), "   └─ scout · scan fixtures");
   assert.equal(cellIn(scout, "agent")?.title, "scout · scan fixtures");
   const role = scout?.children[0]?.children[1];
   assert.deepEqual([role?.className, role?.textContent], ["r-green italic soft", " working"]);
@@ -339,6 +342,32 @@ test("an unknown value's mark is spoken as unknown, and a drawn meter is not spo
   );
 });
 
+test("a screen reader hears what a sign stands for, and no sign that a word follows", () => {
+  const { at, show } = page((snapshot) => {
+    for (const agent of snapshot.agents) if (agent.row_id === "codex-work-migration") agent.activity = "unknown";
+    for (const account of snapshot.account_usage) if (account.provider === "antigravity") account.status.refreshing = true;
+    const claude = snapshot.account_usage.find((account) => account.provider === "claude");
+    if (claude !== undefined) for (const limit of claude.windows) limit.observed_at_ms = (claude.observed_at_ms ?? 0) - 600_000;
+  });
+  show(START_MS);
+  const rows = byRowId(at.agents);
+  const said = (/** @type {string} */ id, /** @type {string} */ column) => heard(cellIn(rows.get(id), column));
+  assert.equal(said("claude-ttam-ui", "state"), "working 26m");
+  assert.equal(said("codex-work-migration", "state"), "unknown");
+  assert.equal(said("claude-ttam-ui", "agent"), "ttam-ui");
+  assert.equal(said("claude-ttam-ui-scout", "agent"), "subagent scout · scan fixtures");
+  assert.equal(said("codex-work-migration", "cpu"), "in process 7700");
+  const usage = (/** @type {string} */ title) => heard(partIn(at.agents.children.find((row) => row.className === "group" && row.textContent.includes(title)), "usage"));
+  assert.equal(usage("CODEX · codex-personal"), "reached week 100% 5d15h live 1m");
+  assert.equal(usage("codex-work"), "week 71% 4d cached 3h00");
+  assert.match(usage("ANTIGRAVITY"), / asking live 0m$/);
+  const limit = at.plan.children[0]?.children[1]?.children[0];
+  assert.equal(heard(limit), "read earlier");
+  assert.equal(cellIn(rows.get("claude-ttam-ui-scout"), "agent")?.children[0]?.className, "r-track");
+  assert.match(heard(at.events.children[0]), /^\d+\w+ [^▲▼◆◇✗‖]+$/u);
+  assert.match(heard(at.helpers.children[0]), /^Codex app server /);
+});
+
 test("a session named like a meter is read, while drawn runs are not", () => {
   const { at, show } = page((snapshot) => {
     for (const agent of snapshot.agents) if (agent.row_id === "claude-ttam-ui-explore") agent.name = "━━";
@@ -347,7 +376,7 @@ test("a session named like a meter is read, while drawn runs are not", () => {
   assert.deepEqual(
     cellIn(byRowId(at.agents).get("claude-ttam-ui-explore"), "agent")?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]),
     [
-      ["└─ ", "true"],
+      ["└─ subagent", undefined],
       ["Explore", undefined],
       [" · ", undefined],
       ["━━", undefined],
@@ -410,7 +439,7 @@ test("a cell with a short form holds both, for app.css to show one by the table'
   ]);
   // STATE's word is a part of its own, which a very narrow table hides from sight alone.
   assert.deepEqual(forms(cellIn(row, "state")), [
-    ["r-dim", "○"],
+    ["r-dim drawn", "○"],
     ["r-dim", " idle"],
   ]);
   const work = at.agents.children.find((line) => line.className === "group" && line.textContent.includes("codex-work"));
@@ -676,7 +705,7 @@ test("EVENTS lists newest first, and each COVERAGE mark says its severity", () =
   assert.deepEqual(
     at.coverage.children.map((note) => note.children[0]?.children.map((part) => part.textContent)),
     [
-      ["○", "note"],
+      ["○ ", "note"],
       ["◐", "warning"],
       ["◐", "warning"],
       ["○", "note"],

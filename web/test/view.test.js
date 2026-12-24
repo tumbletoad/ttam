@@ -56,7 +56,7 @@ test("a snapshot older than the setup's bound reads stale, with its age in place
   const held = line({ captured_at_ms: START_MS });
   const fresh = present({ state: "live", line: held, setup: setup(), now_ms: START_MS + 3000 }, UTC);
   assert.equal(fresh.stale, false);
-  assert.deepEqual(fresh.bar?.right.at(-1)?.segs, [["●", "green"], [" 08:30:03", "bright", "bold"]]);
+  assert.deepEqual(fresh.bar?.right.at(-1)?.segs, [["●", "green", "drawn"], [" 08:30:03", "bright", "bold"]]);
   const old = present({ state: "stale", line: held, setup: setup(), now_ms: START_MS + 3001 }, UTC);
   assert.equal(old.stale, true);
   assert.deepEqual(old.bar?.right.at(-1)?.segs, [["● stale 3s", "red", "bold"]]);

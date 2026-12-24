@@ -323,25 +323,27 @@ function tierLabel(plan) {
   return clean(text);
 }
 
+/** The mark of a reached limit. */
+export const REACHED = seg("✗ ", "red", "bold", "as:reached");
+
 /**
  * Each state of a home's reading (crates/ttam/src/ui/plan.rs, State): its mark and role,
- * and its word in full and compact. A sign-in this page does not know is
- * still one TTAM did not use.
+ * and its word. A sign-in this page does not know is still one TTAM did not use.
  */
 const STATES = {
-  live: { mark: "●", role: "green", full: "live", short: "live" },
-  unseen: { mark: "!", role: "yellow", full: "unseen", short: "unseen" },
-  refused: { mark: "!", role: "yellow", full: "refused", short: "refused" },
-  failed: { mark: "!", role: "yellow", full: "failed", short: "failed" },
-  expired: { mark: "⊘", role: "dim", full: "expired", short: "expired" },
-  no_account: { mark: "⊘", role: "dim", full: "no account", short: "no account" },
-  sign_in_not_read: { mark: "⊘", role: "dim", full: "sign-in not read", short: "not read" },
-  not_shown: { mark: "⊘", role: "dim", full: "account not shown", short: "not shown" },
-  not_used: { mark: "⊘", role: "dim", full: "not used", short: "not used" },
-  cached: { mark: "○", role: "dim", full: "cached", short: "" },
-  no_plan: { mark: "⊘", role: "dim", full: "no plan usage", short: "no plan" },
-  asking: { mark: "◌", role: "dim", full: "asking", short: "asking" },
-  not_read: { mark: "—", role: "shade", full: "not read", short: "not read" },
+  live: { mark: "●", role: "green", word: "live" },
+  unseen: { mark: "!", role: "yellow", word: "unseen" },
+  refused: { mark: "!", role: "yellow", word: "refused" },
+  failed: { mark: "!", role: "yellow", word: "failed" },
+  expired: { mark: "⊘", role: "dim", word: "expired" },
+  no_account: { mark: "⊘", role: "dim", word: "no account" },
+  sign_in_not_read: { mark: "⊘", role: "dim", word: "sign-in not read" },
+  not_shown: { mark: "⊘", role: "dim", word: "account not shown" },
+  not_used: { mark: "⊘", role: "dim", word: "not used" },
+  cached: { mark: "○", role: "dim", word: "cached" },
+  no_plan: { mark: "⊘", role: "dim", word: "no plan usage" },
+  asking: { mark: "◌", role: "dim", word: "asking" },
+  not_read: { mark: "—", role: "shade", word: "not read" },
 };
 /** @typedef {keyof typeof STATES} State */
 
@@ -362,15 +364,12 @@ function stateOf(entry, homes) {
   return status.refreshing ? "asking" : "not_read";
 }
 
-/** The state in full or compact words, with the reading's age where it has one. @param {State} state @param {number | null} readMs @param {boolean} full @returns {Seg[]} */
-function stateSegs(state, readMs, full) {
-  const { mark, role, full: long, short } = STATES[state];
-  const word = full ? long : short;
-  /** @type {Seg[]} */
-  const segs = [seg(mark, role)];
-  if (word !== "" && !(state === "live" && readMs !== null)) segs.push(seg(` ${word}`, role));
-  if (readMs !== null) segs.push(seg(`${full && state !== "live" && state !== "cached" ? " · cached " : " "}${readAge(readMs)}`, "dim"));
-  return segs;
+/** The state in words, with the reading's age where it has one. The mark and the age say a live one. @param {State} state @param {number | null} readMs @returns {Seg[]} */
+function stateSegs(state, readMs) {
+  const { mark, role, word } = STATES[state];
+  const read = readMs === null ? [] : [seg(`${state === "live" || state === "cached" ? " " : " · cached "}${readAge(readMs)}`, "dim")];
+  if (state === "live" && readMs !== null) return [seg(mark, role, `as:${word}`), ...read];
+  return [seg(mark, role, "drawn"), seg(` ${word}`, role), ...read];
 }
 
 /** A reading's age beside its state, in whole minutes. @param {number} ms */
@@ -550,7 +549,7 @@ function limitOf(entry, label, title, window, atMs) {
   const older = window !== null && windowLag(entry, window) !== null;
   const out = window === null ? null : runsOut(entry, window, atMs);
   return {
-    mark: marked && reached ? seg("✗ ", "red", "bold") : marked && older ? seg("○ ", "dim") : blank("  "),
+    mark: marked && reached ? REACHED : marked && older ? seg("○ ", "dim", "as:read earlier") : blank("  "),
     label,
     title,
     out: out === null ? null : age(out.at - atMs),
@@ -598,9 +597,9 @@ function blockOf(account, snapshot, providers, atMs) {
     names,
     plan: entry.plan === null || trim(entry.plan) === "" ? null : tierLabel(entry.plan),
     asking: state !== "asking" && account.homes.some((home) => home.entry.status.refreshing),
-    state: stateSegs(state, read === null ? null : Math.max(atMs - read, 0), true),
+    state: stateSegs(state, read === null ? null : Math.max(atMs - read, 0)),
     /** The state in words, for a screen reader. */
-    spoken: `${STATES[state].full}${read === null ? "" : `, read ${readAge(Math.max(atMs - read, 0))} ago`}`,
+    spoken: `${STATES[state].word}${read === null ? "" : `, read ${readAge(Math.max(atMs - read, 0))} ago`}`,
     lines: limits.map((l) => l.limit),
     own: own === null ? null : `account · ${limitText(own)}`,
     extras,
@@ -698,7 +697,7 @@ function groupUsageOf(account, homeId, providers, atMs) {
     label: main === null ? null : { reached, text: limitLabel(entry, main) },
     share: figure[0],
     reset: figure[1],
-    state: [...(asking ? [seg("◌ ", "dim")] : []), ...stateSegs(shown, readMs, true)],
+    state: [...(asking ? [seg("◌ ", "dim", "as:asking")] : []), ...stateSegs(shown, readMs)],
     note: limits.length === 0 ? [] : [seg(`✗ ${limits[0]}`, "red", "bold"), ...(limits.length > 1 ? [seg(` +${limits.length - 1}`, "dim")] : [])],
     cue: first === undefined ? null : homes.length === 1 ? `also ${first}` : `also ${first} +${homes.length - 1}`,
   };
@@ -823,7 +822,7 @@ function detailsOf(account, snapshot, providers, atMs) {
   // The read line gives a live reading's age.
   const read = entry.observed_at_ms;
   const readMs = read === null || state === "live" ? null : Math.max(atMs - read, 0);
-  lines.push(["status", [...(asking ? [seg("◌ ", "dim")] : []), ...stateSegs(state, readMs, true), ...reachedSegs(entry, atMs)]]);
+  lines.push(["status", [...(asking ? [seg("◌ ", "dim", "as:asking")] : []), ...stateSegs(state, readMs), ...reachedSegs(entry, atMs)]]);
   const field = (/** @type {string} */ label, /** @type {string} */ text, /** @type {string} */ role) => lines.push([label, [seg(text, role)]]);
   const own = ownLimit(entry);
   if (own !== null) field("account", `✗ ${limitText(own)}`, "red");
@@ -871,7 +870,7 @@ function detailsOf(account, snapshot, providers, atMs) {
   // home shown leave out.
   if (account.homes.length > 1) {
     account.homes.forEach((home, index) => {
-      const said = stateSegs(home.state, null, true)
+      const said = stateSegs(home.state, null)
         .map((s) => s[0])
         .join("");
       const at = home.entry.observed_at_ms;

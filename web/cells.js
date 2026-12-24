@@ -6,10 +6,11 @@ import { CLASSES, STARTS } from "./widths.js";
 /**
  * A run of text in one role: `[text]` takes no colour, `[text, role, ...flags]`
  * the colour of a role of /theme.css. A provider's role is `provider-<id>`.
- * `soft` marks a reported row's state, which the terminal draws in a paler hue,
- * and `drawn` a run of lines, meters or sparklines that says nothing a
- * screen reader should read.
- * @typedef {"bold" | "italic" | "soft" | "drawn"} Flag
+ * `soft` marks a reported row's state, which the terminal draws in a paler hue.
+ * The others are for a screen reader: it skips a `drawn` run, which says
+ * nothing beside the words around it, such as a line, a meter or a state's
+ * mark, and says what follows `as:` for a sign that stands for words.
+ * @typedef {"bold" | "italic" | "soft" | "drawn" | `as:${string}`} Flag
  * @typedef {readonly [string] | readonly [string, string, ...Flag[]]} Seg
  */
 

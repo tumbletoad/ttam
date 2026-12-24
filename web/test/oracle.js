@@ -24,8 +24,8 @@ export function setupOf(at) {
 }
 
 /**
- * Segments without the page's own mark of a drawn run, which the terminal
- * has no notion of; dom.test.js checks where it goes.
+ * Segments without the page's own flags for a screen reader, which the
+ * terminal has no notion of; dom.test.js checks where they go.
  * @param {readonly import("../cells.js").Seg[]} segs
  */
-export const plain = (segs) => segs.map((seg) => seg.filter((part) => part !== "drawn"));
+export const plain = (segs) => segs.map((seg) => seg.filter((part, at) => at < 2 || (part !== "drawn" && !part.startsWith("as:"))));
