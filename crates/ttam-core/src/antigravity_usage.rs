@@ -302,8 +302,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_multi_family_answer_maps_to_scoped_windows() {
-        let observed = REQUESTED + 400;
-        let windows = summary(multi_family().as_bytes(), REQUESTED, observed).unwrap();
+        // A slow answer: what is untouched is told by when it was asked for.
+        let observed = REQUESTED + 10 * MINUTE_MS;
+        let windows = QuotaService::windows(multi_family().as_bytes(), REQUESTED, observed);
+        let windows = windows.unwrap();
         let shown: Vec<_> = windows
             .iter()
             .map(|w| {
