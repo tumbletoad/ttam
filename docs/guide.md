@@ -57,7 +57,8 @@ alone, because not every terminal there can bring back the one from before.
   their own liveness cannot be proven. When the first scan lists more child records than
   the file limit allows it to read, TTAM tries recent ones from that list first. A file's
   age alone never puts a child in AGENTS.
-  If COVERAGE reports a partial scan, the live view can find more children on later passes.
+  If a scan runs out of time while reading long transcripts, a child's latest tool can still
+  be missing. Check COVERAGE. The live view can catch up and find more children on later scans.
 - **Unknown** means the source cannot safely establish the answer. COVERAGE and `ttam explain`
   say why: missing permissions, an unsupported format, a truncated read or another limit.
 

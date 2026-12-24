@@ -4337,56 +4337,41 @@ impl Stream {
         }
         let len = meta.len();
         if !matches!(self.kind, StreamKind::Journal) {
-            // A burst after the first reading is read in order, as far as the
-            // home's allowance goes: a large tool result must not hide the
-            // calls beside it.
-            if self.offset >= baseline_end
-                && matches!(
-                    ReadPlan::transcript(len - self.offset, budget.remaining),
+            let share = budget.remaining;
+            let opening = matches!(self.kind, StreamKind::Transcript) && self.offset < baseline_end;
+            // Keep the first sample tied to the original length. Even the
+            // first nonzero share can arrive after another write.
+            if opening && share > 0 {
+                self.jump_recent(&mut file, baseline_end, share.max(RECENT_BYTES), out);
+            }
+            let burst = |from: u64| {
+                matches!(
+                    ReadPlan::transcript(len.saturating_sub(from), share),
                     ReadPlan::Recent(_)
                 )
+            };
+            // Resume in order before skipping. A new tool can immediately
+            // precede a large result. With no burst, only the part of the
+            // opening sample beyond the child's share needs extra bytes.
+            let through = if burst(self.offset)
+                && (self.offset >= baseline_end || (opening && len > baseline_end && share > 0))
             {
+                len
+            } else if opening && share > 0 && self.state.history_omitted {
+                baseline_end.saturating_sub(share as u64)
+            } else {
+                self.offset
+            };
+            if self.offset < through {
                 startup.history.spend(|read| {
                     let until = Some(read.deadline);
-                    self.read_lines(&mut file, len, &mut read.remaining, until, out);
+                    self.read_lines(&mut file, through, &mut read.remaining, until, out);
                 });
             }
-            // Original child identity has a separate streaming probe. Activity
-            // and usage always start from the recent bounded observation range.
-            // Records are complete up to here; a partial one starts here.
-            let covers = if self.skipping {
-                self.offset
-            } else {
-                self.offset.saturating_sub(self.partial.len() as u64)
-            };
-            // The first sample of a child must keep its partial record and
-            // message IDs even when this child's share is very small. Read
-            // the older part of that window as history, in file order. If
-            // history runs out, the remaining bytes fit within the one-record
-            // limit so the next pass can resume without another jump.
-            let opening = matches!(self.kind, StreamKind::Transcript)
-                && self.offset < baseline_end
-                && budget.remaining > 0;
-            let available = if opening {
-                budget.remaining.max(RECENT_BYTES)
-            } else {
-                budget.remaining
-            };
-            if let Some(start) = self.jump_recent(&mut file, len, available, out) {
-                self.output_written.skip();
-                self.skip_history(covers, start);
-                let split = len.saturating_sub(budget.remaining as u64);
-                if start < split {
-                    startup.history.spend(|read| {
-                        self.read_lines(
-                            &mut file,
-                            split,
-                            &mut read.remaining,
-                            Some(read.deadline),
-                            out,
-                        );
-                    });
-                }
+            // A deferred opening must not turn a single bounded append
+            // into a burst. Preserve both across another short read.
+            if !opening || burst(baseline_end) {
+                self.jump_recent(&mut file, len, share, out);
             }
         }
         self.read_lines(&mut file, len, &mut budget.remaining, None, out);
@@ -4452,18 +4437,28 @@ impl Stream {
             self.offset += n as u64;
             for (index, &byte) in buffer[..n].iter().enumerate() {
                 if byte == b'\n' {
+                    let newline = chunk_start + index as u64;
+                    let record_start = newline - self.partial.len() as u64;
                     if self.skipping && self.jump_skip {
                         // The cut fell inside this record. Let the backwards
                         // search read it whole instead of losing it.
                         if self.bootstrap_from.is_some() {
-                            self.bootstrap_from = Some(chunk_start + index as u64 + 1);
+                            self.bootstrap_from = Some(newline + 1);
                         }
                         self.jump_skip = false;
                     } else if !self.skipping && !self.partial.is_empty() {
                         let line = std::mem::take(&mut self.partial);
-                        let record_start = chunk_start + index as u64 - line.len() as u64;
                         let is_new = self.baseline_end.is_some_and(|end| record_start >= end);
                         self.record(&line, is_new, out);
+                    }
+                    // A single buffer can finish the initial sample and
+                    // then contain a copy of an earlier call. Carry the
+                    // latest date across before reading the next record.
+                    if self
+                        .baseline_end
+                        .is_some_and(|end| record_start < end && newline + 1 >= end)
+                    {
+                        self.newest_at = self.newest_at.max(self.state.last_at);
                     }
                     self.partial.clear();
                     self.skipping = false;
@@ -4818,26 +4813,33 @@ impl Stream {
             );
         }
     }
-    /// Returns the skip offset when older history (or a burst) was skipped.
+    /// Marks the gap from the start of the first incomplete record.
     fn jump_recent(
         &mut self,
         file: &mut File,
         len: u64,
         available: usize,
         out: &mut ProviderResult,
-    ) -> Option<u64> {
+    ) {
         let ReadPlan::Recent(span) =
             ReadPlan::transcript(len.saturating_sub(self.offset), available)
         else {
-            return None;
+            return;
         };
         if span == 0 {
-            return None;
+            return;
         }
         let start = len.saturating_sub(span as u64);
         if start <= self.offset {
-            return None;
+            return;
         }
+        let covers = if self.skipping {
+            self.offset
+        } else {
+            self.offset.saturating_sub(self.partial.len() as u64)
+        };
+        self.output_written.skip();
+        self.skip_history(covers, start);
         self.offset = start;
         self.partial.clear();
         // This may be the middle of a content string. Discard through the
@@ -4853,7 +4855,6 @@ impl Stream {
             out,
             "transcript history/burst omitted; recent bounded sample only",
         );
-        Some(start)
     }
     /// Keeps only the sum of the oldest call. Records repeat a call at once,
     /// or after a compaction, which makes it a copy.
@@ -9657,6 +9658,64 @@ mod tests {
         }
     }
 
+    // Append before the first sample has caught up. Its last line can also
+    // be split across writes, and the next scan can be short of bytes too.
+    fn resume_child(opening: &str, last: &str, update: &str, check: impl Fn(&StreamData)) {
+        for (share, history, split, defer_again) in [
+            (512, 0, last.len(), false),
+            (512, 4096, last.len() / 2, false),
+            (0, 0, last.len() / 2, true),
+            (512, 0, last.len(), true),
+        ] {
+            let f = Fixture::new();
+            f.native("small", None, 2000, false);
+            let path = f.session.join("subagents/agent-small.jsonl");
+            append(&path, opening);
+            append(&path, &last[..split]);
+            let mut stream = Stream::new(StreamKind::Transcript);
+            let mut out = ProviderResult::default();
+            let mut budget = Budget {
+                remaining: share,
+                ..Budget::default()
+            };
+            stream.update_scoped(&path, &mut budget, &mut history_budget(history), &mut out);
+            append(&path, &last[split..]);
+            append(&path, update);
+            if defer_again {
+                budget.remaining = 512;
+                stream.update_scoped(&path, &mut budget, &mut history_budget(0), &mut out);
+            }
+            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+            let child = stream.data();
+            check(&child);
+            let previous = child.usage.output_since_start.unwrap();
+            append(&path, &tool_call("third", 12_000, "Write"));
+            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+            assert_eq!(stream.data().usage.output_since_start, Some(previous + 10));
+        }
+    }
+
+    #[test]
+    fn a_tool_before_a_large_result_survives_a_deferred_first_scan() {
+        let opening = filler(3000, 60_000) + &filler(4000, 56_000);
+        let last = tool_call("first", 5000, "Read");
+        let result = json!({"type":"attachment","attachment":{"content":"x".repeat(52_000)}});
+        let update = tool_call("second", 10_000, "Edit") + &format!("{result}\n");
+        resume_child(&opening, &last, &update, |child| {
+            assert_eq!(child.last_tool.as_deref(), Some("Edit"));
+            assert_eq!(child.usage.output_since_start, Some(10));
+        });
+    }
+
+    #[test]
+    fn a_copy_after_a_deferred_first_scan_is_not_new_output() {
+        let call = tool_call("first", 5000, "Read");
+        let opening = filler(3000, 60_000) + &call + &filler(6000, 60_000);
+        resume_child(&opening, &filler(7000, 140), &call, |child| {
+            assert_eq!(child.usage.output_since_start, Some(0));
+        });
+    }
+
     #[test]
     fn a_delayed_sample_keeps_tool_order_and_ignores_copied_usage() {
         for (append_at, expected, total) in [
@@ -9682,10 +9741,14 @@ mod tests {
             };
             stream.update_scoped(&path, &mut budget, &mut history_budget(0), &mut out);
             assert!(stream.data().last_tool.is_none());
+            let mut next = small_share();
             if let Some(at) = append_at {
                 append(&path, &tool_call("third", at, "Write"));
+            } else {
+                // The home can stay just as busy on the next scan.
+                next.remaining = 512;
             }
-            stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+            stream.update_scoped(&path, &mut next, &mut roomy_startup(), &mut out);
             assert_eq!(stream.data().last_tool.as_deref(), Some(expected));
             assert_eq!(stream.data().last_at, Some(append_at.unwrap_or(6000)));
             // A new ID no newer than the opening calls can be a copy.
