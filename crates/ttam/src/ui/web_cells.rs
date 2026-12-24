@@ -1922,6 +1922,7 @@ fn filters() -> Vec<Value> {
         "3812",
         "codex\u{2003}idle",
         "codex idle zz",
+        "failed usage limit",
     ];
     let found = |filter: &str| {
         let view = View::build(&demo, filter, NOW);

@@ -3151,6 +3151,12 @@
     [
       "codex idle zz",
       []
+    ],
+    [
+      "failed usage limit",
+      [
+        "codex-personal-garden"
+      ]
     ]
   ],
   "formats": {
