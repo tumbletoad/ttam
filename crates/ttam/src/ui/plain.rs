@@ -73,7 +73,10 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     }
     let _ = writeln!(out, "{}", counts.join(" · "));
     if snapshot.resources.is_empty() {
-        let _ = writeln!(out, "resources: not measured");
+        // Without a session there is nothing to measure.
+        if !snapshot.agents.is_empty() {
+            let _ = writeln!(out, "resources: not measured");
+        }
     } else {
         let cpu = total_cpu(snapshot.resources.iter().map(|r| r.cpu_percent));
         let mem = snapshot
@@ -158,10 +161,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     }
     let usage_at = snapshot.usage_at_ms.unwrap_or(at_ms);
     if snapshot.account_usage.is_empty() {
-        let _ = writeln!(
-            out,
-            "\nUsage:\n  no readings · passive mode reads provider caches only"
-        );
+        let _ = writeln!(out, "\nUsage:\n  no readings");
     } else {
         let _ = writeln!(
             out,
