@@ -57,6 +57,7 @@ mod tree;
 mod view;
 #[cfg(test)]
 mod web_cells;
+pub(crate) use cards::sorted_diagnostics;
 use detect::{Detected, apply_theme, detect_palette, local_offset_seconds};
 pub(crate) use help::Legend;
 pub use plain::format_once;

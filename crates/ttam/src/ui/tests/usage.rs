@@ -999,17 +999,24 @@ fn once_and_usage_details_list_every_account() {
     assert!(details.contains(last), "{details}");
 }
 
+/// A gap is never among what is left out for a note that is only good to know.
 #[test]
 fn once_counts_the_coverage_notes_and_helpers_it_leaves_out() {
+    use ttam_core::model::Diagnostic;
     let mut s = demo();
-    s.diagnostics = (1..=40)
-        .map(|n| ttam_core::model::Diagnostic::info(format!("source-{n}"), "Synthetic note."))
+    s.diagnostics = (1..=39)
+        .map(|n| Diagnostic::info(format!("source-{n}"), "Synthetic note."))
         .collect();
+    s.diagnostics.push(Diagnostic::warning("late", "A gap."));
     let helper = s.helpers[0].clone();
     s.helpers = vec![helper; 35];
     let once = format_once(&s);
-    assert!(once.contains("source-32:"), "{once}");
-    assert!(!once.contains("source-33:"), "{once}");
+    assert!(
+        once.contains("\nCoverage:\n  gap · late: A gap.\n"),
+        "{once}"
+    );
+    assert!(once.contains("source-31:"), "{once}");
+    assert!(!once.contains("source-32:"), "{once}");
     assert!(once.contains("  … 8 more coverage notes"), "{once}");
     assert!(once.contains("  … 3 more helpers"), "{once}");
     s.diagnostics.truncate(32);
