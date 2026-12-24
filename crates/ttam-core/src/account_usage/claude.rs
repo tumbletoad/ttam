@@ -1,5 +1,5 @@
-//! What Claude Code keeps of an account's usage: the answer in its account
-//! file, and the status line's records beside it.
+//! The answer in Claude Code's account file, and the records of the status
+//! line export.
 
 use super::{
     BUDGET_SPENT, CACHED_NOTE, Diagnostics, Lenient, lenient_list, metadata_label, percentage,
