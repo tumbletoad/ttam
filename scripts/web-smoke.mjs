@@ -2,10 +2,10 @@
 // The web page in a real browser: starts `ttam --demo -i 1 web` and a
 // headless Edge or Chrome of its own, with a new temporary profile, drives
 // the page over the DevTools protocol, and ends both again. A tab of its own
-// drives the dialog that ends a session, where the demo ends nothing. What
-// takes long only to see that nothing happens, pages that are hidden, runs
-// beside the rest, each on a ttam web and a browser of its own. Node 22 or
-// later, no package.
+// drives the dialog that ends a session, where the demo ends nothing. Most
+// of the time it waits for the page's next refresh, or to see that nothing
+// happens, so its parts run side by side, each on a ttam web and a browser of
+// its own. Node 22 or later, no package.
 //
 //   node scripts/web-smoke.mjs [ttam binary] [--browser <path>] [--hidden-ms <ms>] [--idle-ms <ms>] [--shots <dir>]
 //
@@ -451,7 +451,6 @@ const navigate = (tab, url, within) => load(tab, "Page.navigate", { url }, withi
 
 /** Writes the tab's page in each colour scheme and size into `dir`, the phone's whole page too. */
 async function shoot(tab, dir) {
-  mkdirSync(dir, { recursive: true });
   for (const scheme of ["dark", "light"]) {
     await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
     for (const [width, height] of SIZES) {
@@ -589,9 +588,12 @@ async function helpByKey(tab, ids, dir) {
     const seen = await evaluate(tab, `(() => { const title = document.querySelector("#help-heading").getBoundingClientRect(); return title.top >= 0 && title.bottom < innerHeight; })()`);
     return seen && JSON.parse(await at()).slice(1).join() === "true,help-head";
   };
+  // On a phone HELP is far below the sessions, so every way back scrolls.
+  await resize(tab, 390, 844);
+  await evaluate(tab, `document.querySelector('[data-row-id="${ids[6]}"]').focus()`);
   const row = await at();
+  check(JSON.parse(row)[0] > 0 && row.endsWith(`false,${JSON.stringify(ids[6])}]`), `390px: a row down the page has the focus (${row})`);
   check(await open(), "? opens HELP, brings its title into view and gives it the focus");
-  if (dir !== undefined) await capture(tab, join(dir, "web-dark-1440x900-help.png"));
   await press(tab, "?");
   check((await at()) === row, `? again closes HELP, with the focus and the page where they were (${row}, ${await at()})`);
   await open();
@@ -621,12 +623,12 @@ async function helpByKey(tab, ids, dir) {
   await press(tab, "Tab");
   check(await evaluate(tab, `document.activeElement === document.querySelector("[data-block] button")`), `and Tab then goes to the first account (${await at()})`);
   await evaluate(tab, `document.activeElement.blur(), window.scrollTo(0, 0)`);
-  for (const width of [1024, 390]) {
-    await resize(tab, width, 844);
+  for (const [width, height] of [[1440, 900], [1024, 844], [390, 844]]) {
+    await resize(tab, width, height);
     check(await open(), `${width}px: ? brings HELP's title into view`);
     const wide = await evaluate(tab, `[...document.querySelectorAll("#help dd")].every((text) => text.scrollWidth <= text.clientWidth) && document.documentElement.scrollWidth <= innerWidth`);
     check(wide, `${width}px: HELP is not cut and nothing scrolls sideways`);
-    if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x844-help.png`));
+    if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x${height}-help.png`));
     await press(tab, "?");
   }
 }
@@ -640,6 +642,7 @@ async function filterByKey(tab, dir) {
   const type = async (/** @type {string} */ text) => {
     for (const key of text) await press(tab, key);
   };
+  await resize(tab, 1440, 900);
   // The row is first the parent of a match and then gone.
   const from = "claude-ttam-ui-explore";
   await evaluate(tab, `document.querySelector('[data-row-id="${from}"]').focus()`);
@@ -984,9 +987,6 @@ async function choose(tab, dir) {
   check((await evaluate(tab, notice)) === "", "and no longer once one does");
   await press(tab, "Escape");
   await inWindow(tab);
-  await filterByKey(tab, dir);
-  await linesByKey(tab, dir);
-  await eventLines(tab, dir);
   await helpByKey(tab, rows.map(([id]) => id), dir);
   await resize(tab, 390, 844);
   const second = rows[1][0];
@@ -2055,6 +2055,12 @@ async function wholePage(session) {
   check(refused === "TypeError" && one.problems.length > before, `Trusted Types refuse an HTML string and the refusal is seen (${refused})`);
 }
 
+/** A part that runs `checks` in the first tab. @param {(tab: any, dir?: string) => Promise<void>} checks */
+const firstTab = (checks) => async (/** @type {Session} */ session) => {
+  await checks(session.one, shots);
+  checkProblems(session);
+};
+
 /**
  * A tab hidden behind another that shows the page, and then three windows.
  * @param {Session} session
@@ -2162,12 +2168,16 @@ async function shownAgain({ cdp, one }) {
 }
 
 async function main() {
+  if (shots !== undefined) mkdirSync(shots, { recursive: true });
   const scratch = mkdtempSync(join(tmpdir(), "ttam-web-smoke-"));
   /** @type {Session[]} */
   const sessions = [];
   /** @type {[string, (session: Session) => Promise<void>][]} */
   const parts = [
     ["page", wholePage],
+    ["filter", firstTab(filterByKey)],
+    ["lines", firstTab(linesByKey)],
+    ["events", firstTab(eventLines)],
     ["hidden tab", hiddenTab],
     ["only page", onlyPage],
   ];
