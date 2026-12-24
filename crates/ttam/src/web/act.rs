@@ -1164,7 +1164,6 @@ mod tests {
 
     /// The only test that ends a process: a sleeper it started itself, under
     /// a name that reads as a Claude CLI when kill reads it again.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_confirmed_offer_ends_the_process_it_named_and_its_ticket_with_it() {
         use ttam_core::platform::test_support::Sleeper;
@@ -1202,7 +1201,6 @@ mod tests {
     }
 
     // Re-executed only by the sleeper above. Not a real test.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     #[ignore = "synthetic child process for the termination test"]
     fn sleeper_child() {

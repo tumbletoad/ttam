@@ -524,7 +524,6 @@ fn finish(mut stream: TcpStream, answer: &[u8], write: Instant) {
 
 /// Whether this server can tell this user's connections from others': its
 /// own connection must read as this user's, or it cannot keep anyone out.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn check_start(listener: &TcpListener, owners: &mut Owners) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     const SOURCE: &str = "the kernel's socket diagnostics";
@@ -547,14 +546,6 @@ pub(crate) fn check_start(listener: &TcpListener, owners: &mut Owners) -> io::Re
             };
         }
     }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-pub(crate) fn check_start(_listener: &TcpListener, _owners: &mut Owners) -> io::Result<()> {
-    Err(io::Error::other(
-        "web cannot keep other users of this machine out on this system: it has no way to tell \
-         whose a connection is",
-    ))
 }
 
 #[cfg(test)]

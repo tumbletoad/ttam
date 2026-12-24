@@ -406,6 +406,7 @@ fn pauses_value(view: &View<'_>, ctx: &ViewContext) -> Value {
     json!({
         "hints": segs_value(&whole.hints, t),
         "summary": summary,
+        "minutes": whole.minutes,
         "columns": columns.map(|(label, align)| json!([label, align_id(*align)])).collect::<Vec<_>>(),
         "rows": whole.rows.iter().map(cells).collect::<Vec<Value>>(),
     })

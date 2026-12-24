@@ -263,7 +263,6 @@ fn used_at(used_percent: f64, at_ms: u64) -> Vec<UsageWindow> {
 }
 
 /// Wait until the tree a "tree" query process started in `dir` has ended.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn assert_tree_ended(dir: &Path) {
     for name in ["synthetic-tree", "synthetic-leaf"] {
         let text = fs::read_to_string(dir.join(name)).unwrap();
@@ -278,7 +277,6 @@ fn assert_tree_ended(dir: &Path) {
 
 /// Whether `pid` still runs as the process `token` names. A zombie
 /// waiting for its new parent to reap it has ended.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn runs(pid: u32, token: u64) -> bool {
     #[cfg(target_os = "linux")]
     if fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
@@ -378,7 +376,6 @@ fn mock_app_server() {
         thread::sleep(LINGER);
         return;
     }
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     if mode == "tree" || mode == "tree-leaf" {
         let dir = PathBuf::from(std::env::var_os("TTAM_TEST_USAGE_HOME").unwrap());
         if mode == "tree" {
@@ -416,14 +413,11 @@ fn mock_app_server() {
         std::env::var_os("CODEX_HOME").as_deref(),
         Some(root.as_os_str())
     );
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    {
-        let pid = std::process::id();
-        let token = crate::platform::creation_token(pid).unwrap().unwrap();
-        let part = root.join("synthetic-pid.part");
-        fs::write(&part, format!("{pid} {token}")).unwrap();
-        fs::rename(part, root.join("synthetic-pid")).unwrap();
-    }
+    let pid = std::process::id();
+    let token = crate::platform::creation_token(pid).unwrap().unwrap();
+    let part = root.join("synthetic-pid.part");
+    fs::write(&part, format!("{pid} {token}")).unwrap();
+    fs::rename(part, root.join("synthetic-pid")).unwrap();
     // The account this server signed in to as it started.
     let account = fs::read_to_string(root.join("auth.json"))
         .ok()
@@ -503,7 +497,6 @@ fn mock_app_server() {
                 .unwrap();
             }
             "account/rateLimits/read" => {
-                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 if mode == "descendant" {
                     let mut command = Command::new(std::env::current_exe().unwrap());
                     command

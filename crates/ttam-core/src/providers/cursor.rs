@@ -2818,7 +2818,6 @@ mod tests {
 
     /// A chat is shown while a running process holds its store, as the
     /// system answers it, and not once that process has ended.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_chat_is_shown_while_a_running_process_holds_its_store() {
         let f = Fixture::new();

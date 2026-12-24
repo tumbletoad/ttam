@@ -18,13 +18,11 @@ pub fn sleep_as_child() {
 /// A child this test spawns itself: the test binary re-run as a sleeper,
 /// and the folder of the link it runs through, if any. Tests only ever
 /// end processes made this way.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub struct Sleeper(
     pub(crate) std::process::Child,
     pub(crate) Option<tempfile::TempDir>,
 );
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl Sleeper {
     /// The core's own sleeper.
     #[cfg(test)]
@@ -135,14 +133,12 @@ impl Sleeper {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub fn running(&mut self) -> bool {
         self.0.try_wait().unwrap().is_none()
     }
 
     /// Wait for the exit and check that it came from outside: the
     /// sleeper never exits on its own within the test.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub fn assert_ended_by_us(&mut self) {
         let status = self.0.wait().unwrap();
         #[cfg(windows)]
@@ -155,7 +151,6 @@ impl Sleeper {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl Drop for Sleeper {
     fn drop(&mut self) {
         // Our own child only, through its std handle.

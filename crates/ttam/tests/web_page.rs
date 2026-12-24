@@ -76,11 +76,8 @@ fn the_web_page_passes_its_tests_against_this_build() {
         let mut command = Command::new("node");
         ttam_core::test_support::isolated(&mut command, fixture.path())
             .args(["--test", "web/test/*.test.js"])
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default());
-        // `ttam web` starts only where it can keep other users out.
-        if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
-            command.env("TTAM_WEB_BIN", env!("CARGO_BIN_EXE_ttam"));
-        }
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("TTAM_WEB_BIN", env!("CARGO_BIN_EXE_ttam"));
         run(&mut command);
     }
 }
