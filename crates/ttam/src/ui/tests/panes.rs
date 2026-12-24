@@ -373,6 +373,45 @@ fn details_that_outrank_the_table_shrink_it_first() {
     );
 }
 
+/// In a wide window EVENTS and HELPERS share a row, unless a pane stands
+/// between them.
+#[test]
+fn a_pane_between_two_cards_shrinks_a_line_at_a_time() {
+    use Pane::*;
+    let s = demo();
+    let details = |buf: &Buffer| {
+        let rows = lines(buf);
+        let card = rows.iter().skip_while(|row| !row.contains("DETAILS ·"));
+        card.take_while(|row| !row.contains('╰')).count()
+    };
+    let check = |order, priority, size: fn(&Buffer) -> usize| {
+        let layout = LayoutSettings {
+            order,
+            priority,
+            ..LayoutSettings::default()
+        };
+        let mut state = UiState::with_layout(layout);
+        key(&mut state, &s, KeyCode::Char('h'));
+        select(&mut state, &s, "Debug Bluetooth pairing");
+        let sizes: Vec<_> = (30..=80)
+            .map(|height| size(&render(&s, &mut state, 160, height)))
+            .collect();
+        // The smallest table shows four sessions, and DETAILS four lines.
+        let steps = sizes.windows(2).all(|pair| pair[1] <= 4.max(pair[0] + 1));
+        assert!(steps && sizes[0] < sizes[50], "{order:?}: {sizes:?}");
+    };
+    check(
+        [Events, Agents, Helpers, Details, Plan, Coverage],
+        [Events, Helpers, Agents, Details, Plan, Coverage],
+        visible_names,
+    );
+    check(
+        [Agents, Events, Details, Helpers, Plan, Coverage],
+        [Agents, Events, Helpers, Details, Plan, Coverage],
+        details,
+    );
+}
+
 /// Its sizes are set for the Claude and Codex content.
 #[test]
 fn helpers_and_coverage_stack_next_to_events_when_there_is_room() {
