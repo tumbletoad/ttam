@@ -288,8 +288,8 @@ fn alike(a: &Verdict, b: &Verdict) -> bool {
 }
 
 /// The candidates of one provider: those shown, then the unknown and the
-/// rejected ones. Each says which of the provider's `homes` it was seen in,
-/// when there is more than one.
+/// rejected ones. One that names its home shows that home's label, when the
+/// provider has several `homes`. A decision on a process alone names none.
 fn write_candidates<'a>(
     out: &mut Lines,
     verdicts: impl Iterator<Item = &'a Verdict>,
@@ -595,8 +595,8 @@ mod tests {
         }
     }
 
-    /// With two homes of a provider each candidate says which it was seen in,
-    /// and those of two homes are not alike.
+    /// A candidate that names one of a provider's two homes shows its label,
+    /// and those of two homes are not alike. One that names none has no label.
     #[test]
     fn a_candidate_names_its_home_where_the_provider_has_two() {
         let home = |provider: Provider, label: &str| HomeInfo {
@@ -617,7 +617,10 @@ mod tests {
             verdict.process = pid.map(|pid| ProcessKey { pid, started: 7 });
             verdict
         };
+        let mut supervisor = seen(0, "process", Some(25));
+        supervisor.home_id = None;
         let verdicts = [
+            supervisor,
             seen(0, "registration", None),
             seen(1, "registration", None),
             seen(0, "process", Some(20)),
@@ -633,6 +636,7 @@ mod tests {
             "process  pid 20 (created 7)  home \"a\"",
             "process ×3  pids 21, 22, 23  home \"b\"",
             "process  pid 24 (created 7)",
+            "process  pid 25 (created 7)",
         ] {
             assert!(text.contains(&format!("  UNKNOWN   {line}\n")), "{text}");
         }
