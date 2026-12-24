@@ -277,7 +277,7 @@ Four keys open a list over the panes: `E` all [events](#events), `W` the last ho
 - Tab sorts PROJECTS and the list of processes in RESOURCES by the next column. `↓` marks that
   column, and SHARE is each line's part of its total. Between EVENTS and PAUSES, Tab goes from one
   to the other.
-- Esc goes back a step, and the key that opened the list closes it.
+- Esc goes back a step, and the list's own key closes it.
 
 ### Pauses
 
@@ -288,9 +288,9 @@ too, and so do sessions that [ended in the hour](#projects), with `▼` before t
 - TIME counts only the part in that hour. END says how long before the last scan the pause ended, or
   `open`. With a `?` TTAM did not see how it ended, because of a gap or because the session ended in
   it, and counts it up to there. A wait after a gap has a line of its own.
-- PAUSE says what the agent asked of you at the last scan of that wait, and AT SCAN gives the
-  session's state at the latest scan, both in the words of [STATE](#columns), or `ended`. `waiting`
-  alone means that the reason is unknown. A narrow window has only the mark and no AT SCAN.
+- Where there is room, PAUSE says what the agent asked of you at the last scan of that wait, and AT
+  SCAN gives the session's state at the latest scan, or `ended`, both in the words of
+  [STATE](#columns). `waiting` alone means that the reason is unknown.
 - An agent can ask again before the next scan. Where the provider dates both questions, and the
   second began after the scan that last saw the first, it is a new wait. The first then counts up to
   that scan, as `<1s` if it began at that very scan, and the time until the second is unknown.
