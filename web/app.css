@@ -1120,9 +1120,37 @@ tr:has(.leads:focus-visible) {
   width: 10ch;
 }
 
-/* A folder is cut at its start. */
+#projects .u-app {
+  width: 13ch;
+}
+
+/* A folder is cut at its start. The caption wraps so the full path can
+   always be read after choosing a project. */
 .u-folder > .path {
   display: block;
+  width: 100%;
+}
+
+.project-trail {
+  text-align: start;
+  padding: .5lh 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.project-trail button {
+  margin-inline-end: 2ch;
+  white-space: nowrap;
+}
+
+.u-prefix {
+  display: none;
+}
+
+@container projects (width < 78ch) {
+  #projects .u-app {
+    display: none;
+  }
 }
 
 /* As in the terminal, SESSIONS goes first, then SHARE and then AGENTS, so that
@@ -1152,6 +1180,10 @@ tr:has(.leads:focus-visible) {
 @container projects (width < 58ch) {
   #projects .u-agents {
     display: none;
+  }
+
+  #projects .u-prefix {
+    display: inline;
   }
 }
 

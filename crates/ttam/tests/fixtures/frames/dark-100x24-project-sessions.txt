@@ -1,0 +1,24 @@
+  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5                ● 08:30:00  
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ STATE           AGENT                               CONTEXT                  LAST ACTIVITY     │ 
+ │ ────────────────────────────────────────────────────────────────────────────────────────────── │ 
+ │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │ 
+ │ ○ idle          dev-72                              ━━━━━  646k  65%          12h  Bash        │ 
+ │ ‖ suspended     notes                               ━━━━━   12k   6%         2h00  Write       │ 
+ │ ⠦ working 26m   ttam-ui                             ━━━━━  182k  18% +12k      3s  Edit        │ 
+ │ … quiet         ├─ general-purpose · Check resiz…   ━━━━━   41k   4%          18m  Bash        │ 
+ │ ⠼ working 10m   └─ Explore · Audit renderer pari…   ━━━━━   64k   6% +3.1k     1s  Read        │ 
+ │ ⠏ working  4m      └─ scout · scan fixtures         ━━━━━   18k   9% +900      1s  Grep        │ 
+ │ ◆ waiting 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │ 
+ │ ◆ waiting 28m   dev-72                              ↳ shared 3812               —              │ 
+ │ ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ 3h00   host 7700 · 3 threads │ 
+ │ ? unknown       Old migration plan                            —                1d              │ 
+ │ ○ idle          Debug Bluetooth pairing             ━━━━━   50k  12% +5.1k   3h57  shell       │ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–12 of 21 ↓ ─╯ 
+ ╭ SESSIONS · ~/Projects/atlas · worked 53m · waited 0 · wrote 8.6k ──────────────────────────────╮ 
+ │ WORKED↓      WORK SHARE   WROTE  WAITED  AGENTS          PROVIDER     SESSION                  │ 
+ │     38m  ━━━━━━━━━  72%    5.5k       0  ⠹ working   4m  Antigravity  Port the tile cache to…  │ 
+ │     15m  ━━━━━━━━━  28%    3.1k       0  ▼ ended     9m  Antigravity  Draft the tile format n… │ 
+ │                                                                                                │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+  q quit  ↑↓ pick  PgUp PgDn page  Esc back  Tab by WROTE  Shift+Tab by WAITED  ? help    ◐ 2 gaps  

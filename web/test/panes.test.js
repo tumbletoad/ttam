@@ -7,7 +7,7 @@ import { agentsPane } from "../agents.js";
 import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines } from "../cards.js";
 import { COLUMNS, pausesPane } from "../pauses.js";
 import { planPane } from "../plan.js";
-import { projectsPane } from "../projects.js";
+import { folderKey, projectsPane } from "../projects.js";
 import { resourcesPane } from "../resources.js";
 import { STRIPS, axis, timelinePane } from "../timeline.js";
 import { detailSections, detailsTitle } from "../details.js";
@@ -106,8 +106,13 @@ for (const at of CELLS.cases) {
   test(`PROJECTS and RESOURCES say what the terminal's say: ${at.name}`, () => {
     const { setup, pane } = paneOf(at);
     const text = (/** @type {readonly import("../cells.js").Seg[]} */ segs) => segs.map(([said]) => said).join("");
+    const byProject = /** @type {const} */ (["worked", "wrote", "waited"]);
     const lists = [
-      ...(/** @type {const} */ (["worked", "wrote", "waited"])).map((order) => ({ order, expected: at.projects[order], pane: (/** @type {boolean} */ open) => projectsPane(pane.table, setup.home, at.now_ms, order, open) })),
+      ...byProject.map((order) => ({ order, expected: at.projects[order], pane: (/** @type {boolean} */ open) => projectsPane(pane.table, setup.home, at.now_ms, order, open) })),
+      ...(at.project_sessions ? byProject.map((order) => ({
+        order, expected: at.project_sessions[order],
+        pane: (/** @type {boolean} */ open) => projectsPane(pane.table, setup.home, at.now_ms, order, open, folderKey(at.project_sessions.folder)),
+      })) : []),
       ...(/** @type {const} */ (["cpu", "mem"])).map((order) => ({ order, expected: at.resources[order], pane: (/** @type {boolean} */ open) => resourcesPane(pane.table, setup.home, at.now_ms, order, open) })),
     ];
     for (const { order, expected, pane } of lists) {
