@@ -3,7 +3,7 @@
 import { PAUSE, SHOWN, projectOf, providerOf, providerRole, shortAge, shownOf, stateOf } from "./agents.js";
 import { cardTitle } from "./cards.js";
 import { clean, plural, seg, shortPath, trim } from "./cells.js";
-import { lasted, stretchesOf } from "./timeline.js";
+import { concurrent, lasted, stretchesOf } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").Agent} Agent */
@@ -56,37 +56,6 @@ function pausesOf(table, end, demo) {
   return pauses.sort((a, b) => ms(b) - ms(a) || (a.to === b.to ? 0 : b.to - a.to) || Number(a.gap) - Number(b.gap) || a.index - b.index);
 }
 
-/** Elapsed waiting and the most sessions waiting at once in each minute, oldest first. @param {readonly Pause[]} pauses @param {number} end */
-function waitedOf(pauses, end) {
-  const waits = pauses.filter(({ shown }) => shown === "waiting");
-  // A known transition leaves before the next wait starts. A session still
-  // waiting at its last scan counts at that instant without adding any time.
-  const changes = waits.flatMap(({ from, to, last }) => [
-    { at: from, start: true, last: false },
-    { at: Math.min(to, end), start: false, last },
-  ]).sort((a, b) => a.at - b.at || Number(a.last) - Number(b.last) || Number(a.start) - Number(b.start));
-  /** @type {number[]} */
-  const minutes = Array(60).fill(0);
-  const minute = (/** @type {number} */ at) => Math.min(59, 60 - Math.ceil((end - at) / 60_000));
-  let [any, together, active, before] = [0, 0, 0, 0];
-  for (const { at, start, last } of changes) {
-    if (active > 0 && at > before) {
-      any += at - before;
-      if (active > 1) together += at - before;
-      const first = minute(before);
-      const after = 60 - Math.floor((end - at) / 60_000);
-      for (let i = first; i < after; i++) minutes[i] = Math.max(minutes[i] ?? 0, active);
-    }
-    if (last) {
-      const i = minute(at);
-      minutes[i] = Math.max(minutes[i] ?? 0, active);
-    }
-    active += start ? 1 : -1;
-    before = at;
-  }
-  return { any, together, minutes };
-}
-
 /** When a pause ended. @param {Pause} pause @param {number} end @returns {Seg} */
 function endSeg({ shown, to, gap }, end) {
   if (to === Infinity) return seg("open", SHOWN[shown].role, "bold");
@@ -116,16 +85,16 @@ export function pausesPane(table, setup, open = true) {
     const count = pauses.filter(({ shown }) => shown === kind).length;
     return count > 0 ? [plural(count, one, many)] : [];
   });
-  const waited = pauses.some(({ shown }) => shown === "waiting");
-  const { any, together, minutes } = waitedOf(pauses, end);
-  const head = !waited ? [] : [
+  const waits = pauses.filter(({ shown }) => shown === "waiting");
+  const { any, together, minutes } = concurrent(waits, end);
+  const head = waits.length === 0 ? [] : [
     seg("any session waiting ", "dim"), seg(lasted(any), "yellow"),
     seg(" · two or more at once ", "dim"), seg(lasted(together), "yellow"),
     seg(" · peak ", "dim"), seg(String(Math.max(...minutes)), "yellow", "bold"), seg(" · ", "dim"),
   ];
   head.push(seg(counts.join(", "), "subtle"));
   if (pauses.some(({ gap }) => gap)) head.push(seg(" · ? gap", "dim"));
-  const summary = { title, head, minutes: waited ? minutes : null };
+  const summary = { title, head, minutes: waits.length > 0 ? minutes : null };
   if (!open) return { ...summary, rows: [] };
   const rows = pauses.map((pause) => {
     const { session } = pause;

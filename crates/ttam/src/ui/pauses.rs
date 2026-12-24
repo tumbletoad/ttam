@@ -2,7 +2,8 @@
 //! WAITED total cannot distinguish one long wait from several short ones.
 
 use super::{
-    SPARK, ViewContext,
+    ViewContext,
+    concurrent::{Concurrent, Intervals},
     dashboard::card_title,
     panels::{
         Picker, ScrollTitle, draw_scroll_panel, mark_picked, panel_area, panel_table_width,
@@ -134,62 +135,7 @@ enum End {
     Observed { ago: u64, gap: bool },
 }
 
-/// At a tie, a known transition has already ended the old wait. A last
-/// sighting still counts at that instant, even for a wait first seen then.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Edge {
-    Left,
-    Began,
-    LastSeen,
-}
-
-struct Waiting {
-    any: u64,
-    together: u64,
-    /// Most sessions waiting at once in each minute, oldest first.
-    minutes: [usize; 60],
-}
-
-impl Waiting {
-    fn measure(mut changes: Vec<(u64, Edge)>, end: u64) -> Self {
-        changes.sort_unstable();
-        let mut time = Self {
-            any: 0,
-            together: 0,
-            minutes: [0; 60],
-        };
-        let minute = |at: u64| (60 - (end - at).div_ceil(60_000) as usize).min(59);
-        let mut previous = 0;
-        let mut active = 0;
-        for (at, change) in changes {
-            let elapsed = at - previous;
-            if active > 0 && elapsed > 0 {
-                time.any += elapsed;
-                if active > 1 {
-                    time.together += elapsed;
-                }
-                // Count simultaneous waits, not all waits touching a minute.
-                // [previous, at) excludes the start of the next minute.
-                let first = minute(previous);
-                let after = 60 - ((end - at) / 60_000) as usize;
-                for peak in &mut time.minutes[first..after] {
-                    *peak = (*peak).max(active);
-                }
-            }
-            match change {
-                Edge::Left => active -= 1,
-                Edge::Began => active += 1,
-                Edge::LastSeen => {
-                    let peak = &mut time.minutes[minute(at)];
-                    *peak = (*peak).max(active);
-                    active -= 1;
-                }
-            }
-            previous = at;
-        }
-        time
-    }
-
+impl Concurrent {
     fn times(&self, one: &'static str, two: &'static str, cells: usize, t: Theme) -> Line<'static> {
         Line::from(vec![
             Span::styled(one, t.s(Role::Dim)),
@@ -197,10 +143,6 @@ impl Waiting {
             Span::styled(two, t.s(Role::Dim)),
             Span::styled(timeline::elapsed(self.together, cells), t.s(Role::Yellow)),
         ])
-    }
-
-    fn peak(&self) -> usize {
-        self.minutes.iter().copied().max().unwrap_or(0)
     }
 
     fn totals(&self, width: usize, peak: usize, t: Theme) -> Line<'static> {
@@ -242,15 +184,8 @@ impl Waiting {
         };
         let gap = width - line.width() - cells - labels;
         line.push_span(Span::styled(format!("{:>gap$}{left}", ""), t.s(Role::Dim)));
-        for group in self.minutes.chunks_exact(60 / cells) {
-            let count = group.iter().copied().max().unwrap_or(0);
-            let (level, role) = if count == 0 {
-                (0, Role::Track)
-            } else {
-                // A short isolated wait must remain visible even beside a high peak.
-                ((count * (SPARK.len() - 1) / peak).max(1), Role::Yellow)
-            };
-            line.push_span(Span::styled(SPARK[level].to_string(), t.s(role)));
+        for part in self.bars(60 / cells, Role::Yellow, t) {
+            line.push_span(Span::styled(part.text, part.style));
         }
         line.push_span(Span::styled(right, t.s(Role::Dim)));
         line
@@ -259,14 +194,14 @@ impl Waiting {
 
 pub(super) struct List {
     rows: Vec<Pause>,
-    waiting: Waiting,
+    waiting: Concurrent,
 }
 
 impl List {
     pub(super) fn of(view: &View<'_>) -> Self {
         let end = view.s.captured_at_ms;
         let mut rows = Vec::new();
-        let mut changes = Vec::new();
+        let mut intervals = Intervals::default();
         let mut add =
             |source: Source, (stretch, from, to, next): (Stretch, u64, u64, Option<Activity>)| {
                 let kind = Shown::from(stretch.activity);
@@ -274,12 +209,7 @@ impl List {
                     return;
                 }
                 if kind == Shown::Waiting {
-                    let edge = if next.is_none() {
-                        Edge::LastSeen
-                    } else {
-                        Edge::Left
-                    };
-                    changes.extend([(from, Edge::Began), (to, edge)]);
+                    intervals.add(from, to, next.is_none());
                 }
                 rows.push(Pause {
                     kind,
@@ -310,7 +240,7 @@ impl List {
         rows.sort_unstable_by_key(|row| (std::cmp::Reverse(row.duration), row.end, row.source));
         Self {
             rows,
-            waiting: Waiting::measure(changes, end),
+            waiting: intervals.measure(end, 60),
         }
     }
 
@@ -444,7 +374,7 @@ impl List {
             summary: self
                 .has_summary()
                 .then(|| self.waiting.totals(WIDTH, self.waiting.peak(), ctx.theme)),
-            minutes: self.has_summary().then(|| self.waiting.minutes.to_vec()),
+            minutes: self.has_summary().then(|| self.waiting.peaks.clone()),
             columns: table
                 .columns
                 .iter()
