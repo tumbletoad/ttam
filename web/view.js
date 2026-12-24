@@ -77,11 +77,11 @@ const STATUS = {
 function eventsOf(snapshot, setup, atMs, ids) {
   const events = newestEvents(snapshot);
   return eventLines(snapshot, setup.providers, atMs).map((segs, index) => {
-    const { row_id, message, at_ms } = /** @type {import("./wire.js").Event} */ (events[index]);
-    // The demo makes each time anew at the same age on each pass. Two states
-    // of a session can have one time.
+    const { row_id, at_ms } = /** @type {import("./wire.js").Event} */ (events[index]);
+    // A session has at most one event in a pass. The demo makes each time
+    // anew at the same age.
     const at = setup.demo ? snapshot.captured_at_ms - at_ms : at_ms;
-    return { key: `${row_id} ${at} ${message}`, row_id: row_id !== null && ids.includes(row_id) ? row_id : null, segs };
+    return { key: `${row_id} ${at}`, row_id: row_id !== null && ids.includes(row_id) ? row_id : null, segs };
   });
 }
 

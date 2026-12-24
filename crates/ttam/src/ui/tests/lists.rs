@@ -1240,8 +1240,7 @@ fn an_event_leads_to_its_session_while_the_table_has_it() {
 fn a_picked_event_stays_picked_as_others_come_in() {
     use KeyCode::*;
     let mut s = waiting_events(&[("Same", Provider::Claude), ("Same", Provider::Claude)]);
-    // Two states of one session can have one date.
-    s.events[0].message = "Same: failed".into();
+    s.events[1].at_ms -= 1_000;
     for event in &mut s.events {
         event.row_id = Some(s.agents[0].id.clone());
     }

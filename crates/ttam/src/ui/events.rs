@@ -28,11 +28,10 @@ pub(super) struct Cursor {
     page: Picker,
 }
 
+/// A session has at most one event in a collection.
 #[derive(Debug, PartialEq)]
 struct Choice {
     row: Option<String>,
-    /// Two states of a session can have one date.
-    message: String,
     /// Its date. The demo recreates every event at the same age on each
     /// pass, so there it is the age.
     at: u64,
@@ -42,7 +41,6 @@ impl Choice {
     fn of(event: &Event, view: &View<'_>, demo: bool) -> Self {
         Self {
             row: event.row_id.clone(),
-            message: event.message.clone(),
             at: if demo {
                 view.s.captured_at_ms.saturating_sub(event.at_ms)
             } else {

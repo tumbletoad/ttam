@@ -705,8 +705,7 @@ test("a line of EVENTS leads to its session while the page shows it, and Tab sto
   const { at, show } = page((snapshot) => {
     const [first, second] = snapshot.events;
     ended[0] = first.row_id;
-    // Two states of one session can have one date.
-    snapshot.events.splice(2, 0, { ...second, kind: "state", message: "scan fixtures: waiting" });
+    snapshot.events.splice(2, 0, { ...second, at_ms: second.at_ms - 1000, kind: "state", message: "scan fixtures: waiting" });
     snapshot.agents = snapshot.agents.filter((/** @type {any} */ agent) => !ended.includes(agent.row_id));
     // The demo dates its events anew on each pass.
     snapshot.captured_at_ms += later;
