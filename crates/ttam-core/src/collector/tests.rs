@@ -968,7 +968,9 @@ fn a_missing_home_is_noted_only_while_it_is_missing() {
 #[test]
 fn an_account_has_nothing_of_the_one_before_it() {
     let tmp = tempfile::tempdir().unwrap();
-    let home = made_home(tmp.path(), "codex");
+    let share = tmp.path().join("share");
+    let away = tmp.path().join("away");
+    let home = made_home(&share, "codex");
     let sign_in = |id: &str| {
         let saved = serde_json::json!({ "tokens": { "account_id": id } });
         std::fs::write(home.path.join("auth.json"), saved.to_string()).unwrap();
@@ -1006,6 +1008,10 @@ fn an_account_has_nothing_of_the_one_before_it() {
     std::fs::write(home.path.join("auth.json"), "{").unwrap();
     assert_eq!(wrote(), (Some(600), None));
     sign_in("synthetic-account");
+    assert_eq!(wrote(), (Some(600), Some(600)));
+    std::fs::rename(&share, &away).unwrap();
+    assert_eq!(wrote(), (Some(600), None));
+    std::fs::rename(&away, &share).unwrap();
     assert_eq!(wrote(), (Some(600), Some(600)));
     sign_in("another-synthetic-account");
     assert_eq!(wrote(), (Some(600), None));

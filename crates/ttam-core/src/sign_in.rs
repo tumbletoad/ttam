@@ -253,8 +253,8 @@ struct Watch {
     /// from before, so the next account read starts a generation at the time
     /// it is read.
     interrupted: bool,
-    /// The latest check could not tell which account is signed in.
-    unread: bool,
+    /// A check of this pass told the account.
+    told: bool,
     /// The Claude home's own settings.
     settings: claude_settings::Settings,
 }
@@ -349,7 +349,7 @@ impl SignIns {
         let subject = crate::watch::Subject::SignIn(provider, &home.label);
         let found = crate::watch::reading(subject, || self.read(provider, home));
         let watch = self.homes.entry((provider, home_key(&home.path)));
-        watch.or_default().unread = matches!(found, SignIn::Unknown(_));
+        watch.or_default().told = matches!(found, SignIn::Known { .. });
         found
     }
 
@@ -474,7 +474,7 @@ impl SignIns {
             file,
             lost: false,
             interrupted: false,
-            unread: false,
+            told: false,
             settings: std::mem::take(&mut watch.settings),
         };
         SignIn::Known {
@@ -484,48 +484,42 @@ impl SignIns {
         }
     }
 
-    /// Since when `home` is signed in to its account, if the latest check could
-    /// tell which one that is: when a check found it in the place of another,
-    /// or of one that could not be told, and 0 where none was before.
-    pub(crate) fn signed_in_since(
-        &self,
-        provider: Provider,
-        home: &Home,
-        looks: &mut Looks,
-    ) -> Option<u64> {
-        self.last_account(provider, home, looks)?;
-        let watch = self.homes.get(&(provider, home_key(&home.path)))?;
-        Some(watch.known.filter(|_| !watch.unread)?.since_ms)
-    }
-
-    /// The account `home` is signed in to. One whose sign-in could not be read
-    /// since keeps the account read before, and one whose directory is gone
-    /// has none.
-    fn last_account(
-        &self,
-        provider: Provider,
-        home: &Home,
-        looks: &mut Looks,
-    ) -> Option<AccountId> {
-        let watch = self.homes.get(&(provider, home_key(&home.path)))?;
-        match watch.known?.account {
-            Account::Named(id) if !watch.lost && looks.presence(&home.path) != Presence::Gone => {
-                Some(id)
-            }
-            _ => None,
+    /// A new pass knows of no sign-in until a check tells it.
+    pub(crate) fn begin_pass(&mut self) {
+        for watch in self.homes.values_mut() {
+            watch.told = false;
         }
     }
 
+    /// Since when `home` is signed in to its account, if a check of this pass
+    /// told which one that is: when a check found it in the place of another,
+    /// or of one that could not be told, and 0 where none was before.
+    pub(crate) fn signed_in_since(&self, provider: Provider, home: &Home) -> Option<u64> {
+        let watch = self.homes.get(&(provider, home_key(&home.path)))?;
+        let known = watch.known.filter(|_| watch.told)?;
+        matches!(known.account, Account::Named(_)).then_some(known.since_ms)
+    }
+
     /// Name in each of `rows` the first of `homes` of its provider that is
-    /// signed in to the same account, where another home is.
+    /// signed in to the same account, where another home is. A home whose
+    /// sign-in could not be read since keeps the account read before, and
+    /// one whose directory is gone has none.
     pub fn same_accounts(
         &self,
         homes: &PerProvider<Vec<Home>>,
         looks: &mut Looks,
         rows: &mut [AccountUsage],
     ) {
-        let mut account =
-            |provider: Provider, home: &Home| self.last_account(provider, home, looks);
+        let mut account = |provider: Provider, home: &Home| {
+            let watch = self.homes.get(&(provider, home_key(&home.path)))?;
+            match watch.known? {
+                Known {
+                    account: Account::Named(id),
+                    ..
+                } if !watch.lost && looks.presence(&home.path) != Presence::Gone => Some(id),
+                _ => None,
+            }
+        };
         for row in rows {
             let homes = &homes[row.provider];
             let own = homes
@@ -982,7 +976,7 @@ pub(crate) mod tests {
         let mut signed_in = |saved: &str| {
             std::fs::write(dir.path().join("auth.json"), saved).unwrap();
             sign_ins.check(Provider::Codex, &home);
-            sign_ins.signed_in_since(Provider::Codex, &home, &mut Looks::default())
+            sign_ins.signed_in_since(Provider::Codex, &home)
         };
         let account = |id: &str| format!(r#"{{"tokens":{{"account_id":"{id}"}}}}"#);
         assert_eq!(signed_in(&account("synthetic-account")), Some(0));
@@ -992,6 +986,10 @@ pub(crate) mod tests {
         assert_eq!(signed_in("not a sign-in"), None);
         assert_eq!(signed_in(&account("another-synthetic-account")), since_ms);
         assert_eq!(signed_in(r#"{"OPENAI_API_KEY":"synthetic"}"#), None);
+        assert!(signed_in(&account("synthetic-account")).is_some());
+        // Whatever kept the next pass from looking, it does not know.
+        sign_ins.begin_pass();
+        assert_eq!(sign_ins.signed_in_since(Provider::Codex, &home), None);
     }
 
     #[test]
