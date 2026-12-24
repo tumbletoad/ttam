@@ -342,6 +342,227 @@ fn shift_w_opens_pauses_without_a_current_wait() {
 }
 
 #[test]
+fn ended_pauses_contribute_only_through_the_last_sighting() {
+    use Activity::{Suspended, Waiting, Working};
+    use ttam_core::model::Stretch;
+
+    let mut s = demo();
+    let ago = |minutes: u64| NOW - minutes * 60_000;
+    s.agents.truncate(1);
+    let agent = &mut s.agents[0];
+    agent.activity = Waiting;
+    agent.name = "Current".into();
+    agent.timeline = vec![Stretch {
+        activity: Waiting,
+        since_ms: ago(15),
+    }];
+    s.ended_sessions.truncate(1);
+    let past = &mut s.ended_sessions[0];
+    past.name = "Past".into();
+    past.project = Some("/work/repair".into());
+    past.worktree_of = Some("/src/calendar".into());
+    past.last_seen_ms = ago(5);
+    past.timeline = [
+        (70, Waiting),
+        (50, Working),
+        (37, Suspended),
+        (35, Working),
+        (30, Waiting),
+    ]
+    .map(|(minutes, activity)| Stretch {
+        activity,
+        since_ms: ago(minutes),
+    })
+    .into();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('W'));
+    let frame = text(&render(&s, &mut state, 140, 24));
+    let panel = frame.split_once("PAUSES").unwrap().1;
+    let compact = panel.split_whitespace().collect::<Vec<_>>().join(" ");
+    for part in [
+        "any session waiting 40m · two or more at once 10m · peak 2",
+        "3 waits, 1 stop",
+        "25m ◆ waiting",
+        "5m? ▼ Past",
+        "10m ◆ waiting",
+        "50m ago",
+        "2m ‖ suspended",
+        "35m ago",
+        "/work/repair",
+    ] {
+        assert!(compact.contains(part), "{part} in {frame}");
+    }
+    let prior = panel
+        .lines()
+        .filter(|l| l.contains("▼ Past"))
+        .collect::<Vec<_>>();
+    assert_eq!(prior.len(), 3);
+    assert!(
+        prior
+            .iter()
+            .all(|l| l.contains("ended") && l.contains('—') && !l.contains("open"))
+    );
+
+    state.filter = "EnDeD Past calendar repair".into();
+    let filtered = text(&render(&s, &mut state, 120, 24));
+    assert!(
+        filtered.contains("any session waiting 35m · two or more at once 0s · peak 1")
+            && !filtered.contains("Current"),
+        "{filtered}"
+    );
+    s.agents[0].activity = Suspended;
+    s.agents[0].timeline[0].activity = Suspended;
+    state.filter = "▼".into();
+    let marked = text(&render(&s, &mut state, 120, 24));
+    assert!(
+        marked.contains("▼ Past") && !marked.contains("Current"),
+        "{marked}"
+    );
+    state.filter.push_str(" absent");
+    assert!(text(&render(&s, &mut state, 80, 20)).contains("No matching agents"));
+    state.filter.clear();
+    s.agents.clear();
+    let closed = text(&render(&s, &mut state, 80, 20));
+    assert!(
+        closed.contains("35m") && closed.contains("▼ Past"),
+        "{closed}"
+    );
+    s.captured_at_ms += 56 * 60_000;
+    let expired = text(&render(&s, &mut state, 80, 20));
+    assert!(
+        !expired.contains("Past") && expired.contains("No agents to show"),
+        "{expired}"
+    );
+}
+
+#[test]
+fn a_known_end_and_a_new_wait_at_the_same_instant_do_not_overlap() {
+    use Activity::{Waiting, Working};
+    use ttam_core::model::Stretch;
+
+    let mut s = demo();
+    let at = NOW - 60_000;
+    s.agents.truncate(1);
+    s.agents[0].activity = Waiting;
+    s.agents[0].timeline = vec![Stretch {
+        activity: Waiting,
+        since_ms: at,
+    }];
+    s.ended_sessions.truncate(1);
+    let earlier = &mut s.ended_sessions[0];
+    earlier.last_seen_ms = at;
+    earlier.timeline = vec![
+        Stretch {
+            activity: Waiting,
+            since_ms: at - 60_000,
+        },
+        Stretch {
+            activity: Working,
+            since_ms: at,
+        },
+    ];
+
+    let check = |s: &Snapshot, peak| {
+        let mut state = UiState::new();
+        key(&mut state, s, KeyCode::Char('W'));
+        let frame = text(&render(s, &mut state, 160, 24));
+        let totals = format!("any session waiting 2m · two or more at once 0s · peak {peak}");
+        assert!(frame.contains(&totals), "{frame}");
+    };
+    check(&s, 1);
+    // Without the transition, the last sighting is itself a wait.
+    s.ended_sessions[0].timeline.pop();
+    check(&s, 2);
+}
+
+#[test]
+fn the_last_scan_of_an_ended_wait_still_counts_for_the_peak() {
+    use Activity::{Waiting, Working};
+    use ttam_core::model::Stretch;
+    let mut s = demo();
+    s.agents.clear();
+    let at = NOW - 60_000;
+    let wait = Stretch {
+        activity: Waiting,
+        since_ms: at,
+    };
+    // Two waits seen together, with no known overlap in elapsed time.
+    for session in &mut s.ended_sessions {
+        session.last_seen_ms = at;
+        session.timeline = vec![wait];
+    }
+    let mut earlier = s.ended_sessions[0].clone();
+    earlier.row_id = "earlier".into();
+    earlier.timeline = vec![
+        Stretch {
+            activity: Waiting,
+            since_ms: at - 60_000,
+        },
+        Stretch {
+            activity: Working,
+            since_ms: at,
+        },
+    ];
+    s.ended_sessions.push(earlier);
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('W'));
+    let frame = text(&render(&s, &mut state, 160, 24));
+    assert!(
+        frame.contains("any session waiting 1m · two or more at once 0s · peak 2")
+            && frame.contains("▁▄█ now"),
+        "{frame}"
+    );
+    assert_eq!(frame.matches("1m?").count(), 2);
+}
+
+#[test]
+fn an_ended_pause_is_readable_but_cannot_select_a_returning_session() {
+    use KeyCode::*;
+    use ttam_core::model::Stretch;
+    let mut s = demo();
+    s.agents.truncate(2);
+    s.ended_sessions.truncate(1);
+    let mut returned = s.agents.pop().unwrap();
+    let last = &mut s.ended_sessions[0];
+    last.name = "Archive".into();
+    last.last_seen_ms = NOW - 60_000;
+    last.timeline = vec![Stretch {
+        activity: Activity::Waiting,
+        since_ms: NOW - 600_000,
+    }];
+    last.row_id.clone_from(&returned.id);
+    returned.timeline.clone_from(&last.timeline);
+    s.agents[0].timeline = vec![Stretch {
+        activity: Activity::Waiting,
+        since_ms: NOW - 1_000,
+    }];
+    let mut back = s.clone();
+    back.ended_sessions.clear();
+    back.agents.push(returned);
+    for repaint in [false, true] {
+        let mut state = UiState::new();
+        for code in [Char('W'), Down, Enter] {
+            key(&mut state, &s, code);
+        }
+        let frame = text(&render(&s, &mut state, 20, 5));
+        assert!(
+            frame.contains('›') && frame.contains("▼ Arc") && !frame.contains("Enter"),
+            "{frame}"
+        );
+        if repaint {
+            assert!(!text(&render(&back, &mut state, 80, 20)).contains('›'));
+        }
+        key(&mut state, &back, Enter);
+        assert_eq!(state.panel, Panel::Pauses);
+        assert_eq!(state.selected_id, None);
+        for code in [End, Enter] {
+            key(&mut state, &back, code);
+        }
+        assert_eq!(state.selected_id.as_ref(), Some(&s.agents[0].id));
+    }
+}
+
+#[test]
 fn pauses_count_coincident_waits_once_even_when_three_overlap() {
     use Activity::{Unknown, Waiting, Working};
     use ttam_core::model::Stretch;

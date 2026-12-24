@@ -705,6 +705,30 @@ test("Tab stops at the first line of TIMELINE that leads to a session", () => {
   assert.deepEqual(buttons.map((button) => button.attributes["tabindex"]), Array.from({ length: 17 }, (_, index) => (index === 0 ? "0" : "-1")));
 });
 
+test("PAUSES keeps ended sessions readable and gives the first live one the tab stop", () => {
+  let closed = false;
+  const { at, show } = page((snapshot) => {
+    const past = snapshot.ended_sessions[0];
+    past.name = "Review notes";
+    past.timeline = [{ activity: "waiting", since_ms: START_MS - 60 * 60_000 }];
+    if (closed) snapshot.agents = [];
+    else snapshot.agents = snapshot.agents.filter((/** @type {any} */ agent) => agent.activity !== "suspended");
+  });
+  show(START_MS);
+  const [, past, current] = at.pauses.children;
+  assert.equal(past?.children[3]?.textContent, "▼ Review notes");
+  assert.equal(past?.children[3]?.attributes["aria-label"], "Ended session Review notes");
+  assert.equal(past?.children[4]?.textContent, "ended");
+  assert.equal(past?.children[6]?.textContent, "—");
+  assert.equal(past?.children[3]?.children.some((part) => part.tag === "button"), false);
+  assert.equal(current?.children[3]?.children[0]?.attributes["tabindex"], "0");
+  closed = true;
+  show(START_MS, 2);
+  assert.equal(at.pausesPane.hidden, false);
+  assert.equal(at.pauses.children.length, 2);
+  assert.equal(at.pauses.children[1], past);
+});
+
 test("PAUSES names its columns and each pause's agent, and an answer keeps the lines that say the same", () => {
   const { at, show } = page();
   show(START_MS);
