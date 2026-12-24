@@ -389,7 +389,9 @@ impl ClaudeCollector {
             ));
             return None;
         }
-        data.last_at = data.last_at.max(sent_on);
+        if earlier {
+            data.last_at = sent_on;
+        }
         let parent = meta.parent_agent_id.or(data.parent_agent_id.clone());
         let mut agent = child_agent(
             home,
