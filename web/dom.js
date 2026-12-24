@@ -5,7 +5,7 @@
 // and a text selection are not disturbed by the 1 s tick.
 import { providerRole } from "./agents.js";
 import { unseen } from "./cells.js";
-import { tabStop } from "./selection.js";
+import { goOn, tabStop } from "./selection.js";
 import { COLUMNS as PAUSE_COLUMNS } from "./pauses.js";
 import { REACHED } from "./plan.js";
 import { STRIPS, axis } from "./timeline.js";
@@ -245,7 +245,7 @@ export function createDom(doc, at) {
   let lines = new Map();
   /** @type {Shown} */
   let plan = new Map();
-  /** @type {Map<string, { node: HTMLElement, head: HTMLElement, parts: Shown, lines: Shown, details: HTMLElement, facts: Shown }>} */
+  /** @type {Map<string, { node: HTMLElement, head: HTMLElement, homes: string[], parts: Shown, lines: Shown, details: HTMLElement, facts: Shown }>} */
   let planBlocks = new Map();
   /** @type {Shown} */
   let detailsTitle = new Map();
@@ -574,7 +574,7 @@ export function createDom(doc, at) {
     const live = ["live", [[pane.live, "dim"]]];
     const children = pane.blocks.map((block) => {
       const { key } = block;
-      const kept = planBlocks.get(key) ?? { node: element("article", "block"), head: element("button", "b-head"), parts: new Map(), lines: new Map(), details: element("div", "b-details"), facts: new Map() };
+      const kept = planBlocks.get(key) ?? { node: element("article", "block"), head: element("button", "b-head"), homes: block.homes, parts: new Map(), lines: new Map(), details: element("div", "b-details"), facts: new Map() };
       const shown = open.has(key);
       setData(kept.node, "block", key);
       const label = `${block.names.join(" + ")}${block.plan === null ? "" : `, ${block.plan}`}: ${block.asking ? "refreshing, " : ""}${block.spoken}`;
@@ -588,7 +588,6 @@ export function createDom(doc, at) {
       next.set(key, kept);
       return { key, said: "", make: () => kept.node };
     });
-    planBlocks = next;
     if (children.length === 0) {
       const make = () => {
         const node = element("div", "b-details b-none");
@@ -597,7 +596,20 @@ export function createDom(doc, at) {
       };
       children.push({ key: "none", said: pane.live, make });
     }
+    const focus = doc.activeElement;
     plan = sync(at.plan, plan, children);
+    if (focus !== doc.activeElement) {
+      // A new reading can join two homes into one block or split it in two.
+      // Keep the focus with a home, even when the block's key has changed.
+      const was = [...planBlocks].find(([, block]) => block.head === focus);
+      if (was) {
+        const [key, { homes }] = was;
+        const same = pane.blocks.find((block) => block.homes.some((id) => homes.includes(id)));
+        const target = same?.key ?? goOn(key, [...planBlocks.keys()], [...next.keys()]);
+        if (target !== null) next.get(target)?.head.focus({ preventScroll: true });
+      }
+    }
+    planBlocks = next;
   }
 
   /** @param {string} title @param {string} fieldClass @param {readonly (readonly [readonly Seg[], readonly Seg[]])[]} fields */
