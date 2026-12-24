@@ -14,9 +14,9 @@
 use super::attempt::{Answer, JITTER_MAX};
 use super::slot::{CADENCE_MS, Slot, Work};
 use super::state::Fact;
-use crate::account_usage::Stamp;
 use crate::claude_sign_in::Fingerprint;
 use crate::claude_usage::{Proof, Reached};
+use crate::files::Stamp;
 use crate::model::{AccountReading, LIVE_FOR, Provider};
 use std::time::{Duration, Instant};
 

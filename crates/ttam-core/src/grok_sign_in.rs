@@ -7,7 +7,7 @@
 //! variable and no configuration file names a setting that may pick
 //! another one (docs/design.md).
 
-use crate::account_usage::{Stamp, native_stamp, open_regular, regular_stamp};
+use crate::files::{Stamp, native_stamp, open_regular, regular_stamp};
 use crate::http::Bearer;
 use crate::secret::{Raw, file};
 use crate::sign_in::Account;

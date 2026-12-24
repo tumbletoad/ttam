@@ -4,7 +4,7 @@
 //! a hash of its subject ([`Claims`]): the refresh token is only seen to be
 //! there.
 
-use crate::account_usage::{Stamp, native_stamp, open_regular, regular_stamp, same_path};
+use crate::files::{Stamp, native_stamp, open_regular, regular_stamp, same_path};
 use crate::http::{Bearer, Cancel};
 use crate::keychain::{self, Item, Keychain};
 use crate::secret::{Raw, Secret, file};
