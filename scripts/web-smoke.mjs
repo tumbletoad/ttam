@@ -730,13 +730,14 @@ async function inWindow(tab) {
     const inside = ({ top, bottom }) => top > -1 && bottom < innerHeight + 1;
     const row = document.activeElement.getBoundingClientRect();
     const parts = [...document.querySelectorAll("#details-heading, #details > *")].map((part) => inside(part.getBoundingClientRect()));
-    return { row: inside(row), top: row.top < 40, parts, high: document.getElementById("details-pane").offsetHeight > innerHeight };
+    const pane = document.getElementById("details-pane").getBoundingClientRect();
+    return { row: inside(row), top: row.top < 40, parts, high: pane.height > innerHeight, start: pane.top > -1 && pane.top < 40 };
   })()`;
   for (const [width, height] of [[1440, 900], [1366, 768], [1280, 720], [1024, 768], [820, 1180], [390, 844], [320, 640]]) {
     const at = `${width}x${height}`;
     const details = async (/** @type {string} */ what) => {
-      const { parts, high } = await evaluate(tab, seen);
-      check(parts.length === 5 && parts.slice(0, high ? 2 : 5).every(Boolean), `${at}: ${what} shows ${high ? "the start" : "all"} of DETAILS (${parts.join(", ")})`);
+      const { parts, high, start } = await evaluate(tab, seen);
+      check(parts.length === 5 && (high ? start && parts[0] && parts[1] : parts.every(Boolean)), `${at}: ${what} shows ${high ? "the start" : "all"} of DETAILS (${parts.join(", ")})`);
     };
     await resize(tab, width, height);
     await evaluate(tab, "window.scrollTo(0, 0)");

@@ -177,9 +177,9 @@ function choose(next, shows) {
   const row = next.focus === null ? null : draw.row(next.focus);
   if (row === null) return;
   row.focus({ preventScroll: true });
-  const start = detailsPane.offsetHeight > innerHeight ? detailsPane.querySelector("section") ?? row : detailsPane;
-  // Each comes into view in this order, and the last one stays there.
-  const parts = { details: [row, start], both: [detailsPane, row], row: [row] }[shows];
+  // Each comes into view in this order, and the last one stays there: its
+  // start, where it is higher than the window.
+  const parts = { details: [row, detailsPane], both: [detailsPane, row], row: [row] }[shows];
   for (const part of parts) part.scrollIntoView({ block: "nearest" });
 }
 
