@@ -75,7 +75,9 @@ pub(super) fn draw_footer(
     } else if state.settings.quitting() {
         keys.push(("q".into(), "quit now".into(), u8::MAX));
     } else if state.help {
-        keys.push(("↑↓".into(), "scroll".into(), 5));
+        if state.help_scroll.overflows {
+            keys.push(("↑↓".into(), "scroll".into(), 5));
+        }
         keys.push(("any key".into(), "close".into(), u8::MAX));
         keys.push(("q".into(), "quit".into(), u8::MAX));
     } else if settings_action.is_some() && process.is_none() {
@@ -137,10 +139,12 @@ pub(super) fn draw_footer(
             } else if agent {
                 keys.push(("Enter".into(), "agent".into(), 10));
             }
-        } else {
+        } else if state.panel_scroll.overflows {
             keys.push(("↑↓".into(), "scroll".into(), 6));
         }
-        keys.push(("PgUp PgDn".into(), "page".into(), 3));
+        if picking || state.panel_scroll.overflows {
+            keys.push(("PgUp PgDn".into(), "page".into(), 3));
+        }
         keys.push(("Esc".into(), "back".into(), u8::MAX));
         if state.panel == Panel::Usage && ctx.live_usage.any() {
             keys.push(("u".into(), "refresh".into(), 2));
