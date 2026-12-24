@@ -166,10 +166,11 @@ export function addTokens(sum, { output_last_hour: wrote, output_counted_since_m
 
 /** @param {readonly Together[]} sums @param {readonly Stretch[]} hour @param {Output} output @param {number} end */
 function add(sums, hour, output, end) {
+  const [worked, waited, unsure] = [timeIn(hour, "working"), timeIn(hour, "waiting"), timeIn(hour, "unknown") > 0];
   for (const sum of sums) {
-    sum.worked += timeIn(hour, "working");
-    sum.waited += timeIn(hour, "waiting");
-    sum.unsure ||= timeIn(hour, "unknown") > 0;
+    sum.worked += worked;
+    sum.waited += waited;
+    sum.unsure ||= unsure;
     addTokens(sum, output, end);
   }
 }
@@ -251,7 +252,7 @@ export function timelinePane(table, open = true) {
     const unknown = timeIn(hour, "unknown") > 0;
     if (line.row.depth === 0 && !table.parentsOnly.has(line.row.index)) {
       sessions += 1;
-      addHour([all, group], table, line.row.index);
+      add([all, group], hour, agent.usage, end);
       if (groupLine !== undefined) Object.assign(groupLine, totalsOf(group));
     }
     const [long, full, short] = [STRIPS.long, STRIPS.full, STRIPS.short].map((cells) => stripOf(hour, end, cells));
