@@ -313,9 +313,7 @@ pub(super) fn draw_panel(
             )
         }
         Panel::Resources(order) => {
-            let rows = view.s.resources.len() + view.s.helpers.len();
-            let rect = panel_area(buf, body, view, state, ctx, compact, rows + 1, false);
-            return resources::draw(buf, rect, view, order, &mut state.panel_scroll, ctx);
+            return resources::draw(buf, body, view, order, state, ctx, compact);
         }
         Panel::Projects(order) => {
             let list = projects::List::showing(view, &mut state.projects);

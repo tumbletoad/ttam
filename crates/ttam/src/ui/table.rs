@@ -26,7 +26,7 @@ use ratatui::{
     widgets::{Borders, Widget},
 };
 use std::collections::HashMap;
-use ttam_core::model::{Agent, Liveness, ProcessKey, Provider, ResourceUsage, WaitingFor};
+use ttam_core::model::{Agent, Liveness, ProcessKey, Provider, ResourceUsage};
 
 pub(super) fn model_text(agent: &Agent, model: &str) -> String {
     match agent.effort.as_deref().filter(|e| !e.trim().is_empty()) {
@@ -982,8 +982,7 @@ fn state_segs(view: &View<'_>, index: usize, mode: StateMode, t: Theme, at_ms: u
     };
     let mut segs = vec![seg(glyph, glyph_style)];
     if let StateMode::Age(cells) = mode {
-        // What a session asks of you says more than that it waits.
-        let word = agent.waiting_for.map_or(shown.label(), WaitingFor::label);
+        let word = shown.label_for(agent);
         segs.push(seg(format!(" {word}"), style));
         if let Some(ms) = view.state_age(index) {
             let cells = 8 - tw(word) + cells;

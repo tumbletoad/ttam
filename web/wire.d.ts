@@ -67,6 +67,8 @@ export type WaitingFor = "approval" | "question" | "dialog" | (string & {});
 export type Stretch = {
   readonly activity: Activity;
   readonly since_ms: SafeUInt;
+  /** What the last scan of this wait found. Null for other states and for waits with no recorded reason. */
+  readonly waiting_for: WaitingFor | null;
 };
 
 /** Open set. */

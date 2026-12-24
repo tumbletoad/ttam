@@ -83,11 +83,13 @@
       "timeline": [
         {
           "activity": "idle",
-          "since_ms": 1794385710000
+          "since_ms": 1794385710000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794385740000
+          "since_ms": 1794385740000,
+          "waiting_for": null
         }
       ],
       "evidence": "open conversation database; native process start ticks verified",
@@ -155,7 +157,8 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794385700000
+          "since_ms": 1794385700000,
+          "waiting_for": null
         }
       ],
       "evidence": "Linux registration PID and exact start ticks",
@@ -219,7 +222,8 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794385710000
+          "since_ms": 1794385710000,
+          "waiting_for": null
         }
       ],
       "evidence": "native child transcript identity and current-incarnation run start",
@@ -285,7 +289,8 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794385710000
+          "since_ms": 1794385710000,
+          "waiting_for": null
         }
       ],
       "evidence": "native child transcript identity and current-incarnation run start",
@@ -351,7 +356,8 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794385770000
+          "since_ms": 1794385770000,
+          "waiting_for": null
         }
       ],
       "evidence": "workflow run without a summary yet: unmatched journal (key, agentId) start, member transcript identity and a first record no older than the live parent process",
@@ -423,7 +429,8 @@
       "timeline": [
         {
           "activity": "unknown",
-          "since_ms": 1794385710000
+          "since_ms": 1794385710000,
+          "waiting_for": null
         }
       ],
       "evidence": "live CLI --resume UUID (shared conversation may be ambiguous)",
@@ -490,7 +497,8 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794385440000
+          "since_ms": 1794385440000,
+          "waiting_for": null
         }
       ],
       "evidence": "open per-thread writer resource; native process start ticks verified",
@@ -557,11 +565,13 @@
       "timeline": [
         {
           "activity": "idle",
-          "since_ms": 1794385260000
+          "since_ms": 1794385260000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794385745000
+          "since_ms": 1794385745000,
+          "waiting_for": null
         }
       ],
       "evidence": "open per-thread writer resource; native process start ticks verified",
@@ -630,7 +640,8 @@
       "timeline": [
         {
           "activity": "idle",
-          "since_ms": 1794383400000
+          "since_ms": 1794383400000,
+          "waiting_for": null
         }
       ],
       "evidence": "open per-thread writer resource; native process start ticks verified",
@@ -697,7 +708,8 @@
       "timeline": [
         {
           "activity": "unknown",
-          "since_ms": 1794385710000
+          "since_ms": 1794385710000,
+          "waiting_for": null
         }
       ],
       "evidence": "open chat store; native process start ticks verified",
@@ -761,7 +773,8 @@
       "timeline": [
         {
           "activity": "idle",
-          "since_ms": 1794383460000
+          "since_ms": 1794383460000,
+          "waiting_for": null
         }
       ],
       "evidence": "open session events file; native process start ticks verified",

@@ -352,10 +352,7 @@ fn ended_pauses_contribute_only_through_the_last_sighting() {
     let agent = &mut s.agents[0];
     agent.activity = Waiting;
     agent.name = "Current".into();
-    agent.timeline = vec![Stretch {
-        activity: Waiting,
-        since_ms: ago(15),
-    }];
+    agent.timeline = vec![Stretch::new(Waiting, ago(15))];
     s.ended_sessions.truncate(1);
     let past = &mut s.ended_sessions[0];
     past.name = "Past".into();
@@ -371,10 +368,7 @@ fn ended_pauses_contribute_only_through_the_last_sighting() {
         (35, Working),
         (30, Waiting),
     ]
-    .map(|(minutes, activity)| Stretch {
-        activity,
-        since_ms: ago(minutes),
-    })
+    .map(|(minutes, activity)| Stretch::new(activity, ago(minutes)))
     .into();
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('W'));
@@ -448,22 +442,13 @@ fn a_known_end_and_a_new_wait_at_the_same_instant_do_not_overlap() {
     let at = NOW - 60_000;
     s.agents.truncate(1);
     s.agents[0].activity = Waiting;
-    s.agents[0].timeline = vec![Stretch {
-        activity: Waiting,
-        since_ms: at,
-    }];
+    s.agents[0].timeline = vec![Stretch::new(Waiting, at)];
     s.ended_sessions.truncate(1);
     let earlier = &mut s.ended_sessions[0];
     earlier.last_seen_ms = at;
     earlier.timeline = vec![
-        Stretch {
-            activity: Waiting,
-            since_ms: at - 60_000,
-        },
-        Stretch {
-            activity: Working,
-            since_ms: at,
-        },
+        Stretch::new(Waiting, at - 60_000),
+        Stretch::new(Working, at),
     ];
 
     let check = |s: &Snapshot, peak| {
@@ -486,10 +471,7 @@ fn the_last_scan_of_an_ended_wait_still_counts_for_the_peak() {
     let mut s = demo();
     s.agents.clear();
     let at = NOW - 60_000;
-    let wait = Stretch {
-        activity: Waiting,
-        since_ms: at,
-    };
+    let wait = Stretch::new(Waiting, at);
     // Two waits seen together, with no known overlap in elapsed time.
     for session in &mut s.ended_sessions {
         session.last_seen_ms = at;
@@ -498,14 +480,8 @@ fn the_last_scan_of_an_ended_wait_still_counts_for_the_peak() {
     let mut earlier = s.ended_sessions[0].clone();
     earlier.row_id = "earlier".into();
     earlier.timeline = vec![
-        Stretch {
-            activity: Waiting,
-            since_ms: at - 60_000,
-        },
-        Stretch {
-            activity: Working,
-            since_ms: at,
-        },
+        Stretch::new(Waiting, at - 60_000),
+        Stretch::new(Working, at),
     ];
     s.ended_sessions.push(earlier);
     let mut state = UiState::new();
@@ -530,16 +506,10 @@ fn an_ended_pause_is_readable_but_cannot_select_a_returning_session() {
     let last = &mut s.ended_sessions[0];
     last.name = "Archive".into();
     last.last_seen_ms = NOW - 60_000;
-    last.timeline = vec![Stretch {
-        activity: Activity::Waiting,
-        since_ms: NOW - 600_000,
-    }];
+    last.timeline = vec![Stretch::new(Activity::Waiting, NOW - 600_000)];
     last.row_id.clone_from(&returned.id);
     returned.timeline.clone_from(&last.timeline);
-    s.agents[0].timeline = vec![Stretch {
-        activity: Activity::Waiting,
-        since_ms: NOW - 1_000,
-    }];
+    s.agents[0].timeline = vec![Stretch::new(Activity::Waiting, NOW - 1_000)];
     let mut back = s.clone();
     back.ended_sessions.clear();
     back.agents.push(returned);
@@ -583,10 +553,7 @@ fn pauses_count_coincident_waits_once_even_when_three_overlap() {
         agent.activity = Working;
         agent.timeline = stretches
             .iter()
-            .map(|&(minutes, activity)| Stretch {
-                activity,
-                since_ms: NOW - 60_000 * minutes,
-            })
+            .map(|&(minutes, activity)| Stretch::new(activity, NOW - 60_000 * minutes))
             .collect();
     }
     let mut state = UiState::new();
@@ -631,10 +598,7 @@ fn the_latest_peak_includes_new_questions_without_giving_them_elapsed_time() {
         agent.activity = stretches.last().unwrap().1;
         agent.timeline = stretches
             .iter()
-            .map(|&(ago, activity)| Stretch {
-                activity,
-                since_ms: NOW - ago,
-            })
+            .map(|&(ago, activity)| Stretch::new(activity, NOW - ago))
             .collect();
     }
     let mut state = UiState::new();
@@ -665,10 +629,10 @@ fn the_pause_chart_keeps_its_time_scale_as_a_wait_passes_a_minute() {
     for elapsed in [3_599_999, 3_600_000] {
         for agent in &mut s.agents {
             agent.activity = Activity::Waiting;
-            agent.timeline = vec![ttam_core::model::Stretch {
-                since_ms: NOW - elapsed,
-                activity: Activity::Waiting,
-            }];
+            agent.timeline = vec![ttam_core::model::Stretch::new(
+                Activity::Waiting,
+                NOW - elapsed,
+            )];
         }
         let count = format!("peak {}", s.agents.len());
         for (width, bars) in [(40, 0), (80, 0), (91, 0), (92, 12), (100, 20), (160, 60)] {
@@ -715,14 +679,8 @@ fn a_long_pause_list_keeps_the_whole_screen_when_the_table_would_crowd_it_out() 
     ] {
         for agent in &mut s.agents {
             agent.timeline = vec![
-                Stretch {
-                    activity,
-                    since_ms: NOW - 180_000,
-                },
-                Stretch {
-                    activity: Activity::Working,
-                    since_ms: NOW - 1_000,
-                },
+                Stretch::new(activity, NOW - 180_000),
+                Stretch::new(Activity::Working, NOW - 1_000),
             ];
         }
         let mut state = UiState::new();
@@ -786,10 +744,10 @@ fn pauses_keep_both_times_above_the_last_row_of_a_narrow_page() {
     let mut s = demo();
     for agent in &mut s.agents {
         agent.activity = Activity::Waiting;
-        agent.timeline = vec![ttam_core::model::Stretch {
-            since_ms: NOW - 3_599_999,
-            activity: Activity::Waiting,
-        }];
+        agent.timeline = vec![ttam_core::model::Stretch::new(
+            Activity::Waiting,
+            NOW - 3_599_999,
+        )];
     }
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('W'));
@@ -809,10 +767,10 @@ fn pauses_keep_both_times_above_the_last_row_of_a_narrow_page() {
 #[test]
 fn pause_picker_keeps_the_duration_and_the_way_to_the_session() {
     let mut s = overflow_at(NOW, 1);
-    s.agents[0].timeline = vec![ttam_core::model::Stretch {
-        activity: Activity::Suspended,
-        since_ms: NOW - 3_599_999,
-    }];
+    s.agents[0].timeline = vec![ttam_core::model::Stretch::new(
+        Activity::Suspended,
+        NOW - 3_599_999,
+    )];
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('W'));
     key(&mut state, &s, KeyCode::Home);
@@ -912,6 +870,38 @@ fn pause_preview_follows_the_demo_through_refresh_resize_and_tab() {
 }
 
 #[test]
+fn the_picked_wait_keeps_its_place_when_the_request_becomes_known() {
+    use ttam_core::model::{Stretch, WaitingFor};
+    let mut s = overflow_at(NOW, 1);
+    let agent = &mut s.agents[0];
+    let id = agent.id.clone();
+    agent.activity = Activity::Waiting;
+    agent.timeline = vec![Stretch::new(Activity::Waiting, NOW - 60_000)];
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('W'));
+    key(&mut state, &s, KeyCode::Down);
+    let before = text(&render(&s, &mut state, 100, 24));
+    assert!(
+        before
+            .lines()
+            .any(|l| l.contains('›') && l.contains("◆ waiting")),
+        "{before}"
+    );
+
+    s.agents[0].timeline[0].waiting_for = Some(WaitingFor::Dialog);
+    s.agents[0].waiting_for = Some(WaitingFor::Dialog);
+    let after = text(&render(&s, &mut state, 100, 24));
+    assert!(
+        after
+            .lines()
+            .any(|l| l.contains('›') && l.contains("◆ dialog")),
+        "{after}"
+    );
+    key(&mut state, &s, KeyCode::Enter);
+    assert_eq!(state.selected_id, Some(id));
+}
+
+#[test]
 fn pause_selection_follows_the_recorded_wait_as_the_hour_and_order_change() {
     use Activity::{Waiting, Working};
     use ttam_core::model::Stretch;
@@ -925,15 +915,9 @@ fn pause_selection_follows_the_recorded_wait_as_the_hour_and_order_change() {
     // Twelve minutes of the older wait are in the hour. The other
     // session's eleven-minute open wait is about to overtake it.
     s.agents[0].timeline = [(70, Waiting), (48, Working), (4, Waiting)]
-        .map(|(ago, activity)| Stretch {
-            activity,
-            since_ms: NOW - ago * minute,
-        })
+        .map(|(ago, activity)| Stretch::new(activity, NOW - ago * minute))
         .into();
-    s.agents[1].timeline = vec![Stretch {
-        activity: Waiting,
-        since_ms: NOW - 11 * minute,
-    }];
+    s.agents[1].timeline = vec![Stretch::new(Waiting, NOW - 11 * minute)];
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('W'));
     key(&mut state, &s, KeyCode::Down);
@@ -957,10 +941,7 @@ fn a_replaced_pause_cannot_send_enter_to_another_session_or_wait() {
     use ttam_core::model::Stretch;
     let mut s = overflow_at(NOW, 2);
     for agent in &mut s.agents {
-        agent.timeline = vec![Stretch {
-            activity: Activity::Waiting,
-            since_ms: NOW - 1_000,
-        }];
+        agent.timeline = vec![Stretch::new(Activity::Waiting, NOW - 1_000)];
         agent.name = "same".into();
     }
     for repaint in [false, true] {
@@ -997,10 +978,10 @@ fn pause_paging_uses_the_visible_rows_including_before_the_first_panel_draw() {
     use ttam_core::model::Stretch;
     let mut s = overflow_at(NOW, 11);
     for (i, agent) in s.agents.iter_mut().enumerate() {
-        agent.timeline = vec![Stretch {
-            activity: Activity::Waiting,
-            since_ms: NOW - (11 - i as u64) * 60_000,
-        }];
+        agent.timeline = vec![Stretch::new(
+            Activity::Waiting,
+            NOW - (11 - i as u64) * 60_000,
+        )];
     }
     for (w, h, last, next) in [(20, 5, 0, 1), (40, 10, 3, 3), (80, 24, 6, 6)] {
         for (step, index) in [(Down, 0), (Up, last), (PageDown, next)] {
@@ -1065,10 +1046,10 @@ fn leaving_a_pause_preview_keeps_the_scrolled_dashboard_in_place() {
     for agent in &mut s.agents {
         agent.timeline.clear();
     }
-    s.agents[0].timeline = vec![ttam_core::model::Stretch {
-        activity: Activity::Waiting,
-        since_ms: NOW - 60_000,
-    }];
+    s.agents[0].timeline = vec![ttam_core::model::Stretch::new(
+        Activity::Waiting,
+        NOW - 60_000,
+    )];
     let back = |pick| {
         let mut state = UiState::new();
         state.selected_id = Some(s.agents[25].id.clone());
@@ -1107,12 +1088,12 @@ fn events_show_individual_pauses_even_after_work_resumes() {
     );
     let waits: Vec<_> = pauses.lines().filter(|l| l.contains("ttam-ui")).collect();
     assert_eq!(waits.len(), 2, "{frame}");
-    for (wait, end) in waits.iter().zip(["26m", "47m"]) {
+    for (wait, (end, request)) in waits
+        .iter()
+        .zip([("26m", "◆ approve"), ("47m", "◆ answer")])
+    {
         assert!(wait.contains("5m") && wait.contains(end), "{wait}");
-        assert!(
-            wait.contains("waiting") && wait.contains("working"),
-            "{wait}"
-        );
+        assert!(wait.contains(request) && wait.contains("working"), "{wait}");
     }
     let stopped = pauses.lines().find(|l| l.contains("notes")).unwrap();
     assert!(
@@ -1143,10 +1124,7 @@ fn pauses_stop_at_the_snapshot_and_do_not_join_across_unknowns() {
         (Activity::Suspended, 800),
         (Activity::Waiting, 0),
     ]
-    .map(|(activity, age)| Stretch {
-        activity,
-        since_ms: NOW - age,
-    })
+    .map(|(activity, age)| Stretch::new(activity, NOW - age))
     .to_vec();
     let mut state = UiState::new();
     state.filter = "boundary".into();
@@ -1417,13 +1395,15 @@ fn filtered_pauses_keep_tab_at_the_last_row_of_a_long_list() {
     for agent in &mut s.agents {
         agent.activity = Activity::Working;
         agent.timeline = (0..100)
-            .map(|n| ttam_core::model::Stretch {
-                activity: if n % 2 == 0 {
-                    Activity::Waiting
-                } else {
-                    Activity::Working
-                },
-                since_ms: NOW - (99 - n) * 500,
+            .map(|n| {
+                ttam_core::model::Stretch::new(
+                    if n % 2 == 0 {
+                        Activity::Waiting
+                    } else {
+                        Activity::Working
+                    },
+                    NOW - (99 - n) * 500,
+                )
             })
             .collect();
     }
@@ -1536,14 +1516,8 @@ fn filtered_pauses_include_the_matching_child_without_its_context_parent() {
     let child_id = child.id.clone();
     child.activity = Activity::Working;
     child.timeline = vec![
-        Stretch {
-            activity: Activity::Waiting,
-            since_ms: NOW - 180_000,
-        },
-        Stretch {
-            activity: Activity::Working,
-            since_ms: NOW - 60_000,
-        },
+        Stretch::new(Activity::Waiting, NOW - 180_000),
+        Stretch::new(Activity::Working, NOW - 60_000),
     ];
     let mut state = UiState::new();
     state.filter = "only-child".into();
