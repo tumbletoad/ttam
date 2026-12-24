@@ -199,7 +199,7 @@ system.
 | `load_average` | `[number, number, number]` or null | 1, 5 and 15 minute load averages on Linux; null elsewhere. |
 | `homes` | array of Home | Every home. |
 | `agents` | array of Agent | Agent rows. |
-| `ended_sessions` | array of EndedSession | Sessions that this TTAM process saw end in the last hour, the one it read last first, at most 100. |
+| `ended_sessions` | array of EndedSession | Root rows that ended, and that this TTAM process last read within the hour, the latest of them first, at most 100. |
 | `helpers` | array of Helper | Provider processes that own no row, among them the processes of sessions with no prompt seen, and each T3 Code process with threads that wait for their delegates. |
 | `resources` | array of ResourceUsage | CPU and memory, exactly once per process that owns rows. |
 | `diagnostics` | array of Diagnostic | Coverage gaps and limits of this observation. |
@@ -400,10 +400,13 @@ of every row begins at the later pass at once.
 
 ### EndedSession
 
-A session whose row ended in the last hour. For what the sessions did in the hour, add these to the
-session rows. A T3 Code thread that waits for its delegates is in neither until it goes on or ends.
-Subagents that ended are not listed: what they wrote is in their session's `output_last_hour`, here
-or in its row.
+A root row that ended, and that a collection last read within the hour: a session, or a subagent
+whose parent was gone before it. Any other row that ended has left what it wrote to a row above it.
+Add these to the root rows for what TTAM can tell of the sessions' last hour. In neither are:
+
+- a T3 Code thread while it waits for its delegates without a process of its own;
+- a session while TTAM cannot tell whether it is still open, as when its home cannot be read;
+- the sessions that ended before the latest 100.
 
 | Field | Type | Notes |
 |---|---|---|

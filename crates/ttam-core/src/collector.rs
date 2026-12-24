@@ -799,9 +799,9 @@ pub(crate) struct History {
     last_answer_ms: u64,
     /// Since when the last hour of the rows can be counted.
     hour_from_ms: u64,
-    /// The sessions that ended, by row ID, which no kept or parked row has.
-    /// The one read last is at the end. What a subagent wrote has gone on to
-    /// the row above it.
+    /// The rows without a parent that ended, by row ID, which no kept or
+    /// parked row has. The one read last is at the end. What any other row
+    /// wrote has gone on to one above it.
     ended: Vec<(String, Seen)>,
     events: VecDeque<Event>,
     /// See [`Snapshot::waits_begun`].
@@ -4684,9 +4684,9 @@ mod tests {
         assert_eq!((b.output_last_hour, b.output_counted_since_ms), hour(0, 48));
     }
 
-    /// With the rows, the sessions that ended tell the whole hour, each in one
-    /// place. What one did is known until a pass last read it, also where that
-    /// pass is long ago.
+    /// A session is in the rows or has ended, with its whole hour, and in
+    /// neither while no pass can tell. What it did is known until a pass last
+    /// read it, also where that pass is long ago.
     #[test]
     fn a_session_that_ended_keeps_its_hour() {
         use crate::kill::test_support::{NOW, row};
