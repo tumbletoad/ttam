@@ -866,6 +866,15 @@ impl ClaudeCollector {
                     prompt(self, &mut root_budget, &mut out)
                 };
                 apply_transcript(&mut agent, &data, &mut out);
+                if agent.activity == Activity::Idle
+                    && let Some(failure) = self.failure(path, agent.activity_since_ms, &data)
+                {
+                    agent.activity = Activity::Failed;
+                    agent
+                        .activity_source
+                        .push_str("; the newest message is an API error");
+                    agent.failure = Some(failure);
+                }
                 apply_capacity(&mut agent, measured);
             } else {
                 agent.prompt = prompt(self, &mut root_budget, &mut out);
@@ -1162,6 +1171,25 @@ impl ClaudeCollector {
         {
             self.parsed.insert(path, (stamp, parsed, self.generation));
         }
+    }
+
+    /// The error that ended the last turn of a session that is idle since
+    /// `since_ms`. What is still to be read of its transcript can hold the
+    /// next message, so only a read to the end finds one. It then stands as
+    /// long as the session stays idle, since a turn ends that.
+    fn failure(
+        &mut self,
+        path: &Path,
+        since_ms: Option<u64>,
+        data: &StreamData,
+    ) -> Option<TurnFailure> {
+        let stream = self.streams.get_mut(path)?;
+        if data.complete {
+            stream.failed = since_ms.zip(data.failure);
+            return data.failure;
+        }
+        let (since, failure) = stream.failed?;
+        (since_ms == Some(since)).then_some(failure)
     }
 
     /// Reads `path` within `budget` with its kept stream. When all 128 kept
@@ -2530,13 +2558,6 @@ fn apply_transcript(agent: &mut Agent, data: &StreamData, out: &mut ProviderResu
     if let Some(t) = data.last_at {
         agent.last_activity_ms = Some(agent.last_activity_ms.unwrap_or(0).max(t));
     }
-    if agent.activity == Activity::Idle && data.failure.is_some() {
-        agent.activity = Activity::Failed;
-        agent
-            .activity_source
-            .push_str("; the newest message is an API error");
-        agent.failure = data.failure;
-    }
     if data.history_omitted {
         agent.notes.push("recent transcript sample; older request usage was not replayed and totals cover observed messages only".into());
     }
@@ -3365,8 +3386,8 @@ struct StreamData {
     replied: bool,
     effort: Option<String>,
     last_tool: Option<String>,
-    /// The newest message of the session itself is this error, which ended
-    /// its turn.
+    /// The newest message of the session itself that was read is this error,
+    /// which ended its turn.
     failure: Option<TurnFailure>,
     model_at: Option<u64>,
     tool_at: Option<u64>,
@@ -3452,6 +3473,9 @@ struct Stream {
     /// consumed bytes both agree with this stream's last observation.
     recheck: bool,
     child_output: Option<ChildOutput>,
+    /// The error that a read to the end found, and since when the session
+    /// was idle then.
+    failed: Option<(u64, TurnFailure)>,
     message_order: u64,
     identity_unknown_len: Option<u64>,
     /// The original header can never yield identity: 64 complete records
@@ -3569,6 +3593,7 @@ impl Stream {
             told: None,
             recheck: false,
             child_output: None,
+            failed: None,
             message_order: 0,
             identity_unknown_len: None,
             identity_unknown: false,
@@ -4532,10 +4557,6 @@ impl Stream {
             };
         }
         let mut data = self.state.clone();
-        // What is still to be read can hold the session's next message.
-        if !data.complete {
-            data.failure = None;
-        }
         data.interrupted = matches!(self.kind, StreamKind::Transcript)
             && self.state.first_at.is_none()
             && !self.identity_unknown
@@ -9727,12 +9748,21 @@ mod tests {
         collector: &mut ClaudeCollector,
         status: &str,
     ) -> (Activity, Option<TurnFailure>) {
+        failure_since(f, collector, status, 4000)
+    }
+
+    fn failure_since(
+        f: &Fixture,
+        collector: &mut ClaudeCollector,
+        status: &str,
+        since_ms: u64,
+    ) -> (Activity, Option<TurnFailure>) {
         register(
             f,
-            json!({"pid":55,"procStart":"900","sessionId":SESSION,"cwd":"/fixture","status":status,"statusUpdatedAt":4000}),
+            json!({"pid":55,"procStart":"900","sessionId":SESSION,"cwd":"/fixture","status":status,"statusUpdatedAt":since_ms}),
         );
         let agent = f.collect(collector).agents[0].clone();
-        assert_eq!(agent.activity_since_ms, Some(4000));
+        assert_eq!(agent.activity_since_ms, Some(since_ms));
         (agent.activity, agent.failure)
     }
 
@@ -9855,9 +9885,20 @@ mod tests {
         }
     }
 
-    /// A pass that ends within the next message has not read that it is one.
+    /// A user's record so long that a pass that reads a transcript on from
+    /// `read` bytes ends just before its end.
+    fn read_in_parts(content: &str, read: usize) -> String {
+        let record = |content: &str| {
+            format!(
+                "{{\"type\":\"user\",\"timestamp\":3300,\"message\":{{\"content\":\"{content}\"}}}}\n"
+            )
+        };
+        let rest = STREAM_READ_BYTES + 1 - read - record(content).len();
+        record(&(content.to_owned() + &"x".repeat(rest)))
+    }
+
     #[test]
-    fn an_error_is_not_told_while_newer_records_wait_to_be_read() {
+    fn an_error_is_not_told_again_while_the_next_message_is_read_in_parts() {
         let f = Fixture::new();
         let mut collector = ClaudeCollector::new();
         let error = api_error(json!({"error":"server_error"}));
@@ -9865,26 +9906,35 @@ mod tests {
         let failed = (Activity::Failed, Some(TurnFailure::ServerError));
         assert_eq!(failure_as(&f, &mut collector, "idle"), failed);
         assert_eq!(
-            failure_as(&f, &mut collector, "busy"),
+            failure_since(&f, &mut collector, "busy", 5000),
             (Activity::Working, None)
         );
-        let prompt = |text: usize| {
-            format!(
-                "{{\"type\":\"user\",\"timestamp\":3300,\"message\":{{\"content\":\"{}\"}}}}\n",
-                "x".repeat(text)
-            )
-        };
-        append(&path, &prompt(STREAM_READ_BYTES - prompt(0).len()));
+        append(&path, &read_in_parts("synthetic", 0));
         let idle = (Activity::Idle, None);
-        assert_eq!(failure_as(&f, &mut collector, "idle"), idle);
+        assert_eq!(failure_since(&f, &mut collector, "idle", 6000), idle);
         append(&path, &call("next", 3400, "claude-opus-5-5", 1));
-        assert_eq!(failure_as(&f, &mut collector, "idle"), idle);
-        // Nor does the first look at a session.
+        assert_eq!(failure_since(&f, &mut collector, "idle", 6000), idle);
+        // Nor does the first look at a session tell it.
         let f = Fixture::new();
         let error = api_error(json!({"error":"server_error"}));
-        let next = prompt(STREAM_READ_BYTES + 1 - error.len() - prompt(0).len());
+        let next = read_in_parts("synthetic", error.len());
         transcript(&f, &[error, next]);
         assert_eq!(failure_as(&f, &mut ClaudeCollector::new(), "idle"), idle);
+    }
+
+    /// A row that leaves `failed` and comes back to it is one more event.
+    #[test]
+    fn a_told_error_stands_while_a_note_after_it_is_read_in_parts() {
+        let f = Fixture::new();
+        let mut collector = ClaudeCollector::new();
+        let error = api_error(json!({"error":"server_error"}));
+        let path = transcript(&f, &[error]);
+        let failed = (Activity::Failed, Some(TurnFailure::ServerError));
+        assert_eq!(failure_as(&f, &mut collector, "idle"), failed);
+        append(&path, &read_in_parts("<local-command-stdout>", 0));
+        for _ in 0..3 {
+            assert_eq!(failure_as(&f, &mut collector, "idle"), failed);
+        }
     }
 
     /// What a skip leaves unread can hold the next message.
