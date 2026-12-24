@@ -519,7 +519,9 @@ process starts a turn. Its folder, title, model and effort come from its
 `summary.json`, its context and window from the `signals.json` Grok writes at the end of each turn.
 
 A subagent shows below its session until it ends, by its type and the task it was started for. One
-that another subagent started is below the same session, where Grok records it.
+that another subagent started is below the same session, where Grok records it. TTAM takes this from
+the record that Grok keeps of the subagent in the session's folder. Without one record that names
+both, the subagent shows as a root, and DETAILS says so.
 
 Known limits:
 
@@ -535,6 +537,7 @@ Known limits:
   ten passes with nothing left to ask about. While every Grok process shows a session, TTAM looks
   only at sessions changed since the earliest of them started, so one that a process resumed may
   be missing.
+- A record of a subagent over 64 KiB is not read. It holds the subagent's whole prompt.
 - Compaction was not observed.
 - Grok sessions are observed on Windows and macOS, subagents on Windows alone; the Linux path is not
   qualified.
