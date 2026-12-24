@@ -281,19 +281,23 @@ fn draw_dashboard(
     let x = body.x + 1;
     let w = body.width.saturating_sub(2);
     let inner = w.saturating_sub(4) as usize;
-    let accounts = accounts(&s.account_usage, &s.homes);
-    let plan = blocks::PlanPane::of(&accounts, inner, at_ms, t);
-    let plan_height = plan.height(false) as u16;
-    let plan_rules = plan.height(true) as u16 - plan_height;
+    let shown = state.shown;
+    let plan = (shown.plan && !s.account_usage.is_empty()).then(|| {
+        let accounts = accounts(&s.account_usage, &s.homes);
+        blocks::PlanPane::of(&accounts, inner, at_ms, t)
+    });
+    let (plan_height, plan_rules) = plan.as_ref().map_or((0, 0), |pane| {
+        let height = pane.height(false) as u16;
+        (height, pane.height(true) as u16 - height)
+    });
     // DETAILS of the selected session, while one is selected.
     let details = DetailsCard::build(view, state, ctx, at_ms, inner);
     let details_full = details.as_ref().map_or(0, |card| card.height() as u16 + 2);
     let rows = view.rows.len() as u16;
     let events = s.events.len().clamp(1, EVENTS_DEFAULT) as u16;
-    let shown = state.shown;
     // A pane with nothing to show takes no room.
     let ranges = Pane::ALL.map(|pane| match pane {
-        Pane::Plan => (shown.plan && !accounts.is_empty()).then_some((plan_height, plan_height)),
+        Pane::Plan => plan.as_ref().map(|_| (plan_height, plan_height)),
         Pane::Agents if view.agent_rows > 0 => Some((4 + rows.min(6), 4 + rows)),
         Pane::Agents => Some((5, 5)),
         Pane::Details => details
@@ -328,9 +332,11 @@ fn draw_dashboard(
     for slot in &slots {
         match *slot {
             Slot::Plan(h) => {
-                let more = state.pane_key(t, "U", "details", w);
-                plan.draw(buf, Rect::new(x, y, w, h), rules, more, t);
-                state.usage_drawn = true;
+                if let Some(pane) = &plan {
+                    let more = state.pane_key(t, "U", "details", w);
+                    pane.draw(buf, Rect::new(x, y, w, h), rules, more, t);
+                    state.usage_drawn = true;
+                }
                 y += h;
             }
             Slot::Agents(h) => {

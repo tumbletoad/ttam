@@ -741,6 +741,40 @@ fn short_pages_keep_the_choice_and_the_keys_that_change_it() {
     }
 }
 
+/// Drawn again without a key, the list has not moved. It begins at a setting,
+/// never within one, also where the window got wider or narrower.
+#[test]
+fn the_list_stands_still_between_two_keys() {
+    let drawn = |state: &mut UiState, w, h| {
+        let page = render(state, w, h);
+        assert_eq!(page, render(state, w, h));
+        let list = page.split("Demo: ").nth(1).unwrap();
+        let blank = |line: &&str| line.trim_matches(['│', ' ']).is_empty();
+        let mut list = list.lines().skip_while(|line| !blank(line));
+        let first = list.find(|line| !blank(line)).unwrap();
+        assert!(!first.starts_with(" │       "), "{page}");
+    };
+    for (w, h) in [(80, 24), (60, 20), (120, 32)] {
+        let mut state = opened();
+        for code in [Down, Up] {
+            for _ in 1..DEFS.len() {
+                press(&mut state, code);
+                drawn(&mut state, w, h);
+            }
+        }
+        for _ in 0..3 {
+            press(&mut state, Down);
+        }
+        for width in [w, w + 40] {
+            drawn(&mut state, width, h);
+        }
+        press(&mut state, End);
+        for narrower in (w - 20..=w).rev() {
+            drawn(&mut state, narrower, h);
+        }
+    }
+}
+
 #[test]
 fn a_wrapped_setting_keeps_its_action_and_escape_at_five_rows() {
     let mut state = opened();
