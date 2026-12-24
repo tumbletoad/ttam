@@ -1,5 +1,5 @@
-//! The rollout, the file Codex writes of a thread as it runs. Its bounded tail
-//! has the token counts and shows whether a turn ran.
+//! The rollout, the file Codex writes of a thread as it runs, and how much of
+//! it TTAM reads.
 
 use super::{Diagnostics, parse_timestamp};
 use crate::model::Usage;
@@ -193,10 +193,11 @@ impl RolloutReading {
 }
 
 /// One live session's verified rollout and its last bounded read. The identity
-/// header is read once per file. A later cycle re-reads the bounded tail only
-/// when the file's length or modification time changed, so an idle session costs
-/// no rollout bytes and the shared byte budget reaches more sessions. A changed
-/// path or file, or a shrunken file, starts over with the header.
+/// header is read once per file. After a complete read, a later cycle re-reads
+/// the bounded tail only when the file's length or modification time changed, so
+/// an idle session costs no rollout bytes and the shared byte budget reaches more
+/// sessions. A changed path or file, or a shrunken file, starts over with the
+/// header.
 pub(super) struct RolloutCache {
     path: PathBuf,
     file: Option<u128>,
