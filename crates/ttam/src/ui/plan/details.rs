@@ -206,7 +206,7 @@ fn home_text(
         // A note beside a reading only describes it.
         let read = matches!(state, State::Live | State::Cached);
         parts.extend(note_of(home).filter(|_| !read));
-        // The same answer from two homes is said once.
+        // The answer of the home shown is not said again.
         let answer = |entry: &AccountUsage| {
             let resets = entry.reset_credits.clone()?;
             let count = resets.reading.map(|r| (r.available, r.next_expires_at_ms));
@@ -261,7 +261,7 @@ pub(in crate::ui) fn account_details(
         let window = window_for(account, None, &period);
         let period = window.map_or_else(|| period_name(&period), |w| period_text(account, w));
         let text = window_text(account, window, at_ms, moment);
-        lines.push(field(&period, text, Role::Text));
+        lines.push(Detail::Field(period, text, Role::Text));
     }
     // A scope's name heads its windows, so the label column can name each
     // one's period however long the name is.
@@ -270,7 +270,7 @@ pub(in crate::ui) fn account_details(
         for window in windows_of(account, Some(&scope)) {
             let period = format!("  {}", period_text(account, window));
             let text = window_text(account, Some(window), at_ms, moment);
-            lines.push(field(&period, text, Role::Text));
+            lines.push(Detail::Field(period, text, Role::Text));
         }
     }
     if let Some(wrote) = wrote {
@@ -684,6 +684,10 @@ mod tests {
         rows[0].observed_at_ms = None;
         rows[0].windows.clear();
         said(&rows, " · Synthetic note.\n");
+        // The home shown says its own error once, above the homes.
+        rows[1].status.error = Some("interrupted".into());
+        said(&rows, "\nerror     interrupted\n");
+        assert_eq!(usage_text(&rows).matches("interrupted").count(), 1);
     }
 
     #[test]
