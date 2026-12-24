@@ -155,20 +155,23 @@ const wroteSeg = (wrote) => (wrote === null ? seg("—", "shade") : wrote === 0 
 /** @returns {Together} */
 export const together = () => ({ worked: 0, waited: 0, unsure: false, wrote: null, counted: 0 });
 
-/**
- * @param {readonly Together[]} sums @param {readonly Stretch[]} hour
- * @param {Pick<EndedSession, "output_last_hour" | "output_counted_since_ms">} output @param {number} end
- */
+/** What a session wrote in the hour. @typedef {Pick<EndedSession, "output_last_hour" | "output_counted_since_ms">} Output */
+
+/** @param {Together} sum @param {Output} output @param {number} end */
+export function addTokens(sum, { output_last_hour: wrote, output_counted_since_ms: since }, end) {
+  if (wrote === null) return;
+  sum.wrote = (sum.wrote ?? 0) + wrote;
+  sum.counted = Math.max(sum.counted, end - (since ?? end));
+}
+
+/** @param {readonly Together[]} sums @param {readonly Stretch[]} hour @param {Output} output @param {number} end */
 function add(sums, hour, output, end) {
-  const { output_last_hour: wrote, output_counted_since_ms: since } = output;
   const [worked, waited, unsure] = [timeIn(hour, "working"), timeIn(hour, "waiting"), timeIn(hour, "unknown") > 0];
   for (const sum of sums) {
     sum.worked += worked;
     sum.waited += waited;
     sum.unsure ||= unsure;
-    if (wrote === null) continue;
-    sum.wrote = (sum.wrote ?? 0) + wrote;
-    sum.counted = Math.max(sum.counted, end - (since ?? end));
+    addTokens(sum, output, end);
   }
 }
 

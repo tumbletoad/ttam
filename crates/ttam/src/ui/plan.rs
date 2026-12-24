@@ -11,18 +11,21 @@ use super::{
     session::{LABEL_W, field, wrapped_field},
     table::severity,
     text::{
-        Align, Seg, age, clean, fit, grouped_digits, seg, truncate, tw, whole_percent, width_of,
+        Align, Seg, age, clean, fit, grouped_digits, seg, tokens, truncate, tw, whole_percent,
+        width_of,
     },
     theme::{Palette, Role, Theme},
+    timeline::Together,
     view::View,
 };
 use ratatui::{
     style::Style,
     text::{Line, Span},
 };
+use std::collections::HashMap;
 use ttam_core::model::{
-    AccountUsage, HomeInfo, Period, Provider, SHARE_ERROR, Unusable, UsageWindow, WindowKind,
-    same_scope,
+    AccountUsage, HomeInfo, Period, Provider, SHARE_ERROR, Snapshot, Unusable, UsageWindow,
+    WindowKind, same_scope,
 };
 
 /// An account's name: the product for the default home, and the home's
@@ -1163,11 +1166,63 @@ fn note_of(entry: &AccountUsage) -> Option<String> {
     note.map(|note| clean(note))
 }
 
+/// The most cells of a session's name among an account's writers.
+const WRITER_W: usize = 24;
+
+/// Who wrote on an account in the last hour: all its tokens, and the share of
+/// each session that wrote most of them or whose agents did.
+pub(super) fn writers(joint: &Account<'_>, s: &Snapshot) -> Option<String> {
+    let mut all = Together::default();
+    let mut rows: HashMap<&str, u64> = HashMap::new();
+    for output in joint
+        .homes
+        .iter()
+        .filter_map(|(entry, _)| entry.output.as_ref())
+    {
+        let (wrote, since_ms) = (output.output_last_hour, output.output_counted_since_ms);
+        all.add_tokens(Some(wrote), Some(since_ms), s.captured_at_ms);
+        for session in &output.sessions {
+            let wrote = rows.entry(&session.row_id).or_default();
+            *wrote = wrote.saturating_add(session.output_last_hour);
+        }
+    }
+    let short = |name: &str| truncate(&clean(name.trim()), WRITER_W);
+    let open = s.agents.iter().map(|agent| (&agent.id, short(&agent.name)));
+    let ended = s.ended_sessions.iter();
+    let ended = ended.map(|one| (&one.row_id, short(&one.name) + " (ended)"));
+    let mut writers: Vec<_> = open
+        .chain(ended)
+        .filter_map(|(id, name)| Some((*rows.get(id.as_str())?, name)))
+        .collect();
+    let total = all.wrote?;
+    let share = |tokens: u64| {
+        let share = tokens as f64 / total as f64;
+        whole_percent((share * 100.0).round() as u128, share < 1.0)
+    };
+    writers.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.cmp(y)));
+    let hour = all.counted().unwrap_or_else(|| "1h".into());
+    let mut said = format!("{} tokens in {hour}", tokens(total));
+    // One more takes no more room than to say that there is one.
+    let named = if writers.len() > 4 { 3 } else { 4 };
+    for (tokens, name) in writers.iter().take(named) {
+        said.push_str(&format!(" · {name} {}", share(*tokens)));
+    }
+    if let Some(others @ [_, ..]) = writers.get(named..) {
+        let rest = others
+            .iter()
+            .fold(0, |sum: u64, (tokens, _)| sum.saturating_add(*tokens));
+        said.push_str(&format!(" · {} others {}", others.len(), share(rest)));
+    }
+    Some(said)
+}
+
 /// What the `U` panel says of one account: its name and plan, its state,
-/// each limit with its figure, reset and mark, where the reading comes from,
-/// each home's own state, and its extras. `moment` writes a time.
+/// each limit with its figure, reset and mark, who wrote on it, where the
+/// reading comes from, each home's own state, and its extras. `moment` writes
+/// a time.
 pub(super) fn account_details(
     joint: &Account<'_>,
+    wrote: Option<String>,
     at_ms: u64,
     t: Theme,
     moment: &dyn Fn(u64) -> String,
@@ -1263,6 +1318,9 @@ pub(super) fn account_details(
             ));
         }
     }
+    if let Some(wrote) = wrote {
+        lines.push(field("wrote", wrote, Role::Text));
+    }
     if let Some(at) = account.observed_at_ms {
         lines.push(field("read", stamp(at), Role::Subtle));
     }
@@ -1339,7 +1397,7 @@ pub(super) fn usage_detail_lines(
         if n > 0 {
             lines.push(Line::default());
         }
-        for detail in account_details(joint, at_ms, t, &absolute_utc) {
+        for detail in account_details(joint, writers(joint, s), at_ms, t, &absolute_utc) {
             match detail {
                 Detail::Own(segs) => lines.push(Line::from(fit(segs, width, Align::Left))),
                 Detail::Cut(label, segs) => {
@@ -1411,7 +1469,8 @@ pub(super) fn format_usage_with(
     let moment = |at| local_stamp(at, offset(at));
     let words = |segs: Vec<Seg>| segs.into_iter().map(|s| s.text).collect::<String>();
     let block = |joint: &Account<'_>| {
-        let details = account_details(joint, at_ms, t, &moment);
+        // A one-shot command has seen no hour.
+        let details = account_details(joint, None, at_ms, t, &moment);
         let lines = details.into_iter().map(|detail| match detail {
             Detail::Own(segs) => words(segs) + "\n",
             Detail::Cut(label, segs) => {
@@ -1678,6 +1737,7 @@ mod tests {
             note: None,
             status: AccountStatus::default(),
             reset_credits: None,
+            output: None,
             sign_in: None,
         }
     }

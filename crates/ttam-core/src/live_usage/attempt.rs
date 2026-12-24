@@ -207,6 +207,7 @@ pub(super) fn empty(provider: Provider, home: &Home) -> AccountUsage {
         note: Some("No successful live account reading yet.".into()),
         status: AccountStatus::default(),
         reset_credits: None,
+        output: None,
         sign_in: None,
     }
 }

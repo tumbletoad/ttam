@@ -192,6 +192,13 @@ The last line has a Claude account's usage resets (`resets 2 · 4d6h`), extra us
 dim line says what the state leaves open. `U` lists every account, window, reset, read time and
 source.
 
+`U` also says who used the account in the last hour. `wrote  21k tokens in 1h · ttam-ui 78% · Lint
+the workspace (ended) 11% · sdk-docs-6f 10%` names the sessions that wrote the most, each with its
+subagents. What a Codex agent wrote that a Claude Code session started is on the Codex account, under
+the name of that session. When TTAM finds a home signed in to another account, that account begins
+at nothing. A limit counts more than what a model writes, so the shares point to who uses the plan
+and are no parts of the limit.
+
 When an older limit is also reached, PLAN shows `✗` and `U` gives both the reason and the reading's
 age. A window past its reset loses its old share and any limit tied to it. A separate account
 restriction stays, even when it uses the same words. Where usage fits on the group line,
