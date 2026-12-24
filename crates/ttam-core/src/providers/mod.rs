@@ -63,6 +63,19 @@ pub trait Sessions: Send {
     fn forget(&mut self, home: &Path);
 }
 
+/// An option's name, without its dashes and an `=value`, and whether the
+/// value was inline.
+fn option(arg: &str) -> Option<(&str, bool)> {
+    let name = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'))?;
+    if name.is_empty() {
+        return None;
+    }
+    Some(match name.split_once('=') {
+        Some((name, _)) => (name, true),
+        None => (name, false),
+    })
+}
+
 /// Where `process` runs when the pass did not read its home because the
 /// directory is missing or could not be looked at, as the one decision on
 /// the process says it. `None` when its home is there or not known.

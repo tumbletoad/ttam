@@ -4,6 +4,7 @@
 use super::is_uuid as uuid;
 use crate::claude_status::StatuslineReading;
 use crate::explain::{OUTPUT_DETAIL, row_details};
+use crate::files::open_regular;
 use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, ProcessKey, Prompt, Provider,
     ProviderResult, RowKind, TurnFailure, Usage, Verdict, VerdictStatus, now_ms, unix_ms,
@@ -3267,7 +3268,7 @@ impl ClaudeCollector {
     /// transcript, so one that shrank or was replaced is read from its start.
     fn prompt_in(&mut self, path: &Path, budget: &mut Budget) -> Result<(), &'static str> {
         const UNREADABLE: &str = "not read (it could not be opened or read)";
-        let mut file = open_regular(path).map_err(|_| UNREADABLE)?;
+        let mut file = open_regular(path).ok().flatten().ok_or(UNREADABLE)?;
         let meta = file.metadata().map_err(|_| UNREADABLE)?;
         let (identity, len) = (file_identity(&meta), meta.len());
         let scan = self
@@ -3567,31 +3568,6 @@ fn bounded<I: Iterator>(mut iter: I, limit: usize) -> (Vec<I::Item>, bool) {
     (items, true)
 }
 
-fn open_regular(path: &Path) -> std::io::Result<File> {
-    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file");
-    if !fs::symlink_metadata(path)?.file_type().is_file() {
-        return Err(invalid());
-    }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
-    }
-    let file = options.open(path)?;
-    if !file.metadata()?.file_type().is_file() {
-        return Err(invalid());
-    }
-    crate::watch::progress();
-    Ok(file)
-}
-
 /// Bounded metadata read. Err is a short reason for explain; the matching
 /// coverage diagnostic is recorded once per cycle.
 fn read_metadata<T: for<'de> Deserialize<'de>>(
@@ -3624,7 +3600,7 @@ fn metadata_bytes(
             NOT_READ_FILES,
         );
     }
-    let Ok(mut file) = open_regular(path) else {
+    let Ok(Some(mut file)) = open_regular(path) else {
         return fail(
             out,
             "metadata file unreadable",
@@ -4306,7 +4282,7 @@ impl Stream {
         out: &mut ProviderResult,
     ) {
         self.state.complete = false;
-        let Ok(mut file) = open_regular(path) else {
+        let Ok(Some(mut file)) = open_regular(path) else {
             self.read_failed();
             warn(out, "stream unreadable; coverage is partial");
             return;
@@ -5803,23 +5779,6 @@ mod tests {
                 .count(),
             1
         );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn fifo_and_symlink_sources_are_rejected_without_opening() {
-        use std::os::unix::ffi::OsStrExt;
-        let tmp = tempfile::tempdir().unwrap();
-        let fifo = tmp.path().join("blocked.json");
-        let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
-        // SAFETY: a valid temporary path and ordinary user-only FIFO permissions.
-        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-        assert!(open_regular(&fifo).is_err());
-        let regular = tmp.path().join("regular.json");
-        fs::write(&regular, "{}").unwrap();
-        let link = tmp.path().join("link.json");
-        std::os::unix::fs::symlink(&regular, &link).unwrap();
-        assert!(open_regular(&link).is_err());
     }
 
     #[test]

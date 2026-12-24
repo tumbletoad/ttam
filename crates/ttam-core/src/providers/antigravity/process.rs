@@ -2,6 +2,7 @@
 //! it.
 
 use crate::model::{ProcessInfo, Provider};
+use crate::providers::option;
 use std::path::{Component, Path, PathBuf};
 
 /// How an `agy` process runs, by its arguments.
@@ -50,18 +51,6 @@ const VALUE_OPTIONS: &[&str] = &[
     "prompt-interactive",
     "settings",
 ];
-
-/// An option's name, without its dashes and an `=value`.
-fn option(arg: &str) -> Option<(&str, bool)> {
-    let name = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'))?;
-    if name.is_empty() {
-        return None;
-    }
-    Some(match name.split_once('=') {
-        Some((name, _)) => (name, true),
-        None => (name, false),
-    })
-}
 
 pub fn mode(args: &[String]) -> Mode {
     if !crate::platform::arguments_known(args) {

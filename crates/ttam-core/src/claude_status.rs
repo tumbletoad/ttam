@@ -2,9 +2,10 @@
 //! user-installed status line export (docs/account-usage.md). The
 //! cache is unscoped, so it is attributable only to the user's default Claude
 //! home.
+use crate::files::open_regular;
 use crate::model::{Diagnostic, Home, UsageWindow, WindowKind, unix_ms};
 use serde::Deserialize;
-use std::fs::{self, File};
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -131,7 +132,7 @@ fn read_export(directory: &Path, at_ms: u64) -> (Vec<StatuslineReading>, Vec<Dia
             );
             break;
         }
-        let Ok(mut file) = open_regular(path) else {
+        let Ok(Some(mut file)) = open_regular(path) else {
             warn(
                 &mut diagnostics,
                 "Claude statusline source is unreadable or not a regular file.",
@@ -220,30 +221,6 @@ fn valid_session(id: &str) -> bool {
                 b.is_ascii_hexdigit()
             }
         })
-}
-
-fn open_regular(path: &Path) -> std::io::Result<File> {
-    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file");
-    if !fs::symlink_metadata(path)?.file_type().is_file() {
-        return Err(invalid());
-    }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
-    }
-    let file = options.open(path)?;
-    if !file.metadata()?.file_type().is_file() {
-        return Err(invalid());
-    }
-    Ok(file)
 }
 
 #[derive(Deserialize)]

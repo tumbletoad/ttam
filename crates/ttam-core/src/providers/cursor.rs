@@ -11,6 +11,7 @@ use super::held::{
     HeldCollector, HeldProvider, Layout, MAX_META, Ownership, Row, Sessions, read_json, runs_in,
     text,
 };
+use super::option;
 use crate::model::{
     Activity, Diagnostic, Home, ProcessInfo, ProcessKey, Provider, ProviderResult, VerdictStatus,
     now_ms,
@@ -128,19 +129,6 @@ pub fn is_cli_script(script: &str) -> bool {
         && commit
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// An option's name, without its dashes and an `=value`, and whether the
-/// value was inline.
-fn option(arg: &str) -> Option<(&str, bool)> {
-    let name = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'))?;
-    if name.is_empty() {
-        return None;
-    }
-    Some(match name.split_once('=') {
-        Some((name, _)) => (name, true),
-        None => (name, false),
-    })
 }
 
 pub fn mode(args: &[String]) -> Mode {
