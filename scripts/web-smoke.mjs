@@ -737,7 +737,7 @@ async function inWindow(tab) {
     const at = `${width}x${height}`;
     const details = async (/** @type {string} */ what) => {
       const { parts, high, start } = await evaluate(tab, seen);
-      check(parts.length === 5 && (high ? start && parts[1] : parts.every(Boolean)), `${at}: ${what} shows ${high ? "the start" : "all"} of DETAILS (${parts.join(", ")})`);
+      check(parts.length === 5 && (high ? start && parts[0] && parts[1] : parts.every(Boolean)), `${at}: ${what} shows ${high ? "the start" : "all"} of DETAILS (${parts.join(", ")})`);
     };
     await resize(tab, width, height);
     await evaluate(tab, "window.scrollTo(0, 0)");
