@@ -2,7 +2,7 @@
 // each row of AGENTS did in the last hour, as a strip of cells, with the
 // time it worked, the time it waited and the tokens it wrote. app.css shows
 // the strip that fits the pane.
-import { SHOWN, groupTitle, nameSegs, providerOf, shortAge, stateOf } from "./agents.js";
+import { PAUSE, SHOWN, groupTitle, nameSegs, providerOf, shortAge, stateOf } from "./agents.js";
 import { age, blank, groupedDigits, plural, seg, tokens } from "./cells.js";
 import { cardTitle } from "./cards.js";
 
@@ -54,7 +54,7 @@ function hourOf(agent, now, end) {
     hour.splice(-1, 1, { ...last, to: silent }, { shown: "quiet", from: silent, to: last.to });
   }
   // A pause that began with this pass has no length yet.
-  return hour.filter(({ shown, from, to }) => from < to || shown === "waiting" || shown === "suspended");
+  return hour.filter(({ shown, from, to }) => from < to || PAUSE[shown] !== undefined);
 }
 
 /** @param {readonly Stretch[]} hour @param {Shown} shown @param {number} [from] @param {number} [to] */
@@ -70,7 +70,7 @@ export function lasted(ms) {
 
 /**
  * LAST HOUR in DETAILS: how long the row was in each state, how often it
- * waited for you or was stopped, and the tokens it wrote.
+ * waited for you, failed or was stopped, and the tokens it wrote.
  * @param {Table} table @param {number} index The row's index in the snapshot.
  * @returns {import("./details.js").Section}
  */
@@ -88,9 +88,11 @@ export function lastHour({ snapshot, shown: states }, index) {
     const last = times.at(-1);
     if (last === undefined) continue;
     let value = lasted(times.reduce((sum, ms) => sum + ms));
-    if (shown === "waiting" || shown === "suspended") {
+    const pause = PAUSE[shown];
+    if (pause !== undefined) {
       const many = times.length > 1;
-      if (many) value += ` · ${times.length} ${shown === "waiting" ? "waits" : "stops"} · max ${lasted(Math.max(...times))}`;
+      // The field's label says "failed" already.
+      if (many) value += ` · ${times.length} ${pause[1].replace("failed ", "")} · max ${lasted(Math.max(...times))}`;
       if (states[index] === shown) value += many ? ` · open ${lasted(last)}` : " · open";
     }
     fields.push([shown === "working" ? "worked" : shown === "waiting" ? "waited" : SHOWN[shown].label, value, SHOWN[shown].role]);

@@ -569,11 +569,8 @@ pub fn scenarios() -> Vec<Scenario> {
             .map(|(minutes, activity)| Stretch::new(activity, now - minutes * 60_000))
             .into();
         out.push(
-            Scenario::new("dark-100x24-pauses-ended", closed, 100, 24).with(vec![
-                Step::Key(Char('W')),
-                Step::Key(Down),
-                Step::Key(Down),
-            ]),
+            Scenario::new("dark-100x24-pauses-ended", closed, 100, 24)
+                .with(vec![Step::Key(Char('W')), Step::Key(End)]),
         );
     }
     for (w, h) in [(32, 8), (60, 12)] {

@@ -43,6 +43,7 @@ impl Source {
 }
 
 struct Pause {
+    kind: Shown,
     source: Source,
     stretch: Stretch,
     duration: u64,
@@ -197,7 +198,6 @@ impl Concurrent {
 
 pub(super) struct List {
     rows: Vec<Pause>,
-    waits: usize,
     waiting: Concurrent,
 }
 
@@ -205,19 +205,18 @@ impl List {
     pub(super) fn of(view: &View<'_>) -> Self {
         let end = view.s.captured_at_ms;
         let mut rows = Vec::new();
-        let mut waits = 0;
         let mut intervals = Intervals::default();
         let mut add =
             |source: Source, (stretch, from, to, next): (Stretch, u64, u64, Option<Activity>)| {
-                match stretch.activity {
-                    Activity::Waiting => {
-                        waits += 1;
-                        intervals.add(from, to, next.is_none());
-                    }
-                    Activity::Suspended => {}
-                    _ => return,
+                let kind = Shown::from(stretch.activity);
+                if kind.pause().is_none() {
+                    return;
+                }
+                if kind == Shown::Waiting {
+                    intervals.add(from, to, next.is_none());
                 }
                 rows.push(Pause {
+                    kind,
                     source,
                     stretch,
                     duration: to - from,
@@ -245,7 +244,6 @@ impl List {
         rows.sort_unstable_by_key(|row| (std::cmp::Reverse(row.duration), row.end, row.source));
         Self {
             rows,
-            waits,
             waiting: intervals.measure(end, 60),
         }
     }
@@ -254,8 +252,12 @@ impl List {
         self.rows.len() + 1
     }
 
+    fn count(&self, kind: Shown) -> usize {
+        self.rows.iter().filter(|row| row.kind == kind).count()
+    }
+
     fn has_summary(&self) -> bool {
-        self.waits > 0
+        self.count(Shown::Waiting) > 0
     }
 
     pub(super) fn draw(
@@ -350,14 +352,12 @@ impl List {
             hints.push(seg(" · ? gap", t.s(Role::Dim)));
         }
         if !self.rows.is_empty() {
-            let stops = self.rows.len() - self.waits;
-            let mut counts = Vec::new();
-            if self.waits > 0 {
-                counts.push(plural(self.waits, "wait", "waits"));
-            }
-            if stops > 0 {
-                counts.push(plural(stops, "stop", "stops"));
-            }
+            let count = |kind: Shown| {
+                let (n, [one, many]) = (self.count(kind), kind.pause()?);
+                (n > 0).then(|| plural(n, one, many))
+            };
+            let kinds = [Shown::Waiting, Shown::Failed, Shown::Suspended];
+            let counts: Vec<_> = kinds.into_iter().filter_map(count).collect();
             hints.push(seg(format!(" · {}", counts.join(", ")), t.s(Role::Subtle)));
             hints.push(seg(" · longest first", t.s(Role::Dim)));
         }
@@ -670,13 +670,13 @@ impl Pause {
                 (&s.name, "▼ ", s.provider, None)
             }
         };
-        let kind = Shown::from(self.stretch.activity);
+        let kind = self.kind;
         let cell = match field {
             Field::Time => seg(timeline::elapsed(self.duration, width), t.bold(kind.role())),
             Field::Kind if width == 1 => seg(kind.glyph(), t.s(kind.role())),
             Field::Kind => {
-                let label = match (self.stretch.activity, self.stretch.waiting_for) {
-                    (Activity::Waiting, Some(request)) => request.label(),
+                let label = match (kind, self.stretch.waiting_for) {
+                    (Shown::Waiting, Some(request)) => request.label(),
                     _ => kind.label(),
                 };
                 seg(format!("{} {label}", kind.glyph()), t.s(kind.role()))

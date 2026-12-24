@@ -1,6 +1,6 @@
 // PAUSES as the terminal writes it (crates/ttam/src/ui/pauses.rs): each
-// wait or suspension in the last hour, including sessions that ended.
-import { SHOWN, projectOf, providerOf, providerRole, requestLabel, shortAge, shownOf, stateOf } from "./agents.js";
+// wait, error or suspension in the last hour, including sessions that ended.
+import { PAUSE, SHOWN, projectOf, providerOf, providerRole, requestLabel, shortAge, shownOf, stateOf } from "./agents.js";
 import { cardTitle } from "./cards.js";
 import { clean, plural, seg, shortPath, trim } from "./cells.js";
 import { concurrent, lasted, stretchesOf } from "./timeline.js";
@@ -9,7 +9,7 @@ import { concurrent, lasted, stretchesOf } from "./timeline.js";
 /** @typedef {import("./wire.js").Agent} Agent */
 /** @typedef {import("./agents.js").Table} Table */
 /** @typedef {Agent | import("./wire.js").EndedSession} Session */
-/** @typedef {{ session: Session, index: number, waits: boolean, waitingFor: Agent["waiting_for"], from: number, to: number, last: boolean, gap: boolean, key: string }} Pause */
+/** @typedef {{ session: Session, index: number, shown: import("./agents.js").Shown, waitingFor: Agent["waiting_for"], from: number, to: number, last: boolean, gap: boolean, key: string }} Pause */
 
 /** The columns of the list, from left to right. */
 export const COLUMNS = /** @type {const} */ ([
@@ -32,12 +32,12 @@ function pausesOf(table, end, demo) {
     const live = "owner" in session;
     const through = live ? end : Math.min(session.last_seen_ms, end);
     for (const { shown, since, from, to, waitingFor, next } of stretchesOf(session.timeline, end, through)) {
-      if (shown !== "waiting" && shown !== "suspended") continue;
+      if (PAUSE[shown] === undefined) continue;
       // The demo makes each time anew at the same age on each pass.
       const key = `${session.row_id} ${demo ? end - since : since}`;
       const last = next === null;
       const gap = next === null ? !live : stateOf(next) === "unknown";
-      pauses.push({ session, index, waits: shown === "waiting", waitingFor, from, to: live && last ? Infinity : to, last, gap, key });
+      pauses.push({ session, index, shown, waitingFor, from, to: live && last ? Infinity : to, last, gap, key });
     }
   }
   for (const line of table.lines) {
@@ -57,8 +57,8 @@ function pausesOf(table, end, demo) {
 }
 
 /** When a pause ended. @param {Pause} pause @param {number} end @returns {Seg} */
-function endSeg({ waits, to, gap }, end) {
-  if (to === Infinity) return seg("open", SHOWN[waits ? "waiting" : "suspended"].role, "bold");
+function endSeg({ shown, to, gap }, end) {
+  if (to === Infinity) return seg("open", SHOWN[shown].role, "bold");
   const ago = end - to;
   const when = ago > 0 && ago < 1000 ? "<1s" : shortAge(ago);
   return gap ? seg(`${when}?`, "dim") : seg(`${when} ago`, "subtle");
@@ -81,25 +81,26 @@ export function pausesPane(table, setup, open = true) {
   if (snapshot.agents.length === 0 && pauses.length === 0) return null;
   const title = cardTitle("PAUSES", `the last hour${table.filtered ? " · filtered" : ""}`);
   if (pauses.length === 0) return { title, head: [seg("No pauses recorded", "dim")], minutes: null, rows: [] };
-  const waiting = pauses.filter(({ waits }) => waits);
-  const waits = waiting.length;
-  const stops = pauses.length - waits;
-  const counts = [waits > 0 ? plural(waits, "wait", "waits") : "", stops > 0 ? plural(stops, "stop", "stops") : ""].filter((count) => count !== "");
-  const { any, together, minutes } = concurrent(waiting, end);
-  const head = waits === 0 ? [] : [
+  const counts = Object.entries(PAUSE).flatMap(([kind, [one, many]]) => {
+    const count = pauses.filter(({ shown }) => shown === kind).length;
+    return count > 0 ? [plural(count, one, many)] : [];
+  });
+  const waits = pauses.filter(({ shown }) => shown === "waiting");
+  const { any, together, minutes } = concurrent(waits, end);
+  const head = waits.length === 0 ? [] : [
     seg("any session waiting ", "dim"), seg(lasted(any), "yellow"),
     seg(" · two or more at once ", "dim"), seg(lasted(together), "yellow"),
     seg(" · peak ", "dim"), seg(String(Math.max(...minutes)), "yellow", "bold"), seg(" · ", "dim"),
   ];
   head.push(seg(counts.join(", "), "subtle"));
   if (pauses.some(({ gap }) => gap)) head.push(seg(" · ? gap", "dim"));
-  const summary = { title, head, minutes: waits > 0 ? minutes : null };
+  const summary = { title, head, minutes: waits.length > 0 ? minutes : null };
   if (!open) return { ...summary, rows: [] };
   const rows = pauses.map((pause) => {
     const { session } = pause;
     const agent = "owner" in session ? session : null;
-    const { glyph, label, role } = SHOWN[pause.waits ? "waiting" : "suspended"];
-    const kind = pause.waits ? requestLabel(pause.waitingFor) ?? label : label;
+    const { glyph, label, role } = SHOWN[pause.shown];
+    const kind = pause.shown === "waiting" ? requestLabel(pause.waitingFor) ?? label : label;
     const now = agent === null ? null : SHOWN[shownOf(agent, end, setup.quiet_after_ms)];
     const { segs: project, own } = session.project !== null && agent !== null
       ? projectOf(table, agent, session.project, setup.home)

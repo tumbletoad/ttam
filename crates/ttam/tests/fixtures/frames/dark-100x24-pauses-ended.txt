@@ -10,15 +10,15 @@
  │ ⠼ working 10m   └─ Explore · Audit renderer pari…   ━━━━━   64k   6% +3.1k     1s  Read        │ 
  │ ⠏ working  4m      └─ scout · scan fixtures         ━━━━━   18k   9% +900      1s  Grep        │ 
  ╰────────────────────────────────────────────────────────────────────────────────── 1–7 of 21 ↓ ─╯ 
- ╭ PAUSES · last hour · Tab events · ? gap · 5 waits, 2 stops · longest first ────────────────────╮ 
+ ╭ PAUSES · last hour · Tab events · ? gap · 5 waits, 1 failed period, 2 stops · longest first ───╮ 
  │ any session waiting 50m · two or more at once 30m · peak 3        −1h ▁▁▃▃▃▃▃▃▃▅██▅▅▅▅▅▅▅▅ now │ 
  │  TIME↓ PAUSE           END AGENT               AT SCAN   APP         HOST PID PROJECT          │ 
- │     1h ‖ suspended    open notes               suspended Claude          5120 ~/notes          │ 
- │›   32m ◆ waiting   13m ago ▼ Draft the tile f… ended     Antigravity        — ~/Projects/atlas │ 
+ │    50m ✗ failed       open Garden planner      failed    Codex           9001 garden main      │ 
+ │    32m ◆ waiting   13m ago ▼ Draft the tile f… ended     Antigravity        — ~/Projects/atlas │ 
  │    28m ◆ answer       open dev-72              waiting   Claude          6001 ~/Dev            │ 
  │    12m ◆ approve      open sdk-docs-6f         waiting   Claude          5520 reference main   │ 
  │     5m ◆ approve   26m ago ttam-ui             working   Claude         41230 ttam …/wide-lay… │ 
  │     5m ◆ answer    47m ago ttam-ui             working   Claude         41230 ttam …/wide-lay… │ 
- │     2m ‖ suspended     9m? ▼ Draft the tile f… ended     Antigravity        — ~/Projects/atlas │ 
- ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ │›    2m ‖ suspended     9m? ▼ Draft the tile f… ended     Antigravity        — ~/Projects/atlas │ 
+ ╰─────────────────────────────────────────────────────────────────────────────────── 2–8 of 8 ↑ ─╯ 
    q  quit    ↑↓  pick    PgUp PgDn  page    Esc  back    ?  help   ◐ 2 coverage gaps · scan 38 ms  

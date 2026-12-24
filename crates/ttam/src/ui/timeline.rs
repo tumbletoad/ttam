@@ -106,9 +106,7 @@ fn hour(agent: &Agent, shown: Shown, end: u64) -> Vec<(Shown, u64, u64)> {
         hour.extend([(shown, from, silent), (Shown::Quiet, silent, to)]);
     }
     // Keep an open pause even on the first scan, when it has no length yet.
-    hour.retain(|(shown, from, to)| {
-        from < to || matches!(shown, Shown::Waiting | Shown::Suspended)
-    });
+    hour.retain(|(shown, from, to)| from < to || shown.pause().is_some());
     hour
 }
 
@@ -185,25 +183,25 @@ pub(super) fn details(view: &View<'_>, index: usize) -> Section {
             continue;
         }
         let mut value = duration(total);
+        if let Some([_, many]) = state.pause() {
+            if count > 1 {
+                // The field's label says "failed" already.
+                let many = many.trim_start_matches("failed ");
+                value.push_str(&format!(" · {count} {many} · max {}", duration(longest)));
+            }
+            if view.shown[index] == state
+                && let Some(&(_, from, to)) = spans.last()
+            {
+                value.push_str(" · open");
+                if count > 1 {
+                    value.push(' ');
+                    value.push_str(&duration(to - from));
+                }
+            }
+        }
         let label = match state {
             Shown::Working => "worked",
-            Shown::Waiting | Shown::Suspended => {
-                let waiting = state == Shown::Waiting;
-                if count > 1 {
-                    let kind = if waiting { "waits" } else { "stops" };
-                    value.push_str(&format!(" · {count} {kind} · max {}", duration(longest)));
-                }
-                if view.shown[index] == state
-                    && let Some(&(_, from, to)) = spans.last()
-                {
-                    value.push_str(" · open");
-                    if count > 1 {
-                        value.push(' ');
-                        value.push_str(&duration(to - from));
-                    }
-                }
-                if waiting { "waited" } else { "suspended" }
-            }
+            Shown::Waiting => "waited",
             state => state.label(),
         };
         fields.push(field(label, value, state.role()));
@@ -695,6 +693,8 @@ mod tests {
         assert!(!resumed.contains("open"));
         let paused = last_hour(did(&[(Waiting, 8), (Working, 3), (Waiting, 2)]));
         assert!(paused.contains("waited    7m · 2 waits · max 5m · open 2m"));
+        let failed = last_hour(did(&[(Failed, 9), (Working, 6), (Failed, 4)]));
+        assert!(failed.contains("failed    7m · 2 periods · max 4m · open 4m"));
     }
 
     #[test]

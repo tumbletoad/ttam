@@ -244,11 +244,13 @@ In the terminal, select a session and press Enter, then End for **LAST HOUR**.
 Use Left and Right to compare sessions. If the section is taller than the window,
 scroll up to see the rest. On the browser page it is part of a chosen session's DETAILS.
 It lists how long the session spent in each state it showed, including short waits that
-do not fill a cell. For repeated waits or stops it also shows the count, the longest
-one and the length of any still open.
-A wait seen again after a gap counts separately, as it does in `W`. **history** says how
-much of the hour the strip covers when it starts late. That includes time marked **unknown**.
-**wrote** gives the output count and its own time span, even in a narrow window.
+do not fill a cell. For repeated waits, failed periods or stops it also shows the count, the
+longest one and the length of any still open.
+A wait seen again after a gap counts separately, as it does in `W`. A failed period is a time in
+`failed`, not an error: a question, a stop or a gap divides one, and two errors in a row can be one
+period or two. [EVENTS](#events) tells errors apart. **history** says how much of the hour the strip
+covers when it starts late. That includes time marked **unknown**. **wrote** gives the output count
+and its own time span, even in a narrow window.
 
 WROTE, in a window with room for it, is the output tokens of that hour, by the times in the agent
 apps' own records. A row's number includes its subagents, also those that have ended, so the line
@@ -272,8 +274,9 @@ Press `W` to see individual pauses in that hour, longest first. Two five-minute 
 have separate lines even if the agent has gone back to work. `◆` means waiting for you.
 Where space allows, the same words as in STATE say what the agent asked of you
 at the last scan of that wait. `waiting` alone means the reason was unknown.
-`‖` means the process was suspended. The list includes subagents still in AGENTS and
-the [ended sessions](#projects) that TTAM keeps for the hour. `▼` marks an ended session.
+`✗` means an error ended the turn and the session stood still. `‖` means the process
+was suspended. The list includes subagents still in AGENTS and the
+[ended sessions](#projects) that TTAM keeps for the hour. `▼` marks an ended session.
 The AGENTS filter searches each live session as it is now. For ended sessions it
 searches the name, provider, folder, repository and the label `▼ ended`. The filter
 searches parts of words, so `ended` also finds `suspended`. Use the `▼` mark to match
@@ -285,10 +288,10 @@ previous selection. The marker follows the pause as the list changes. It clears 
 leaves the list or its session ends or returns. Enter stays in PAUSES on an ended session
 or without a pick.
 
-When space permits, PAUSES shows how long any of those sessions waited for you, and how much
-of that time had two or more waiting at once (`1+` and `2+` for short). If two sessions wait
-for ten minutes each and overlap for four, that makes sixteen minutes with someone waiting,
-four with both. Only recorded waits count. A suspended process adds no time to either figure.
+When space permits, PAUSES shows how long any of those sessions waited for you, and how much of that
+time had two or more waiting at once (`1+` and `2+` for short). If two sessions wait for ten minutes
+each and overlap for four, that makes sixteen minutes with someone waiting, four with both. Only
+recorded waits count. A failed session or a suspended process adds no time to either figure.
 
 `peak` is the most sessions waiting at once. A question seen just once still counts
 at that scan, even if its wait reads `0s`. Where there is room, the bars run
@@ -299,9 +302,9 @@ as two only if they overlap.
 In the browser, open PAUSES and point to a bar to see that minute’s count.
 
 TIME counts just the part in that hour. END says how long before the last scan the pause ended, or
-`open` if it was still in progress. A time with `?` marks the start of a gap in coverage
-or the last scan that saw an ended session still waiting or suspended. TTAM stops counting there
-because it cannot tell when that pause ended. A wait after a gap gets a separate line.
+`open` if it was still in progress. A time with `?` marks the start of a gap in coverage or the last
+scan that saw an ended session still paused. TTAM stops counting there because it cannot tell when
+that pause ended. A wait after a gap gets a separate line.
 
 An agent can ask again before the next scan. If the provider dates both questions and
 the second began after TTAM last saw the first, TTAM counts a new wait. Only the time
@@ -398,7 +401,7 @@ an open confirmation takes the key.
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
 | `w` | select the next session shown waiting, or failed where none waits |
-| `W` | [waits and stops](#timeline) in the last hour, including waits that overlap |
+| `W` | [waits, failed periods and stops](#timeline) in the last hour, including waits that overlap |
 | `Enter` | full details of the selected session |
 | `←` `→` | in full DETAILS, move to the previous or next matching session |
 | `/` | filter sessions by one or more words |
