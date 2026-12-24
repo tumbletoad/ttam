@@ -1,17 +1,14 @@
 //! A query through a provider's own program: it is started, spoken to within its
 //! bounds and ended with everything it started.
 
-use super::attempt::{Answer, Attempt, ClaudeAttempt, Done};
+use super::attempt::{Answer, Attempt};
 use super::exchange::{Exchange, Step};
 use super::process::ProcessTree;
 use super::program::{Executable, Launcher};
-use super::route::Turn;
-use crate::claude_sign_in::Fingerprint;
-use crate::claude_usage::ClaudeReader;
 use crate::files::Stamp;
 use crate::homes::Presence;
-use crate::model::{Home, Provider, Unusable, now_ms};
-use crate::sign_in::{Account, ClaudeConfigDir, SignIns};
+use crate::model::{Home, Provider, now_ms};
+use crate::sign_in::{ClaudeConfigDir, SignIns};
 use crate::watch::{Subject, reading};
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -196,62 +193,23 @@ pub(super) fn launcher_query(
     })
 }
 
-/// Start Claude Code by `child` only to renew `token`, the token of the
-/// account `expected` that the sign-in saved in `place` held, expired or
-/// rejected: it renews it when it asks its usage. Its answer is not used.
-/// It starts only while a read of the sign-in, the last thing before the
-/// start, finds that token of that account. Anything else starts nothing and
-/// is handed to a web attempt, which proves another token before it asks
-/// with it and shows what the files hold as it does for any read. Not
-/// renewed: the sign-in still holds that token once Claude Code ended, or
-/// it could not be started.
-pub(super) fn renew(
-    reader: &ClaudeReader,
-    place: &crate::claude_sign_in::Place,
-    child: Result<Run, String>,
-    offline: bool,
-    expected: Account,
-    token: Fingerprint,
-    cancel: crate::http::Cancel<'_>,
-) -> Done {
-    let holds = || reader.holds(place, expected, token, cancel);
-    let not_renewed = |stamps: crate::claude_sign_in::Stamps| Turn::NotRenewed {
-        credentials: stamps.credentials().cloned(),
-    };
-    let started = match child {
-        Ok(child) => child(&mut || holds().is_some(), cancel).map(drop),
-        Err(error) => Err(Unstarted::Failed(error)),
-    };
-    let (failed, turn) = match started {
-        Err(Unstarted::NotReady) => (None, Turn::Replaced),
-        _ if crate::http::cancelled(cancel) => (None, Turn::Child),
-        Err(Unstarted::Failed(error)) => match holds() {
-            Some(stamps) => (Some(error), not_renewed(stamps)),
-            None => (None, Turn::Replaced),
-        },
-        Ok(()) => (None, holds().map_or(Turn::Replaced, not_renewed)),
-    };
-    let (usage, resets) = match (failed, &turn) {
-        (Some(error), _) => (Some(Attempt::Failed(error)), None),
-        (None, Turn::NotRenewed { .. }) => {
-            let reason = if offline {
-                crate::claude_usage::NOT_RENEWED_OFFLINE
-            } else {
-                crate::claude_usage::NOT_RENEWED
-            };
-            (
-                Some(Attempt::Unusable(Unusable::Expired, reason)),
-                Some(Attempt::Unusable(Unusable::Expired, reason)),
-            )
+/// The query of a home whose provider's program would write `lines`, read at
+/// the time `at` gives. No process is started.
+#[cfg(test)]
+pub(super) fn script_query(
+    child: Executable,
+    home: &Home,
+    lines: &super::Lines,
+    at: fn() -> u64,
+) -> Run {
+    let (home, lines) = (home.clone(), Arc::clone(lines));
+    Box::new(move |ready: Ready<'_>, _| {
+        if !ready() {
+            return Err(Unstarted::NotReady);
         }
-        _ => (None, None),
-    };
-    ClaudeAttempt {
-        usage,
-        resets,
-        turn,
-    }
-    .into()
+        let lines = lines(child.provider(), &home);
+        Ok(super::exchange::scripted(child, &home, &lines, at))
+    })
 }
 
 /// The stamp of the credentials file of the Claude home `home`, `Some(None)`

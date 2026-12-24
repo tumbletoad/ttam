@@ -114,9 +114,10 @@ for people and coding agents alike.
   every push to main, on Ubuntu and Windows: after `npm ci --ignore-scripts`,
   `cargo fmt --all -- --check`, `cargo clippy --workspace --locked --all-targets -- -D warnings`,
   `cargo test --workspace --locked --all-targets` (`cargo test -p ttam --locked --all-targets`
-  for pull requests verified to change Rust files in the app's `src`, `tests` or `examples`
-  outside fixtures, optionally with app golden frames, `README.md`, `docs/guide.md` or
-  `docs/planning/roadmap.md`), on Linux `python3 scripts/terminal-smoke.py`
+  for pull requests verified to change only the page in `web/`, apart from `api.schema.json`, or
+  Rust files in the app's `src`, `tests` or `examples`, outside fixtures, optionally with app
+  golden frames, `README.md`, `docs/guide.md` or `docs/planning/roadmap.md`), on Linux
+  `python3 scripts/terminal-smoke.py`
   (real PTY input, resize, quit, terminal restoration and a closed terminal), and the self-tests
   of `tools/debug/`.
   With Node on PATH, `cargo test` also type-checks the web page and runs its tests; without Node

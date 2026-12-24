@@ -434,6 +434,33 @@ fn lists_are_reordered_in_place() {
 }
 
 #[test]
+fn navigation_letters_in_a_path_do_not_repeat() {
+    let mut state = opened();
+    select(&mut state, "claude.binary");
+    press(&mut state, Enter);
+    for c in ['j', 'k', 'w'] {
+        press(&mut state, Char(c));
+        let held = KeyEvent::new_with_kind(Char(c), KeyModifiers::NONE, KeyEventKind::Repeat);
+        let result = press_at(&mut state, held, Instant::now());
+        assert_eq!(result, InputResult::Ignored);
+    }
+    assert_eq!(state.settings.edit, Edit::Path("jkw".into()));
+}
+
+#[test]
+fn backspace_in_a_path_keeps_the_previous_character_whole() {
+    let mut state = opened();
+    select(&mut state, "claude.binary");
+    press(&mut state, Enter);
+    typed(&mut state, "/cafe\u{301}/👩🏾‍💻");
+    press(&mut state, Backspace);
+    assert_eq!(state.settings.edit, Edit::Path("/cafe\u{301}/".into()));
+    press(&mut state, Backspace);
+    press(&mut state, Backspace);
+    assert_eq!(state.settings.edit, Edit::Path("/caf".into()));
+}
+
+#[test]
 fn paths_are_typed_and_empty_unsets() {
     let mut state = opened();
     select(&mut state, "claude.binary");
@@ -711,6 +738,40 @@ fn short_pages_keep_the_choice_and_the_keys_that_change_it() {
             frame.contains("2.5▏") && frame.contains("0-9 . type"),
             "{frame}"
         );
+    }
+}
+
+/// Drawn again without a key, the list has not moved. It begins at a setting,
+/// never within one, also where the window got wider or narrower.
+#[test]
+fn the_list_stands_still_between_two_keys() {
+    let drawn = |state: &mut UiState, w, h| {
+        let page = render(state, w, h);
+        assert_eq!(page, render(state, w, h));
+        let list = page.split("Demo: ").nth(1).unwrap();
+        let blank = |line: &&str| line.trim_matches(['│', ' ']).is_empty();
+        let mut list = list.lines().skip_while(|line| !blank(line));
+        let first = list.find(|line| !blank(line)).unwrap();
+        assert!(!first.starts_with(" │       "), "{page}");
+    };
+    for (w, h) in [(80, 24), (60, 20), (120, 32)] {
+        let mut state = opened();
+        for code in [Down, Up] {
+            for _ in 1..DEFS.len() {
+                press(&mut state, code);
+                drawn(&mut state, w, h);
+            }
+        }
+        for _ in 0..3 {
+            press(&mut state, Down);
+        }
+        for width in [w, w + 40] {
+            drawn(&mut state, width, h);
+        }
+        press(&mut state, End);
+        for narrower in (w - 20..=w).rev() {
+            drawn(&mut state, narrower, h);
+        }
     }
 }
 

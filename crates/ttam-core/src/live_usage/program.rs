@@ -2,15 +2,13 @@
 //! when they are not to be started.
 
 use super::process::ProcessTree;
-use crate::antigravity_usage::QuotaReader;
 use crate::model::Provider;
 use crate::watch::{Subject, reading};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 #[cfg(test)]
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, atomic::Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -124,15 +122,6 @@ impl Agy {
         }
         process.cleanup();
     }
-}
-
-/// How an Antigravity query may renew its home's expired sign-in.
-pub(super) struct Renewal {
-    pub(super) agy: Agy,
-    pub(super) reader: Arc<QuotaReader>,
-    pub(super) place: crate::antigravity_sign_in::Place,
-    /// No start in the last [`super::AGY_RENEWAL_EVERY`].
-    pub(super) due: bool,
 }
 
 #[derive(Clone)]

@@ -517,121 +517,119 @@ impl ClaudeCollector {
                 "workflow run discovery is partial this cycle: the shared directory entry limit cut the run directory listing; later cycles continue where it stopped, and runs already known to be possibly live are rechecked every cycle".into(),
             ));
         }
-        let mut tally = Tally::default();
-        let (mut live, mut unread) = (Vec::new(), Vec::new());
+        let mut children = Children::default();
         for path in natives {
-            let Some(id) = path.file_name().and_then(native_id).map(str::to_owned) else {
-                continue;
-            };
-            // Tracked again only while the child may be live.
-            let tracked = self.active.remove(&path).is_some();
-            let stamp = file_stamp(&path);
-            let meta = match self.cached(&path, stamp) {
-                Some(Parsed::Terminal) => {
-                    tally.native_finished += 1;
-                    continue;
-                }
-                Some(Parsed::Native(meta)) => Some(meta),
-                _ => None,
-            };
-            let unread_meta = meta.is_none() && !tracked;
-            let unit = Unit::Native(NativeUnit {
-                path,
-                id,
-                stamp,
-                meta,
-                tracked,
-            });
-            if unread_meta {
-                unread.push(unit);
-            } else {
-                live.push(unit);
+            if let Some(child) = self.native_unit(path, &mut children.tally) {
+                children.add(Unit::Native(child));
             }
         }
         for dir in runs {
-            let Some(run) = dir.file_name().and_then(|s| s.to_str()).map(str::to_owned) else {
-                continue;
+            let tally = &mut children.tally;
+            if let Some(run) = self.run_unit(root, dir, &summaries_dir, tally, out) {
+                children.add(Unit::Run(run));
+            }
+        }
+        children
+    }
+
+    /// The child whose metadata file is `path`. `None` where the file is no
+    /// child's or the child is known to have finished.
+    fn native_unit(&mut self, path: PathBuf, tally: &mut Tally) -> Option<NativeUnit> {
+        let id = path.file_name().and_then(native_id)?.to_owned();
+        // Tracked again only while the child may be live.
+        let tracked = self.active.remove(&path).is_some();
+        let stamp = file_stamp(&path);
+        let meta = match self.cached(&path, stamp) {
+            Some(Parsed::Terminal) => {
+                tally.native_finished += 1;
+                return None;
+            }
+            Some(Parsed::Native(meta)) => Some(meta),
+            _ => None,
+        };
+        Some(NativeUnit {
+            path,
+            id,
+            stamp,
+            meta,
+            tracked,
+        })
+    }
+
+    /// The workflow run in `dir`. `None` where the folder is no run's, the run
+    /// is known to have ended or to have run before the live parent started, or
+    /// whether it has a summary could not be checked.
+    fn run_unit(
+        &mut self,
+        root: &Root,
+        dir: PathBuf,
+        summaries_dir: &Path,
+        tally: &mut Tally,
+        out: &mut ProviderResult,
+    ) -> Option<RunUnit> {
+        let run = dir.file_name()?.to_str()?.to_owned();
+        let tracked = self.active.remove(&dir).is_some();
+        if !safe_id(&run) || !dir.is_dir() {
+            return None;
+        }
+        let summary = summaries_dir.join(format!("{run}.json"));
+        let has_summary = match fs::symlink_metadata(&summary) {
+            Ok(_) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => {
+                if tracked {
+                    self.track(dir, out);
+                }
+                out.verdict(
+                    Verdict::new(
+                        Provider::Claude,
+                        "workflow run",
+                        VerdictStatus::Unknown,
+                        "whether this run has a summary could not be checked",
+                    )
+                    .process(root.process.key)
+                    .session(root.session.clone())
+                    .detail(format!("run {run}")),
+                );
+                return None;
+            }
+        };
+        let (mut stamp, mut parsed) = (None, None);
+        if has_summary {
+            stamp = file_stamp(&summary);
+            // A summary records its run's start, so one last written before
+            // the live parent started cannot hold a current run. Skipped
+            // unread; this can only omit members.
+            if written_before(stamp, root.process.started_at_ms) {
+                tally.earlier_summaries += 1;
+                return None;
+            }
+            parsed = match self.cached(&summary, stamp) {
+                Some(Parsed::Terminal) => {
+                    tally.finished += 1;
+                    return None;
+                }
+                Some(Parsed::Summary(parsed)) => Some(parsed),
+                _ => None,
             };
-            let tracked = self.active.remove(&dir).is_some();
-            if !safe_id(&run) || !dir.is_dir() {
-                continue;
-            }
-            let summary = summaries_dir.join(format!("{run}.json"));
-            match fs::symlink_metadata(&summary) {
-                Ok(_) => {
-                    let stamp = file_stamp(&summary);
-                    // A summary records its run's start, so one last written
-                    // before the live parent started cannot hold a current
-                    // run. Skipped unread; this can only omit members.
-                    if written_before(stamp, root.process.started_at_ms) {
-                        tally.earlier_summaries += 1;
-                        continue;
-                    }
-                    let parsed = match self.cached(&summary, stamp) {
-                        Some(Parsed::Terminal) => {
-                            tally.finished += 1;
-                            continue;
-                        }
-                        Some(Parsed::Summary(parsed)) => Some(parsed),
-                        _ => None,
-                    };
-                    let unread_summary = parsed.is_none() && !tracked;
-                    let unit = Unit::Run(RunUnit {
-                        run,
-                        dir,
-                        summary,
-                        stamp,
-                        parsed,
-                        tracked,
-                        has_summary: true,
-                    });
-                    if unread_summary {
-                        unread.push(unit);
-                    } else {
-                        live.push(unit);
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    // Every member start is a journal append, so a journal
-                    // last written before the parent started holds none.
-                    let journal = file_stamp(&dir.join("journal.jsonl"));
-                    if written_before(journal, root.process.started_at_ms) {
-                        tally.earlier_unsummarized += 1;
-                        continue;
-                    }
-                    live.push(Unit::Run(RunUnit {
-                        run,
-                        dir,
-                        summary,
-                        stamp: None,
-                        parsed: None,
-                        tracked,
-                        has_summary: false,
-                    }));
-                }
-                Err(_) => {
-                    if tracked {
-                        self.track(dir.clone(), out);
-                    }
-                    out.verdict(
-                        Verdict::new(
-                            Provider::Claude,
-                            "workflow run",
-                            VerdictStatus::Unknown,
-                            "whether this run has a summary could not be checked",
-                        )
-                        .process(root.process.key)
-                        .session(root.session.clone())
-                        .detail(format!("run {run}")),
-                    );
-                }
+        } else {
+            // Every member start is a journal append, so a journal last
+            // written before the parent started holds none.
+            let journal = file_stamp(&dir.join("journal.jsonl"));
+            if written_before(journal, root.process.started_at_ms) {
+                tally.earlier_unsummarized += 1;
+                return None;
             }
         }
-        Children {
-            live,
-            unread,
-            tally,
-        }
+        Some(RunUnit {
+            run,
+            dir,
+            summary,
+            stamp,
+            parsed,
+            tracked,
+            has_summary,
+        })
     }
 
     /// Once a log needs reading, leave room for a full read of the largest
@@ -805,74 +803,7 @@ impl ClaudeCollector {
             }
             budget.settle(bytes, group);
         }
-        let mut native = |status, reason: String| {
-            out.verdict(
-                Verdict::new(Provider::Claude, "native children", status, reason)
-                    .process(root.process.key)
-                    .session(root.session.clone()),
-            );
-        };
-        if tally.native_finished > 0 {
-            native(
-                VerdictStatus::Rejected,
-                format!(
-                    "{} finished native child runs are history, not live agents",
-                    tally.native_finished
-                ),
-            );
-        }
-        for (reason, count) in tally.native_deferred {
-            let noun = if count == 1 { "record" } else { "records" };
-            native(
-                VerdictStatus::Unknown,
-                format!("{count} native child {noun} {reason}"),
-            );
-        }
-        let mut aggregate = |count: usize, status: VerdictStatus, reason: String| {
-            if count > 0 {
-                out.verdict(runs_verdict(root, status, reason));
-            }
-        };
-        aggregate(
-            tally.finished,
-            VerdictStatus::Rejected,
-            format!(
-                "{} terminal workflow runs are history, not live agents",
-                tally.finished
-            ),
-        );
-        aggregate(
-            tally.earlier_summaries,
-            VerdictStatus::Rejected,
-            format!(
-                "{} workflow summaries were last written before the live parent process started: history of an earlier process incarnation, not read",
-                tally.earlier_summaries
-            ),
-        );
-        aggregate(
-            tally.deferred,
-            VerdictStatus::Unknown,
-            format!(
-                "{} workflow summaries not read this cycle (read budget or metadata file limit); possibly live runs were evaluated first, and the live view reads and caches terminal history over later cycles",
-                tally.deferred
-            ),
-        );
-        aggregate(
-            tally.earlier_unsummarized,
-            VerdictStatus::Rejected,
-            format!(
-                "{} workflow runs without a summary were last written before the live parent process started: an earlier process incarnation ran them and has exited",
-                tally.earlier_unsummarized
-            ),
-        );
-        aggregate(
-            tally.settled,
-            VerdictStatus::Rejected,
-            format!(
-                "{} workflow runs without a summary have no started member without a result (between agents or ending); no live members",
-                tally.settled
-            ),
-        );
+        tally.report(root, out);
     }
 
     fn run_metadata(
@@ -1382,6 +1313,18 @@ pub(super) struct Children {
     tally: Tally,
 }
 
+impl Children {
+    /// A record still to be read waits behind the children that were possibly
+    /// live last cycle and those that need no read.
+    fn add(&mut self, unit: Unit) {
+        if unit.needs_read() && !unit.tracked() {
+            self.unread.push(unit);
+        } else {
+            self.live.push(unit);
+        }
+    }
+}
+
 /// A child directory entry's unit of work for this cycle.
 enum Unit {
     Native(NativeUnit),
@@ -1393,6 +1336,13 @@ impl Unit {
         match self {
             Self::Native(n) => n.stamp,
             Self::Run(r) => r.stamp,
+        }
+    }
+
+    fn tracked(&self) -> bool {
+        match self {
+            Self::Native(n) => n.tracked,
+            Self::Run(r) => r.tracked,
         }
     }
 
@@ -1450,6 +1400,80 @@ struct Tally {
     deferred: usize,
     earlier_unsummarized: usize,
     settled: usize,
+}
+
+impl Tally {
+    /// A decision for each count that is not zero.
+    fn report(self, root: &Root, out: &mut ProviderResult) {
+        let mut native = |status, reason: String| {
+            out.verdict(
+                Verdict::new(Provider::Claude, "native children", status, reason)
+                    .process(root.process.key)
+                    .session(root.session.clone()),
+            );
+        };
+        if self.native_finished > 0 {
+            native(
+                VerdictStatus::Rejected,
+                format!(
+                    "{} finished native child runs are history, not live agents",
+                    self.native_finished
+                ),
+            );
+        }
+        for (reason, count) in self.native_deferred {
+            let noun = if count == 1 { "record" } else { "records" };
+            native(
+                VerdictStatus::Unknown,
+                format!("{count} native child {noun} {reason}"),
+            );
+        }
+        let mut aggregate = |count: usize, status: VerdictStatus, reason: String| {
+            if count > 0 {
+                out.verdict(runs_verdict(root, status, reason));
+            }
+        };
+        aggregate(
+            self.finished,
+            VerdictStatus::Rejected,
+            format!(
+                "{} terminal workflow runs are history, not live agents",
+                self.finished
+            ),
+        );
+        aggregate(
+            self.earlier_summaries,
+            VerdictStatus::Rejected,
+            format!(
+                "{} workflow summaries were last written before the live parent process started: history of an earlier process incarnation, not read",
+                self.earlier_summaries
+            ),
+        );
+        aggregate(
+            self.deferred,
+            VerdictStatus::Unknown,
+            format!(
+                "{} workflow summaries not read this cycle (read budget or metadata file limit); possibly live runs were evaluated first, and the live view reads and caches terminal history over later cycles",
+                self.deferred
+            ),
+        );
+        aggregate(
+            self.earlier_unsummarized,
+            VerdictStatus::Rejected,
+            format!(
+                "{} workflow runs without a summary were last written before the live parent process started: an earlier process incarnation ran them and has exited",
+                self.earlier_unsummarized
+            ),
+        );
+        aggregate(
+            self.settled,
+            VerdictStatus::Rejected,
+            format!(
+                "{} workflow runs without a summary have no started member without a result (between agents or ending); no live members",
+                self.settled
+            ),
+        );
+    }
 }
 
 /// An aggregate decision about a root's workflow runs.
