@@ -272,9 +272,9 @@ view. On the browser page PAUSES says how long sessions waited, and `W` opens th
 ### Events
 
 Press `E` for the latest 30 events, newest first. `▲` marks a start, `▼` an end, `◆` a wait for you
-and `‖` a suspension. In a narrow window the mark can stand alone beside the session name.
-If sessions from different providers show the same name, a short provider label tells them apart.
-Models appear when every line fits with them.
+and `‖` a suspension. A narrow line can leave out the provider and, if space is tighter,
+show just the mark and the session name. A short provider label stays when it helps tell
+similar names apart. Models appear when every line fits with them at your chosen spacing.
 
 ### Resources
 

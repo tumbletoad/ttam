@@ -73,27 +73,93 @@ fn narrow_events_keep_the_name_and_add_only_whole_actions() {
     }
 }
 
-#[test]
-fn matching_event_names_still_identify_the_provider() {
+fn waiting_events(names: &[(&str, Provider)]) -> Snapshot {
     let mut s = demo();
-    s.events = [Provider::Claude, Provider::Codex, Provider::Cursor]
-        .into_iter()
-        .map(|provider| LifecycleEvent {
+    s.events = names
+        .iter()
+        .map(|&(label, provider)| LifecycleEvent {
             at_ms: NOW - 60_000,
-            message: "scan fixtures: waiting".into(),
+            message: format!("{label}: waiting"),
             kind: EventKind::State,
             provider: Some(provider),
-            label: "scan fixtures".into(),
+            label: label.into(),
             row_id: None,
             model: None,
             effort: None,
         })
         .collect();
+    s
+}
+
+#[test]
+fn an_action_cannot_turn_into_another_visible_name() {
+    let s = waiting_events(&[
+        ("build", Provider::Claude),
+        ("build waiting", Provider::Codex),
+        ("build waiting waiting", Provider::Cursor),
+    ]);
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('E'));
+    for width in 20..=43 {
+        let frame = text(&render(&s, &mut state, width, 10));
+        let waits: HashSet<_> = frame
+            .lines()
+            .filter(|l| l.contains("1m "))
+            .filter_map(|l| l.split_once('◆'))
+            .map(|(_, label)| label.trim().trim_end_matches('│').trim())
+            .collect();
+        assert_eq!(waits.len(), 3, "{frame}");
+        if width == 20 {
+            assert!(
+                waits.contains(&"build") && waits.contains(&"build waiting"),
+                "{frame}"
+            );
+        }
+    }
+}
+
+#[test]
+fn events_restore_the_chosen_spacing_before_adding_models() {
+    let mut s = waiting_events(&[("scan fixtures", Provider::Claude), ("x", Provider::Codex)]);
+    s.events[1].model = Some("m1".into());
+    let mut state = UiState::new();
+    state.layout.spacing = 2;
+    key(&mut state, &s, KeyCode::Char('E'));
+    for width in 43..=47 {
+        let frame = text(&render(&s, &mut state, width, 10));
+        assert!(frame.contains("Claude · scan fixtures waiting"), "{frame}");
+        assert_eq!(frame.contains("m1 · x"), width == 47, "{frame}");
+    }
+}
+
+#[test]
+fn matching_event_names_still_identify_the_provider() {
+    let mut s = waiting_events(&[
+        ("scan fixtures", Provider::Claude),
+        ("scan fixtures", Provider::Codex),
+        ("scan fixtures", Provider::Cursor),
+    ]);
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('E'));
     let narrow = text(&render(&s, &mut state, 20, 8));
     for prefix in ["Cl", "Co", "Cu"] {
         assert!(narrow.contains(&format!("◆ {prefix}… · scan")), "{narrow}");
+    }
+    // The provider stays with a shared name. One more cell buys
+    // "waiting" for Codex first, then for Claude and Cursor.
+    for width in 41..=43 {
+        let frame = text(&render(&s, &mut state, width, 10));
+        for (provider, fits) in [("Claude", 43), ("Codex", 42), ("Cursor", 43)] {
+            let line = frame.lines().find(|line| line.contains(provider)).unwrap();
+            let action = if width >= fits { " waiting" } else { "" };
+            assert!(
+                line.trim()
+                    .trim_end_matches('│')
+                    .trim_end()
+                    .ends_with(&format!("{provider} · scan fixtures{action}")),
+                "{frame}"
+            );
+        }
     }
     let wider = text(&render(&s, &mut state, 60, 16));
     for provider in ["Claude", "Codex", "Cursor"] {

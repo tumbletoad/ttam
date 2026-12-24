@@ -56,12 +56,28 @@ pub(super) fn event_segs(
                     .iter()
                     .enumerate()
                     .any(|(j, name)| name == &names[i] && events[j].provider != events[i].provider);
-                if shared {
+                if shared && events[i].provider.is_some() {
                     // Two letters and an ellipsis distinguish Claude, Codex and Cursor.
                     line.provider_width = room.saturating_sub(tw(&line.label) + tw(" · ")).max(3);
                 } else {
                     line.provider_width = 0;
                 }
+            }
+        }
+        // When styling is lost, keep "build" waiting distinct from
+        // "build waiting". The mark still gives the action.
+        for i in 0..lines.len() {
+            let line = &lines[i];
+            if line.provider_width == 0
+                && !line.verb.is_empty()
+                && line.action_width <= room
+                && lines.iter().any(|other| {
+                    other.provider_width == 0
+                        && other.mark == line.mark
+                        && other.label.strip_prefix(&line.label) == Some(line.verb.as_str())
+                })
+            {
+                lines[i].verb.clear();
             }
         }
     }
