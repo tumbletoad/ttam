@@ -8,7 +8,9 @@ use super::route::{self, ChildMode, Not, On};
 use super::state::{Ended, Fact, Fault, Seen, State};
 use crate::account_usage::overridden;
 use crate::homes::Presence;
-use crate::model::{AccountReading, Home, LIVE_FOR, Live, Origin, Provider, ResetCredits};
+use crate::model::{
+    AccountReading, AccountUsage, Home, LIVE_FOR, Live, Moment, Origin, Provider, ResetCredits,
+};
 use crate::sign_in::{Generation, SignIn, Unknown};
 use std::sync::{
     Arc,
@@ -129,6 +131,11 @@ impl Slot {
             request: self.routed || !program,
             program: program && self.programs(),
         }
+    }
+
+    /// Whether `row` is about this home.
+    pub(super) fn is_for(&self, row: &AccountUsage) -> bool {
+        row.provider == self.provider && row.home_id == self.home.id(self.provider)
     }
 
     /// Move the result of a query that has finished to `finished`.
@@ -260,6 +267,58 @@ impl Slot {
         let due = self.due_at().or(self.state.seen_at)?;
         let requested = [self.state.usage.requested, self.state.resets.requested];
         Some(requested.into_iter().flatten().fold(due, Instant::min))
+    }
+
+    /// Take what the pass saw of the home's directory. Returns whether the
+    /// home's sign-in may be checked.
+    pub(super) fn look(&mut self, presence: Presence) -> bool {
+        self.presence = presence;
+        match presence {
+            Presence::There => return true,
+            // A file beside the home, such as the default Claude home's
+            // account file, can outlive it: nothing of the home is read.
+            Presence::Gone => {
+                self.forget();
+                self.unknown = None;
+                self.overridden = None;
+                self.finished = None;
+            }
+            // The provider may not have read the sign-in either.
+            Presence::Unknown => self.unread |= self.task.is_some() || self.finished.is_some(),
+        }
+        false
+    }
+
+    /// Weigh a finished query, once a check could read the sign-in. After
+    /// `threshold` requests in a row that did not reach Claude's usage service
+    /// its home is read through Claude Code. A refusal waits a share of
+    /// `jitter` more. Returns whether the home's sign-in is read again.
+    pub(super) fn weigh(&mut self, now: Moment, threshold: u32, jitter: fn() -> f64) -> bool {
+        let Some(seen) = self.seen.filter(|_| self.unknown.is_none()) else {
+            return false;
+        };
+        let Some((asked, started, attempt)) = self.finished.take() else {
+            return false;
+        };
+        // A pass may take an attempt long after it ended. Dated by its
+        // start, what it read is asked again no later than it shows as
+        // cached; a wait it asks for runs from this pass, so it never
+        // ends before the service's own wait.
+        let (usage, resets, turn) = match attempt {
+            Done::Claude(claude) => (claude.usage, claude.resets, Some(claude.turn)),
+            Done::Attempt(attempt) | Done::Renewed(attempt) => (Some(attempt), None, None),
+            Done::Resets(attempt) => (None, Some(attempt), None),
+        };
+        let (unread, program) = (self.unread, self.programs());
+        let state = &mut self.state;
+        let read_again = state.take(seen, unread, asked, started, usage, resets, now, jitter);
+        if let Some(turn) = turn
+            && asked == seen.generation
+            && state.mode.take(turn, now.at, threshold, jitter(), program)
+        {
+            state.usage.soon = Some(now.at);
+        }
+        read_again
     }
 
     /// Record what a check of the home's sign-in said at `at`. Another
@@ -455,6 +514,8 @@ impl Slot {
             .as_ref()
             .is_some_and(|task| Some(task.generation) == generation);
         row.status.error = error;
+        let held = self.state.held_until.filter(|_| self.state.holds(at));
+        row.status.retry_at_ms = held.map(|until| until.at_ms);
         row.sign_in = generation;
         reading
     }
