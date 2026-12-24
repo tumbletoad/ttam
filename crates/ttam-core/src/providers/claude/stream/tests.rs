@@ -870,6 +870,28 @@ fn eight_and_half_mib_child_header_streams_identity_at_end_without_retaining_con
 }
 
 #[test]
+fn a_child_whose_header_is_read_later_misses_no_record() {
+    let f = Fixture::new();
+    f.native("small", None, 2000, false);
+    let path = f.session.join("subagents/agent-small.jsonl");
+    append(&path, &tool_call("first", 5000, "Read"));
+    let mut stream = Stream::new(StreamKind::Transcript);
+    let mut out = ProviderResult::default();
+    let mut expired = roomy_startup();
+    expired.headers.time = Duration::ZERO;
+    stream.update_scoped(&path, &mut small_share(), &mut expired, &mut out);
+    assert!(stream.data().interrupted);
+    append(&path, &tool_call("second", 6000, "Edit"));
+    stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+    let child = stream.data();
+    assert_eq!(child.last_at, Some(6000));
+    assert_eq!(child.last_tool.as_deref(), Some("Edit"));
+    assert_eq!(child.usage.output_tokens, Some(20));
+    // The first call stood there before.
+    assert_eq!(child.usage.output_since_start, Some(10));
+}
+
+#[test]
 fn over_limit_or_deferred_child_identity_never_comes_from_recent_tail() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("synthetic.jsonl");
