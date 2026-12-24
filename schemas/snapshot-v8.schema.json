@@ -158,10 +158,14 @@
     },
     "Stretch": {
       "type": "object",
-      "required": ["activity", "since_ms"],
+      "required": ["activity", "since_ms", "waiting_for"],
       "properties": {
         "activity": { "$ref": "#/$defs/Activity" },
-        "since_ms": { "$ref": "#/$defs/SafeUInt" }
+        "since_ms": { "$ref": "#/$defs/SafeUInt" },
+        "waiting_for": {
+          "anyOf": [{ "$ref": "#/$defs/WaitingFor" }, { "type": "null" }],
+          "description": "What the last scan of this wait found. Null for other states and for waits with no recorded reason."
+        }
       }
     },
     "Severity": {

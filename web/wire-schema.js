@@ -239,7 +239,8 @@ export const documents = {
         "type": "object",
         "required": [
           "activity",
-          "since_ms"
+          "since_ms",
+          "waiting_for"
         ],
         "properties": {
           "activity": {
@@ -247,6 +248,16 @@ export const documents = {
           },
           "since_ms": {
             "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/SafeUInt"
+          },
+          "waiting_for": {
+            "anyOf": [
+              {
+                "$ref": "https://github.com/tumbletoad/ttam/raw/main/schemas/snapshot-v8.schema.json#/$defs/WaitingFor"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
