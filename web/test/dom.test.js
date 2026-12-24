@@ -346,7 +346,7 @@ test("a screen reader hears what a sign stands for, and no sign that a word foll
   const { at, show } = page((snapshot) => {
     for (const agent of snapshot.agents) {
       if (agent.row_id === "codex-work-migration") agent.activity = "unknown";
-      if (agent.row_id === "claude-ttam-ui-scout") agent.timeline = [{ activity: "waiting", since_ms: START_MS - 600_000 }, { activity: "working", since_ms: START_MS - 60_000 }];
+      if (agent.row_id === "claude-ttam-ui-scout") agent.timeline = [{ activity: "waiting", since_ms: START_MS - 600_000, waiting_for: null }, { activity: "working", since_ms: START_MS - 60_000, waiting_for: null }];
     }
     for (const account of snapshot.account_usage) if (account.provider === "antigravity") account.status.refreshing = true;
     const claude = snapshot.account_usage.find((account) => account.provider === "claude");
