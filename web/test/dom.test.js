@@ -1091,6 +1091,18 @@ test("PROJECTS keeps the focused folder when SHARE moves to a different column",
   assert.ok(lines.every((line) => line.children[3]?.className.includes("u-share")));
 });
 
+test("PROJECTS moves SHARE with its heading when SHARE and WROTE both read as a dash", () => {
+  const { at, show } = page((snapshot) => {
+    snapshot.agents = snapshot.agents.filter((/** @type {any} */ agent) => agent.activity === "unknown");
+    snapshot.ended_sessions = [];
+  });
+  const cells = () => at.projects.children[1]?.children.slice(1, 3).map((cell) => [wide(cell), cell.className.includes("u-share")]);
+  show(START_MS);
+  assert.deepEqual(cells(), [["—", true], ["—", false]]);
+  show(START_MS, 2, NOTHING, new Set(), { projects: "wrote" });
+  assert.deepEqual(cells(), [["—", false], ["—", true]]);
+});
+
 test("PROJECTS sorts by each of its three amounts, and a folder's title says it whole", () => {
   const { at, show } = page();
   show(START_MS);
@@ -1153,6 +1165,26 @@ test("PROJECTS opens the sessions of a folder and returns to the overview when i
   assert.equal(at.projects.children.length, 2);
   assert.equal(at.projects.children[0]?.children.at(-1)?.textContent, "PROJECT");
   assert.equal(at.projects.children[1]?.children.at(-1)?.textContent, "/other");
+});
+
+test("PROJECTS marks a session as ended even when the filter had already removed its link", () => {
+  let ended = false;
+  const { at, show } = page((snapshot) => {
+    const live = snapshot.agents.find((/** @type {any} */ agent) => agent.row_id === "agy-atlas");
+    snapshot.agents = ended ? [] : [live];
+    snapshot.ended_sessions = ended ? [{ ...snapshot.ended_sessions[0], row_id: live.row_id, name: live.name }] : [];
+  });
+  show(START_MS);
+  const folder = at.projects.children[1]?.children.at(-1)?.children[0]?.dataset["folder"];
+  assert.ok(folder);
+  const open = (/** @type {number} */ generation) => show(START_MS, generation, NOTHING, new Set(), {}, folder, null, "unrelated");
+  const name = () => at.projects.children[2]?.children.at(-1)?.children[0];
+  open(2);
+  assert.equal(name()?.tag, "span");
+  assert.equal(name()?.textContent, "Port the tile cache to Rust");
+  ended = true;
+  open(3);
+  assert.equal(name()?.textContent, "ended Port the tile cache to Rust");
 });
 
 test("RESOURCES keeps focus on a host when CPU changes the order", () => {
