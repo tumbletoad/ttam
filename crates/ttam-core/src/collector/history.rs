@@ -66,6 +66,8 @@ struct Seen {
     output: Output,
     parent: Option<String>,
     wait: Option<Wait>,
+    /// The provider's date of the newest error of the row.
+    error_ms: Option<u64>,
     provider: Provider,
     model: Option<String>,
     effort: Option<String>,
@@ -492,6 +494,7 @@ impl History {
                     output: Output::default(),
                     parent: a.parent_id.clone(),
                     wait: None,
+                    error_ms: None,
                     provider: a.provider,
                     model: a.model.clone(),
                     effort: a.effort.clone(),
@@ -570,6 +573,12 @@ impl History {
             let (wait, another) = Wait::after(wait, seen);
             seen.wait = wait;
             self.waits_begun += u64::from(another && previous.is_some());
+            // A row can show one error more than once: a dialog, or a part of
+            // its transcript still to be read, comes in between.
+            let known = old.or(parked).and_then(|row| row.error_ms);
+            let error = seen.since_ms.filter(|_| seen.activity == Activity::Failed);
+            let again = error.is_some() && error <= known;
+            seen.error_ms = known.max(error);
 
             // Between two dated questions we know when the second began,
             // but not when the first ended. Keep what the last pass saw.
@@ -601,7 +610,9 @@ impl History {
                     None if parked.is_some() => continue,
                     None => EventKind::Started,
                     Some(_) if matches!(between, Between::Questions { .. }) => EventKind::State,
-                    Some(old) if old.activity != seen.activity && seen.activity.is_event() => {
+                    Some(old)
+                        if old.activity != seen.activity && seen.activity.is_event() && !again =>
+                    {
                         EventKind::State
                     }
                     _ => continue,

@@ -148,6 +148,27 @@ fn an_error_that_ends_a_turn_is_an_event_and_the_end_of_a_wait() {
     assert!(events[0].1.ends_with(": failed"), "{events:?}");
 }
 
+/// A dialog, or a pass that could not read a transcript to its end, comes
+/// between two passes that show one error. The next turn's is another.
+#[test]
+fn an_error_is_one_event_however_often_the_row_comes_back_to_it() {
+    use Activity::{Failed, Idle, Suspended, Waiting, Working};
+    let snapshot = after_passes(&[
+        (100, false, Working, Some(50)),
+        (200, false, Failed, Some(150)),
+        (300, false, Idle, Some(250)),
+        (400, false, Failed, Some(150)),
+        (500, false, Waiting, Some(450)),
+        (600, false, Failed, Some(150)),
+        (700, false, Suspended, None),
+        (800, false, Failed, Some(150)),
+        (1000, false, Idle, Some(950)),
+        (1100, false, Failed, Some(940)),
+    ]);
+    let events: Vec<_> = snapshot.events.iter().rev().map(|e| e.at_ms).collect();
+    assert_eq!(events, [200, 500, 700, 1100]);
+}
+
 #[test]
 fn a_question_seen_for_one_instant_stays_in_the_history() {
     use Activity::{Unknown, Waiting, Working};

@@ -866,8 +866,10 @@ impl ClaudeCollector {
                     prompt(self, &mut root_budget, &mut out)
                 };
                 apply_transcript(&mut agent, &data, &mut out);
+                // What is still to be read can hold the next message.
                 if agent.activity == Activity::Idle
-                    && let Some(failure) = self.failure(path, agent.activity_since_ms, &data)
+                    && data.complete
+                    && let Some(failure) = data.failure
                 {
                     agent.activity = Activity::Failed;
                     agent
@@ -1173,25 +1175,6 @@ impl ClaudeCollector {
         {
             self.parsed.insert(path, (stamp, parsed, self.generation));
         }
-    }
-
-    /// The error that ended the last turn of a session that is idle since
-    /// `since_ms`. What is still to be read of its transcript can hold the
-    /// next message, so only a read to the end finds one. It then stands as
-    /// long as the session stays idle, since a turn ends that.
-    fn failure(
-        &mut self,
-        path: &Path,
-        since_ms: Option<u64>,
-        data: &StreamData,
-    ) -> Option<Failure> {
-        let stream = self.streams.get_mut(path)?;
-        if data.complete {
-            stream.failed = since_ms.zip(data.failure);
-            return data.failure;
-        }
-        let (since, failure) = stream.failed?;
-        (since_ms == Some(since)).then_some(failure)
     }
 
     /// Reads `path` within `budget` with its kept stream. When all 128 kept
@@ -3475,9 +3458,6 @@ struct Stream {
     /// consumed bytes both agree with this stream's last observation.
     recheck: bool,
     child_output: Option<ChildOutput>,
-    /// The error that a read to the end found, and since when the session
-    /// was idle then.
-    failed: Option<(u64, Failure)>,
     message_order: u64,
     identity_unknown_len: Option<u64>,
     /// The original header can never yield identity: 64 complete records
@@ -3595,7 +3575,6 @@ impl Stream {
             told: None,
             recheck: false,
             child_output: None,
-            failed: None,
             message_order: 0,
             identity_unknown_len: None,
             identity_unknown: false,
@@ -9910,7 +9889,7 @@ mod tests {
     }
 
     #[test]
-    fn an_error_is_not_told_again_while_the_next_message_is_read_in_parts() {
+    fn an_error_is_told_only_from_a_transcript_read_to_its_end() {
         let f = Fixture::new();
         let mut collector = ClaudeCollector::new();
         let error = api_error(json!({"error":"server_error"}));
@@ -9926,27 +9905,18 @@ mod tests {
         assert_eq!(failure_since(&f, &mut collector, "idle", 6000), idle);
         append(&path, &call("next", 3400, "claude-opus-5-5", 1));
         assert_eq!(failure_since(&f, &mut collector, "idle", 6000), idle);
-        // Nor does the first look at a session tell it.
+        // An error comes back once the output of a command after it is read.
+        let error = api_error(json!({"error":"server_error"}));
+        append(&path, &error);
+        append(&path, &read_in_parts("<bash-stdout>", error.len()));
+        assert_eq!(failure_since(&f, &mut collector, "idle", 7000), idle);
+        assert_eq!(failure_since(&f, &mut collector, "idle", 7000), failed);
+        // The first look at a session does not tell it either.
         let f = Fixture::new();
         let error = api_error(json!({"error":"server_error"}));
         let next = read_in_parts("synthetic", error.len());
         transcript(&f, &[error, next]);
         assert_eq!(failure_as(&f, &mut ClaudeCollector::new(), "idle"), idle);
-    }
-
-    /// A row that leaves `failed` and comes back to it is one more event.
-    #[test]
-    fn a_told_error_stands_while_a_note_after_it_is_read_in_parts() {
-        let f = Fixture::new();
-        let mut collector = ClaudeCollector::new();
-        let error = api_error(json!({"error":"server_error"}));
-        let path = transcript(&f, &[error]);
-        let failed = (Activity::Failed, Some(TurnFailure::ServerError));
-        assert_eq!(failure_as(&f, &mut collector, "idle"), failed);
-        append(&path, &read_in_parts("<local-command-stdout>", 0));
-        for _ in 0..3 {
-            assert_eq!(failure_as(&f, &mut collector, "idle"), failed);
-        }
     }
 
     /// What a skip leaves unread can hold the next message.
