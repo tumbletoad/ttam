@@ -1131,7 +1131,12 @@ fn t3_row(id: &str, session: &str, pid: u32, kind: RowKind) -> Agent {
 #[test]
 fn a_row_calls_once_for_each_question_and_error() {
     use Activity::{Failed, Idle, Suspended, Unknown, Waiting, Working};
-    let sessions = crate::demo::snapshot().agents;
+    let mut sessions = crate::demo::snapshot().agents;
+    // The first session, resumed in another process.
+    sessions[7] = Agent {
+        id: "resumed".into(),
+        ..sessions[0].clone()
+    };
     let mut history = History::default();
     let mut begun = 0;
     for (at_ms, rows, expected, why) in [
@@ -1188,6 +1193,17 @@ fn a_row_calls_once_for_each_question_and_error() {
             1,
             "back with another",
         ),
+        (41, vec![(7, Failed, Some(39))], 0, "resumed with it"),
+        (43, vec![(7, Failed, Some(42))], 1, "its next error there"),
+        (44, vec![(1, Idle, None)], 0, "ended there"),
+        (45, vec![(0, Idle, None)], 0, "resumed, not read to its end"),
+        (
+            46,
+            vec![(0, Failed, Some(42))],
+            0,
+            "resumed with that error",
+        ),
+        (47, vec![(1, Failed, Some(42))], 1, "another session's"),
         (
             90_000,
             vec![(3, Failed, Some(2))],

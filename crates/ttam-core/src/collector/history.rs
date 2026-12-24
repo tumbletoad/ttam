@@ -73,6 +73,8 @@ struct Seen {
     /// the ID of its turn the date tells it from another.
     error: Option<(String, Option<u64>)>,
     provider: Provider,
+    /// Of its conversation: the same in each process that resumes it.
+    session_id: String,
     model: Option<String>,
     effort: Option<String>,
     project: Option<String>,
@@ -270,6 +272,12 @@ impl Seen {
     fn read_lately(&self, at_ms: u64) -> bool {
         let most = if self.missed { REST_MS } else { LATELY_MS };
         within(most, self.read_ms, at_ms)
+    }
+
+    /// Whether the two rows show one error of one session.
+    fn same_error(&self, other: &Self) -> bool {
+        let id = |seen: &Self| Some((seen.provider, &seen.session_id, &seen.error.as_ref()?.0));
+        id(self).is_some_and(|error| id(other) == Some(error))
     }
 
     fn event(&self, id: &str, kind: EventKind, at_ms: u64) -> Event {
@@ -508,6 +516,7 @@ impl History {
                         id.map(|id| (id, at))
                     },
                     provider: a.provider,
+                    session_id: a.conversation.session_id.clone(),
                     model: a.model.clone(),
                     effort: a.effort.clone(),
                     project: a.project.clone(),
@@ -606,7 +615,14 @@ impl History {
             let lately = |at| within(LATELY_MS, at, at_ms);
             let child = seen.parent.is_some() || held.orphans.contains(id);
             let news = !child && seen.since_ms.is_none_or(lately);
-            self.calls += u64::from(previous.is_some() && (asks || fails && news));
+            // What you resume in another process is another row.
+            let told = || {
+                let ended = self.ended.iter().map(|(_, row)| row);
+                let mut rows = previous.iter().flat_map(HashMap::values).chain(ended);
+                rows.any(|row| row.same_error(seen))
+            };
+            let calls = asks || fails && news && !told();
+            self.calls += u64::from(previous.is_some() && calls);
 
             // Between two dated questions or errors we know when the second
             // began, but not when the first ended. Keep what the last pass saw.
