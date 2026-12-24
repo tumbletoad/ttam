@@ -1989,6 +1989,11 @@ impl Monitor {
                 ..p.info.clone()
             })
             .collect();
+        for process in scanned.iter().filter(|p| owners.contains(&p.key)) {
+            s.owners
+                .insert(process.key, crate::platform::owner_process(process));
+        }
+        crate::kill::list_actions(&mut s, &[]);
         hosts(&mut s, &scanned, &[], &owners, &[], &mut self.cpu, gap);
         settle_order(&mut s);
         let now = self.moment(captured);

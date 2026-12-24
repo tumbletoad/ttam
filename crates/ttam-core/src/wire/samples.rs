@@ -814,7 +814,13 @@ fn schemas_require_every_field_and_strict_checks_reject_drift() {
             v["agents"][0]["usage"]["input_tokens"] = serde_json::json!(1_u64 << 53)
         }),
         ("undocumented field", |v| {
-            v["agents"][0]["actions"] = serde_json::json!([])
+            v["agents"][0]["undocumented"] = serde_json::json!([])
+        }),
+        ("unknown action", |v| {
+            v["agents"][0]["actions"] = serde_json::json!(["invented"])
+        }),
+        ("missing actions", |v| {
+            v["agents"][0].as_object_mut().unwrap().remove("actions");
         }),
         ("missing field", |v| {
             v["agents"][0].as_object_mut().unwrap().remove("child_id");
