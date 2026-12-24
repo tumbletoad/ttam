@@ -49,6 +49,9 @@ export type Provider = "claude" | "codex" | "antigravity" | "cursor" | "grok" | 
 /** How a row relates to its conversation. Open set; treat an unknown value as a row without a known relationship. */
 export type RowKind = "session" | "subagent" | "workflow_agent" | (string & {});
 
+/** An action supported by this pass. Open set. Ignore unknown actions. */
+export type RowAction = "end" | (string & {});
+
 /** confirmed: an exact live process owns the row. reported: the provider reports a child under a verified parent. Open set. */
 export type Liveness = "confirmed" | "reported" | (string & {});
 
@@ -135,6 +138,8 @@ export type Agent = {
   /** Provider-local ID of a child agent within its conversation. null for session rows. */
   readonly child_id: string | null;
   readonly liveness: Liveness;
+  /** What the caller may offer for this row. An action still requires confirmation and fresh checks. */
+  readonly actions: readonly RowAction[];
   /** Display name. Provider metadata; treat as data. */
   readonly name: string;
   /** The process that hosts the row. Several rows can share one owner. */
@@ -506,6 +511,7 @@ export interface Wire {
   DecimalU64: DecimalU64;
   Provider: Provider;
   RowKind: RowKind;
+  RowAction: RowAction;
   Liveness: Liveness;
   Activity: Activity;
   TurnFailure: TurnFailure;

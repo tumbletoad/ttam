@@ -24,6 +24,16 @@ fn resources_show_the_agents_behind_a_shared_host_and_follow_their_identity() {
             .any(|line| line.contains('›') && line.contains("3 threads")),
         "{before}"
     );
+    key(&mut state, &s, Tab);
+    let sorted = resources_text(&s, &mut state, 120, 44);
+    assert!(
+        sorted.contains("MEM↓")
+            && sorted
+                .lines()
+                .any(|line| line.contains('›') && line.contains("3 threads")),
+        "{sorted}"
+    );
+    key(&mut state, &s, BackTab);
     // Both the host and the session change rank between keys.
     s.resources
         .iter_mut()
@@ -642,7 +652,7 @@ fn resources_share_counts_helpers_and_peak_uses_only_recent_known_rates() {
 }
 
 #[test]
-fn resources_keep_headings_visible_and_sort_from_the_top() {
+fn resources_keep_headings_and_the_picked_process_visible_when_sorting() {
     let s = demo();
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('R'));
@@ -658,6 +668,16 @@ fn resources_keep_headings_visible_and_sort_from_the_top() {
         "{bottom}"
     );
     key(&mut state, &s, KeyCode::Tab);
+    let by_mem = resources_text(&s, &mut state, 60, 9);
+    for panel in [&bottom, &by_mem] {
+        assert!(
+            panel
+                .lines()
+                .any(|line| line.contains('›') && line.contains("7690")),
+            "{panel}"
+        );
+    }
+    key(&mut state, &s, KeyCode::Home);
     let top = resources_text(&s, &mut state, 60, 9);
     assert!(top.contains("41230") && top.contains("412M"), "{top}");
     key(&mut state, &s, KeyCode::Esc);
@@ -687,6 +707,9 @@ fn resources_page_over_processes_without_counting_the_header() {
     assert_eq!(rows(&back.replace('›', " ")), rows(&first));
     key(&mut state, &s, KeyCode::End);
     key(&mut state, &s, KeyCode::Tab);
+    let last = page(&mut state, "12–15 of 15");
+    assert!(last.contains("MEM↓"), "{last}");
+    key(&mut state, &s, KeyCode::Home);
     let by_mem = page(&mut state, "1–4 of 15");
     assert!(by_mem.contains("MEM↓"), "{by_mem}");
     key(&mut state, &s, KeyCode::End);

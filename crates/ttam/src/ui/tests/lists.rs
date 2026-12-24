@@ -1181,6 +1181,171 @@ fn pauses_stop_at_the_snapshot_and_do_not_join_across_unknowns() {
     );
 }
 
+/// The picked line of EVENTS, as it reads.
+fn picked_event(frame: &str) -> String {
+    let panel = frame.split_once("EVENTS").unwrap().1;
+    let line = panel.lines().find(|l| l.contains('›')).unwrap_or_default();
+    line.split_whitespace()
+        .filter(|part| !matches!(*part, "│" | "│›" | "›"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn an_event_leads_to_its_session_while_the_table_has_it() {
+    use KeyCode::*;
+    let s = demo();
+    let mut state = UiState::new();
+    select(&mut state, &s, "notes");
+    let before = state.selected_id.clone();
+    let id = |name| Some(s.agents.iter().find(|a| a.name == name).unwrap().id.clone());
+    key(&mut state, &s, Char('E'));
+    let list = text(&render(&s, &mut state, 100, 24));
+    assert!(list.contains("↑↓  pick"), "{list}");
+    assert_eq!(picked_event(&list), "");
+    // The newest one is of a subagent. Nothing is selected before Enter.
+    key(&mut state, &s, Down);
+    let page = text(&render(&s, &mut state, 100, 24));
+    assert!(picked_event(&page).ends_with("Review the cache eviction started"));
+    assert!(page.contains("Enter  agent"), "{page}");
+    assert_eq!(state.selected_id, before);
+    // The table above shows the session of the picked event.
+    for _ in 0..6 {
+        key(&mut state, &s, Down);
+    }
+    let page = text(&render(&s, &mut state, 100, 24));
+    assert!(picked_event(&page).ends_with("sdk-docs-6f waiting"));
+    let marked = page.lines().filter(|l| l.contains('›'));
+    assert_eq!(marked.filter(|l| l.contains("sdk-docs-6f")).count(), 2);
+    // A session that ended leads nowhere.
+    key(&mut state, &s, Down);
+    let page = text(&render(&s, &mut state, 100, 24));
+    assert!(picked_event(&page).ends_with("Lint the workspace ended"));
+    assert!(!page.contains("Enter"), "{page}");
+    key(&mut state, &s, Enter);
+    assert_eq!((state.panel, &state.selected_id), (Panel::Events, &before));
+    // Nor does one that the filter leaves out.
+    key(&mut state, &s, Up);
+    state.filter = "ttam-ui".into();
+    assert!(!text(&render(&s, &mut state, 100, 24)).contains("Enter"));
+    key(&mut state, &s, Enter);
+    assert_eq!(state.panel, Panel::Events);
+    state.filter.clear();
+    key(&mut state, &s, Enter);
+    assert_eq!(state.panel, Panel::None);
+    assert_eq!(state.selected_id, id("sdk-docs-6f"));
+}
+
+#[test]
+fn events_of_one_pass_lead_to_their_own_sessions() {
+    use KeyCode::*;
+    let mut s = waiting_events(&[("One", Provider::Claude), ("Two", Provider::Claude)]);
+    for i in 0..2 {
+        s.events[i].row_id = Some(s.agents[i].id.clone());
+    }
+    let mut state = UiState::new();
+    for code in [Char('E'), Down, Down, Enter] {
+        key(&mut state, &s, code);
+    }
+    assert_eq!(state.selected_id.as_ref(), Some(&s.agents[1].id));
+}
+
+#[test]
+fn an_old_end_leads_to_a_session_that_is_back_in_its_row() {
+    use KeyCode::*;
+    let mut s = waiting_events(&[("Back", Provider::Claude)]);
+    let id = Some(s.agents[0].id.clone());
+    s.events[0].kind = EventKind::Ended;
+    s.events[0].row_id = id.clone();
+    let mut state = UiState::new();
+    for code in [Char('E'), Down, Enter] {
+        key(&mut state, &s, code);
+    }
+    assert_eq!((state.panel, state.selected_id), (Panel::None, id));
+}
+
+#[test]
+fn a_picked_event_stays_picked_as_others_come_in() {
+    use KeyCode::*;
+    let mut s = waiting_events(&[("Same", Provider::Claude), ("Same", Provider::Claude)]);
+    s.events[1].at_ms -= 1_000;
+    for event in &mut s.events {
+        event.row_id = Some(s.agents[0].id.clone());
+    }
+    let mut state = UiState::new();
+    for code in [Char('E'), Down, Down] {
+        key(&mut state, &s, code);
+    }
+    let place = |s: &Snapshot, state: &mut UiState| {
+        let frame = text(&render(s, state, 100, 30));
+        let panel = frame.split_once("EVENTS").unwrap().1.to_owned();
+        panel.lines().position(|l| l.contains('›'))
+    };
+    assert_eq!(place(&s, &mut state), Some(2));
+    let mut newer = s.events[0].clone();
+    newer.at_ms += 30_000;
+    s.events.insert(0, newer);
+    assert_eq!(place(&s, &mut state), Some(3));
+    // Once it has left the list it leads nowhere, whether or not that was drawn.
+    let before = state.selected_id.clone();
+    key(&mut state, &s, Tab);
+    s.events.pop();
+    for code in [BackTab, Enter] {
+        key(&mut state, &s, code);
+    }
+    assert_eq!(place(&s, &mut state), None);
+    key(&mut state, &s, Enter);
+    assert_eq!((state.panel, &state.selected_id), (Panel::Events, &before));
+
+    // The demo dates every event anew at the same age.
+    let s = demo();
+    let mut state = UiState::new();
+    state.demo = true;
+    for code in [Char('E'), Down, Down] {
+        key(&mut state, &s, code);
+    }
+    for s in [&s, &ttam_core::demo::next_at(&s, NOW + 2_500)] {
+        let frame = text(&render(s, &mut state, 100, 30));
+        assert!(picked_event(&frame).ends_with("scan fixtures started"));
+    }
+}
+
+#[test]
+fn event_paging_uses_the_visible_rows_including_before_the_first_draw() {
+    use KeyCode::*;
+    let mut s = overflow_at(NOW, 30);
+    let event = waiting_events(&[("one", Provider::Claude)])
+        .events
+        .remove(0);
+    s.events = (0..30)
+        .map(|i| {
+            let mut event = event.clone();
+            event.at_ms = NOW - (i as u64 + 1) * 60_000;
+            event.row_id = Some(s.agents[i].id.clone());
+            event
+        })
+        .collect();
+    for (w, h, rows) in [(20, 5, 2), (40, 10, 6), (100, 24, 9)] {
+        for (step, index) in [(Down, 0), (Up, rows - 1), (PageDown, rows - 1), (End, 29)] {
+            for draw in [false, true] {
+                let mut state = UiState::new();
+                render(&s, &mut state, w, h);
+                for code in [Char('E'), step, Enter] {
+                    key(&mut state, &s, code);
+                    if draw {
+                        render(&s, &mut state, w, h);
+                    }
+                }
+                assert_eq!(
+                    state.selected_id.as_ref(),
+                    Some(&s.agents[index].id),
+                    "{w}×{h} {step:?} draw={draw}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn events_and_pauses_keep_their_own_places_until_closed() {
     let s = demo();
@@ -1401,7 +1566,6 @@ fn paging_keeps_one_line_of_context_in_short_panels() {
     let s = demo();
     for open in [
         KeyCode::Char('?'),
-        KeyCode::Char('E'),
         KeyCode::Char('U'),
         KeyCode::Char('C'),
         KeyCode::Enter,

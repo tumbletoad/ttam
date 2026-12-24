@@ -544,9 +544,9 @@ pub fn scenarios() -> Vec<Scenario> {
     out.push(
         Scenario::new("dark-60x20-help", demo.clone(), 60, 20).with(vec![Step::Key(Char('?'))]),
     );
-    out.push(
-        Scenario::new("dark-100x24-events", demo.clone(), 100, 24).with(vec![Step::Key(Char('E'))]),
-    );
+    let mut to_an_event = vec![Step::Key(Char('E'))];
+    to_an_event.resize_with(8, || Step::Key(Down));
+    out.push(Scenario::new("dark-100x24-events", demo.clone(), 100, 24).with(to_an_event));
     out.push(
         Scenario::new("dark-60x20-events", demo.clone(), 60, 20).with(vec![Step::Key(Char('E'))]),
     );

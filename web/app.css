@@ -1007,7 +1007,7 @@ summary:focus-visible {
 }
 
 .list button:hover,
-tr:hover .leads {
+:is(tr, .event):hover .leads {
   text-decoration: underline;
 }
 
@@ -1022,12 +1022,12 @@ tr:hover .leads {
   white-space: inherit;
 }
 
-tr:has(.leads) {
+:is(tr, .event):has(.leads) {
   outline-offset: -2px;
   cursor: pointer;
 }
 
-tr:has(.leads:focus-visible) {
+:is(tr, .event):has(.leads:focus-visible) {
   outline: 2px dashed var(--fg-accent);
 }
 

@@ -2246,7 +2246,9 @@ fn widths() -> Vec<Value> {
 fn fixture() -> String {
     let mut named = serde_json::Map::new();
     let mut by_name = HashMap::new();
-    for (name, snapshot) in snapshots() {
+    for (name, mut snapshot) in snapshots() {
+        // Several cases change the demo's owners or liveness.
+        ttam_core::kill::list_actions(&mut snapshot, &[]);
         named.insert(name.into(), patched(name, &snapshot));
         by_name.insert(name, snapshot);
     }

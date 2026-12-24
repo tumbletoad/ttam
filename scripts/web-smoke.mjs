@@ -837,6 +837,54 @@ async function linesByKey(tab, dir) {
   await resize(tab, 1440, 900);
 }
 
+/** The lines of EVENTS that lead to a session, which no key opens; shots with `dir`. @param {any} tab @param {string} [dir] */
+async function eventLines(tab, dir) {
+  const stands = `(() => { const at = document.activeElement, { top, bottom } = (at.closest("li") ?? at).getBoundingClientRect(); return [at.id || at.dataset.rowId, top > -1 && bottom < innerHeight + 1].join(" "); })()`;
+  const chosen = `document.querySelector("#agents [data-chosen]")?.dataset.rowId ?? null`;
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await resize(tab, width, height);
+    const lines = await evaluate(tab, `[...document.querySelectorAll("#events .leads")].map((button) => [button.id, button.dataset.row])`);
+    const [first, second] = lines;
+    const last = JSON.stringify(lines.at(-1)[0]);
+    const room = await evaluate(tab, `(() => { const line = document.getElementById(${last}); line.focus(); line.scrollIntoView({ block: "end" }); return Math.round(innerHeight - line.getBoundingClientRect().bottom); })()`);
+    let count = 4;
+    const newer = (/** @type {any} */ s) => s.events.unshift(...s.agents.slice(0, count).map((/** @type {any} */ agent) => ({ ...s.events[0], row_id: agent.row_id, at_ms: s.captured_at_ms - 1000 })));
+    await rewritten(tab, newer, async () => {
+      check(room < 40 && (await evaluate(tab, stands)) === `${lines.at(-1)[0]} true`, `${width}px: newer events do not push the line that has the focus out of the window (${room} px above its end)`);
+      const shown = await evaluate(tab, `document.querySelectorAll("#events li").length`);
+      count += 1;
+      await renewed(tab);
+      const more = (await evaluate(tab, `document.querySelectorAll("#events li").length`)) - shown;
+      check(more === 1 && (await evaluate(tab, stands)) === `${lines.at(-1)[0]} true`, `${width}px: nor does one more event cut it off (${more} more)`);
+      await evaluate(tab, "scrollTo(0, 0)");
+      await sleep(1500);
+      check((await evaluate(tab, "scrollY")) === 0, `${width}px: nor does it come back once it is scrolled away`);
+    });
+    await evaluate(tab, `document.getElementById(${JSON.stringify(first[0])}).focus()`);
+    await press(tab, "ArrowDown");
+    check((await evaluate(tab, stands)) === `${second[0]} true`, `${width}px: the arrow keys go along the lines of EVENTS (${lines.length})`);
+    if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x${height}-events-line.png`));
+    await rewritten(tab, (s) => s.events.forEach((/** @type {any} */ event) => (event.label += " anew")), async () => {
+      const text = await evaluate(tab, "document.activeElement.textContent");
+      check((await evaluate(tab, stands)) === `${second[0]} true` && text.includes(" anew"), `${width}px: a line of EVENTS that is written anew keeps the focus (${text})`);
+    });
+    const next = lines.slice(2).find((/** @type {any} */ line) => line[1] !== second[1]);
+    const gone = (/** @type {any} */ s) => (s.agents = s.agents.filter((/** @type {any} */ agent) => agent.row_id !== second[1]));
+    await rewritten(tab, gone, async () => {
+      check((await evaluate(tab, stands)) === `${next[0]} true`, `${width}px: the focus goes on to the next line of EVENTS when its session ended`);
+    });
+    await press(tab, "Enter");
+    const led = [await evaluate(tab, stands), await evaluate(tab, chosen)];
+    check(led[0] === `${next[1]} true` && led[1] === next[1], `${width}px: Enter on a line of EVENTS goes to its session (${led.join(", ")})`);
+    const nth = await evaluate(tab, `[...document.querySelectorAll("#events li")].findIndex((line) => line.querySelector(".leads")) + 1`);
+    await click(tab, `#events li:nth-child(${nth})`);
+    check((await evaluate(tab, chosen)) === first[1], `${width}px: and a click on one chooses its session (${await evaluate(tab, chosen)})`);
+    await press(tab, "Escape");
+    const ended = await evaluate(tab, `[...document.querySelectorAll("#events li")].filter((line) => line.textContent.endsWith(" ended")).every((line) => line.querySelector("button") === null)`);
+    check(ended, `${width}px: an event of a session that ended leads nowhere`);
+  }
+}
+
 /** What is in the window after a click, `w`, Enter and Escape: DETAILS and the row it belongs to. @param {any} tab */
 async function inWindow(tab) {
   for (const [width, height] of [[1440, 900], [1366, 768], [1280, 720], [1024, 768], [820, 1180], [390, 844], [320, 640]]) {
@@ -920,6 +968,7 @@ async function choose(tab, dir) {
   await inWindow(tab);
   await filterByKey(tab, dir);
   await linesByKey(tab, dir);
+  await eventLines(tab, dir);
   await helpByKey(tab, rows.map(([id]) => id), dir);
   await resize(tab, 390, 844);
   const second = rows[1][0];
@@ -939,17 +988,22 @@ async function choose(tab, dir) {
   await tab.send("Emulation.clearDeviceMetricsOverride");
 }
 
+/** Waits until the page shows a snapshot that was asked for from now on. @param {any} tab */
+async function renewed(tab) {
+  const from = tab.generations.length;
+  for (let waited = 0; tab.generations.length < from + 2 && waited < LIVE_MS; waited += 50) await sleep(50);
+  await sleep(300);
+}
+
 /**
  * Runs `run` while every snapshot answer is changed by `change`, from the
  * first answer that was; the answers go back to the demo's after.
  * @param {any} tab @param {(snapshot: any) => void} change @param {() => Promise<void>} run
  */
 async function rewritten(tab, change, run) {
-  const from = tab.generations.length;
   tab.rewrite = change;
   await tab.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/snapshot", requestStage: "Response" }] });
-  for (let waited = 0; tab.generations.length < from + 2 && waited < LIVE_MS; waited += 50) await sleep(50);
-  await sleep(300);
+  await renewed(tab);
   try {
     await run();
   } finally {
@@ -1375,9 +1429,26 @@ async function changed(tab, dir) {
       check(first?.startsWith("41230:"), "ArrowDown picks the host using the most memory");
       await press(tab, "Enter");
       check((await evaluate(tab, "document.activeElement.id")) === "all-resources", "the host has a way back");
+      await resize(tab, 390, 240);
+      await press(tab, "ArrowDown");
       await press(tab, "ArrowDown");
       const agent = await evaluate(tab, "document.activeElement?.dataset.row");
       check(!!agent && (await evaluate(tab, 'document.querySelectorAll("#resources button[data-row]").length')) === 4, "the host lists its agents, including its subagents");
+      const rank = "document.activeElement.closest('tr').rowIndex";
+      const beforeResume = await evaluate(tab, rank);
+      const inSight = `(() => {
+        const at = document.activeElement;
+        const { top, bottom } = at.getBoundingClientRect();
+        return at.dataset.row === "claude-ttam-ui-scout" && top > -1 && bottom < innerHeight + 1;
+      })()`;
+      await evaluate(tab, 'document.activeElement.scrollIntoView({ block: "end" })');
+      check(await evaluate(tab, inSight), "the scout has focus at the bottom of the window");
+      const resumed = (/** @type {any} */ s) => {
+        s.agents.find((/** @type {any} */ a) => a.row_id === "claude-ttam-ui-general").last_activity_ms = s.captured_at_ms;
+      };
+      await rewritten(tab, resumed, async () => {
+        check((await evaluate(tab, rank)) === beforeResume + 1 && (await evaluate(tab, inSight)), "the scout stays in view when a worker resumes ahead of it");
+      });
       await press(tab, "Enter");
       check((await evaluate(tab, FOCUSED)) === agent, "Enter selects that agent");
       await press(tab, "R");

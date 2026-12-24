@@ -188,7 +188,7 @@ export function createDom(doc, at) {
     node.replaceChildren(...segs.map((seg) => span(seg)));
     return node;
   };
-  /** What a row of TIMELINE, PAUSES, PROJECTS or RESOURCES names, as the button that leads to its session. Tab stops at the `first` one. @param {string} id @param {string} row @param {readonly Seg[]} name @param {boolean} first */
+  /** What a row of EVENTS, TIMELINE, PAUSES, PROJECTS or RESOURCES names, as the button that leads to its session. Tab stops at the `first` one. @param {string} id @param {string} row @param {readonly Seg[]} name @param {boolean} first */
   const leading = (id, row, name, first) => {
     const button = holding("button", "leads", name);
     button.id = id;
@@ -894,22 +894,25 @@ export function createDom(doc, at) {
     setHidden(at.coveragePane, text.coverage === null);
     eventsTitle = titled(at.eventsTitle, eventsTitle, text.events?.title ?? []);
     const shownEvents = text.events;
+    const firstLed = shownEvents?.lines.find(({ row_id }) => row_id !== null);
     /** @type {Child[]} */
     const eventItems =
       shownEvents === null
         ? []
         : shownEvents.empty !== null
           ? [{ key: "empty", said: JSON.stringify(shownEvents.empty), make: () => holding("li", "event empty", [/** @type {Seg} */ (shownEvents.empty)]) }]
-          : shownEvents.lines.map((segs, index) => ({
-              key: String(index),
-              said: JSON.stringify(segs),
+          : shownEvents.lines.map((line) => ({
+              key: line.key,
+              said: JSON.stringify([line, line === firstLed]),
               make: () => {
-                const [when, mark, ...what] = segs;
+                const [when, mark, ...what] = line.segs;
                 const node = element("li", "event");
                 const parts = [];
                 if (when !== undefined) parts.push(holding("span", "e-age", [when]));
                 if (mark !== undefined) parts.push(holding("span", "e-mark", [mark]));
-                parts.push(holding("span", "e-what", what));
+                const said = holding("span", "e-what", what);
+                if (line.row_id !== null) said.replaceChildren(leading(`event ${line.key}`, line.row_id, what, line === firstLed));
+                parts.push(said);
                 node.replaceChildren(...parts);
                 return node;
               },

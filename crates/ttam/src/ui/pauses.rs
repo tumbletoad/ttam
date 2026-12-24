@@ -114,9 +114,14 @@ impl Cursor {
             return;
         }
         let picked = self.locate(view, &list);
-        let next = self
-            .page
-            .step(view, size, list.has_summary(), n, picked, step);
+        let next = self.page.step(
+            view,
+            size,
+            1 + usize::from(list.has_summary()),
+            n,
+            picked,
+            step,
+        );
         let row = &list.rows[next];
         self.picked = Some(Choice {
             session: row.source.id(view.s).into(),

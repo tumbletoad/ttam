@@ -384,9 +384,7 @@ fn decisions_about(
     let snapshot = collector.collect_from(
         ProcessSnapshot {
             processes,
-            usage_queries: vec![],
-            missed: Default::default(),
-            diagnostics: vec![],
+            ..ProcessSnapshot::default()
         },
         Instant::now(),
         UsageMode::Live,
@@ -940,16 +938,8 @@ fn a_missing_home_is_noted_only_while_it_is_missing() {
     };
     let mut collector = Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
     let cycle = |collector: &mut Collector| {
-        let snapshot = collector.collect_from(
-            ProcessSnapshot {
-                processes: vec![],
-                usage_queries: vec![],
-                missed: Default::default(),
-                diagnostics: vec![],
-            },
-            Instant::now(),
-            UsageMode::Live,
-        );
+        let snapshot =
+            collector.collect_from(ProcessSnapshot::default(), Instant::now(), UsageMode::Live);
         let noted = snapshot
             .diagnostics
             .iter()
@@ -1028,16 +1018,8 @@ fn a_stopped_pass_starts_no_usage_query() {
     collector.sign_ins = crate::sign_in::SignIns::new(None, None);
     let stop = Arc::clone(&collector.stop);
     let mut pass = || {
-        let snapshot = collector.collect_from(
-            ProcessSnapshot {
-                processes: vec![],
-                usage_queries: vec![],
-                missed: Default::default(),
-                diagnostics: vec![],
-            },
-            Instant::now(),
-            UsageMode::Live,
-        );
+        let snapshot =
+            collector.collect_from(ProcessSnapshot::default(), Instant::now(), UsageMode::Live);
         snapshot
             .account_usage
             .iter()
@@ -1371,6 +1353,37 @@ fn a_claude_reading_no_query_asks_for_is_live_while_under_five_minutes_old() {
     }
 }
 
+#[test]
+fn actions_use_the_lineage_of_this_pass() {
+    const ID: &str = "11111111-0000-4000-8000-000000000001";
+    let tmp = tempfile::tempdir().unwrap();
+    let home = made_home(tmp.path(), "home");
+    let cli = FakeCli::start(Some(&home));
+    cli.register(&home, ID);
+    let mut collector = Collector::new(synthetic_settings(vec![home]), Admission::Queued);
+    let mut offered = |lineage| {
+        let snapshot = collector.collect_from(
+            ProcessSnapshot {
+                processes: vec![cli.1.clone()],
+                lineage,
+                ..ProcessSnapshot::default()
+            },
+            Instant::now(),
+            UsageMode::Cached,
+        );
+        assert_eq!(snapshot.agents.len(), 1);
+        snapshot.agents[0].actions
+    };
+    let allowed: &[RowAction] = if crate::platform::ending_supported() {
+        &[RowAction::End]
+    } else {
+        &[]
+    };
+    assert_eq!(offered(Some(vec![std::process::id()])), allowed);
+    assert!(offered(Some(vec![std::process::id(), cli.1.key.pid])).is_empty());
+    assert!(offered(None).is_empty());
+}
+
 /// A shown row that works makes its home active for the usage queries;
 /// a helper, a process without a prompt seen, does not.
 #[test]
@@ -1389,9 +1402,7 @@ fn a_working_row_makes_its_home_active_and_a_helper_does_not() {
         let snapshot = collector.collect_from(
             ProcessSnapshot {
                 processes: vec![cli.1.clone()],
-                usage_queries: vec![],
-                missed: Default::default(),
-                diagnostics: vec![],
+                ..ProcessSnapshot::default()
             },
             Instant::now(),
             UsageMode::Cached,
@@ -1511,9 +1522,7 @@ fn cpu_is_unknown_without_a_rate_and_a_gap_starts_its_history_again() {
         let snapshot = collector.collect_from(
             ProcessSnapshot {
                 processes: vec![cli.1.clone()],
-                usage_queries: vec![],
-                missed: Default::default(),
-                diagnostics: vec![],
+                ..ProcessSnapshot::default()
             },
             after(collector, rest),
             UsageMode::Live,
@@ -1584,9 +1593,7 @@ fn a_pass_after_a_gap_records_no_event_and_is_the_baseline_of_the_next() {
             let snapshot = collector.collect_from(
                 ProcessSnapshot {
                     processes: running.iter().map(|cli| cli.1.clone()).collect(),
-                    usage_queries: vec![],
-                    missed: Default::default(),
-                    diagnostics: vec![],
+                    ..ProcessSnapshot::default()
                 },
                 after(&collector, rest),
                 UsageMode::Live,
@@ -1664,9 +1671,7 @@ fn a_snapshot_is_dated_when_its_pass_finishes() {
     let snapshot = collector.collect_from(
         ProcessSnapshot {
             processes: vec![codex],
-            usage_queries: vec![],
-            missed: Default::default(),
-            diagnostics: vec![],
+            ..ProcessSnapshot::default()
         },
         Instant::now(),
         UsageMode::Live,
@@ -2135,9 +2140,7 @@ fn one_process_belongs_to_one_home_also_after_a_copy_and_a_resume() {
         let snapshot = collector.collect_from(
             ProcessSnapshot {
                 processes: vec![cli.1.clone()],
-                usage_queries: vec![],
-                missed: Default::default(),
-                diagnostics: vec![],
+                ..ProcessSnapshot::default()
             },
             Instant::now(),
             UsageMode::Live,
@@ -2218,9 +2221,7 @@ fn a_configured_home_that_turns_into_a_link_to_the_default_home_is_that_home() {
         collector.collect_from(
             ProcessSnapshot {
                 processes: vec![cli.1.clone()],
-                usage_queries: vec![],
-                missed: Default::default(),
-                diagnostics: vec![],
+                ..ProcessSnapshot::default()
             },
             Instant::now(),
             UsageMode::Live,

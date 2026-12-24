@@ -633,9 +633,7 @@ impl Cursor {
                 && let Some(agents) = &mut self.agents
             {
                 let picked = agents.locate(&rows);
-                let next = agents
-                    .page
-                    .step(view, size, false, rows.len(), picked, step);
+                let next = agents.page.step(view, size, 1, rows.len(), picked, step);
                 agents.picked = Some(rows[next].agent.id.clone());
             } else {
                 self.back();
@@ -649,7 +647,7 @@ impl Cursor {
         }
         rank(&mut rows, order);
         let picked = self.locate(&rows);
-        let next = self.page.step(view, size, false, rows.len(), picked, step);
+        let next = self.page.step(view, size, 1, rows.len(), picked, step);
         self.picked = Some(rows[next].key);
     }
 }
