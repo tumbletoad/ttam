@@ -60,7 +60,7 @@ pub(super) fn sizes_and_themes(out: &mut Vec<Scenario>, demo: &Snapshot) {
 
 pub(super) fn providers(out: &mut Vec<Scenario>, now: u64) {
     // Antigravity's families each get a line. Cursor's monthly share
-    // has two parts. One account's sign-in has expired.
+    // has two parts.
     let providers = ttam_core::demo::with_providers_at(now);
     for (w, h) in [
         (80, 24),
