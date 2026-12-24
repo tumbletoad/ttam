@@ -294,7 +294,7 @@ One block per account, with the lines that U shows in the live view: plan, statu
 }
 #[derive(Subcommand)]
 enum Command {
-    /// Report passive detection capabilities and coverage gaps.
+    /// List each home, how many sessions of it are shown, and coverage gaps.
     Doctor {
         #[command(flatten)]
         options: Options,

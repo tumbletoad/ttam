@@ -2,7 +2,7 @@
 
 use super::{
     EVENTS_MAX, PRODUCT_NAME, blocks,
-    cards::{coverage_label, event_segs, sorted_events},
+    cards::{coverage_label, event_segs, sorted_diagnostics, sorted_events},
     plan::source_name,
     table::{agent_name_text, model_text},
     text::{
@@ -51,7 +51,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     lines.extend(listed(
         "Coverage:",
         "coverage notes",
-        &snapshot.diagnostics,
+        &sorted_diagnostics(snapshot),
         |note| {
             let (label, source) = (coverage_label(note.severity), source_name(&note.source));
             format!("{label} · {source}: {}", clean(&note.message))

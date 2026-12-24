@@ -377,7 +377,8 @@ fn coverage_lines(
     lines
 }
 
-fn sorted_diagnostics(s: &Snapshot) -> Vec<&Diagnostic> {
+/// The notes of a pass, gaps first.
+pub(crate) fn sorted_diagnostics(s: &Snapshot) -> Vec<&Diagnostic> {
     let mut diagnostics: Vec<_> = s.diagnostics.iter().collect();
     diagnostics.sort_by_key(|d| match d.severity {
         Severity::Error => 0,
