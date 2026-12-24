@@ -136,6 +136,7 @@ impl<'a> Pass<'a> {
         history: HistoryRow,
     ) -> Option<PathBuf> {
         let mut path = thread.owner.rollout_path.clone();
+        let looked_up = state.thread_read;
         let source = state.thread.as_ref().and_then(|m| m.source.as_deref());
         thread.parent = Parent::of(state.edge, source);
         if let Some(meta) = state.thread {
@@ -148,7 +149,15 @@ impl<'a> Pass<'a> {
         if let Some(item) = history.item {
             item.apply(&mut thread.agent);
         }
-        thread.context = Some(self.tail(thread, history.turn, path.as_deref()));
+        let turn = history.turn.ok_or(match history.turn_read {
+            true => "Codex has no turn of it on record",
+            false => "TTAM could not look up its latest turn",
+        });
+        let rollout = path.as_deref().ok_or(match looked_up {
+            true => "no rollout is recorded for it",
+            false => "TTAM could not look up its rollout",
+        });
+        thread.context = Some(self.tail(thread, turn, rollout));
         path
     }
 
@@ -172,25 +181,17 @@ impl<'a> Pass<'a> {
     fn tail(
         &mut self,
         thread: &mut Thread,
-        turn: Option<TurnMeta>,
-        path: Option<&Path>,
+        turn: Result<TurnMeta, &str>,
+        path: Result<&Path, &str>,
     ) -> Result<Tail, String> {
-        if self.history.is_err() {
-            return Err("TTAM read no turns of its home".into());
-        }
-        let Some(turn) = turn else {
-            return Err("Codex has no turn of it on record".into());
-        };
+        let turn = turn?;
         let Some(started) = turn.started else {
             return Err("its latest turn has no start time".into());
         };
         let Some(turn_id) = turn.turn_id else {
             return Err("its latest turn has no ID".into());
         };
-        let Some(path) = path else {
-            return Err("no rollout is recorded for it".into());
-        };
-        let telemetry = self.rollout(thread, path)?;
+        let telemetry = self.rollout(thread, path?)?;
         Ok(Tail {
             usage: telemetry.usage,
             turn_id,

@@ -735,7 +735,7 @@ fn a_home_without_databases_keeps_the_row_with_unknown_activity_and_parent() {
         agent
             .notes
             .iter()
-            .any(|n| n.contains("TTAM read no turns of its home"))
+            .any(|n| n.contains("TTAM could not look up its latest turn"))
     );
     assert!(
         !serde_json::to_string(agent)

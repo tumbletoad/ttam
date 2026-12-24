@@ -267,24 +267,48 @@ fn unsupported_schema_still_keeps_live_identity_and_available_metadata() {
     assert_eq!(result.agents[0].model.as_deref(), Some("future-model"));
     assert_eq!(result.agents[0].activity, Activity::Unknown);
     assert_eq!(
-        missed(&result),
+        notes(&result),
         [
-            "Sessions can lack some details",
-            "A subagent can show on its own",
-            "How long a session has been in its state, and its context, can be unknown",
-            "Sessions can lack a state and context",
-            "Sessions lack a latest tool",
-            "The context of a Codex session is unknown",
+            "Sessions can lack some details: the database of this Codex home does not have them all.",
+            "A subagent can show on its own: TTAM cannot look up in the database of this Codex home which session started it.",
+            "How long a session has been in its state, and its context, can be unknown: the database of this Codex home does not say when turns start or end.",
+            "Sessions can lack a state and context: TTAM cannot look up turns in the database of this Codex home.",
+            "Sessions lack a latest tool: TTAM cannot look up tool calls in the database of this Codex home.",
+            "The context of a Codex session is unknown: TTAM could not look up its latest turn.",
         ]
     );
 }
 
-/// What each note says is missed, which it begins with.
-fn missed(result: &ProviderResult) -> Vec<&str> {
+/// The notes of a pass, in order.
+fn notes(result: &ProviderResult) -> Vec<&str> {
     let notes = result.diagnostics.iter();
-    notes
-        .map(|note| note.message.split(':').next().unwrap())
-        .collect()
+    notes.map(|note| note.message.as_str()).collect()
+}
+
+/// Only what TTAM looked up can be said to be missing.
+#[test]
+fn a_note_says_why_the_context_of_a_session_is_unknown() {
+    let fixture = Fixture::new();
+    fixture.thread("session");
+    let why = |expected: &str| {
+        let result = fixture.collect(&["session"]);
+        let note = format!("The context of a Codex session is unknown: {expected}.");
+        assert_eq!(notes(&result).last(), Some(&note.as_str()));
+        let note = format!("Context unknown: {expected}.");
+        let told = &result.agents[0].notes;
+        assert!(told.contains(&note), "{told:?}");
+    };
+    let unreadable = |database: &Connection| {
+        let mode = database.pragma_update(None, "journal_mode", "DELETE");
+        mode.unwrap();
+    };
+    why("Codex has no turn of it on record");
+    fixture.turn("session", 1, "completed");
+    why("no rollout is recorded for it");
+    unreadable(&fixture.state);
+    why("TTAM could not look up its rollout");
+    unreadable(&fixture.history);
+    why("TTAM could not look up its latest turn");
 }
 
 /// Of a home whose files cannot be listed it is not known which database is
@@ -301,10 +325,10 @@ fn a_home_that_cannot_be_listed_says_what_its_sessions_can_lack() {
     let result = CodexCollector::new().collect(&home, process, &[fixture.owner("session")]);
     assert_eq!(result.agents[0].model, None);
     assert_eq!(
-        missed(&result),
+        notes(&result),
         [
-            "Sessions can lack a model, state and context",
-            "The context of a Codex session is unknown",
+            "Sessions can lack a model, state and context: TTAM could not look at every file of this Codex home, so it read none of its databases.",
+            "The context of a Codex session is unknown: TTAM could not look up its latest turn.",
         ]
     );
 }

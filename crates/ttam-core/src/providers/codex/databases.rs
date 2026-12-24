@@ -210,7 +210,7 @@ pub(super) fn read_history(
 pub(super) struct StateRow {
     pub(super) thread: Option<ThreadMeta>,
     /// The thread lookup answered, so a `None` thread has no row.
-    thread_read: bool,
+    pub(super) thread_read: bool,
     /// `None` when it is unknown.
     pub(super) edge: Option<Edge>,
 }
@@ -263,7 +263,7 @@ pub(super) struct History {
 pub(super) struct HistoryRow {
     pub(super) turn: Option<TurnMeta>,
     /// The turn lookup answered, so a `None` turn has none.
-    turn_read: bool,
+    pub(super) turn_read: bool,
     pub(super) item: Option<ItemMeta>,
 }
 
