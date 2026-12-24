@@ -699,18 +699,37 @@ test("each run of a TIMELINE strip has its cells in any font", () => {
 });
 
 test("a line of EVENTS leads to its session while the page shows it, and Tab stops at the first that does", () => {
+  /** @type {(string | null)[]} */
+  const ended = [];
+  let later = 0;
   const { at, show } = page((snapshot) => {
-    const first = snapshot.events[0].row_id;
-    snapshot.agents = snapshot.agents.filter((/** @type {any} */ agent) => agent.row_id !== first);
+    const [first, second] = snapshot.events;
+    ended[0] = first.row_id;
+    // Two states of one session can have one date.
+    snapshot.events.splice(2, 0, { ...second, kind: "state", message: "scan fixtures: waiting" });
+    snapshot.agents = snapshot.agents.filter((/** @type {any} */ agent) => !ended.includes(agent.row_id));
+    // The demo dates its events anew on each pass.
+    snapshot.captured_at_ms += later;
+    for (const event of snapshot.events) event.at_ms += later;
   });
+  const leads = () => at.events.children.map((line) => line.children[2]?.children[0]).map((part) => (part?.tag === "button" ? [part.dataset["row"], part.attributes["tabindex"]] : null));
+  const [scout, explorer] = ["claude-ttam-ui-scout", "codex-work-api-explorer"];
   show(START_MS);
-  const [gone, next] = at.events.children;
-  assert.equal(gone?.textContent, "  3m ▲ Antigravity · gemini-4-flash · Review the cache eviction started");
-  assert.equal(next?.textContent, "  4m ▲ Claude · haiku-5.5·low · scan fixtures started");
-  const leads = at.events.children.map((line) => line.children[2]?.children[0]).map((part) => (part?.tag === "button" ? [part.dataset["row"], part.attributes["tabindex"]] : null));
-  assert.deepEqual(leads.slice(0, 3), [null, ["claude-ttam-ui-scout", "0"], ["codex-work-api-explorer", "-1"]]);
-  // Draft the tile format notes, which ended.
-  assert.equal(leads[4], null);
+  const lines = [...at.events.children];
+  assert.deepEqual(lines.slice(0, 3).map((line) => line.textContent), [
+    "  3m ▲ Antigravity · gemini-4-flash · Review the cache eviction started",
+    "  4m ▲ Claude · haiku-5.5·low · scan fixtures started",
+    "  4m ◆ Claude · haiku-5.5·low · scan fixtures waiting",
+  ]);
+  assert.deepEqual(leads().slice(0, 4), [null, [scout, "0"], [scout, "-1"], [explorer, "-1"]]);
+  // The one after it is of a session that ended before this.
+  assert.equal(leads()[5], null);
+  later = 2500;
+  show(START_MS + later, 2);
+  assert.deepEqual(at.events.children, lines);
+  ended.push(scout);
+  show(START_MS + later, 3);
+  assert.deepEqual(leads().slice(0, 4), [null, null, null, [explorer, "0"]]);
 });
 
 test("Tab stops at the first line of TIMELINE that leads to a session", () => {

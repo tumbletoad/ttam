@@ -893,7 +893,7 @@ export function createDom(doc, at) {
           ? [{ key: "empty", said: JSON.stringify(shownEvents.empty), make: () => holding("li", "event empty", [/** @type {Seg} */ (shownEvents.empty)]) }]
           : shownEvents.lines.map((line) => ({
               key: line.key,
-              said: JSON.stringify([line.segs, line === firstLed]),
+              said: JSON.stringify([line, line === firstLed]),
               make: () => {
                 const [when, mark, ...what] = line.segs;
                 const node = element("li", "event");
