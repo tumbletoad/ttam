@@ -126,7 +126,7 @@ pub(super) fn draw_footer(
         }
         let other = match state.panel {
             Panel::Resources(order) => Some(order.other().label()),
-            Panel::Projects(order) => Some(order.other().label()),
+            Panel::Projects(order) => Some(order.next().label()),
             _ => None,
         };
         if let Some(other) = other {

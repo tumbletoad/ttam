@@ -788,7 +788,11 @@ impl UiState {
                         Panel::Events => Panel::Pauses,
                         Panel::Pauses => Panel::Events,
                         Panel::Resources(order) => Panel::Resources(order.other()),
-                        Panel::Projects(order) => Panel::Projects(order.other()),
+                        Panel::Projects(order) => {
+                            let back = key.code == KeyCode::BackTab
+                                || key.modifiers.contains(KeyModifiers::SHIFT);
+                            Panel::Projects(if back { order.previous() } else { order.next() })
+                        }
                         _ => return InputResult::Ignored,
                     });
                 }

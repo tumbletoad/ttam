@@ -137,7 +137,7 @@ pub(super) fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("Enter", "full details for the selected session. End shows its last hour".into()),
         Pair("← →", "in full DETAILS, compare the previous or next matching session".into()),
         Pair("R", "hosts and helpers by CPU. Tab for memory. R or Esc returns".into()),
-        Pair("P", "projects: how long the sessions of each worked and waited in the last hour. Tab for the tokens they wrote".into()),
+        Pair("P", "projects by work in the last hour. Tab for output, Shift+Tab for time waiting for you".into()),
         Pair("p", "show or hide PLAN, the account usage".into()),
         Pair("e", "show or hide EVENTS".into()),
         Pair("h", "show or hide HELPERS, the helper processes".into()),
