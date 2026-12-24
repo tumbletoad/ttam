@@ -734,6 +734,23 @@ async function filterByKey(tab, dir) {
   });
   const [returned, showing] = await evaluate(tab, stands);
   check(last !== null && visible && returned === last && showing, "the last agent gets the focus back in view");
+
+  // Leave the last row below the fold, with room for the empty message.
+  const fold = await evaluate(tab, "Math.floor(document.activeElement.getBoundingClientRect().top + scrollY)");
+  await resize(tab, 320, fold);
+  await evaluate(tab, "window.scrollTo(0, 0)");
+  const [away, inView] = await evaluate(tab, stands);
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    const fits = await evaluate(tab, 'document.activeElement.matches("#agents > .empty") && scrollY === 0');
+    check(away === last && !inView && fits && (await evaluate(tab, stands))[1], "the empty message fits where the last row did not");
+  });
+  check((await evaluate(tab, FOCUSED)) === last && (await evaluate(tab, "scrollY")) === 0, "the last row returns without pulling a reader away from the top");
+
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    await evaluate(tab, 'document.getElementById("help-head").focus({ preventScroll: true })');
+    await click(tab, "#agents > .empty");
+  });
+  check((await evaluate(tab, FOCUSED)) === null, "clicking the empty message does not focus a returning agent");
   await resize(tab, 1440, 900);
   await onlyMatch();
   await evaluate(tab, `document.getElementById("help-head").focus()`);

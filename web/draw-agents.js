@@ -189,7 +189,6 @@ export function drawAgents({ keeping, element, span, holding, writeProject }, at
         return cell;
       };
       const node = line("empty", "empty", [part("all", empty, make)]);
-      setAttribute(node, "tabindex", "-1");
       children.push(fixed("empty", node));
     }
     rows = next;

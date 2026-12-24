@@ -97,9 +97,10 @@ const filter = /** @type {HTMLInputElement} */ (element("filter"));
 const filterFound = element("filter-found");
 const filterClear = button("filter-clear");
 const detailsPane = element("details-pane");
-// A disappearing list can hand the keys to the filter while the reader is
-// elsewhere. The filter can come into view by itself as the page shrinks.
+// When a line outside the window goes away, its replacement can fit just
+// because the page shrank. The reader is still elsewhere.
 let parkedFilter = false;
+let parkedMessage = false;
 
 /** @type {View | null} */
 let held = null;
@@ -140,13 +141,13 @@ function render() {
   const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("#events-pane, .pane[tabindex]") ?? null];
   const listed = buttonsOf(list);
   const onPlan = focus?.classList.contains("b-head");
-  const seen = (kept || list !== null || onPlan || (focus === filter && !parkedFilter)) && inView(focus === list);
+  const seen = (kept || list !== null || onPlan || (focus === filter && !parkedFilter)) && following(focus === list);
   draw.render(text, selection, open);
   drawn = text.pane === null ? null : { view, table: text.pane.table };
   const snapshot = view.line?.snapshot;
   act(view.actions ? end.rows(ending, snapshot?.agents.map((agent) => agent.row_id) ?? [], snapshot?.homes ?? []) : end.withdrawn(ending));
   performance.measure("render", { start: began });
-  if (kept && !onSessions()) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids));
+  if (kept && !onSessions()) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids), seen);
   const lostPlan = onPlan && document.activeElement === document.body && text.plan?.blocks.length === 0;
   let lostList = list?.hasAttribute("hidden") === true;
   if (list !== null && !lostList && focus?.isConnected === false) {
@@ -178,12 +179,18 @@ function onSessions() {
   const focus = document.activeElement;
   return rowOf(focus) !== null || (focus !== null && focus === draw.row(null));
 }
-/** @param {string | null} id */
-function toRow(id) {
+/** @param {string | null} id @param {boolean} [seen] */
+function toRow(id, seen = true) {
   const row = draw.row(id);
-  if (row === null) focusAgain(null);
-  else row.focus({ preventScroll: true });
+  if (row === null) return focusAgain(null);
+  parkedMessage = id === null && !seen;
+  if (id === null) row.tabIndex = -1;
+  row.focus({ preventScroll: true });
 }
+// A click on a message should not take the reader to a session on refresh.
+agents.addEventListener("focusout", ({ target }) => {
+  if (target instanceof HTMLElement && target === draw.row(null) && document.activeElement !== target) target.removeAttribute("tabindex");
+});
 
 /** The agent row an event happened in. @param {EventTarget | null} target */
 function rowOf(target) {
@@ -250,6 +257,11 @@ function focusAgain(was) {
   document.body.removeAttribute("tabindex");
 }
 
+/** @param {boolean} [paneFocused] */
+function following(paneFocused = false) {
+  return (!parkedMessage || document.activeElement !== draw.row(null)) && inView(paneFocused);
+}
+
 /**
  * Is the whole focused line in view? For a pane itself, any visible part
  * counts, since a click can focus a pane taller than the window.
@@ -293,7 +305,7 @@ function opensOnKey(key, name) {
       return;
     }
     if (!details.open) {
-      opened = { focus: onSessions() ? null : document.activeElement, y: scrollY, seen: inView() };
+      opened = { focus: onSessions() ? null : document.activeElement, y: scrollY, seen: following() };
       details.open = true;
       render();
       element(`${name}-head`).focus({ preventScroll: true });
@@ -312,7 +324,7 @@ function opensOnKey(key, name) {
     const before = reading ? opened : null;
     details.open = false;
     if (before === null) return;
-    if (before.focus === null) toRow(tabStop(selection, ids));
+    if (before.focus === null) toRow(tabStop(selection, ids), before.seen);
     else focusAgain(before.focus);
     scrollTo(scrollX, before.y);
     if (before.seen) intoView();
