@@ -990,6 +990,35 @@ async function linesByKey(tab, dir) {
   }, async () => {
     check(Math.abs((await evaluate(tab, title)) - top) <= 1, "a growing TIMELINE keeps its title in place");
   });
+
+  // While HELP is open the line below it may be replaced, removed or hidden.
+  await resize(tab, 320, 640);
+  await evaluate(tab, 'document.getElementById("timeline-head").focus()');
+  await press(tab, "End");
+  const [line, row] = await evaluate(tab, "[document.activeElement.id, document.activeElement.dataset.row]");
+  await press(tab, "?");
+  await rewritten(tab, (s) => s.agents.forEach((/** @type {any} */ a) => (a.name += " anew")), async () => {
+    await press(tab, "Escape");
+    check(row && same(await evaluate(tab, stands), [line, true]), "Escape returns from HELP to a renamed TIMELINE line");
+  });
+  await press(tab, "?");
+  await rewritten(tab, (s) => (s.agents = s.agents.filter((/** @type {any} */ a) => a.row_id !== row)), async () => {
+    await press(tab, "?");
+    check(same(await evaluate(tab, stands), ["timeline-head", true]), "? returns to the TIMELINE title when just that line is gone");
+  });
+  await evaluate(tab, 'document.getElementById("timeline-head").focus()');
+  await press(tab, "?");
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    await press(tab, "Escape");
+    check(same(await evaluate(tab, stands), ["filter", true]), "Escape returns from HELP to the filter when TIMELINE is gone");
+  });
+  await evaluate(tab, 'document.getElementById("timeline-head").focus(); window.scrollTo(0, 0)');
+  await press(tab, "?");
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    await press(tab, "?");
+    check(await evaluate(tab, 'document.activeElement.id === "filter" && scrollY === 0'), "? returns to the reader's place above the missing pane");
+  });
+  await resize(tab, 1440, 900);
   await evaluate(tab, 'document.getElementById("timeline-details").open = false');
 }
 
