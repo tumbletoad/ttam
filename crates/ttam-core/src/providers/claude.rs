@@ -878,7 +878,6 @@ impl ClaudeCollector {
                     agent.failure = Some(failure.kind);
                     // A dialog that you open and close gives `idle` a later date.
                     agent.activity_since_ms = failure.at;
-                    agent.error_id = failure.at.map(|at| at.to_string());
                 }
                 apply_capacity(&mut agent, measured);
             } else {
@@ -9754,7 +9753,6 @@ mod tests {
         let agent = f.collect(collector).agents[0].clone();
         let of_error = agent.failure.map(|_| 3000);
         assert_eq!(agent.activity_since_ms, of_error.or(Some(since_ms)));
-        assert_eq!(agent.error_id, of_error.map(|at: u64| at.to_string()));
         (agent.activity, agent.failure)
     }
 
