@@ -2,7 +2,7 @@
 
 use super::{
     EVENTS_MAX, PRODUCT_NAME, blocks,
-    cards::{coverage_label, event_segs, sorted_events},
+    cards::{coverage_label, event_segs, sorted_diagnostics, sorted_events},
     plan::source_name,
     table::{agent_name_text, model_text},
     text::{
@@ -209,7 +209,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     }
     if !snapshot.diagnostics.is_empty() {
         let _ = writeln!(out, "\nCoverage:");
-        for diagnostic in snapshot.diagnostics.iter().take(ONCE_MAX) {
+        for diagnostic in sorted_diagnostics(snapshot).into_iter().take(ONCE_MAX) {
             let label = coverage_label(diagnostic.severity);
             let _ = writeln!(
                 out,
