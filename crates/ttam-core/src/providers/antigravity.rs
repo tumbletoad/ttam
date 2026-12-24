@@ -12,6 +12,7 @@ mod transcript;
 
 use super::MAX_DIAGNOSTICS;
 use super::database::Unread;
+use super::held::text;
 use super::is_uuid as conversation_id;
 use crate::diagnostics::Diagnostics;
 use crate::model::{
@@ -41,7 +42,6 @@ const COLLECTION_BUDGET: Duration = Duration::from_secs(30);
 /// Transcript bytes read per home and pass.
 const BYTE_BUDGET: u64 = 2 * 1024 * 1024;
 const MAX_RECORD: u64 = 64 * 1024;
-const MAX_TEXT: usize = 128;
 
 /// What TTAM keeps of a home from pass to pass.
 #[derive(Default)]
@@ -531,14 +531,6 @@ fn row_start(
         (Mode::Cli | Mode::AcpWorker, Some(false)) => started,
         _ => None,
     }
-}
-
-fn text(value: &str) -> Option<String> {
-    let value: String = crate::model::clean_text(value.trim())
-        .chars()
-        .take(MAX_TEXT)
-        .collect();
-    (!value.is_empty()).then_some(value)
 }
 
 /// A subagent's record in its parent's `subagents/`.

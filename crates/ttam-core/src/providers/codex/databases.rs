@@ -537,11 +537,12 @@ fn codex_surface(
     source: Option<&str>,
     from: &str,
 ) -> Option<(String, String)> {
-    if let Some(raw) = originator
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(|s| clean_metadata(s.to_owned(), 64))
-    {
+    // What a line leaves out makes no other client.
+    let shown = |value: Option<&str>| {
+        let value = clean_metadata(value?.to_owned(), 64)?;
+        Some(crate::model::line_text(&value).trim().to_owned())
+    };
+    if let Some(raw) = shown(originator) {
         let key: String = raw
             .to_ascii_lowercase()
             .chars()
@@ -557,10 +558,7 @@ fn codex_surface(
         };
         return Some((surface, format!("Codex {from} originator {raw:?}")));
     }
-    let raw = source
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !names_subagent(s) && !s.starts_with('{'))
-        .and_then(|s| clean_metadata(s.to_owned(), 64))?;
+    let raw = shown(source).filter(|s| !names_subagent(s) && !s.starts_with('{'))?;
     if raw.eq_ignore_ascii_case("vscode") {
         return Some((
             "app-server".into(),

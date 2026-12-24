@@ -513,6 +513,28 @@ fn surface_names_the_client_from_the_originator_and_never_guesses_from_vscode() 
         }
     }
 
+    // One of the characters that a line leaves out changes no surface.
+    let marks = ['\u{61c}', '\u{200e}', '\u{200f}'].into_iter();
+    for mark in marks
+        .chain('\u{202a}'..='\u{202e}')
+        .chain('\u{2066}'..='\u{2069}')
+    {
+        let surface = |originator: Option<String>, source: &str| {
+            let source = source.replace('|', &mark.to_string());
+            let found = codex_surface(originator.as_deref(), Some(&source), "thread row");
+            found.map(|(surface, _)| surface)
+        };
+        let marked = |s: &str| Some(s.replace('|', &mark.to_string()));
+        assert_eq!(surface(marked("codex-|tui |"), "|").as_deref(), Some("cli"));
+        for originator in [None, marked(" | ")] {
+            assert_eq!(
+                surface(originator, "vs|code").as_deref(),
+                Some("app-server")
+            );
+        }
+        assert_eq!(surface(None, "|sub|agent"), None);
+    }
+
     // Through the state database, with and without the column.
     let fixture = Fixture::new();
     fixture.thread("session");

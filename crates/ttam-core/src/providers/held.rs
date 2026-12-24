@@ -7,8 +7,8 @@
 //! showing a session, and after [`REDISCOVER_AFTER`] passes with nothing
 //! left to ask about.
 
-use super::is_uuid;
 use super::listing::{Kept, MAX_ENTRIES, Tree};
+use super::{is_uuid, shows};
 use crate::homes::{Looks, PassHomes, listed};
 use crate::model::{
     Agent, Conversation, Diagnostic, Home, Missed, ProcessInfo, ProcessKey, Provider,
@@ -373,7 +373,7 @@ pub(super) fn runs_in(process: &ProcessInfo, home: &Home) -> bool {
 pub(super) fn text(value: &str) -> Option<String> {
     let value = clean_text(value);
     let value: String = value.trim().chars().take(MAX_TEXT).collect();
-    (!value.is_empty()).then_some(value)
+    shows(&value).then_some(value)
 }
 
 /// `None` when the file is missing, larger than [`MAX_META`] or not
@@ -677,6 +677,12 @@ pub(super) mod fixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_of_which_a_line_shows_nothing_is_none() {
+        assert_eq!(text(" \u{200e}\n\u{202e} "), None);
+        assert_eq!(text(" \u{200e}a\nb ").as_deref(), Some("\u{200e}a b"));
+    }
 
     #[test]
     fn a_sign_that_could_not_be_looked_for_is_not_taken_for_an_absent_one() {

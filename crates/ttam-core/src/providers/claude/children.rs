@@ -10,6 +10,7 @@ use super::rows::{apply_capacity, apply_transcript, child_agent, transcript_acti
 use super::stream::{ConsumedTail, ReadPlan, StartEvent, StreamKind};
 use super::{Candidate, ClaudeCollector, Root, Scalar, safe_id, warn};
 use crate::model::{Activity, Home, Provider, ProviderResult, RowKind, Verdict, VerdictStatus};
+use crate::providers::shows;
 use serde::Deserialize;
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{OsStr, OsString};
@@ -392,10 +393,10 @@ impl ClaudeCollector {
         );
         self.bind_child_output(&transcript, &agent);
         agent.agent_type = meta.agent_type;
-        agent.name = meta
-            .description
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| agent.agent_type.clone())
+        agent.name = [meta.description, agent.agent_type.clone()]
+            .into_iter()
+            .flatten()
+            .find(|s| shows(s))
             .unwrap_or_else(|| format!("Agent {id}"));
         agent.model = meta.model;
         agent.effort = meta.effort;
@@ -1114,7 +1115,9 @@ impl ClaudeCollector {
             },
         );
         self.bind_child_output(&transcript, &agent);
-        agent.name = label.unwrap_or_else(|| format!("Workflow agent {id}"));
+        agent.name = label
+            .filter(|s| shows(s))
+            .unwrap_or_else(|| format!("Workflow agent {id}"));
         if let Some(summary) = summary {
             agent.model = progress
                 .and_then(|p| p.model.clone())
