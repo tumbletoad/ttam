@@ -1133,7 +1133,9 @@ fn a_row_calls_once_for_each_question_and_error() {
         (31, vec![(0, Failed, Some(30))], 1, "an error after it"),
         (32, vec![(1, Idle, None)], 0, "ended"),
         (33, vec![(0, Failed, Some(30))], 1, "a new one that failed"),
-        (34, vec![(2, Failed, Some(33))], 0, "a subagent that failed"),
+        (34, vec![(0, Failed, Some(19))], 0, "an older error again"),
+        (35, vec![(2, Failed, Some(33))], 0, "a subagent that failed"),
+        (36, vec![(2, Waiting, None)], 1, "a subagent that asks"),
         (
             90_000,
             vec![(3, Failed, Some(2))],
