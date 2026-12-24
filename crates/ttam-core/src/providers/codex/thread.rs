@@ -43,7 +43,7 @@ impl<'a> Pass<'a> {
             .state
             .and_then(|path| read_state(&path, &ids, deadline, &mut diagnostics).ok_or(UNREAD));
         if files.history == Err(databases::NOT_FOUND) {
-            diagnostics.info("history-absent", "TTAM cannot tell if sessions are working: this Codex home has no database of turns.");
+            diagnostics.info("history-absent", "TTAM cannot tell if sessions are working: it found no database of turns in this Codex home.");
         }
         let history = files
             .history
@@ -154,7 +154,7 @@ impl<'a> Pass<'a> {
             false => "TTAM could not look up its latest turn",
         });
         let rollout = path.as_deref().ok_or(match looked_up {
-            true => "no rollout is recorded for it",
+            true => "the database of its home names no rollout of it",
             false => "TTAM could not look up its rollout",
         });
         thread.context = Some(self.tail(thread, turn, rollout));
@@ -186,10 +186,10 @@ impl<'a> Pass<'a> {
     ) -> Result<Tail, String> {
         let turn = turn?;
         let Some(started) = turn.started else {
-            return Err("its latest turn has no start time".into());
+            return Err("TTAM found no start time of its latest turn".into());
         };
         let Some(turn_id) = turn.turn_id else {
-            return Err("its latest turn has no ID".into());
+            return Err("TTAM found no ID of its latest turn".into());
         };
         let telemetry = self.rollout(thread, path?)?;
         Ok(Tail {
@@ -332,8 +332,8 @@ impl Tail {
             {
                 Ok(current_reading(self.usage, self.started))
             }
-            Some(_) => Err("its latest turn changed while its rollout was read".into()),
-            None => Err("its latest turn could not be read again after its rollout".into()),
+            Some(_) => Err("its latest turn changed during this scan".into()),
+            None => Err("TTAM could not read its latest turn again after its rollout".into()),
         }
     }
 }
@@ -354,7 +354,7 @@ fn current_reading(mut usage: Usage, started: u64) -> (Usage, Option<String>) {
     let unknown = match usage.context_observed_at_ms {
         None => Some("what TTAM read of its rollout has no dated context size"),
         Some(at) if at < started => {
-            Some("its rollout has no context size from its latest turn yet")
+            Some("what TTAM read of its rollout has no context size from its latest turn yet")
         }
         Some(_) => None,
     };

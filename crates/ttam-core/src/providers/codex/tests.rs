@@ -159,7 +159,7 @@ fn stale_in_progress_rows_and_open_spawn_edges_create_no_agents() {
         result.agents[0]
             .notes
             .iter()
-            .any(|n| n.contains("not among the live sessions"))
+            .any(|n| n.contains("shows no row for its parent"))
     );
 }
 
@@ -682,7 +682,7 @@ fn ownership_requires_exact_process_creation_identity() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("the process that held it was gone"))
+            .any(|d| d.message.contains("did not find the process"))
     );
 }
 
@@ -781,7 +781,7 @@ fn caps_live_rows_and_deduplicates_coverage_diagnostics() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("More than 256 live Codex sessions"))
+            .any(|d| d.message.contains("shows at most 256 of a home"))
     );
 }
 

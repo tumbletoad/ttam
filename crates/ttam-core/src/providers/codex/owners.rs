@@ -31,21 +31,21 @@ pub(super) fn admit<'a>(
             _ if !valid_session_id(session) => {
                 diagnostics.warn(
                     "owner-id",
-                    "A Codex session with an invalid ID was left out.",
+                    "A Codex session can be missing: a record of it has an invalid ID.",
                 );
                 "invalid Codex session identity"
             }
             None => {
                 diagnostics.warn(
                     "owner-process",
-                    "A Codex session was left out: the process that held it was gone before TTAM read it.",
+                    "A Codex session can be missing: TTAM did not find the process that is recorded as holding it.",
                 );
                 "owner no longer matches a live process creation identity"
             }
             Some(_) if shown_by.contains_key(session) => {
                 diagnostics.info(
                     "duplicate-owner",
-                    "A Codex session was found more than once. It shows once.",
+                    "TTAM found more than one record of who holds a Codex session. The session shows once.",
                 );
                 "duplicate ownership observation; the session is shown through its first owner"
             }
@@ -53,7 +53,7 @@ pub(super) fn admit<'a>(
                 diagnostics.warn(
                     "session-cap",
                     format!(
-                        "More than {MAX_SESSIONS} live Codex sessions; the others are not shown."
+                        "Codex sessions are missing: TTAM shows at most {MAX_SESSIONS} of a home, and more are live."
                     ),
                 );
                 verdicts.push(verdict(
@@ -74,7 +74,7 @@ pub(super) fn admit<'a>(
     let unchecked = if owners.len() > MAX_HOME_ENTRIES {
         diagnostics.warn(
             "owner-cap",
-            format!("More than {MAX_HOME_ENTRIES} live Codex sessions were found; the others were not looked at."),
+            format!("Codex sessions can be missing: TTAM found more than {MAX_HOME_ENTRIES} records of who holds them, and did not look at the others."),
         );
         crate::platform::codex_candidates(processes).collect()
     } else {

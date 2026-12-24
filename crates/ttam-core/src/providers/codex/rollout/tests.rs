@@ -570,19 +570,26 @@ fn rollout_is_read_once_per_change_and_reverified_when_replaced() {
     )
     .unwrap();
     let mut budget = ROLLOUT_BYTE_BUDGET;
-    assert_eq!(read(&mut budget), Err("the rollout is of another session"));
-    // A session_meta line beyond the bounded header stays unknown.
-    let oversized = format!(
-        "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{ROOT}\",\"session_id\":\"{ROOT}\",\"base_instructions\":{{\"text\":\"{}\"}}}}}}\n{}",
-        "x".repeat(MAX_ROLLOUT_HEADER),
-        token_line("2026-11-11T06:10:20.000Z", 43000, 1700)
-    );
-    fs::write(&path, oversized).unwrap();
-    let mut budget = ROLLOUT_BYTE_BUDGET;
     assert_eq!(
         read(&mut budget),
-        Err("the start of the rollout does not say which session it is of")
+        Err("the rollout recorded for it names another session")
     );
+    // Which session it is of is unknown where the header names none, and
+    // where the name is beyond what is read of it.
+    let long = "x".repeat(MAX_ROLLOUT_HEADER);
+    for payload in [
+        "{}".to_owned(),
+        format!("{{\"id\":\"{ROOT}\",\"base_instructions\":{{\"text\":\"{long}\"}}}}"),
+    ] {
+        let line = token_line("2026-11-11T06:10:20.000Z", 43000, 1700);
+        let text = format!("{{\"type\":\"session_meta\",\"payload\":{payload}}}\n{line}");
+        fs::write(&path, text).unwrap();
+        let mut budget = ROLLOUT_BYTE_BUDGET;
+        assert_eq!(
+            read(&mut budget),
+            Err("TTAM could not read from the start of its rollout which session that is of")
+        );
+    }
 }
 
 /// A record that is still written is read once it is whole. One that is too
@@ -699,7 +706,10 @@ fn a_rollout_that_got_shorter_is_verified_again() {
         let mut other = session.replace("\"session\"", "\"another\"");
         other.push_str(&line[..line.len() - 2]);
         fs::write(&path, other).unwrap();
-        assert_eq!(read(later), Err("the rollout is of another session"));
+        assert_eq!(
+            read(later),
+            Err("the rollout recorded for it names another session")
+        );
     }
 }
 

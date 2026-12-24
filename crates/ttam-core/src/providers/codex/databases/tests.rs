@@ -271,7 +271,7 @@ fn unsupported_schema_still_keeps_live_identity_and_available_metadata() {
         [
             "Sessions can lack some details: the database of this Codex home does not have them all.",
             "A subagent can show on its own: TTAM cannot look up in the database of this Codex home which session started it.",
-            "How long a session has been in its state, and its context, can be unknown: the database of this Codex home does not say when turns start or end.",
+            "How long a session has been in its state, and its context, can be unknown: the database of this Codex home does not have all times of a turn.",
             "Sessions can lack a state and context: TTAM cannot look up turns in the database of this Codex home.",
             "Sessions lack a latest tool: TTAM cannot look up tool calls in the database of this Codex home.",
             "The context of a Codex session is unknown: TTAM could not look up its latest turn.",
@@ -304,7 +304,7 @@ fn a_note_says_why_the_context_of_a_session_is_unknown() {
     };
     why("Codex has no turn of it on record");
     fixture.turn("session", 1, "completed");
-    why("no rollout is recorded for it");
+    why("the database of its home names no rollout of it");
     unreadable(&fixture.state);
     why("TTAM could not look up its rollout");
     unreadable(&fixture.history);
@@ -705,7 +705,7 @@ fn a_turn_that_starts_before_the_recheck_leaves_only_its_thread_unknown() {
         changed
             .notes
             .iter()
-            .any(|n| n.contains("its latest turn changed while its rollout was read")),
+            .any(|n| n.contains("its latest turn changed during this scan")),
         "{:?}",
         changed.notes
     );
@@ -731,7 +731,7 @@ fn a_recheck_that_gives_no_answer_leaves_every_thread_unknown() {
             agent
                 .notes
                 .iter()
-                .any(|n| n.contains("its latest turn could not be read again after its rollout")),
+                .any(|n| n.contains("could not read its latest turn again after its rollout")),
             "{:?}",
             agent.notes
         );

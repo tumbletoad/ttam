@@ -659,7 +659,7 @@ impl<'a> HistoryDatabase<'a> {
             {
                 diagnostics.info(
                     "turn-columns",
-                    "How long a session has been in its state, and its context, can be unknown: the database of this Codex home does not say when turns start or end.",
+                    "How long a session has been in its state, and its context, can be unknown: the database of this Codex home does not have all times of a turn.",
                 );
             }
             indexed(conn, &sql).then_some(sql)

@@ -71,22 +71,24 @@ pub(super) fn link(threads: &mut [Thread], diagnostics: &mut Diagnostics) -> Unl
                     || has_cycle(session, &parents) =>
             {
                 agent.notes.push(
-                    "The parent that Codex names for it cannot be right, so it shows without one."
+                    "TTAM could not verify the parent that Codex names for it, so it shows without one."
                         .into(),
                 );
                 diagnostics.warn(
                     "parent-cycle",
-                    "A session shows without its parent: the one that Codex names cannot be right.",
+                    "A session shows without its parent: TTAM could not verify the one that Codex names.",
                 );
                 unlinked.unobserved.push(agent.id.clone());
             }
-            Parent::Of(parent) => match rows.get(parent.as_str()) {
-                Some(row) => agent.parent_id = Some(row.clone()),
-                None => {
-                    agent.notes.push("Its parent is not among the live sessions of this home, so it shows without one.".into());
-                    unlinked.unobserved.push(agent.id.clone());
+            Parent::Of(parent) => {
+                match rows.get(parent.as_str()) {
+                    Some(row) => agent.parent_id = Some(row.clone()),
+                    None => {
+                        agent.notes.push("TTAM shows no row for its parent in this home, so it shows without one.".into());
+                        unlinked.unobserved.push(agent.id.clone());
+                    }
                 }
-            },
+            }
         }
     }
     unlinked

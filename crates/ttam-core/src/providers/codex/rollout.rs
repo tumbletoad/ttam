@@ -270,14 +270,14 @@ pub(super) fn read_rollout(
         // Reject devices, pipes and directories before opening a path supplied
         // by ownership discovery. Only regular metadata files are eligible.
         if !fs::metadata(path)?.is_file() {
-            return Ok(Err("the rollout path is not a regular file"));
+            return Ok(Err("TTAM found no file to read at the path of its rollout"));
         }
         let mut file = File::open(path)?;
         // Handle metadata: a path query can report a stale size on Windows
         // while the writer keeps the file open.
         let metadata = file.metadata()?;
         if !metadata.is_file() {
-            return Ok(Err("the rollout path is not a regular file"));
+            return Ok(Err("TTAM found no file to read at the path of its rollout"));
         }
         let length = metadata.len();
         let identity = file_identity(&metadata);
@@ -359,21 +359,21 @@ fn read_header(
                 .filter(|record| record.kind == "session_meta")
                 .map(|record| record.payload)
         });
-    let Some(identity) = identity else {
+    let Some(session) = identity.and_then(|identity| identity.thread()) else {
         diagnostics.warn(
             "rollout-identity",
-            "The start of a Codex rollout does not say which session it is of, so TTAM did not use it.",
+            "TTAM did not use a Codex rollout: it could not read from its start which session it is of.",
         );
         return Ok(Err(
-            "the start of the rollout does not say which session it is of",
+            "TTAM could not read from the start of its rollout which session that is of",
         ));
     };
-    if identity.thread().as_deref() != Some(id) {
+    if session != id {
         diagnostics.warn(
             "rollout-mismatch",
-            "A Codex rollout is of another session than expected, so TTAM did not use it.",
+            "TTAM did not use a Codex rollout: it names another session than the one it was recorded for.",
         );
-        return Ok(Err("the rollout is of another session"));
+        return Ok(Err("the rollout recorded for it names another session"));
     }
     Ok(Ok(()))
 }

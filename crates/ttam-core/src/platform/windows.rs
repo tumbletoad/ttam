@@ -1084,7 +1084,7 @@ pub(super) fn codex_owners(
         result.diagnostics.push(Diagnostic::warning(
             "codex ownership",
             format!(
-                "Codex sessions can be missing: Windows did not say who holds {} of them ({failure}).",
+                "Codex sessions can be missing: {} checks of which process holds a writer lock failed ({failure}).",
                 found.failed
             ),
         ));
