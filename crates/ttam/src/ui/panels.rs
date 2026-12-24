@@ -1,10 +1,10 @@
 //! The panels that show one thing in full over the table, and how they scroll.
 
 use super::{
-    EVENTS_MAX, ViewContext,
-    cards::{coverage_detail_lines, coverage_title, event_lines},
+    ViewContext,
+    cards::{coverage_detail_lines, coverage_title},
     dashboard::{bottom_note, card_block, card_inner, card_title, compact_layout, panel_body},
-    details, pauses,
+    details, events, pauses,
     plan::usage_detail_lines,
     projects, resources,
     session::{header_rows, panel_split},
@@ -81,16 +81,18 @@ impl Picker {
         &mut self,
         view: &View<'_>,
         size: Option<Size>,
-        summary: bool,
+        headers: usize,
         n: usize,
         picked: Option<usize>,
         step: Scroll,
     ) -> usize {
         let height = size.map_or(1, |size| {
             let body = panel_body(Rect::new(0, 0, size.width, size.height));
-            let (_, panel) = panel_split(body, view, compact_layout(size), n + 1, summary);
+            // Above the column names there can be a summary.
+            let lines = n + headers.min(1);
+            let (_, panel) = panel_split(body, view, compact_layout(size), lines, headers > 1);
             let content = panel_rects(panel).1;
-            (usize::from(content.height) - header_rows(content, 1 + usize::from(summary))).max(1)
+            (usize::from(content.height) - header_rows(content, headers)).max(1)
         });
         let win = self.window(n, height, picked);
         let next = match step {
@@ -287,14 +289,7 @@ pub(super) fn draw_panel(
     let (title, lines) = match state.panel {
         Panel::None => return,
         Panel::Details => return details::draw(buf, body, view, state, ctx),
-        Panel::Events => {
-            let count = view.s.events.len().min(EVENTS_MAX);
-            let width = usize::from(panel_table_width(body.width));
-            (
-                ScrollTitle::History(pauses::Heading::Events(count)),
-                event_lines(view, at_ms, width, t, state.layout.spacing.into()),
-            )
-        }
+        Panel::Events => return events::draw(buf, body, view, state, ctx, compact),
         Panel::Pauses => {
             return pauses::List::of(view).draw(buf, body, view, state, ctx, compact);
         }

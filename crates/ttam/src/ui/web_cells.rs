@@ -500,7 +500,10 @@ fn paused() -> Snapshot {
             since_ms: NOW - ago,
         };
         agent.timeline = states.iter().map(stretch).collect();
-        agent.activity = agent.timeline.last().map_or(Unknown, |last| last.activity);
+        put(
+            agent,
+            agent.timeline.last().map_or(Unknown, |last| last.activity),
+        );
     }
     s.agents[0].usage.output_last_hour = Some(1);
     s.agents[0].usage.output_counted_since_ms = None;
@@ -599,7 +602,8 @@ fn worked() -> Snapshot {
         agent.parent_id = None;
         agent.timeline = states.iter().map(stretch).collect();
         let last = agent.timeline.last().unwrap();
-        (agent.activity, agent.activity_since_ms) = (last.activity, Some(last.since_ms));
+        agent.activity_since_ms = Some(last.since_ms);
+        put(agent, last.activity);
         agent.usage.output_last_hour = wrote.map(|(tokens, _)| tokens);
         agent.usage.output_counted_since_ms = wrote.map(|(_, minutes)| ago(minutes));
     }
@@ -696,13 +700,13 @@ fn hosts() -> Snapshot {
     for (host, states) in s.resources.iter().zip(hosts) {
         for (&(activity, ago), agent) in states.iter().zip(&mut agents) {
             agent.owner = host.owner;
-            agent.activity = activity;
+            put(agent, activity);
             agent.activity_since_ms = ago.map(|ago| NOW - ago);
             agent.started_at_ms = Some(NOW - 48 * HOUR);
         }
     }
     child.owner = s.agents.last().unwrap().owner;
-    child.activity = Idle;
+    put(&mut child, Idle);
     s.agents.insert(0, child);
     let rates = [Some(312.5), Some(0.03), Some(2.5), Some(2.5), None];
     for (host, rate) in s.resources.iter_mut().zip(rates) {
@@ -791,6 +795,14 @@ fn agent<'a>(s: &'a mut Snapshot, id: &str) -> &'a mut Agent {
         .iter_mut()
         .find(|agent| agent.id == id)
         .unwrap_or_else(|| panic!("no demo row {id}"))
+}
+
+/// Puts a demo row in another state, without what its old one asked or met.
+fn put(agent: &mut Agent, activity: Activity) {
+    if agent.activity != activity {
+        (agent.waiting_for, agent.failure) = (None, None);
+    }
+    agent.activity = activity;
 }
 
 /// The demo while no CPU rate is known, with every other value a cell can
@@ -2263,6 +2275,12 @@ fn fixture() -> String {
     for (name, mut snapshot) in snapshots() {
         // Several cases change the demo's owners or liveness.
         ttam_core::kill::list_actions(&mut snapshot, &[]);
+        for agent in &snapshot.agents {
+            let state = agent.activity;
+            let asks = agent.waiting_for.is_none() || state == Activity::Waiting;
+            let failed = agent.failure.is_none() || state == Activity::Failed;
+            assert!(asks && failed, "{name}: {} is {state:?}", agent.id);
+        }
         named.insert(name.into(), patched(name, &snapshot));
         by_name.insert(name, snapshot);
     }

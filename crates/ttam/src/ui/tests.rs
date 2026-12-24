@@ -99,6 +99,7 @@ fn demo_without_waits() -> Snapshot {
     for agent in &mut s.agents {
         if agent.activity == Activity::Waiting {
             agent.activity = Activity::Idle;
+            agent.waiting_for = None;
         }
     }
     s
