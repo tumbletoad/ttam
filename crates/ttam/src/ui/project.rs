@@ -47,7 +47,14 @@ struct Folder {
 pub(super) fn paths(agent: &Agent, ctx: &ViewContext) -> Option<[String; 2]> {
     let own = agent.project.as_deref()?;
     let named = project_of(agent)?;
-    Some([named, own].map(|path| short_path(path, ctx.home.as_deref(), usize::MAX)))
+    let short = |path| short_path(path, ctx.home.as_deref(), usize::MAX);
+    let path = short(named);
+    let folder = if own == named {
+        path.clone()
+    } else {
+        short(own)
+    };
+    Some([path, folder])
 }
 
 impl Folders {
@@ -69,13 +76,19 @@ impl Folders {
         self.alone(&short_path(path, ctx.home.as_deref(), usize::MAX), width)
     }
 
-    fn put(&mut self, paths: [String; 2], branch: Option<&str>) {
+    /// Adds a row by its already shortened [`paths`].
+    pub(super) fn put(&mut self, paths: [String; 2], branch: Option<&str>) {
         let branch = branch.map(clean);
-        for (path, named) in paths.iter().zip([true, false]) {
+        let mut insert = |path: &str, named| {
             let folder = self.all.entry(from_end(path)).or_default();
             folder.path = plain(path);
             folder.named |= named;
             folder.branches.extend(branch.clone());
+        };
+        let [named, own] = &paths;
+        insert(named, true);
+        if own != named {
+            insert(own, false);
         }
         self.rows.extend(branch.map(|branch| (paths, branch)));
     }
@@ -111,12 +124,18 @@ impl Folders {
         let Some(branch) = branch.map(clean) else {
             return (self.alone(named, width), None);
         };
-        let folder = self.all.get(&from_end(named));
-        let several = folder.is_some_and(|folder| folder.branches.len() > 1);
-        let path = if several { own } else { named };
-        let mut both = [named, path].into_iter();
-        let both = both.find_map(|path| self.both(path, &branch, width));
-        both.unwrap_or_else(|| (self.alone(path, width.saturating_sub(2)), Some("…".into())))
+        if let Some(both) = self.both(named, &branch, width) {
+            return both;
+        }
+        let several = |folder: &Folder| folder.branches.len() > 1;
+        let mut path = named;
+        if own != named && self.all.get(&from_end(named)).is_some_and(several) {
+            if let Some(both) = self.both(own, &branch, width) {
+                return both;
+            }
+            path = own;
+        }
+        (self.alone(path, width.saturating_sub(2)), Some("…".into()))
     }
 
     /// A folder and its branch. Where the whole path does not fit beside the
@@ -137,18 +156,21 @@ impl Folders {
     /// The fewest cells in which each branch reads as it does in `width`.
     pub(super) fn least(&self, width: usize) -> usize {
         let said = |width| {
-            let rows = self.rows.iter().map(|(paths, branch)| {
+            self.rows.iter().map(move |(paths, branch)| {
                 let paths = paths.each_ref().map(String::as_str);
                 self.text(paths, Some(branch), width)
-            });
-            rows.collect::<Vec<_>>()
+            })
         };
-        let all = said(width);
+        let all: Vec<_> = said(width).collect();
         let cells = |(folder, branch): &(String, Option<String>)| {
             tw(folder) + branch.as_deref().map_or(0, |branch| 1 + tw(branch))
         };
         let least = all.iter().map(cells).max().unwrap_or(0);
-        if said(least) == all { least } else { width }
+        if least == width || said(least).eq(all) {
+            least
+        } else {
+            width
+        }
     }
 
     /// A path that has `room` cells for itself.
@@ -193,8 +215,10 @@ impl Folders {
             let mut others = folder.iter().flat_map(|folder| &folder.branches);
             others.any(|other| other != branch && reads_as(other, cut))
         };
-        let [middle, start] = cuts(branch, width);
-        [last, middle, start].into_iter().find(|cut| !shared(cut))
+        if !shared(&last) {
+            return Some(last);
+        }
+        cuts(branch, width).into_iter().find(|cut| !shared(cut))
     }
 
     /// Whether what is shown of the folder of this key must not fit another.
