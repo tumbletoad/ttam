@@ -213,7 +213,7 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
             Row::Gap => unreachable!("the view has no gaps"),
         })
         .collect();
-    json!({
+    let mut result = json!({
         "name": case.name,
         "snapshot": case.snapshot,
         "now_ms": case.at_ms,
@@ -248,16 +248,28 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
         },
         "pauses": pauses_value(&view, &ctx),
         "projects": {
-            "worked": list_value(projects::whole(&view, projects::Order::Worked, &ctx), t),
-            "wrote": list_value(projects::whole(&view, projects::Order::Wrote, &ctx), t),
-            "waited": list_value(projects::whole(&view, projects::Order::Waited, &ctx), t),
+            "worked": list_value(projects::whole(&view, projects::Order::Worked, &ctx,None), t),
+            "wrote": list_value(projects::whole(&view, projects::Order::Wrote, &ctx,None), t),
+            "waited": list_value(projects::whole(&view, projects::Order::Waited, &ctx,None), t),
         },
         "resources": {
             "cpu": list_value(resources::whole(&view, resources::Order::Cpu, &ctx), t),
             "mem": list_value(resources::whole(&view, resources::Order::Memory, &ctx), t),
         },
         "cards": cards_value(snapshot, &ctx, case.at_ms),
-    })
+    });
+    if case.name == "projects" {
+        // Live and ended sessions of one project. Its path has two spellings.
+        let folder = "c:/src/app/";
+        let list = |order| list_value(projects::whole(&view, order, &ctx, Some(folder)), t);
+        result["project_sessions"] = json!({
+            "folder":folder,
+            "worked":list(projects::Order::Worked),
+            "wrote":list(projects::Order::Wrote),
+            "waited":list(projects::Order::Waited),
+        });
+    }
+    result
 }
 
 /// What a group line says of its home's account in the parts the page lays
