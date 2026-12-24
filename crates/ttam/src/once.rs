@@ -288,8 +288,8 @@ fn alike(a: &Verdict, b: &Verdict) -> bool {
 }
 
 /// The candidates of one provider: those shown, then the unknown and the
-/// rejected ones. One that names its home shows that home's label, when the
-/// provider has several `homes`. A decision on a process alone names none.
+/// rejected ones. One with a `home_id` shows that home's label, when the
+/// provider has several `homes`.
 fn write_candidates<'a>(
     out: &mut Lines,
     verdicts: impl Iterator<Item = &'a Verdict>,

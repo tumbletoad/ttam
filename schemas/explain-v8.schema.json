@@ -48,7 +48,7 @@
         "home_id": {
           "type": ["string", "null"],
           "minLength": 1,
-          "description": "The home whose collection made the decision. null for process-level decisions."
+          "description": "The home whose collection made the decision. null when no home's collection made it."
         },
         "subject": { "type": "string", "description": "What was decided on, for example a registration file or a process." },
         "status": { "$ref": "#/$defs/VerdictStatus" },
