@@ -64,7 +64,7 @@ fn w_goes_to_the_next_session_that_waits_or_else_failed() {
     let go = |state: &mut UiState| {
         key(state, &s, KeyCode::Char('w'));
         let line = selected_line(&render(&s, state, 100, 12)).unwrap_or_default();
-        assert!(line.contains("◆ waiting"), "{line}");
+        assert!(line.contains("◆ "), "{line}");
         line
     };
     for name in ["sdk-docs-6f", "dev-72", "Garden planner", "sdk-docs-6f"] {

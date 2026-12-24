@@ -51,7 +51,7 @@ use ttam_core::demo::{FROZEN_NOW_MS as NOW, overflow_at, snapshot_at};
 use ttam_core::model::{
     AccountStatus, AccountUsage, Activity, Agent, Credits, Diagnostic, Event as LifecycleEvent,
     EventKind, Helper, Liveness, PerProvider, ProcessKey, Provider, ResourceUsage, Severity,
-    Snapshot, Usage, UsageWindow, WindowKind,
+    Snapshot, Usage, UsageWindow, WaitingFor, WindowKind,
 };
 use ttam_core::platform::Stop;
 use unicode_segmentation::UnicodeSegmentation;
@@ -99,6 +99,7 @@ fn demo_without_calls() -> Snapshot {
     for agent in &mut s.agents {
         if matches!(agent.activity, Activity::Waiting | Activity::Failed) {
             agent.activity = Activity::Idle;
+            agent.waiting_for = None;
         }
     }
     s

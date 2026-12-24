@@ -241,6 +241,7 @@ impl Pass<'_> {
             activity: Activity::Unknown,
             activity_source: String::new(),
             failure: None,
+            waiting_for: None,
             error_id: None,
             activity_since_ms: None,
             timeline: Vec::new(),

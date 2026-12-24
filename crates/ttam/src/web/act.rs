@@ -380,6 +380,7 @@ mod tests {
             activity_source: "synthetic".into(),
             failure: None,
             error_id: None,
+            waiting_for: None,
             activity_since_ms: None,
             timeline: Vec::new(),
             evidence: "synthetic".into(),

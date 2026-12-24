@@ -96,6 +96,18 @@ test("an error the page does not know is named an error", () => {
   assert.equal(textOf(row, "last").trim(), "50m  error");
 });
 
+test("what a session asks that the page does not know leaves it waiting", () => {
+  const held = line({ captured_at_ms: START_MS }, (snapshot) => {
+    for (const agent of snapshot.agents) {
+      if (agent.row_id === "claude-sdk-docs") agent.waiting_for = "of_a_later_build";
+    }
+  });
+  const pane = present({ state: "live", line: held, setup: setup(), now_ms: START_MS }, UTC).pane;
+  const row = pane?.rows.find((row) => row.kind === "agent" && row.row_id === "claude-sdk-docs");
+  assert.ok(row?.kind === "agent");
+  assert.equal(textOf(row, "state"), "◆ waiting 12m");
+});
+
 test("PROJECT holds a long path whole, under the home as `~`, for the browser to cut at its start", () => {
   const held = line({ captured_at_ms: START_MS }, (snapshot) => {
     for (const agent of snapshot.agents) {

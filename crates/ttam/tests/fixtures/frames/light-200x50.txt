@@ -18,8 +18,8 @@
  │ … quiet                      ├─ general-purpose · Check resize…                              opus-5.5·high       ━━━━━   41k   4%          18m  Bash            25m                                │ 
  │ ⠼ working 10m                └─ Explore · Audit renderer parity                              opus-5.5·high       ━━━━━   64k   6% +3.1k     1s  Read            10m                                │ 
  │ ⠏ working  4m                   └─ scout · scan fixtures                                     haiku-5.5·low       ━━━━━   18k   9% +900      1s  Grep             4m                                │ 
- │ ◆ waiting 12m   SDK          sdk-docs-6f                           reference main            sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright…     45m   ▁▂▂▂▂▁▂  2.1    290M    5520 │ 
- │ ◆ waiting 28m   CLI          dev-72                                ~/Dev                     opus-5.5·high       ↳ shared 3812               —                  30m        ▁▁  0.1    210M    6001 │ 
+ │ ◆ approve 12m   SDK          sdk-docs-6f                           reference main            sonnet-5.5·med      ━━━━━  185k  18% +2.2k    12m  playwright…     45m   ▁▂▂▂▂▁▂  2.1    290M    5520 │ 
+ │ ◆ answer  28m   CLI          dev-72                                ~/Dev                     opus-5.5·high       ↳ shared 3812               —                  30m        ▁▁  0.1    210M    6001 │ 
  │                                                                                                                                                                                                    │ 
  │ ▍CODEX · codex-work   4 sessions · 1 subagent            week  71% 4d     ○ cached 3h00                                                            host · 3 threads     ▁▁▂▁▁  1.2    340M    7700 │ 
  │ ? unknown       app-server   Old migration plan                    ~/Dev/api docs/openapi    gpt-6.1-sol·high              —                1d                 1d1h   ↳ 7700                       │ 
