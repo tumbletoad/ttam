@@ -824,7 +824,10 @@ test("a limit of the account itself has a line of its own, after those of its wi
     snapshot.account_usage[0].status.limited = "credits";
   });
   show(START_MS);
-  assert.deepEqual(at.plan.children.map((block) => block.children.filter((line) => line.className === "b-limit b-own").map(heard)), [["reached account · credits"], [], [], []]);
+  const [limits, ...others] = at.plan.children.map((block) => block.children.filter((line) => line.className.startsWith("b-limit")));
+  assert.deepEqual(limits?.map((line) => line.className), ["b-limit", "b-limit", "b-limit", "b-limit b-own"]);
+  assert.deepEqual(limits?.slice(3).map(heard), ["reached account · credits"]);
+  assert.ok(others.flat().every((line) => line.className === "b-limit"));
 });
 
 test("PLAN without an account says so, and whether live usage is on", () => {

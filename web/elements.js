@@ -75,8 +75,6 @@ export function setHidden(node, hidden) {
   if (node.hidden !== hidden) node.hidden = hidden;
 }
 
-/**
-
 /** @param {readonly Seg[]} segs */
 export const textOf = (segs) => segs.map((seg) => seg[0]).join("");
 /** What PROJECT's title says, whole. @param {readonly Seg[]} segs @param {Own | undefined} own */
