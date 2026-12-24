@@ -21,4 +21,4 @@
  │  10m  ▲  Claude · opus-5.5·high · Audit renderer parity started                                │ 
  │  12m  ◆  Claude · sonnet-5.5·med · sdk-docs-6f waiting                                         │ 
  ╰───────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
-  q quit  ↑↓ select  / filter  Esc clear  p e h c panes  E events  s settings  ? help     C 2 gaps  
+  q quit  ↑↓ select  w failed  / filter  Esc clear  E events  s settings  ? help          C 2 gaps  
