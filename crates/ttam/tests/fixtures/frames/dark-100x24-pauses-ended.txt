@@ -15,8 +15,8 @@
  │  TIME↓ PAUSE           END AGENT               AT SCAN   APP         HOST PID PROJECT          │ 
  │    50m ✗ failed       open Garden planner      failed    Codex           9001 garden main      │ 
  │    32m ◆ waiting   13m ago ▼ Draft the tile f… ended     Antigravity        — ~/Projects/atlas │ 
- │    28m ◆ answer       open dev-72              waiting   Claude          6001 ~/Dev            │ 
- │    12m ◆ approve      open sdk-docs-6f         waiting   Claude          5520 reference main   │ 
+ │    28m ◆ answer       open dev-72              answer    Claude          6001 ~/Dev            │ 
+ │    12m ◆ approve      open sdk-docs-6f         approve   Claude          5520 reference main   │ 
  │     5m ◆ approve   26m ago ttam-ui             working   Claude         41230 ttam …/wide-lay… │ 
  │     5m ◆ answer    47m ago ttam-ui             working   Claude         41230 ttam …/wide-lay… │ 
  │›    2m ‖ suspended     9m? ▼ Draft the tile f… ended     Antigravity        — ~/Projects/atlas │ 

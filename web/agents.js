@@ -499,12 +499,20 @@ function planOf(table, atMs) {
   /** @type {Record<Column, boolean>} */
   const present = { state: true, surface: false, agent: true, project: false, model: false, context: false, last: false, up: false, cpu: false, mem: false, pid: false };
   const context = { meter: false, delta: false };
+  let cpuDigits = 4;
+  /** @param {ResourceUsage | null | undefined} resource */
+  function measureProcess(resource) {
+    present.pid = true;
+    if (!resource) return;
+    present.cpu = present.mem = true;
+    if (resource.cpu_percent !== null) cpuDigits = Math.max(cpuDigits, percent(resource.cpu_percent).length);
+  }
   for (const line of table.lines) {
     if (line.kind === "group") {
       // Shared hosts draw their CPU, memory and PID in the table's own columns.
       for (const host of line.hosts) {
-        present.cpu = present.pid = true;
-        present.mem ||= table.resources.has(keyOf(host));
+        present.cpu = true;
+        measureProcess(table.resources.get(keyOf(host)));
       }
       continue;
     }
@@ -523,17 +531,14 @@ function planOf(table, atMs) {
     present.model ||= agent.model !== null;
     present.up ||= agent.started_at_ms !== null;
     const owned = table.owned(index);
-    if (owned.kind === "own") {
-      present.cpu ||= owned.resource !== null;
-      present.mem ||= owned.resource !== null;
-      present.pid = true;
-    } else if (owned.kind === "hosted") present.cpu = true;
+    if (owned.kind === "own") measureProcess(owned.resource);
     present.project ||= depth === 0 && (agent.project ?? "") !== "";
     present.surface ||= (table.surface[index] ?? "") !== "";
   }
   return {
     columns: COLUMN_ORDER.filter((column) => present[column]),
     context,
+    cpuDigits,
     lastAge: ageCells(lastAges),
     stateAge: stateAges.reduce((cells, ms) => Math.max(cells, shortAge(ms).length), 3),
   };
@@ -599,13 +604,14 @@ export function bars(values, top, role) {
   });
 }
 
-/** A process's CPU cell: its sparkline in seven cells and its percentage. @param {ResourceUsage} r @param {string} provider @returns {Seg[]} */
-function cpuSegs(r, provider) {
+/** Align the last bar and the end of the rate across rows. @param {ResourceUsage} r @param {string} provider @param {number} digits @returns {Seg[]} */
+function cpuSegs(r, provider, digits) {
   const spark = sparkline(r.cpu_history, providerRole(provider));
   /** @type {Seg[]} */
   const segs = spark.length < 7 ? [blank(" ".repeat(7 - spark.length))] : [];
   segs.push(...spark);
-  segs.push(r.cpu_percent === null ? seg(`    —`, "shade") : seg(` ${percent(r.cpu_percent).padStart(4)}`, cpuRole(f32(r.cpu_percent))));
+  const rate = r.cpu_percent === null ? "—" : percent(r.cpu_percent);
+  segs.push(seg(` ${rate.padStart(digits)}`, r.cpu_percent === null ? "shade" : cpuRole(f32(r.cpu_percent))));
   return segs;
 }
 
@@ -737,7 +743,7 @@ function cellOf(table, plan, row, column, at) {
     }
     case "cpu": {
       const owned = table.owned(row.index);
-      if (owned.kind === "own") return right(owned.resource === null ? dash() : cpuSegs(owned.resource, agent.provider));
+      if (owned.kind === "own") return right(owned.resource === null ? dash() : cpuSegs(owned.resource, agent.provider, plan.cpuDigits));
       if (owned.kind === "hosted") return left([seg(`↳ ${owned.host.pid}`, "dim", `as:in process ${owned.host.pid}`)]);
       return left([]);
     }
@@ -772,13 +778,14 @@ export function groupTitle(provider, profile) {
  * @param {Table} table
  * @param {string} provider
  * @param {ProcessKey} host
+ * @param {Plan} plan
  * @returns {HostParts}
  */
-function hostParts(table, provider, host) {
+function hostParts(table, provider, host, plan) {
   const resource = table.resources.get(keyOf(host)) ?? null;
   return {
     label: [seg("host", "dim"), seg(` · ${plural(table.hostRoots.get(keyOf(host)) ?? 0, "thread", "threads")}`, "dim")],
-    cpu: resource === null ? [seg("—", "shade")] : cpuSegs(resource, provider),
+    cpu: resource === null ? [seg("—", "shade")] : cpuSegs(resource, provider, plan.cpuDigits),
     ...(resource === null ? {} : { mem: [seg(bytes(resource.rss_bytes), "soft")] }),
     pid: [seg(String(host.pid), "faint")],
   };
@@ -822,7 +829,7 @@ export function agentsPane(snapshot, setup, atMs, still = false, usages = new Ma
     if (line.kind === "host") {
       // Two homes can share a host: each group draws its own line for it.
       const key = `host ${JSON.stringify([line.home, keyOf(line.host)])}`;
-      return { kind: "host", provider: line.provider, key, ...hostParts(table, line.provider, line.host) };
+      return { kind: "host", provider: line.provider, key, ...hostParts(table, line.provider, line.host, plan) };
     }
     const provider = providerOf(setup.providers, line.provider);
     const title = [...groupTitle(provider, line.profile), blank("   "), seg(plural(line.sessions, "session", "sessions"), "dim")];
@@ -836,7 +843,7 @@ export function agentsPane(snapshot, setup, atMs, still = false, usages = new Ma
       key,
       title,
       ...(usage === undefined ? {} : { usage }),
-      ...(host === undefined ? {} : hostParts(table, line.provider, host)),
+      ...(host === undefined ? {} : hostParts(table, line.provider, host, plan)),
     };
   });
   const labels = setup.providers.map((p) => p.label);

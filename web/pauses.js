@@ -1,6 +1,6 @@
 // PAUSES as the terminal writes it (crates/ttam/src/ui/pauses.rs): each
 // wait, error or suspension in the last hour, including sessions that ended.
-import { PAUSE, SHOWN, matchesWords, projectOf, providerOf, providerRole, requestLabel, shortAge, shownOf, stateOf } from "./agents.js";
+import { PAUSE, SHOWN, matchesWords, projectOf, providerOf, providerRole, requestLabel, shortAge, shownOf, stateLabel, stateOf } from "./agents.js";
 import { cardTitle } from "./cards.js";
 import { clean, plural, seg, shortPath, trim } from "./cells.js";
 import { concurrent, lasted, stretchesOf } from "./timeline.js";
@@ -63,6 +63,13 @@ function endSeg({ shown, to, gap }, end) {
   return gap ? seg(`${when}?`, "dim") : seg(`${when} ago`, "subtle");
 }
 
+/** @param {Agent | null} agent @param {number} end @param {number} quietAfter */
+function atScan(agent, end, quietAfter) {
+  if (agent === null) return seg("ended", "dim");
+  const shown = shownOf(agent, end, quietAfter);
+  return seg(stateLabel(shown, agent), SHOWN[shown].role);
+}
+
 /**
  * PAUSES of the current and ended sessions. `head` sums them
  * up, also while the list is closed and has no rows. It is a line that wraps,
@@ -100,7 +107,6 @@ export function pausesPane(table, setup, open = true) {
     const agent = "owner" in session ? session : null;
     const { glyph, label, role } = SHOWN[pause.shown];
     const kind = pause.shown === "waiting" ? requestLabel(pause.waitingFor) ?? label : label;
-    const now = agent === null ? null : SHOWN[shownOf(agent, end, setup.quiet_after_ms)];
     const { segs: project, own } = session.project !== null && agent !== null
       ? projectOf(table, agent, session.project, setup.home)
       : { segs: [seg(session.project === null ? "—" : shortPath(session.project, setup.home), "soft")] };
@@ -110,7 +116,7 @@ export function pausesPane(table, setup, open = true) {
       kind: [seg(glyph, role, "drawn"), seg(` ${kind}`, role)],
       end: [endSeg(pause, end)],
       agent: [...place, seg(clean(trim(session.name)), "text")],
-      now: [now === null ? seg("ended", "dim") : seg(now.label, now.role)],
+      now: [atScan(agent, end, setup.quiet_after_ms)],
       app: [seg(providerOf(table.providers, session.provider).label, providerRole(session.provider))],
       host: [agent === null ? seg("—", "soft") : seg(String(agent.owner.pid), "subtle")],
       project,
