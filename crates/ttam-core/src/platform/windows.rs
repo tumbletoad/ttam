@@ -958,7 +958,7 @@ fn summarize(answers: Vec<io::Result<Verified>>) -> FileOwners {
             }
             Err(error) => {
                 found.failed += 1;
-                found.failure = Some(os_code(&error));
+                found.failure = Some(os_error_text(&error));
                 Holders::default()
             }
         });
@@ -1125,17 +1125,8 @@ pub(super) fn codex_owners(
 fn query_error(message: &str, error: &io::Error) -> Diagnostic {
     Diagnostic::warning(
         "codex ownership",
-        format!("{message} ({}).", os_code(error)),
+        format!("{message} ({}).", os_error_text(error)),
     )
-}
-
-/// An OS error's code or kind. Paths and command lines stay out of
-/// diagnostics.
-fn os_code(error: &io::Error) -> String {
-    error
-        .raw_os_error()
-        .map(|code| format!("OS code {code}"))
-        .unwrap_or_else(|| format!("{:?}", error.kind()))
 }
 
 #[cfg(test)]

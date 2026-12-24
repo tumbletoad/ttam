@@ -487,9 +487,8 @@ fn local_stamp(at_ms: u64, offset_s: i32) -> String {
     let Ok(at) = time::OffsetDateTime::from_unix_timestamp(seconds) else {
         return "unknown time".into();
     };
-    let month = at.month().to_string();
-    let (day, hour, minute) = (at.day(), at.hour(), at.minute());
-    format!("{} {day} {hour:02}:{minute:02}", &month[..3])
+    let (month, day, hour, minute) = (at.month(), at.day(), at.hour(), at.minute());
+    format!("{month:.3} {day} {hour:02}:{minute:02}")
 }
 
 #[cfg(test)]
