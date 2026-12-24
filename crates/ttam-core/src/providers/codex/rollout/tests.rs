@@ -473,18 +473,13 @@ fn paginated_rollouts_with_thread_and_root_session_ids_supply_native_context() {
         .iter()
         .find(|v| v.session_id.as_deref() == Some(ROOT))
         .unwrap();
-    assert!(
-        shown
-            .details
-            .iter()
-            .any(|d| d.starts_with("context 42500 tokens"))
-    );
-    assert!(
-        shown
-            .details
-            .iter()
-            .any(|d| d.starts_with("capacity 475000"))
-    );
+    for said in [
+        "model synthetic-model",
+        "context 42500 tokens",
+        "capacity 475000",
+    ] {
+        assert!(shown.details.iter().any(|d| d.starts_with(said)), "{said}");
+    }
 }
 
 #[test]
