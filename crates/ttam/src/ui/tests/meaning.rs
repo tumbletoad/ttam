@@ -399,20 +399,23 @@ fn selection_survives_refresh_and_scroll_offset_stays_put() {
     assert!(t.contains("◆ waiting 30s   session-29"), "{t}");
 }
 
-/// The title says who needs you, counted as in the top bar, which keeps
+/// The title says who calls you, counted as in the top bar, which keeps
 /// the counts of a stale snapshot and says that they are stale.
 #[test]
-fn the_title_counts_who_waits_and_who_works() {
+fn the_title_counts_who_waits_who_failed_and_who_works() {
     const SECOND: Duration = Duration::from_secs(1);
     let mut s = demo();
     let now = s.captured_at_ms;
-    assert_eq!(title_text(&s, now, SECOND), "2 waiting · 7 working · TTAM");
+    assert_eq!(
+        title_text(&s, now, SECOND),
+        "2 waiting · 1 failed · 7 working · TTAM"
+    );
     assert_eq!(
         title_text(&s, now + 60_000, SECOND),
-        "stale · 2 waiting · 7 working · TTAM"
+        "stale · 2 waiting · 1 failed · 7 working · TTAM"
     );
     for agent in &mut s.agents {
-        if agent.activity == Activity::Waiting {
+        if matches!(agent.activity, Activity::Waiting | Activity::Failed) {
             agent.activity = Activity::Idle;
         }
     }

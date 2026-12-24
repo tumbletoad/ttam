@@ -346,10 +346,18 @@ impl<'a> View<'a> {
         self.agent_rows - self.parents_only.len()
     }
 
-    /// The selectable rows shown waiting, in the table's order.
-    pub(super) fn waiting(&self) -> impl Iterator<Item = (usize, &'a str)> {
+    /// The state whose rows `w` goes to: those that wait for you, or where
+    /// none does, those that failed.
+    pub(super) fn calling(&self) -> Option<Shown> {
+        [Shown::Waiting, Shown::Failed]
+            .into_iter()
+            .find(|&shown| self.shown_as(shown).next().is_some())
+    }
+
+    /// The selectable rows shown as `shown`, in the table's order.
+    pub(super) fn shown_as(&self, shown: Shown) -> impl Iterator<Item = (usize, &'a str)> {
         self.selectable_agents()
-            .filter(|(_, a)| self.shown[a.index] == Shown::Waiting)
+            .filter(move |(_, a)| self.shown[a.index] == shown)
             .map(|(pos, a)| (pos, self.s.agents[a.index].id.as_str()))
     }
 

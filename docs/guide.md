@@ -30,12 +30,12 @@ The top bar marks old counts with `stale` once the last scan is more than three 
 intervals and more than three seconds old. In very little space it can use `!` instead.
 If a [read stalls](#a-home-that-does-not-answer), `◌` and the wait replace the clock or `stale`.
 
-On Windows the terminal's title counts who waits for you and who works, as the top bar does, so a
-tab or the task bar says it too: `2 waiting · 7 working · TTAM`. While a collection is late the
-title begins with `stale` and counts from the latest snapshot. The title from before comes back when
-TTAM ends. After a forced kill, or in a tab whose SSH connection to a Windows machine was lost, the
-last count stays until the shell or you set another title. On Linux and macOS TTAM leaves the title
-alone, because not every terminal there can bring back the one from before.
+On Windows the terminal's title counts who waits for you, who failed and who works, as the top bar
+does, so a tab or the task bar says it too: `2 waiting · 1 failed · 7 working · TTAM`. While a
+collection is late the title begins with `stale` and counts from the latest snapshot. The title from
+before comes back when TTAM ends. After a forced kill, or in a tab whose SSH connection to a Windows
+machine was lost, the last count stays until the shell or you set another title. On Linux and macOS
+TTAM leaves the title alone, because not every terminal there can bring back the one from before.
 
 ### States
 
@@ -247,10 +247,10 @@ It lists how long the session spent in each state it showed, including short wai
 do not fill a cell. For repeated waits, failed periods or stops it also shows the count, the
 longest one and the length of any still open.
 A wait seen again after a gap counts separately, as it does in `W`. A failed period is a time in
-`failed`, not an error: a question, a stop or a gap divides one, and two errors in a row can share
-one. [EVENTS](#events) tells errors apart. **history** says how
-much of the hour the strip covers when it starts late. That includes time marked **unknown**.
-**wrote** gives the output count and its own time span, even in a narrow window.
+`failed`, not an error: a question, a stop or a gap divides one, and two errors in a row can be one
+period or two. [EVENTS](#events) tells errors apart. **history** says how much of the hour the strip
+covers when it starts late. That includes time marked **unknown**. **wrote** gives the output count
+and its own time span, even in a narrow window.
 
 WROTE, in a window with room for it, is the output tokens of that hour, by the times in the agent
 apps' own records. A row's number includes its subagents, also those that have ended, so the line
@@ -397,7 +397,7 @@ an open confirmation takes the key.
 | Key | Action |
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
-| `w` | select the next session shown waiting |
+| `w` | select the next session shown waiting, or failed where none waits |
 | `W` | [waits, failed periods and stops](#timeline) in the last hour, including waits that overlap |
 | `Enter` | full details of the selected session |
 | `←` `→` | in full DETAILS, move to the previous or next matching session |
@@ -437,14 +437,16 @@ redirected output is one plain snapshot.
 ### Bell
 
 With `bell = true`, in the file or on the [settings page](#settings-page), the live view rings the
-terminal's bell when a session starts to wait for you: once for all that start in the same
-collection, and also for a session that the filter hides. What you notice is the terminal's own
+terminal's bell when a session starts to wait for you or an error ends its turn: once for all in the
+same collection, and also for a session that the filter hides. What you notice is the terminal's own
 choice, such as a sound, a flash or a mark on its tab, and tmux can mark the window.
 
-It rings for a session that TTAM sees start to wait, for a new one that waits when TTAM first sees
-it, and for a second question that the agent app dates later than the first. It is silent for
-sessions that already waited when TTAM started, for Codex, Antigravity and Cursor sessions, which
-record no wait, and in the demo.
+It rings for a session that TTAM sees start to wait or fail, for a new one that does so when TTAM
+first sees it, and for a second question or error that the agent app dates later than the first. It
+is silent for sessions that already waited or had failed when TTAM started, for the old error of a
+session that you resume, for a subagent that failed, and in the demo. Claude Code sessions ring for
+both, Grok sessions for a question and Codex sessions for an error. Antigravity and Cursor sessions
+record neither.
 
 ## Sessions
 
@@ -789,7 +791,7 @@ are errors. Every key is optional; this shows the defaults, and the other keys c
 ```toml
 # interval_seconds = 3  # 0.25 to 60; the default is 3 on Windows and 1 elsewhere
 theme = "auto"          # auto, dark, light or ansi
-bell = false            # true rings the terminal's bell when a session starts to wait for you
+bell = false            # true rings the terminal's bell when a session waits for you or fails
 
 [panes]                # shown at start; AGENTS always shows, DETAILS while a session is selected
 plan = true
@@ -996,10 +998,10 @@ table carries its account's main limit and state where the line has room for it 
 has none, and PLAN above shows it.
 
 Choose a session with the pointer, or with the arrow keys, PgUp, PgDn, Home and End and then Enter
-or Space, to see its DETAILS; `w` chooses the next one shown waiting, and Escape hides DETAILS.
-The filter stands above the sessions, and `/` goes to it. It finds what the live view's filter
-finds. TIMELINE and PAUSES follow it, and the other panes stay about every session. Enter goes on
-to the matches, and Escape clears the filter before it hides DETAILS.
+or Space, to see its DETAILS; `w` chooses the next one shown waiting, or failed where none waits,
+and Escape hides DETAILS. The filter stands above the sessions, and `/` goes to it. It finds what
+the live view's filter finds. TIMELINE and PAUSES follow it, and the other panes stay about every
+session. Enter goes on to the matches, and Escape clears the filter before it hides DETAILS.
 
 A line of EVENTS, TIMELINE or PAUSES leads to its session, even when it is back at work. A click
 shows DETAILS. The arrow keys move between live sessions, and Enter goes to the session's row with

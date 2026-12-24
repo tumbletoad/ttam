@@ -209,8 +209,8 @@ fn general() -> Vec<Def> {
             "bell",
             Kind::Bool,
             |s| SettingValue::Bool(s.bell),
-            "Ring the terminal's bell when a Claude Code or Grok session starts to wait for you. \
-             The terminal decides what that is: a sound, a flash or a mark on its tab.",
+            "Ring the terminal's bell when a session starts to wait for you (Claude Code, Grok) or \
+             fails (Claude Code, Codex). The terminal decides: a sound, a flash or a mark on its tab.",
         )
         .live(|ui, s| ui.bell = s.bell),
     ]
