@@ -198,13 +198,12 @@ pub fn settle(homes: &mut Vec<Home>, pending: &mut Vec<PathBuf>, looks: &mut Loo
 }
 
 /// A coverage note for each of `provider`'s listed homes whose directory is
-/// not there now, so it follows the home as it appears or goes. Its source
-/// names the provider, as two providers may list homes of one label.
+/// not there now, so it follows the home as it appears or goes.
 pub fn absent(provider: Provider, homes: &[Home], looks: &mut Looks) -> Vec<Diagnostic> {
     homes
         .iter()
         .filter_map(|home| {
-            let source = format!("{}:{}", provider.id(), home.label);
+            let source = home.source(provider);
             match looks.presence(&home.path) {
                 Presence::There => None,
                 Presence::Gone => Some(Diagnostic::info(source, "Home directory is not present.")),

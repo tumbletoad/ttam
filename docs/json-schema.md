@@ -471,7 +471,7 @@ at least 200 ms earlier; it can exceed 100 on several cores. It is null while no
 | Field | Type | Meaning |
 |---|---|---|
 | `severity` | `info`, `warning`, `error` | Severity. |
-| `source` | string | Which part of collection reported it. |
+| `source` | string | What it is about: a home, such as `codex:spare`, or something else that TTAM reads, such as `plan usage`. It is for display and not a key. |
 | `message` | string | What is missing or limited. |
 
 ### Event

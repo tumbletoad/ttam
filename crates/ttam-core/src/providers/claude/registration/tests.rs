@@ -826,3 +826,18 @@ fn stale_registrations_and_unidentified_clis_are_explained_not_shown() {
     assert_eq!(process.status, VerdictStatus::Unknown);
     assert_eq!(process.process, Some(f.process.key));
 }
+
+/// Two Claude homes can have the same trouble, so a note names its home.
+#[test]
+fn a_note_names_the_home_it_is_about() {
+    for label in ["claude", "work"] {
+        let mut f = Fixture::new();
+        f.home.label = label.into();
+        register(&f, json!({"pid":"not a number"}));
+        let notes = f.collect(&mut ClaudeCollector::new()).diagnostics;
+        let [note] = &notes[..] else {
+            panic!("{notes:?}");
+        };
+        assert_eq!(note.source, format!("claude:{label}"));
+    }
+}

@@ -488,11 +488,11 @@ fn verify_owners(snapshot: &mut Snapshot, verdicts: &mut [Verdict]) -> HashSet<P
                     continue;
                 }
                 Ok(false) => Diagnostic::info(
-                    "collector",
+                    "TTAM",
                     "A hosting process exited or changed identity during collection.",
                 ),
                 Err(_) => Diagnostic::warning(
-                    "collector",
+                    "TTAM",
                     "A hosting process could not be reverified after reading metadata; its rows \
                      were omitted.",
                 ),
@@ -630,7 +630,7 @@ pub(crate) fn settle_order(snapshot: &mut Snapshot) {
     if snapshot.diagnostics.len() > 128 {
         snapshot.diagnostics.truncate(127);
         snapshot.diagnostics.push(Diagnostic::warning(
-            "collector",
+            "TTAM",
             "Additional coverage diagnostics were omitted.",
         ));
     }
@@ -666,7 +666,7 @@ fn unique_rows(agents: &mut Vec<Agent>, diagnostics: &mut Vec<Diagnostic>) {
     agents.retain(|a| seen.insert(a.id.clone()));
     if agents.len() < before {
         diagnostics.push(Diagnostic::warning(
-            "collector",
+            "TTAM",
             "Rows with a duplicate row ID were omitted.",
         ));
     }
