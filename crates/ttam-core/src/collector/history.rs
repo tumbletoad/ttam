@@ -47,9 +47,8 @@ impl Held {
     /// gone ends, wherever its process may be now.
     fn holds(&self, id: &str, seen: &Seen) -> bool {
         self.rows.contains(id)
-            || self.homes.contains(&seen.conversation.home_id)
-            || (self.processes.contains(&seen.owner)
-                && self.read.contains(&seen.conversation.home_id))
+            || self.homes.contains(&seen.home_id)
+            || (self.processes.contains(&seen.owner) && self.read.contains(&seen.home_id))
     }
 }
 
@@ -73,12 +72,14 @@ struct Seen {
     /// The newest error of the row and the provider's date of it. Without
     /// the ID of its turn the date tells it from another.
     error: Option<(String, Option<u64>)>,
-    /// The same in each process that resumes it.
-    conversation: Conversation,
+    provider: Provider,
+    /// Of its conversation: the same in each process that resumes it.
+    session_id: String,
     model: Option<String>,
     effort: Option<String>,
     project: Option<String>,
     worktree_of: Option<String>,
+    home_id: String,
     owner: ProcessKey,
     /// Only a possible T3 Code session row can park or resume a thread.
     /// Its children and another session in a terminal keep their own events and hour.
@@ -230,14 +231,9 @@ fn hand_on(rows: &mut HashMap<String, Seen>, stays: impl Fn(&str, &Seen) -> bool
             seen.parent = None;
             continue;
         };
-        let (output, home) = (
-            std::mem::take(&mut seen.output),
-            seen.conversation.home_id.clone(),
-        );
+        let (output, home) = (std::mem::take(&mut seen.output), seen.home_id.clone());
         if let Some(above) = rows.get_mut(&heir) {
-            above
-                .output
-                .absorb(&above.conversation.home_id, &output, &home);
+            above.output.absorb(&above.home_id, &output, &home);
         }
     }
 }
@@ -281,7 +277,8 @@ impl Seen {
     /// Whether the two rows show one error of one session.
     fn same_error(&self, other: &Self) -> bool {
         let errors = self.error.as_ref().zip(other.error.as_ref());
-        self.conversation == other.conversation
+        (self.provider, &self.home_id, &self.session_id)
+            == (other.provider, &other.home_id, &other.session_id)
             && errors.is_some_and(|((id, _), (other, _))| id == other)
     }
 
@@ -296,7 +293,7 @@ impl Seen {
             at_ms,
             message,
             kind,
-            provider: Some(self.conversation.provider),
+            provider: Some(self.provider),
             label: name.clone(),
             row_id: Some(id.to_owned()),
             model: self.model.clone(),
@@ -310,8 +307,8 @@ impl Seen {
         let known = hour.tokens > 0 || self.output.is_counted();
         EndedSession {
             row_id: id.to_owned(),
-            provider: self.conversation.provider,
-            home_id: self.conversation.home_id.clone(),
+            provider: self.provider,
+            home_id: self.home_id.clone(),
             name: self.name.clone(),
             project: self.project.clone(),
             worktree_of: self.worktree_of.clone(),
@@ -520,11 +517,13 @@ impl History {
                         let id = a.error_id.clone().or(date.map(|at| at.to_string()));
                         id.map(|id| (id, at))
                     },
-                    conversation: a.conversation.clone(),
+                    provider: a.provider,
+                    session_id: a.conversation.session_id.clone(),
                     model: a.model.clone(),
                     effort: a.effort.clone(),
                     project: a.project.clone(),
                     worktree_of: a.worktree_of.clone(),
+                    home_id: a.home_id.clone(),
                     owner: a.owner,
                     thread: may_be_hosted(a)
                         .then(|| (a.provider, a.conversation.session_id.clone())),
@@ -773,21 +772,16 @@ impl History {
                     account_from(outputs, since_ms).max(self.hour_from_ms)
                 }
             };
-            let hours = sessions.iter().map(|&(id, seen)| {
-                (
-                    id,
-                    seen.output
-                        .hour_of(&seen.conversation.home_id, home, from_ms),
-                )
-            });
+            let hours = sessions
+                .iter()
+                .map(|&(id, seen)| (id, seen.output.hour_of(&seen.home_id, home, from_ms)));
             let since_ms = hours.clone().filter_map(|(_, hour)| hour.since_ms).min();
             let Some(since_ms) = since_ms.filter(|&since_ms| since_ms <= at_ms) else {
                 continue;
             };
             let output = AccountOutput::new(hours.map(|(id, hour)| (id, hour.tokens)), since_ms);
             // No tokens at all is no zero while no session of the home is counted.
-            let counted =
-                |seen: &Seen| seen.conversation.home_id == home && seen.output.is_counted();
+            let counted = |seen: &Seen| seen.home_id == home && seen.output.is_counted();
             account.output = (output.output_last_hour > 0
                 || sessions.iter().any(|(_, seen)| counted(seen)))
             .then_some(output);
