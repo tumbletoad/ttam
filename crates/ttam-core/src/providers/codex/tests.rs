@@ -393,7 +393,6 @@ fn an_omitted_session_keeps_only_its_process_from_being_ended() {
     assert!(crate::kill::still_stands(&offered, &snapshot, &[]).is_err());
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn an_unreadable_home_vetoes_an_otherwise_single_session() {
     let mut fixture = Fixture::new();

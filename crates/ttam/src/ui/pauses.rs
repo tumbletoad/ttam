@@ -2,7 +2,7 @@
 //! WAITED total cannot distinguish one long wait from several short ones.
 
 use super::{
-    ViewContext,
+    SPARK, ViewContext,
     dashboard::{card_title, compact_layout, panel_body},
     panels::{
         ScrollTitle, draw_scroll_panel, panel_area, panel_rects, panel_table_width, scroll_area,
@@ -139,25 +139,39 @@ enum End {
 
 /// Elapsed time in the recorded waits. Each agent has at most one
 /// stretch open at a time, so two open waits mean two different agents.
-#[derive(Default)]
 struct Waiting {
     any: u64,
     together: u64,
+    /// Most sessions waiting at once in each minute, oldest first.
+    minutes: [usize; 60],
 }
 
 impl Waiting {
-    fn measure(mut changes: Vec<(u64, isize)>) -> Self {
+    fn measure(mut changes: Vec<(u64, isize)>, open: usize, end: u64) -> Self {
         changes.sort_unstable();
-        let mut time = Self::default();
+        let mut time = Self {
+            any: 0,
+            together: 0,
+            minutes: [0; 60],
+        };
+        // Include waits first seen at the scan without lending them any time.
+        time.minutes[59] = open;
         let mut previous = 0;
         let mut active = 0;
         for (at, change) in changes {
             let elapsed = at - previous;
-            if active > 0 {
+            if active > 0 && elapsed > 0 {
                 time.any += elapsed;
-            }
-            if active > 1 {
-                time.together += elapsed;
+                if active > 1 {
+                    time.together += elapsed;
+                }
+                // Count simultaneous waits, not all waits touching a minute.
+                // [previous, at) excludes the start of the next minute.
+                let first = 60 - (end - previous).div_ceil(60_000) as usize;
+                let after = 60 - ((end - at) / 60_000) as usize;
+                for peak in &mut time.minutes[first..after] {
+                    *peak = (*peak).max(active as usize);
+                }
             }
             active += change;
             previous = at;
@@ -165,25 +179,70 @@ impl Waiting {
         time
     }
 
-    fn summary(&self, width: usize, t: Theme) -> Line<'static> {
-        let line = |one: &'static str, two: &'static str, cells| {
-            Line::from(vec![
-                Span::styled(one, t.s(Role::Dim)),
-                Span::styled(timeline::elapsed(self.any, cells), t.s(Role::Yellow)),
-                Span::styled(two, t.s(Role::Dim)),
-                Span::styled(timeline::elapsed(self.together, cells), t.s(Role::Yellow)),
-            ])
-        };
-        [
+    fn times(&self, one: &'static str, two: &'static str, cells: usize, t: Theme) -> Line<'static> {
+        Line::from(vec![
+            Span::styled(one, t.s(Role::Dim)),
+            Span::styled(timeline::elapsed(self.any, cells), t.s(Role::Yellow)),
+            Span::styled(two, t.s(Role::Dim)),
+            Span::styled(timeline::elapsed(self.together, cells), t.s(Role::Yellow)),
+        ])
+    }
+
+    fn peak(&self) -> usize {
+        self.minutes.iter().copied().max().unwrap_or(0)
+    }
+
+    fn totals(&self, width: usize, peak: usize, t: Theme) -> Line<'static> {
+        let count = peak.to_string();
+        let mut fallback = None;
+        for (one, two) in [
             ("any session waiting ", " · two or more at once "),
+            ("1+ waiting ", " · two or more at once "),
             ("1+ waiting ", " · 2+ at once "),
             ("waiting ", " · 2+ "),
-        ]
-        .into_iter()
-        .map(|(one, two)| line(one, two, 6))
-        .find(|line| line.width() <= width)
-        // Two five-cell times fit even in the smallest table.
-        .unwrap_or_else(|| line("wait ", "  2+ ", 5))
+            ("wait ", "  2+ "),
+        ] {
+            let mut line = self.times(one, two, 6, t);
+            if line.width() + tw(" · peak ") + count.len() <= width {
+                line.push_span(Span::styled(" · peak ", t.s(Role::Dim)));
+                line.push_span(Span::styled(count, t.bold(Role::Yellow)));
+                return line;
+            }
+            if line.width() <= width && fallback.is_none() {
+                fallback = Some(line);
+            }
+        }
+        // Give the two durations priority in the smallest tables.
+        fallback.unwrap_or_else(|| self.times("wait ", "  2+ ", 5, t))
+    }
+
+    fn summary(&self, width: usize, t: Theme) -> Line<'static> {
+        let peak = self.peak();
+        let mut line = self.totals(width, peak, t);
+        // Keep the axis steady as seconds tick over to minutes. The long
+        // labels with two 59m59s durations take 63 cells before the count.
+        let reserved = 63 + peak.to_string().len().max(2);
+        // Keep both ends of the hour and at most five minutes per bar.
+        let (left, right) = ("−1h ", " now");
+        let labels = tw(left) + tw(right);
+        let room = width.saturating_sub(line.width().max(reserved) + labels + 1);
+        let Some(cells) = [60, 30, 20, 15, 12].into_iter().find(|&n| n <= room) else {
+            return line;
+        };
+        let gap = width - line.width() - cells - labels;
+        line.push_span(Span::styled(format!("{:>gap$}{left}", ""), t.s(Role::Dim)));
+        for group in self.minutes.chunks_exact(60 / cells) {
+            let count = group.iter().copied().max().unwrap_or(0);
+            let (level, role) = if count == 0 {
+                (0, Role::Track)
+            } else {
+                // A short isolated wait must remain visible even beside a high peak.
+                ((count * (SPARK.len() - 1) / peak).max(1), Role::Yellow)
+            };
+            line.push_span(Span::styled(SPARK[level].to_string(), t.s(role)));
+        }
+        line.push_span(Span::styled(right, t.s(Role::Dim)));
+        line
     }
 }
 
@@ -198,6 +257,7 @@ impl List {
         let end = view.s.captured_at_ms;
         let mut rows = Vec::new();
         let mut waits = 0;
+        let mut open = 0;
         let mut changes = Vec::new();
         for row in &view.rows {
             let Row::Agent(row) = row else { continue };
@@ -209,6 +269,7 @@ impl List {
                 match stretch.activity {
                     Activity::Waiting => {
                         waits += 1;
+                        open += usize::from(next.is_none());
                         if from < to {
                             changes.extend([(from, 1), (to, -1)]);
                         }
@@ -234,7 +295,7 @@ impl List {
         Self {
             rows,
             waits,
-            waiting: Waiting::measure(changes),
+            waiting: Waiting::measure(changes, open, end),
         }
     }
 
@@ -395,7 +456,8 @@ impl List {
             hints: self.hints(ctx.theme),
             summary: self
                 .has_summary()
-                .then(|| self.waiting.summary(WIDTH, ctx.theme)),
+                .then(|| self.waiting.totals(WIDTH, self.waiting.peak(), ctx.theme)),
+            minutes: self.has_summary().then(|| self.waiting.minutes.to_vec()),
             columns: table
                 .columns
                 .iter()
@@ -410,6 +472,7 @@ impl List {
 pub(super) struct Whole {
     pub hints: Vec<Seg>,
     pub summary: Option<Line<'static>>,
+    pub minutes: Option<Vec<usize>>,
     pub columns: Vec<(&'static str, Align)>,
     pub rows: Vec<Vec<Vec<Seg>>>,
 }

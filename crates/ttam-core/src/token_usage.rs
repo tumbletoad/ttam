@@ -291,7 +291,7 @@ macro_rules! keyring {
         "the Credential Manager"
     };
 }
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
 macro_rules! keyring {
     () => {
         "the system keyring"

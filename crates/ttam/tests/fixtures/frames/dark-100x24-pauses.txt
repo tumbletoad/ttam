@@ -13,7 +13,7 @@
  │ ◆ waiting 28m   dev-72                              ↳ shared 3812               —              │ 
  ╰────────────────────────────────────────────────────────────────────────────────── 1–9 of 21 ↓ ─╯ 
  ╭ PAUSES · last hour · Tab events · 4 waits, 1 stop · longest first ─────────────────────────────╮ 
- │ any session waiting 36m · two or more at once 14m                                              │ 
+ │ any session waiting 36m · two or more at once 14m · peak 2        −1h ▁▁▄▄▄▁▁▁▁▄██▄▄▄▄████ now │ 
  │  TIME↓  PAUSE            END  AGENT               AT SCAN    APP     HOST PID  PROJECT         │ 
  │     1h  ‖ suspended     open  notes               suspended  Claude      5120  ~/notes         │ 
  │    28m  ◆ waiting       open  dev-72              waiting    Claude      6001  ~/Dev           │ 

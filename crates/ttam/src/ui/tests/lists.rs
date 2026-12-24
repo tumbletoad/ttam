@@ -374,6 +374,89 @@ fn pauses_count_coincident_waits_once_even_when_three_overlap() {
             "{frame}"
         );
     }
+    let hour = [
+        "▃".repeat(20),
+        "▁".repeat(16),
+        "▃▃▅▅█████▅▅▃▃▃".into(),
+        "▁".repeat(10),
+    ]
+    .concat();
+    let frame = text(&render(&s, &mut state, 160, 24));
+    assert!(
+        frame.contains("peak 3") && frame.contains(&format!("−1h {hour} now")),
+        "{frame}"
+    );
+}
+
+#[test]
+fn the_latest_peak_includes_new_questions_without_giving_them_elapsed_time() {
+    use Activity::{Suspended, Waiting, Working};
+    use ttam_core::model::Stretch;
+    let mut s = demo();
+    // Two waits touch within the last minute. A third starts at the scan.
+    // The suspended session never contributes.
+    let events: &[&[(u64, Activity)]] = &[
+        &[(60_001, Waiting), (30_000, Working)],
+        &[(30_000, Waiting)],
+        &[(0, Waiting)],
+        &[(180_000, Suspended)],
+    ];
+    for (agent, stretches) in s.agents.iter_mut().zip(events) {
+        agent.name = "boundary".into();
+        agent.activity = stretches.last().unwrap().1;
+        agent.timeline = stretches
+            .iter()
+            .map(|&(ago, activity)| Stretch {
+                activity,
+                since_ms: NOW - ago,
+            })
+            .collect();
+    }
+    let mut state = UiState::new();
+    state.filter = "boundary".into();
+    key(&mut state, &s, KeyCode::Char('W'));
+    for width in [100, 160] {
+        let frame = text(&render(&s, &mut state, width, 18));
+        assert!(
+            frame.contains("any session waiting 1m · two or more at once 0s · peak 2"),
+            "{frame}"
+        );
+        // The narrow chart takes the peak of a group of minutes.
+        let end = if width == 160 {
+            "▁▄█ now"
+        } else {
+            "▁█ now"
+        };
+        assert!(frame.contains(end), "{frame}");
+    }
+}
+
+#[test]
+fn the_pause_chart_keeps_its_time_scale_as_a_wait_passes_a_minute() {
+    // At 59m59s both times take six cells. At 1h they take two.
+    let mut s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('W'));
+    for elapsed in [3_599_999, 3_600_000] {
+        for agent in &mut s.agents {
+            agent.activity = Activity::Waiting;
+            agent.timeline = vec![ttam_core::model::Stretch {
+                since_ms: NOW - elapsed,
+                activity: Activity::Waiting,
+            }];
+        }
+        let count = format!("peak {}", s.agents.len());
+        for (width, bars) in [(40, 0), (80, 0), (91, 0), (92, 12), (100, 20), (160, 60)] {
+            let frame = text(&render(&s, &mut state, width, 18));
+            let summary = frame
+                .lines()
+                .find(|line| line.contains(&count))
+                .expect(&frame);
+            assert_eq!(summary.matches('█').count(), bars, "{frame}");
+            assert_eq!(summary.contains("−1h "), bars > 0, "{frame}");
+            assert_eq!(summary.contains(" now"), bars > 0, "{frame}");
+        }
+    }
 }
 
 #[test]
@@ -459,6 +542,17 @@ fn a_timeline_of_only_a_matching_child_still_offers_pauses() {
             !frame.contains("last hour") && frame.contains("W pauses"),
             "{frame}"
         );
+    }
+}
+
+#[test]
+fn pauses_use_the_space_between_the_short_labels_and_the_peak_count() {
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('W'));
+    for width in [26, 28] {
+        let frame = text(&render(&s, &mut state, width, 18));
+        assert!(frame.contains("waiting 36m · 2+ 14m"), "{frame}");
     }
 }
 

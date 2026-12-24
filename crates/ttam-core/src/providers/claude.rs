@@ -4013,16 +4013,6 @@ fn file_identity(meta: &Metadata) -> FileIdentity {
         use std::os::windows::fs::MetadataExt;
         FileIdentity(meta.creation_time(), 0)
     }
-    #[cfg(not(any(unix, windows)))]
-    {
-        FileIdentity(
-            meta.created()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |t| t.as_nanos() as u64),
-            0,
-        )
-    }
 }
 
 impl Stream {

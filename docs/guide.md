@@ -259,6 +259,14 @@ of that time had two or more waiting at once (`1+` and `2+` for short). If two s
 for ten minutes each and overlap for four, that makes sixteen minutes with someone waiting,
 four with both. Only recorded waits count. A suspended process adds no time to either figure.
 
+`peak` is the most sessions waiting at once. A question first seen at the last scan counts
+towards the peak even though its wait still reads `0s`. Where there is room, the bars run
+from an hour ago on the left to the last scan on the right. A bar covers one minute, or up
+to five in a narrower terminal. It shows the most sessions waiting at once in that interval.
+The baseline means no wait. A full bar reached the peak. Two waits in the same bar count
+as two only if they overlap.
+In the browser, open PAUSES and point to a bar to see that minute’s count.
+
 TIME counts just the part in that hour. END says how long before the last scan the pause ended, or
 `open` if it was still in progress. A time with `?` marks the start of a gap in coverage. TTAM
 cannot tell when that pause ended. A wait seen again after the gap gets a separate line.

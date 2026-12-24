@@ -176,9 +176,7 @@ fn runtime(executable: &Path) -> bool {
 }
 
 /// Whether `process`'s CLI is told from a server by its arguments, which
-/// TTAM then reads itself: an agy, a native codex or the Cursor CLI's
-/// runtime. Any other runtime's provider rests on its arguments, and kill
-/// never takes one for a CLI.
+/// TTAM then reads itself.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn mode_from_arguments(process: &ProcessInfo) -> bool {
     match provider_for_process(process) {
@@ -190,7 +188,7 @@ pub(super) fn mode_from_arguments(process: &ProcessInfo) -> bool {
 
 /// What kill knows of a process that owns rows. A Codex process counts as
 /// its CLI only without a subcommand or with `exec`, `e`, `resume` or
-/// `fork` ([`codex_mode`]). Any other subcommand, for example
+/// `fork` (`codex_mode`). Any other subcommand, for example
 /// `mcp-server`, may host threads for another client, so kill refuses it.
 /// This can also refuse a one-word lowercase prompt or option value
 /// that reads like a server command. An `agy` process counts
