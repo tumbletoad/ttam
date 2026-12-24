@@ -188,9 +188,10 @@ export function labelRest(label, name) {
 /**
  * Whether every one of `words` is somewhere in what an agent's record or its
  * row says (crates/ttam/src/ui/view.rs, matches_filter).
- * @param {Agent} agent @param {Shown} shown @param {string} provider Its label. @param {readonly string[]} words
+ * @param {Agent} agent @param {Shown} shown @param {string} provider Its label.
+ * @param {string | null} surfaceLabel @param {readonly string[]} words
  */
-function matches(agent, shown, provider, words) {
+function matches(agent, shown, provider, surfaceLabel, words) {
   const { model, last_tool: tool, failure, surface } = agent;
   return matchesWords(words, [
     agent.name,
@@ -208,7 +209,7 @@ function matches(agent, shown, provider, words) {
     SHOWN[shown].label,
     agent.liveness === "reported" ? "reported" : "verified",
     agent.owner.pid,
-    surfaceText(surface),
+    surfaceLabel,
     model === null ? null : modelText(agent, model),
     tool === null ? null : toolLabel(tool),
     failure === null ? null : failureLabel(failure),
@@ -310,13 +311,14 @@ function appendTree(roots, children, visited, rows) {
 export function tableOf(snapshot, providers, atMs, quietAfterMs, filter = "") {
   const agents = snapshot.agents;
   const shown = agents.map((agent) => shownOf(agent, atMs, quietAfterMs));
-  const byId = new Map(agents.map((agent, index) => [agent.row_id, index]));
-  /** @param {number} index */
-  const parentOf = (index) => {
-    const id = /** @type {Agent} */ (agents[index]).parent_row_id;
+  /** @type {Map<string, number>} */
+  const byId = new Map();
+  agents.forEach((agent, index) => byId.set(agent.row_id, index));
+  const parents = agents.map(({ parent_row_id: id }, index) => {
     const parent = id === null ? undefined : byId.get(id);
     return parent === index ? undefined : parent;
-  };
+  });
+  const parentOf = (/** @type {number} */ index) => parents[index];
   const agentAt = (/** @type {number} */ index) => /** @type {Agent} */ (agents[index]);
   // The agents of which something was recorded lately, or of one below them.
   const heard = new Set();
@@ -325,27 +327,31 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs, filter = "") {
     for (let i = /** @type {number | undefined} */ (index); i !== undefined && !heard.has(i); i = parentOf(i)) heard.add(i);
   });
   const silent = shown.map((shown, index) => shown === "working" && !heard.has(index));
-  const isRoot = agents.map((_, index) => parentOf(index) === undefined);
-  const parentOwner = agents.map((_, index) => {
-    const parent = parentOf(index);
-    return parent === undefined ? null : keyOf(agentAt(parent).owner);
-  });
+  const isRoot = parents.map((parent) => parent === undefined);
+  const owners = agents.map((agent) => keyOf(agent.owner));
+  const ownerAt = (/** @type {number} */ index) => /** @type {string} */ (owners[index]);
+  const inParent = parents.map((parent, index) => parent !== undefined && owners[parent] === owners[index]);
   /** Rows a process hosts that are not an in-process subagent of another of its rows. */
   const hostRoots = new Map();
-  agents.forEach((agent, index) => {
-    const owner = keyOf(agent.owner);
-    if (parentOwner[index] !== owner) hostRoots.set(owner, (hostRoots.get(owner) ?? 0) + 1);
+  owners.forEach((owner, index) => {
+    if (!inParent[index]) hostRoots.set(owner, (hostRoots.get(owner) ?? 0) + 1);
   });
   const resources = new Map(snapshot.resources.map((r) => [keyOf(r.owner), r]));
-  // A child repeats no surface: it shows one only when it differs from its parent's.
-  const surface = agents.map((agent, index) => {
-    const own = surfaceText(agent.surface);
+  const labels = agents.map((agent) => surfaceText(agent.surface));
+  // A repeated label stays searchable even when the child omits it.
+  const surface = labels.map((own, index) => {
     const parent = parentOf(index);
-    return own !== null && parent !== undefined && surfaceText(agentAt(parent).surface) === own ? null : own;
+    return parent !== undefined && labels[parent] === own ? null : own;
   });
 
   const words = asShown(filter).split(/\p{White_Space}+/u).filter((word) => word !== "");
-  const found = new Set(agents.flatMap((agent, index) => (words.length === 0 || matches(agent, /** @type {Shown} */ (shown[index]), providerOf(providers, agent.provider).label, words) ? [index] : [])));
+  /** @type {Set<number>} */
+  const found = new Set();
+  agents.forEach((agent, index) => {
+    if (words.length === 0 || matches(agent, /** @type {Shown} */ (shown[index]), providerOf(providers, agent.provider).label, labels[index] ?? null, words)) {
+      found.add(index);
+    }
+  });
   /** Those above a match in its home's tree, which show where it belongs. @type {Set<number>} */
   const parentsOnly = new Set();
   for (const index of found) {
@@ -405,7 +411,8 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs, filter = "") {
     const shared = new Map();
     for (const row of tree) {
       const owner = agentAt(row.index).owner;
-      if ((hostRoots.get(keyOf(owner)) ?? 0) >= 2) shared.set(keyOf(owner), owner);
+      const key = ownerAt(row.index);
+      if ((hostRoots.get(key) ?? 0) >= 2) shared.set(key, owner);
     }
     const hosts = [...shared.values()].sort(byProcess);
     lines.push({ kind: "group", provider: group.id, home: group.home, profile: group.profile, sessions, subagents: tree.length - sessions, hosts });
@@ -422,8 +429,8 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs, filter = "") {
    */
   const owned = (index) => {
     const agent = agentAt(index);
-    const owner = keyOf(agent.owner);
-    if (parentOwner[index] === owner) return { kind: "in_parent" };
+    if (inParent[index]) return { kind: "in_parent" };
+    const owner = ownerAt(index);
     if ((hostRoots.get(owner) ?? 0) >= 2) return { kind: "hosted", host: agent.owner };
     return { kind: "own", resource: resources.get(owner) ?? null };
   };
