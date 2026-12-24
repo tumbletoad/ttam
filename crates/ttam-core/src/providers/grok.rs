@@ -10,6 +10,7 @@ use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, Liveness, Missed, ProcessInfo, ProcessKey,
     Prompt, Provider, ProviderResult, RowKind, Usage, Verdict, VerdictStatus,
 };
+use crate::token_usage::lenient;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs::File;
@@ -153,10 +154,8 @@ fn surface(process: &ProcessInfo) -> Result<(String, String), &'static str> {
 }
 
 fn text(value: &str) -> Option<String> {
-    let value: String = crate::model::clean_text(value.trim())
-        .chars()
-        .take(MAX_TEXT)
-        .collect();
+    let value = crate::model::clean_text(value);
+    let value: String = value.trim().chars().take(MAX_TEXT).collect();
     (!value.is_empty()).then_some(value)
 }
 
@@ -222,6 +221,8 @@ struct Event {
     ts: Option<String>,
     phase: Option<String>,
     model_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    tool_name: Option<String>,
 }
 
 /// A turn's state, with what showed it.
@@ -245,6 +246,8 @@ struct Tail {
     last_ms: Option<u64>,
     /// The model the newest `turn_started` names.
     model: Option<String>,
+    /// The tool of the newest `tool_started`, if that one names it.
+    tool: Option<String>,
 }
 
 /// The state a turn-level event shows. An approval asked for and not yet
@@ -341,6 +344,11 @@ fn read_tail(path: &Path, since: Option<u64>) -> Option<Tail> {
             .rev()
             .filter(|e| e.kind == "turn_started")
             .find_map(|e| e.model_id.as_deref().and_then(text)),
+        tool: events
+            .iter()
+            .rev()
+            .find(|e| e.kind == "tool_started")
+            .and_then(|e| e.tool_name.as_deref().and_then(text)),
     })
 }
 
@@ -656,6 +664,7 @@ fn session_agent(
             };
             agent.activity_since_ms = tail.state.as_ref().and_then(|state| state.since_ms);
             agent.last_activity_ms = tail.last_ms;
+            agent.last_tool = tail.tool.clone();
         }
         None => {
             agent.activity_source = "events.jsonl could not be read this pass".into();
@@ -1147,6 +1156,42 @@ mod tests {
         assert_eq!(tail.last_ms, timestamp("2026-11-24T09:00:00.000Z"));
     }
 
+    /// Its state is what its events say, also where one of them holds
+    /// something else than a name, and the tool before is never named.
+    #[test]
+    fn a_session_that_waits_for_approval_names_the_tool_it_asks_for() {
+        let f = Fixture::new();
+        let dir = f.session(SESSION, None, Some("streaming_text"));
+        let cli = f.cli();
+        let held = [(SESSION, cli.key)];
+        let mut collector = GrokCollector::new();
+        for (name, tool) in [
+            (json!("run_terminal_command"), Some("run_terminal_command")),
+            (json!(null), None),
+            (json!(" \u{0}"), None),
+            (json!({ "unexpected": 1 }), None),
+        ] {
+            let mut all = turn(MODEL, Some("streaming_text"), TS);
+            all.extend([
+                json!({"ts": TS, "type": "tool_started", "tool_name": "read_file"}),
+                json!({"ts": TS, "type": "tool_completed", "tool_name": "read_file"}),
+                json!({"ts": TS, "type": "tool_started", "tool_name": name}),
+                json!({"ts": TS, "type": "phase_changed", "phase": "permission_prompt"}),
+                json!({"ts": TS, "type": "permission_requested", "tool_name": name}),
+            ]);
+            let mut shown = |all: &[serde_json::Value]| {
+                events(&dir, all);
+                let (result, _) = f.pass(&mut collector, std::slice::from_ref(&cli), &held);
+                let row = &result.agents[0];
+                (row.activity, row.last_tool.clone())
+            };
+            let tool = tool.map(String::from);
+            assert_eq!(shown(&all), (Activity::Waiting, tool.clone()), "{name}");
+            all.push(json!({"ts": TS, "type": "permission_resolved", "tool_name": name}));
+            assert_eq!(shown(&all), (Activity::Working, tool), "{name}");
+        }
+    }
+
     #[test]
     fn a_held_session_shows_what_its_folder_says() {
         let f = Fixture::new();
@@ -1229,6 +1274,8 @@ mod tests {
             "2026-11-24T08:01:00.000Z",
         ));
         all.extend([
+            // Nothing says which process this is of.
+            json!({"ts": 1_795_507_260_000_u64, "type": "permission_requested"}),
             json!({"ts": resumed_at, "type": "mcp_config_resolved", "servers": [], "disabled": []}),
             json!({"ts": resumed_at, "type": "mcp_init_completed", "total_servers": 0}),
         ]);
