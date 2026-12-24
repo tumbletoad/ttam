@@ -210,6 +210,21 @@ fn once_sums_each_account_up() {
     );
 }
 
+/// `--once` says what all sessions, a group's shared host and each helper use,
+/// and lists the helpers and the coverage notes each under a title of their own.
+#[test]
+fn once_lists_shared_hosts_helpers_and_notes() {
+    let once = format_once(&demo());
+    for part in [
+        "\ncpu 38.6% · mem 2.5G · 10 hosting processes, each counted once · load 1.34 2.31 6.54\n",
+        "\n\nCODEX · codex-work · 4 sessions · 1 subagent · host 7700 · cpu 1.2% · mem 340M · 3 threads\n",
+        "\n\nHelpers (not counted as agents):\n  Codex app server · VS Code · no loaded threads · pid 7802 · cpu 0.0% · mem 260M\n",
+        "\n\nCoverage:\n  info · demo: Synthetic data. No agent files or processes were read.\n  gap · claude: ",
+    ] {
+        assert!(once.contains(part), "{part:?} is not in\n{once}");
+    }
+}
+
 #[test]
 fn an_account_without_a_reading_says_why_in_the_details() {
     let s = ttam_core::demo::with_providers_at(NOW);
