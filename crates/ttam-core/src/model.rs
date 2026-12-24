@@ -165,10 +165,11 @@ pub enum WaitingFor {
 }
 
 impl WaitingFor {
+    /// What you do, which is shorter than what it is.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Approval => "approval",
-            Self::Question => "question",
+            Self::Approval => "approve",
+            Self::Question => "answer",
             Self::Dialog => "dialog",
         }
     }

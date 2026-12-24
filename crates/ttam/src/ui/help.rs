@@ -33,7 +33,7 @@ const STATES: [(Shown, &str); 8] = [
     ),
     (
         Shown::Waiting,
-        "waiting for you; STATE says approval, question or dialog where the app records which",
+        "waiting for you; STATE says approve, answer or dialog where the app records which",
     ),
     (Shown::Shell, "running a shell command you started"),
     (

@@ -105,7 +105,7 @@ test("what a session asks that the page does not know leaves it waiting", () => 
   const pane = present({ state: "live", line: held, setup: setup(), now_ms: START_MS }, UTC).pane;
   const row = pane?.rows.find((row) => row.kind === "agent" && row.row_id === "claude-sdk-docs");
   assert.ok(row?.kind === "agent");
-  assert.equal(textOf(row, "state"), "◆ waiting  12m");
+  assert.equal(textOf(row, "state"), "◆ waiting 12m");
 });
 
 test("PROJECT holds a long path whole, under the home as `~`, for the browser to cut at its start", () => {

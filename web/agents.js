@@ -53,11 +53,11 @@ const FAILURES = { usage_limit: "usage limit", rate_limit: "rate limit", server_
 /** What an error that ended a turn is called. One this page does not know is an error. @param {string} failure */
 const failureLabel = (failure) => (Object.hasOwn(FAILURES, failure) ? /** @type {string} */ (FAILURES[failure]) : "error");
 
-/** What a waiting row asks of you, as the wire names it. @type {ReadonlySet<string>} */
-const ASKS = new Set(["approval", "question", "dialog"]);
+/** What a waiting row asks of you, by the wire's name for it. @type {ReadonlyMap<string, string>} */
+const ASKS = new Map([["approval", "approve"], ["question", "answer"], ["dialog", "dialog"]]);
 
 /** What a row asks of you, or null: also for a word this page does not know. @param {Agent} agent */
-const asksOf = ({ waiting_for: asks }) => (asks !== null && ASKS.has(asks) ? asks : null);
+const asksOf = ({ waiting_for: asks }) => (asks === null ? null : ASKS.get(asks) ?? null);
 
 /** What a row did last: the error that ended its turn, else its newest tool. @param {Agent} agent */
 function didLast({ failure, last_tool: tool }) {
@@ -689,7 +689,7 @@ function cellOf(table, plan, row, column, at) {
       const markSeg = reported ? seg(mark, role, "soft") : seg(mark, role);
       const word = (/** @type {string} */ text) => seg(text, role, ...(italic ? /** @type {const} */ (["italic"]) : []), ...(reported ? /** @type {const} */ (["soft"]) : []));
       const since = stateAge(shown, agent, at.atMs);
-      return left([markSeg, word(` ${label}`), ...(since === null ? [] : [word(shortAge(since).padStart(9 - label.length + plan.stateAge))])]);
+      return left([markSeg, word(` ${label}`), ...(since === null ? [] : [word(shortAge(since).padStart(8 - label.length + plan.stateAge))])]);
     }
     case "agent":
       return left(nameSegs(table, row));

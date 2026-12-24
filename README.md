@@ -17,22 +17,22 @@ TTAM is an early alpha (0.x): see [Versioning](#versioning).
 ```text
   ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    ● 08:30:00
  ╭───────────────────────────────────────────────────────────────────────────────────── W pauses ─╮
- │ STATE            AGENT                              CONTEXT                  LAST ACTIVITY     │
+ │ STATE           AGENT                               CONTEXT                  LAST ACTIVITY     │
  │ ────────────────────────────────────────────────────────────────────────────────────────────── │
  │ ▍CLAUDE CODE   5 sessions                      week  36% 2d18h  ● 0m                           │
- │ ○ idle           dev-72                             ━━━━━  646k  65%          12h  Bash        │
- │ ‖ suspended      notes                              ━━━━━   12k   6%         2h00  Write       │
- │ ⠦ working  26m   ttam-ui                            ━━━━━  182k  18% +12k      3s  Edit        │
- │ … quiet          ├─ general-purpose · Check resi…   ━━━━━   41k   4%          18m  Bash        │
- │ ⠼ working  10m   └─ Explore · Audit renderer par…   ━━━━━   64k   6% +3.1k     1s  Read        │
- │ ◆ approval 12m   sdk-docs-6f                        ━━━━━  185k  18% +2.2k    12m  playwright… │
- │ ◆ question 28m   dev-72                             ↳ shared 3812               —              │
+ │ ○ idle          dev-72                              ━━━━━  646k  65%          12h  Bash        │
+ │ ‖ suspended     notes                               ━━━━━   12k   6%         2h00  Write       │
+ │ ⠦ working 26m   ttam-ui                             ━━━━━  182k  18% +12k      3s  Edit        │
+ │ … quiet         ├─ general-purpose · Check resiz…   ━━━━━   41k   4%          18m  Bash        │
+ │ ⠼ working 10m   └─ Explore · Audit renderer pari…   ━━━━━   64k   6% +3.1k     1s  Read        │
+ │ ◆ approve 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │
+ │ ◆ answer  28m   dev-72                              ↳ shared 3812               —              │
  │ ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ 3h00   host 7700 · 3 threads │
- │ ○ idle           Debug Bluetooth pairing            ━━━━━   50k  12% +5.1k   3h57  shell       │
- │ ⠹ working   9m   API documentation                  ━━━━━  121k  30% +8.7k     2s  edit        │
- │ ❯ shell     3m   Release checklist                  ━━━━━  372k  93%           1s  shell       │
+ │ ○ idle          Debug Bluetooth pairing             ━━━━━   50k  12% +5.1k   3h57  shell       │
+ │ ⠹ working  9m   API documentation                   ━━━━━  121k  30% +8.7k     2s  edit        │
+ │ ❯ shell    3m   Release checklist                   ━━━━━  372k  93%           1s  shell       │
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m                           │
- │ ✗ failed         Garden planner                     ╌╌╌╌╌   80k    ?          50m  usage limit │
+ │ ✗ failed        Garden planner                      ╌╌╌╌╌   80k    ?          50m  usage limit │
  ╰─────────────────────────────────────────────────────────── t timeline · U usage · R resources ─╯
   q quit  ↑↓ select  w waiting  / filter  p e h c panes  E events  s settings  ? help     C 2 gaps
 ```

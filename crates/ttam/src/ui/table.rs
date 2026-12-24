@@ -979,7 +979,7 @@ fn state_segs(view: &View<'_>, index: usize, mode: StateMode, t: Theme, at_ms: u
         let word = agent.waiting_for.map_or(shown.label(), WaitingFor::label);
         segs.push(seg(format!(" {word}"), style));
         if let Some(ms) = view.state_age(index) {
-            let cells = 9 - tw(word) + cells;
+            let cells = 8 - tw(word) + cells;
             segs.push(seg(format!("{:>1$}", state_age(ms), cells), style));
         }
     }

@@ -470,9 +470,6 @@ fn fill(row: &mut Row<'_>) -> bool {
                 Some(state) => (state.activity, state.source.into()),
                 None => (Activity::Unknown, "events.jsonl shows no turn yet".into()),
             };
-            // Grok records no other wait than for an approval.
-            agent.waiting_for =
-                (agent.activity == Activity::Waiting).then_some(WaitingFor::Approval);
             agent.activity_since_ms = tail.state.as_ref().and_then(|state| state.since_ms);
             agent.last_activity_ms = tail.last_ms;
             agent.last_tool = tail.tool.clone();
@@ -488,10 +485,11 @@ fn fill(row: &mut Row<'_>) -> bool {
     }
     if process.suspended {
         agent.activity = Activity::Suspended;
-        agent.waiting_for = None;
         agent.activity_source = "its process is suspended".into();
         agent.activity_since_ms = None;
     }
+    // Grok records no other wait than for an approval.
+    agent.waiting_for = (agent.activity == Activity::Waiting).then_some(WaitingFor::Approval);
     agent.model = summary
         .current_model_id
         .as_deref()

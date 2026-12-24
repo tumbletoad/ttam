@@ -102,7 +102,7 @@ impl StateMode {
     pub(super) fn width(self) -> usize {
         match self {
             // The mark, and the longest word that has an age beside it.
-            Self::Age(cells) => 2 + 8 + 1 + cells,
+            Self::Age(cells) => 2 + 7 + 1 + cells,
             Self::Mark => 1,
         }
     }

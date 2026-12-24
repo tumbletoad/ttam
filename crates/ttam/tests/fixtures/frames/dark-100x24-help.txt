@@ -20,5 +20,5 @@
  │ Enter        full details for the selected session. End shows its last hour                    │ 
  │ ← →          in full DETAILS, compare the previous or next matching session                    │ 
  │ R            hosts and helpers by CPU. Tab for memory. R or Esc returns                        │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 89 ↓ ─╯ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 88 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  
