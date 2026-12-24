@@ -137,6 +137,16 @@ fn a_claude_home_with_a_legacy_configuration_file_reads_its_cache_there_or_nothi
         "{:?}",
         rows[0]
     );
+    // Nor is the reading from before shown while the settings cannot be read.
+    let settings = temp.path().join(".claude/settings.json");
+    fs::create_dir(&settings).unwrap();
+    let (rows, _) = collector.rows(&mut sign_ins, &homes);
+    assert_eq!(
+        rows[0].status.error.as_deref(),
+        Some(Unknown::Settings.why())
+    );
+    assert!(rows[0].windows.is_empty(), "{:?}", rows[0]);
+    fs::remove_dir(&settings).unwrap();
     // Without it, `.claude.json` beside the home is the account file, of
     // a sign-in after one TTAM could not follow: a reading fetched before
     // is not shown.

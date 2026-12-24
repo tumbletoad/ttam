@@ -34,9 +34,23 @@ pub(super) fn sign_ins(user: &Path) -> SignIns {
 }
 /// The default Claude home of the user `root`, and the account file
 /// beside it.
-pub(super) fn claude_fixture(root: &Path, cache_id: &str, utilization: f64) {
+pub(crate) fn claude_fixture(root: &Path, cache_id: &str, utilization: f64) {
     fs::create_dir_all(root.join(".claude")).unwrap();
     fs::write(root.join(".claude.json"), format!(r#"{{"oauthAccount":{{"organizationType":"claude_max","organizationRateLimitTier":"default_claude_max_20x","accountUuid":"synthetic-current","emailAddress":"PRIVATE EMAIL"}},"cachedUsageUtilization":{{"accountUuid":"{cache_id}","fetchedAtMs":1000000,"utilization":{{"five_hour":{{"utilization":{utilization},"resets_at":"invalid"}},"seven_day":{{"utilization":42,"resets_at":"2026-11-12T00:00:00Z"}}}}}},"secret":"PRIVATE TOKEN","unknown":{{"messages":["PRIVATE CONTENT"]}}}}"#)).unwrap();
+}
+
+/// A rollout of today in the Codex home `codex`, with one limit.
+fn codex_fixture(codex: &Home) {
+    let date = time::OffsetDateTime::now_utc().date();
+    let day = codex.path.join(format!(
+        "sessions/{:04}/{:02}/{:02}",
+        date.year(),
+        date.month() as u8,
+        date.day()
+    ));
+    fs::create_dir_all(&day).unwrap();
+    fs::write(day.join("synthetic.jsonl"), "{\"timestamp\":\"2020-01-01T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":33.5,\"window_minutes\":300}}}}
+").unwrap();
 }
 
 #[test]
@@ -85,6 +99,108 @@ fn a_missing_home_says_its_directory_is_missing() {
     }
 }
 
+/// Each home has an entry, in the order listed. One past those read says so.
+#[test]
+fn a_home_past_those_read_has_an_entry_that_says_so() {
+    let temp = TempDir::new().unwrap();
+    let homes: Vec<Home> = (0..=HOMES_MAX)
+        .map(|n| home(temp.path(), &format!("codex-{n}")))
+        .collect();
+    for home in &homes {
+        fs::create_dir(&home.path).unwrap();
+    }
+    let (rows, diagnostics) = AccountUsageCollector::new().rows(
+        &mut sign_ins(temp.path()),
+        &PerProvider::claude_codex(Vec::new(), homes.clone()),
+    );
+    let said = rows
+        .iter()
+        .map(|row| (row.profile.as_str(), row.note.as_deref() == Some(CAPPED)));
+    let listed = homes
+        .iter()
+        .enumerate()
+        .map(|(n, home)| (home.label.as_str(), n == HOMES_MAX));
+    assert!(said.eq(listed), "{rows:?}");
+    assert!(
+        diagnostics.iter().any(|note| note.message.contains(CAPPED)),
+        "{diagnostics:?}"
+    );
+}
+
+/// Another account can sign in between the check of the sign-in and the read
+/// of the account file. Its usage is not shown as that of the one checked.
+#[test]
+fn the_usage_of_an_account_that_signed_in_after_the_check_is_not_shown() {
+    let temp = TempDir::new().unwrap();
+    let home = home(temp.path(), ".claude");
+    let mut sign_ins = sign_ins(temp.path());
+    claude_fixture(temp.path(), "synthetic-current", 12.0);
+    let SignIn::Known {
+        account,
+        generation,
+        since_ms,
+    } = sign_ins.check(Provider::Claude, &home)
+    else {
+        panic!("the sign-in is not known");
+    };
+    let checked = Known {
+        account,
+        generation,
+        since_ms,
+    };
+    let file = temp.path().join(".claude.json");
+    for (signed_in, shown) in [("synthetic-current", true), ("synthetic-other", false)] {
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, text.replace("synthetic-current", signed_in)).unwrap();
+        let mut pass = Pass {
+            now: Moment::now(),
+            budget: BYTE_BUDGET,
+            diagnostics: diagnostics(),
+        };
+        let reading = AccountUsageCollector::with_cache_home(None).claude(
+            &cache_key(Provider::Claude, &home.path),
+            &home,
+            checked,
+            &mut sign_ins,
+            &mut pass,
+        );
+        assert_eq!(reading.has_windows(), shown, "{signed_in}");
+    }
+}
+
+/// The homes of a pass share its byte budget. A home that comes after it is
+/// spent is not read, and a note says so.
+#[test]
+fn the_homes_of_a_pass_share_its_byte_budget() {
+    let temp = TempDir::new().unwrap();
+    let (claude, codex) = (home(temp.path(), ".claude"), home(temp.path(), ".codex"));
+    claude_fixture(temp.path(), "synthetic-current", 12.0);
+    codex_fixture(&codex);
+    for (provider, home) in [(Provider::Claude, claude), (Provider::Codex, codex)] {
+        let mut pass = Pass {
+            now: Moment::now(),
+            budget: 1000,
+            diagnostics: diagnostics(),
+        };
+        let read = |pass: &mut Pass| {
+            AccountUsageCollector::with_cache_home(None).home(
+                reader(provider).unwrap(),
+                &cache_key(provider, &home.path),
+                &home,
+                Presence::There,
+                &mut sign_ins(temp.path()),
+                pass,
+            )
+        };
+        assert!(read(&mut pass).has_windows(), "{provider:?}");
+        assert!(pass.budget < 1000, "{provider:?}");
+        pass.budget = 0;
+        assert!(!read(&mut pass).has_windows(), "{provider:?}");
+        let notes = &pass.diagnostics.items;
+        assert!(notes.iter().any(|n| n.message == BUDGET_SPENT), "{notes:?}");
+    }
+}
+
 /// While a pass cannot look at a home, the reading it last showed keeps
 /// its windows and its own time, is not live and says why: a status
 /// line reading of Claude and a cached rollout reading of Codex alike.
@@ -102,16 +218,7 @@ fn the_kept_reading_of_a_home_that_could_not_be_looked_at_is_not_live() {
         format!(r#"{{"session_id":"11111111-2222-4333-8444-555555555555","written_at":{},"rate_limits":{{"five_hour":{{"used_percentage":81}},"seven_day":{{"used_percentage":60}}}}}}"#, now_ms()),
     )
     .unwrap();
-    let date = time::OffsetDateTime::now_utc().date();
-    let day = codex.path.join(format!(
-        "sessions/{:04}/{:02}/{:02}",
-        date.year(),
-        date.month() as u8,
-        date.day()
-    ));
-    fs::create_dir_all(&day).unwrap();
-    fs::write(day.join("synthetic.jsonl"), "{\"timestamp\":\"2020-01-01T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":33.5,\"window_minutes\":300}}}}
-").unwrap();
+    codex_fixture(&codex);
     let homes = PerProvider::claude_codex(vec![claude], vec![codex]);
     let mut collector = AccountUsageCollector::with_cache_home(Some(cache));
     let mut signs = sign_ins(&user);
@@ -132,6 +239,17 @@ fn the_kept_reading_of_a_home_that_could_not_be_looked_at_is_not_live() {
         assert_eq!(row.status.error.as_deref(), Some(UNKNOWN_HOME));
         assert_eq!(row.windows, before.windows);
         assert_eq!(row.observed_at_ms, before.observed_at_ms);
+    }
+    // Once a pass has seen that the homes are gone, nothing of them is kept
+    // for when the share fails again.
+    fs::create_dir(&user).unwrap();
+    for note in [MISSING_HOME, UNKNOWN_HOME] {
+        let (rows, _) = collector.rows(&mut signs, &homes);
+        for row in rows {
+            assert_eq!(row.note.as_deref(), Some(note), "{row:?}");
+            assert!(row.windows.is_empty(), "{row:?}");
+        }
+        let _ = fs::remove_dir(&user);
     }
 }
 
