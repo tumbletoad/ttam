@@ -435,19 +435,35 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs, filter = "") {
     return { kind: "own", resource: resources.get(owner) ?? null };
   };
 
-  // The sessions' folders by what is sure to show of them.
+  // No need to compare folders until a pane shows a linked worktree.
+  /** @type {ReturnType<typeof projectFolders> | undefined} */
+  let folders;
+  /** @param {string} repository @param {string} branch */
+  function needsOwnPath(repository, branch) {
+    folders ??= projectFolders(agents);
+    return (folders.get(sureOf(plainPath(repository), branch))?.size ?? 0) > 1;
+  }
+
+  return { snapshot, providers, shown, silent, parentOf, isRoot, hostRoots, resources, surface, lines, words, filtered: words.length > 0, found, parentsOnly, needsOwnPath, owned };
+}
+
+/**
+ * A visible worktree can clash with any session, even an ordinary checkout
+ * outside the filter. Sessions sharing a folder count once.
+ * @param {readonly Agent[]} agents
+ */
+function projectFolders(agents) {
   /** @type {Map<string, Set<string>>} */
   const alike = new Map();
   for (const { project, branch, worktree_of } of agents) {
     if (project === null || branch === null) continue;
-    for (const named of [project, worktree_of]) {
-      if (named === null) continue;
+    const path = plainPath(project);
+    for (const named of worktree_of === null ? [path] : [path, plainPath(worktree_of)]) {
       const sure = sureOf(named, branch);
-      alike.set(sure, (alike.get(sure) ?? new Set()).add(plainPath(project)));
+      alike.set(sure, (alike.get(sure) ?? new Set()).add(path));
     }
   }
-
-  return { snapshot, providers, shown, silent, parentOf, isRoot, hostRoots, resources, surface, lines, words, filtered: words.length > 0, found, parentsOnly, alike, owned };
+  return alike;
 }
 
 /** The cells that a folder and a branch each have at least where PROJECT shows both (app.css). */
@@ -456,8 +472,8 @@ const SURE = 9;
 /** A path by which two folders are compared: Windows takes both separators, and a drive in either case. @param {string} path */
 export const plainPath = (path) => path.replaceAll("\\", "/").replace(/\/+$/u, "").replace(/^[a-z]:/u, (drive) => drive.toUpperCase());
 
-/** What is sure to show of a folder, which keeps its end, and of its branch. @param {string} folder @param {string} branch */
-const sureOf = (folder, branch) => JSON.stringify([takeWidth(plainPath(folder), SURE, true).text, takeWidth(clean(branch), SURE).text]);
+/** What is sure to show of a folder, which keeps its end, and of its branch. @param {string} folder From plainPath. @param {string} branch */
+const sureOf = (folder, branch) => JSON.stringify([takeWidth(folder, SURE, true).text, takeWidth(clean(branch), SURE).text]);
 
 /** @typedef {ReturnType<typeof tableOf>} Table */
 
@@ -691,7 +707,7 @@ export function projectOf(table, agent, project, home, dim = false) {
   if (branch === null) return { segs: [path(project)] };
   const segs = [path(repository ?? project), blank(" "), seg(clean(branch), dim ? "dim" : "purple")];
   if (repository === null) return { segs };
-  return { segs, own: { path: path(project), always: (table.alike.get(sureOf(repository, branch))?.size ?? 0) > 1 } };
+  return { segs, own: { path: path(project), always: table.needsOwnPath(repository, branch) } };
 }
 
 /**
