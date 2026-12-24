@@ -269,6 +269,13 @@ question is unknown.
 Tab switches between all events and pauses. Press `W` again to close pauses, or Esc to close either
 view. On the browser page PAUSES says how long sessions waited, and `W` opens the list.
 
+### Events
+
+Press `E` for the latest 30 events, newest first. `▲` marks a start, `▼` an end, `◆` a wait for you
+and `‖` a suspension. A narrow line can leave out the provider and, if space is tighter,
+show just the mark and the session name. A short provider label stays when it helps tell
+similar names apart. Models appear when every line fits with them at your chosen spacing.
+
 ### Resources
 
 Press `R` to see the busiest hosts and helpers, even when AGENTS is filtered. A host is a
