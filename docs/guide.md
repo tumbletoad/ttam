@@ -269,6 +269,13 @@ question is unknown.
 Tab switches between all events and pauses. Press `W` again to close pauses, or Esc to close either
 view. On the browser page PAUSES says how long sessions waited, and `W` opens the list.
 
+### Events
+
+Press `E` for the latest 30 events, newest first. `▲` marks a start, `▼` an end, `◆` a wait for you
+and `‖` a suspension. A narrow line can leave out the provider and, if space is tighter,
+show just the mark and the session name. A short provider label stays when it helps tell
+similar names apart. Models appear when every line fits with them at your chosen spacing.
+
 ### Resources
 
 Press `R` to see the busiest hosts and helpers, even when AGENTS is filtered. A host is a
@@ -923,6 +930,10 @@ or Space, to see its DETAILS; `w` chooses the next one shown waiting, and Escape
 The filter stands above the sessions, and `/` goes to it. It finds what the live view's filter
 finds. TIMELINE and PAUSES follow it, and the other panes stay about every session. Enter goes on
 to the matches, and Escape clears the filter before it hides DETAILS.
+
+A line of TIMELINE or PAUSES leads to its session, also when that is back at work. A click shows
+the session's DETAILS. The arrow keys go along the lines, and Enter goes to the session's row, with
+as much of DETAILS as has room below it; `t` or `W` then goes back to the line.
 
 A pass runs only while a visible page asks for one, at `--interval`: a hidden or closed tab asks
 nothing, and open pages share each pass. Ending a session is the page's one action: it cannot change

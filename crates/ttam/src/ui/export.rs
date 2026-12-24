@@ -483,6 +483,13 @@ pub fn scenarios() -> Vec<Scenario> {
                 .review(),
         );
     }
+    for (w, h) in [(20, 8), (32, 12), (40, 12)] {
+        out.push(
+            Scenario::new(format!("dark-{w}x{h}-events"), demo.clone(), w, h)
+                .with(vec![Step::Key(Char('E'))])
+                .review(),
+        );
+    }
     let mut windows = demo.clone();
     for a in &mut windows.agents {
         let used = match a.id.as_str() {

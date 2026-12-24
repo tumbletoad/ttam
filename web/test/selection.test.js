@@ -2,7 +2,7 @@
 // over the agent rows, and an answer without a row lets it go.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NOTHING, PAGE, afterKey, afterPick, goOn, nextWaiting, settle, tabStop } from "../selection.js";
+import { NOTHING, PAGE, afterKey, afterPick, goOn, nextWaiting, settle, stepped, tabStop } from "../selection.js";
 
 const IDS = Array.from({ length: 14 }, (_, n) => `row-${n + 1}`);
 
@@ -39,6 +39,11 @@ test("the keys stop at the ends, page by ten rows, and leave every other key to 
   for (const key of ["Tab", "a", "x", "ArrowLeft", "F5"]) assert.equal(afterKey({ focus: "row-1", chosen: null }, IDS, key), null, key);
   assert.equal(afterKey({ focus: "row-1", chosen: null }, IDS, "Escape"), null, "Escape with nothing chosen is the browser's");
   assert.equal(afterKey(NOTHING, [], "ArrowDown"), null);
+});
+
+test("from no row the keys down start at the first and those up at the last, and Home and End go to theirs", () => {
+  const from = (/** @type {string} */ key) => stepped(-1, 14, key);
+  assert.deepEqual(["Home", "ArrowDown", "PageDown", "End", "ArrowUp", "PageUp"].map(from), [0, 0, 0, 13, 13, 13]);
 });
 
 test("w chooses the next row that waits, round the table", () => {

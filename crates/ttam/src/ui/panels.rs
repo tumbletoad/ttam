@@ -206,6 +206,7 @@ pub(super) fn draw_panel(
         Panel::Details => return details::draw(buf, body, view, state, ctx),
         Panel::Events => {
             let count = view.s.events.len().min(EVENTS_MAX);
+            let width = usize::from(panel_table_width(body.width));
             (
                 ScrollTitle::History(pauses::Heading::Events(count)),
                 event_lines(view, at_ms, width, t, state.layout.spacing.into()),

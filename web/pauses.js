@@ -24,8 +24,8 @@ export const COLUMNS = /** @type {const} */ ([
   { id: "project", label: "PROJECT", align: "left" },
 ]);
 
-/** Every pause of the table's rows in the hour before `end`, the longest first and then the last to end. @param {Table} table @param {number} end */
-function pausesOf(table, end) {
+/** Every pause of the table's rows in the hour before `end`, the longest first and then the last to end. @param {Table} table @param {number} end @param {boolean} demo */
+function pausesOf(table, end, demo) {
   /** @type {Pause[]} */
   const pauses = [];
   for (const line of table.lines) {
@@ -35,8 +35,10 @@ function pausesOf(table, end) {
     const agent = /** @type {Agent} */ (table.snapshot.agents[index]);
     for (const { shown, since, from, to, next } of stretchesOf(agent.timeline, end)) {
       if (shown !== "waiting" && shown !== "suspended") continue;
+      // The demo makes each time anew at the same age on each pass.
+      const key = `${agent.row_id} ${demo ? end - since : since}`;
       // One that is still open ends after all others.
-      pauses.push({ index, waits: shown === "waiting", from, to: next === null ? Infinity : to, gap: next !== null && stateOf(next) === "unknown", key: `${agent.row_id} ${since}` });
+      pauses.push({ index, waits: shown === "waiting", from, to: next === null ? Infinity : to, gap: next !== null && stateOf(next) === "unknown", key });
     }
   }
   const ms = (/** @type {Pause} */ { from, to }) => Math.min(to, end) - from;
@@ -70,16 +72,16 @@ function endSeg({ waits, to, gap }, end) {
  * up, also while the list is closed and has no rows. It is a line that wraps,
  * so it has what the terminal's title adds.
  * @param {Table} table
- * @param {{ home: string | null, quiet_after_ms: number }} setup
+ * @param {{ home: string | null, quiet_after_ms: number, demo: boolean }} setup
  * @param {boolean} [open]
- * @returns {{ title: Seg[], head: Seg[], rows: { key: string, cells: Seg[][], own?: import("./agents.js").Own | undefined }[] } | null}
+ * @returns {{ title: Seg[], head: Seg[], rows: { key: string, row_id: string, cells: Seg[][], own?: import("./agents.js").Own | undefined }[] } | null}
  */
 export function pausesPane(table, setup, open = true) {
   const { snapshot } = table;
   if (snapshot.agents.length === 0) return null;
   // What a pass read holds for that pass, however old it is by now.
   const end = snapshot.captured_at_ms;
-  const pauses = pausesOf(table, end);
+  const pauses = pausesOf(table, end, setup.demo);
   const title = cardTitle("PAUSES", `the last hour${table.filtered ? " · filtered" : ""}`);
   if (pauses.length === 0) return { title, head: [seg("No pauses recorded", "dim")], rows: [] };
   const waits = pauses.filter(({ waits }) => waits).length;
@@ -105,7 +107,7 @@ export function pausesPane(table, setup, open = true) {
       host: [seg(String(agent.owner.pid), "subtle")],
       project,
     };
-    return { key: pause.key, cells: COLUMNS.map(({ id }) => cells[id]), own };
+    return { key: pause.key, row_id: agent.row_id, cells: COLUMNS.map(({ id }) => cells[id]), own };
   });
   return { title, head, rows };
 }

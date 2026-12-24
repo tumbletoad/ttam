@@ -185,6 +185,14 @@ export function createDom(doc, at) {
     node.replaceChildren(...segs.map((seg) => span(seg)));
     return node;
   };
+  /** What a row of TIMELINE or PAUSES names, as the button that leads to its session. Tab stops at the `first` one. @param {string} id @param {string} row @param {readonly Seg[]} name @param {boolean} first */
+  const leading = (id, row, name, first) => {
+    const button = holding("button", "leads", name);
+    button.id = id;
+    button.dataset["row"] = row;
+    button.setAttribute("tabindex", first ? "0" : "-1");
+    return button;
+  };
   /** A folder and its branch in `node`. Of a worktree's own folder and its repository app.css shows the first where the branch has no room. @param {HTMLElement} node @param {readonly Seg[]} segs @param {Own | undefined} own */
   const writeProject = (node, segs, own) => {
     const [path, ...branch] = segs;
@@ -666,12 +674,14 @@ export function createDom(doc, at) {
           return row("t-head", cells);
         },
       });
+      const first = text.lines.find((line) => line.row_id !== null);
       for (const line of text.lines) {
         children.push({
           key: line.key,
-          said: JSON.stringify(line),
+          said: JSON.stringify([line, line === first]),
           make: () => {
             const name = holding("th", "cell t-name", line.name);
+            if (line.row_id !== null) name.replaceChildren(leading(`timeline ${line.key}`, line.row_id, line.name, line === first));
             name.setAttribute("scope", line.strip === null ? "rowgroup" : "row");
             // The browser cuts a long name: the title keeps it whole.
             name.title = textOf(line.name.slice(1));
@@ -718,14 +728,17 @@ export function createDom(doc, at) {
       return node;
     };
     /** @type {Child[]} */
-    const children = (text?.rows ?? []).map(({ key, cells, own }) => ({
+    const children = (text?.rows ?? []).map(({ key, row_id, cells, own }, at) => ({
       key,
-      said: JSON.stringify([cells, own]),
+      said: JSON.stringify([cells, own, at === 0]),
       make: () =>
         row(({ id, align }, index) => {
           const segs = cells[index] ?? [];
           const node = holding(id === "agent" ? "th" : "td", `cell p-${id} a-${align}`, segs);
-          if (id === "agent") node.setAttribute("scope", "row");
+          if (id === "agent") {
+            node.setAttribute("scope", "row");
+            node.replaceChildren(leading(`pause ${key}`, row_id, segs, at === 0));
+          }
           if (id === "project") {
             const project = element("div", own?.always === false ? "c-project" : "c-project whole");
             writeProject(project, segs, own);
@@ -790,6 +803,7 @@ export function createDom(doc, at) {
               const sorted = id === order;
               if (sorted) node.setAttribute("aria-sort", "descending");
               const button = holding("button", "", sorted ? [[label, "accent", "bold"], ["↓", "accent", "bold", "drawn"]] : [[label, "subtle", "bold"]]);
+              button.id = `${name} ${id}`;
               button.dataset["order"] = id;
               node.replaceChildren(button);
             } else if (id === "share") {
