@@ -521,10 +521,7 @@ impl LiveUsageService {
         for (provider, homes) in self.capped.iter() {
             for home in homes {
                 let id = home.id(provider);
-                if !passive
-                    .iter()
-                    .any(|p| p.row.provider == provider && p.row.home_id == id)
-                {
+                if !passive.iter().any(|passive| passive.row.home_id == id) {
                     readings.push(crate::account_usage::capped(provider, home));
                 }
             }

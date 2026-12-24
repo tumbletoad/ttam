@@ -135,7 +135,7 @@ impl Slot {
 
     /// Whether `row` is about this home.
     pub(super) fn is_for(&self, row: &AccountUsage) -> bool {
-        row.provider == self.provider && row.home_id == self.home.id(self.provider)
+        row.home_id == self.home.id(self.provider)
     }
 
     /// Move the result of a query that has finished to `finished`.
