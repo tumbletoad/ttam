@@ -329,7 +329,7 @@ fn shift_w_opens_pauses_without_a_current_wait() {
         "{frame}"
     );
     assert!(
-        frame.contains("any session waiting 10m · two or more at once 0s"),
+        frame.contains("1+ waiting 10m · 2+ at once 0s · peak 1"),
         "{frame}"
     );
     key(&mut state, &s, KeyCode::Tab);
@@ -602,10 +602,15 @@ fn pauses_count_coincident_waits_once_even_when_three_overlap() {
     key(&mut state, &s, KeyCode::Char('W'));
     for (w, h) in [(80, 24), (80, 7), (120, 6)] {
         let frame = text(&render(&s, &mut state, w, h));
-        assert!(
-            frame.contains("any session waiting 34m · two or more at once 9m"),
-            "{frame}"
-        );
+        let summary = if w == 80 {
+            "1+ waiting 34m · 2+ at once 9m · peak 3"
+        } else {
+            "any session waiting 34m · two or more at once 9m · peak 3"
+        };
+        assert!(frame.contains(summary), "{frame}");
+        if w == 80 {
+            assert!(frame.contains("−1h ▃▃▃▃▃▁▁▁▁▅██▃▁▁ now"), "{frame}");
+        }
     }
     let hour = [
         "▃".repeat(20),
@@ -662,12 +667,16 @@ fn the_latest_peak_includes_new_questions_without_giving_them_elapsed_time() {
 }
 
 #[test]
-fn the_pause_chart_keeps_its_time_scale_as_a_wait_passes_a_minute() {
+fn the_pause_chart_keeps_its_scale_as_times_and_the_peak_change_width() {
     // At 59m59s both times take six cells. At 1h they take two.
-    let mut s = demo();
+    // A one-digit peak must leave room for the second digit too.
+    let sample = demo();
     let mut state = UiState::new();
-    key(&mut state, &s, KeyCode::Char('W'));
-    for elapsed in [3_599_999, 3_600_000] {
+    key(&mut state, &sample, KeyCode::Char('W'));
+    let all = sample.agents.len();
+    for (waiting, elapsed) in [(9, 3_599_999), (all, 3_599_999), (all, 3_600_000)] {
+        let mut s = sample.clone();
+        s.agents.truncate(waiting);
         for agent in &mut s.agents {
             agent.activity = Activity::Waiting;
             agent.timeline = vec![ttam_core::model::Stretch::new(
@@ -675,13 +684,30 @@ fn the_pause_chart_keeps_its_time_scale_as_a_wait_passes_a_minute() {
                 NOW - elapsed,
             )];
         }
-        let count = format!("peak {}", s.agents.len());
-        for (width, bars) in [(40, 0), (80, 0), (91, 0), (92, 12), (100, 20), (160, 60)] {
+        let count = format!("peak {waiting}");
+        for (width, bars) in [
+            (40, 0),
+            (73, 0),
+            (74, 12),
+            (76, 12),
+            (77, 15),
+            (80, 15),
+            (81, 15),
+            (82, 20),
+            (91, 20),
+            (92, 20),
+            (100, 20),
+            (110, 30),
+            (160, 60),
+        ] {
             let frame = text(&render(&s, &mut state, width, 18));
             let summary = frame
                 .lines()
                 .find(|line| line.contains(&count))
                 .expect(&frame);
+            let duration = if elapsed == 3_600_000 { "1h" } else { "59m59s" };
+            let totals = summary.split("−1h").next().unwrap();
+            assert_eq!(totals.matches(duration).count(), 2, "{frame}");
             assert_eq!(summary.matches('█').count(), bars, "{frame}");
             assert_eq!(summary.contains("−1h "), bars > 0, "{frame}");
             assert_eq!(summary.contains(" now"), bars > 0, "{frame}");

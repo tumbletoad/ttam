@@ -17,24 +17,31 @@ const MAX_SCHEMA_COLUMNS: usize = 128;
 pub(crate) const TURN_STATUS: &str =
     "Codex thread_turns latest persisted status (not live token generation)";
 
-#[derive(Default)]
+/// Why a home has no path of a database.
+pub(super) const NOT_FOUND: &str = "none was found";
+const NOT_LISTED: &str = "the home's files were not all listed";
+
+/// The newest version of each database, or why there is none to read.
 pub(super) struct DatabaseFiles {
-    pub(super) state: Option<PathBuf>,
-    pub(super) history: Option<PathBuf>,
-    pub(super) complete: bool,
+    pub(super) state: Result<PathBuf, &'static str>,
+    pub(super) history: Result<PathBuf, &'static str>,
 }
 
 pub(super) fn discover_databases(home: &Path, diagnostics: &mut Diagnostics) -> DatabaseFiles {
-    let mut files = DatabaseFiles::default();
+    // A partially enumerated home cannot establish which version is newest.
+    let partial = DatabaseFiles {
+        state: Err(NOT_LISTED),
+        history: Err(NOT_LISTED),
+    };
     let Ok(entries) = fs::read_dir(home) else {
         diagnostics.warn(
             "home-unreadable",
             "Codex home cannot be enumerated; session metadata coverage is incomplete.",
         );
-        return files;
+        return partial;
     };
-    let mut state_version = None;
-    let mut history_version = None;
+    let mut state: Option<(u32, PathBuf)> = None;
+    let mut history: Option<(u32, PathBuf)> = None;
     for (count, entry) in entries.enumerate() {
         crate::watch::progress();
         if count >= MAX_HOME_ENTRIES {
@@ -42,41 +49,38 @@ pub(super) fn discover_databases(home: &Path, diagnostics: &mut Diagnostics) -> 
                 "home-cap",
                 "Codex home enumeration reached its entry limit; database discovery is incomplete.",
             );
-            return files;
+            return partial;
         }
         let Ok(entry) = entry else {
             diagnostics.warn(
                 "home-entry",
                 "A Codex home entry could not be read; database discovery is incomplete.",
             );
-            return files;
+            return partial;
         };
         let name = entry.file_name();
         let Some(name) = name.to_str() else {
             continue;
         };
-        let target = if let Some(version) = database_version(name, "state_") {
-            Some((version, &mut state_version, &mut files.state))
+        let (version, newest) = if let Some(version) = database_version(name, "state_") {
+            (version, &mut state)
+        } else if let Some(version) = database_version(name, "thread_history_") {
+            (version, &mut history)
         } else {
-            database_version(name, "thread_history_")
-                .map(|version| (version, &mut history_version, &mut files.history))
+            continue;
         };
-        if let Some((version, current, path)) = target {
-            let metadata = match fs::metadata(entry.path()) {
-                Ok(metadata) => metadata,
-                Err(_) => {
-                    diagnostics.warn("database-entry", "A Codex database candidate could not be inspected; latest-version discovery is incomplete.");
-                    return files;
-                }
-            };
-            if metadata.is_file() && current.is_none_or(|v| version > v) {
-                *current = Some(version);
-                *path = Some(entry.path());
-            }
+        let Ok(metadata) = fs::metadata(entry.path()) else {
+            diagnostics.warn("database-entry", "A Codex database candidate could not be inspected; latest-version discovery is incomplete.");
+            return partial;
+        };
+        if metadata.is_file() && newest.as_ref().is_none_or(|newest| version > newest.0) {
+            *newest = Some((version, entry.path()));
         }
     }
-    files.complete = true;
-    files
+    DatabaseFiles {
+        state: state.map(|newest| newest.1).ok_or(NOT_FOUND),
+        history: history.map(|newest| newest.1).ok_or(NOT_FOUND),
+    }
 }
 
 fn database_version(name: &str, prefix: &str) -> Option<u32> {
