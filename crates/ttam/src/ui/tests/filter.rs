@@ -167,6 +167,36 @@ fn enter_leaves_no_filter_of_nothing_that_is_drawn() {
     assert_eq!(text(&render(&s, &mut state, 100, 24)), without);
 }
 
+/// Enter twice opens DETAILS, also when no frame came in between.
+#[test]
+fn typing_a_filter_lets_go_of_a_session_that_it_leaves_out() {
+    let s = demo();
+    let mut state = UiState::new();
+    select(&mut state, &s, "Garden planner");
+    for c in "/gar".chars() {
+        key(&mut state, &s, KeyCode::Char(c));
+        assert!(state.selected_id.is_some(), "{c}");
+    }
+    key(&mut state, &s, KeyCode::Char('x'));
+    assert_eq!(state.selected_id, None);
+}
+
+#[test]
+fn a_filter_takes_no_key_with_ctrl_or_alt() {
+    let s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('/'));
+    let keys = KeyContext {
+        view: &ctx(Palette::Dark, false),
+        refresh: None,
+        at_ms: NOW,
+    };
+    for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+        let result = state.key(KeyEvent::new(KeyCode::Char('w'), modifiers), &s, &keys);
+        assert!(result == InputResult::Ignored && state.filter.is_empty());
+    }
+}
+
 #[test]
 fn filtering_counts_and_selects_only_matches_while_showing_their_parents() {
     let mut s = demo();
