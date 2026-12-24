@@ -4306,6 +4306,8 @@ impl Stream {
         }
         self.identity = Some(identity);
         self.modified = modified;
+        let unfinished_child = matches!(self.kind, StreamKind::Transcript)
+            && (self.offset < self.previous_len || !self.partial.is_empty());
         self.previous_len = meta.len();
         let defer_activity = self.tail.bytes.len() > budget.remaining;
         if !self.check_cursor(&mut file, budget, &mut startup.headers, out) {
@@ -4344,16 +4346,14 @@ impl Stream {
             if opening && share > 0 {
                 self.jump_recent(&mut file, baseline_end, share.max(RECENT_BYTES), out);
             }
-            let burst = |from: u64| {
-                matches!(
-                    ReadPlan::transcript(len.saturating_sub(from), share),
-                    ReadPlan::Recent(_)
-                )
-            };
+            let burst = matches!(
+                ReadPlan::transcript(len.saturating_sub(self.offset), share),
+                ReadPlan::Recent(_)
+            );
             // Resume in order before skipping. A new tool can immediately
             // precede a large result. With no burst, only the part of the
             // opening sample beyond the child's share needs extra bytes.
-            let through = if burst(self.offset)
+            let through = if burst
                 && (self.offset >= baseline_end || (opening && len > baseline_end && share > 0))
             {
                 len
@@ -4368,9 +4368,10 @@ impl Stream {
                     self.read_lines(&mut file, through, &mut read.remaining, until, out);
                 });
             }
-            // A deferred opening must not turn a single bounded append
-            // into a burst. Preserve both across another short read.
-            if !opening || burst(baseline_end) {
+            // Do not skip over a call while resuming a short read, even
+            // if a large result followed it. If the backlog exceeds
+            // even the largest line, prefer recent activity.
+            if !unfinished_child || len.saturating_sub(self.offset) > MAX_LINE as u64 {
                 self.jump_recent(&mut file, len, share, out);
             }
         }
@@ -9699,12 +9700,37 @@ mod tests {
     fn a_tool_before_a_large_result_survives_a_deferred_first_scan() {
         let opening = filler(3000, 60_000) + &filler(4000, 56_000);
         let last = tool_call("first", 5000, "Read");
-        let result = json!({"type":"attachment","attachment":{"content":"x".repeat(52_000)}});
-        let update = tool_call("second", 10_000, "Edit") + &format!("{result}\n");
-        resume_child(&opening, &last, &update, |child| {
-            assert_eq!(child.last_tool.as_deref(), Some("Edit"));
-            assert_eq!(child.usage.output_since_start, Some(10));
-        });
+        for size in [52_000, 90_000] {
+            let result = json!({"type":"attachment","attachment":{"content":"x".repeat(size)}});
+            let update = tool_call("second", 10_000, "Edit") + &format!("{result}\n");
+            resume_child(&opening, &last, &update, |child| {
+                assert_eq!(child.last_tool.as_deref(), Some("Edit"));
+                assert_eq!(child.usage.output_since_start, Some(10));
+            });
+        }
+    }
+
+    #[test]
+    fn a_result_larger_than_one_read_does_not_hide_a_half_written_call() {
+        let f = Fixture::new();
+        f.native("small", None, 2000, false);
+        let path = f.session.join("subagents/agent-small.jsonl");
+        let mut stream = Stream::new(StreamKind::Transcript);
+        let mut out = ProviderResult::default();
+        stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+
+        let call = tool_call("second", 10_000, "Edit");
+        let (start, rest) = call.split_at(call.len() / 2);
+        append(&path, start);
+        stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+        append(&path, rest);
+        let result = json!({"type":"attachment","attachment":{"content":"x".repeat(90_000)}});
+        append(&path, &format!("{result}\n"));
+        stream.update_scoped(&path, &mut small_share(), &mut history_budget(0), &mut out);
+        stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+        let child = stream.data();
+        assert_eq!(child.last_tool.as_deref(), Some("Edit"));
+        assert_eq!(child.usage.output_since_start, Some(10));
     }
 
     #[test]
