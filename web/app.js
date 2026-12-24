@@ -430,7 +430,8 @@ document.addEventListener("keydown", (event) => {
 agents.addEventListener("keydown", (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey || (event.key === "Escape" && filter.value !== "")) return;
   const from = rowOf(event.target);
-  const next = afterKey(from === null ? selection : { ...selection, focus: from }, ids, event.key);
+  if (from === null) return;
+  const next = afterKey({ ...selection, focus: from }, ids, event.key);
   if (next === null) return;
   event.preventDefault();
   choose(next, selection.chosen === null && next.chosen !== null ? "both" : "row");

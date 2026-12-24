@@ -730,6 +730,7 @@ async function filterByKey(tab, dir) {
   const [last, visible] = await evaluate(tab, stands);
   await rewritten(tab, (s) => (s.agents = []), async () => {
     check(await evaluate(tab, 'document.activeElement.matches("#agents > .empty")') && (await evaluate(tab, stands))[1], "the no-agents message holds the focus in view");
+    check(await evaluate(tab, `["Enter", " "].every(key => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })))`), "an empty table leaves Enter and Space to the browser");
   });
   const [returned, showing] = await evaluate(tab, stands);
   check(last !== null && visible && returned === last && showing, "the last agent gets the focus back in view");
