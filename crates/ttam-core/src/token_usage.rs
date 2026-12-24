@@ -1225,6 +1225,29 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn a_query_cancelled_while_it_waits_for_the_answer_has_none() {
+        /// The user quits while the request waits.
+        struct Quit([Arc<AtomicBool>; 1]);
+        impl Transport for Quit {
+            fn send(&self, _: Request, cancel: Cancel<'_>) -> Result<Response, HttpError> {
+                self.0[0].store(true, Ordering::Relaxed);
+                if crate::http::cancelled(cancel) {
+                    return Err(HttpError::Cancelled);
+                }
+                Ok(b"used".to_vec().into())
+            }
+        }
+        let cancel = running();
+        let reader = Reader::<Synthetic>::with_transport(Box::new(Quit(cancel.clone())));
+        let place = Mutex::new(vec![valid("one"), valid("one")]);
+        let query = reader.read(&place, Account::Named(named("one")), &cancel);
+        assert!(
+            matches!(query, Query::Asked(_, Err(Failure::Cancelled))),
+            "{query:?}"
+        );
+    }
+
     fn reading() -> Result<Reading, Failure> {
         Ok(Reading {
             windows: Vec::new(),

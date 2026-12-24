@@ -15,6 +15,8 @@ const PROXY: Origin = Origin::https("cli-chat-proxy.grok.com");
 const ROUTE: Route = Route::new("/v1/billing?format=credits");
 /// The prefix of a period's type.
 const PERIOD_TYPE: &str = "USAGE_PERIOD_TYPE_";
+/// A longer name of a period names none: each product's window has a copy.
+const PERIOD_NAME_MAX: usize = 32;
 
 pub static WORDS: Words = Words {
     // Its documentation says a renewal that fails asks to sign in again.
@@ -89,7 +91,7 @@ fn billing(body: &[u8], observed_at_ms: u64) -> Result<Vec<UsageWindow>, Failure
         .kind
         .as_deref()
         .and_then(|kind| kind.strip_prefix(PERIOD_TYPE))
-        .filter(|name| !name.is_empty() && *name != "UNSPECIFIED");
+        .filter(|name| (1..=PERIOD_NAME_MAX).contains(&name.len()) && *name != "UNSPECIFIED");
     let kind = match (minutes, name) {
         (Some(minutes), _) => WindowKind::of_minutes(minutes),
         (None, Some("WEEKLY")) => WindowKind::Weekly,
@@ -337,6 +339,7 @@ pub(crate) mod tests {
             )
         };
         let month_end = "2026-02-05T10:00:00Z";
+        let long = PERIOD_TYPE.to_owned() + &"X".repeat(PERIOD_NAME_MAX + 1);
         let cases = [
             (
                 period("USAGE_PERIOD_TYPE_MONTHLY", START, month_end),
@@ -369,6 +372,7 @@ pub(crate) mod tests {
                 None,
             ),
             (period("SOMETHING_ELSE", "", ""), WindowKind::Other, None),
+            (period(&long, "", ""), WindowKind::Other, None),
         ];
         for (answer, kind, label) in cases {
             let windows = billing(answer.as_bytes(), OBSERVED).unwrap();
