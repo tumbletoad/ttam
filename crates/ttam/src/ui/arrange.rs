@@ -109,8 +109,9 @@ impl Room<'_> {
     pub(super) fn arrange(&self, sizes: &Sizes, plan_rules: u16) -> Arrangement {
         let height = self.size.height;
         let mut slots = self.slots(sizes);
-        // A pane of lower priority that splits a row of cards can leave lines
-        // beside a table that is cut: a pane takes those, not decoration.
+        // PLAN's rules come first. The line under the bar and the gaps between
+        // groups wait for a whole table: a pane of lower priority that splits a
+        // row of cards can leave lines beside a table that is cut.
         let agents = Pane::Agents as usize;
         let whole = sizes[agents] == self.ranges[agents].map(|(_, full)| full);
         let mut spare = height.saturating_sub(total(&slots));
