@@ -309,7 +309,7 @@ impl List {
             return;
         }
         let width = panel_table_width(rect.width) as usize;
-        let table = Table::new(width, &self.rows, view.s, !filter.is_empty(), ctx);
+        let table = Table::new(width, &self.rows, view, !filter.is_empty(), ctx);
         let mut headers = Vec::with_capacity(2);
         if self.has_summary() {
             headers.push(self.waiting.summary(width, t));
@@ -368,7 +368,7 @@ impl List {
     #[cfg(test)]
     pub(super) fn whole(&self, view: &View<'_>, ctx: &ViewContext) -> Whole {
         const WIDTH: usize = 1_000;
-        let table = Table::new(WIDTH, &self.rows, view.s, false, ctx);
+        let table = Table::new(WIDTH, &self.rows, view, false, ctx);
         let cells = |row: &Pause| {
             let cell = |&(field, width)| row.cell(field, width, &table.folders, view, ctx);
             table.columns.iter().map(cell).collect()
@@ -527,19 +527,20 @@ struct Table {
     columns: Vec<(Field, usize)>,
     folders: Folders,
     gap: usize,
-    filtered: bool,
+    agent_header: &'static str,
 }
 
 impl Table {
     fn new(
         width: usize,
         rows: &[Pause],
-        snapshot: &Snapshot,
+        view: &View<'_>,
         filtered: bool,
         ctx: &ViewContext,
     ) -> Self {
         // Keep duration, the state mark, end and name at 20 columns.
         // Add fields in order so none disappears as the window grows.
+        let snapshot = view.s;
         let (mut app, mut pid) = (3, 0);
         let mut folders = Folders::default();
         for row in rows {
@@ -571,7 +572,7 @@ impl Table {
             free -= extra;
             extra
         };
-        let kind = 1 + take(10, 11);
+        let mut kind = 1 + take(10, 11);
         let end = 4 + take(3, 12);
         let now = take(10, 14).saturating_sub(1);
         let app = take(app + 1, 16).saturating_sub(1);
@@ -587,6 +588,22 @@ impl Table {
             let extra = free.saturating_sub(18).div_ceil(2);
             project += extra;
             free -= extra;
+        }
+        // The title can run out of room for the filter on the last page.
+        let agent_header = if filtered { "MATCHES" } else { "AGENT" };
+        // Use spare cells in a narrow list only if the heading and every
+        // marked name still fit beside the longest pause label.
+        if kind == 1 {
+            let extra = rows
+                .iter()
+                .map(|row| tw(row.label()) + 1)
+                .max()
+                .unwrap_or(0);
+            let room = free.saturating_sub(extra);
+            if room >= tw(agent_header) && rows.iter().all(|row| tw(&row.name(view)) <= room) {
+                kind += extra;
+                free = room;
+            }
         }
         let columns = [
             (Field::Time, time),
@@ -605,7 +622,7 @@ impl Table {
             columns,
             folders,
             gap,
-            filtered,
+            agent_header,
         }
     }
 
@@ -615,10 +632,7 @@ impl Table {
             Field::Time => ("TIME↓", Align::Right),
             Field::Kind => (if width == 1 { "" } else { "PAUSE" }, Align::Left),
             Field::End => ("END", Align::Right),
-            // At the last page of a long list the range and Tab can
-            // take every spare cell of the title. The column has seven.
-            Field::Agent if self.filtered => ("MATCHES", Align::Left),
-            Field::Agent => ("AGENT", Align::Left),
+            Field::Agent => (self.agent_header, Align::Left),
             Field::Now => ("AT SCAN", Align::Left),
             Field::App => ("APP", Align::Left),
             Field::Host => ("HOST PID", Align::Right),
@@ -646,6 +660,24 @@ impl Table {
 }
 
 impl Pause {
+    fn label(&self) -> &'static str {
+        match (self.kind, self.stretch.waiting_for) {
+            (Shown::Waiting, Some(request)) => request.label(),
+            _ => self.kind.label(),
+        }
+    }
+
+    fn name(&self, view: &View<'_>) -> String {
+        let (prefix, name) = match self.source {
+            Source::Live(i) => (
+                if view.is_root[i] { "" } else { "↳ " },
+                &view.s.agents[i].name,
+            ),
+            Source::Ended(i) => ("▼ ", &view.s.ended_sessions[i].name),
+        };
+        format!("{prefix}{}", clean(name.trim()))
+    }
+
     fn cell(
         &self,
         field: Field,
@@ -655,32 +687,21 @@ impl Pause {
         ctx: &ViewContext,
     ) -> Vec<Seg> {
         let t = ctx.theme;
-        let (name, prefix, provider, agent) = match self.source {
+        let (provider, agent) = match self.source {
             Source::Live(i) => {
-                let a = &view.s.agents[i];
-                (
-                    &a.name,
-                    if view.is_root[i] { "" } else { "↳ " },
-                    a.provider,
-                    Some(a),
-                )
+                let agent = &view.s.agents[i];
+                (agent.provider, Some(agent))
             }
-            Source::Ended(i) => {
-                let s = &view.s.ended_sessions[i];
-                (&s.name, "▼ ", s.provider, None)
-            }
+            Source::Ended(i) => (view.s.ended_sessions[i].provider, None),
         };
         let kind = self.kind;
         let cell = match field {
             Field::Time => seg(timeline::elapsed(self.duration, width), t.bold(kind.role())),
             Field::Kind if width == 1 => seg(kind.glyph(), t.s(kind.role())),
-            Field::Kind => {
-                let label = match (kind, self.stretch.waiting_for) {
-                    (Shown::Waiting, Some(request)) => request.label(),
-                    _ => kind.label(),
-                };
-                seg(format!("{} {label}", kind.glyph()), t.s(kind.role()))
-            }
+            Field::Kind => seg(
+                format!("{} {}", kind.glyph(), self.label()),
+                t.s(kind.role()),
+            ),
             Field::End => match self.end {
                 End::Open => seg("open", t.bold(kind.role())),
                 End::Observed { ago, gap } => {
@@ -695,11 +716,11 @@ impl Pause {
                     seg(format!("{when}{ago}"), t.s(Role::Subtle))
                 }
             },
-            Field::Agent => seg(format!("{prefix}{}", clean(name.trim())), t.s(Role::Text)),
+            Field::Agent => seg(self.name(view), t.s(Role::Text)),
             Field::Now => match agent {
                 Some(agent) => {
                     let current = Shown::of(agent, view.s.captured_at_ms);
-                    seg(current.label(), t.s(current.role()))
+                    seg(current.label_for(agent), t.s(current.role()))
                 }
                 None => seg("ended", t.s(Role::Dim)),
             },
