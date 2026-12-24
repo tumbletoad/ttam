@@ -635,11 +635,19 @@ fn workflow_progress_phase_items_do_not_hide_running_members() {
 }
 
 #[test]
-fn unchanged_terminal_history_is_not_reread_and_rewrites_are() {
+fn an_unchanged_summary_is_not_reread_and_a_rewrite_is() {
     let f = Fixture::new();
     let started = "{\"type\":\"started\",\"key\":\"one\",\"agentId\":\"child\"}
 ";
     let summary = f.session.join("workflows/run-one.json");
+    // Same length and mtime: what was read is used without a read, so even
+    // unreadable bytes are not parsed.
+    let spoil = || {
+        let before = fs::metadata(&summary).unwrap();
+        fs::write(&summary, "x".repeat(before.len() as usize)).unwrap();
+        let file = fs::File::options().write(true).open(&summary).unwrap();
+        file.set_modified(before.modified().unwrap()).unwrap();
+    };
     let mut collector = ClaudeCollector::new();
     f.workflow("completed", started);
     assert_eq!(f.collect(&mut collector).agents.len(), 1);
@@ -647,17 +655,7 @@ fn unchanged_terminal_history_is_not_reread_and_rewrites_are() {
         collector.parsed.get(&summary),
         Some((_, Parsed::Terminal, _))
     ));
-    // Same length and mtime: the cached terminal state is used without a
-    // read, so even unreadable bytes are not parsed.
-    let modified = fs::metadata(&summary).unwrap().modified().unwrap();
-    let len = fs::metadata(&summary).unwrap().len() as usize;
-    fs::write(&summary, "x".repeat(len)).unwrap();
-    fs::File::options()
-        .write(true)
-        .open(&summary)
-        .unwrap()
-        .set_modified(modified)
-        .unwrap();
+    spoil();
     let result = f.collect(&mut collector);
     assert_eq!(result.agents.len(), 1);
     assert!(
@@ -679,6 +677,8 @@ fn unchanged_terminal_history_is_not_reread_and_rewrites_are() {
         collector.parsed.get(&summary),
         Some((_, Parsed::Summary(_), _))
     ));
+    spoil();
+    assert_eq!(f.collect(&mut collector).agents.len(), 2);
 }
 
 /// The second pass knows from the first that the child has finished.
@@ -721,6 +721,13 @@ fn a_run_whose_summary_cannot_be_looked_for_shows_no_member() {
     assert_eq!(result.agents.len(), 1);
     let told = "whether this run has a summary could not be checked";
     assert!(result.verdicts.iter().any(|v| v.reason == told));
+    // It keeps its turn before more changed files than a pass reads.
+    fs::remove_file(f.session.join("workflows")).unwrap();
+    f.workflow("running", &journal);
+    for n in 0..2 * super::super::read::MAX_FILES {
+        f.native(&format!("k{n:03}"), None, 1500, true);
+    }
+    assert_eq!(f.collect(&mut collector).agents.len(), 2);
 }
 
 #[test]
