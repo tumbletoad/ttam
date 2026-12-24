@@ -14,6 +14,7 @@ pub mod collector;
 pub mod cursor_sign_in;
 pub mod cursor_usage;
 pub mod demo;
+mod diagnostics;
 pub mod explain;
 mod files;
 pub mod grok_sign_in;

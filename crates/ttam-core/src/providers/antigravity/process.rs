@@ -2,6 +2,7 @@
 //! it.
 
 use crate::model::{ProcessInfo, Provider};
+use crate::providers::option;
 use std::path::{Component, Path, PathBuf};
 
 /// How an `agy` process runs, by its arguments.
@@ -51,18 +52,6 @@ const VALUE_OPTIONS: &[&str] = &[
     "settings",
 ];
 
-/// An option's name, without its dashes and an `=value`.
-fn option(arg: &str) -> Option<(&str, bool)> {
-    let name = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'))?;
-    if name.is_empty() {
-        return None;
-    }
-    Some(match name.split_once('=') {
-        Some((name, _)) => (name, true),
-        None => (name, false),
-    })
-}
-
 pub fn mode(args: &[String]) -> Mode {
     if !crate::platform::arguments_known(args) {
         return Mode::Unknown;
@@ -76,7 +65,7 @@ pub fn mode(args: &[String]) -> Mode {
         }
         match option(arg) {
             Some((name, inline)) => {
-                if !inline && VALUE_OPTIONS.contains(&name) && args.next().is_none() {
+                if inline.is_none() && VALUE_OPTIONS.contains(&name) && args.next().is_none() {
                     return Mode::Command;
                 }
                 names.push(name);
@@ -107,13 +96,10 @@ fn acp_value<'a>(args: &'a [String], names: &[&str]) -> Option<&'a str> {
     let mut args = args.iter().skip(1).take_while(|arg| *arg != "--");
     let mut found = None;
     while let Some(arg) = args.next() {
-        let Some(name) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) else {
-            continue;
-        };
-        match name.split_once('=') {
-            Some((name, value)) if names.contains(&name) => found = Some(value),
-            None if names.contains(&name) => found = args.next().map(String::as_str),
-            _ => {}
+        if let Some((name, inline)) = option(arg)
+            && names.contains(&name)
+        {
+            found = inline.or_else(|| args.next().map(String::as_str));
         }
     }
     found

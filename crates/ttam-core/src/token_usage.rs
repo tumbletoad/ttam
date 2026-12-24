@@ -744,14 +744,6 @@ impl<'de> serde::Deserialize<'de> for Subject {
     }
 }
 
-/// An RFC 3339 time, as Go and Rust write a token's expiry and a provider a
-/// reset, in Unix milliseconds.
-pub(crate) fn unix_ms(text: &str) -> Option<u64> {
-    let at =
-        time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339).ok()?;
-    u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
-}
-
 /// The length in minutes of a period from `start` to `end`, in Unix
 /// milliseconds, and its end. A period that ends before it starts says
 /// nothing of when it ends.
