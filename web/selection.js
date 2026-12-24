@@ -57,8 +57,13 @@ export function afterKey(selection, ids, key) {
  * @param {readonly string[]} calling Those of `ids` that do, in their order.
  */
 export function nextCalling(selection, ids, calling) {
-  const at = selection.focus === null ? -1 : ids.indexOf(selection.focus);
-  const id = calling.find((id) => ids.indexOf(id) > at) ?? calling[0];
+  const at = selection.focus === null || calling.length < 2 ? -1 : ids.indexOf(selection.focus);
+  // Both lists follow the same order. Skip the calls up to and including the focused row.
+  let next = 0;
+  for (let i = 0; i <= at && next < calling.length; i++) {
+    if (ids[i] === calling[next]) next++;
+  }
+  const id = calling[next] ?? calling[0];
   return id === undefined ? null : { focus: id, chosen: id };
 }
 
@@ -92,8 +97,20 @@ export function settle(selection, ids) {
  * @param {readonly string[]} ids
  */
 export function goOn(row, before, ids) {
-  const at = before.indexOf(row) + 1;
-  return [row, ...before.slice(at), ...before.slice(0, at).reverse(), ...ids].find((id) => ids.includes(id)) ?? null;
+  if (ids.length === 0) return null;
+  if (ids.includes(row)) return row;
+  const at = before.indexOf(row);
+  // Usually only the focused row left. Index the new list only when we need to look farther.
+  const neighbor = before[at + 1] ?? before[at - 1];
+  if (neighbor !== undefined && ids.includes(neighbor)) return neighbor;
+  const shown = new Set(ids);
+  let above = null;
+  for (const [i, id] of before.entries()) {
+    if (!shown.has(id)) continue;
+    if (i > at) return id;
+    above = id;
+  }
+  return above ?? ids[0] ?? null;
 }
 
 /**
@@ -103,5 +120,7 @@ export function goOn(row, before, ids) {
  * @param {readonly string[]} ids
  */
 export function tabStop(selection, ids) {
-  return [selection.focus, selection.chosen, ...ids].find((id) => id !== null && ids.includes(id)) ?? null;
+  if (selection.focus !== null && ids.includes(selection.focus)) return selection.focus;
+  if (selection.chosen !== null && ids.includes(selection.chosen)) return selection.chosen;
+  return ids[0] ?? null;
 }

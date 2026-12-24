@@ -54,6 +54,16 @@ test("w chooses the next row that calls, round the table", () => {
   assert.equal(nextCalling({ focus: "row-1", chosen: "row-1" }, IDS, []), null);
 });
 
+test("w follows consecutive calls and starts over when the filter hides the focus", () => {
+  const ids = ["first", "wait", "also", "last"];
+  const calls = ["wait", "also"];
+  const first = nextCalling({ focus: "hidden", chosen: null }, ids, calls);
+  assert.deepEqual(first, { focus: "wait", chosen: "wait" });
+  const second = nextCalling(first, ids, calls);
+  assert.deepEqual(second, { focus: "also", chosen: "also" });
+  assert.deepEqual(nextCalling(second, ids, calls), first);
+});
+
 test("a pointer chooses a row, and picking it again lets it go", () => {
   const picked = afterPick(NOTHING, "row-5");
   assert.deepEqual(picked, { focus: "row-5", chosen: "row-5" });
@@ -81,6 +91,13 @@ test("the keys go on at the next row down when theirs is gone, else at the next 
   assert.equal(goOn("row-4", IDS, []), null);
   assert.equal(goOn("row-4", [], IDS), "row-4", "a row that is back");
   assert.equal(goOn("row-4", [], without("row-4")), "row-1");
+});
+
+test("when a refresh moves the surviving rows, focus follows their previous order", () => {
+  const before = ["a", "b", "c", "d", "e", "f"];
+  assert.equal(goOn("c", before, ["new", "b", "f", "e"]), "e");
+  assert.equal(goOn("c", before, ["new", "b", "a"]), "b");
+  assert.equal(goOn("c", before, ["new", "another"]), "new");
 });
 
 test("Enter or Space on the chosen row lets it go, as a second click does, and on another row chooses that one", () => {
