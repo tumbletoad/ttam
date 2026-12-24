@@ -266,17 +266,46 @@ fn unsupported_schema_still_keeps_live_identity_and_available_metadata() {
     assert_eq!(result.agents.len(), 1);
     assert_eq!(result.agents[0].model.as_deref(), Some("future-model"));
     assert_eq!(result.agents[0].activity, Activity::Unknown);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.message.starts_with("Sessions lack a latest tool"))
+    assert_eq!(
+        missed(&result),
+        [
+            "Sessions can lack some details",
+            "A subagent can show on its own",
+            "How long a session has been in its state, and its context, can be unknown",
+            "Sessions can lack a state and context",
+            "Sessions lack a latest tool",
+            "The context of a Codex session is unknown",
+        ]
     );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.message.starts_with("Sessions can lack some details"))
+}
+
+/// What each note says is missed, which it begins with.
+fn missed(result: &ProviderResult) -> Vec<&str> {
+    let notes = result.diagnostics.iter();
+    notes
+        .map(|note| note.message.split(':').next().unwrap())
+        .collect()
+}
+
+/// Of a home whose files cannot be listed it is not known which database is
+/// the newest, so none is read.
+#[test]
+fn a_home_that_cannot_be_listed_says_what_its_sessions_can_lack() {
+    let fixture = Fixture::new();
+    fixture.thread("session");
+    let home = Home {
+        path: fixture.home.path.join("missing"),
+        ..fixture.home.clone()
+    };
+    let process = std::slice::from_ref(&fixture.process);
+    let result = CodexCollector::new().collect(&home, process, &[fixture.owner("session")]);
+    assert_eq!(result.agents[0].model, None);
+    assert_eq!(
+        missed(&result),
+        [
+            "Sessions can lack a model, state and context",
+            "The context of a Codex session is unknown",
+        ]
     );
 }
 
