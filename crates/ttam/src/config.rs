@@ -734,17 +734,20 @@ pub fn edit_config_text(
     if value.is_none() && !removed {
         return Ok((text.to_owned(), FileSettings::parse(text)?));
     }
-    // toml_edit ends each line with `\n`, but for those within a string. The file's first line
-    // says how it ends its own.
-    let windows = text
+    let new = doc.to_string();
+    let values = FileSettings::parse(&new)?;
+    // toml_edit ends each line with `\n`, and the file's first line says how it ends its own. A
+    // line end within a string is part of a setting, which stays as it is.
+    if text
         .split_once('\n')
-        .is_some_and(|(first, _)| first.ends_with('\r'));
-    let mut text = doc.to_string().replace("\r\n", "\n");
-    if windows {
-        text = text.replace('\n', "\r\n");
+        .is_some_and(|(first, _)| first.ends_with('\r'))
+    {
+        let windows = new.replace("\r\n", "\n").replace('\n', "\r\n");
+        if FileSettings::parse(&windows).is_ok_and(|same| same == values) {
+            return Ok((windows, values));
+        }
     }
-    let values = FileSettings::parse(&text)?;
-    Ok((text, values))
+    Ok((new, values))
 }
 
 /// The part of a removed key's prefix that is not about the key: the lines
@@ -1399,13 +1402,10 @@ homes = { work = '~/.codex-synthetic' }
         }
     }
 
-    /// Of a file with both kinds, the first line counts.
     #[test]
     fn a_file_with_windows_line_ends_keeps_them() {
         use SettingValue::*;
         let windows = |text: &str| text.replace('\n', "\r\n");
-        let text = COMMENTED.replace("'light'", "\"\"\"\nlight\"\"\"");
-        let mixed = windows(&text).replacen("\r\n", "\n", 1);
         let order = ["plan", "agents", "events", "details", "coverage", "helpers"];
         for (key, value) in [
             ("theme", Some(Text("dark".into()))),
@@ -1417,8 +1417,26 @@ homes = { work = '~/.codex-synthetic' }
             ("layout.priority", None),
         ] {
             let edit = |text: &str| edit_config_text(text, key, value.as_ref()).unwrap().0;
-            assert_eq!(edit(&windows(&text)), windows(&edit(&text)), "{key}");
-            assert_eq!(edit(&mixed), edit(&text), "{key}");
+            assert_eq!(
+                edit(&windows(COMMENTED)),
+                windows(&edit(COMMENTED)),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_end_within_another_setting_stays() {
+        for (end, within) in [("\r\n", "\n"), ("\r\n", "\r\n"), ("\n", "\r\n")] {
+            let text = format!("[claude]{end}binary = '''/synthetic/one{within}two'''{end}");
+            let binary = Some(PathBuf::from(format!("/synthetic/one{within}two")));
+            for value in [Some(SettingValue::Bool(true)), None] {
+                let (text, values) = edit_config_text(&text, "bell", value.as_ref()).unwrap();
+                for values in [FileSettings::parse(&text).unwrap(), values] {
+                    assert_eq!(values.bell, value.is_some());
+                    assert_eq!(values.queries[Provider::Claude].binary, binary);
+                }
+            }
         }
     }
 
