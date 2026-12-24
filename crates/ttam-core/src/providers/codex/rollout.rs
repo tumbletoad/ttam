@@ -387,8 +387,7 @@ impl RolloutCache {
             };
             self.next += line.len() as u64 + 1;
             // Rollouts interleave large content records; only token readings and
-            // turn events are needed, which are short, so others are not parsed
-            // at all.
+            // turn events are needed, so others are not parsed at all.
             if std::mem::take(&mut self.part)
                 || line.len() > MAX_ROLLOUT_LINE
                 || (!mentions_token_count(line) && !mentions_turn(line))
