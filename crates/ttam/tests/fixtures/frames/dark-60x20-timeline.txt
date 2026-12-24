@@ -1,7 +1,7 @@
   ◆    agents 12    working 7    waiting 2      ● 08:30:00  
  ╭ last hour · 12 sessions worked 3h18 · waited 50m ──────╮ 
  │     AGENT               60m      now   WORKED   WAITED │ 
- │ ────────────────────────────────────────────────────── │ 
+ │ 2+ working 1h · peak 5 ─▅█▆▆█▆▆█▅▆▆▆────────────────── │ 
  │ ▍CLAUDE CODE                  week  36%  ● 0m          │ 
  │ ○   dev-72              ▁▁▁▁▁▁▁▁▁▁▁▁        0        0 │ 
  │ ‖   notes               ║║║║║║║║║║║║        0        0 │ 

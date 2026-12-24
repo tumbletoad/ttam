@@ -23,6 +23,7 @@ use ttam_core::platform::Stop;
 mod blocks;
 mod cards;
 mod columns;
+mod concurrent;
 mod dashboard;
 mod details;
 mod detect;

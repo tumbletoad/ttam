@@ -59,7 +59,11 @@ TTAM leaves the title alone, because not every terminal there can bring back the
   an error.
 - **Reported** children are in-process subagents that Claude's lifecycle files report under a
   verified parent. They stay visible, in a softer style, but do not count as verified, since
-  their own liveness cannot be proven.
+  their own liveness cannot be proven. When the first scan lists more child records than
+  the file limit allows it to read, TTAM tries recent ones from that list first. A file's
+  age alone never puts a child in AGENTS.
+  If a scan runs out of time while reading long transcripts, a child's latest tool can still
+  be missing. Check COVERAGE. The live view can catch up and find more children on later scans.
 - **Unknown** means the source cannot safely establish the answer. COVERAGE and `ttam explain`
   say why: missing permissions, an unsupported format, a truncated read or another limit.
 
@@ -225,6 +229,13 @@ room, as in a narrower window, and a second `t` brings them back. The line above
 the sessions, without their subagents, and with a filter only those that match. In a window with
 room for it a group's heading line adds up the sessions of its home the same way. Two homes of one
 account have a line each. On the browser page `t` opens the same as a pane.
+
+Two sessions working for the same half hour add up to an hour of work. To see the time on
+the clock, look for the green bars when work overlaps. **1+ working** counts time with at
+least one session working, **2+ at once** counts time with at least two, and **peak** is
+the most working at once. The bars show the peak in each part of the hour, from left to
+right. In the browser, point at a bar for that minute's peak. A narrow terminal shows
+fewer totals and a small borderless table leaves out the bars.
 
 In the terminal, select a session and press Enter, then End for **LAST HOUR**.
 Use Left and Right to compare sessions. If the section is taller than the window,
