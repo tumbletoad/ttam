@@ -758,7 +758,7 @@ unknown. It is a debugging aid; its `reason` and `details` texts are for people 
 | Field | Type | Meaning |
 |---|---|---|
 | `provider` | Provider | Provider. |
-| `home_id` | string or null | The home whose collection made the decision; null for process-level decisions. |
+| `home_id` | string or null | The home whose collection made the decision; null when no home's collection made it. |
 | `subject` | string | What was decided on, for example `session`, `process` or a registration file name. |
 | `status` | `shown`, `rejected`, `unknown` | Decision. |
 | `reason` | string | Why. |

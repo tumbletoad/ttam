@@ -681,10 +681,10 @@ pub(super) fn cell(
             segs.push(seg(name, name_style));
             (segs, Align::Left)
         }
-        Col::Surface => match &view.surface[row.index] {
+        Col::Surface => match view.row_surface(row.index) {
             Some(surface) => (
                 vec![seg(
-                    surface.clone(),
+                    surface,
                     t.s(if stopped { Role::Dim } else { Role::Subtle }),
                 )],
                 Align::Left,

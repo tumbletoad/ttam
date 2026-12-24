@@ -678,7 +678,7 @@ fn members<'a>(view: &View<'a>, key: ProcessKey) -> Vec<Member<'a>> {
         .map(|(index, agent)| Member {
             agent,
             state: Joint::of(view, index),
-            child: !view.is_root[index],
+            child: !view.is_root(index),
             matches: found[index],
         })
         .collect();

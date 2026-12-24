@@ -7,8 +7,7 @@ use super::{
     state::UiState,
     text::{
         Align, Seg, age, bytes, clean, context_details, cpu_text, fit, line_of, out_tokens, plural,
-        put_line, said, seg, short_path, surface_text, take_width, tokens, tool_label, truncate,
-        tw, wrap,
+        put_line, said, seg, short_path, take_width, tokens, tool_label, truncate, tw, wrap,
     },
     theme::{Role, Theme},
     view::{Owned, Shown, View},
@@ -115,10 +114,10 @@ impl Details<'_> {
             Liveness::Confirmed => "verified · exact live process identity",
             Liveness::Reported => "reported by the provider · parent process verified",
         };
-        let surface = surface_text(agent.surface.as_deref());
+        let surface = self.view.surface(self.index);
         let surface = match (surface, &agent.surface_source) {
             (Some(surface), Some(source)) => format!("{surface} · {}", clean(source)),
-            (surface, _) => or_dash(surface),
+            (surface, _) => or_dash(surface.map(str::to_owned)),
         };
         let session = session_short(&agent.conversation.session_id);
         let version = or_dash(agent.version.as_deref().map(clean));

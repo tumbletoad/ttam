@@ -856,6 +856,25 @@ fn a_waiting_home_that_is_gone_or_cannot_be_read_does_not_start() {
     assert!(asked(&homes[3]));
 }
 
+/// A home past the bound per provider has one entry, which says why it is
+/// not read, whether or not a passive reader gave it one.
+#[test]
+fn a_home_past_the_bound_has_one_entry() {
+    let temp = TempDir::new().unwrap();
+    let homes: Vec<Home> = (0..=HOMES_MAX)
+        .map(|n| home(temp.path(), &format!("home-{n}")))
+        .collect();
+    let mut service = service(homes.clone(), "success");
+    let past = crate::account_usage::capped(Provider::Codex, &homes[HOMES_MAX]).row;
+    let mut rows = Vec::new();
+    for _ in 0..2 {
+        rows = service.poll_starting(1000, Starts::Nothing, &rows);
+        assert_eq!(rows.len(), homes.len());
+        assert_eq!(rows[HOMES_MAX].home_id, past.home_id);
+        assert_eq!(rows[HOMES_MAX].note, past.note);
+    }
+}
+
 /// A query's last attempt is when it was admitted: a home that waited
 /// its turn is next due a full minute after it ran.
 #[test]

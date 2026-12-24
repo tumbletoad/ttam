@@ -12,7 +12,7 @@ use std::sync::Arc;
 use ttam_core::collector::Collector;
 use ttam_core::live_usage::Admission;
 use ttam_core::model::{
-    Diagnostic, Provider, Severity, Snapshot, Verdict, VerdictStatus, line_text,
+    Diagnostic, HomeInfo, Provider, Severity, Snapshot, Verdict, VerdictStatus, line_text,
 };
 use ttam_core::usage::UsageReport;
 use ttam_core::watch::{GIVE_UP, Watch, collecting, one_shot};
@@ -224,9 +224,11 @@ pub fn explain_text(
     for provider in Provider::ALL {
         out.line("");
         out.line(provider.label());
+        let homes = snapshot.homes.iter().filter(|h| h.provider == provider);
         write_candidates(
             &mut out,
             selected.iter().copied().filter(|v| v.provider == provider),
+            &homes.collect::<Vec<_>>(),
         );
     }
     write_sources(&mut out, snapshot);
@@ -254,19 +256,25 @@ impl Lines {
     }
 }
 
-/// Whether two verdicts are the same apart from which process and home they
-/// name, and have nothing to say of a session.
+/// Whether two verdicts are the same apart from which process they name, and
+/// have nothing to say of a session.
 fn alike(a: &Verdict, b: &Verdict) -> bool {
     let bare = |v: &Verdict| v.session_id.is_none() && v.row_id.is_none() && v.details.is_empty();
     bare(a)
         && bare(b)
         && (a.status, &a.subject, &a.reason) == (b.status, &b.subject, &b.reason)
+        && a.home_id == b.home_id
         && a.process.is_some() == b.process.is_some()
 }
 
 /// The candidates of one provider: those shown, then the unknown and the
-/// rejected ones.
-fn write_candidates<'a>(out: &mut Lines, verdicts: impl Iterator<Item = &'a Verdict>) {
+/// rejected ones. One with a `home_id` shows that home's label, when the
+/// provider has several `homes`.
+fn write_candidates<'a>(
+    out: &mut Lines,
+    verdicts: impl Iterator<Item = &'a Verdict>,
+    homes: &[&HomeInfo],
+) {
     let mut verdicts: Vec<_> = verdicts.collect();
     if verdicts.is_empty() {
         out.line("  no candidates observed");
@@ -288,16 +296,21 @@ fn write_candidates<'a>(out: &mut Lines, verdicts: impl Iterator<Item = &'a Verd
         }
     }
     for group in groups {
+        let home = homes
+            .iter()
+            .find(|home| homes.len() > 1 && group[0].home_id.as_ref() == Some(&home.id))
+            .map(|home| format!("  home {:?}", home.label))
+            .unwrap_or_default();
         if group.len() < GROUP_AT {
             for verdict in group {
-                write_verdict(out, verdict);
+                write_verdict(out, verdict, &home);
             }
             continue;
         }
         let (verdict, processes) = (group[0], group.iter().filter_map(|v| v.process));
         let pids: Vec<_> = processes.map(|key| key.pid.to_string()).collect();
         out.line(format_args!(
-            "  {:<9} {} ×{}  pids {}",
+            "  {:<9} {} ×{}  pids {}{home}",
             verdict.status.label(),
             verdict.subject,
             pids.len(),
@@ -355,7 +368,7 @@ fn write_coverage(out: &mut Lines, snapshot: &Snapshot) {
     }
 }
 
-fn write_verdict(out: &mut Lines, verdict: &Verdict) {
+fn write_verdict(out: &mut Lines, verdict: &Verdict, home: &str) {
     let mut head = format!("  {:<9} {}", verdict.status.label(), verdict.subject);
     if let Some(key) = verdict.process {
         let _ = write!(head, "  pid {} (created {})", key.pid, key.started);
@@ -363,7 +376,7 @@ fn write_verdict(out: &mut Lines, verdict: &Verdict) {
     if let Some(session) = &verdict.session_id {
         let _ = write!(head, "  session {session}");
     }
-    out.line(head);
+    out.line(head + home);
     out.line(format_args!("            why: {}", verdict.reason));
     for detail in &verdict.details {
         out.line(format_args!("            {detail}"));
@@ -582,6 +595,53 @@ mod tests {
                 let line = format!("  REJECTED  process  pid {pid} (created {started})");
                 assert!(text.contains(&line), "{text}");
             }
+        }
+    }
+
+    /// A candidate that names one of a provider's two homes shows its label,
+    /// and those of two homes are not alike. One that names none has no label.
+    #[test]
+    fn a_candidate_names_its_home_where_the_provider_has_two() {
+        let home = |provider: Provider, label: &str| HomeInfo {
+            id: format!("{}-{label}", provider.id()),
+            label: label.into(),
+            path: label.into(),
+            provider,
+            present: Some(true),
+        };
+        let mut snapshot = Snapshot::empty();
+        let (claude, codex) = (Provider::Claude, Provider::Codex);
+        snapshot.homes = vec![home(claude, "a"), home(claude, "b"), home(codex, "c")];
+        let seen = |home: usize, subject: &str, pid: Option<u32>| {
+            let home = &snapshot.homes[home];
+            let status = VerdictStatus::Unknown;
+            let mut verdict = Verdict::new(home.provider, subject, status, "a gap");
+            verdict.home_id = Some(home.id.clone());
+            verdict.process = pid.map(|pid| ProcessKey { pid, started: 7 });
+            verdict
+        };
+        let mut supervisor = seen(0, "process", Some(25));
+        supervisor.home_id = None;
+        let verdicts = [
+            supervisor,
+            seen(0, "registration", None),
+            seen(1, "registration", None),
+            seen(0, "process", Some(20)),
+            seen(1, "process", Some(21)),
+            seen(1, "process", Some(22)),
+            seen(1, "process", Some(23)),
+            seen(2, "process", Some(24)),
+        ];
+        let text = explain_text(&snapshot, &verdicts, None).unwrap();
+        for line in [
+            "registration  home \"a\"",
+            "registration  home \"b\"",
+            "process  pid 20 (created 7)  home \"a\"",
+            "process ×3  pids 21, 22, 23  home \"b\"",
+            "process  pid 24 (created 7)",
+            "process  pid 25 (created 7)",
+        ] {
+            assert!(text.contains(&format!("  UNKNOWN   {line}\n")), "{text}");
         }
     }
 
