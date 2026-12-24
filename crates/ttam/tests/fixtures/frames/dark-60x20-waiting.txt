@@ -9,8 +9,8 @@
  │ … quiet         ├─ general-purpos…     41k   4%    18m │ 
  │ ⠇ working 10m   └─ Explore · Audi…     64k   6%    13s │ 
  │ ⠸ working  4m      └─ scout · sca…     18k   9%    13s │ 
- │ ◆ waiting 12m   sdk-docs-6f           185k  18%    12m │ 
- │ ◆ waiting 28m   dev-72               ↳ 3812          — │ 
+ │ ◆ approve 12m   sdk-docs-6f           185k  18%    12m │ 
+ │ ◆ answer  28m   dev-72               ↳ 3812          — │ 
  │ ▍CODEX · codex-work           week  71%  ○ 3h00        │ 
  │ ? unknown       Old migration plan       —          1d │ 
  │ ○ idle          Debug Bluetooth p…     50k  12%   3h57 │ 

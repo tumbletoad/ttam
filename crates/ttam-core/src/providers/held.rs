@@ -11,8 +11,8 @@ use super::is_uuid;
 use super::listing::{Kept, MAX_ENTRIES, Tree};
 use crate::homes::{Looks, PassHomes, listed};
 use crate::model::{
-    Activity, Agent, Conversation, Diagnostic, Home, Liveness, Missed, ProcessInfo, ProcessKey,
-    Prompt, Provider, ProviderResult, RowKind, Usage, Verdict, VerdictStatus, clean_text,
+    Agent, Conversation, Diagnostic, Home, Missed, ProcessInfo, ProcessKey, Provider,
+    ProviderResult, Verdict, VerdictStatus, clean_text,
 };
 use crate::platform::{FileOwners, Rotation};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -333,41 +333,9 @@ impl<'a> Row<'a> {
     ) -> Self {
         let conversation = Conversation::new(provider, home_id, session.id.as_str());
         let agent = Agent {
-            id: crate::wire::row_id(&conversation, process.key, None),
-            parent_id: None,
-            kind: RowKind::Session,
-            provider,
-            home_id: home_id.to_owned(),
             profile: home.label.clone(),
-            conversation,
-            child_id: None,
-            liveness: Liveness::Confirmed,
-            actions: &[],
-            name: String::new(),
-            owner: process.key,
-            shared_with: None,
-            activity: Activity::Unknown,
-            activity_source: String::new(),
-            failure: None,
-            error_id: None,
-            activity_since_ms: None,
-            timeline: Vec::new(),
             evidence: session.evidence.into(),
-            project: None,
-            branch: None,
-            worktree_of: None,
-            surface: None,
-            surface_source: None,
-            model: None,
-            effort: None,
-            version: None,
-            agent_type: None,
-            last_activity_ms: None,
-            last_tool: None,
-            started_at_ms: None,
-            usage: Usage::default(),
-            notes: Vec::new(),
-            prompt: Prompt::Seen,
+            ..Agent::session(conversation, process.key)
         };
         Self {
             session,

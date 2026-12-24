@@ -62,6 +62,25 @@ impl ProcessHome {
 }
 
 impl ProcessInfo {
+    /// The process `key` by its executable and arguments, of which nothing
+    /// more is known.
+    pub fn new(key: ProcessKey, executable: impl Into<PathBuf>, args: Vec<String>) -> Self {
+        Self {
+            key,
+            parent_pid: None,
+            launcher: None,
+            executable: executable.into(),
+            args,
+            cwd: None,
+            started_at_ms: 0,
+            start_uncertainty_ms: 0,
+            cpu_percent: None,
+            rss_bytes: 0,
+            suspended: false,
+            provider_home: None,
+        }
+    }
+
     /// The path of [`Self::provider_home`], resolved or not.
     pub fn home(&self) -> Option<&std::path::Path> {
         self.provider_home.as_ref().map(ProcessHome::path)
@@ -148,6 +167,29 @@ impl TurnFailure {
             Self::ServerError => "server error",
             Self::SignIn => "sign-in refused",
             Self::Other => "error",
+        }
+    }
+}
+
+/// What a [`Activity::Waiting`] row asks of you.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitingFor {
+    /// Your consent to a tool call or to what it may reach.
+    Approval,
+    /// Your answer or other input.
+    Question,
+    /// That you close a dialog, which can be one that you opened.
+    Dialog,
+}
+
+impl WaitingFor {
+    /// What you do, which is shorter than what it is.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Approval => "approve",
+            Self::Question => "answer",
+            Self::Dialog => "dialog",
         }
     }
 }
@@ -304,6 +346,9 @@ pub struct Agent {
     pub activity_source: String,
     /// Known exactly while `activity` is [`Activity::Failed`].
     pub failure: Option<TurnFailure>,
+    /// None in a row that does not wait, and where the provider's record of
+    /// the wait does not say it.
+    pub waiting_for: Option<WaitingFor>,
     /// When the row's present state began: the provider's own record of it,
     /// else the pass that saw it begin, else unknown.
     #[serde(with = "crate::wire::safe_opt")]
@@ -344,6 +389,51 @@ pub struct Agent {
     /// two errors can have one date. Internal as well.
     #[serde(skip)]
     pub error_id: Option<String>,
+}
+
+impl Agent {
+    /// The row of the session that the verified process `owner` runs, of which
+    /// nothing more is known yet, so no prompt has been seen either.
+    pub fn session(conversation: Conversation, owner: ProcessKey) -> Self {
+        Self {
+            id: crate::wire::row_id(&conversation, owner, None),
+            parent_id: None,
+            kind: RowKind::Session,
+            provider: conversation.provider,
+            home_id: conversation.home_id.clone(),
+            profile: String::new(),
+            conversation,
+            child_id: None,
+            liveness: Liveness::Confirmed,
+            name: String::new(),
+            owner,
+            shared_with: None,
+            activity: Activity::Unknown,
+            activity_source: String::new(),
+            failure: None,
+            waiting_for: None,
+            actions: &[],
+            activity_since_ms: None,
+            timeline: Vec::new(),
+            evidence: String::new(),
+            project: None,
+            branch: None,
+            worktree_of: None,
+            surface: None,
+            surface_source: None,
+            model: None,
+            effort: None,
+            version: None,
+            agent_type: None,
+            last_activity_ms: None,
+            last_tool: None,
+            started_at_ms: None,
+            usage: Usage::default(),
+            notes: Vec::new(),
+            prompt: Prompt::NotSeen(Vec::new()),
+            error_id: None,
+        }
+    }
 }
 
 /// A time that a row spent in one state, until the next one begins or now.
@@ -468,10 +558,10 @@ pub struct Snapshot {
     /// never part of the JSON output.
     #[serde(skip)]
     pub usage_at_ms: Option<u64>,
-    /// How many times a pass after the first saw a row begin to wait for you.
-    /// Internal: never part of the JSON output.
+    /// How many times a pass after the first saw a row begin to wait for you
+    /// or an error end its turn. Internal: never part of the JSON output.
     #[serde(skip)]
-    pub waits_begun: u64,
+    pub calls: u64,
     /// What kill knows of each row owner. Kill refuses a process that hosts
     /// more than one session's work. Internal: never part of the JSON output.
     #[serde(skip)]
@@ -533,7 +623,7 @@ impl Snapshot {
             events: vec![],
             account_usage: vec![],
             usage_at_ms: None,
-            waits_begun: 0,
+            calls: 0,
             owners: Default::default(),
             unobserved_parents: Default::default(),
             unchecked_parents: Default::default(),

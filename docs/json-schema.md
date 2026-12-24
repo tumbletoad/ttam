@@ -272,6 +272,7 @@ A home that is not `true` is not read in that pass.
 | `activity` | `working`, `idle`, `waiting`, `shell`, `failed`, `suspended`, `unknown` | Latest persisted activity. `working` means a turn is in progress, not that tokens are being generated now. `failed`: an error ended the last turn. Only Claude and Codex rows tell it; other rows can be `idle` after an error. |
 | `activity_source` | string | Where `activity` came from. |
 | `failure` | `usage_limit`, `rate_limit`, `server_error`, `sign_in`, `other`, or null | The error that ended the last turn of a `failed` row, null in every other. `usage_limit` is a limit of the account's plan, credit or spending and `sign_in` a sign-in that was refused. |
+| `waiting_for` | `approval`, `question`, `dialog`, or null | What a `waiting` row asks of you: your consent to a tool call or to what it may reach, an answer or other input, or that you close a dialog, which can be one that you opened. null in every other row, and where the provider's record of the wait does not say it. |
 | `activity_since_ms` | integer or null | When the present `activity` began (see below). |
 | `timeline` | Stretch[] | What the row did in the last hour, oldest first (see below). |
 | `evidence` | string | Why the row is shown. |
@@ -315,12 +316,12 @@ what a collection read. So the last stretch can begin after `activity_since_ms`,
 start of a turn that has stopped or waited since. A row has at most 100 stretches: the oldest go
 first. The first collection of a run gives one.
 
-If two collections both see `waiting`, the provider may date the second question after
-the last collection that saw the first. With dates for both, TTAM starts another
-`waiting` stretch at the new date. If the first stretch began at that last collection,
-it keeps that one millisecond. Any remaining time in between is `unknown`. Two
-`waiting` stretches can therefore be adjacent. The second question also counts as
-entering `waiting` for `events`.
+If two collections both see `waiting`, or both `failed`, the provider may date the second
+question or error after the last collection that saw the first. With dates for both, TTAM
+starts another stretch of that state at the new date. If the first stretch began at that
+last collection, it keeps that one millisecond. Any remaining time in between is
+`unknown`. Two stretches of either state can therefore be adjacent. The second question
+or error also counts as entering the state for `events`.
 
 **`surface`** by provider:
 

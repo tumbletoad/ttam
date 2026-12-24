@@ -8,5 +8,5 @@
  … quiet         ├─ general-purpose · C…   ━━━━━   41k   4%    18m  Bash        
  ⠼ working 10m   └─ Explore · Audit ren…   ━━━━━   64k   6%     1s  Read        
  ⠏ working  4m      └─ scout · scan fix…   ━━━━━   18k   9%     1s  Grep        
- ◆ waiting 12m   sdk-docs-6f               ━━━━━  185k  18%    12m  playwright… 
+ ◆ approve 12m   sdk-docs-6f               ━━━━━  185k  18%    12m  playwright… 
  q quit  ↑↓ select  w waiting  / filter  E events  s settings  ? help  C 2 gaps 

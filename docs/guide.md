@@ -30,19 +30,19 @@ The top bar marks old counts with `stale` once the last scan is more than three 
 intervals and more than three seconds old. In very little space it can use `!` instead.
 If a [read stalls](#a-home-that-does-not-answer), `◌` and the wait replace the clock or `stale`.
 
-On Windows the terminal's title counts who waits for you and who works, as the top bar does, so a
-tab or the task bar says it too: `2 waiting · 7 working · TTAM`. While a collection is late the
-title begins with `stale` and counts from the latest snapshot. The title from before comes back when
-TTAM ends. After a forced kill, or in a tab whose SSH connection to a Windows machine was lost, the
-last count stays until the shell or you set another title. On Linux and macOS TTAM leaves the title
-alone, because not every terminal there can bring back the one from before.
+On Windows the terminal's title counts who waits for you, who failed and who works, as the top bar
+does, so a tab or the task bar says it too: `2 waiting · 1 failed · 7 working · TTAM`. While a
+collection is late the title begins with `stale` and counts from the latest snapshot. The title from
+before comes back when TTAM ends. After a forced kill, or in a tab whose SSH connection to a Windows
+machine was lost, the last count stays until the shell or you set another title. On Linux and macOS
+TTAM leaves the title alone, because not every terminal there can bring back the one from before.
 
 ### States
 
 | Mark | State | Meaning |
 |---|---|---|
 | `⠦` | working | the provider's latest persisted activity says a turn is in progress |
-| `◆` | waiting | waiting for you: an approval or input |
+| `◆` | waiting | waiting for you: STATE says `approve`, `answer` or `dialog` where the app records which |
 | `❯` | shell | running a shell command you started |
 | `✗` | failed | an error or a usage limit ended the last turn |
 | `○` | idle | loaded and idle |
@@ -75,14 +75,17 @@ main limit, such as `week  36% 2d18h`, and the reading's state.
 
 - **STATE** adds how long a session has been working, waiting for you or in a shell command, in the
   largest unit: `waiting 12m`. DETAILS and `--once` say it in full, and for `failed` and `idle` too;
-  DETAILS also for `suspended`. Claude and Grok record that they wait for you, so work that goes on
-  after your answer counts from the answer. Codex and Antigravity do not: their turn counts from its
-  start, and a long `working` can also be an approval you have not given. `failed` counts from the
-  error. The time comes from the provider's record where there is one, else from the moment TTAM saw
-  the state begin. In a session that was resumed it counts from its start here at the earliest. No
-  record says when a process was stopped, nor since when Claude's subagents and Antigravity's
-  sessions are in a state. So these show no time for a state that can have begun unseen, such as
-  before TTAM opened, and never in `--once`.
+  DETAILS also for `suspended`. For a session that waits for you it says what to do, where the app
+  records it: `approve` a tool call or what it may reach, `answer` a question, or close a `dialog`,
+  which can be one that you opened, such as `/cost`. `/waiting` finds all of them and `/approve`
+  those. Claude and Grok record that they wait for you, so work that goes on after your answer
+  counts from the answer. Codex and Antigravity do not: their turn counts from its start, and a long
+  `working` can also be an approval you have not given. `failed` counts from the error. The time
+  comes from the provider's record where there is one, else from the moment TTAM saw the state
+  begin. In a session that was resumed it counts from its start here at the earliest. No record says
+  when a process was stopped, nor since when Claude's subagents and Antigravity's sessions are in a
+  state. So these show no time for a state that can have begun unseen, such as before TTAM opened,
+  and never in `--once`.
 - **LAST ACTIVITY** turns orange for a working session when the newest activity, model call and
   output recorded of it and of its current subagents are all 15 minutes old or older; so does `last`
   in DETAILS. The session may run a long command, hang, wait for an approval that its provider does
@@ -241,11 +244,13 @@ In the terminal, select a session and press Enter, then End for **LAST HOUR**.
 Use Left and Right to compare sessions. If the section is taller than the window,
 scroll up to see the rest. On the browser page it is part of a chosen session's DETAILS.
 It lists how long the session spent in each state it showed, including short waits that
-do not fill a cell. For repeated waits or stops it also shows the count, the longest
-one and the length of any still open.
-A wait seen again after a gap counts separately, as it does in `W`. **history** says how
-much of the hour the strip covers when it starts late. That includes time marked **unknown**.
-**wrote** gives the output count and its own time span, even in a narrow window.
+do not fill a cell. For repeated waits, failed periods or stops it also shows the count, the
+longest one and the length of any still open.
+A wait seen again after a gap counts separately, as it does in `W`. A failed period is a time in
+`failed`, not an error: a question, a stop or a gap divides one, and two errors in a row can be one
+period or two. [EVENTS](#events) tells errors apart. **history** says how much of the hour the strip
+covers when it starts late. That includes time marked **unknown**. **wrote** gives the output count
+and its own time span, even in a narrow window.
 
 WROTE, in a window with room for it, is the output tokens of that hour, by the times in the agent
 apps' own records. A row's number includes its subagents, also those that have ended, so the line
@@ -265,13 +270,13 @@ thread that waits for its delegates has no process or a session was closed befor
 it again, or more than a minute in which TTAM could not read the row. With `--interval 60` that
 includes a collection that takes longer than ten seconds.
 
-Press `W` to see individual pauses in that hour, longest first. Two five-minute waits
-have separate lines even if the agent has gone back to work. `◆` means waiting for you and
-`‖` means the process was suspended. The list includes subagents still in AGENTS and
-the [ended sessions](#projects) that TTAM keeps for the hour. `▼` marks an ended session.
-The AGENTS filter applies here too. For ended sessions it searches the name, provider,
-folder, repository and the label `▼ ended`. The filter searches parts of words, so `ended`
-also finds `suspended`. Use the `▼` mark to match ended sessions. Parents shown only for
+Press `W` to see individual pauses in that hour, longest first. Two five-minute waits have separate
+lines even if the agent has gone back to work. `◆` means waiting for you, `✗` that an error had
+ended the turn and the session stood still, and `‖` that the process was suspended. The list
+includes subagents still in AGENTS and the [ended sessions](#projects) that TTAM keeps for the hour.
+`▼` marks an ended session. The AGENTS filter applies here too. For ended sessions it searches the
+name, provider, folder, repository and the label `▼ ended`. The filter searches parts of words, so
+`ended` also finds `suspended`. Use the `▼` mark to match ended sessions. Parents shown only for
 context stay out.
 
 Use ↑ and ↓ to pick a pause. For a live session, AGENTS highlights it when the table fits
@@ -280,10 +285,10 @@ previous selection. The marker follows the pause as the list changes. It clears 
 leaves the list or its session ends or returns. Enter stays in PAUSES on an ended session
 or without a pick.
 
-When space permits, PAUSES shows how long any of those sessions waited for you, and how much
-of that time had two or more waiting at once (`1+` and `2+` for short). If two sessions wait
-for ten minutes each and overlap for four, that makes sixteen minutes with someone waiting,
-four with both. Only recorded waits count. A suspended process adds no time to either figure.
+When space permits, PAUSES shows how long any of those sessions waited for you, and how much of that
+time had two or more waiting at once (`1+` and `2+` for short). If two sessions wait for ten minutes
+each and overlap for four, that makes sixteen minutes with someone waiting, four with both. Only
+recorded waits count. A failed session or a suspended process adds no time to either figure.
 
 `peak` is the most sessions waiting at once. A question seen just once still counts
 at that scan, even if its wait reads `0s`. Where there is room, the bars run
@@ -294,9 +299,9 @@ as two only if they overlap.
 In the browser, open PAUSES and point to a bar to see that minute’s count.
 
 TIME counts just the part in that hour. END says how long before the last scan the pause ended, or
-`open` if it was still in progress. A time with `?` marks the start of a gap in coverage
-or the last scan that saw an ended session still waiting or suspended. TTAM stops counting there
-because it cannot tell when that pause ended. A wait after a gap gets a separate line.
+`open` if it was still in progress. A time with `?` marks the start of a gap in coverage or the last
+scan that saw an ended session still paused. TTAM stops counting there because it cannot tell when
+that pause ended. A wait after a gap gets a separate line.
 
 An agent can ask again before the next scan. If the provider dates both questions and
 the second began after TTAM last saw the first, TTAM counts a new wait. Only the time
@@ -392,8 +397,8 @@ an open confirmation takes the key.
 | Key | Action |
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
-| `w` | select the next session shown waiting |
-| `W` | [waits and stops](#timeline) in the last hour, including waits that overlap |
+| `w` | select the next session shown waiting, or failed where none waits |
+| `W` | [waits, failed periods and stops](#timeline) in the last hour, including waits that overlap |
 | `Enter` | full details of the selected session |
 | `←` `→` | in full DETAILS, move to the previous or next matching session |
 | `/` | filter sessions by one or more words |
@@ -432,14 +437,16 @@ redirected output is one plain snapshot.
 ### Bell
 
 With `bell = true`, in the file or on the [settings page](#settings-page), the live view rings the
-terminal's bell when a session starts to wait for you: once for all that start in the same
-collection, and also for a session that the filter hides. What you notice is the terminal's own
+terminal's bell when a session starts to wait for you or an error ends its turn: once for all in the
+same collection, and also for a session that the filter hides. What you notice is the terminal's own
 choice, such as a sound, a flash or a mark on its tab, and tmux can mark the window.
 
-It rings for a session that TTAM sees start to wait, for a new one that waits when TTAM first sees
-it, and for a second question that the agent app dates later than the first. It is silent for
-sessions that already waited when TTAM started, for Codex, Antigravity and Cursor sessions, which
-record no wait, and in the demo.
+It rings for a session that TTAM sees start to wait or fail, for a new one that does so when TTAM
+first sees it, and for a second question or error that the agent app dates later than the first. It
+is silent for sessions that already waited or had failed when TTAM started, for the old error of a
+session that you resume, for a subagent that failed, and in the demo. Claude Code sessions ring for
+both, Grok sessions for a question and Codex sessions for an error. Antigravity and Cursor sessions
+record neither.
 
 ## Sessions
 
@@ -784,7 +791,7 @@ are errors. Every key is optional; this shows the defaults, and the other keys c
 ```toml
 # interval_seconds = 3  # 0.25 to 60; the default is 3 on Windows and 1 elsewhere
 theme = "auto"          # auto, dark, light or ansi
-bell = false            # true rings the terminal's bell when a session starts to wait for you
+bell = false            # true rings the terminal's bell when a session waits for you or fails
 
 [panes]                # shown at start; AGENTS always shows, DETAILS while a session is selected
 plan = true
@@ -996,10 +1003,10 @@ table carries its account's main limit and state where the line has room for it 
 has none, and PLAN above shows it.
 
 Choose a session with the pointer, or with the arrow keys, PgUp, PgDn, Home and End and then Enter
-or Space, to see its DETAILS; `w` chooses the next one shown waiting, and Escape hides DETAILS.
-The filter stands above the sessions, and `/` goes to it. It finds what the live view's filter
-finds. TIMELINE and PAUSES follow it, and the other panes stay about every session. Enter goes on
-to the matches, and Escape clears the filter before it hides DETAILS.
+or Space, to see its DETAILS; `w` chooses the next one shown waiting, or failed where none waits,
+and Escape hides DETAILS. The filter stands above the sessions, and `/` goes to it. It finds what
+the live view's filter finds. TIMELINE and PAUSES follow it, and the other panes stay about every
+session. Enter goes on to the matches, and Escape clears the filter before it hides DETAILS.
 
 A line of EVENTS, TIMELINE or PAUSES leads to its session, even when it is back at work. A click
 shows DETAILS. The arrow keys move between live sessions, and Enter goes to the session's row with

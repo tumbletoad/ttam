@@ -346,8 +346,7 @@ mod tests {
     use std::sync::mpsc;
     use std::thread::JoinHandle;
     use ttam_core::model::{
-        Agent, Conversation, Liveness, OwnerProcess, ProcessKey, Provider, RowKind, Snapshot,
-        UsageMode,
+        Agent, Conversation, OwnerProcess, ProcessKey, Provider, RowKind, Snapshot, UsageMode,
     };
     use ttam_core::platform::Termination;
     use ttam_core::wire::schema_check::{Schemas, WEB_API};
@@ -366,38 +365,17 @@ mod tests {
             id: id.into(),
             parent_id: parent.map(str::to_owned),
             kind,
-            provider: Provider::Claude,
-            home_id: "claude-home".into(),
             profile: "claude".into(),
-            conversation: Conversation::new(Provider::Claude, "claude-home", format!("s-{id}")),
-            child_id: None,
-            liveness: Liveness::Confirmed,
-            actions: &[],
             name: format!("name {id}"),
-            owner,
-            shared_with: None,
             activity: ttam_core::model::Activity::Idle,
             activity_source: "synthetic".into(),
-            failure: None,
-            error_id: None,
-            activity_since_ms: None,
-            timeline: Vec::new(),
             evidence: "synthetic".into(),
             project: Some("/synthetic/project".into()),
-            branch: None,
-            worktree_of: None,
-            surface: None,
-            surface_source: None,
-            model: None,
-            effort: None,
-            version: None,
-            agent_type: None,
-            last_activity_ms: None,
-            last_tool: None,
-            started_at_ms: None,
-            usage: ttam_core::model::Usage::default(),
-            notes: vec![],
             prompt: ttam_core::model::Prompt::Seen,
+            ..Agent::session(
+                Conversation::new(Provider::Claude, "claude-home", format!("s-{id}")),
+                owner,
+            )
         }
     }
 

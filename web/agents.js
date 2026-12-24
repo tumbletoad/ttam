@@ -47,11 +47,20 @@ export const SHOWN = {
 };
 /** @typedef {keyof typeof SHOWN} Shown */
 
+/** What one time in a state and several are called, where the session stands still in it until someone does something. @type {Readonly<Partial<Record<Shown, readonly [string, string]>>>} */
+export const PAUSE = { waiting: ["wait", "waits"], failed: ["failed period", "failed periods"], suspended: ["stop", "stops"] };
+
 /** The errors that end a turn, as the wire names them. @type {Readonly<Record<string, string>>} */
 const FAILURES = { usage_limit: "usage limit", rate_limit: "rate limit", server_error: "server error", sign_in: "sign-in refused" };
 
 /** What an error that ended a turn is called. One this page does not know is an error. @param {string} failure */
 const failureLabel = (failure) => (Object.hasOwn(FAILURES, failure) ? /** @type {string} */ (FAILURES[failure]) : "error");
+
+/** What a waiting row asks of you, by the wire's name for it. @type {ReadonlyMap<string, string>} */
+const ASKS = new Map([["approval", "approve"], ["question", "answer"], ["dialog", "dialog"]]);
+
+/** What a row asks of you, or null: also for a word this page does not know. @param {Agent} agent */
+const asksOf = ({ waiting_for: asks }) => (asks === null ? null : ASKS.get(asks) ?? null);
 
 /** What a row did last: the error that ended its turn, else its newest tool. @param {Agent} agent */
 function didLast({ failure, last_tool: tool }) {
@@ -116,12 +125,13 @@ export function shortAge(ms) {
   return s < 3600 ? age(ms) : s < 86_400 ? `${Math.floor(s / 3600)}h` : `${Math.min(Math.floor(s / 86_400), 999)}d`;
 }
 
-/** A state, how long it has been so, where that is known, and the error that brought it about. @param {Shown} shown @param {Agent} agent @param {number} atMs */
+/** A state, how long it has been so, where that is known, and the error that brought it about or what it asks of you. @param {Shown} shown @param {Agent} agent @param {number} atMs */
 export function stateText(shown, agent, atMs) {
   const { label } = SHOWN[shown];
   const lasted = lastedOf(agent, atMs);
   const state = shown === "quiet" || lasted === null ? label : `${label} for ${age(lasted)}`;
-  return agent.failure === null ? state : `${state}: ${failureLabel(agent.failure)}`;
+  const why = agent.failure === null ? asksOf(agent) : failureLabel(agent.failure);
+  return why === null ? state : `${state}: ${why}`;
 }
 
 /**
@@ -196,6 +206,7 @@ function matches(agent, shown, provider, words) {
     model === null ? null : modelText(agent, model),
     tool === null ? null : toolLabel(tool),
     failure === null ? null : failureLabel(failure),
+    asksOf(agent),
   ];
   const text = said.map((part) => part ?? "").join(" ").toLowerCase();
   return words.every((word) => text.includes(word));
@@ -670,7 +681,9 @@ function cellOf(table, plan, row, column, at) {
   const right = (/** @type {Seg[]} */ segs) => ({ align: /** @type {const} */ ("right"), segs });
   switch (column) {
     case "state": {
-      const { label, glyph, role } = SHOWN[shown];
+      const { glyph, role } = SHOWN[shown];
+      // What a session asks of you says more than that it waits.
+      const label = asksOf(agent) ?? SHOWN[shown].label;
       // A reported row's hue blends toward the shade, which leaves a shade state as it is.
       const reported = agent.liveness === "reported" && role !== "shade";
       // Under reduced motion the spinner rests on its own glyph.

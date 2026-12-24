@@ -11,7 +11,7 @@ use super::held::{
 use super::option;
 use crate::model::{
     Activity, Home, ProcessInfo, ProcessKey, Prompt, Provider, ProviderResult, VerdictStatus,
-    unix_ms,
+    WaitingFor, unix_ms,
 };
 use crate::platform::FileOwners;
 use crate::token_usage::lenient;
@@ -476,14 +476,18 @@ fn fill(row: &mut Row<'_>) -> bool {
     }
     let turned = tail.as_ref().is_some_and(|t| t.turned)
         || signals.as_ref().and_then(|s| s.turn_count).unwrap_or(0) > 0;
-    if !turned {
-        agent.prompt = Prompt::NotSeen(vec![agent.activity_source.clone()]);
-    }
+    agent.prompt = if turned {
+        Prompt::Seen
+    } else {
+        Prompt::NotSeen(vec![agent.activity_source.clone()])
+    };
     if process.suspended {
         agent.activity = Activity::Suspended;
         agent.activity_source = "its process is suspended".into();
         agent.activity_since_ms = None;
     }
+    // Grok records no other wait than for an approval.
+    agent.waiting_for = (agent.activity == Activity::Waiting).then_some(WaitingFor::Approval);
     agent.model = summary
         .current_model_id
         .as_deref()
@@ -635,21 +639,16 @@ mod tests {
 
     fn process(pid: u32, args: &[&str]) -> ProcessInfo {
         ProcessInfo {
-            key: ProcessKey {
-                pid,
-                started: u64::from(pid) * 10,
-            },
-            parent_pid: None,
-            launcher: None,
-            executable: "/home/someone/.grok/bin/grok".into(),
-            args: args.iter().map(|a| (*a).to_owned()).collect(),
             cwd: Some("/work/from-cwd".into()),
             started_at_ms: 1_000,
-            start_uncertainty_ms: 0,
-            cpu_percent: None,
-            rss_bytes: 0,
-            suspended: false,
-            provider_home: None,
+            ..ProcessInfo::new(
+                ProcessKey {
+                    pid,
+                    started: u64::from(pid) * 10,
+                },
+                "/home/someone/.grok/bin/grok",
+                args.iter().map(|a| (*a).to_owned()).collect(),
+            )
         }
     }
 
@@ -889,12 +888,17 @@ mod tests {
                 events(&dir, all);
                 let (result, _) = f.pass(&mut collector, std::slice::from_ref(&cli), &held);
                 let row = &result.agents[0];
-                (row.activity, row.last_tool.clone())
+                (row.activity, row.waiting_for, row.last_tool.clone())
             };
             let tool = tool.map(String::from);
-            assert_eq!(shown(&all), (Activity::Waiting, tool.clone()), "{name}");
+            let approval = Some(WaitingFor::Approval);
+            assert_eq!(
+                shown(&all),
+                (Activity::Waiting, approval, tool.clone()),
+                "{name}"
+            );
             all.push(json!({"ts": TS, "type": "permission_resolved", "tool_name": name}));
-            assert_eq!(shown(&all), (Activity::Working, tool), "{name}");
+            assert_eq!(shown(&all), (Activity::Working, None, tool), "{name}");
         }
     }
 

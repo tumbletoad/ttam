@@ -12,7 +12,7 @@ use super::{
 use std::collections::{HashMap, HashSet};
 use ttam_core::model::{
     Activity, Agent, EndedSession, Liveness, ProcessKey, Provider, ResourceUsage, Snapshot,
-    TurnFailure,
+    TurnFailure, WaitingFor,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +101,16 @@ impl Shown {
             Self::Suspended => Role::Purple,
             Self::Quiet => Role::Orange,
             Self::Unknown => Role::Shade,
+        }
+    }
+    /// What one time in this state and several are called, where the session
+    /// stands still in it until someone does something.
+    pub(super) fn pause(self) -> Option<[&'static str; 2]> {
+        match self {
+            Self::Waiting => Some(["wait", "waits"]),
+            Self::Failed => Some(["failed period", "failed periods"]),
+            Self::Suspended => Some(["stop", "stops"]),
+            _ => None,
         }
     }
 }
@@ -336,10 +346,18 @@ impl<'a> View<'a> {
         self.agent_rows - self.parents_only.len()
     }
 
-    /// The selectable rows shown waiting, in the table's order.
-    pub(super) fn waiting(&self) -> impl Iterator<Item = (usize, &'a str)> {
+    /// The state whose rows `w` goes to: those that wait for you, or where
+    /// none does, those that failed.
+    pub(super) fn calling(&self) -> Option<Shown> {
+        [Shown::Waiting, Shown::Failed]
+            .into_iter()
+            .find(|&shown| self.shown_as(shown).next().is_some())
+    }
+
+    /// The selectable rows shown as `shown`, in the table's order.
+    pub(super) fn shown_as(&self, shown: Shown) -> impl Iterator<Item = (usize, &'a str)> {
         self.selectable_agents()
-            .filter(|(_, a)| self.shown[a.index] == Shown::Waiting)
+            .filter(move |(_, a)| self.shown[a.index] == shown)
             .map(|(pos, a)| (pos, self.s.agents[a.index].id.as_str()))
     }
 
@@ -493,6 +511,7 @@ pub(super) fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
             .map(tool_label)
             .unwrap_or_default(),
         agent.failure.map(TurnFailure::label).unwrap_or_default(),
+        agent.waiting_for.map(WaitingFor::label).unwrap_or_default(),
     ];
     matches_words(query, &labels)
 }

@@ -8,7 +8,7 @@
  │ … quiet         ├─ general-purpose · Check resiz…   ━━━━━   41k   4%          18m  Bash        │ 
  │ ⠼ working 10m   └─ Explore · Audit renderer pari…   ━━━━━   64k   6% +3.1k     1s  Read        │ 
  │ ⠏ working  4m      └─ scout · scan fixtures         ━━━━━   18k   9% +900      1s  Grep        │ 
- │›◆ waiting 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │ 
+ │›◆ approve 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │ 
  ╰────────────────────────────────────────────────────────────────────────────────── 3–8 of 21 ↕ ─╯ 
  ╭ EVENTS · Tab pauses · 23 newest first · E closes ──────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                      │ 

@@ -13,7 +13,7 @@ use super::{
     tree::{AgentRow, tree_prefix},
     view::{Owned, Row, Shown, View},
 };
-use ttam_core::model::{Agent, Liveness, Snapshot};
+use ttam_core::model::{Agent, Liveness, Snapshot, TurnFailure, WaitingFor};
 
 /// The most helpers and coverage notes `--once` lists.
 const ONCE_MAX: usize = 32;
@@ -236,14 +236,16 @@ pub(super) fn lasted(s: &Snapshot, agent: &Agent, at_ms: u64) -> Option<u64> {
     Some(at_ms.max(s.captured_at_ms).saturating_sub(since))
 }
 
-/// A state, how long it has been so, and the error that brought it about.
+/// A state, how long it has been so, and the error that brought it about or
+/// what it asks of you.
 pub(super) fn state_text(shown: Shown, lasted: Option<u64>, agent: &Agent) -> String {
     let mut text = shown.label().to_owned();
     if let Some(ms) = lasted.filter(|_| shown != Shown::Quiet) {
         text += &format!(" for {}", age(ms));
     }
-    if let Some(failure) = agent.failure {
-        text += &format!(": {}", failure.label());
+    let failure = agent.failure.map(TurnFailure::label);
+    if let Some(why) = failure.or(agent.waiting_for.map(WaitingFor::label)) {
+        text += &format!(": {why}");
     }
     text
 }

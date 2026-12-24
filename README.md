@@ -25,8 +25,8 @@ TTAM is an early alpha (0.x): see [Versioning](#versioning).
  │ ⠦ working 26m   ttam-ui                             ━━━━━  182k  18% +12k      3s  Edit        │
  │ … quiet         ├─ general-purpose · Check resiz…   ━━━━━   41k   4%          18m  Bash        │
  │ ⠼ working 10m   └─ Explore · Audit renderer pari…   ━━━━━   64k   6% +3.1k     1s  Read        │
- │ ◆ waiting 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │
- │ ◆ waiting 28m   dev-72                              ↳ shared 3812               —              │
+ │ ◆ approve 12m   sdk-docs-6f                         ━━━━━  185k  18% +2.2k    12m  playwright… │
+ │ ◆ answer  28m   dev-72                              ↳ shared 3812               —              │
  │ ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ 3h00   host 7700 · 3 threads │
  │ ○ idle          Debug Bluetooth pairing             ━━━━━   50k  12% +5.1k   3h57  shell       │
  │ ⠹ working  9m   API documentation                   ━━━━━  121k  30% +8.7k     2s  edit        │
@@ -102,7 +102,7 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 | Key | Action |
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
-| `w` | select the next session shown waiting |
+| `w` | select the next session shown waiting, or failed where none waits |
 | `W` | pauses in the last hour and how long sessions waited together |
 | `Enter` | full details of the selected session |
 | `/` | filter |

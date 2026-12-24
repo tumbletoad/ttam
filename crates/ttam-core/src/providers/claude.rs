@@ -7,7 +7,8 @@ use crate::explain::{OUTPUT_DETAIL, row_details};
 use crate::files::open_regular;
 use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, ProcessKey, Prompt, Provider,
-    ProviderResult, RowKind, TurnFailure, Usage, Verdict, VerdictStatus, now_ms, unix_ms,
+    ProviderResult, RowKind, TurnFailure, Usage, Verdict, VerdictStatus, WaitingFor, now_ms,
+    unix_ms,
 };
 use crate::output::Written;
 use crate::platform::PidDomain;
@@ -2793,6 +2794,16 @@ fn writer_rank(root: &Root) -> WriterRank {
     )
 }
 
+/// What a waiting session's registration says it is blocked on.
+fn asked(waiting_for: &serde_json::Value) -> Option<WaitingFor> {
+    Some(match waiting_for.as_str()? {
+        "permission prompt" | "sandbox request" => WaitingFor::Approval,
+        "input needed" => WaitingFor::Question,
+        "dialog open" => WaitingFor::Dialog,
+        _ => return None,
+    })
+}
+
 fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
     let mut agent = session_agent(home, root, root.process.started_at_ms, &root.evidence);
     if let Some(reg) = &root.registration {
@@ -2809,6 +2820,9 @@ fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
             Some("shell") => Activity::Shell,
             _ => Activity::Unknown,
         };
+        if agent.activity == Activity::Waiting {
+            agent.waiting_for = reg.waiting_for.as_ref().and_then(asked);
+        }
         agent.activity_source = "persisted session registration status".into();
         (agent.surface, agent.surface_source) = claude_surface(reg).unzip();
         agent.last_activity_ms = reg.status_updated_at.as_ref().and_then(Scalar::timestamp);
@@ -2830,6 +2844,7 @@ fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
     }
     if root.process.suspended {
         agent.activity = Activity::Suspended;
+        agent.waiting_for = None;
         agent.activity_since_ms = None;
     }
     if root.resumed {
@@ -2868,28 +2883,14 @@ fn project_name(project: Option<&str>) -> String {
 fn session_agent(home: &Home, root: &Root, started: u64, evidence: &str) -> Agent {
     let conversation = root.conversation(home);
     Agent {
-        liveness: crate::model::Liveness::Confirmed,
-        actions: &[],
-        id: crate::wire::row_id(&conversation, root.process.key, None),
-        parent_id: None,
-        kind: RowKind::Session,
-        provider: Provider::Claude,
-        home_id: conversation.home_id.clone(),
         profile: home.label.clone(),
-        conversation,
-        child_id: None,
         name: "Claude Code".into(),
-        owner: root.process.key,
         activity: if root.process.suspended {
             Activity::Suspended
         } else {
             Activity::Unknown
         },
         activity_source: "unknown".into(),
-        failure: None,
-        error_id: None,
-        activity_since_ms: None,
-        timeline: Vec::new(),
         evidence: evidence.into(),
         project: root
             .registration
@@ -2897,21 +2898,8 @@ fn session_agent(home: &Home, root: &Root, started: u64, evidence: &str) -> Agen
             .and_then(|r| r.cwd.as_deref())
             .map(crate::wire::strip_verbatim)
             .or_else(|| root.process.cwd.as_deref().map(crate::wire::display_path)),
-        branch: None,
-        worktree_of: None,
-        surface: None,
-        surface_source: None,
-        model: None,
-        effort: None,
-        version: None,
-        agent_type: None,
-        shared_with: None,
-        last_activity_ms: None,
-        last_tool: None,
         started_at_ms: Some(started),
-        usage: Usage::default(),
-        notes: vec![],
-        prompt: Prompt::Seen,
+        ..Agent::session(conversation, root.process.key)
     }
 }
 
@@ -2932,6 +2920,8 @@ fn child_agent(
     agent.kind = kind;
     agent.child_id = Some(child_id.into());
     agent.liveness = crate::model::Liveness::Reported;
+    // A child exists because of a prompt.
+    agent.prompt = Prompt::Seen;
     agent.name = format!("Agent {child_id}");
     agent.notes.push("The parent process is verified alive. This child's lifecycle is provider-reported; individual liveness is not independently verified.".into());
     agent
@@ -3711,6 +3701,8 @@ struct Registration {
     kind: Option<String>,
     entrypoint: Option<String>,
     status: Option<String>,
+    #[serde(default)]
+    waiting_for: Option<serde_json::Value>,
     started_at: Option<Scalar>,
     status_updated_at: Option<Scalar>,
 }
@@ -5327,21 +5319,18 @@ mod tests {
             fs::create_dir_all(&session).unwrap();
             fs::write(project.join(format!("{SESSION}.jsonl")), "").unwrap();
             let process = ProcessInfo {
-                key: ProcessKey {
-                    pid: 55,
-                    started: 900,
-                },
-                parent_pid: None,
-                launcher: None,
-                executable: PathBuf::from("/tools/claude"),
-                args: vec!["--session-id".into(), SESSION.into()],
                 cwd: Some(PathBuf::from("/fixture")),
                 started_at_ms: 1000,
-                start_uncertainty_ms: 0,
-                cpu_percent: None,
                 rss_bytes: 10,
-                suspended: false,
                 provider_home: Some(crate::model::ProcessHome::Resolved(home.path.clone())),
+                ..ProcessInfo::new(
+                    ProcessKey {
+                        pid: 55,
+                        started: 900,
+                    },
+                    "/tools/claude",
+                    vec!["--session-id".into(), SESSION.into()],
+                )
             };
             Self {
                 _tmp: tmp,
@@ -5938,6 +5927,7 @@ mod tests {
         assert_eq!(member.name, "Synthetic child");
         assert_eq!(member.evidence, UNSUMMARIZED_EVIDENCE);
         assert_eq!(member.liveness, crate::model::Liveness::Reported);
+        assert_eq!(member.prompt, Prompt::Seen);
         assert_eq!(member.activity, Activity::Working);
         assert_eq!(member.started_at_ms, Some(1600));
         // Model and context come from the member transcript, as for native
@@ -10568,26 +10558,23 @@ mod tests {
             serde_json::from_slice(&fs::read(dir.join("fixture.json")).unwrap()).unwrap();
         let process = &manifest["process"];
         let info = ProcessInfo {
-            key: ProcessKey {
-                pid: process["pid"].as_u64().unwrap() as u32,
-                started: process["started"].as_u64().unwrap(),
-            },
-            parent_pid: None,
-            launcher: None,
-            executable: PathBuf::from(process["executable"].as_str().unwrap()),
-            args: process["args"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|a| a.as_str().unwrap().to_owned())
-                .collect(),
-            cwd: None,
             started_at_ms: process["started_at_ms"].as_u64().unwrap(),
             start_uncertainty_ms: process["start_uncertainty_ms"].as_u64().unwrap_or(0),
-            cpu_percent: None,
             rss_bytes: 1,
-            suspended: false,
             provider_home: Some(crate::model::ProcessHome::Resolved(dir.join("claude"))),
+            ..ProcessInfo::new(
+                ProcessKey {
+                    pid: process["pid"].as_u64().unwrap() as u32,
+                    started: process["started"].as_u64().unwrap(),
+                },
+                process["executable"].as_str().unwrap(),
+                process["args"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|a| a.as_str().unwrap().to_owned())
+                    .collect(),
+            )
         };
         let mut collector = ClaudeCollector::new();
         let domain = &manifest["pid_domain"];
@@ -11276,6 +11263,40 @@ mod tests {
         let of_error = agent.failure.map(|_| 3000);
         assert_eq!(agent.activity_since_ms, of_error.or(Some(since_ms)));
         (agent.activity, agent.failure)
+    }
+
+    #[test]
+    fn a_waiting_session_says_what_it_asks_of_you() {
+        let mut f = Fixture::new();
+        let mut collector = ClaudeCollector::default();
+        for (waiting_for, asks) in [
+            (json!("permission prompt"), Some(WaitingFor::Approval)),
+            (json!("sandbox request"), Some(WaitingFor::Approval)),
+            (json!("input needed"), Some(WaitingFor::Question)),
+            (json!("dialog open"), Some(WaitingFor::Dialog)),
+            (json!("something of a later build"), None),
+            (json!({"kind": "permission prompt"}), None),
+            (json!(null), None),
+        ] {
+            for (status, suspended, expected) in [
+                ("waiting", false, (Activity::Waiting, asks)),
+                ("waiting", true, (Activity::Suspended, None)),
+                ("busy", false, (Activity::Working, None)),
+            ] {
+                register(
+                    &f,
+                    json!({"pid":55,"procStart":"900","sessionId":SESSION,"cwd":"/fixture","status":status,"waitingFor":waiting_for,"statusUpdatedAt":4000}),
+                );
+                f.process.suspended = suspended;
+                let result = f.collect(&mut collector);
+                let agent = &result.agents[0];
+                assert_eq!(
+                    (agent.activity, agent.waiting_for),
+                    expected,
+                    "{waiting_for}"
+                );
+            }
+        }
     }
 
     #[test]

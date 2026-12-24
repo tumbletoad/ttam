@@ -1227,7 +1227,7 @@ fn agents_names_its_readers_in_its_frame() {
 
 #[test]
 fn footer_turns_plain_before_it_drops_a_key() {
-    let s = demo_without_waits();
+    let s = demo_without_calls();
     let squeeze = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
     let all = "q quit ↑↓ select / filter p e h c panes E events ? help C 2 gaps";
     let with_settings = all.replace("? help", "s settings ? help");
@@ -1993,7 +1993,7 @@ fn details_show_where_the_context_window_came_from() {
 
 #[test]
 fn footer_keys_are_caps_in_truecolor_and_bold_otherwise() {
-    let s = demo_without_waits();
+    let s = demo_without_calls();
     for palette in [Palette::Dark, Palette::Light, Palette::Ansi, Palette::Mono] {
         let theme = Theme::new(palette);
         let buf = render_with(&s, &mut UiState::new(), &ctx(palette, false), 120, 30, NOW);

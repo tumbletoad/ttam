@@ -902,20 +902,7 @@ mod tests {
         std::fs::write(&unheld, []).unwrap();
         let holder = crate::platform::tests::Holder::start(&[&lock, &rollout]);
         let key = holder.key();
-        let codex = |key| ProcessInfo {
-            key,
-            parent_pid: None,
-            launcher: None,
-            executable: "/tools/codex".into(),
-            args: vec!["codex".into()],
-            cwd: None,
-            started_at_ms: 0,
-            start_uncertainty_ms: 0,
-            cpu_percent: None,
-            rss_bytes: 0,
-            suspended: false,
-            provider_home: None,
-        };
+        let codex = |key| ProcessInfo::new(key, "/tools/codex", vec!["codex".into()]);
         let result = codex_owners(&home, &[codex(key)]);
         assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
         assert_eq!(result.owners.len(), 1, "{:?}", result.owners);

@@ -1601,18 +1601,15 @@ fn processes(style: &Style, project: &str, claude: &Path) -> Vec<Process> {
         |pid: u32, n: u64, executable: PathBuf, args: &[&str], started: u64, mib: u64, cpu: f32| {
             Process {
                 info: ProcessInfo {
-                    key: style.key(pid, n),
-                    parent_pid: None,
-                    launcher: None,
-                    executable,
-                    args: args.iter().map(|arg| (*arg).into()).collect(),
                     cwd: Some(PathBuf::from(project)),
                     started_at_ms: started,
                     start_uncertainty_ms: if style.windows { 0 } else { 10 },
-                    cpu_percent: None,
                     rss_bytes: mib * 1024 * 1024,
-                    suspended: false,
-                    provider_home: None,
+                    ..ProcessInfo::new(
+                        style.key(pid, n),
+                        executable,
+                        args.iter().map(|arg| (*arg).into()).collect(),
+                    )
                 },
                 cpu,
             }
@@ -2052,7 +2049,7 @@ impl Monitor {
     pub(super) fn events(&mut self, pass: &mut Pass) {
         let (held, paused) = Default::default();
         self.history
-            .record(&mut pass.snapshot, &pass.written, pass.gap, &held, &paused);
+            .record(&mut pass.snapshot, &pass.written, pass.gap, held, &paused);
     }
 }
 

@@ -9,8 +9,8 @@
  │ … quiet         ├─ general-purpose · Ch…    18m             ▆▆▆……………       7m        0       — │ 
  │ ⠼ working 10m   └─ Explore · Audit rend…     1s                  ▆▆▆      10m        0    4.0k │ 
  │ ⠏ working  4m      └─ scout · scan fixt…     1s                   ▆▆       4m        0     900 │ 
- │ ◆ waiting 12m   sdk-docs-6f                 12m       ▆▆▆▆▆▁▁▆▁▆◆◆◆◆      22m      12m    2.2k │ 
- │ ◆ waiting 28m   dev-72                        —            ▆◆◆◆◆◆◆◆◆       2m      28m       — │ 
+ │ ◆ approve 12m   sdk-docs-6f                 12m       ▆▆▆▆▆▁▁▆▁▆◆◆◆◆      22m      12m    2.2k │ 
+ │ ◆ answer  28m   dev-72                        —            ▆◆◆◆◆◆◆◆◆       2m      28m       — │ 
  │ ▍CODEX · codex-work   4 sessions               week  71% 4d     ○ 3h00   host 7700 · 3 threads │ 
  │ ? unknown       Old migration plan           1d   ??????????????????        ?        ?       — │ 
  │ ○ idle          Debug Bluetooth pairing    3h57   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁        0        0       0 │ 

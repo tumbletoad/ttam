@@ -120,13 +120,13 @@ pub(super) fn draw(
         *until <= at_ms || state.placed.is_none_or(|placed| placed[*pane as usize])
     });
     let dashboard = state.on_dashboard();
-    state.none_waits.take_if(|until| {
+    state.none_calls.take_if(|until| {
         *until <= at_ms
             || !dashboard
             || state.message.is_some()
             || state.usage_hint.is_some()
             || state.pane_hint.is_some()
-            || view.waiting().next().is_some()
+            || view.calling().is_some()
     });
     // The footer says so when the window cannot show the whole dialog.
     let kill = state

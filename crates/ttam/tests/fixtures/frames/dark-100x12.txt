@@ -8,5 +8,5 @@
  … quiet         ├─ general-purpose · Check resize be…   ━━━━━   41k   4%          18m  Bash        
  ⠼ working 10m   └─ Explore · Audit renderer parity      ━━━━━   64k   6% +3.1k     1s  Read        
  ⠏ working  4m      └─ scout · scan fixtures             ━━━━━   18k   9% +900      1s  Grep        
- ◆ waiting 12m   sdk-docs-6f                             ━━━━━  185k  18% +2.2k    12m  playwright… 
+ ◆ approve 12m   sdk-docs-6f                             ━━━━━  185k  18% +2.2k    12m  playwright… 
   q  quit   ↑↓  select   w  waiting   /  filter   E  events   s  settings   ?  help        C 2 gaps 
