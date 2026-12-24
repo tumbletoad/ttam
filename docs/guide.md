@@ -227,176 +227,118 @@ Missing data is unavailable, never zero.
 
 ### Timeline
 
-`t` adds the last hour to the session table: for each row a strip of equal parts, each with the
-state that took most of it, and beside it how long the row worked and how long it waited for you.
-Codex and Antigravity record no wait, so theirs counts as work. The table leaves out columns to make
-room, as in a narrower window, and a second `t` brings them back. The line above the table adds up
-the sessions, without their subagents, and with a filter only those that match. In a window with
-room for it a group's heading line adds up the sessions of its home the same way. Two homes of one
-account have a line each. On the browser page `t` opens the same as a pane.
+`t` adds the last hour to the session table: a strip for each row, how long the row worked, how long
+it waited for you and what it wrote. The table leaves out columns to make room, and a second `t`
+brings them back. On the browser page the timeline is a pane of its own.
 
-The WORKED and WAITED columns here and in [Projects](#projects) show seconds for times under
-an hour, as in `5m01s` and `5m59s`. A heading can leave off the seconds to fit.
+- **The strip** has the state that took most of each part. It begins where TTAM first saw the row,
+  or where the provider dates the state it then had, and is blank before that. `?` counts as neither
+  work nor waiting. It is time in which TTAM did not know the state, could not read the row for more
+  than a minute, or saw the session closed until its process opened it again, and in which a T3 Code
+  thread waited for its delegates without a process.
+- **WORKED and WAITED** show seconds under an hour, as in `5m01s`. Codex and Antigravity record no
+  wait for you, so theirs counts as work. A state shorter than the pace of the collections can be
+  missed, and a row keeps its last 100 changes.
+- **WROTE**, where the window has room for it, is the output tokens of that hour, by the times in
+  the agent apps' own records. It includes the row's subagents, also those that have ended. TTAM
+  counts what a session writes after it first reads it: `wrote 12k in 23m` says that it first read
+  one of the sessions in the line 23 minutes ago and the others later, or, for Codex and Claude
+  Code, that until then a session wrote more between two collections than TTAM reads back. `—` is a
+  row whose output TTAM has not read, or only once, or not in the last hour. A plan limit counts
+  input as well, so WROTE hints at which session uses a limit up and does not measure it.
+- **The line above the table** adds up the rows of the sessions, not those of their subagents, and
+  with a filter only those that match. Where there is room, a group's heading line does so for its
+  home. Two sessions that work for the same half hour make an hour of work, so the line also counts
+  the time on the clock: `1+ working` with at least one session at work and `2+ at once` with at
+  least two. `peak` is the most at once, and a bar shows it for each part of the hour.
 
-Two sessions working for the same half hour add up to an hour of work. To see the time on
-the clock, look for the green bars when work overlaps. **1+ working** counts time with at
-least one session working, **2+ at once** counts time with at least two, and **peak** is
-the most working at once. The bars show the peak in each part of the hour, from left to
-right. In the browser, point at a bar for that minute's peak. A narrow terminal shows
-fewer totals and a small borderless table leaves out the bars.
+TTAM keeps the hour in memory, so it begins anew with TTAM. A session that ends takes its row along,
+until the same process opens it again; [pauses](#pauses) and [projects](#projects) still count it.
 
-In the terminal, select a session and press Enter, then End for **LAST HOUR**.
-Use Left and Right to compare sessions. If the section is taller than the window,
-scroll up to see the rest. On the browser page it is part of a chosen session's DETAILS.
-It lists how long the session spent in each state it showed, including short waits that
-do not fill a cell. For repeated waits, failed periods or stops it also shows the count, the
-longest one and the length of any still open.
-A wait seen again after a gap counts separately, as it does in `W`. A failed period is a time in
-`failed`, not an error: a question, a stop or a gap divides one, and two errors in a row can be one
-period or two. [EVENTS](#events) tells errors apart. **history** says how much of the hour the strip
-covers when it starts late. That includes time marked **unknown**. **wrote** gives the output count
-and its own time span, even in a narrow window.
+For one session, select it and press Enter, then End. **LAST HOUR** in full DETAILS gives the time
+it spent in each state, also in waits too short for the strip. Of several waits, failed periods or
+stops it gives the number, the longest and how long an open one has lasted. `history` says how much
+of the hour the strip covers, where it starts late, and `wrote` gives the output with the time it
+covers. A failed period is the time a session stood still, not one error: [EVENTS](#events) tells
+errors apart.
 
-WROTE, in a window with room for it, is the output tokens of that hour, by the times in the agent
-apps' own records. A row's number includes its subagents, also those that have ended, so the line
-above the table counts each token once. TTAM counts what a session writes after it first reads it.
-`wrote 12k in 23m` says that it first read one of the sessions in the line 23 minutes ago and the
-others later, however long TTAM runs. For Codex and Claude Code it can also say that a session wrote
-more between two collections than TTAM reads back, until 23 minutes ago. A plan limit counts input
-as well, so WROTE hints at which session uses a limit up and does not measure it. A dash is a row
-whose output TTAM has not read, or only once, or not in the last hour.
+### Lists
 
-A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
-stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
-session that ends takes its row along, until the same process opens it again. A state shorter than
-the pace of the collections can be missed, and a row keeps its last 100 changes. `?` in the strip
-counts as neither work nor waiting. It marks a state TTAM does not know, the time in which a T3 Code
-thread that waits for its delegates has no process or a session was closed before its process opened
-it again, or more than a minute in which TTAM could not read the row. With `--interval 60` that
-includes a collection that takes longer than ten seconds.
+Four keys open a list over the panes: `E` all [events](#events), `W` the last hour's
+[pauses](#pauses), `R` the [hosts and helpers](#resources) and `P` the last hour's
+[projects](#projects). They work alike:
 
-Press `W` to see individual pauses in that hour, longest first. Two five-minute waits
-have separate lines even if the agent has gone back to work. `◆` means waiting for you.
-Where space allows, PAUSE says what the agent asked of you at the last scan of that wait.
-AT SCAN gives the session's state at the latest scan. A session that needed approval then
-may need an answer now. Both columns describe waits with the same words as STATE.
-`waiting` alone means the reason was unknown.
-`✗` means an error ended the turn and the session stood still. `‖` means the process
-was suspended. The list includes subagents still in AGENTS and the
-[ended sessions](#projects) that TTAM keeps for the hour. An ended session has `▼` before
-its name and `ended` in AT SCAN.
-The AGENTS filter searches each live session as it is now. For ended sessions it
-searches the name, provider, folder, repository and the label `▼ ended`. The filter
-searches parts of words, so `ended` also finds `suspended`. Use the `▼` mark to match
-ended sessions. Parents shown only for context stay out.
+- `↑` and `↓` pick a line. It stays picked while the list changes, until it leaves the list. For an
+  event or a pause AGENTS highlights the session, where the table fits above the list.
+- Enter selects the line's session in AGENTS and closes the list. For a host or a project it first
+  opens the sessions behind the line, and there Enter selects one. A session that has ended, or that
+  the filter leaves out, cannot be selected.
+- Tab sorts RESOURCES and PROJECTS by the next column. `↓` marks that column, and SHARE is each
+  line's part of its total. Between EVENTS and PAUSES, Tab goes from one to the other.
+- Esc goes back a step, and the key that opened the list closes it.
 
-Use ↑ and ↓ to pick a pause. For a live session, AGENTS highlights it when the table fits
-above the list. Press Enter to select it, even if it has gone back to work. Esc keeps your
-previous selection. The marker follows the pause as the list changes. It clears if the pause
-leaves the list or its session ends or returns. Enter stays in PAUSES on an ended session
-or without a pick.
+### Pauses
 
-When space permits, PAUSES shows how long any of those sessions waited for you, and how much of that
-time had two or more waiting at once (`1+` and `2+` for short). If two sessions wait for ten minutes
-each and overlap for four, that makes sixteen minutes with someone waiting, four with both. Only
-recorded waits count. A failed session or a suspended process adds no time to either figure.
+`W` lists each time in the last hour that a session stood still, longest first: `◆` it waited for
+you, `✗` an error had ended its turn, or `‖` its process was suspended. Subagents in AGENTS count
+too, and so do sessions that [ended in the hour](#projects), with `▼` before their name.
 
-`peak` is the most sessions waiting at once. A question seen just once still counts
-at that scan, even if its wait reads `0s`. Where there is room, the bars run
-from an hour ago on the left to the last scan on the right. A bar covers one minute, or up
-to five in a narrower terminal. It shows the most sessions waiting at once in that interval.
-The baseline means no wait. A full bar reached the peak. Two waits in the same bar count
-as two only if they overlap.
-In the browser, open PAUSES and point to a bar to see that minute’s count.
+- TIME counts only the part in that hour. END says how long before the last scan the pause ended, or
+  `open`. With a `?` TTAM did not see how it ended, because of a gap or because the session ended in
+  it, and counts it up to there. A wait after a gap has a line of its own.
+- PAUSE says what the agent asked of you at the last scan of that wait, and AT SCAN gives the
+  session's state at the latest scan, both in the words of [STATE](#columns). `waiting` alone means
+  that the reason is unknown.
+- An agent can ask again before the next scan. Where the provider dates both questions, the second
+  is a new wait, and the first counts up to the scan that last saw it. One seen at a single scan
+  reads `<1s`.
+- The filter of AGENTS applies. It finds a session that ended by its name, provider, folder,
+  repository and `▼ ended`. `/▼` leaves only those, while `/ended` finds suspended sessions too.
 
-TIME counts just the part in that hour. END says how long before the last scan the pause ended, or
-`open` if it was still in progress. A time with `?` marks the start of a gap in coverage or the last
-scan that saw an ended session still paused. TTAM stops counting there because it cannot tell when
-that pause ended. A wait after a gap gets a separate line.
-
-An agent can ask again before the next scan. If the provider dates both questions and
-the second began after TTAM last saw the first, TTAM counts a new wait. Only the time
-seen up to the last scan counts for the first wait. If it appeared at that very scan,
-TTAM keeps the one millisecond it saw and shows `<1s`. Any time left until the next
-question is unknown.
-
-Tab switches between all events and pauses. Press `W` again to close pauses, or Esc to close either
-view. On the browser page PAUSES says how long sessions waited, and `W` opens the list.
+The line above the list says how long any of these sessions waited for you, how long two or more did
+at the same time (`1+` and `2+` for short) and how many did at the `peak`. A bar stands for one
+minute, or up to five in a narrower terminal, and shows the most at once in it. Errors and
+suspensions add nothing here.
 
 ### Events
 
-Press `E` for the latest 30 events, newest first. `▲` marks a start, `▼` an end, `◆` a wait for you,
-`✗` a turn that failed and `‖` a suspension. A session that was open before TTAM has no line until
+`E` lists the latest 30 events, newest first. `▲` marks a start, `▼` an end, `◆` a wait for you, `✗`
+a turn that failed and `‖` a suspension. A session that was open before TTAM has no line until
 something changes. One that TTAM first sees later, and that already waits, failed or is suspended,
 has at most its start. A narrow line can leave out the provider and, if space is tighter, show just
 the mark and the session name. A short provider label stays when it helps tell similar names apart.
 Models appear when every line fits with them at your chosen spacing.
 
-`↑` `↓` picks an event, which stays picked while newer ones come in, until it leaves the list.
-AGENTS highlights its session when the table fits above the list, and Enter selects it. An event
-leads nowhere while AGENTS does not have the session, because it ended or the filter leaves it out.
-
 ### Resources
 
-Press `R` to see the busiest hosts and helpers, even when AGENTS is filtered. A host is a
-process running one or more agents. A shared server appears once with its thread count.
-Tab switches between CPU and resident memory and keeps the same process picked. Home
-takes you to the top of the list. Press `R` to return to the same selection in AGENTS.
+`R` lists the hosts and helpers by what they use, the busiest first, whatever the filter of AGENTS.
+A host is a process running one or more agents, so a shared server is one line, with its thread
+count. On narrow screens `h` marks a helper. Tab switches between CPU and resident memory.
 
-Pick a host with ↑ or ↓ and press Enter to see each agent on it, including subagents that
-run in the same process. The state shown for the host comes first. CPU and memory belong to
-the whole process. Pick an agent and press Enter to select it in AGENTS. Names that do
-not match your filter are dim and cannot be selected. Esc goes back to the processes,
-then closes RESOURCES.
-
-SHARE follows the column marked ↓. It shows how much each process contributes to that total,
-including helpers. The dashboard summary counts hosts only. A dash in SHARE means the total
-is zero or a rate is missing.
-On narrow screens, `h` marks a helper.
-
-AGENTS, in a window with room for it, is what the agents of a host do now: `waiting` where one of
-them waits for you, else what the busiest does, so `idle` means that all of them are. Its time
-counts from when the last of them went idle or started there, and is missing where TTAM does not know
-that for each. An agent that the host no longer has does not count, so a server can have been at
-work since. `agents idle over 1h: 3 hosts, 1.1G` in the heading adds up the memory of the hosts whose
-agents have all been idle for an hour or more. A helper has no agents.
-
-CPU is a percentage of one core and can exceed 100%. A small positive rate that would round to
-zero reads `<0.1%`. RECENT CPU and PEAK CPU cover up to 12 known
-readings since the last collection gap. The charts share a scale, newest reading on the right.
-The history skips missing readings and is available for hosts only.
-
-On the browser page RESOURCES says what the processes use together, and `R` opens the list. A click
-on CPU or MEM in its first line sorts it. Click a host for its agents, then a matching agent
-to see its details. You can also use ↑ and ↓ then Enter. Esc goes back.
+- AGENTS, in a window with room for it, is what the agents of a host do now: `waiting` where one of
+  them waits for you, else what the busiest does, so `idle` means that all of them are. Its time
+  counts from when the last of them went idle or started there, and is missing where TTAM does not
+  know that for each. An agent that the host no longer has does not count, so a server can have been
+  at work since. `agents idle over 1h: 3 hosts, 1.1G` in the heading adds up the memory of the hosts
+  whose agents have all been idle for an hour or more.
+- CPU is a percentage of one core and can exceed 100%. A small positive rate that would round to
+  zero reads `<0.1%`. RECENT CPU and PEAK CPU cover up to 12 known readings of a host since the last
+  collection gap, on one scale for all hosts, the newest reading on the right.
+- SHARE counts helpers as well, while the top bar adds up the hosts alone. `—` means that the total
+  is zero or a rate is missing.
 
 ### Projects
 
-Press `P` to see which project the last hour went to, across agent apps and accounts, even when
-AGENTS is filtered. Each line adds up the sessions of one folder: how long they worked and waited
-for you, and the tokens they wrote. A folder in a worktree counts for the same folder of its
-repository, and a folder below another one has its own line.
+`P` shows which project the last hour went to, across agent apps and accounts, whatever the filter
+of AGENTS. Each line adds up the sessions of one folder: how long they [worked and waited for you,
+and what they wrote](#timeline). A folder in a worktree counts for the same folder of its
+repository, and a folder below another one has its own line. Projects start in order of time worked.
+Shift+Tab goes to the time waited for you, and Tab to the tokens written.
 
-Projects start in order of time worked. Press Shift+Tab to see where sessions spent the most time
-waiting for you, even if they have since resumed. Tab cycles through WORKED, WROTE and WAITED.
-SHARE follows the column marked ↓. A project with 15 of the 30 minutes spent waiting has a 50%
-wait share.
-
-Pick a project with ↑ or ↓ and press Enter to see which sessions contributed. Each share is
-now of that project's total. Tab and Shift+Tab sort either list and keep the pick. Pick a
-session and press Enter to select it in AGENTS. This works only if the session is still
-there and matches the filter. Esc goes back to the project list. Press `P` to close either list.
-
-AGENTS says what the project's agents do now, as in [resources](#resources). The times and tokens
-are those of the [timeline](#timeline), and here a session that ended in the hour still counts, up
-to when TTAM last saw it. `2 +1` in SESSIONS is two sessions and one that ended. Where all have
-ended, AGENTS says how long ago TTAM last saw one of them. TTAM keeps at most a hundred ended
-sessions: past that it drops those it saw longest ago.
-
-On the browser page, press `P` to open PROJECTS. Click a project or pick one with ↑ or ↓ and
-press Enter. Do the same on a live session that matches the filter to go to its row. From
-that row, `P` returns to the list. WORKED, WROTE and WAITED sort either list. Click
-All projects or press Esc in the list to go back.
+A session that ended in the hour still counts, up to when TTAM last saw it. `2 +1` in SESSIONS is
+two sessions and one that ended. TTAM keeps at most a hundred ended sessions: past that it drops
+those it saw longest ago. AGENTS says what the project's agents do now, as in
+[resources](#resources), or, where all have ended, how long ago TTAM last saw one of them.
 
 ### Layout
 
@@ -417,15 +359,15 @@ an open confirmation takes the key.
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
 | `w` | select the next session shown waiting, or failed where none waits |
-| `W` | [waits, failed periods and stops](#timeline) in the last hour, including waits that overlap |
+| `W` | the last hour's [pauses](#pauses): waits, failed periods and stops |
 | `Enter` | full details of the selected session |
 | `←` `→` | in full DETAILS, move to the previous or next matching session |
 | `/` | filter sessions by one or more words |
 | Esc | close an overlay or the settings page; on the dashboard clear the filter, then the selection |
 | `p` `e` `h` `c` | show or hide PLAN, EVENTS, HELPERS, COVERAGE for this run |
-| `E` | all events, newest first. ↑ or ↓ then Enter to select a session. Tab switches between events and pauses |
-| `R` | processes by CPU or memory, Tab to switch. ↑ or ↓ then Enter for sessions on a host and again to select a match |
-| `P` | [projects](#projects) in the last hour. Tab or Shift+Tab to sort, ↑ or ↓ then Enter for sessions and again to select a match |
+| `E` | all [events](#events), newest first |
+| `R` | [hosts and helpers](#resources) by CPU or memory |
+| `P` | the last hour's [projects](#projects) |
 | `C` | the current stalled read, if any, then all coverage notes, gaps first |
 | `U` | usage details |
 | `t` | show or hide the [timeline](#timeline): what each session did in the last hour |
@@ -441,12 +383,10 @@ project, branch, model, effort, state, provider, profile, surface, tool, agent t
 the filter and Esc clears it. Parents that do not match stay visible with dim names. Selection
 skips them and the count lists them separately when there is room.
 
-To compare sessions, scroll a field such as **context** to the top of full DETAILS.
-Use Left and Right to see that field in other sessions. On a shorter page it may
-sit lower down. When the field is missing, TTAM shows its section. Press Home to
-compare from the top. Press End or scroll to the bottom to keep the end of each
-page in view until you scroll back up.
-Esc returns to the table with the last session selected.
+To compare sessions, scroll a field such as **context** to the top of full DETAILS and press `←` or
+`→` to see that field of other sessions. On a shorter page it may sit lower down, and where a
+session does not have it, TTAM shows its section. Home compares from the top again. At the end of
+the page each session shows its end. Esc returns to the table with the last session selected.
 
 The live view also ends when its terminal closes, and on SIGTERM, SIGHUP or, on Windows, Ctrl+Break.
 
@@ -1024,15 +964,22 @@ table carries its account's main limit and state where the line has room for it 
 has none, and PLAN above shows it.
 
 Choose a session with the pointer, or with the arrow keys, PgUp, PgDn, Home and End and then Enter
-or Space, to see its DETAILS; `w` chooses the next one shown waiting, or failed where none waits,
-and Escape hides DETAILS. The filter stands above the sessions, and `/` goes to it. It finds what
-the live view's filter finds. TIMELINE and PAUSES follow it, and the other panes stay about every
-session. Enter goes on to the matches, and Escape clears the filter before it hides DETAILS.
+or Space, to see its DETAILS, with its last hour; `w` chooses the next one shown waiting, or failed
+where none waits, and Escape hides DETAILS. The filter stands above the sessions, and `/` goes to
+it. It finds what the live view's filter finds. TIMELINE and PAUSES follow it, and the other panes
+stay about every session. Enter goes on to the matches, and Escape clears the filter before it hides
+DETAILS.
 
 A line of EVENTS, TIMELINE or PAUSES leads to its session, even when it is back at work. A click
 shows DETAILS. The arrow keys move between live sessions, and Enter goes to the session's row with
 as much of DETAILS as fits below it. `t` goes back to the line of TIMELINE and `W` to that of
-PAUSES. An ended session has no link, nor in EVENTS one that the filter leaves out.
+PAUSES. An ended session has no link, nor in EVENTS one that the filter leaves out. Point at a bar
+of TIMELINE or PAUSES to see that minute's count.
+
+`R` opens RESOURCES and `P` PROJECTS. A click on a host or a project, or `↑` and `↓` then Enter,
+lists its sessions, and the same on a live session that matches the filter goes to its row, from
+which `P` returns to the list. The headings CPU and MEM, or WORKED, WROTE and WAITED, sort. Esc goes
+back.
 
 A pass runs only while a visible page asks for one, at `--interval`: a hidden or closed tab asks
 nothing, and open pages share each pass. Ending a session is the page's one action: it cannot change
