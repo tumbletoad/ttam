@@ -882,7 +882,9 @@ impl Stream {
             self.output_written.skip();
             meta.len()
         });
-        if self.identity_deferred() {
+        // Until it is known whose transcript this is, none of its records can
+        // be told from one of another.
+        if matches!(self.kind, StreamKind::Transcript) && self.state.first_at.is_none() {
             return;
         }
         if defer_activity {
@@ -892,6 +894,10 @@ impl Stream {
             return;
         }
         let len = meta.len();
+        let history = match self.kind {
+            StreamKind::Transcript => &mut startup.children,
+            _ => &mut startup.history,
+        };
         if !matches!(self.kind, StreamKind::Journal) {
             let share = budget.remaining;
             let opening = matches!(self.kind, StreamKind::Transcript) && self.offset < baseline_end;
@@ -917,7 +923,7 @@ impl Stream {
                 self.offset
             };
             if self.offset < through {
-                startup.history.spend(|read| {
+                history.spend(|read| {
                     let until = Some(read.deadline);
                     self.read_lines(&mut file, through, &mut read.remaining, until, out);
                 });
@@ -947,11 +953,8 @@ impl Stream {
         // prevent us from checking the complete calls before it.
         if self.offset == meta.len()
             && !self.jump_skip
-            && (!matches!(self.kind, StreamKind::Transcript) || self.state.first_at.is_some())
             && let Some(from) = self.bootstrap_from
-            && startup
-                .history
-                .spend(|budget| self.bootstrap_search(&mut file, from, budget, out))
+            && history.spend(|budget| self.bootstrap_search(&mut file, from, budget, out))
         {
             self.bootstrap_from = None;
         }
@@ -1032,15 +1035,6 @@ impl Stream {
         }
     }
 
-    /// Whether a later pass can read whose transcript this is. Until then no
-    /// record is read, since none could be told from one of another.
-    fn identity_deferred(&self) -> bool {
-        matches!(self.kind, StreamKind::Transcript)
-            && self.state.first_at.is_none()
-            && !self.identity_unknown
-            && self.identity_unknown_len != Some(self.previous_len)
-    }
-
     /// Whether a record in a child's transcript does not name the child's
     /// session and the child itself. Such a one says nothing about it.
     fn of_another(&self, record: &TranscriptRecord) -> bool {
@@ -1055,9 +1049,9 @@ impl Stream {
     /// search for context ends at the first compaction boundary, because
     /// everything before a boundary is older than it; the search for a model
     /// ends at one newer than the marked model. In a child's transcript it
-    /// also looks for the newest time on its way. What it finds counts only
-    /// once it completes. An interrupted or deferred search retries from
-    /// the start on the next cycle.
+    /// also looks for the newest time, which any record can have, and so to
+    /// its end. What it finds counts only once it completes. An interrupted
+    /// or deferred search retries from the start on the next cycle.
     fn bootstrap_search(
         &mut self,
         file: &mut (impl Read + Seek),
@@ -1068,19 +1062,23 @@ impl Stream {
         let mut need_model = !self.model_current();
         let has_context = self.current_context().is_some();
         let mut found_context = has_context && self.sampled_boundary();
-        if found_context && !need_model {
+        let times = matches!(self.kind, StreamKind::Transcript);
+        if found_context && !need_model && !times {
             return true;
         }
         let mut floor = before.saturating_sub(BOOTSTRAP_SEARCH_BYTES);
+        let sampled = !need_model && has_context;
+        if sampled {
+            // Include the newline before the first skipped record.
+            floor = floor.max(self.skip_covers.saturating_sub(1));
+        }
         // A complete sample only needs a marker check, not older calls.
         // Share the history deadline, but reserve the decoder's byte budget
         // for samples missing a reading. Otherwise four ordinary long logs
         // can leave every later session without context in a one-shot.
-        let boundary_only = !need_model && has_context;
+        let boundary_only = sampled && !times;
         let mut check;
         let budget = if boundary_only {
-            // Include the newline before the first skipped record.
-            floor = floor.max(self.skip_covers.saturating_sub(1));
             check = TimedRead {
                 remaining: BOOTSTRAP_SEARCH_BYTES as usize,
                 deadline: budget.deadline,
@@ -1097,11 +1095,15 @@ impl Stream {
         // is read, and the line before the last one examined ends at `end`.
         let mut window = vec![0_u8; (before - floor) as usize];
         let (mut read, mut end) = (window.len(), window.len());
-        while read > 0 && (!found_context || need_model) {
+        while read > 0 && (times || !found_context || need_model) {
             if budget.exhausted() {
                 warn(
                     out,
-                    "bootstrap context search deferred by the history budget. Context or model may remain unknown",
+                    if sampled {
+                        "search for the newest record of a child transcript deferred by the history budget. A later one than shown may be missing"
+                    } else {
+                        "bootstrap context search deferred by the history budget. Context or model may remain unknown"
+                    },
                 );
                 // What it found is dropped: an unfinished search exports
                 // nothing.
@@ -1120,7 +1122,7 @@ impl Stream {
             }
             let mut unsearched = start..read;
             read = start;
-            while !found_context || need_model {
+            while times || !found_context || need_model {
                 let newline = window[unsearched.clone()].iter().rposition(|b| *b == b'\n');
                 let line = match newline {
                     Some(n) => {
@@ -1136,8 +1138,7 @@ impl Stream {
                 if line.is_empty() || line.len() > MAX_LINE {
                     continue;
                 }
-                let record = if matches!(self.kind, StreamKind::Transcript) {
-                    // Any of its own can have the newest time.
+                let record = if times {
                     let record = serde_json::from_slice(&window[line]).ok();
                     record.filter(|record| !self.of_another(record))
                 } else {
@@ -1541,7 +1542,10 @@ impl Stream {
             };
         }
         let mut data = self.state.clone();
-        data.interrupted = self.identity_deferred();
+        data.interrupted = matches!(self.kind, StreamKind::Transcript)
+            && self.state.first_at.is_none()
+            && !self.identity_unknown
+            && self.identity_unknown_len != Some(self.previous_len);
         if !self.messages.is_empty() {
             let mut sum = self.forgotten.clone();
             for value in self.messages.values() {

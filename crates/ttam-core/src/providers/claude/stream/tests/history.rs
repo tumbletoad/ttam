@@ -121,7 +121,7 @@ fn an_unfinished_search_never_exports_the_model_it_found() {
         let mut short = history_budget(160 * 1024);
         stream.update_scoped(&path, &mut small_share(), &mut short, &mut out);
         assert!(stream.bootstrap_from.is_some(), "the search was deferred");
-        assert_eq!(short.history.remaining, 0);
+        assert_eq!(short.history.remaining.min(short.children.remaining), 0);
         let pending = stream.data();
         assert_eq!(pending.model, None);
         assert_eq!(pending.effort, None);
@@ -431,6 +431,7 @@ fn a_deferred_cold_search_withholds_replayed_context_until_the_retry() {
         let mut out = ProviderResult::default();
         let mut expired = roomy_startup();
         expired.history.time = Duration::ZERO;
+        expired.children.time = Duration::ZERO;
         stream.update_scoped(&path, &mut small_share(), &mut expired, &mut out);
         assert_eq!(stream.data().usage.context_tokens, None);
         assert!(

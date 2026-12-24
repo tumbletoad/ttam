@@ -345,6 +345,36 @@ fn only_its_own_records_say_anything_about_a_subagent() {
 }
 
 #[test]
+fn a_transcript_reads_the_same_before_and_after_it_says_whose_it_is() {
+    let call_without = |keys: &[&str]| {
+        let mut record = call(SESSION, "sent", LATELY, "Edit", 9);
+        for key in keys {
+            record.as_object_mut().unwrap().remove(*key);
+        }
+        record
+    };
+    for (first, output) in [
+        (call_without(&["sessionId", "agentId"]), 30),
+        (call_without(&["timestamp"]), 60),
+    ] {
+        let s = Resumed::new("sent");
+        let transcript = s.0.session.join("subagents/agent-sent.jsonl");
+        fs::write(transcript, format!("{first}\n")).unwrap();
+        let mut kept = ClaudeCollector::new();
+        assert!(s.rows_of(&mut kept).is_empty());
+        s.write("sent", message(SESSION, "sent", 2000, 9));
+        assert!(s.rows_of(&mut kept).is_empty() && s.rows().is_empty());
+        s.write("sent", call(SESSION, "sent", 3500, "Read", 9));
+        for collector in [&mut kept, &mut ClaudeCollector::new()] {
+            assert_eq!(s.rows_of(collector), ["sent 3000 3500 Unknown"]);
+            let agent = s.agents_of(collector).remove(0);
+            assert_eq!(agent.last_tool.as_deref(), Some("Read"));
+            assert_eq!(agent.usage.output_tokens, Some(output));
+        }
+    }
+}
+
+#[test]
 fn a_large_record_shows_that_a_subagent_was_sent_on() {
     let longest = MAX_LINE - message(SESSION, "sent", LATELY, 0).to_string().len();
     for len in [RECENT_BYTES / 2, 2 * RECENT_BYTES, longest] {
@@ -368,7 +398,7 @@ fn a_large_record_shows_that_a_subagent_was_sent_on() {
 #[test]
 fn older_records_written_again_do_not_hide_that_a_subagent_was_sent_on() {
     for len in [RECENT_BYTES / 8, 2 * RECENT_BYTES] {
-        for looked in [false, true] {
+        for (looked, compacted) in [(false, false), (true, false), (false, true), (true, true)] {
             let s = Resumed::new("sent");
             let mut kept = ClaudeCollector::new();
             s.write("sent", message(SESSION, "sent", 3500, 9));
@@ -380,9 +410,16 @@ fn older_records_written_again_do_not_hide_that_a_subagent_was_sent_on() {
             }
             for at in 2200..2212 {
                 s.write("sent", call(SESSION, "sent", at, "Read", len));
+                if compacted && at == 2205 {
+                    s.write(
+                        "sent",
+                        json!({"type":"system","subtype":"compact_boundary","sessionId":SESSION,
+                            "agentId":"sent","timestamp":at,"compactMetadata":{"postTokens":11}}),
+                    );
+                }
             }
-            assert_eq!(s.rows_of(&mut kept), working, "{len} {looked}");
-            assert_eq!(s.rows(), working, "{len}");
+            assert_eq!(s.rows_of(&mut kept), working, "{len} {looked} {compacted}");
+            assert_eq!(s.rows(), working, "{len} {compacted}");
         }
     }
 }
@@ -425,6 +462,33 @@ fn many_subagents_sent_on_with_large_records_all_show() {
         let shown: Vec<usize> = shown.collect();
         assert!(shown[0] < 22 && shown[3] == 22, "{shown:?}");
     }
+}
+
+#[test]
+fn the_search_for_subagents_is_limited_and_leaves_the_session_its_own() {
+    let s = Resumed::new("c0");
+    let ids: Vec<String> = (0..7).map(|n| format!("c{n}")).collect();
+    for id in &ids {
+        s.0.native(id, None, 2000, false);
+        s.write(id, message(SESSION, id, LATELY, 9));
+        for at in 2100..2104 {
+            s.write(id, message(SESSION, id, at, 900_000));
+        }
+        s.write(id, call(SESSION, id, 2300, "Read", 9));
+    }
+    let root = assistant("root", 100) + &filler(3100, 2 * RECENT_BYTES);
+    fs::write(s.0.project.join(format!("{SESSION}.jsonl")), root).unwrap();
+    let mut kept = ClaudeCollector::new();
+    let processes = std::slice::from_ref(&s.0.process);
+    let first = kept.collect_with(&s.0.home, processes, &[], RESUMED_NOW);
+    let shown = first.agents.iter().filter(|a| a.child_id.is_some()).count();
+    assert!(shown < ids.len(), "{shown}");
+    let session = first.agents.iter().find(|a| a.child_id.is_none()).unwrap();
+    assert_eq!(session.usage.context_tokens, Some(180));
+    assert!(
+        (0..20).any(|_| s.rows_of(&mut kept).len() == ids.len()),
+        "each is found in a later pass"
+    );
 }
 
 #[test]

@@ -41,7 +41,7 @@ fn streams_kept_from_earlier_cycles_cannot_lock_out_new_paths() {
         format!(
             "{}
 ",
-            json!({"type":"user","timestamp":1})
+            json!({"type":"user","sessionId":SESSION,"agentId":"late","timestamp":1})
         ),
     )
     .unwrap();
@@ -459,8 +459,8 @@ fn first_poll_partial_record_is_baseline_when_completed_later() {
 #[test]
 fn a_cut_record_after_the_opening_does_not_hide_new_output() {
     let f = Fixture::new();
-    f.native("small", None, 2000, false);
-    let path = f.session.join("subagents/agent-small.jsonl");
+    f.native("child", None, 2000, false);
+    let path = f.session.join("subagents/agent-child.jsonl");
     let mut stream = Stream::new(StreamKind::Transcript);
     let mut out = ProviderResult::default();
     stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
@@ -470,8 +470,7 @@ fn a_cut_record_after_the_opening_does_not_hide_new_output() {
     append(&path, &filler(3000, 60_000));
     append(&path, &filler(3000, 10_000));
     append(&path, &filler(6000, 4000));
-    let mut startup = roomy_startup();
-    startup.history.remaining = 0;
+    let mut startup = history_budget(0);
     let mut budget = Budget {
         remaining: 512,
         ..Budget::default()
@@ -487,16 +486,15 @@ fn a_cut_record_after_the_opening_does_not_hide_new_output() {
 fn a_small_first_read_can_defer_the_date_without_counting_a_copy() {
     for suffix in ["", "{\"type\":\"custom-title\",\"customTitle\":\"demo\"}\n"] {
         let f = Fixture::new();
-        f.native("small", None, 2000, false);
-        let path = f.session.join("subagents/agent-small.jsonl");
+        f.native("child", None, 2000, false);
+        let path = f.session.join("subagents/agent-child.jsonl");
         append(
             &path,
             &(filler(3000, 70_000) + &filler(6000, 4000) + suffix),
         );
         let mut stream = Stream::new(StreamKind::Transcript);
         let mut out = ProviderResult::default();
-        let mut startup = roomy_startup();
-        startup.history.remaining = 0;
+        let mut startup = history_budget(0);
         let mut budget = Budget {
             remaining: 512,
             ..Budget::default()
@@ -518,8 +516,8 @@ fn a_small_first_read_can_defer_the_date_without_counting_a_copy() {
 fn child_tools_stay_inside_the_opening_sample_window_even_after_compaction() {
     for (tail, expected) in [(43_000, Some("Read")), (53_000, None)] {
         let f = Fixture::new();
-        f.native("small", None, 2000, false);
-        let path = f.session.join("subagents/agent-small.jsonl");
+        f.native("child", None, 2000, false);
+        let path = f.session.join("subagents/agent-child.jsonl");
         append(&path, &filler(3000, 60_000));
         append(&path, &tool_call("first", 5000, "Read"));
         let note = json!({"type":"attachment","attachment":{"content":"x".repeat(tail)}});
@@ -550,8 +548,8 @@ fn resume_child(opening: &str, last: &str, update: &str, check: impl Fn(&StreamD
         (512, 0, last.len(), true),
     ] {
         let f = Fixture::new();
-        f.native("small", None, 2000, false);
-        let path = f.session.join("subagents/agent-small.jsonl");
+        f.native("child", None, 2000, false);
+        let path = f.session.join("subagents/agent-child.jsonl");
         append(&path, opening);
         append(&path, &last[..split]);
         let mut stream = Stream::new(StreamKind::Transcript);
@@ -594,8 +592,8 @@ fn a_tool_before_a_large_result_survives_a_deferred_first_scan() {
 #[test]
 fn a_result_larger_than_one_read_does_not_hide_a_half_written_call() {
     let f = Fixture::new();
-    f.native("small", None, 2000, false);
-    let path = f.session.join("subagents/agent-small.jsonl");
+    f.native("child", None, 2000, false);
+    let path = f.session.join("subagents/agent-child.jsonl");
     let mut stream = Stream::new(StreamKind::Transcript);
     let mut out = ProviderResult::default();
     stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
@@ -631,8 +629,8 @@ fn a_delayed_sample_keeps_tool_order_and_ignores_copied_usage() {
         (Some(6001), "Write", 20),
     ] {
         let f = Fixture::new();
-        f.native("small", None, 2000, false);
-        let path = f.session.join("subagents/agent-small.jsonl");
+        f.native("child", None, 2000, false);
+        let path = f.session.join("subagents/agent-child.jsonl");
         append(&path, &filler(3000, 60_000));
         append(&path, &filler(4000, 20_000));
         append(&path, &tool_call("first", 6000, "Read"));
@@ -829,7 +827,7 @@ fn huge_first_root_does_not_starve_second_root_or_child_metadata() {
         STARTUP_BYTES - collector.startup.headers.remaining < 1024,
         "only small child identity headers use the identity allowance"
     );
-    assert_eq!(collector.startup.history.remaining, STARTUP_BYTES);
+    assert_eq!(collector.startup.children.remaining, STARTUP_BYTES);
 }
 
 #[test]
@@ -848,7 +846,7 @@ fn eight_and_half_mib_child_header_streams_identity_at_end_without_retaining_con
     assert_eq!(stream.state.first_at, Some(2000));
     assert_eq!(stream.data().usage.input_tokens, Some(75));
     assert!(STARTUP_BYTES - startup.headers.remaining < 9 * 1024 * 1024);
-    assert_eq!(startup.history.remaining, STARTUP_BYTES);
+    assert!(STARTUP_BYTES - startup.children.remaining <= BOOTSTRAP_SEARCH_BYTES as usize);
     assert!(CYCLE_BYTES - budget.remaining <= RECENT_BYTES);
     assert!(stream.partial.is_empty());
     assert!(stream.partial.capacity() <= MAX_RECORD);
@@ -872,8 +870,8 @@ fn eight_and_half_mib_child_header_streams_identity_at_end_without_retaining_con
 #[test]
 fn a_child_whose_header_is_read_later_misses_no_record() {
     let f = Fixture::new();
-    f.native("small", None, 2000, false);
-    let path = f.session.join("subagents/agent-small.jsonl");
+    f.native("child", None, 2000, false);
+    let path = f.session.join("subagents/agent-child.jsonl");
     append(&path, &tool_call("first", 5000, "Read"));
     let mut stream = Stream::new(StreamKind::Transcript);
     let mut out = ProviderResult::default();

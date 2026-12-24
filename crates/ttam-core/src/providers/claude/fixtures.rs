@@ -212,12 +212,13 @@ pub(super) fn observed_then_evicted(path: &Path, first: &str) -> ClaudeCollector
     collector
 }
 
-/// Adds `text` to a file. The records of this module name the subagent
-/// `child`: in the transcript of another they name that one.
+/// Records of this module, which name the subagent `child`, as the same of
+/// the subagent `id`.
+pub(super) fn of(id: &str, records: &str) -> String {
+    records.replace(r#""agentId":"child""#, &format!(r#""agentId":"{id}""#))
+}
+
 pub(super) fn append(path: &Path, text: &str) {
-    let name = path.file_stem().unwrap().to_str().unwrap();
-    let id = name.strip_prefix("agent-").unwrap_or("child");
-    let text = text.replace(r#""agentId":"child""#, &format!(r#""agentId":"{id}""#));
     fs::OpenOptions::new()
         .append(true)
         .open(path)
@@ -256,12 +257,16 @@ pub(super) fn header_line() -> String {
 pub(super) fn history_budget(bytes: usize) -> StartupBudget {
     let mut budget = roomy_startup();
     budget.history.remaining = bytes;
+    budget.children.remaining = bytes;
     budget
 }
 
 impl StartupBudget {
     pub(super) fn bytes_read(&self) -> usize {
-        (STARTUP_BYTES - self.headers.remaining) + (STARTUP_BYTES - self.history.remaining)
+        [&self.headers, &self.history, &self.children]
+            .map(|allowance| STARTUP_BYTES - allowance.remaining)
+            .iter()
+            .sum()
     }
 }
 
@@ -269,6 +274,7 @@ pub(super) fn roomy_startup() -> StartupBudget {
     let mut budget = StartupBudget::default();
     budget.headers.time = BYTE_TEST_DEADLINE;
     budget.history.time = BYTE_TEST_DEADLINE;
+    budget.children.time = BYTE_TEST_DEADLINE;
     budget
 }
 
