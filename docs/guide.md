@@ -31,11 +31,11 @@ intervals and more than three seconds old. In very little space it can use `!` i
 If a [read stalls](#a-home-that-does-not-answer), `◌` and the wait replace the clock or `stale`.
 
 On Windows the terminal's title counts who waits for you, who failed and who works, as the top bar
-does, so a tab or the task bar says it too: `2 waiting · 1 failed · 7 working · TTAM`. While a collection is late the
-title begins with `stale` and counts from the latest snapshot. The title from before comes back when
-TTAM ends. After a forced kill, or in a tab whose SSH connection to a Windows machine was lost, the
-last count stays until the shell or you set another title. On Linux and macOS TTAM leaves the title
-alone, because not every terminal there can bring back the one from before.
+does, so a tab or the task bar says it too: `2 waiting · 1 failed · 7 working · TTAM`. While a
+collection is late the title begins with `stale` and counts from the latest snapshot. The title from
+before comes back when TTAM ends. After a forced kill, or in a tab whose SSH connection to a Windows
+machine was lost, the last count stays until the shell or you set another title. On Linux and macOS
+TTAM leaves the title alone, because not every terminal there can bring back the one from before.
 
 ### States
 
@@ -970,10 +970,10 @@ table carries its account's main limit and state where the line has room for it 
 has none, and PLAN above shows it.
 
 Choose a session with the pointer, or with the arrow keys, PgUp, PgDn, Home and End and then Enter
-or Space, to see its DETAILS; `w` chooses the next one shown waiting, or failed where none waits, and Escape hides DETAILS.
-The filter stands above the sessions, and `/` goes to it. It finds what the live view's filter
-finds. TIMELINE and PAUSES follow it, and the other panes stay about every session. Enter goes on
-to the matches, and Escape clears the filter before it hides DETAILS.
+or Space, to see its DETAILS; `w` chooses the next one shown waiting, or failed where none waits,
+and Escape hides DETAILS. The filter stands above the sessions, and `/` goes to it. It finds what
+the live view's filter finds. TIMELINE and PAUSES follow it, and the other panes stay about every
+session. Enter goes on to the matches, and Escape clears the filter before it hides DETAILS.
 
 A line of TIMELINE or PAUSES leads to its session, also when that is back at work. A click shows
 the session's DETAILS. The arrow keys go along the lines, and Enter goes to the session's row, with
