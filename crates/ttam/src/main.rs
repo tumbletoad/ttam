@@ -834,6 +834,7 @@ mod tests {
         for (command, used) in [
             (&["doctor"][..], format!("--json --demo {usage}")),
             (&["explain"], format!("--json {usage}")),
+            (&["kill", "x"], "--force --yes".into()),
             (&["kill", "x", "--yes"], "--force --yes".into()),
             (&["usage"], format!("--cached --json --demo {usage}")),
             (&["query"], usage.into()),
