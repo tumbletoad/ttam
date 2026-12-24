@@ -438,7 +438,7 @@ test("the bar holds the terminal's items, and the pane shows only with a snapsho
   assert.equal(at.pane.hidden, false);
   assert.deepEqual(
     at.barLeft.children.map((item) => item.dataset["key"]),
-    ["title", "agents", "working", "waiting", "shell", "idle", "suspended", "quiet", "unknown", "subagents", "rule", "cpu", "mem", "load"],
+    ["title", "agents", "working", "waiting", "shell", "failed", "idle", "suspended", "quiet", "unknown", "subagents", "rule", "cpu", "mem", "load"],
   );
   assert.equal(at.barRight.textContent, "demo-host● 08:30:00");
   assert.equal(at.pane.dataset["stale"], undefined);

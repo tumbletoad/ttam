@@ -62,6 +62,7 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "persisted session registration status",
+      "failure": null,
       "activity_since_ms": 1794384240000,
       "timeline": [
         {
@@ -157,6 +158,7 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "provider-reported subagent transcript",
+      "failure": null,
       "activity_since_ms": 1794385200000,
       "timeline": [
         {
@@ -220,6 +222,7 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "provider-reported subagent transcript",
+      "failure": null,
       "activity_since_ms": 1794385560000,
       "timeline": [
         {
@@ -283,6 +286,7 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "provider-reported subagent transcript",
+      "failure": null,
       "activity_since_ms": 1794384300000,
       "timeline": [
         {
@@ -347,6 +351,7 @@
       "shared_with": null,
       "activity": "idle",
       "activity_source": "persisted session registration status",
+      "failure": null,
       "activity_since_ms": 1794342600000,
       "timeline": [
         {
@@ -411,6 +416,7 @@
       "shared_with": null,
       "activity": "waiting",
       "activity_source": "persisted session registration status",
+      "failure": null,
       "activity_since_ms": 1794385080000,
       "timeline": [
         {
@@ -502,6 +508,7 @@
       "shared_with": null,
       "activity": "suspended",
       "activity_source": "process stopped (SIGSTOP)",
+      "failure": null,
       "activity_since_ms": 1794378600000,
       "timeline": [
         {
@@ -568,6 +575,7 @@
       },
       "activity": "waiting",
       "activity_source": "persisted session registration status",
+      "failure": null,
       "activity_since_ms": 1794384120000,
       "timeline": [
         {
@@ -634,8 +642,9 @@
         "started": "16001"
       },
       "shared_with": null,
-      "activity": "idle",
-      "activity_source": "rollout turn events",
+      "activity": "failed",
+      "activity_source": "Codex thread_turns latest persisted status (not live token generation)",
+      "failure": "usage_limit",
       "activity_since_ms": 1794382800000,
       "timeline": [
         {
@@ -643,7 +652,7 @@
           "since_ms": 1794382200000
         },
         {
-          "activity": "idle",
+          "activity": "failed",
           "since_ms": 1794382800000
         }
       ],
@@ -703,6 +712,7 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "rollout turn events",
+      "failure": null,
       "activity_since_ms": 1794385260000,
       "timeline": [
         {
@@ -802,6 +812,7 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "rollout turn events",
+      "failure": null,
       "activity_since_ms": 1794385500000,
       "timeline": [
         {
@@ -865,6 +876,7 @@
       "shared_with": null,
       "activity": "idle",
       "activity_source": "rollout turn events",
+      "failure": null,
       "activity_since_ms": 1794371580000,
       "timeline": [
         {
@@ -928,6 +940,7 @@
       "shared_with": null,
       "activity": "shell",
       "activity_source": "rollout user shell command",
+      "failure": null,
       "activity_since_ms": 1794385620000,
       "timeline": [
         {
@@ -995,6 +1008,7 @@
       "shared_with": null,
       "activity": "unknown",
       "activity_source": "exact live owner; turn state unavailable",
+      "failure": null,
       "activity_since_ms": null,
       "timeline": [
         {
@@ -1059,6 +1073,7 @@
       "shared_with": null,
       "activity": "idle",
       "activity_source": "agy summary status \"CASCADE_RUN_STATUS_IDLE\", not_fully_idle 0, killed 0; newest step done",
+      "failure": null,
       "activity_since_ms": 1794385440000,
       "timeline": [
         {
@@ -1174,6 +1189,7 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "agy's newest step is running",
+      "failure": null,
       "activity_since_ms": 1794385560000,
       "timeline": [
         {
@@ -1274,6 +1290,7 @@
       "shared_with": null,
       "activity": "working",
       "activity_source": "agy's newest step, a run_command call, is running",
+      "failure": null,
       "activity_since_ms": 1794385620000,
       "timeline": [
         {
@@ -1744,6 +1761,16 @@
       "label": "sdk-docs-6f",
       "row_id": "claude-sdk-docs",
       "model": "claude-sonnet-5-5",
+      "effort": "medium"
+    },
+    {
+      "at_ms": 1794382800000,
+      "message": "Garden planner: failed",
+      "kind": "state",
+      "provider": "codex",
+      "label": "Garden planner",
+      "row_id": "codex-personal-garden",
+      "model": "gpt-6.1",
       "effort": "medium"
     },
     {

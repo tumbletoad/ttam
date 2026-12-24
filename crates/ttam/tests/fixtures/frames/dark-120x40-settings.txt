@@ -1,4 +1,4 @@
-  ◆    agents 12    working 7    waiting 2    idle 4    suspended 1    subagents 5    │    cpu 38.6%        ● 08:30:00  
+  ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    │    cpu 38.6%      ● 08:30:00  
  ╭ SETTINGS · auto-save ──────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ File  /home/demo/.ttam/config.toml                                                                                 │ 
  │       Edit it by hand or here. Saving keeps comments.                                                              │ 

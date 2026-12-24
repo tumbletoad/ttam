@@ -38,7 +38,7 @@ export function eventLines(snapshot, providers, atMs) {
       const prefix = `${event.label}: `;
       const rest = event.message.startsWith(prefix) ? trim(event.message.slice(prefix.length)) : "";
       const word = rest !== "" && event.label !== "" ? rest : "changed state";
-      [mark, role] = word === "waiting" ? ["◆", "yellow"] : word === "suspended" ? ["‖", "purple"] : ["◇", "dim"];
+      [mark, role] = word === "waiting" ? ["◆", "yellow"] : word === "failed" ? ["✗", "red"] : word === "suspended" ? ["‖", "purple"] : ["◇", "dim"];
       verb = clean(word);
     }
     /** @type {Seg[]} */

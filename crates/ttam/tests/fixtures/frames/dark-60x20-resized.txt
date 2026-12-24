@@ -13,7 +13,7 @@
  │ ⠦ working  5m   └─ explorer · Map…     33k   8%     4s │ 
  │ ❯ shell    3m   Release checklist     372k  93%     1s │ 
  │ ▍CODEX · codex-personal     ✗ week 100%  ● 1m          │ 
- │›○ idle          Garden planner         80k    ?    50m │ 
+ │›✗ failed        Garden planner         80k    ?    50m │ 
  │ ▍ANTIGRAVITY              wk·Gemi…  30%  ● 0m          │ 
  │ ○ idle          Fix the flaky upl…     58k    ?     6m │ 
  ╰──── t timeline · U usage · R resources · 7–19 of 21 ↕ ─╯ 

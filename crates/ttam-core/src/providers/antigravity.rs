@@ -237,6 +237,8 @@ impl Pass<'_> {
             shared_with: None,
             activity: Activity::Unknown,
             activity_source: String::new(),
+            failure: None,
+            error_id: None,
             activity_since_ms: None,
             timeline: Vec::new(),
             evidence: owner.evidence.clone(),

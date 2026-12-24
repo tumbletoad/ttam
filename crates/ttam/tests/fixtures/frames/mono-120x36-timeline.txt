@@ -1,4 +1,4 @@
-  ◆    agents 12    working 7    waiting 2    idle 4    suspended 1    subagents 5    │    cpu 38.6%        ● 08:30:00  
+  ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5    │    cpu 38.6%      ● 08:30:00  
                                                                                                                         
  ╭ last hour · 12 sessions worked 3h18 · waited 50m · wrote 35k · W pauses ───────────────────────────────────────────╮ 
  │ STATE           AGENT                   CONTEXT      LAST   60m           30m        now   WORKED   WAITED   WROTE │ 
@@ -19,13 +19,13 @@
  │ ⠦ working  5m   └─ explorer · Map en…     33k   8%     4s                            ▆▆▆       5m        0       — │ 
  │ ❯ shell    3m   Release checklist        372k  93%     1s                           ▆▆▆❯       4m        0       — │ 
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                     │ 
- │ ○ idle          Garden planner            80k    ?    50m   ▆▆▆▆▆▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁      10m        0       — │ 
+ │ ✗ failed        Garden planner            80k    ?    50m   ▆▆▆▆▆✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗✗      10m        0       — │ 
  │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                     │ 
  │ ○ idle          Fix the flaky upload…     58k    ?     6m   ▆▁▆▆▆▆▆▆▁▆▆▆▆▁▁▆▁▆▆▁▁▆▆▆▆▁▁▁      37m        0    2.6k │ 
  │ ⠸ working  4m   Port the tile cache…      96k    ?    12s   ▁▁▁▆▆▆▆▁▁▆▆▁▁▆▆▆▆▆▆▁▁▆▆▆▁▁▆▆      38m        0    5.5k │ 
  │ ⠧ working  3m   └─ Reviewer · Review…     32k    ?     2s                             ▆▆       3m        0    1.2k │ 
- ╰ ▆ working   ◆ waiting   ❯ shell   ▁ idle   ║ suspended   … quiet   ? unknown ────────── t hide timeline · U usage ─╯ 
- ╭ EVENTS · 16 more ──────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ ╰────────────────────────────────────────────────────────────────────────── t hide timeline · U usage · R resources ─╯ 
+ ╭ EVENTS · 17 more ──────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                          │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                            │ 
  │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                                           │ 

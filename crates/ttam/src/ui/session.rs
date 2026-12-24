@@ -127,7 +127,7 @@ pub(super) fn detail_sections(
                 agent.activity.label()
             )
         } else {
-            state_text(shown, lasted(view.s, agent, at_ms))
+            state_text(shown, lasted(view.s, agent, at_ms), agent)
         },
         shown.role(),
     )];

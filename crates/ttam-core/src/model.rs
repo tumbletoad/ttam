@@ -83,6 +83,8 @@ pub enum Activity {
     Idle,
     Waiting,
     Shell,
+    /// An error ended the row's last turn, and none has begun since.
+    Failed,
     Suspended,
     Unknown,
 }
@@ -94,15 +96,59 @@ impl Activity {
             Self::Idle => "idle",
             Self::Waiting => "waiting",
             Self::Shell => "shell",
+            Self::Failed => "failed",
             Self::Suspended => "suspended",
             Self::Unknown => "unknown",
         }
+    }
+
+    /// Whether EVENTS tells that a row came to this state: it stopped before
+    /// its work was done.
+    pub(crate) fn is_event(self) -> bool {
+        matches!(self, Self::Waiting | Self::Failed | Self::Suspended)
     }
 
     /// Whether a row in this state may be spending its account's usage: it
     /// works, or nothing says it does not, as in a Cursor chat with an open turn.
     pub(crate) fn may_work(self) -> bool {
         matches!(self, Self::Working | Self::Unknown)
+    }
+}
+
+/// The kind of error that ended the last turn of a [`Activity::Failed`] row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnFailure {
+    /// A limit of the account's plan, credit or spending is reached.
+    UsageLimit,
+    /// The provider turned the request away for now.
+    RateLimit,
+    ServerError,
+    /// The provider did not accept the sign-in.
+    SignIn,
+    /// Any other error, or one the provider does not name.
+    Other,
+}
+
+impl TurnFailure {
+    /// What the status of the provider's HTTP answer says.
+    pub(crate) fn of_status(status: u16) -> Self {
+        match status {
+            401 => Self::SignIn,
+            429 => Self::RateLimit,
+            500..600 => Self::ServerError,
+            _ => Self::Other,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::UsageLimit => "usage limit",
+            Self::RateLimit => "rate limit",
+            Self::ServerError => "server error",
+            Self::SignIn => "sign-in refused",
+            Self::Other => "error",
+        }
     }
 }
 
@@ -247,6 +293,8 @@ pub struct Agent {
     pub shared_with: Option<ProcessKey>,
     pub activity: Activity,
     pub activity_source: String,
+    /// Known exactly while `activity` is [`Activity::Failed`].
+    pub failure: Option<TurnFailure>,
     /// When the row's present state began: the provider's own record of it,
     /// else the pass that saw it begin, else unknown.
     #[serde(with = "crate::wire::safe_opt")]
@@ -283,6 +331,10 @@ pub struct Agent {
     /// helper. Internal: never part of the JSON output.
     #[serde(skip)]
     pub prompt: Prompt,
+    /// The ID of the turn that an error ended, where the provider has one:
+    /// two errors can have one date. Internal as well.
+    #[serde(skip)]
+    pub error_id: Option<String>,
 }
 
 /// A time that a row spent in one state, until the next one begins or now.

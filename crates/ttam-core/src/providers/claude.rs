@@ -6,7 +6,7 @@ use crate::claude_status::StatuslineReading;
 use crate::explain::{OUTPUT_DETAIL, row_details};
 use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, ProcessKey, Prompt, Provider,
-    ProviderResult, RowKind, Usage, Verdict, VerdictStatus, now_ms,
+    ProviderResult, RowKind, TurnFailure, Usage, Verdict, VerdictStatus, now_ms,
 };
 use crate::output::Written;
 use crate::platform::PidDomain;
@@ -866,6 +866,19 @@ impl ClaudeCollector {
                     prompt(self, &mut root_budget, &mut out)
                 };
                 apply_transcript(&mut agent, &data, &mut out);
+                // What is still to be read can hold the next message.
+                if agent.activity == Activity::Idle
+                    && data.complete
+                    && let Some(failure) = data.failure
+                {
+                    agent.activity = Activity::Failed;
+                    agent
+                        .activity_source
+                        .push_str("; the newest message is an API error");
+                    agent.failure = Some(failure.kind);
+                    // A dialog that you open and close gives `idle` a later date.
+                    agent.activity_since_ms = failure.at;
+                }
                 apply_capacity(&mut agent, measured);
             } else {
                 agent.prompt = prompt(self, &mut root_budget, &mut out);
@@ -2441,6 +2454,8 @@ fn session_agent(home: &Home, root: &Root, started: u64, evidence: &str) -> Agen
             Activity::Unknown
         },
         activity_source: "unknown".into(),
+        failure: None,
+        error_id: None,
         activity_since_ms: None,
         timeline: Vec::new(),
         evidence: evidence.into(),
@@ -2710,6 +2725,10 @@ impl PromptScan {
             #[serde(rename = "type")]
             kind: String,
             message: Option<Message>,
+            #[serde(rename = "isApiErrorMessage")]
+            api_error: Option<bool>,
+            #[serde(rename = "isSidechain")]
+            sidechain: Option<bool>,
         }
         #[derive(Deserialize)]
         struct Message {
@@ -2717,12 +2736,14 @@ impl PromptScan {
         }
         // Claude Code 2.1.330 writes a `user` record also for meta lines,
         // local commands, tool results and compaction summaries, so only a
-        // request to the model or its reply shows a turn. An `api-request`
-        // is written as a main or subagent request starts, where recording
-        // is on; a reply whose model is a placeholder such as `<synthetic>`
-        // came from no request.
+        // request to the model, its reply or the error that came instead of
+        // one shows a turn. An `api-request` is written as a main or
+        // subagent request starts, where recording is on; another reply
+        // whose model is a placeholder such as `<synthetic>` came from no
+        // request.
         let turn = |record: Kind| match record.kind.as_str() {
             "api-request" => true,
+            "assistant" if record.api_error == Some(true) => record.sidechain != Some(true),
             "assistant" => record
                 .message
                 .and_then(|m| m.model)
@@ -3345,11 +3366,15 @@ struct StreamData {
     /// its end.
     output_written: Option<Written>,
     model: Option<String>,
-    /// A reply of the model to this session was read: the session had a
-    /// turn, also where its model is no longer current.
+    /// A reply of the model to this session was read, or the error that came
+    /// instead of one: the session had a turn, also where its model is no
+    /// longer current.
     replied: bool,
     effort: Option<String>,
     last_tool: Option<String>,
+    /// The newest message of the session itself that was read is this error,
+    /// which ended its turn.
+    failure: Option<Failure>,
     model_at: Option<u64>,
     tool_at: Option<u64>,
     first_at: Option<u64>,
@@ -3674,6 +3699,13 @@ impl Stream {
         self.message_order = self.message_order.saturating_add(1);
         self.search_order = self.message_order;
         self.bootstrap_from = Some(start);
+        self.state.failure = None;
+    }
+
+    /// A record that is not read can be the session's next message.
+    fn record_lost(&mut self) {
+        self.state.invalid = true;
+        self.state.failure = None;
     }
 
     /// A replay can fill the entire sample with older calls. Only a
@@ -3982,7 +4014,7 @@ impl Stream {
                     } else {
                         self.partial.clear();
                         self.skipping = true;
-                        self.state.invalid = true;
+                        self.record_lost();
                         warn(out, "oversized stream record skipped; coverage is partial");
                     }
                 }
@@ -4383,7 +4415,7 @@ impl Stream {
                 let record = match serde_json::from_slice::<TranscriptRecord>(line) {
                     Ok(record) => record,
                     Err(_) => {
-                        self.state.invalid = true;
+                        self.record_lost();
                         warn(out, "transcript record schema/JSON is invalid");
                         return;
                     }
@@ -4392,6 +4424,10 @@ impl Stream {
                     self.state.last_at = Some(self.state.last_at.unwrap_or(0).max(t));
                 }
                 let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
+                if record.of_a_turn() {
+                    self.state.failure = record.failure().map(|kind| Failure { kind, at });
+                    self.state.replied |= self.state.failure.is_some();
+                }
                 if record.unrelated(self.kind) {
                     return;
                 }
@@ -4572,8 +4608,12 @@ struct TranscriptRecord {
     effort: Option<String>,
     #[serde(rename = "isApiErrorMessage")]
     api_error: Option<bool>,
+    error: Option<serde_json::Value>,
+    api_error_params: Option<serde_json::Value>,
     #[serde(rename = "isSidechain")]
     sidechain: Option<bool>,
+    #[serde(rename = "isMeta")]
+    meta: Option<bool>,
     compact_metadata: Option<CompactMetadata>,
 }
 // Only the post-compaction count is decoded; summaries and lists are skipped.
@@ -4608,6 +4648,38 @@ impl TranscriptRecord {
             .as_ref()?
             .as_u64()
     }
+    /// Whether it is a message of the session's own turns. Claude Code also
+    /// writes `user` records for commands it runs itself, one of them on its
+    /// own after a limit of the plan, and `assistant` ones that answer no
+    /// request.
+    fn of_a_turn(&self) -> bool {
+        let command = || self.message.as_ref().is_some_and(|m| m.content.command);
+        self.sidechain != Some(true)
+            && match self.kind.as_str() {
+                "user" => self.meta != Some(true) && !command(),
+                "assistant" => self.api_error == Some(true) || !self.synthetic(),
+                _ => false,
+            }
+    }
+
+    /// The error that this record says ended a turn.
+    fn failure(&self) -> Option<TurnFailure> {
+        if self.api_error != Some(true) {
+            return None;
+        }
+        let of_plan = |params: &serde_json::Value| params["rate_limit_info"].is_object();
+        Some(match self.error.as_ref().and_then(|error| error.as_str()) {
+            Some("rate_limit") if self.api_error_params.as_ref().is_some_and(of_plan) => {
+                TurnFailure::UsageLimit
+            }
+            Some("billing_error") => TurnFailure::UsageLimit,
+            Some("rate_limit") => TurnFailure::RateLimit,
+            Some("server_error") => TurnFailure::ServerError,
+            Some("authentication_failed" | "oauth_org_not_allowed") => TurnFailure::SignIn,
+            _ => TurnFailure::Other,
+        })
+    }
+
     /// Claude Code's API-error placeholder messages carry a `<synthetic>`
     /// model and all-zero usage (observed 2026-11-13).
     fn synthetic(&self) -> bool {
@@ -4630,11 +4702,14 @@ struct Message {
     content: ToolContent,
 }
 
-// Message content is a string or content-block array. Decode only tool names;
-// text, tool input and results are skipped by serde without retained values.
+// Message content is a string or content-block array. Decode only tool names
+// and whether a string is a command's; text, tool input and results are
+// skipped by serde without retained values.
 #[derive(Default)]
 struct ToolContent {
     last_tool: Option<String>,
+    /// A command that Claude Code or its shell runs, or the output of one.
+    command: bool,
 }
 impl<'de> Deserialize<'de> for ToolContent {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -4644,8 +4719,13 @@ impl<'de> Deserialize<'de> for ToolContent {
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
                 f.write_str("message content string or content block array")
             }
-            fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
-                Ok(ToolContent::default())
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Self::Value, E> {
+                Ok(ToolContent {
+                    command: ["<command-name>", "<local-command-", "<bash-"]
+                        .iter()
+                        .any(|tag| text.starts_with(tag)),
+                    ..ToolContent::default()
+                })
             }
             fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
                 Ok(ToolContent::default())
@@ -4663,7 +4743,10 @@ impl<'de> Deserialize<'de> for ToolContent {
                         last_tool = block.name.filter(|s| !s.is_empty());
                     }
                 }
-                Ok(ToolContent { last_tool })
+                Ok(ToolContent {
+                    last_tool,
+                    ..ToolContent::default()
+                })
             }
             fn visit_map<A: serde::de::MapAccess<'de>>(
                 self,
@@ -4675,6 +4758,13 @@ impl<'de> Deserialize<'de> for ToolContent {
         }
         deserializer.deserialize_any(Tools)
     }
+}
+
+/// An error that ended a turn, and when it was recorded.
+#[derive(Clone, Copy)]
+struct Failure {
+    kind: TurnFailure,
+    at: Option<u64>,
 }
 
 struct MessageUsage {
@@ -9272,8 +9362,9 @@ mod tests {
             == Prompt::Seen
     }
 
-    /// Only a turn writes a request to the model or its reply: `user`
-    /// records and a `<synthetic>` reply show no prompt.
+    /// Only a turn writes a request to the model, its reply or the error that
+    /// came instead: `user` records, another `<synthetic>` reply and the error
+    /// of a subagent show no prompt.
     #[test]
     fn a_request_to_the_model_or_its_reply_shows_a_prompt() {
         let f = Fixture::new();
@@ -9283,6 +9374,7 @@ mod tests {
         fs::write(&path, NO_TURN).unwrap();
         assert!(!seen(&f.collect(&mut collector), SESSION));
         append(&path, PROMPT);
+        append(&path, &api_error(json!({"isSidechain":true})));
         assert!(!seen(&f.collect(&mut collector), SESSION));
         append(&path, REPLY);
         assert!(seen(&f.collect(&mut collector), SESSION));
@@ -9347,8 +9439,9 @@ mod tests {
     }
 
     /// The read that builds the row starts at the transcript's end: a reply
-    /// there shows the prompt in that pass, however long the first prompt.
-    /// A placeholder reply shows none.
+    /// there shows the prompt in that pass, however long the first prompt, and
+    /// so does the error that came instead. Another placeholder reply shows
+    /// none.
     #[test]
     fn a_reply_the_row_reads_shows_a_prompt_in_its_first_pass() {
         let f = Fixture::new();
@@ -9356,7 +9449,25 @@ mod tests {
         let long = PROMPT.replace("synthetic prompt", &"x".repeat(MAX_PROMPT_RECORD));
         fs::write(&path, format!("{long}{NO_TURN}")).unwrap();
         assert!(!seen(&f.collect(&mut ClaudeCollector::new()), SESSION));
-        fs::write(&path, format!("{long}{REPLY}")).unwrap();
+        for answer in [REPLY, &api_error(json!({"error":"server_error"}))] {
+            fs::write(&path, format!("{long}{answer}")).unwrap();
+            assert!(seen(&f.collect(&mut ClaudeCollector::new()), SESSION));
+        }
+    }
+
+    /// A session whose first turn failed is no helper, also where the scan
+    /// from the start finds the error behind the transcript's recent end.
+    #[test]
+    fn a_session_whose_first_turn_failed_shows_a_prompt() {
+        let f = Fixture::new();
+        let error = api_error(json!({"error":"authentication_failed"}));
+        let path = transcript(&f, &[PROMPT.into(), error]);
+        assert_eq!(
+            failure_as(&f, &mut ClaudeCollector::new(), "idle"),
+            (Activity::Failed, Some(TurnFailure::SignIn))
+        );
+        assert!(seen(&f.collect(&mut ClaudeCollector::new()), SESSION));
+        append(&path, &filler(3100, 24 * 1024).repeat(3));
         assert!(seen(&f.collect(&mut ClaudeCollector::new()), SESSION));
     }
 
@@ -9610,6 +9721,218 @@ mod tests {
         assert_eq!(root.model.as_deref(), Some("claude-fable-5-2"));
         assert_eq!(root.usage.context_tokens, Some(41_110));
         assert_eq!(root.usage.input_tokens, Some(41_100));
+    }
+
+    fn api_error(fields: serde_json::Value) -> String {
+        let mut record = json!({"type":"assistant","timestamp":3000,"isApiErrorMessage":true,
+            "message":{"id":"error","model":"<synthetic>","content":[{"type":"text","text":"ignored"}]}});
+        let fields = fields.as_object().unwrap().clone();
+        record.as_object_mut().unwrap().extend(fields);
+        format!("{record}\n")
+    }
+
+    /// Registers the session as `status` and reads its row.
+    fn failure_as(
+        f: &Fixture,
+        collector: &mut ClaudeCollector,
+        status: &str,
+    ) -> (Activity, Option<TurnFailure>) {
+        failure_since(f, collector, status, 4000)
+    }
+
+    fn failure_since(
+        f: &Fixture,
+        collector: &mut ClaudeCollector,
+        status: &str,
+        since_ms: u64,
+    ) -> (Activity, Option<TurnFailure>) {
+        register(
+            f,
+            json!({"pid":55,"procStart":"900","sessionId":SESSION,"cwd":"/fixture","status":status,"statusUpdatedAt":since_ms}),
+        );
+        let agent = f.collect(collector).agents[0].clone();
+        let of_error = agent.failure.map(|_| 3000);
+        assert_eq!(agent.activity_since_ms, of_error.or(Some(since_ms)));
+        (agent.activity, agent.failure)
+    }
+
+    #[test]
+    fn an_idle_session_names_the_error_that_ended_its_last_turn() {
+        for (fields, failure) in [
+            (
+                json!({"error":"rate_limit","apiErrorParams":{"rate_limit_info":{"status":"rejected"}}}),
+                TurnFailure::UsageLimit,
+            ),
+            (json!({"error":"rate_limit"}), TurnFailure::RateLimit),
+            (
+                json!({"error":"rate_limit","apiErrorParams":{"rate_limit_info":null}}),
+                TurnFailure::RateLimit,
+            ),
+            (json!({"error":"billing_error"}), TurnFailure::UsageLimit),
+            (json!({"error":"server_error"}), TurnFailure::ServerError),
+            (
+                json!({"error":"authentication_failed"}),
+                TurnFailure::SignIn,
+            ),
+            (
+                json!({"error":"oauth_org_not_allowed"}),
+                TurnFailure::SignIn,
+            ),
+            (json!({"error":"unknown"}), TurnFailure::Other),
+            (
+                json!({"error":{"type":"new"},"apiErrorParams":"new"}),
+                TurnFailure::Other,
+            ),
+            (json!({}), TurnFailure::Other),
+        ] {
+            let f = Fixture::new();
+            transcript(
+                &f,
+                &[call("real", 2000, "claude-opus-5-5", 1), api_error(fields)],
+            );
+            assert_eq!(
+                failure_as(&f, &mut ClaudeCollector::new(), "idle"),
+                (Activity::Failed, Some(failure))
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_is_the_state_of_an_idle_session_until_its_next_message() {
+        let f = Fixture::new();
+        let mut collector = ClaudeCollector::new();
+        let path = transcript(&f, &[call("real", 2000, "claude-opus-5-5", 1)]);
+        let mut then = |record: &str, status: &str| {
+            let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            file.write_all(record.as_bytes()).unwrap();
+            failure_as(&f, &mut collector, status)
+        };
+        let error = api_error(json!({"error":"server_error"}));
+        let failed = (Activity::Failed, Some(TurnFailure::ServerError));
+        // The error of a subagent leaves the session's own turn as it was.
+        let of_subagent = api_error(json!({"error":"server_error","isSidechain":true}));
+        assert_eq!(then(&of_subagent, "idle"), (Activity::Idle, None));
+        // While the turn goes on, the session works or waits.
+        assert_eq!(then(&error, "busy"), (Activity::Working, None));
+        assert_eq!(then("", "waiting"), (Activity::Waiting, None));
+        assert_eq!(then("", "idle"), failed);
+        // What Claude Code itself notes after the turn is no message, nor is a
+        // command it runs, such as the menu it opens on a limit of the plan.
+        assert_eq!(then(&filler(3100, 10), "idle"), failed);
+        for (note, content) in [
+            (
+                "\"isMeta\":true,",
+                "<local-command-caveat>synthetic</local-command-caveat>",
+            ),
+            ("", "<command-name>/synthetic</command-name>"),
+            ("", "<local-command-stdout>synthetic</local-command-stdout>"),
+            ("", "<bash-input>synthetic</bash-input>"),
+            ("", "<bash-stdout>synthetic</bash-stdout>"),
+            ("\"isMeta\":true,", "synthetic"),
+        ] {
+            let record = format!(
+                "{{\"type\":\"user\",{note}\"timestamp\":3150,\"message\":{{\"content\":\"{content}\"}}}}\n"
+            );
+            assert_eq!(then(&record, "idle"), failed, "{content}");
+        }
+        assert_eq!(then(&call("own", 3160, "<synthetic>", 0), "idle"), failed);
+        let subagent_reply =
+            call("child", 3200, "claude-opus-5-5", 1).replacen('{', "{\"isSidechain\":true,", 1);
+        assert_eq!(then(&subagent_reply, "idle"), failed);
+        let prompt = "{\"type\":\"user\",\"timestamp\":3300,\"message\":{\"content\":\"next\"}}\n";
+        assert_eq!(then(prompt, "idle"), (Activity::Idle, None));
+        assert_eq!(then(&error, "idle"), failed);
+        let reply = call("next", 3400, "claude-opus-5-5", 1);
+        assert_eq!(then(&reply, "idle"), (Activity::Idle, None));
+    }
+
+    /// A record that is too long, such as a prompt with images, or that TTAM
+    /// cannot read may be the next message, so the error is not the newest.
+    #[test]
+    fn an_error_does_not_come_back_after_a_message_that_is_not_read() {
+        let long = format!(
+            "{{\"type\":\"user\",\"message\":{{\"content\":\"{}\"}}}}\n",
+            "x".repeat(MAX_LINE)
+        );
+        for next in [long.as_str(), "{\"type\":\"user\",\"message\":7}\n"] {
+            let f = Fixture::new();
+            let mut collector = ClaudeCollector::new();
+            let error = api_error(json!({"error":"server_error"}));
+            let path = transcript(&f, &[call("real", 2000, "claude-opus-5-5", 1), error]);
+            assert_eq!(
+                failure_as(&f, &mut collector, "idle"),
+                (Activity::Failed, Some(TurnFailure::ServerError))
+            );
+            append(&path, next);
+            assert_eq!(
+                failure_as(&f, &mut collector, "busy"),
+                (Activity::Working, None)
+            );
+            for _ in 0..3 {
+                assert_eq!(
+                    failure_as(&f, &mut collector, "idle"),
+                    (Activity::Idle, None)
+                );
+            }
+        }
+    }
+
+    /// A user's record so long that a pass that reads a transcript on from
+    /// `read` bytes ends just before its end.
+    fn read_in_parts(content: &str, read: usize) -> String {
+        let record = |content: &str| {
+            format!(
+                "{{\"type\":\"user\",\"timestamp\":3300,\"message\":{{\"content\":\"{content}\"}}}}\n"
+            )
+        };
+        let rest = STREAM_READ_BYTES + 1 - read - record(content).len();
+        record(&(content.to_owned() + &"x".repeat(rest)))
+    }
+
+    #[test]
+    fn an_error_is_told_only_from_a_transcript_read_to_its_end() {
+        let f = Fixture::new();
+        let mut collector = ClaudeCollector::new();
+        let error = api_error(json!({"error":"server_error"}));
+        let path = transcript(&f, &[call("real", 2000, "claude-opus-5-5", 1), error]);
+        let failed = (Activity::Failed, Some(TurnFailure::ServerError));
+        assert_eq!(failure_as(&f, &mut collector, "idle"), failed);
+        assert_eq!(
+            failure_since(&f, &mut collector, "busy", 5000),
+            (Activity::Working, None)
+        );
+        append(&path, &read_in_parts("synthetic", 0));
+        let idle = (Activity::Idle, None);
+        assert_eq!(failure_since(&f, &mut collector, "idle", 6000), idle);
+        append(&path, &call("next", 3400, "claude-opus-5-5", 1));
+        assert_eq!(failure_since(&f, &mut collector, "idle", 6000), idle);
+        // An error comes back once the output of a command after it is read.
+        let error = api_error(json!({"error":"server_error"}));
+        append(&path, &error);
+        append(&path, &read_in_parts("<bash-stdout>", error.len()));
+        assert_eq!(failure_since(&f, &mut collector, "idle", 7000), idle);
+        assert_eq!(failure_since(&f, &mut collector, "idle", 7000), failed);
+        // The first look at a session does not tell it either.
+        let f = Fixture::new();
+        let error = api_error(json!({"error":"server_error"}));
+        let next = read_in_parts("synthetic", error.len());
+        transcript(&f, &[error, next]);
+        assert_eq!(failure_as(&f, &mut ClaudeCollector::new(), "idle"), idle);
+    }
+
+    /// What a skip leaves unread can hold the next message.
+    #[test]
+    fn an_error_is_not_the_newest_message_after_a_skip() {
+        let f = Fixture::new();
+        let path = transcript(&f, &[api_error(json!({"error":"server_error"}))]);
+        let mut stream = Stream::new(StreamKind::RootTranscript);
+        let mut out = ProviderResult::default();
+        stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
+        let failure = stream.state.failure.map(|failure| failure.kind);
+        assert_eq!(failure, Some(TurnFailure::ServerError));
+        append(&path, &filler(3100, 40 * 1024).repeat(3));
+        skip(&mut stream, &path);
+        assert!(stream.state.failure.is_none());
     }
 
     #[test]

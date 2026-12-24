@@ -497,6 +497,12 @@ pub(super) fn tool_label(tool: &str) -> String {
     }
 }
 
+/// What a row did last: the error that ended its turn, else its newest tool.
+pub(super) fn did_last(agent: &Agent) -> Option<String> {
+    let error = agent.failure.map(|failure| failure.label().to_owned());
+    error.or_else(|| agent.last_tool.as_deref().map(tool_label))
+}
+
 /// What PROJECT names: a worktree by the repository it is of, as its branch
 /// tells it from the others, and every other folder by itself.
 pub(super) fn project_of(agent: &Agent) -> Option<&str> {

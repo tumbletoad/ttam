@@ -108,6 +108,9 @@ fn resources_say_what_each_hosts_agents_do() {
     shows(&s, &[("7700 ", "○ idle 1h")], "2 hosts, 720M");
     threads(&mut s, [long, idle(Some(HOUR - 1)), long]);
     shows(&s, &[("7700 ", "○ idle 59m")], "1 host, 380M");
+    // One that failed is not hidden by those that finished.
+    threads(&mut s, [long, (Activity::Failed, Some(60_000)), long]);
+    shows(&s, &[("7700 ", "✗ failed 1m")], "1 host, 380M");
     // Any of them can have gone idle just now.
     threads(&mut s, [long, idle(None), long]);
     shows(&s, &[("7700 ", "○ idle Codex")], "1 host, 380M");

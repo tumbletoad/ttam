@@ -66,6 +66,9 @@ struct Seen {
     output: Output,
     parent: Option<String>,
     wait: Option<Wait>,
+    /// The newest error of the row and the provider's date of it. Without
+    /// the ID of its turn the date tells it from another.
+    error: Option<(String, Option<u64>)>,
     provider: Provider,
     model: Option<String>,
     effort: Option<String>,
@@ -492,6 +495,12 @@ impl History {
                     output: Output::default(),
                     parent: a.parent_id.clone(),
                     wait: None,
+                    error: {
+                        let at = a.activity_since_ms;
+                        let date = at.filter(|_| a.activity == Activity::Failed);
+                        let id = a.error_id.clone().or(date.map(|at| at.to_string()));
+                        id.map(|id| (id, at))
+                    },
                     provider: a.provider,
                     model: a.model.clone(),
                     effort: a.effort.clone(),
@@ -570,6 +579,22 @@ impl History {
             let (wait, another) = Wait::after(wait, seen);
             seen.wait = wait;
             self.waits_begun += u64::from(another && previous.is_some());
+            // A row can show one error more than once: a dialog, or a part of
+            // its transcript still to be read, comes in between.
+            let turned = old.is_none_or(|old| old.activity != seen.activity);
+            let failed = seen.activity == Activity::Failed;
+            let known = old.or(parked).and_then(|row| row.error.clone());
+            let fails = failed
+                && match (&seen.error, &known) {
+                    // What went back to an earlier turn has its older error.
+                    (Some((id, at)), Some((last, before))) => {
+                        id != last && (at.is_none() || at >= before)
+                    }
+                    _ => turned,
+                };
+            if !fails || seen.error.is_none() {
+                seen.error = known.or(seen.error.take());
+            }
 
             // Between two dated questions we know when the second began,
             // but not when the first ended. Keep what the last pass saw.
@@ -600,13 +625,10 @@ impl History {
                 let kind = match old {
                     None if parked.is_some() => continue,
                     None => EventKind::Started,
-                    Some(_) if matches!(between, Between::Questions { .. }) => EventKind::State,
-                    Some(old)
-                        if old.activity != seen.activity
-                            && matches!(seen.activity, Activity::Waiting | Activity::Suspended) =>
-                    {
+                    Some(_) if fails || matches!(between, Between::Questions { .. }) => {
                         EventKind::State
                     }
+                    Some(_) if turned && !failed && seen.activity.is_event() => EventKind::State,
                     _ => continue,
                 };
                 self.events.push_front(seen.event(id, kind, at_ms));
