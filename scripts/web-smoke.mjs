@@ -588,9 +588,12 @@ async function helpByKey(tab, ids, dir) {
     const seen = await evaluate(tab, `(() => { const title = document.querySelector("#help-heading").getBoundingClientRect(); return title.top >= 0 && title.bottom < innerHeight; })()`);
     return seen && JSON.parse(await at()).slice(1).join() === "true,help-head";
   };
+  // On a phone HELP is far below the sessions, so every way back scrolls.
+  await resize(tab, 390, 844);
+  await evaluate(tab, `document.querySelector('[data-row-id="${ids[6]}"]').focus()`);
   const row = await at();
+  check(JSON.parse(row)[0] > 0 && row.endsWith(`false,${JSON.stringify(ids[6])}]`), `390px: a row down the page has the focus (${row})`);
   check(await open(), "? opens HELP, brings its title into view and gives it the focus");
-  if (dir !== undefined) await capture(tab, join(dir, "web-dark-1440x900-help.png"));
   await press(tab, "?");
   check((await at()) === row, `? again closes HELP, with the focus and the page where they were (${row}, ${await at()})`);
   await open();
@@ -620,12 +623,12 @@ async function helpByKey(tab, ids, dir) {
   await press(tab, "Tab");
   check(await evaluate(tab, `document.activeElement === document.querySelector("[data-block] button")`), `and Tab then goes to the first account (${await at()})`);
   await evaluate(tab, `document.activeElement.blur(), window.scrollTo(0, 0)`);
-  for (const width of [1024, 390]) {
-    await resize(tab, width, 844);
+  for (const [width, height] of [[1440, 900], [1024, 844], [390, 844]]) {
+    await resize(tab, width, height);
     check(await open(), `${width}px: ? brings HELP's title into view`);
     const wide = await evaluate(tab, `[...document.querySelectorAll("#help dd")].every((text) => text.scrollWidth <= text.clientWidth) && document.documentElement.scrollWidth <= innerWidth`);
     check(wide, `${width}px: HELP is not cut and nothing scrolls sideways`);
-    if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x844-help.png`));
+    if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x${height}-help.png`));
     await press(tab, "?");
   }
 }
@@ -2165,10 +2168,10 @@ async function shownAgain({ cdp, one }) {
 }
 
 async function main() {
+  if (shots !== undefined) mkdirSync(shots, { recursive: true });
   const scratch = mkdtempSync(join(tmpdir(), "ttam-web-smoke-"));
   /** @type {Session[]} */
   const sessions = [];
-  if (shots !== undefined) mkdirSync(shots, { recursive: true });
   /** @type {[string, (session: Session) => Promise<void>][]} */
   const parts = [
     ["page", wholePage],
