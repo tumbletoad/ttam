@@ -167,7 +167,7 @@ fn enter_leaves_no_filter_of_nothing_that_is_drawn() {
     assert_eq!(text(&render(&s, &mut state, 100, 24)), without);
 }
 
-/// Enter twice opens DETAILS, also when no frame came in between.
+/// Before the next frame too, or Enter twice would open its DETAILS.
 #[test]
 fn typing_a_filter_lets_go_of_a_session_that_it_leaves_out() {
     let s = demo();
@@ -179,6 +179,16 @@ fn typing_a_filter_lets_go_of_a_session_that_it_leaves_out() {
     }
     key(&mut state, &s, KeyCode::Char('x'));
     assert_eq!(state.selected_id, None);
+}
+
+#[test]
+fn a_filter_has_at_most_256_characters() {
+    let s = demo();
+    let mut state = UiState::new();
+    for c in std::iter::once('/').chain(std::iter::repeat_n('é', 300)) {
+        key(&mut state, &s, KeyCode::Char(c));
+    }
+    assert_eq!(state.filter.chars().count(), 256);
 }
 
 /// The `r` of the settings page resets a setting in the file, and the `x` of

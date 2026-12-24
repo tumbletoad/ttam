@@ -41,8 +41,8 @@ pub(super) enum Panel {
 }
 
 impl Panel {
-    /// The key that opened it closes it. EVENTS and PAUSES are two pages of
-    /// one panel, which `E` closes on either.
+    /// A panel's own key closes it. EVENTS and PAUSES are two pages of one
+    /// panel: `E` closes either, and `W` goes from EVENTS to PAUSES.
     fn closes_on(self, key: char) -> bool {
         match self {
             Panel::None | Panel::Details => false,
@@ -708,16 +708,10 @@ impl UiState {
         {
             key.code = KeyCode::Char(c.to_ascii_uppercase());
         }
-        let navigation = matches!(
-            key.code,
-            KeyCode::Up
-                | KeyCode::Down
-                | KeyCode::PageUp
-                | KeyCode::PageDown
-                | KeyCode::Home
-                | KeyCode::End
-        ) || (self.panel == Panel::Details && matches!(key.code, KeyCode::Left | KeyCode::Right))
-            || (!self.searching && matches!(key.code, KeyCode::Char('j' | 'k' | 'w')))
+        let typed = self.searching && matches!(key.code, KeyCode::Char(_));
+        let navigation = !typed
+            && (Scroll::from_key(key.code).is_some() || key.code == KeyCode::Char('w'))
+            || (self.panel == Panel::Details && matches!(key.code, KeyCode::Left | KeyCode::Right))
             // A held Backspace erases in the settings editors.
             || (key.code == KeyCode::Backspace && self.settings.open && self.settings.editing());
         // Windows reports releases; repeats only make sense for movement.
@@ -877,9 +871,10 @@ impl UiState {
         InputResult::Changed
     }
 
-    /// Enter goes from a line to its session and closes the panel, or closes
-    /// one that lists nothing. On a line without a session it does nothing,
-    /// so that only a successful jump lets the next Enter open DETAILS.
+    /// Enter goes from a line to its session and closes the panel, or opens
+    /// the line's own list, or closes a panel that lists nothing. A list
+    /// whose pick is gone stays open: the next Enter would otherwise open
+    /// DETAILS of the session that was selected before.
     fn enter(&mut self, snapshot: &Snapshot, at_ms: u64) {
         let view = || View::build(snapshot, &self.filter, at_ms);
         let session = match self.panel {
