@@ -6,15 +6,6 @@ far as its sessions and limits can be observed truthfully. What TTAM does today 
 [README](../../README.md) and the [guide](../guide.md); how it is released is in
 [Release](release.md).
 
-## Next
-
-These wait for nothing.
-
-### Actions on rows
-
-Rows will list the actions they allow in an additive `actions` field. Actions stay separate
-commands, never part of `query` or `stream`.
-
 ## Before the public 0.1.0
 
 - A longer live run with several simultaneous Claude and Codex sessions, resumes, workflows and

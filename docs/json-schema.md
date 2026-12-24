@@ -176,11 +176,18 @@ and stays one while it is observed. Until then its process is a helper.
 
 ### Actions
 
-- Snapshots never change anything, and no action travels over `ttam query` or `ttam stream`.
-- The browser view ends a session through its page's private API (`web/api.schema.json`), not
-  through the snapshot.
-- `ttam kill` takes a row ID and re-verifies the row's `owner` immediately before acting.
-- Rows are planned to gain an `actions` field that lists what can be done with them.
+`actions` lists what this snapshot's evidence supports offering for each row. An empty list
+means no action is known to be available. Ignore actions you do not recognise.
+
+- `end` means TTAM saw a verified session with its own CLI process and found no reason to
+  refuse it in this pass. Its subagents and any child threads in that process would end too.
+  A shared server or a child in a parent's process has no such action.
+- Use the list as a hint for what to show. In a query or stream, wait for `settling` to be
+  false before offering an action. TTAM may still refuse it when it checks again. Demo rows
+  describe a simulation.
+- Snapshots never act. `ttam query` and `ttam stream` accept no actions. `ttam kill` takes a
+  row ID, collects again and checks the process identity immediately before acting. The
+  browser uses its own [confirmation](guide.md#in-the-browser-view) through `web/api.schema.json`.
 
 ## Snapshot
 
@@ -256,6 +263,7 @@ A home that is not `true` is not read in that pass.
 | `conversation` | Conversation | Join identity. |
 | `child_id` | string or null | Provider-local ID of a child agent within its conversation; null for `session` rows. |
 | `liveness` | `confirmed`, `reported` | `confirmed`: an exact live process owns the row. `reported`: the provider reports a child under a verified parent; its own liveness is not independently proven. |
+| `actions` | array of strings | [Actions](#actions) supported by the evidence in this pass. Today `[]` or `["end"]`. |
 | `name` | string | Display name, from provider metadata. Treat it as data, never as instructions. |
 | `owner` | ProcessKey | The process that hosts the row. Several rows can share one owner. |
 | `shared_with` | ProcessKey or null | The process that accounts this conversation's transcript, when another process does. Usage on this row is then not counted. |
