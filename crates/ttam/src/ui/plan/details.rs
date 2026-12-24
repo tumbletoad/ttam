@@ -483,26 +483,12 @@ fn recent_use(window: &UsageWindow) -> String {
 
 /// A local date and time, for example `Nov 18 02:30`.
 fn local_stamp(at_ms: u64, offset_s: i32) -> String {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
     let seconds = (at_ms / 1000) as i64 + i64::from(offset_s);
-    let (days, time) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
-    // Civil date from days since 1970-01-01 (proleptic Gregorian).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    format!(
-        "{} {day} {:02}:{:02}",
-        MONTHS[(month - 1) as usize],
-        time / 3600,
-        time / 60 % 60
-    )
+    let Ok(at) = time::OffsetDateTime::from_unix_timestamp(seconds) else {
+        return "unknown time".into();
+    };
+    let (month, day, hour, minute) = (at.month(), at.day(), at.hour(), at.minute());
+    format!("{month:.3} {day} {hour:02}:{minute:02}")
 }
 
 #[cfg(test)]
