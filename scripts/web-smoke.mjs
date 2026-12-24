@@ -390,6 +390,28 @@ async function waitStatus(tab, states, within) {
   return null;
 }
 
+/** @param {Promise<boolean>} ready @param {number} ms */
+async function inTime(ready, ms) {
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
+  try {
+    const late = new Promise((resolve) => (timer = setTimeout(() => resolve(false), ms)));
+    return await Promise.race([ready, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The first callback runs before paint. Take measurements on the next frame,
+ * after the browser has drawn the new layout. Only for a visible tab.
+ * @param {any} tab @param {string} action
+ */
+async function afterPaint(tab, action) {
+  const painted = evaluate(tab, "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+  if (!(await inTime(painted, LIVE_MS))) throw new Error(`${tab.name}: no frame within ${LIVE_MS} ms after ${action}`);
+}
+
 /**
  * Sends `method`, Page.navigate or Page.reload, and waits until the new
  * document has loaded. Their answer comes when the load has only begun, and a
@@ -414,16 +436,12 @@ async function load(tab, method, params = {}, within = LIVE_MS) {
     };
     tab.waiting.add(wait);
   });
-  /** @type {NodeJS.Timeout | undefined} */
-  let timer;
   try {
     const answer = await tab.send(method, params);
     if (answer.errorText) throw new Error(`${method}: ${answer.errorText}`);
     if (method === "Page.navigate" && answer.loaderId === undefined) return;
-    const late = new Promise((resolve) => (timer = setTimeout(() => resolve(false), within)));
-    if (!(await Promise.race([loaded, late]))) throw new Error(`${method}: no new document loaded within ${within} ms (the tab sent ${tab.requests.length} requests)`);
+    if (!(await inTime(loaded, within))) throw new Error(`${method}: no new document loaded within ${within} ms (the tab sent ${tab.requests.length} requests)`);
   } finally {
-    clearTimeout(timer);
     tab.waiting.delete(wait);
   }
 }
@@ -451,7 +469,7 @@ async function shoot(tab, dir) {
 /** @param {any} tab @param {number} width @param {number} height @param {number} [scale] */
 async function resize(tab, width, height, scale = 1) {
   await emulate(tab, width, height, scale);
-  await sleep(300);
+  await afterPaint(tab, `resize to ${width}x${height}`);
 }
 
 /** @param {any} tab @param {number} width @param {number} height @param {number} [scale] */
@@ -474,7 +492,7 @@ async function press(tab, key, ms = 0) {
   await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: name, windowsVirtualKeyCode: code, ...text });
   await sleep(ms);
   await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: name, windowsVirtualKeyCode: code });
-  await sleep(100);
+  await afterPaint(tab, `press ${JSON.stringify(key)}`);
 }
 
 /** Clicks the middle of the element `selector` names, scrolled into view, and holds the button for `ms`. @param {any} tab @param {string} selector @param {number} [ms] */
@@ -484,7 +502,7 @@ async function click(tab, selector, ms = 0) {
   await mouse("mousePressed");
   await sleep(ms);
   await mouse("mouseReleased");
-  await sleep(100);
+  await afterPaint(tab, `click ${selector}`);
 }
 
 /** What DETAILS names, or null while it is hidden. */
