@@ -563,6 +563,8 @@ main {
    terminal's widths; a long value wraps where the terminal's card cuts it. */
 #details-pane {
   container: details / inline-size;
+  /* Its title stands on the border, above the pane. */
+  scroll-margin-block-start: 1lh;
 }
 
 #details {
@@ -918,7 +920,8 @@ summary:focus-visible {
   overflow: visible;
 }
 
-#resources button {
+#resources button,
+.leads {
   padding: 0;
   border: 0;
   background: none;
@@ -926,8 +929,29 @@ summary:focus-visible {
   cursor: pointer;
 }
 
-#resources button:hover {
+#resources button:hover,
+tr:hover .leads {
   text-decoration: underline;
+}
+
+/* The whole row leads to the session that its button names. */
+.leads {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  outline: none;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: inherit;
+}
+
+tr:has(.leads) {
+  outline-offset: -2px;
+  cursor: pointer;
+}
+
+tr:has(.leads:focus-visible) {
+  outline: 2px dashed var(--fg-accent);
 }
 
 #resources .u-cpu {

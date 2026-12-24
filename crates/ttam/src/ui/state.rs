@@ -210,8 +210,10 @@ pub(super) struct Exposure {
     pub(super) since: Option<Instant>,
 }
 
+pub(super) const MIN_WIDTH: u16 = 20;
+
 pub(super) fn minimum(size: Size) -> bool {
-    size.width < 20 || size.height < 5
+    size.width < MIN_WIDTH || size.height < 5
 }
 
 /// The kill confirmation: the target as resolved and how it would stop.
