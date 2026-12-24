@@ -8,11 +8,11 @@ import { PAGE } from "./selection.js";
 
 /** @type {readonly (readonly [string, string])[]} */
 const KEYS = [
-  ["↑ ↓", "go to the next or previous live session, also in TIMELINE and PAUSES"],
+  ["↑ ↓", "go to the next or previous live session, also in EVENTS, TIMELINE and PAUSES"],
   ["PgUp PgDn", `go ${PAGE} sessions up or down`],
   ["Home End", "go to the first or the last session"],
   ["w", "go to the next session shown waiting, else failed, with its DETAILS; after the last one comes the first"],
-  ["Enter Space", "show or hide DETAILS of the session, as a click on its row does. On a live line of TIMELINE or PAUSES go to its session, from which t or W goes back to the line"],
+  ["Enter Space", "show or hide DETAILS of the session, as a click on its row does. On a live line of EVENTS, TIMELINE or PAUSES go to its session. From there t goes back to the line of TIMELINE, and W to that of PAUSES"],
   ["/", "show the sessions that match words from their name, project, branch, model, effort, state, provider, profile, surface, tool, agent type, liveness, session ID or PID. Try /codex working"],
   ["t", "show or hide TIMELINE: what each session did in the last hour"],
   ["W", "show or hide PAUSES for the last hour. ▼ marks an ended session"],

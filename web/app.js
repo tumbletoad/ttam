@@ -134,7 +134,7 @@ function render() {
   filterClear.hidden = filter.value === "";
   if (calling.length > 0) write(notice, "");
   const focus = document.activeElement;
-  const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("details") ?? null];
+  const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("details, #events-pane") ?? null];
   const listed = buttonsOf(list);
   const seen = (row !== null || list !== null) && inView();
   draw.render(text, selection, open);
@@ -144,13 +144,16 @@ function render() {
   act(view.actions ? end.rows(ending, snapshot?.agents.map((agent) => agent.row_id) ?? [], snapshot?.homes ?? []) : end.withdrawn(ending));
   performance.measure("render", { start: began });
   if (!kept) noRow = false;
-  else if (rowOf(document.activeElement) === null) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids), seen);
+  else if (rowOf(document.activeElement) === null) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids));
   // A line of another pane is written anew when its times change.
   if (list !== null && focus?.isConnected === false) {
     const next = goOn(focus.id, listed, buttonsOf(list));
     const button = next === null ? list.querySelector("summary") : document.getElementById(next);
-    button?.focus({ preventScroll: !seen });
+    button?.focus({ preventScroll: true });
   }
+  // The one place that scrolls after a render: the focus can be on another line
+  // now, and new lines above it push it down.
+  if (seen && !inView()) intoView();
 }
 /** The buttons of a pane, by their ids. @param {Element | null} list */
 const buttonsOf = (list) => [...(list?.querySelectorAll("button") ?? [])].map((button) => button.id);
@@ -162,12 +165,12 @@ for (const pane of [hour, pauses, projects, uses]) pane.addEventListener("toggle
 let noRow = false;
 /** Whether the keys are on the sessions rather than on anything else on the page. */
 const onSessions = () => rowOf(document.activeElement) !== null || (noRow && document.activeElement === document.body);
-/** Puts the keys on a row of the sessions, or on none while there is none. @param {string | null} id @param {boolean} [scroll] */
-function toRow(id, scroll = false) {
+/** Puts the keys on a row of the sessions, or on none while there is none. @param {string | null} id */
+function toRow(id) {
   const row = id === null ? null : draw.row(id);
   noRow = row === null;
   if (row === null) focusAgain(null);
-  else row.focus({ preventScroll: !scroll });
+  else row.focus({ preventScroll: true });
 }
 
 /** The agent row an event happened in. @param {EventTarget | null} target */
@@ -226,14 +229,14 @@ function focusAgain(was) {
   document.body.removeAttribute("tabindex");
 }
 
-/** Whether any of what has the focus is in the window: it stays in view then when the rows around it change. */
+/** Whether all of what has the focus is in the window, to a pixel: then a render leaves it so. What is cut off or gone was scrolled there. */
 function inView() {
   const { top, bottom } = (document.activeElement ?? document.body).getBoundingClientRect();
-  return bottom > 0 && top < innerHeight;
+  return top > -1 && bottom < innerHeight + 1;
 }
 const intoView = () => document.activeElement?.scrollIntoView({ block: "nearest" });
 
-/** The session that a line of TIMELINE, PAUSES or PROJECTS led to last, and that line's button. @type {{ row: string, line: string } | null} */
+/** The session that a line of EVENTS, TIMELINE, PAUSES or PROJECTS led to last, and that line's button. @type {{ row: string, line: string } | null} */
 let led = null;
 
 /**
@@ -337,7 +340,7 @@ function leads(name) {
     buttons[next]?.focus();
   });
   rows.addEventListener("click", (event) => {
-    const button = event.target instanceof Element ? event.target.closest("tr")?.querySelector("button.leads") : null;
+    const button = event.target instanceof Element ? event.target.closest("tr, li")?.querySelector("button.leads") : null;
     if (!(button instanceof HTMLElement) || dragged(event)) return;
     const folder = button.dataset["folder"];
     if (folder !== undefined) return showProject(folder);
@@ -347,6 +350,7 @@ function leads(name) {
     choose({ focus: row, chosen: row }, event.detail > 0 ? "details" : "both");
   });
 }
+leads("events");
 leads("timeline");
 leads("pauses");
 leads("projects");

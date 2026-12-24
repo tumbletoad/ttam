@@ -27,6 +27,7 @@ mod concurrent;
 mod dashboard;
 mod details;
 mod detect;
+mod events;
 pub mod export;
 mod footer;
 mod help;

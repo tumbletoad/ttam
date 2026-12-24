@@ -5,7 +5,7 @@
 // default.
 import { agentsPane } from "./agents.js";
 import { topBar, waitingText } from "./bar.js";
-import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines } from "./cards.js";
+import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines, newestEvents } from "./cards.js";
 import { clock, seg } from "./cells.js";
 import { detailSections, detailsTitle } from "./details.js";
 import { helpSections } from "./help.js";
@@ -22,7 +22,7 @@ import { timelinePane } from "./timeline.js";
 /** @typedef {import("./selection.js").Selection} Selection */
 
 /**
- * @typedef {{ title: Seg[], lines: Seg[][], empty: Seg | null }} EventsText
+ * @typedef {{ title: Seg[], lines: { key: string, row_id: string | null, segs: Seg[] }[], empty: Seg | null }} EventsText `row_id` is the row of AGENTS that a line leads to, or null.
  * @typedef {{ title: Seg[], lines: Seg[][] }} HelpersText
  * @typedef {{ title: Seg[], lines: ReturnType<typeof coverageLines> }} CoverageText
  * @typedef {{ rowId: string, title: Seg[], sections: ReturnType<typeof detailSections> }} DetailsText
@@ -68,6 +68,24 @@ const STATUS = {
 };
 
 /**
+ * The lines of EVENTS, each of which leads to its row where AGENTS has it.
+ * @param {import("./wire.js").Snapshot} snapshot
+ * @param {import("./wire.js").Setup} setup
+ * @param {number} atMs
+ * @param {readonly string[]} ids
+ */
+function eventsOf(snapshot, setup, atMs, ids) {
+  const events = newestEvents(snapshot);
+  return eventLines(snapshot, setup.providers, atMs).map((segs, index) => {
+    const { row_id, at_ms } = /** @type {import("./wire.js").Event} */ (events[index]);
+    // A session has at most one event in a pass. The demo makes each time
+    // anew at the same age.
+    const at = setup.demo ? snapshot.captured_at_ms - at_ms : at_ms;
+    return { key: `${row_id} ${at}`, row_id: row_id !== null && ids.includes(row_id) ? row_id : null, segs };
+  });
+}
+
+/**
  * @param {View} view
  * @param {(ms: number) => number} offsetMinutes The local time's offset from UTC at an instant.
  * @param {Selection} [selection]
@@ -104,7 +122,7 @@ export function present(view, offsetMinutes, selection = NOTHING, still = false,
     pane,
     plan,
     details: chosen === undefined ? null : { rowId: chosen.row_id, title: detailsTitle(chosen), sections: detailSections(pane.table, index, setup, now_ms) },
-    events: collected ? { title: cardTitle("EVENTS", null), lines: eventLines(snapshot, setup.providers, now_ms), empty: snapshot.events.length === 0 ? seg("No starts or exits since TTAM opened.", "shade") : null } : null,
+    events: collected ? { title: cardTitle("EVENTS", null), lines: eventsOf(snapshot, setup, now_ms, ids), empty: snapshot.events.length === 0 ? seg("No starts or exits since TTAM opened.", "shade") : null } : null,
     timeline: timelinePane(pane.table, asked.timeline === true),
     pauses: pausesPane(pane.table, setup, asked.pauses === true),
     projects: projectsPane(pane.table, setup.home, now_ms, asked.order?.projects, asked.projects === true, asked.projects ? asked.project : null),

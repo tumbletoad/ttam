@@ -189,8 +189,12 @@ test("a filter leaves its matches to choose, and TIMELINE and PAUSES say that th
   assert.deepEqual([child.ids, child.calling, child.found], [["claude-ttam-ui-scout"], [], "1 of 17 + 2 parents"]);
   assert.equal(child.pane?.rows.filter((row) => row.kind === "agent").length, 3);
   assert.equal(shown("scout", { home_id: "another" }).found, "1 of 17", "a parent in another home");
-  // The rest of the page is about every session.
-  assert.deepEqual([child.bar, child.events, child.projects, child.resources], [all.bar, all.events, all.projects, all.resources]);
+  // The rest of the page is about every session, and leads only to one that shows.
+  assert.deepEqual([child.bar, child.projects, child.resources], [all.bar, all.projects, all.resources]);
+  const events = (/** @type {ReturnType<typeof present>} */ page) => page.events?.lines ?? [];
+  assert.deepEqual(events(child).map((line) => line.segs), events(all).map((line) => line.segs));
+  assert.ok(events(all).some((line) => line.row_id !== null));
+  assert.ok(events(child).every((line) => line.row_id === null || line.row_id === "claude-ttam-ui-scout"));
 });
 
 test("what the pass waits for shows in the status, also before a snapshot, and in the bar in place of the clock", () => {
