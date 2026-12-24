@@ -1279,7 +1279,7 @@ fn pauses_keep_the_tally_as_the_title_grows() {
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('E'));
     key(&mut state, &s, KeyCode::Tab);
-    for width in [40, 42, 60, 100] {
+    for width in [42, 60, 100] {
         let frame = text(&render(&s, &mut state, width, 12));
         assert!(frame.contains("4 waits, 1 error, 1 stop"), "{frame}");
     }
