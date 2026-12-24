@@ -11,7 +11,9 @@ use super::{
     },
     project::Folders,
     state::{PanelScroll, Scroll, UiState},
-    text::{Align, Seg, clean, cut_middle, fit, plural, put_line, seg, state_age, tw, width_of},
+    text::{
+        Align, Seg, clean, cut_middle, fit, line_of, plural, put_line, seg, state_age, tw, width_of,
+    },
     theme::{Role, Theme},
     timeline,
     view::{Shown, View, matching_agent},
@@ -49,7 +51,7 @@ impl Source {
             ),
             Source::Ended(i) => ("▼ ", &view.s.ended_sessions[i].name),
         };
-        format!("{prefix}{}", clean(name.trim()))
+        format!("{prefix}{}", line_of(name))
     }
 }
 

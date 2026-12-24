@@ -1,8 +1,9 @@
 //! What the transcripts of a home's rows say, as far as they were read.
 
-use super::{MAX_RECORD, text};
+use super::MAX_RECORD;
 use crate::model::{Agent, ProcessKey, unix_ms};
 use crate::output::Written;
+use crate::providers::held::text;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
