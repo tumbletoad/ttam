@@ -268,13 +268,15 @@ Four keys open a list over the panes: `E` all [events](#events), `W` the last ho
 [pauses](#pauses), `R` the [hosts and helpers](#resources) and `P` the last hour's
 [projects](#projects). They work alike:
 
-- `↑` and `↓` pick a line. It stays picked while the list changes, until it leaves the list. For an
+- `↑` and `↓` pick a line. It stays picked while the list changes, until it leaves the list. A
+  pause, or a session of a project, is also let go when that session ends or comes back. For an
   event or a pause AGENTS highlights the session, where the table fits above the list.
 - Enter selects the line's session in AGENTS and closes the list. For a host or a project it first
   opens the sessions behind the line, and there Enter selects one. A session that has ended, or that
   the filter leaves out, cannot be selected.
-- Tab sorts RESOURCES and PROJECTS by the next column. `↓` marks that column, and SHARE is each
-  line's part of its total. Between EVENTS and PAUSES, Tab goes from one to the other.
+- Tab sorts PROJECTS and the list of processes in RESOURCES by the next column. `↓` marks that
+  column, and SHARE is each line's part of its total. Between EVENTS and PAUSES, Tab goes from one
+  to the other.
 - Esc goes back a step, and the key that opened the list closes it.
 
 ### Pauses
@@ -287,18 +289,18 @@ too, and so do sessions that [ended in the hour](#projects), with `▼` before t
   `open`. With a `?` TTAM did not see how it ended, because of a gap or because the session ended in
   it, and counts it up to there. A wait after a gap has a line of its own.
 - PAUSE says what the agent asked of you at the last scan of that wait, and AT SCAN gives the
-  session's state at the latest scan, both in the words of [STATE](#columns). `waiting` alone means
-  that the reason is unknown.
-- An agent can ask again before the next scan. Where the provider dates both questions, the second
-  is a new wait, and the first counts up to the scan that last saw it. One seen at a single scan
-  reads `<1s`.
+  session's state at the latest scan, both in the words of [STATE](#columns), or `ended`. `waiting`
+  alone means that the reason is unknown. A narrow window has only the mark and no AT SCAN.
+- An agent can ask again before the next scan. Where the provider dates both questions, and the
+  second began after the scan that last saw the first, it is a new wait. The first then counts up to
+  that scan, as `<1s` if it began at that very scan, and the time until the second is unknown.
 - The filter of AGENTS applies. It finds a session that ended by its name, provider, folder,
   repository and `▼ ended`. `/▼` leaves only those, while `/ended` finds suspended sessions too.
 
-The line above the list says how long any of these sessions waited for you, how long two or more did
-at the same time (`1+` and `2+` for short) and how many did at the `peak`. A bar stands for one
-minute, or up to five in a narrower terminal, and shows the most at once in it. Errors and
-suspensions add nothing here.
+Once a session waited for you, the line above the list says how long any of them did, and how long
+two or more did at the same time (`1+` and `2+` for short). Where there is room it adds how many did
+at the `peak`, and bars: each shows the most at once in one minute, or in up to five in a narrower
+terminal. Errors and suspensions add nothing here.
 
 ### Events
 
@@ -976,10 +978,11 @@ as much of DETAILS as fits below it. `t` goes back to the line of TIMELINE and `
 PAUSES. An ended session has no link, nor in EVENTS one that the filter leaves out. Point at a bar
 of TIMELINE or PAUSES to see that minute's count.
 
-`R` opens RESOURCES and `P` PROJECTS. A click on a host or a project, or `↑` and `↓` then Enter,
-lists its sessions, and the same on a live session that matches the filter goes to its row, from
-which `P` returns to the list. The headings CPU and MEM, or WORKED, WROTE and WAITED, sort. Esc goes
-back.
+PAUSES, PROJECTS and RESOURCES say while closed what their lists add up to, such as how long
+sessions waited. `W`, `P` and `R` open them. A click on a project or a host, or `↑` and `↓` then
+Enter, lists its sessions, and the same on a live session that matches the filter goes to its row,
+from which the list's key returns to it. A click on WORKED, WROTE or WAITED, or on CPU or MEM in the
+list of processes, sorts. Esc goes back.
 
 A pass runs only while a visible page asks for one, at `--interval`: a hidden or closed tab asks
 nothing, and open pages share each pass. Ending a session is the page's one action: it cannot change
