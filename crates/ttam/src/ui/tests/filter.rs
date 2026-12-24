@@ -167,7 +167,7 @@ fn enter_leaves_no_filter_of_nothing_that_is_drawn() {
     assert_eq!(text(&render(&s, &mut state, 100, 24)), without);
 }
 
-/// Enter twice opens DETAILS, also when no frame came in between.
+/// Before the next frame too, or Enter twice would open its DETAILS.
 #[test]
 fn typing_a_filter_lets_go_of_a_session_that_it_leaves_out() {
     let s = demo();
@@ -182,7 +182,17 @@ fn typing_a_filter_lets_go_of_a_session_that_it_leaves_out() {
 }
 
 #[test]
-fn a_filter_takes_no_key_with_ctrl_or_alt() {
+fn a_filter_has_at_most_256_characters() {
+    let s = demo();
+    let mut state = UiState::new();
+    for c in std::iter::once('/').chain(std::iter::repeat_n('é', 300)) {
+        key(&mut state, &s, KeyCode::Char(c));
+    }
+    assert_eq!(state.filter.chars().count(), 256);
+}
+
+#[test]
+fn a_letter_with_ctrl_or_alt_is_not_typed_into_the_filter() {
     let s = demo();
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('/'));

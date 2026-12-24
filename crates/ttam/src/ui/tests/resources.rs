@@ -41,6 +41,8 @@ fn resources_show_the_agents_behind_a_shared_host_and_follow_their_identity() {
         .unwrap()
         .cpu_percent = Some(99.0);
     key(&mut state, &s, Enter);
+    // Tab sorts the processes, not the sessions of one.
+    assert_eq!(key(&mut state, &s, Tab), InputResult::Ignored);
     let list = text(&render(&s, &mut state, 100, 24));
     let host = list.split_once("HOST 7700").unwrap().1;
     assert!(host.contains("CPU 99.0% · MEM 340M"), "{host}");
