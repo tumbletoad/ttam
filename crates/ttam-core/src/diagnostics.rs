@@ -51,8 +51,9 @@ mod tests {
     fn each_kind_is_reported_once_and_no_more_than_the_limit() {
         let mut diagnostics = Diagnostics::new("reader", 3);
         diagnostics.warn("a", "first");
-        diagnostics.info("a", "again");
+        diagnostics.warn("a", "again");
         diagnostics.info("b", "note");
+        diagnostics.info("b", "again");
         diagnostics.push(Diagnostic::warning("other", "pushed"));
         diagnostics.warn("c", "over the limit");
         diagnostics.push(Diagnostic::warning("other", "over it too"));
