@@ -799,7 +799,12 @@ export function createDom(doc, at) {
     const color = working ? "r-green" : "r-yellow";
     bars.replaceChildren(...minutes.map((count, i) => {
       const bar = element("span", count ? color : "r-track");
-      if (count) bar.style.height = `${Math.max(14, 100 * count / peak)}%`;
+      // Even at 0.9em on a phone (11.7px), leave a pixel above the 1px
+      // baseline and below the peak when the browser rounds the edges.
+      if (count) {
+        const height = count === peak ? 100 : Math.min(90, Math.max(18, 100 * count / peak));
+        bar.style.height = `${height}%`;
+      }
       const before = minutes.length - 1 - i;
       const when = before === 0 ? "Last minute" : `${before}–${before + 1} min ago`;
       bar.title = `${when} · peak ${count} ${state}`;
