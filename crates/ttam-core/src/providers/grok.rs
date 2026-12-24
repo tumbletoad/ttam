@@ -513,25 +513,33 @@ impl GrokCollector {
             .collect();
         // Grok records every subagent, also one of a subagent, in the folder of
         // a session that is none itself.
-        let parents: Vec<(ProcessKey, &Held, String)> = rows
+        let records: Vec<Option<(Subagent, usize)>> = rows
             .iter()
-            .filter(|(.., marked)| !marked)
-            .map(|&(session, ref agent, _)| (agent.owner, session, agent.id.clone()))
+            .map(|(session, agent, _)| {
+                let mut found = rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (parent, row, marked))| {
+                        !marked && row.owner == agent.owner && parent.id != session.id
+                    })
+                    .filter_map(|(at, (parent, ..))| {
+                        let folder = parent.dir.join("subagents").join(&session.id);
+                        let told: Subagent = read_json(&folder.join("meta.json"))?;
+                        let names_both = told.parent_session_id == parent.id
+                            && told.child_session_id == session.id;
+                        names_both.then_some((told, at))
+                    });
+                found.next().filter(|_| found.next().is_none())
+            })
             .collect();
-        for (session, agent, marked) in &mut rows {
-            let records: Vec<(Subagent, &String)> = parents
-                .iter()
-                .filter(|(owner, parent, _)| *owner == agent.owner && parent.id != session.id)
-                .filter_map(|(_, parent, row)| {
-                    let folder = parent.dir.join("subagents").join(&session.id);
-                    let told: Subagent = read_json(&folder.join("meta.json"))?;
-                    let names_both =
-                        told.parent_session_id == parent.id && told.child_session_id == session.id;
-                    names_both.then_some((told, row))
-                })
-                .collect();
-            if let [(told, row)] = records.as_slice() {
-                agent.parent_id = Some((*row).clone());
+        for (at, record) in records.iter().enumerate() {
+            let record = record
+                .as_ref()
+                .filter(|(_, parent)| records[*parent].is_none());
+            let parent_id = record.map(|(_, parent)| rows[*parent].1.id.clone());
+            let (_, agent, marked) = &mut rows[at];
+            if let Some((told, _)) = record {
+                agent.parent_id = parent_id;
                 agent.agent_type = told.subagent_type.as_deref().and_then(text);
                 if let Some(task) = told.description.as_deref().and_then(text) {
                     agent.name = task;
@@ -1379,7 +1387,7 @@ mod tests {
         const CHILD: &str = "01a20000-0000-7000-8000-000000000003";
         type Change = fn(&Path, &Path, &Path);
         let record = |root: &Path| root.join("subagents").join(CHILD).join("meta.json");
-        let cases: [(&str, bool, Change); 6] = [
+        let cases: [(&str, bool, Change); 8] = [
             ("as Grok writes it", true, |_, _, _| ()),
             ("no summary to mark it", true, |_, _, child| {
                 fs::write(child.join("summary.json"), "{").unwrap();
@@ -1396,6 +1404,19 @@ mod tests {
             ("two parents", false, |_, other, child| {
                 subagent(other, child, "explore", "Another task");
             }),
+            ("a parent that Grok marks", false, |record, _, _| {
+                let root = record.ancestors().nth(3).unwrap();
+                set(&root.join("summary.json"), "session_kind", "subagent");
+            }),
+            (
+                "a parent that is recorded itself",
+                false,
+                |record, other, _| {
+                    let root = record.ancestors().nth(3).unwrap();
+                    subagent(other, root, "explore", "Another task");
+                    fs::write(root.join("summary.json"), "{").unwrap();
+                },
+            ),
         ];
         for (case, below, change) in cases {
             let f = Fixture::new();
