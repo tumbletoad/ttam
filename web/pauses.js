@@ -1,8 +1,8 @@
 // PAUSES as the terminal writes it (crates/ttam/src/ui/pauses.rs): each
 // wait, error or suspension in the last hour, including sessions that ended.
-import { PAUSE, SHOWN, projectOf, providerOf, providerRole, requestLabel, shortAge, shownOf, stateLabel, stateOf } from "./agents.js";
+import { PAUSE, SHOWN, matchesWords, projectOf, providerOf, providerRole, requestLabel, shortAge, shownOf, stateLabel, stateOf } from "./agents.js";
 import { cardTitle } from "./cards.js";
-import { clean, plural, seg, shortPath, trim } from "./cells.js";
+import { lineOf, plural, seg, shortPath } from "./cells.js";
 import { concurrent, lasted, stretchesOf } from "./timeline.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -58,8 +58,7 @@ function pausesOf(table, end, open) {
   table.snapshot.ended_sessions.forEach((session, index) => {
     if (table.filtered) {
       const provider = providerOf(table.providers, session.provider).label;
-      const labels = [session.name, provider, session.project, session.worktree_of, "▼ ended"].join(" ").toLowerCase();
-      if (!table.words.every((word) => labels.includes(word))) return;
+      if (!matchesWords(table.words, [session.name, provider, session.project, session.worktree_of, "▼ ended"])) return;
     }
     add(session, table.snapshot.agents.length + index);
   });
@@ -127,7 +126,7 @@ export function pausesPane(table, setup, open = true) {
       time: [seg(lasted(pause.duration), role, "bold")],
       kind: [seg(glyph, role, "drawn"), seg(` ${kind}`, role)],
       end: [endSeg(pause, end)],
-      agent: [...place, seg(clean(trim(session.name)), "text")],
+      agent: [...place, seg(lineOf(session.name), "text")],
       now: [atScan(agent, end, setup.quiet_after_ms)],
       app: [seg(providerOf(table.providers, session.provider).label, providerRole(session.provider))],
       host: [agent === null ? seg("—", "soft") : seg(String(agent.owner.pid), "subtle")],

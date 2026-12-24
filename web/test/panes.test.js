@@ -9,7 +9,7 @@ import { COLUMNS, pausesPane } from "../pauses.js";
 import { planPane } from "../plan.js";
 import { folderKey, projectsPane } from "../projects.js";
 import { resourcesPane } from "../resources.js";
-import { STRIPS, axis, timelinePane } from "../timeline.js";
+import { STRIPS, axis, timelinePane, together, totalsOf } from "../timeline.js";
 import { detailSections, detailsTitle } from "../details.js";
 import { CELLS, plain, setupOf, snapshotOf } from "./oracle.js";
 
@@ -195,6 +195,22 @@ test("HOST names a single request, keeping the aggregate and unfamiliar requests
   assert.ok(host.cells.some((parts) => parts.some(([text]) => text.includes("waiting"))));
 });
 
+test("WORKED and WAITED keep their compact format from one hour on", () => {
+  const hour = totalsOf({ ...together(), worked: 3_599_999, waited: 3_600_000 });
+  assert.equal(hour.worked[0], "59m59s");
+  assert.equal(hour.waited[0], "1h00");
+  const sum = totalsOf({ ...together(), worked: 11.5 * 3_600_000 });
+  assert.equal(sum.worked[0], "11h");
+});
+
+test("TIMELINE reads the same seconds it shows after adding up separate waits", () => {
+  const at = CELLS.cases.find((/** @type {{name: string}} */ entry) => entry.name === "pauses");
+  const lines = timelinePane(paneOf(at).pane.table)?.lines ?? [];
+  const row = lines.find(({ strip, waited }) => strip && waited[0] === "6m01s");
+  assert.equal(row?.worked[0], "8m59s");
+  assert.match(row?.strip?.spoken ?? "", /working 8m59s, waiting 6m01s/);
+});
+
 test("TIMELINE spells out brief work and waits for screen readers", () => {
   const at = CELLS.cases.find((/** @type {{name: string}} */ entry) => entry.name === "pauses");
   const lines = timelinePane(paneOf(at).pane.table)?.lines ?? [];
@@ -208,7 +224,7 @@ test("ended PAUSES keep the last sighting in the peak and filter by the fields s
   const end = snapshot.captured_at_ms;
   const last = end - 60_000;
   const ended = snapshot.ended_sessions.map((session, i) => ({
-    ...session, name: i === 0 ? "Archive" : "Copy", project: "/work/report", worktree_of: "/src/calendar",
+    ...session, name: i === 0 ? "Arch\u202eive" : "Copy", project: "/work/report", worktree_of: "/src/calendar",
     last_seen_ms: last, timeline: [{ activity: "waiting", since_ms: last, waiting_for: null }],
   }));
   assert.equal(ended.length, 2);

@@ -3,7 +3,7 @@
 // they use together. app.css says which columns a narrow pane leaves out.
 import { SHOWN, bars, byCodePoint, byProcess, cpuRole, keyOf, lastedOf, meter, nameText, projectOf, providerOf, providerRole, shortAge, stateLabel } from "./agents.js";
 import { cardTitle } from "./cards.js";
-import { blank, bytes, clean, cpuText, f32, plural, seg, surfaceText, wholePercent } from "./cells.js";
+import { blank, bytes, clean, cpuText, f32, lineOf, plural, seg, surfaceText, wholePercent } from "./cells.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").Agent} Agent */
@@ -93,7 +93,7 @@ function nameOf(table, { owner, host, helper }, home) {
   if (agent === null) return plain([seg("host", "dim")]);
   const threads = table.hostRoots.get(keyOf(owner)) ?? 0;
   if (threads > 1) return plain([seg(`${threads} threads · shared host`, "bright", "bold")]);
-  return agentName(table, agent, clean(agent.name), home);
+  return agentName(table, agent, lineOf(agent.name), home);
 }
 
 /** @param {Table} table @param {Agent} agent @param {string} label @param {string | null} home @param {boolean} [matches] */

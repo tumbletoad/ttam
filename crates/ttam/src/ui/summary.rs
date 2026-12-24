@@ -4,8 +4,8 @@ use super::{
     APP_TITLE, ViewContext, is_stale,
     state::UiState,
     text::{
-        Align, Seg, age, bytes, clean, clock, cpu_text, cut_middle, put, seg, state_age, total_cpu,
-        truncate, tw, width_of,
+        Align, Seg, age, bytes, clean, clock, cpu_text, cut_middle, line_of, put, seg, state_age,
+        total_cpu, truncate, tw, width_of,
     },
     theme::{Role, Theme},
     view::{Shown, View},
@@ -274,7 +274,7 @@ impl<'a> Bar<'a> {
                 counts(view, ctx.theme)
             },
             resources: resources(s, ctx.theme),
-            host: truncate(&clean(s.host.trim()), 30),
+            host: truncate(&line_of(&s.host), 30),
             status: Status::of(s, ctx, at_ms),
             ctx,
             at_ms,

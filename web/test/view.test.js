@@ -206,6 +206,15 @@ test("PROJECTS shows the chosen project's sessions even behind a filter, and clo
   assert.deepEqual(closed.projects, { ...all.projects, rows: [] });
 });
 
+test("a chosen parent left only for context loses its DETAILS and actions", () => {
+  const view = { setup: setup(), now_ms: START_MS, line: line({ captured_at_ms: START_MS }), actions: true, state: /** @type {const} */ ("live") };
+  const parent = { focus: "claude-ttam-ui", chosen: "claude-ttam-ui" };
+  assert.ok(present(view, UTC, parent).details);
+  const filtered = present(view, UTC, parent, false, { filter: "explore" });
+  assert.ok(filtered.pane?.table.parentsOnly.size);
+  assert.equal(filtered.details, null);
+});
+
 test("a filter leaves its matches to choose, and TIMELINE and PAUSES say that they follow it", () => {
   const held = (/** @type {object} */ change) => line({ captured_at_ms: START_MS }, (snapshot) => {
     Object.assign(snapshot.agents.find((/** @type {any} */ agent) => agent.row_id === "claude-ttam-ui-explore"), { activity: "waiting", surface: "tui", ...change });
