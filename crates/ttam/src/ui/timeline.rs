@@ -185,6 +185,8 @@ pub(super) fn details(view: &View<'_>, index: usize) -> Section {
         let mut value = duration(total);
         if let Some([_, many]) = state.pause() {
             if count > 1 {
+                // The field's label says "failed" already.
+                let many = many.trim_start_matches("failed ");
                 value.push_str(&format!(" · {count} {many} · max {}", duration(longest)));
             }
             if view.shown[index] == state
@@ -695,7 +697,7 @@ mod tests {
         let paused = last_hour(did(&[(Waiting, 8), (Working, 3), (Waiting, 2)]));
         assert!(paused.contains("waited    7m · 2 waits · max 5m · open 2m"));
         let failed = last_hour(did(&[(Failed, 9), (Working, 6), (Failed, 4)]));
-        assert!(failed.contains("failed    7m · 2 failed periods · max 4m · open 4m"));
+        assert!(failed.contains("failed    7m · 2 periods · max 4m · open 4m"));
     }
 
     #[test]

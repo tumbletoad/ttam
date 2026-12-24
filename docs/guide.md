@@ -247,8 +247,8 @@ It lists how long the session spent in each state it showed, including short wai
 do not fill a cell. For repeated waits, failed periods or stops it also shows the count, the
 longest one and the length of any still open.
 A wait seen again after a gap counts separately, as it does in `W`. A failed period is a time in
-`failed`, not an error: a question, a stop or a gap divides one, and a turn that fails again before
-the next collection does not. [EVENTS](#events) tells errors apart. **history** says how
+`failed`, not an error: a question, a stop or a gap divides one, and two errors in a row can share
+one. [EVENTS](#events) tells errors apart. **history** says how
 much of the hour the strip covers when it starts late. That includes time marked **unknown**.
 **wrote** gives the output count and its own time span, even in a narrow window.
 

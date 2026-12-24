@@ -91,7 +91,8 @@ export function lastHour({ snapshot, shown: states }, index) {
     const pause = PAUSE[shown];
     if (pause !== undefined) {
       const many = times.length > 1;
-      if (many) value += ` · ${times.length} ${pause[1]} · max ${lasted(Math.max(...times))}`;
+      // The field's label says "failed" already.
+      if (many) value += ` · ${times.length} ${pause[1].replace("failed ", "")} · max ${lasted(Math.max(...times))}`;
       if (states[index] === shown) value += many ? ` · open ${lasted(last)}` : " · open";
     }
     fields.push([shown === "working" ? "worked" : shown === "waiting" ? "waited" : SHOWN[shown].label, value, SHOWN[shown].role]);
