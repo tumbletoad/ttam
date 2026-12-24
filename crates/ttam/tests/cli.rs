@@ -167,15 +167,25 @@ fn kill_refuses_without_a_terminal_or_with_demo_data_before_collecting() {
         "{error}"
     );
     assert!(error.contains("Nothing was killed"));
-    for option in ["--demo", "--json"] {
-        // Synthetic homes and an ID that is neither a PID nor a hex prefix, so
-        // even a regressed guard could not resolve a real session.
-        let mut args = empty_homes(tmp.path());
-        args.extend([option, "kill", "no-such-agent", "--yes"].map(String::from));
-        let output = ttam(tmp.path()).args(&args).output().unwrap();
+    let refused = |output: std::process::Output, option: &str| {
         assert_eq!(output.status.code(), Some(2), "{option}");
         assert!(output.stdout.is_empty(), "{option}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        let said = format!("'{option}' cannot be used with 'ttam kill'");
+        assert!(error.contains(&said), "{error}");
+    };
+    // No homes here: `--demo` refuses those before it comes to the command.
+    for args in [
+        &["--demo", "kill", "claude-ttam-ui"][..],
+        &["--demo", "kill", "claude-ttam-ui", "--yes"][..],
+    ] {
+        refused(run(args), "--demo");
     }
+    // Synthetic homes and an ID that is neither a PID nor a hex prefix, so
+    // even a regressed guard could not resolve a real session.
+    let mut args = empty_homes(tmp.path());
+    args.extend(["--json", "kill", "no-such-agent", "--yes"].map(String::from));
+    refused(ttam(tmp.path()).args(&args).output().unwrap(), "--json");
 }
 
 #[test]
