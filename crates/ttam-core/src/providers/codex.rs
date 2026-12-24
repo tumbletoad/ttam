@@ -12,7 +12,7 @@ use super::MAX_DIAGNOSTICS;
 use crate::diagnostics::Diagnostics;
 use crate::model::{
     Activity, Agent, Conversation, Home, ProcessInfo, Prompt, Provider, ProviderResult,
-    SessionOwner, Usage, Verdict, VerdictStatus,
+    SessionOwner, Usage, Verdict, VerdictStatus, directs,
 };
 pub(crate) use databases::TURN_STATUS;
 use databases::{
@@ -636,9 +636,18 @@ fn context_details(mut verdict: Verdict, agent: &Agent) -> Verdict {
     verdict
 }
 
+/// The first `max` bytes that a line shows. The characters that direct them
+/// stay, and count for none.
 fn clean_metadata(value: String, max: usize) -> Option<String> {
     let clean: String = value.chars().filter(|c| !c.is_control()).collect();
-    let clean = bounded(clean.trim().to_owned(), max);
+    let mut room = max;
+    let clean = clean.trim().chars().take_while(|c| {
+        let len = if directs(*c) { 0 } else { c.len_utf8() };
+        let fits = len <= room;
+        room = room.saturating_sub(len);
+        fits
+    });
+    let clean = clean.collect::<String>();
     super::shows(&clean).then_some(clean)
 }
 
@@ -679,17 +688,6 @@ fn has_cycle(start: &str, parents: &HashMap<String, String>) -> bool {
 
 fn diagnostics(home: &Home) -> Diagnostics {
     Diagnostics::new(format!("codex:{}", home.label), MAX_DIAGNOSTICS)
-}
-
-fn bounded(mut value: String, max: usize) -> String {
-    if value.len() > max {
-        let mut end = max;
-        while !value.is_char_boundary(end) {
-            end -= 1;
-        }
-        value.truncate(end);
-    }
-    value
 }
 
 #[cfg(test)]

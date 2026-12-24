@@ -184,16 +184,18 @@ pub fn clean_text(value: &str) -> String {
         .collect()
 }
 
-/// [`clean_text`] as a line shows it: also without the characters that only
-/// direct the text around them (Unicode's `Bidi_Control`), which can move
-/// what follows it on the line. A row keeps them for the question before a
-/// kill, which writes them out.
+/// Whether a character shows nothing and only directs the text around it
+/// (Unicode's `Bidi_Control`).
+pub(crate) fn directs(c: char) -> bool {
+    matches!(c, '\u{61C}' | '\u{200E}' | '\u{200F}')
+        || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// [`clean_text`] as a line shows it: also without the characters that direct
+/// text, which can move what follows it on the line. A row keeps them for the
+/// question before a kill, which writes them out.
 pub fn line_text(value: &str) -> String {
-    let directs = |c: &char| {
-        matches!(c, '\u{61C}' | '\u{200E}' | '\u{200F}')
-            || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
-    };
-    clean_text(value).chars().filter(|c| !directs(c)).collect()
+    clean_text(value).replace(directs, "")
 }
 
 impl Snapshot {

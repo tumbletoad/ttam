@@ -3,7 +3,7 @@
 
 use super::{MAX_HOME_ENTRIES, clean_metadata, project_basename};
 use crate::diagnostics::Diagnostics;
-use crate::model::{Activity, Agent, TurnFailure, unix_ms};
+use crate::model::{Activity, Agent, TurnFailure, directs, unix_ms};
 use crate::providers::database::{self, Unread};
 use rusqlite::{Connection, OptionalExtension, Row, types::ValueRef};
 use std::collections::{HashMap, HashSet};
@@ -538,11 +538,14 @@ fn codex_surface(
     from: &str,
 ) -> Option<(String, String)> {
     // What a line leaves out makes no other client.
-    let shown = |value: Option<&str>| {
-        let value = clean_metadata(value?.to_owned(), usize::MAX)?;
-        clean_metadata(crate::model::line_text(&value), 64)
-    };
-    if let Some(raw) = shown(originator) {
+    let shown = |value: Option<&str>| value.map(|value| value.replace(directs, ""));
+    let (originator, source) = (shown(originator), shown(source));
+    if let Some(raw) = originator
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| clean_metadata(s.to_owned(), 64))
+    {
         let key: String = raw
             .to_ascii_lowercase()
             .chars()
@@ -558,7 +561,11 @@ fn codex_surface(
         };
         return Some((surface, format!("Codex {from} originator {raw:?}")));
     }
-    let raw = shown(source).filter(|s| !names_subagent(s) && !s.starts_with('{'))?;
+    let raw = source
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !names_subagent(s) && !s.starts_with('{'))
+        .and_then(|s| clean_metadata(s.to_owned(), 64))?;
     if raw.eq_ignore_ascii_case("vscode") {
         return Some((
             "app-server".into(),
