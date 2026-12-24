@@ -304,7 +304,7 @@ impl<'a> View<'a> {
                     session.provider.label(),
                     session.project.as_deref().unwrap_or_default(),
                     session.worktree_of.as_deref().unwrap_or_default(),
-                    "ended",
+                    "▼ ended",
                 ],
             )
     }

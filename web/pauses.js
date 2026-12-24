@@ -47,7 +47,7 @@ function pausesOf(table, end, demo) {
   table.snapshot.ended_sessions.forEach((session, index) => {
     if (table.filtered) {
       const provider = providerOf(table.providers, session.provider).label;
-      const labels = [session.name, provider, session.project, session.worktree_of, "ended"].join(" ").toLowerCase();
+      const labels = [session.name, provider, session.project, session.worktree_of, "▼ ended"].join(" ").toLowerCase();
       if (!table.words.every((word) => labels.includes(word))) return;
     }
     add(session, table.snapshot.agents.length + index);

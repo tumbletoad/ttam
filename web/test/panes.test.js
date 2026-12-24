@@ -171,6 +171,7 @@ test("ended PAUSES keep the last sighting in the peak and filter by the fields s
   assert.match(all?.head.map(([text]) => text).join("") ?? "", /waiting 0s · two or more at once 0s · peak 2/);
   const one = show("archiVE report Calendar ended");
   assert.deepEqual(one?.rows.map(({ row_id, cells }) => [row_id, cells.slice(0, 5).map((parts) => parts.map(([text]) => text).join(""))]), [[null, ["0s", "◆ waiting", "1m?", "▼ Archive", "ended"]]]);
+  assert.deepEqual(show("▼")?.rows, all?.rows);
   assert.equal(show("archive missing"), null);
 });
 

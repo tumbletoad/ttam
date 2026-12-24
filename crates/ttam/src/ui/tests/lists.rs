@@ -410,6 +410,14 @@ fn ended_pauses_contribute_only_through_the_last_sighting() {
             && !filtered.contains("Current"),
         "{filtered}"
     );
+    s.agents[0].activity = Suspended;
+    s.agents[0].timeline[0].activity = Suspended;
+    state.filter = "▼".into();
+    let marked = text(&render(&s, &mut state, 120, 24));
+    assert!(
+        marked.contains("▼ Past") && !marked.contains("Current"),
+        "{marked}"
+    );
     state.filter.push_str(" absent");
     assert!(text(&render(&s, &mut state, 80, 20)).contains("No matching agents"));
     state.filter.clear();
@@ -425,6 +433,46 @@ fn ended_pauses_contribute_only_through_the_last_sighting() {
         !expired.contains("Past") && expired.contains("No agents to show"),
         "{expired}"
     );
+}
+
+#[test]
+fn a_known_end_and_a_new_wait_at_the_same_instant_do_not_overlap() {
+    use Activity::{Waiting, Working};
+    use ttam_core::model::Stretch;
+
+    let mut s = demo();
+    let at = NOW - 60_000;
+    s.agents.truncate(1);
+    s.agents[0].activity = Waiting;
+    s.agents[0].timeline = vec![Stretch {
+        activity: Waiting,
+        since_ms: at,
+    }];
+    s.ended_sessions.truncate(1);
+    let earlier = &mut s.ended_sessions[0];
+    earlier.last_seen_ms = at;
+    earlier.timeline = vec![
+        Stretch {
+            activity: Waiting,
+            since_ms: at - 60_000,
+        },
+        Stretch {
+            activity: Working,
+            since_ms: at,
+        },
+    ];
+
+    let check = |s: &Snapshot, peak| {
+        let mut state = UiState::new();
+        key(&mut state, s, KeyCode::Char('W'));
+        let frame = text(&render(s, &mut state, 160, 24));
+        let totals = format!("any session waiting 2m · two or more at once 0s · peak {peak}");
+        assert!(frame.contains(&totals), "{frame}");
+    };
+    check(&s, 1);
+    // Without the transition, the last sighting is itself a wait.
+    s.ended_sessions[0].timeline.pop();
+    check(&s, 2);
 }
 
 #[test]

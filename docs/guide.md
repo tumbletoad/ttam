@@ -253,7 +253,9 @@ have separate lines even if the agent has gone back to work. `◆` means waiting
 `‖` means the process was suspended. The list includes subagents still in AGENTS and
 the [ended sessions](#projects) that TTAM keeps for the hour. `▼` marks an ended session.
 The AGENTS filter applies here too. For ended sessions it searches the name, provider,
-folder, repository and the word `ended`. Parents shown only for context stay out.
+folder, repository and the label `▼ ended`. The filter searches parts of words, so `ended`
+also finds `suspended`. Use the `▼` mark to match ended sessions. Parents shown only for
+context stay out.
 
 Use ↑ and ↓ to pick a pause. For a live session, AGENTS highlights it when the table fits
 above the list. Press Enter to select it, even if it has gone back to work. Esc keeps your
