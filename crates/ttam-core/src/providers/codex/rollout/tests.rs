@@ -124,8 +124,13 @@ fn native_output_baseline_survives_missing_reading_and_never_replays_history() {
     let mut owner = fixture.owner("session");
     owner.rollout_path = Some(path.clone());
     let mut collector = CodexCollector::new();
-    // Rollouts are append-only; each cycle sees one more reading.
+    // Rollouts are append-only; each cycle sees one more reading, also after
+    // more of them than are kept.
     fs::write(&path, rollout_with_tokens("2026-11-11T06:19:59Z", 42, 1)).unwrap();
+    append(
+        &path,
+        &token_line("2026-11-11T06:19:59Z", 42, 1).repeat(MAX_TOTALS),
+    );
     for (at, total, expected) in [
         ("06:20:00", 500, 0),
         ("06:20:01", 520, 20),
