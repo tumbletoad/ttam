@@ -15,10 +15,10 @@
  │  TIME↓ PAUSE           END AGENT               AT SCAN   APP         HOST PID PROJECT          │ 
  │     1h ‖ suspended    open notes               suspended Claude          5120 ~/notes          │ 
  │›   32m ◆ waiting   13m ago ▼ Draft the tile f… ended     Antigravity        — ~/Projects/atlas │ 
- │    28m ◆ waiting      open dev-72              waiting   Claude          6001 ~/Dev            │ 
- │    12m ◆ waiting      open sdk-docs-6f         waiting   Claude          5520 reference main   │ 
- │     5m ◆ waiting   26m ago ttam-ui             working   Claude         41230 ttam …/wide-lay… │ 
- │     5m ◆ waiting   47m ago ttam-ui             working   Claude         41230 ttam …/wide-lay… │ 
+ │    28m ◆ question     open dev-72              waiting   Claude          6001 ~/Dev            │ 
+ │    12m ◆ approval     open sdk-docs-6f         waiting   Claude          5520 reference main   │ 
+ │     5m ◆ approval  26m ago ttam-ui             working   Claude         41230 ttam …/wide-lay… │ 
+ │     5m ◆ question  47m ago ttam-ui             working   Claude         41230 ttam …/wide-lay… │ 
  │     2m ‖ suspended     9m? ▼ Draft the tile f… ended     Antigravity        — ~/Projects/atlas │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
    q  quit    ↑↓  pick    PgUp PgDn  page    Esc  back    ?  help   ◐ 2 coverage gaps · scan 38 ms  

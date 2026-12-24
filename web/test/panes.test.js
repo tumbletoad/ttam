@@ -175,7 +175,7 @@ test("ended PAUSES keep the last sighting in the peak and filter by the fields s
   const last = end - 60_000;
   const ended = snapshot.ended_sessions.map((session, i) => ({
     ...session, name: i === 0 ? "Archive" : "Copy", project: "/work/report", worktree_of: "/src/calendar",
-    last_seen_ms: last, timeline: [{ activity: "waiting", since_ms: last }],
+    last_seen_ms: last, timeline: [{ activity: "waiting", since_ms: last, waiting_for: null }],
   }));
   assert.equal(ended.length, 2);
   const closed = { ...snapshot, agents: [], ended_sessions: ended };
@@ -189,15 +189,29 @@ test("ended PAUSES keep the last sighting in the peak and filter by the fields s
   assert.equal(show("archive missing"), null);
 });
 
+test("PAUSES keeps each request with its own wait and leaves unknown reasons generic", () => {
+  const { snapshot, setup } = paneOf(CELLS.cases[0]);
+  const end = snapshot.captured_at_ms;
+  const session = snapshot.ended_sessions[0];
+  const timeline = ["dialog", "future_value", "approval", "question"].flatMap((waiting_for, i) => [
+    { activity: "waiting", since_ms: end - (10 - 2 * i) * 60_000, waiting_for },
+    { activity: "working", since_ms: end - (9 - 2 * i) * 60_000, waiting_for: null },
+  ]);
+  const closed = { ...snapshot, agents: [], ended_sessions: [{ ...session, last_seen_ms: end, timeline }] };
+  const page = pausesPane(agentsPane(closed, setup, end, false).table, setup);
+  assert.deepEqual(page?.rows.map(({ cells }) => cells[1].map(([text]) => text).join("")),
+    ["◆ question", "◆ approval", "◆ waiting", "◆ dialog"]);
+});
+
 test("PAUSES finds simultaneous waits at the edges of a minute and at the scan", () => {
   const { pane: { table }, setup } = paneOf(CELLS.cases[0]);
   const { snapshot } = table;
   const end = snapshot.captured_at_ms;
   const histories = [
-    [{ activity: "waiting", since_ms: end - 60_001 }, { activity: "working", since_ms: end - 30_000 }],
-    [{ activity: "waiting", since_ms: end - 30_000 }],
-    [{ activity: "waiting", since_ms: end }],
-    [{ activity: "suspended", since_ms: end - 180_000 }],
+    [{ activity: "waiting", since_ms: end - 60_001, waiting_for: null }, { activity: "working", since_ms: end - 30_000, waiting_for: null }],
+    [{ activity: "waiting", since_ms: end - 30_000, waiting_for: null }],
+    [{ activity: "waiting", since_ms: end, waiting_for: null }],
+    [{ activity: "suspended", since_ms: end - 180_000, waiting_for: null }],
   ];
   const agents = snapshot.agents.map((agent, i) => ({ ...agent, timeline: histories[i] ?? [] }));
   const shown = pausesPane({ ...table, snapshot: { ...snapshot, agents } }, setup);
@@ -210,9 +224,9 @@ test("TIMELINE distinguishes one second from a millisecond less", () => {
   const { snapshot } = table;
   const end = snapshot.captured_at_ms;
   const timeline = [
-    { activity: "working", since_ms: end - 1999 },
-    { activity: "waiting", since_ms: end - 1000 },
-    { activity: "idle", since_ms: end },
+    { activity: "working", since_ms: end - 1999, waiting_for: null },
+    { activity: "waiting", since_ms: end - 1000, waiting_for: null },
+    { activity: "idle", since_ms: end, waiting_for: null },
   ];
   const agents = snapshot.agents.map((agent) => ({ ...agent, timeline }));
   const row = timelinePane({ ...table, snapshot: { ...snapshot, agents } })?.lines.find((line) => line.strip);
@@ -226,9 +240,9 @@ test("TIMELINE's legend names a state that only a shorter strip draws", () => {
   const { snapshot } = pane.table;
   const start = snapshot.captured_at_ms - 3_600_000;
   const waits = [
-    { activity: "idle", since_ms: start },
-    { activity: "waiting", since_ms: start + 20_000 },
-    { activity: "working", since_ms: start + 52_000 },
+    { activity: "idle", since_ms: start, waiting_for: null },
+    { activity: "waiting", since_ms: start + 20_000, waiting_for: null },
+    { activity: "working", since_ms: start + 52_000, waiting_for: null },
   ];
   const agents = snapshot.agents.map((agent) => ({ ...agent, timeline: waits }));
   const said = timelinePane({ ...pane.table, snapshot: { ...snapshot, agents } });

@@ -269,8 +269,11 @@ it again, or more than a minute in which TTAM could not read the row. With `--in
 includes a collection that takes longer than ten seconds.
 
 Press `W` to see individual pauses in that hour, longest first. Two five-minute waits
-have separate lines even if the agent has gone back to work. `◆` means waiting for you and
-`‖` means the process was suspended. The list includes subagents still in AGENTS and
+have separate lines even if the agent has gone back to work. `◆` means waiting for you.
+When there is room, the label says what the agent asked for at the last scan of that wait.
+`approval` means permission, `question` means an answer or other input, and `dialog`
+means a dialog to close. A wait with no recorded reason says `waiting`. `‖` means the
+process was suspended. The list includes subagents still in AGENTS and
 the [ended sessions](#projects) that TTAM keeps for the hour. `▼` marks an ended session.
 The AGENTS filter applies here too. For ended sessions it searches the name, provider,
 folder, repository and the label `▼ ended`. The filter searches parts of words, so `ended`

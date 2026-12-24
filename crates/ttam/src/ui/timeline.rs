@@ -620,10 +620,7 @@ mod tests {
         s.agents.truncate(1);
         s.agents[0].timeline = timeline
             .iter()
-            .map(|&(activity, minutes)| Stretch {
-                activity,
-                since_ms: NOW - minutes * MIN,
-            })
+            .map(|&(activity, minutes)| Stretch::new(activity, NOW - minutes * MIN))
             .collect();
         s.agents[0].activity = timeline.last().unwrap().0;
         s.agents[0].usage.output_last_hour = Some(1_900);
@@ -941,10 +938,7 @@ mod tests {
             agent.activity = Idle;
             agent.timeline = periods
                 .iter()
-                .map(|&(minutes, activity)| Stretch {
-                    activity,
-                    since_ms: NOW - minutes * MIN,
-                })
+                .map(|&(minutes, activity)| Stretch::new(activity, NOW - minutes * MIN))
                 .collect();
         }
         // Every matching subagent and every parent shown only for context
@@ -957,10 +951,7 @@ mod tests {
                 agent.name = "cohort child".into();
             }
             agent.activity = Working;
-            agent.timeline = vec![Stretch {
-                activity: Working,
-                since_ms: NOW - 60 * MIN,
-            }];
+            agent.timeline = vec![Stretch::new(Working, NOW - 60 * MIN)];
         }
         let mut state = UiState::new();
         state.filter = "cohort".into();
@@ -997,10 +988,7 @@ mod tests {
         let mut s = snapshot_at(NOW);
         s.agents.retain(|a| a.parent_id.is_none());
         s.agents.truncate(2);
-        let at = |ago: u64, activity| Stretch {
-            activity,
-            since_ms: NOW - ago,
-        };
+        let at = |ago: u64, activity| Stretch::new(activity, NOW - ago);
         s.agents[0].activity = Idle;
         s.agents[1].activity = Working;
         s.agents[0].timeline = vec![at(28_000, Working), at(8_000, Idle)];

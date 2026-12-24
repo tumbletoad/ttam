@@ -378,6 +378,18 @@ pub struct Stretch {
     pub activity: Activity,
     #[serde(with = "crate::wire::safe")]
     pub since_ms: u64,
+    /// What the last scan of this wait found. Absent for every other state.
+    pub waiting_for: Option<WaitingFor>,
+}
+
+impl Stretch {
+    pub fn new(activity: Activity, since_ms: u64) -> Self {
+        Self {
+            activity,
+            since_ms,
+            waiting_for: None,
+        }
+    }
 }
 
 /// What a live session's files showed of a first prompt. Other programs

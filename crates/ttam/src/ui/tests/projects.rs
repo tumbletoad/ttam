@@ -24,10 +24,7 @@ fn shown(s: &Snapshot, state: &mut UiState, w: u16, h: u16, title: &str) -> Vec<
 type Placed<'a> = (&'a str, Option<&'a str>, &'a [(Activity, u64)], Option<u64>);
 
 fn stretches(states: &[(Activity, u64)]) -> Vec<Stretch> {
-    let stretch = |&(activity, ago)| Stretch {
-        activity,
-        since_ms: NOW - ago * MIN,
-    };
+    let stretch = |&(activity, ago)| Stretch::new(activity, NOW - ago * MIN);
     states.iter().map(stretch).collect()
 }
 

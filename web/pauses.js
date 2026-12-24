@@ -9,7 +9,7 @@ import { concurrent, lasted, stretchesOf } from "./timeline.js";
 /** @typedef {import("./wire.js").Agent} Agent */
 /** @typedef {import("./agents.js").Table} Table */
 /** @typedef {Agent | import("./wire.js").EndedSession} Session */
-/** @typedef {{ session: Session, index: number, waits: boolean, from: number, to: number, last: boolean, gap: boolean, key: string }} Pause */
+/** @typedef {{ session: Session, index: number, waits: boolean, waitingFor: Agent["waiting_for"], from: number, to: number, last: boolean, gap: boolean, key: string }} Pause */
 
 /** The columns of the list, from left to right. */
 export const COLUMNS = /** @type {const} */ ([
@@ -31,13 +31,13 @@ function pausesOf(table, end, demo) {
   function add(session, index) {
     const live = "owner" in session;
     const through = live ? end : Math.min(session.last_seen_ms, end);
-    for (const { shown, since, from, to, next } of stretchesOf(session.timeline, end, through)) {
+    for (const { shown, since, from, to, waitingFor, next } of stretchesOf(session.timeline, end, through)) {
       if (shown !== "waiting" && shown !== "suspended") continue;
       // The demo makes each time anew at the same age on each pass.
       const key = `${session.row_id} ${demo ? end - since : since}`;
       const last = next === null;
       const gap = next === null ? !live : stateOf(next) === "unknown";
-      pauses.push({ session, index, waits: shown === "waiting", from, to: live && last ? Infinity : to, last, gap, key });
+      pauses.push({ session, index, waits: shown === "waiting", waitingFor, from, to: live && last ? Infinity : to, last, gap, key });
     }
   }
   for (const line of table.lines) {
@@ -99,6 +99,8 @@ export function pausesPane(table, setup, open = true) {
     const { session } = pause;
     const agent = "owner" in session ? session : null;
     const { glyph, label, role } = SHOWN[pause.waits ? "waiting" : "suspended"];
+    const { waitingFor } = pause;
+    const kind = pause.waits && (waitingFor === "approval" || waitingFor === "question" || waitingFor === "dialog") ? waitingFor : label;
     const now = agent === null ? null : SHOWN[shownOf(agent, end, setup.quiet_after_ms)];
     const { segs: project, own } = session.project !== null && agent !== null
       ? projectOf(table, agent, session.project, setup.home)
@@ -106,7 +108,7 @@ export function pausesPane(table, setup, open = true) {
     const prefix = agent === null ? "▼ " : table.isRoot[pause.index] ? "" : "↳ ";
     const cells = {
       time: [seg(lasted(Math.min(pause.to, end) - pause.from), role, "bold")],
-      kind: [seg(glyph, role, "drawn"), seg(` ${label}`, role)],
+      kind: [seg(glyph, role, "drawn"), seg(` ${kind}`, role)],
       end: [endSeg(pause, end)],
       agent: [seg(`${prefix}${clean(trim(session.name))}`, "text")],
       now: [now === null ? seg("ended", "dim") : seg(now.label, now.role)],

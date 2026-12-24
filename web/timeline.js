@@ -29,11 +29,11 @@ const markOf = (shown) => (shown === "working" ? "▆" : shown === "idle" ? "▁
  * @param {Agent["timeline"]} timeline @param {number} end @param {number} [last]
  */
 export function stretchesOf(timeline, end, last = end) {
-  return timeline.flatMap(({ activity, since_ms: since }, index) => {
+  return timeline.flatMap(({ activity, since_ms: since, waiting_for: waitingFor }, index) => {
     const next = timeline[index + 1];
     const from = Math.max(since, end - HOUR_MS);
     const to = Math.min(next?.since_ms ?? last, last);
-    return from < to || (next === undefined && from === to) ? [{ shown: stateOf(activity), since, from, to, next: next?.activity ?? null }] : [];
+    return from < to || (next === undefined && from === to) ? [{ shown: stateOf(activity), since, from, to, waitingFor, next: next?.activity ?? null }] : [];
   });
 }
 

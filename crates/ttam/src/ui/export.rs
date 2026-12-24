@@ -566,10 +566,7 @@ pub fn scenarios() -> Vec<Scenario> {
         let mut closed = demo.clone();
         let past = &mut closed.ended_sessions[0];
         past.timeline = [(45, Waiting), (13, Working), (11, Suspended)]
-            .map(|(minutes, activity)| Stretch {
-                since_ms: now - minutes * 60_000,
-                activity,
-            })
+            .map(|(minutes, activity)| Stretch::new(activity, now - minutes * 60_000))
             .into();
         out.push(
             Scenario::new("dark-100x24-pauses-ended", closed, 100, 24).with(vec![

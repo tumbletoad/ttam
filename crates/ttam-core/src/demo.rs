@@ -991,7 +991,10 @@ fn set_history(s: &mut Snapshot, now: u64) {
         if let Some(at) = agent.started_at_ms.filter(|&at| at >= opened) {
             push(at, EventKind::Started, format!("Observed {name}"));
         }
-        for Stretch { activity, since_ms } in &agent.timeline {
+        for Stretch {
+            activity, since_ms, ..
+        } in &agent.timeline
+        {
             if activity.is_event() {
                 let state = activity.label();
                 push(*since_ms, EventKind::State, format!("{name}: {state}"));
@@ -1049,10 +1052,7 @@ fn set_history(s: &mut Snapshot, now: u64) {
                 last_seen_ms: now.saturating_sub(age),
                 timeline: states
                     .iter()
-                    .map(|&(activity, ago)| Stretch {
-                        activity,
-                        since_ms: now.saturating_sub(ago * MIN),
-                    })
+                    .map(|&(activity, ago)| Stretch::new(activity, now.saturating_sub(ago * MIN)))
                     .collect(),
                 output_last_hour: Some(wrote),
                 output_counted_since_ms: Some(begun),
@@ -1728,7 +1728,12 @@ fn last_hour(agent: &Agent, now: u64) -> Vec<Stretch> {
         .max(now.saturating_sub(HOUR));
     let mut since_ms = agent.activity_since_ms.unwrap_or(first);
     let mut activity = agent.activity;
-    let mut stretches = vec![Stretch { activity, since_ms }];
+    let mut stretches = vec![Stretch {
+        activity,
+        since_ms,
+        waiting_for: agent.waiting_for,
+    }];
+    let mut requests = [WaitingFor::Approval, WaitingFor::Question].into_iter();
     let waits = matches!(agent.provider, Provider::Claude | Provider::Grok);
     let mut dice = fnv(&agent.id);
     while since_ms > first {
@@ -1740,7 +1745,15 @@ fn last_hour(agent: &Agent, now: u64) -> Vec<Stretch> {
         };
         activity = before;
         since_ms = since_ms.saturating_sub(minutes * MIN).max(first);
-        stretches.push(Stretch { activity, since_ms });
+        stretches.push(Stretch {
+            activity,
+            since_ms,
+            waiting_for: if activity == Waiting {
+                requests.next()
+            } else {
+                None
+            },
+        });
     }
     stretches.reverse();
     stretches
