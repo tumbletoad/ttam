@@ -1208,9 +1208,7 @@ fn a_one_shot_pass_is_dated_after_the_live_answers_it_shows() {
 /// each with the source a query's row gives it.
 #[test]
 fn a_claude_reading_no_query_asks_for_is_live_while_under_five_minutes_old() {
-    use crate::account_usage::{
-        AccountUsageCollector, SAVED_SOURCE, STATUSLINE_CACHED, STATUSLINE_SOURCE, UNIDENTIFIED,
-    };
+    use crate::account_usage::{SAVED_SOURCE, STATUSLINE_CACHED, STATUSLINE_SOURCE, UNIDENTIFIED};
     use crate::claude_sign_in::tests::{ACCOUNT, ORGANIZATION, account_file, credentials};
     use crate::claude_sign_in::{CLAUDE_MAX, CREDENTIALS_FILE};
     use crate::live_usage::tests::{SAVED_SHARE, home, save_answer_in};
@@ -1275,7 +1273,6 @@ fn a_claude_reading_no_query_asks_for_is_live_while_under_five_minutes_old() {
         }
         let mut collector = Collector::new(settings, Admission::Queued);
         collector.sign_ins = crate::sign_in::SignIns::new(Some(user.into()), None);
-        collector.account_usage = AccountUsageCollector::new();
         assert_eq!(collector.live_usage.is_some(), service);
         (collector, default)
     }
