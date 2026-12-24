@@ -16,10 +16,16 @@ import { SETUP, START_MS, fixture, snapshotBody } from "./fakes.js";
 
 /** An element with only what the page may touch; anything else is undefined, and fails. */
 class Element {
+  // Keep the paths back to the parent and the focused element out of failure reports.
+  /** @type {Log} */
+  #log;
+  /** @type {Element | null} */
+  #parent = null;
+
   /** @param {string} tag @param {Log} log */
   constructor(tag, log) {
     this.tag = tag;
-    this.log = log;
+    this.#log = log;
     this.className = "";
     this.title = "";
     this.hidden = false;
@@ -43,19 +49,17 @@ class Element {
     this.attributes = {};
     /** @type {Element[]} */
     this.children = [];
-    /** @type {Element | null} */
-    this.parent = null;
     this.text = "";
   }
   get firstChild() {
     return this.children[0] ?? null;
   }
   get nextSibling() {
-    return this.parent?.children[this.parent.children.indexOf(this) + 1] ?? null;
+    return this.#parent?.children[this.#parent.children.indexOf(this) + 1] ?? null;
   }
   /** Whether the element hangs under `root`. @param {Element} root */
   under(root) {
-    for (let node = this.parent; node !== null; node = node.parent) if (node === root) return true;
+    for (let node = this.#parent; node !== null; node = node.#parent) if (node === root) return true;
     return false;
   }
   /** @param {Element | null} other */
@@ -63,33 +67,33 @@ class Element {
     return other !== null && (other === this || other.under(this));
   }
   focus() {
-    this.log.focused = this;
+    this.#log.focused = this;
   }
   remove() {
-    if (this.parent === null) return;
+    if (this.#parent === null) return;
     // A browser drops the focus of an element taken out of the document,
     // also when it is put back at once.
-    if (this.contains(this.log.focused)) this.log.focused = null;
-    this.log.writes += 1;
-    this.parent.children.splice(this.parent.children.indexOf(this), 1);
-    this.parent = null;
+    if (this.contains(this.#log.focused)) this.#log.focused = null;
+    this.#log.writes += 1;
+    this.#parent.children.splice(this.#parent.children.indexOf(this), 1);
+    this.#parent = null;
   }
   /** @param {Element} node @param {Element | null} before */
   insertBefore(node, before) {
     assert.ok(node instanceof Element, "an element, never a string of markup");
     node.remove();
-    this.log.writes += 1;
+    this.#log.writes += 1;
     const at = before === null ? this.children.length : this.children.indexOf(before);
     assert.ok(at >= 0, "the reference is a child");
     this.children.splice(at, 0, node);
-    node.parent = this;
+    node.#parent = this;
   }
   get textContent() {
     return this.children.length > 0 ? this.children.map((child) => child.textContent).join("") : this.text;
   }
   set textContent(text) {
-    this.log.writes += 1;
-    for (const child of this.children) child.parent = null;
+    this.#log.writes += 1;
+    for (const child of this.children) child.#parent = null;
     this.children = [];
     this.text = text;
   }
@@ -112,12 +116,12 @@ class Element {
   }
   /** @param {...Element} nodes */
   replaceChildren(...nodes) {
-    this.log.writes += 1;
+    this.#log.writes += 1;
     for (const node of nodes) assert.ok(node instanceof Element, "an element, never a string of markup");
-    for (const child of this.children) child.parent = null;
+    for (const child of this.children) child.#parent = null;
     for (const node of nodes) {
       node.remove();
-      node.parent = this;
+      node.#parent = this;
     }
     this.children = nodes;
   }
@@ -167,8 +171,7 @@ const wide = (node) => (node === undefined || ["short", "l-pid", "visually-hidde
 const heard = (node) =>
   node === undefined || node.className === "short" || node.attributes["aria-hidden"] === "true" ? "" : node.children.length > 0 ? node.children.map(heard).join(" ").replace(/\s+/gu, " ").trim() : node.textContent;
 
-// Compare identities first. Printing an element on failure can follow the
-// same parent, child and focus links many times over.
+// Rows that look the same can still be replacements that lost the selection.
 /** @param {Element[]} actual @param {(Element | undefined)[]} expected */
 function sameElements(actual, expected) {
   assert.equal(actual.length, expected.length, "number of elements");
@@ -685,8 +688,6 @@ test("PLAN shows a block per account, each closed until it is opened", () => {
   assert.deepEqual(reached?.children.map((part) => part.textContent), ["✗ ", "reached"]);
 });
 
-// Compare node identities before asserting. Reporting two whole nodes on
-// failure can expand the parent, children and focus links many times over.
 test("an open block shows the terminal's usage details of its account, and its head keeps the focus while it opens, ticks and closes", () => {
   const { at, show, log } = page();
   show(START_MS);
