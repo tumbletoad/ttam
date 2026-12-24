@@ -31,6 +31,24 @@ fn golden_frames_match() {
     );
 }
 
+/// The picture leaves a few rows out.
+#[test]
+fn the_readme_shows_the_dashboard_as_it_is() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../README.md");
+    let readme = std::fs::read_to_string(path).unwrap();
+    let picture = readme.lines().skip_while(|line| *line != "```text").skip(1);
+    let picture: Vec<&str> = picture.take_while(|line| *line != "```").collect();
+    assert!(!picture.is_empty(), "README.md has no picture");
+    let frame = text(&render(&demo(), &mut UiState::new(), 100, 30));
+    let mut drawn = frame.lines().map(str::trim_end);
+    for line in picture {
+        assert!(
+            drawn.any(|other| other == line),
+            "README.md shows a line that TTAM does not draw, or not there:\n{line}\n{frame}"
+        );
+    }
+}
+
 #[test]
 fn every_scenario_frame_keeps_layout_invariants() {
     for scenario in export::scenarios() {

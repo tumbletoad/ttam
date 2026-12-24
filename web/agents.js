@@ -227,12 +227,15 @@ export function matchesWords(words, said) {
 
 /** Strings in the byte order of their UTF-8, as Rust sorts them. @param {string} a @param {string} b */
 export function byCodePoint(a, b) {
-  const x = Array.from(a, (c) => /** @type {number} */ (c.codePointAt(0)));
-  const y = Array.from(b, (c) => /** @type {number} */ (c.codePointAt(0)));
-  for (let i = 0; i < Math.min(x.length, y.length); i += 1) {
-    if (x[i] !== y[i]) return /** @type {number} */ (x[i]) - /** @type {number} */ (y[i]);
+  if (a === b) return 0;
+  // Equal code points occupy the same number of UTF-16 units on both sides.
+  for (let i = 0; i < a.length && i < b.length;) {
+    const x = /** @type {number} */ (a.codePointAt(i));
+    const y = /** @type {number} */ (b.codePointAt(i));
+    if (x !== y) return x - y;
+    i += x > 0xffff ? 2 : 1;
   }
-  return x.length - y.length;
+  return a.length - b.length;
 }
 
 /** @param {ProcessKey} key */
