@@ -26,6 +26,12 @@ use std::sync::atomic::AtomicBool;
 /// home in one pass, besides those of the search for a session's owner.
 const MAX_DIAGNOSTICS: usize = 24;
 
+/// Whether a line shows something of `text`. What it shows nothing of names no
+/// row.
+fn shows(text: &str) -> bool {
+    !crate::model::line_text(text).trim().is_empty()
+}
+
 /// One provider's session collection, which the collector runs once per
 /// pass, the providers in [`Provider::ALL`] order.
 pub trait Sessions: Send {

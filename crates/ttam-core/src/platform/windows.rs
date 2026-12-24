@@ -1,3 +1,4 @@
+use super::ending::os_error_text;
 use super::{
     CpuReading, FileOwners, Holders, Inventory, Listed, Rotation, Stop, TerminateReport,
     Termination, codex_candidates, creation_token, writer_session,
@@ -763,14 +764,6 @@ impl Armed {
     }
 }
 
-/// An OS error without paths or arguments.
-fn os_error_text(error: &io::Error) -> String {
-    error
-        .raw_os_error()
-        .map(|code| format!("OS error {code}"))
-        .unwrap_or_else(|| format!("{:?}", error.kind()))
-}
-
 /// A running process's creation time and its CPU time, from one call.
 pub(super) fn identity(pid: u32) -> io::Result<Option<(u64, Option<CpuReading>)>> {
     // Query rights only. Only `arm` opens a handle that can act.
@@ -965,7 +958,7 @@ fn summarize(answers: Vec<io::Result<Verified>>) -> FileOwners {
             }
             Err(error) => {
                 found.failed += 1;
-                found.failure = Some(os_code(&error));
+                found.failure = Some(os_error_text(&error));
                 Holders::default()
             }
         });
@@ -1132,17 +1125,8 @@ pub(super) fn codex_owners(
 fn query_error(message: &str, error: &io::Error) -> Diagnostic {
     Diagnostic::warning(
         "codex ownership",
-        format!("{message} ({}).", os_code(error)),
+        format!("{message} ({}).", os_error_text(error)),
     )
-}
-
-/// An OS error's code or kind. Paths and command lines stay out of
-/// diagnostics.
-fn os_code(error: &io::Error) -> String {
-    error
-        .raw_os_error()
-        .map(|code| format!("OS code {code}"))
-        .unwrap_or_else(|| format!("{:?}", error.kind()))
 }
 
 #[cfg(test)]

@@ -2,10 +2,10 @@
 // The web page in a real browser: starts `ttam --demo -i 1 web` and a
 // headless Edge or Chrome of its own, with a new temporary profile, drives
 // the page over the DevTools protocol, and ends both again. A tab of its own
-// drives the dialog that ends a session, where the demo ends nothing. What
-// takes long only to see that nothing happens, pages that are hidden, runs
-// beside the rest, each on a ttam web and a browser of its own. Node 22 or
-// later, no package.
+// drives the dialog that ends a session, where the demo ends nothing. Most
+// of the time it waits for the page's next refresh, or to see that nothing
+// happens, so its parts run side by side, each on a ttam web and a browser of
+// its own. Node 22 or later, no package.
 //
 //   node scripts/web-smoke.mjs [ttam binary] [--browser <path>] [--hidden-ms <ms>] [--idle-ms <ms>] [--shots <dir>]
 //
@@ -390,6 +390,28 @@ async function waitStatus(tab, states, within) {
   return null;
 }
 
+/** @param {Promise<boolean>} ready @param {number} ms */
+async function inTime(ready, ms) {
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
+  try {
+    const late = new Promise((resolve) => (timer = setTimeout(() => resolve(false), ms)));
+    return await Promise.race([ready, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The first callback runs before paint. Take measurements on the next frame,
+ * after the browser has drawn the new layout. Only for a visible tab.
+ * @param {any} tab @param {string} action
+ */
+async function afterPaint(tab, action) {
+  const painted = evaluate(tab, "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+  if (!(await inTime(painted, LIVE_MS))) throw new Error(`${tab.name}: no frame within ${LIVE_MS} ms after ${action}`);
+}
+
 /**
  * Sends `method`, Page.navigate or Page.reload, and waits until the new
  * document has loaded. Their answer comes when the load has only begun, and a
@@ -414,16 +436,12 @@ async function load(tab, method, params = {}, within = LIVE_MS) {
     };
     tab.waiting.add(wait);
   });
-  /** @type {NodeJS.Timeout | undefined} */
-  let timer;
   try {
     const answer = await tab.send(method, params);
     if (answer.errorText) throw new Error(`${method}: ${answer.errorText}`);
     if (method === "Page.navigate" && answer.loaderId === undefined) return;
-    const late = new Promise((resolve) => (timer = setTimeout(() => resolve(false), within)));
-    if (!(await Promise.race([loaded, late]))) throw new Error(`${method}: no new document loaded within ${within} ms (the tab sent ${tab.requests.length} requests)`);
+    if (!(await inTime(loaded, within))) throw new Error(`${method}: no new document loaded within ${within} ms (the tab sent ${tab.requests.length} requests)`);
   } finally {
-    clearTimeout(timer);
     tab.waiting.delete(wait);
   }
 }
@@ -433,7 +451,6 @@ const navigate = (tab, url, within) => load(tab, "Page.navigate", { url }, withi
 
 /** Writes the tab's page in each colour scheme and size into `dir`, the phone's whole page too. */
 async function shoot(tab, dir) {
-  mkdirSync(dir, { recursive: true });
   for (const scheme of ["dark", "light"]) {
     await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
     for (const [width, height] of SIZES) {
@@ -451,7 +468,7 @@ async function shoot(tab, dir) {
 /** @param {any} tab @param {number} width @param {number} height @param {number} [scale] */
 async function resize(tab, width, height, scale = 1) {
   await emulate(tab, width, height, scale);
-  await sleep(300);
+  await afterPaint(tab, `resize to ${width}x${height}`);
 }
 
 /** @param {any} tab @param {number} width @param {number} height @param {number} [scale] */
@@ -474,7 +491,7 @@ async function press(tab, key, ms = 0) {
   await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: name, windowsVirtualKeyCode: code, ...text });
   await sleep(ms);
   await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: name, windowsVirtualKeyCode: code });
-  await sleep(100);
+  await afterPaint(tab, `press ${JSON.stringify(key)}`);
 }
 
 /** Clicks the middle of the element `selector` names, scrolled into view, and holds the button for `ms`. @param {any} tab @param {string} selector @param {number} [ms] */
@@ -484,7 +501,7 @@ async function click(tab, selector, ms = 0) {
   await mouse("mousePressed");
   await sleep(ms);
   await mouse("mouseReleased");
-  await sleep(100);
+  await afterPaint(tab, `click ${selector}`);
 }
 
 /** What DETAILS names, or null while it is hidden. */
@@ -571,9 +588,12 @@ async function helpByKey(tab, ids, dir) {
     const seen = await evaluate(tab, `(() => { const title = document.querySelector("#help-heading").getBoundingClientRect(); return title.top >= 0 && title.bottom < innerHeight; })()`);
     return seen && JSON.parse(await at()).slice(1).join() === "true,help-head";
   };
+  // On a phone HELP is far below the sessions, so every way back scrolls.
+  await resize(tab, 390, 844);
+  await evaluate(tab, `document.querySelector('[data-row-id="${ids[6]}"]').focus()`);
   const row = await at();
+  check(JSON.parse(row)[0] > 0 && row.endsWith(`false,${JSON.stringify(ids[6])}]`), `390px: a row down the page has the focus (${row})`);
   check(await open(), "? opens HELP, brings its title into view and gives it the focus");
-  if (dir !== undefined) await capture(tab, join(dir, "web-dark-1440x900-help.png"));
   await press(tab, "?");
   check((await at()) === row, `? again closes HELP, with the focus and the page where they were (${row}, ${await at()})`);
   await open();
@@ -603,12 +623,12 @@ async function helpByKey(tab, ids, dir) {
   await press(tab, "Tab");
   check(await evaluate(tab, `document.activeElement === document.querySelector("[data-block] button")`), `and Tab then goes to the first account (${await at()})`);
   await evaluate(tab, `document.activeElement.blur(), window.scrollTo(0, 0)`);
-  for (const width of [1024, 390]) {
-    await resize(tab, width, 844);
+  for (const [width, height] of [[1440, 900], [1024, 844], [390, 844]]) {
+    await resize(tab, width, height);
     check(await open(), `${width}px: ? brings HELP's title into view`);
     const wide = await evaluate(tab, `[...document.querySelectorAll("#help dd")].every((text) => text.scrollWidth <= text.clientWidth) && document.documentElement.scrollWidth <= innerWidth`);
     check(wide, `${width}px: HELP is not cut and nothing scrolls sideways`);
-    if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x844-help.png`));
+    if (dir !== undefined) await capture(tab, join(dir, `web-dark-${width}x${height}-help.png`));
     await press(tab, "?");
   }
 }
@@ -622,6 +642,7 @@ async function filterByKey(tab, dir) {
   const type = async (/** @type {string} */ text) => {
     for (const key of text) await press(tab, key);
   };
+  await resize(tab, 1440, 900);
   // The row is first the parent of a match and then gone.
   const from = "claude-ttam-ui-explore";
   await evaluate(tab, `document.querySelector('[data-row-id="${from}"]').focus()`);
@@ -966,9 +987,6 @@ async function choose(tab, dir) {
   check((await evaluate(tab, notice)) === "", "and no longer once one does");
   await press(tab, "Escape");
   await inWindow(tab);
-  await filterByKey(tab, dir);
-  await linesByKey(tab, dir);
-  await eventLines(tab, dir);
   await helpByKey(tab, rows.map(([id]) => id), dir);
   await resize(tab, 390, 844);
   const second = rows[1][0];
@@ -1868,31 +1886,58 @@ async function fontsOf(tab, selector) {
 /** A cell's width in px and how many cells the bar, the table and PLAN have. */
 const ROOM = `(() => { const cell = ${CELL}; const cells = (id) => { const e = document.getElementById(id); const s = getComputedStyle(e); return Math.floor((e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)) / cell); }; return \`a cell is \${cell.toFixed(2)} px; bar \${cells("bar")}, table \${cells("agents")}, PLAN \${cells("plan-body")} cells\`; })()`;
 
+/** What a program prints. @param {string} program @param {string[]} args */
+const said = async (program, args) => (await promisify(execFile)(program, args, { encoding: "utf8" })).stdout.trim();
+
+// Windows gives a process's CPU time in clock ticks of 15.6 ms, each billed to
+// the thread that it finds running. The cycles are what the process used, but
+// Windows does not say how many a ms has, so `PerMs` runs and counts them. An
+// interruption leaves a turn too few, never too many: the most of five turns
+// is the nearest.
+const CYCLES = `Add-Type -Namespace Smoke -Name Cycles -MemberDefinition '
+  [DllImport("kernel32.dll")] static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);
+  [DllImport("kernel32.dll")] static extern bool QueryThreadCycleTime(IntPtr thread, out ulong cycles);
+  public static string Of(IntPtr process) {
+    ulong used;
+    return QueryProcessCycleTime(process, out used) ? used.ToString() : "";
+  }
+  public static ulong PerMs() {
+    IntPtr thisThread = (IntPtr) (-2);
+    ulong most = 0, from, to;
+    for (int turn = 0; turn < 5; turn++) {
+      var watch = System.Diagnostics.Stopwatch.StartNew();
+      if (!QueryThreadCycleTime(thisThread, out from)) return 0;
+      while (watch.ElapsedMilliseconds < 20) {}
+      if (!QueryThreadCycleTime(thisThread, out to) || to < from) return 0;
+      most = Math.Max(most, (ulong) ((to - from) / watch.Elapsed.TotalMilliseconds));
+    }
+    return most;
+  }'`;
+
+/** One of the {@link CYCLES}, NaN where it is unknown. @param {string} call */
+const cycles = async (call) => Number.parseInt(await said("powershell", ["-NoProfile", "-Command", `${CYCLES}; [Smoke.Cycles]::${call}`]).catch(() => ""), 10);
+
 /**
- * The CPU time a process has used, in ms, or null where this script cannot
- * read it. It never holds up the checks that run beside it.
+ * The CPU time a process has used, in cycles on Windows and in ms elsewhere,
+ * or NaN where it cannot be read. It never holds up the checks that run
+ * beside it.
  * @param {number} pid
  */
-async function cpuMs(pid) {
-  /** @param {string} program @param {string[]} args */
-  const said = async (program, args) => (await promisify(execFile)(program, args, { encoding: "utf8" })).stdout.trim();
+async function cpuUsed(pid) {
   try {
-    if (WINDOWS) {
-      const ms = await said("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${pid}).TotalProcessorTime.TotalMilliseconds`]);
-      return ms !== "" && Number.isFinite(Number(ms)) ? Number(ms) : null;
-    }
+    if (WINDOWS) return await cycles(`Of((Get-Process -Id ${pid}).Handle)`);
     if (MACOS) {
       // [[dd-]hh:]mm:ss.cc
       const time = await said("ps", ["-o", "time=", "-p", String(pid)]);
       const [days, clock = ""] = time.includes("-") ? time.split("-") : ["0", time];
       const seconds = clock.split(":").reduce((total, part) => total * 60 + Number(part), 0) + Number(days) * 86_400;
-      return Number.isFinite(seconds) && clock !== "" ? Math.round(seconds * 1000) : null;
+      return Number.isFinite(seconds) && clock !== "" ? Math.round(seconds * 1000) : NaN;
     }
     const fields = readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.split(" ") ?? [];
     // utime and stime, in clock ticks of 10 ms.
     return (Number(fields[11]) + Number(fields[12])) * 10;
   } catch {
-    return null;
+    return NaN;
   }
 }
 
@@ -2037,6 +2082,12 @@ async function wholePage(session) {
   check(refused === "TypeError" && one.problems.length > before, `Trusted Types refuse an HTML string and the refusal is seen (${refused})`);
 }
 
+/** A part that runs `checks` in the first tab. @param {(tab: any, dir?: string) => Promise<void>} checks */
+const firstTab = (checks) => async (/** @type {Session} */ session) => {
+  await checks(session.one, shots);
+  checkProblems(session);
+};
+
 /**
  * A tab hidden behind another that shows the page, and then three windows.
  * @param {Session} session
@@ -2106,11 +2157,13 @@ async function onlyPage(session) {
   // The page's open connections close at the server's 5 s idle limit,
   // which costs a little CPU once; the quiet is measured after that.
   await sleep(6_000);
-  const idleFrom = await cpuMs(pid);
+  const perMs = WINDOWS ? await cycles("PerMs()") : 1;
+  if (WINDOWS) note(`a thread has ${perMs.toLocaleString("en")} cycles in a ms here`);
+  const idleFrom = await cpuUsed(pid);
   await sleep(idleMs);
-  const idleTo = await cpuMs(pid);
-  if (idleFrom === null || idleTo === null) note("the CPU time of ttam web cannot be read here");
-  else check(idleTo - idleFrom < 10, `the only page hidden ${idleMs / 1000} s: ttam web used ${(idleTo - idleFrom).toFixed(1)} ms of CPU`);
+  const used = (await cpuUsed(pid)) - idleFrom;
+  // Neither holds where a reading is missing.
+  check(used >= 0 && used < 10 * perMs, `the only page hidden ${idleMs / 1000} s: ttam web used ${(used / perMs).toFixed(1)} ms of CPU`);
   const asked = one.requests.slice(asksFrom).map((r) => ` ${r.url} after ${((r.at - quietFrom) / 1000).toFixed(1)} s`);
   check(asked.length === 0, `and the page asked nothing${asked.length === 0 ? "" : `: it asked${asked.join()}`}`);
   check(await shownAgain(session), "shown again after that, it is live with a new pass");
@@ -2144,12 +2197,16 @@ async function shownAgain({ cdp, one }) {
 }
 
 async function main() {
+  if (shots !== undefined) mkdirSync(shots, { recursive: true });
   const scratch = mkdtempSync(join(tmpdir(), "ttam-web-smoke-"));
   /** @type {Session[]} */
   const sessions = [];
   /** @type {[string, (session: Session) => Promise<void>][]} */
   const parts = [
     ["page", wholePage],
+    ["filter", firstTab(filterByKey)],
+    ["lines", firstTab(linesByKey)],
+    ["events", firstTab(eventLines)],
     ["hidden tab", hiddenTab],
     ["only page", onlyPage],
   ];

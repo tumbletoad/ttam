@@ -55,6 +55,30 @@ test("a filter finds the rows that the terminal's finds", () => {
   }
 });
 
+test("a second host with a wide CPU rate lines up with other rows only while shown", () => {
+  const snapshot = structuredClone(snapshotOf("wide"));
+  const resource = snapshot.resources.find((r) => r.owner.pid === 7900);
+  assert.ok(resource);
+  resource.cpu_percent = 12500;
+  const unknown = snapshot.resources.find((r) => r.owner.pid === 3812);
+  assert.ok(unknown);
+  unknown.cpu_percent = null;
+  const at = CELLS.cases[0];
+  const setup = setupOf(at);
+  const readings = (filter = "") => {
+    const { rows } = agentsPane(snapshot, setup, at.now_ms, false, undefined, filter);
+    return rows.map((row) => {
+      const cpu = row.kind === "agent" ? row.cells.cpu?.segs : row.cpu;
+      return cpu?.map(([text]) => text).join("") ?? "";
+    });
+  };
+  const all = readings();
+  assert.ok(all.some((cell) => cell.endsWith(" 12500")));
+  assert.ok(all.some((cell) => /\S     —$/u.test(cell)));
+  assert.ok(all.some((cell) => cell.endsWith("  23.4")));
+  assert.ok(readings("ttam-ui").some((cell) => /\S 23\.4$/u.test(cell)));
+});
+
 test("the page shortens a path by the home as the terminal does", () => {
   for (const { path, home, text } of CELLS.paths) assert.equal(shortPath(path, home), text, path);
 });

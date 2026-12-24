@@ -503,18 +503,16 @@ struct Marks {
     model: Option<Key>,
 }
 
-/// What a bootstrap search has found so far. Nothing of it counts until the
-/// search completes.
+/// The newest readings that a bootstrap search has found so far: of two with
+/// the same time the first, since it reads backwards. Nothing of it counts
+/// until the search completes.
 #[derive(Default)]
 struct Staged {
-    /// Newest context reading by timestamp, then file order.
-    context: Option<(Key, Reading)>,
-    /// Newest model reading by timestamp, then file order.
+    context: Option<Reading>,
     model: Option<StagedModel>,
 }
 
 struct StagedModel {
-    key: Key,
     model: String,
     effort: Option<String>,
     at: Option<u64>,
@@ -1071,17 +1069,14 @@ impl Stream {
             budget
         };
         let mut staged = Staged::default();
-        // File order while reading backwards: larger is later in the file.
-        let mut seq = u64::MAX;
-        let mut end = before;
         // The start of the oldest line examined: every record from here to
         // `before` has been examined.
         let mut examined = before;
-        let mut carry: Vec<u8> = Vec::new();
-        // The newest piece of the next chunk continues an oversized record.
-        let mut drop_last = false;
-        let mut buffer = vec![0_u8; BOOTSTRAP_CHUNK];
-        while end > floor && (!found_context || need_model) {
+        // The file from `floor` to `before`, filled from its end: `read` on
+        // is read, and the line before the last one examined ends at `end`.
+        let mut window = vec![0_u8; (before - floor) as usize];
+        let (mut read, mut end) = (window.len(), window.len());
+        while read > 0 && (!found_context || need_model) {
             if budget.exhausted() {
                 warn(
                     out,
@@ -1091,71 +1086,41 @@ impl Stream {
                 // nothing.
                 return false;
             }
-            let take = ((end - floor) as usize)
-                .min(BOOTSTRAP_CHUNK)
-                .min(budget.remaining);
-            let start = end - take as u64;
+            let take = read.min(BOOTSTRAP_CHUNK).min(budget.remaining);
+            let start = read - take;
             // A short read can consume most of a chunk before read_exact
             // reports an error without saying how many bytes it read.
             budget.remaining -= take;
-            if file.seek(SeekFrom::Start(start)).is_err()
-                || file.read_exact(&mut buffer[..take]).is_err()
+            if file.seek(SeekFrom::Start(floor + start as u64)).is_err()
+                || file.read_exact(&mut window[start..read]).is_err()
             {
                 warn(out, "bootstrap context search interrupted by a read error");
                 return false;
             }
-            let mut data = Vec::with_capacity(take + carry.len());
-            data.extend_from_slice(&buffer[..take]);
-            data.extend_from_slice(&carry);
-            // Each line with the offset where it starts.
-            let mut next = start;
-            let mut lines: Vec<(u64, &[u8])> = data
-                .split(|b| *b == b'\n')
-                .map(|line| {
-                    let line_start = next;
-                    next += line.len() as u64 + 1;
-                    (line_start, line)
-                })
-                .collect();
-            if drop_last {
-                let oversized = lines.pop().map_or(start, |(line_start, _)| line_start);
-                if lines.is_empty() {
-                    carry.clear();
-                    end = start;
+            let mut unsearched = start..read;
+            read = start;
+            while !found_context || need_model {
+                let newline = window[unsearched.clone()].iter().rposition(|b| *b == b'\n');
+                let line = match newline {
+                    Some(n) => {
+                        unsearched.end = start + n;
+                        start + n + 1..end
+                    }
+                    // The first line of the file has none before it.
+                    None if floor == 0 && start == 0 && end > 0 => 0..end,
+                    None => break,
+                };
+                end = line.start.saturating_sub(1);
+                examined = floor + line.start as u64;
+                if line.is_empty() || line.len() > MAX_LINE {
                     continue;
                 }
-                // The oversized record starts here; it is skipped, as in order.
-                examined = oversized;
-                drop_last = false;
-            }
-            let fragment: &[u8] = if start > 0 { lines.remove(0).1 } else { &[] };
-            for &(line_start, line) in lines.iter().rev() {
-                examined = line_start;
-                seq = seq.saturating_sub(1);
-                if line.is_empty() || line.len() > MAX_RECORD {
-                    continue;
-                }
-                if let Some(record) = TranscriptRecord::bootstrap(line, boundary_only) {
-                    self.bootstrap_record(
-                        record,
-                        seq,
-                        &mut found_context,
-                        &mut staged,
-                        &mut need_model,
-                    );
-                }
-                if found_context && !need_model {
-                    break;
+                if let Some(record) = TranscriptRecord::bootstrap(&window[line], boundary_only) {
+                    self.bootstrap_record(record, &mut found_context, &mut staged, &mut need_model);
                 }
             }
-            carry = fragment.to_vec();
-            if carry.len() > MAX_RECORD {
-                carry.clear();
-                drop_last = true;
-            }
-            end = start;
         }
-        if let Some((_, reading)) = staged.context {
+        if let Some(reading) = staged.context {
             self.offer_context(reading);
         }
         if let Some(found) = staged.model {
@@ -1183,15 +1148,13 @@ impl Stream {
     fn bootstrap_record(
         &self,
         record: TranscriptRecord,
-        seq: u64,
         found_context: &mut bool,
         staged: &mut Staged,
         need_model: &mut bool,
     ) {
-        let offer = |best: &mut Option<(Key, Reading)>, reading: Reading| {
-            let key = (reading.at.unwrap_or(0), seq);
-            if best.as_ref().is_none_or(|(old, _)| key > *old) {
-                *best = Some((key, reading));
+        let offer = |best: &mut Option<Reading>, reading: Reading| {
+            if best.as_ref().is_none_or(|old| reading.at > old.at) {
+                *best = Some(reading);
             }
         };
         if record.unrelated(self.kind) {
@@ -1220,10 +1183,8 @@ impl Stream {
             return;
         };
         if let Some(model) = message.model {
-            let key = (at.unwrap_or(0), seq);
-            if staged.model.as_ref().is_none_or(|old| key > old.key) {
+            if staged.model.as_ref().is_none_or(|old| at > old.at) {
                 staged.model = Some(StagedModel {
-                    key,
                     model,
                     effort: message.effort.or(record.effort),
                     at,

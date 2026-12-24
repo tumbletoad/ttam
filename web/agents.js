@@ -4,7 +4,7 @@
 // nothing is cut. app.css sizes the columns, cuts their text and leaves
 // columns out on a narrow page; CONTEXT and LAST also carry the short form a
 // narrow table shows.
-import { age, ageCells, blank, bytes, clean, contextShare, f32, fixed, percent, plural, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, takeWidth, tokens, toolLabel, trim } from "./cells.js";
+import { age, ageCells, blank, bytes, clean, contextShare, f32, fixed, lineOf, percent, plural, said, seg, shortEffort, shortModel, shortPath, spinner, surfaceText, takeWidth, tokens, toolLabel, trim } from "./cells.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
 /** @typedef {import("./wire.js").Snapshot} Snapshot */
@@ -171,7 +171,7 @@ export function isDefaultLabel(provider, label) {
  */
 export function homeName(provider, label) {
   if (isDefaultLabel(provider, label)) return provider.product;
-  const cleaned = clean(trim(label));
+  const cleaned = lineOf(label);
   return labelRest(provider.label, cleaned) === cleaned ? `${provider.label} · ${cleaned}` : cleaned;
 }
 
@@ -186,13 +186,13 @@ export function labelRest(label, name) {
 }
 
 /**
- * Whether every word of `query` is somewhere in what an agent's record or its
+ * Whether every one of `words` is somewhere in what an agent's record or its
  * row says (crates/ttam/src/ui/view.rs, matches_filter).
  * @param {Agent} agent @param {Shown} shown @param {string} provider Its label. @param {readonly string[]} words
  */
 function matches(agent, shown, provider, words) {
   const { model, last_tool: tool, failure, surface } = agent;
-  const said = [
+  return matchesWords(words, [
     agent.name,
     provider,
     agent.profile,
@@ -213,8 +213,15 @@ function matches(agent, shown, provider, words) {
     tool === null ? null : toolLabel(tool),
     failure === null ? null : failureLabel(failure),
     asksOf(agent),
-  ];
-  const text = said.map((part) => part ?? "").join(" ").toLowerCase();
+  ]);
+}
+
+/** Text as a filter compares it: what a line shows of it, in lower case. @param {string} text */
+const asShown = (text) => clean(text).toLowerCase();
+
+/** Whether every one of `words`, a table's, is somewhere in what `said` shows. @param {readonly string[]} words @param {readonly (string | number | null | undefined)[]} said */
+export function matchesWords(words, said) {
+  const text = asShown(said.join(" "));
   return words.every((word) => text.includes(word));
 }
 
@@ -334,7 +341,7 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs, filter = "") {
     return own !== null && parent !== undefined && surfaceText(agentAt(parent).surface) === own ? null : own;
   });
 
-  const words = filter.toLowerCase().split(/\p{White_Space}+/u).filter((word) => word !== "");
+  const words = asShown(filter).split(/\p{White_Space}+/u).filter((word) => word !== "");
   const found = new Set(agents.flatMap((agent, index) => (words.length === 0 || matches(agent, /** @type {Shown} */ (shown[index]), providerOf(providers, agent.provider).label, words) ? [index] : [])));
   /** Those above a match in its home's tree, which show where it belongs. @type {Set<number>} */
   const parentsOnly = new Set();
@@ -492,12 +499,20 @@ function planOf(table, atMs) {
   /** @type {Record<Column, boolean>} */
   const present = { state: true, surface: false, agent: true, project: false, model: false, context: false, last: false, up: false, cpu: false, mem: false, pid: false };
   const context = { meter: false, delta: false };
+  let cpuDigits = 4;
+  /** @param {ResourceUsage | null | undefined} resource */
+  function measureProcess(resource) {
+    present.pid = true;
+    if (!resource) return;
+    present.cpu = present.mem = true;
+    if (resource.cpu_percent !== null) cpuDigits = Math.max(cpuDigits, percent(resource.cpu_percent).length);
+  }
   for (const line of table.lines) {
     if (line.kind === "group") {
       // Shared hosts draw their CPU, memory and PID in the table's own columns.
       for (const host of line.hosts) {
-        present.cpu = present.pid = true;
-        present.mem ||= table.resources.has(keyOf(host));
+        present.cpu = true;
+        measureProcess(table.resources.get(keyOf(host)));
       }
       continue;
     }
@@ -516,17 +531,14 @@ function planOf(table, atMs) {
     present.model ||= agent.model !== null;
     present.up ||= agent.started_at_ms !== null;
     const owned = table.owned(index);
-    if (owned.kind === "own") {
-      present.cpu ||= owned.resource !== null;
-      present.mem ||= owned.resource !== null;
-      present.pid = true;
-    } else if (owned.kind === "hosted") present.cpu = true;
+    if (owned.kind === "own") measureProcess(owned.resource);
     present.project ||= depth === 0 && (agent.project ?? "") !== "";
     present.surface ||= (table.surface[index] ?? "") !== "";
   }
   return {
     columns: COLUMN_ORDER.filter((column) => present[column]),
     context,
+    cpuDigits,
     lastAge: ageCells(lastAges),
     stateAge: stateAges.reduce((cells, ms) => Math.max(cells, shortAge(ms).length), 3),
   };
@@ -536,19 +548,22 @@ function planOf(table, atMs) {
 
 /** A row's name, after its kind for a subagent whose kind says more. @param {Agent} agent @param {number} depth */
 export function nameText(agent, depth) {
-  const name = clean(trim(agent.name));
-  const kind = agent.agent_type === null ? null : trim(agent.agent_type);
-  return depth > 0 && kind !== null && kind !== "" && kind !== name ? `${clean(kind)} · ${name}` : name;
+  const name = lineOf(agent.name);
+  const kind = said(agent.agent_type);
+  return depth > 0 && kind !== null && kind !== name ? `${kind} · ${name}` : name;
 }
 
 /** A model and its effort. @param {Agent} agent @param {string} model */
-const modelText = ({ effort }, model) => (effort === null || trim(effort) === "" ? shortModel(model) : `${shortModel(model)}·${shortEffort(effort)}`);
+function modelText(agent, model) {
+  const effort = shortEffort(agent.effort);
+  return effort === null ? shortModel(model) : `${shortModel(model)}·${effort}`;
+}
 
 /** The agent's name behind its place in the tree; it recedes for a stopped one, and for one that only shows where a match belongs. @param {Table} table @param {TreeRow} row @returns {Seg[]} */
 export function nameSegs(table, row) {
   const agent = /** @type {Agent} */ (table.snapshot.agents[row.index]);
   const segs = [seg(treePrefix(row), "track", row.depth === 0 ? "drawn" : "as:subagent")];
-  const name = clean(trim(agent.name));
+  const name = lineOf(agent.name);
   const text = nameText(agent, row.depth);
   if (text !== name) {
     segs.push(seg(text.slice(0, -name.length - " · ".length), providerRole(agent.provider)), seg(" · ", "dim"));
@@ -592,13 +607,14 @@ export function bars(values, top, role) {
   });
 }
 
-/** A process's CPU cell: its sparkline in seven cells and its percentage. @param {ResourceUsage} r @param {string} provider @returns {Seg[]} */
-function cpuSegs(r, provider) {
+/** Align the last bar and the end of the rate across rows. @param {ResourceUsage} r @param {string} provider @param {number} digits @returns {Seg[]} */
+function cpuSegs(r, provider, digits) {
   const spark = sparkline(r.cpu_history, providerRole(provider));
   /** @type {Seg[]} */
   const segs = spark.length < 7 ? [blank(" ".repeat(7 - spark.length))] : [];
   segs.push(...spark);
-  segs.push(r.cpu_percent === null ? seg(`    —`, "shade") : seg(` ${percent(r.cpu_percent).padStart(4)}`, cpuRole(f32(r.cpu_percent))));
+  const rate = r.cpu_percent === null ? "—" : percent(r.cpu_percent);
+  segs.push(seg(` ${rate.padStart(digits)}`, r.cpu_percent === null ? "shade" : cpuRole(f32(r.cpu_percent))));
   return segs;
 }
 
@@ -725,12 +741,13 @@ function cellOf(table, plan, row, column, at) {
       if (agent.model === null) return left(dash());
       const role = stopped ? "dim" : "accent";
       const segs = [seg(shortModel(agent.model), role)];
-      if (agent.effort !== null && trim(agent.effort) !== "") segs.push(seg("·", "dim"), seg(shortEffort(agent.effort), role));
+      const effort = shortEffort(agent.effort);
+      if (effort !== null) segs.push(seg("·", "dim"), seg(effort, role));
       return left(segs);
     }
     case "cpu": {
       const owned = table.owned(row.index);
-      if (owned.kind === "own") return right(owned.resource === null ? dash() : cpuSegs(owned.resource, agent.provider));
+      if (owned.kind === "own") return right(owned.resource === null ? dash() : cpuSegs(owned.resource, agent.provider, plan.cpuDigits));
       if (owned.kind === "hosted") return left([seg(`↳ ${owned.host.pid}`, "dim", `as:in process ${owned.host.pid}`)]);
       return left([]);
     }
@@ -765,13 +782,14 @@ export function groupTitle(provider, profile) {
  * @param {Table} table
  * @param {string} provider
  * @param {ProcessKey} host
+ * @param {Plan} plan
  * @returns {HostParts}
  */
-function hostParts(table, provider, host) {
+function hostParts(table, provider, host, plan) {
   const resource = table.resources.get(keyOf(host)) ?? null;
   return {
     label: [seg("host", "dim"), seg(` · ${plural(table.hostRoots.get(keyOf(host)) ?? 0, "thread", "threads")}`, "dim")],
-    cpu: resource === null ? [seg("—", "shade")] : cpuSegs(resource, provider),
+    cpu: resource === null ? [seg("—", "shade")] : cpuSegs(resource, provider, plan.cpuDigits),
     ...(resource === null ? {} : { mem: [seg(bytes(resource.rss_bytes), "soft")] }),
     pid: [seg(String(host.pid), "faint")],
   };
@@ -815,7 +833,7 @@ export function agentsPane(snapshot, setup, atMs, still = false, usages = new Ma
     if (line.kind === "host") {
       // Two homes can share a host: each group draws its own line for it.
       const key = `host ${JSON.stringify([line.home, keyOf(line.host)])}`;
-      return { kind: "host", provider: line.provider, key, ...hostParts(table, line.provider, line.host) };
+      return { kind: "host", provider: line.provider, key, ...hostParts(table, line.provider, line.host, plan) };
     }
     const provider = providerOf(setup.providers, line.provider);
     const title = [...groupTitle(provider, line.profile), blank("   "), seg(plural(line.sessions, "session", "sessions"), "dim")];
@@ -829,12 +847,12 @@ export function agentsPane(snapshot, setup, atMs, still = false, usages = new Ma
       key,
       title,
       ...(usage === undefined ? {} : { usage }),
-      ...(host === undefined ? {} : hostParts(table, line.provider, host)),
+      ...(host === undefined ? {} : hostParts(table, line.provider, host, plan)),
     };
   });
   const labels = setup.providers.map((p) => p.label);
   const named = labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`;
-  const none = snapshot.agents.length === 0 ? `No ${named} session found.` : `No sessions match "${clean(trim(filter))}".`;
+  const none = snapshot.agents.length === 0 ? `No ${named} session found.` : `No sessions match "${lineOf(filter)}".`;
   const parents = table.parentsOnly.size;
   return {
     table,

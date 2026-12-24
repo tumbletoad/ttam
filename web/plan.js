@@ -2,7 +2,7 @@
 // account with its head, a line per limit, the account's own reached limit,
 // its extras and a reason. The lines are as the terminal writes them before
 // it fits them to a block; app.css lays the blocks out in columns.
-import { age, blank, clean, fixed, groupedDigits, seg, tokens, trim, truncate, wholePercent } from "./cells.js";
+import { age, blank, clean, fixed, groupedDigits, lineOf, said, seg, tokens, trim, truncate, wholePercent } from "./cells.js";
 import { byCodePoint, homeName, meter, providerOf, severity } from "./agents.js";
 import { addTokens, countedIn, together } from "./timeline.js";
 
@@ -56,7 +56,7 @@ function periodName(period) {
   if (period.kind === "session") return "5h";
   if (period.kind === "weekly") return "week";
   if (period.kind === "monthly") return "month";
-  const label = period.label === null ? "" : clean(trim(period.label));
+  const label = period.label === null ? "" : lineOf(period.label);
   if (label !== "") return label;
   return period.minutes !== null && period.minutes > 0 ? windowLabel(period.minutes) : "other";
 }
@@ -82,7 +82,7 @@ const asciiLower = (text) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
 /** Scopes compare trimmed and without ASCII case. @param {string | null} a @param {string | null} b */
 const sameScope = (a, b) => (a === null || b === null ? a === null && b === null : asciiLower(trim(a)) === asciiLower(trim(b)));
 /** @param {UsageWindow} window */
-const scopeOf = (window) => (window.scope === null ? null : clean(trim(window.scope)));
+const scopeOf = (window) => (window.scope === null ? null : lineOf(window.scope));
 
 /** @param {AccountUsage} account @param {string | null} scope */
 const windowsOf = (account, scope) => account.windows.filter((window) => sameScope(scopeOf(window), scope));
@@ -178,7 +178,7 @@ function usageShare(percent, digits) {
   return `${text}%`;
 }
 
-/** The period a reached limit's reason names (crates/ttam-core/src/model.rs, Period::named_by). @param {string} reason @returns {Period | null} */
+/** The period a reached limit's reason names (crates/ttam-core/src/model/window.rs, Period::named_by). @param {string} reason @returns {Period | null} */
 function periodNamed(reason) {
   const words = asciiLower(trim(reason));
   const named = words.endsWith("_limit") ? words.slice(0, -"_limit".length) : words;
@@ -189,7 +189,7 @@ function periodNamed(reason) {
 
 /** @param {string} reason */
 function limitText(reason) {
-  const text = clean(trim(reason));
+  const text = lineOf(reason);
   const period = periodNamed(text);
   if (period !== null) return period === WEEK ? "weekly limit" : "5h limit";
   if (text === "") return "limit reached";
@@ -293,7 +293,7 @@ function resetsSegs(cell) {
 /** @param {AccountUsage} account */
 function extraCell(account) {
   if (account.status.extra_usage === null) return null;
-  const extra = clean(trim(account.status.extra_usage));
+  const extra = lineOf(account.status.extra_usage);
   const short = extra.startsWith("extra usage ") ? extra.slice("extra usage ".length) : extra;
   const text = short === "enabled" ? "on" : short === "disabled" ? "off" : short;
   return text === "" ? null : text;
@@ -434,7 +434,7 @@ function wholeShare(share) {
   return percent === "0" ? "under 1%" : percent === "100" ? "over 99%" : `${percent}%`;
 }
 
-/** What floating point can add to the difference of two shares (crates/ttam-core/src/model.rs, SHARE_ERROR). */
+/** What floating point can add to the difference of two shares (crates/ttam-core/src/model/window.rs, SHARE_ERROR). */
 const SHARE_ERROR = 1e-6;
 
 /**
@@ -488,7 +488,7 @@ function unusableText(entry) {
   // The reason is in the note beside a reading, else in place of one.
   const reason = entry.status.unavailable ?? entry.note;
   if (why === "names_no_account") return "sign-in names no account, so it is not asked";
-  if (why === "not_read_here" || why === "overridden_by_settings") return clean(trim(reason ?? "The sign-in may be kept where TTAM does not read it."));
+  if (why === "not_read_here" || why === "overridden_by_settings") return lineOf(reason ?? "The sign-in may be kept where TTAM does not read it.");
   if (why !== "expired") return null;
   // An expired sign-in's reason says what renews it in its first sentence
   // (crates/ttam-core/src/token_usage.rs, expired_clause).
@@ -503,9 +503,8 @@ function unusableText(entry) {
  * @param {AccountUsage} entry @param {State} state @param {number} atMs
  */
 function reasonOf(entry, state, atMs) {
-  const text = (/** @type {string | null} */ t) => (t === null || clean(trim(t)) === "" ? null : clean(trim(t)));
-  const error = text(entry.status.error);
-  if (state === "unseen") return error ?? text(entry.note);
+  const error = said(entry.status.error);
+  if (state === "unseen") return error ?? said(entry.note);
   if (state === "expired" || state === "no_account" || state === "sign_in_not_read" || state === "not_shown" || state === "not_used") return unusableText(entry);
   if (entry.observed_at_ms !== null) return null;
   if (state === "refused") {
@@ -514,8 +513,8 @@ function reasonOf(entry, state, atMs) {
     return parts.length === 0 ? null : parts.join(" · ");
   }
   if (state === "failed") return error;
-  if (state === "no_plan") return text(entry.status.unavailable);
-  return text(entry.note);
+  if (state === "no_plan") return said(entry.status.unavailable);
+  return said(entry.note);
 }
 
 /** The meter with `│` in the cell its window had reached when it was read. @param {Seg[]} meter @param {number | null} passed @returns {Seg[]} */
@@ -630,7 +629,7 @@ function writersText(account, { agents, captured_at_ms: end, ended_sessions: end
     addTokens(all, entry.output, end);
     for (const { row_id: id, output_last_hour: tokens } of entry.output.sessions) rows.set(id, (rows.get(id) ?? 0) + tokens);
   }
-  const nameOf = (/** @type {string} */ name) => truncate(clean(trim(name)), 24);
+  const nameOf = (/** @type {string} */ name) => truncate(lineOf(name), 24);
   const wrote = [
     ...agents.map(({ row_id, name }) => ({ name: nameOf(name), wrote: rows.get(row_id) ?? 0 })),
     ...ended.map(({ row_id, name }) => ({ name: `${nameOf(name)} (ended)`, wrote: rows.get(row_id) ?? 0 })),
@@ -736,9 +735,8 @@ function absoluteUtc(ms) {
 function resetsText(account, atMs) {
   const resets = account.reset_credits;
   if (resets === null) return null;
-  const words = (/** @type {string} */ t) => clean(trim(t));
   const { reading, error, unavailable } = resets;
-  if (reading === null) return error !== null ? `unknown: ${words(error)}` : unavailable !== null ? words(unavailable) : null;
+  if (reading === null) return error !== null ? `unknown: ${lineOf(error)}` : unavailable !== null ? lineOf(unavailable) : null;
   const end = reading.next_expires_at_ms;
   /** @type {string[]} */
   const facts = [];
@@ -746,8 +744,8 @@ function resetsText(account, atMs) {
   else if (reading.available === 0) facts.push("none available");
   else facts.push(`${reading.available} available`, ...(end === null ? [] : [`next expires in ${age(end - atMs)} (${absoluteUtc(end)})`]));
   facts.push(`read ${age(atMs - reading.observed_at_ms)} ago`);
-  if (error !== null) facts.push(`refresh failed: ${words(error)}`);
-  else if (unavailable !== null) facts.push(`now: ${words(unavailable)}`);
+  if (error !== null) facts.push(`refresh failed: ${lineOf(error)}`);
+  else if (unavailable !== null) facts.push(`now: ${lineOf(unavailable)}`);
   return facts.join(" · ");
 }
 
@@ -784,7 +782,7 @@ function waitsUntil(entry, atMs) {
  * @param {AccountUsage} entry @param {number} atMs @returns {[string, string] | null}
  */
 function troubleOf(entry, atMs) {
-  const error = entry.status.error === null ? null : clean(trim(entry.status.error));
+  const error = entry.status.error === null ? null : lineOf(entry.status.error);
   const at = waitsUntil(entry, atMs);
   const again = at === null ? null : `TTAM may ask again from ${absoluteUtc(at)}, in ${age(at - atMs)}.`;
   if (error !== null) return ["error", again === null ? error : `${error} ${again}`];
@@ -893,7 +891,7 @@ function detailsOf(account, snapshot, providers, atMs) {
   const resets = resetsText(entry, atMs);
   if (resets !== null) field("resets", resets, "subtle");
   if (entry.status.extra_usage !== null) {
-    const extra = clean(trim(entry.status.extra_usage));
+    const extra = lineOf(entry.status.extra_usage);
     field("extra", extra.startsWith("extra usage ") ? extra.slice("extra usage ".length) : extra, "subtle");
   }
   // Why an account without a reading has none, which the status line only names.

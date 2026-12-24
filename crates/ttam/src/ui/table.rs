@@ -2,7 +2,7 @@
 
 use super::{
     ViewContext,
-    columns::{Col, ColumnPlan, CtxMode, StateMode, ctx_width, plan_columns},
+    columns::{CPU_SPARK, Col, ColumnPlan, CtxMode, StateMode, ctx_width, plan_columns},
     dashboard::{card_block, card_inner, key_note, noted},
     is_stale,
     plan::{
@@ -12,8 +12,9 @@ use super::{
     state::{Panel, UiState},
     text::{
         Align, ContextForm, Seg, Spinner, age, bytes, clean, context_share, cut_middle, did_last,
-        fit, group_title, no_sessions, percent, plural, put, put_line, seg, short_effort,
-        short_model, sparkline, spinner, spinner_phase, state_age, tokens, truncate, tw, width_of,
+        fit, group_title, line_of, no_sessions, percent, plural, put, put_line, said, seg,
+        short_effort, short_model, sparkline, spinner, spinner_phase, state_age, tokens, truncate,
+        tw, width_of,
     },
     theme::{Palette, Role, Theme},
     timeline,
@@ -32,19 +33,23 @@ use std::collections::HashMap;
 use ttam_core::model::{Agent, Liveness, ProcessKey, Provider, ResourceUsage};
 
 pub(super) fn model_text(agent: &Agent, model: &str) -> String {
-    match agent.effort.as_deref().filter(|e| !e.trim().is_empty()) {
-        Some(effort) => format!("{}·{}", short_model(model), short_effort(effort)),
+    match short_effort(agent.effort.as_deref()) {
+        Some(effort) => format!("{}·{effort}", short_model(model)),
         None => short_model(model),
     }
 }
 
+/// A subagent's type where it says more than its name, and its name.
+fn kind_and_name(agent: &Agent, depth: usize) -> (Option<String>, String) {
+    let name = line_of(&agent.name);
+    let kind = said(agent.agent_type.as_deref()).filter(|kind| depth > 0 && *kind != name);
+    (kind, name)
+}
+
 pub(super) fn agent_name_text(agent: &Agent, depth: usize) -> String {
-    let name = clean(agent.name.trim());
-    match agent.agent_type.as_deref().map(str::trim) {
-        Some(kind) if depth > 0 && !kind.is_empty() && kind != name => {
-            format!("{} · {name}", clean(kind))
-        }
-        _ => name,
+    match kind_and_name(agent, depth) {
+        (Some(kind), name) => format!("{kind} · {name}"),
+        (None, name) => name,
     }
 }
 
@@ -216,10 +221,7 @@ pub(super) fn draw_table(
         keys.push(("R", "resources".into()));
     }
     let pauses = state.on_dashboard() && view.agent_rows > 0;
-    let has_total = plan
-        .hour
-        .as_ref()
-        .is_some_and(|hour| !hour.total.is_empty());
+    let has_total = plan.hour.as_ref().is_some_and(|hour| hour.total.is_some());
     if let Some(hour) = &plan.hour {
         // Without a border the scroll note needs its room on the same rule,
         // and so do the keys before the long form of the summary.
@@ -831,7 +833,7 @@ pub(super) fn host_line(
             Piece::Cpu,
             Col::Cpu,
             match resource {
-                Some(r) => cpu_segs(r, provider, t),
+                Some(r) => cpu_segs(r, provider, plan, t),
                 None => vec![seg("—", t.s(Role::Shade))],
             },
         );
@@ -916,19 +918,18 @@ pub(super) fn host_line(
     pieces
 }
 
-/// A process's CPU cell: its sparkline of known rates, right-aligned in
-/// seven cells, and its percentage, `—` while no rate is known.
-fn cpu_segs(r: &ResourceUsage, provider: Provider, t: Theme) -> Vec<Seg> {
-    let spark = sparkline(&r.cpu_history, 7, t.provider_detail(provider), t);
+/// The latest CPU readings, then the current rate or a dash.
+fn cpu_segs(r: &ResourceUsage, provider: Provider, plan: &ColumnPlan, t: Theme) -> Vec<Seg> {
+    let spark = sparkline(&r.cpu_history, CPU_SPARK, t.provider_detail(provider), t);
     let mut segs = Vec::new();
-    if spark.len() < 7 {
-        segs.push(seg(" ".repeat(7 - spark.len()), Style::default()));
+    if spark.len() < CPU_SPARK {
+        segs.push(seg(" ".repeat(CPU_SPARK - spark.len()), Style::default()));
     }
     segs.extend(spark);
-    segs.push(match r.cpu_percent {
-        Some(cpu) => seg(format!(" {:>4}", percent(cpu)), t.s(cpu_role(cpu))),
-        None => seg(format!(" {:>4}", "—"), t.s(Role::Shade)),
-    });
+    let rate = r.cpu_percent.map_or_else(|| "—".into(), percent);
+    let role = r.cpu_percent.map_or(Role::Shade, cpu_role);
+    let digits = plan.width(Col::Cpu).saturating_sub(CPU_SPARK + 1);
+    segs.push(seg(format!(" {rate:>digits$}"), t.s(role)));
     segs
 }
 
@@ -1044,15 +1045,12 @@ pub(super) fn cell(
             } else {
                 t.s(Role::Text)
             };
-            let name = clean(agent.name.trim());
-            match agent.agent_type.as_deref().map(str::trim) {
-                Some(kind) if row.depth > 0 && !kind.is_empty() && kind != name => {
-                    segs.push(seg(clean(kind), t.s(t.provider_detail(agent.provider))));
-                    segs.push(seg(" · ", t.s(Role::Dim)));
-                    segs.push(seg(name, name_style));
-                }
-                _ => segs.push(seg(name, name_style)),
+            let (kind, name) = kind_and_name(agent, row.depth);
+            if let Some(kind) = kind {
+                segs.push(seg(kind, t.s(t.provider_detail(agent.provider))));
+                segs.push(seg(" · ", t.s(Role::Dim)));
             }
+            segs.push(seg(name, name_style));
             (segs, Align::Left)
         }
         Col::Surface => match &view.surface[row.index] {
@@ -1098,11 +1096,7 @@ pub(super) fn cell(
         Col::Model => match &agent.model {
             Some(model) => {
                 let short = short_model(model);
-                let effort = agent
-                    .effort
-                    .as_deref()
-                    .filter(|e| !e.trim().is_empty())
-                    .map(short_effort);
+                let effort = short_effort(agent.effort.as_deref());
                 let role = if stopped { Role::Dim } else { Role::Accent };
                 let mut segs = vec![seg(short.clone(), t.s(role))];
                 if let Some(effort) = effort
@@ -1116,7 +1110,7 @@ pub(super) fn cell(
             None => (shade_dash(), Align::Left),
         },
         Col::Cpu => match view.owned(row.index) {
-            Owned::Own(Some(r)) => (cpu_segs(r, agent.provider, t), Align::Right),
+            Owned::Own(Some(r)) => (cpu_segs(r, agent.provider, plan, t), Align::Right),
             Owned::Own(None) => (shade_dash(), Align::Right),
             Owned::Hosted(host) => (
                 vec![seg(format!("↳ {}", host.pid), t.s(Role::Dim))],
