@@ -681,6 +681,48 @@ fn unchanged_terminal_history_is_not_reread_and_rewrites_are() {
     ));
 }
 
+/// The second pass knows from the first that the child has finished.
+#[test]
+fn a_finished_child_is_told_as_history_in_every_pass() {
+    let f = Fixture::new();
+    f.native("done", None, 1500, true);
+    let mut collector = ClaudeCollector::new();
+    for _ in 0..2 {
+        let result = f.collect(&mut collector);
+        assert_eq!(result.agents.len(), 1);
+        let told = "1 finished native child runs are history, not live agents";
+        assert!(result.verdicts.iter().any(|v| v.reason == told));
+    }
+}
+
+#[test]
+fn a_file_among_the_workflow_runs_is_no_run() {
+    let f = Fixture::new();
+    let runs = f.session.join("subagents/workflows");
+    fs::create_dir_all(&runs).unwrap();
+    fs::write(runs.join("notes"), "synthetic").unwrap();
+    let result = f.collect(&mut ClaudeCollector::new());
+    let about_runs = result.verdicts.iter().filter(|v| v.subject.contains("run"));
+    assert_eq!(about_runs.count(), 0, "{:?}", result.verdicts);
+}
+
+/// Without a look for the summary nothing says whether the run has ended.
+#[cfg(unix)]
+#[test]
+fn a_run_whose_summary_cannot_be_looked_for_shows_no_member() {
+    let f = Fixture::new();
+    let journal = format!("{LAUNCHED}{}", started("child"));
+    f.unsummarized("run-one", &journal, &[("child", 1600, 1700)]);
+    let mut collector = ClaudeCollector::new();
+    assert_eq!(f.collect(&mut collector).agents.len(), 2);
+    // A file in the place of the directory of summaries.
+    fs::write(f.session.join("workflows"), "synthetic").unwrap();
+    let result = f.collect(&mut collector);
+    assert_eq!(result.agents.len(), 1);
+    let told = "whether this run has a summary could not be checked";
+    assert!(result.verdicts.iter().any(|v| v.reason == told));
+}
+
 #[test]
 fn workflow_unknown_partial_and_old_incarnation_have_no_live_claims() {
     let mut f = Fixture::new();
