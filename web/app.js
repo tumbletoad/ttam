@@ -7,7 +7,7 @@
 import { createDom } from "./dom.js";
 import * as end from "./end.js";
 import { startPage } from "./page.js";
-import { NOTHING, afterKey, afterPick, goOn, nextWaiting, settle, tabStop } from "./selection.js";
+import { NOTHING, afterKey, afterPick, goOn, nextWaiting, settle, stepped, tabStop } from "./selection.js";
 import { present } from "./view.js";
 
 /** @typedef {import("./client.js").View} View */
@@ -125,8 +125,10 @@ function render() {
   write(filterFound, text.found);
   filterClear.hidden = filter.value === "";
   if (waiting.length > 0) write(notice, "");
-  const [kept, row] = [onSessions(), rowOf(document.activeElement)];
-  const seen = row !== null && inView();
+  const focus = document.activeElement;
+  const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("details") ?? null];
+  const listed = buttonsOf(list);
+  const seen = (row !== null || list !== null) && inView();
   draw.render(text, selection, open);
   endActions.hidden = !view.actions || text.details === null;
   endForce.hidden = view.setup === null || !view.setup.graceful;
@@ -135,7 +137,15 @@ function render() {
   performance.measure("render", { start: began });
   if (!kept) noRow = false;
   else if (rowOf(document.activeElement) === null) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids), seen);
+  // A line of another pane is written anew when its times change.
+  if (list !== null && focus?.isConnected === false) {
+    const next = goOn(focus.id, listed, buttonsOf(list));
+    const button = next === null ? list.querySelector("summary") : document.getElementById(next);
+    button?.focus({ preventScroll: !seen });
+  }
 }
+/** The buttons of a pane, by their ids. @param {Element | null} list */
+const buttonsOf = (list) => [...(list?.querySelectorAll("button") ?? [])].map((button) => button.id);
 
 still.addEventListener("change", () => render());
 for (const pane of [hour, pauses, uses]) pane.addEventListener("toggle", () => render());
@@ -193,8 +203,9 @@ document.addEventListener("keydown", (event) => {
   choose(next, "details");
 });
 
-/** Gives `target` the focus again, or the page's start where it is gone or was nothing. @param {Element | null} target */
-function focusAgain(target) {
+/** Gives `was` the focus again, or what is written anew in its place, or the page's start where it is gone or was nothing. @param {Element | null} was */
+function focusAgain(was) {
+  const target = was?.isConnected === false ? document.getElementById(was.id) : was;
   if (document.activeElement === (target ?? document.body)) return;
   if (target instanceof HTMLElement && target !== document.body) {
     target.focus({ preventScroll: true });
@@ -213,6 +224,9 @@ function inView() {
   return bottom > 0 && top < innerHeight;
 }
 const intoView = () => document.activeElement?.scrollIntoView({ block: "nearest" });
+
+/** The session that a line of TIMELINE or PAUSES led to last, and that line's button. @type {{ row: string, line: string } | null} */
+let led = null;
 
 /**
  * A pane that shows its title until it is asked for: `key` opens it with the
@@ -246,6 +260,14 @@ function opensOnKey(key, name) {
       pane.scrollIntoView();
       return;
     }
+    // From the session that one of its lines led to, `key` goes back to it,
+    // and from there Escape to the session.
+    const line = led !== null && led.row === rowOf(document.activeElement) ? document.getElementById(led.line) : null;
+    if (line !== null && pane.contains(line)) {
+      opened = { focus: null, y: scrollY, seen: inView() };
+      line.focus();
+      return;
+    }
     // Whoever went on from it to another place stays there.
     const before = reading ? opened : null;
     details.open = false;
@@ -265,9 +287,36 @@ element("resources").addEventListener("click", (event) => {
   if (!(chosen instanceof HTMLElement)) return;
   order = chosen.dataset["order"] === "mem" ? "mem" : "cpu";
   render();
-  // The line of its button is written anew.
-  /** @type {HTMLElement | null} */ (document.querySelector(`#resources [data-order="${order}"]`))?.focus();
 });
+
+/** Whether a click only ended a drag that selected text. A click on a button leaves a selection elsewhere as it is. @param {MouseEvent} event */
+const dragged = (event) => event.detail > 0 && event.target instanceof Element && event.target.closest("button") === null && getSelection()?.isCollapsed === false;
+
+/**
+ * The rows of a pane that lead to their session: the keys go from one to the
+ * next, and Enter, Space or a click chooses the session of one.
+ * @param {string} name
+ */
+function leads(name) {
+  const rows = element(name);
+  element(`${name}-pane`).addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const buttons = [...rows.querySelectorAll("button")];
+    const next = stepped(buttons.findIndex((button) => button === document.activeElement), buttons.length, event.key);
+    if (next === null) return;
+    event.preventDefault();
+    buttons[next]?.focus();
+  });
+  rows.addEventListener("click", (event) => {
+    const button = event.target instanceof Element ? event.target.closest("tr")?.querySelector("button") : null;
+    const row = button?.dataset["row"];
+    if (!button || row === undefined || dragged(event)) return;
+    led = { row, line: button.id };
+    choose({ focus: row, chosen: row }, event.detail > 0 ? "details" : "both");
+  });
+}
+leads("timeline");
+leads("pauses");
 
 /** Clears the filter. The keys go from it to the sessions, and from anywhere else nowhere. */
 function clearFilter() {
@@ -318,13 +367,11 @@ agents.addEventListener("click", (event) => {
 });
 // A block opens and closes by a click or tap anywhere outside its details,
 // whose text stays free to select, and by its head's button from the
-// keyboard. A drag that selected a block's text is no click; the head is a
-// button, and a click on a button leaves a selection elsewhere as it is.
+// keyboard.
 element("plan").addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target : null;
   const block = target?.closest("[data-block]");
-  if (!(block instanceof HTMLElement) || target?.closest(".b-details")) return;
-  if (!target?.closest(".b-head") && event.detail > 0 && getSelection()?.isCollapsed === false) return;
+  if (!(block instanceof HTMLElement) || target?.closest(".b-details") || dragged(event)) return;
   const key = block.dataset["block"] ?? "";
   if (!open.delete(key)) open.add(key);
   render();
@@ -489,7 +536,24 @@ endCancel.addEventListener("click", () => act(end.cancel(ending)));
 // Escape closes the dialog before this hears of it.
 dialog.addEventListener("close", () => act(end.cancel(ending)));
 
+/**
+ * When the pointer or the Space key went down that is still down. A browser
+ * makes a click of a press only where it ends on what it began on, so what is
+ * new waits for the release: the next tick draws it. A release that no event
+ * tells, as on a scrollbar, counts after `PRESS_MS`.
+ */
+let pressed = -Infinity;
+const PRESS_MS = 3000;
+const release = () => setTimeout(() => (pressed = -Infinity));
+addEventListener("pointerdown", () => (pressed = performance.now()));
+addEventListener("keydown", (event) => {
+  if (event.key === " " && !event.repeat) pressed = performance.now();
+});
+for (const type of ["pointerup", "pointercancel", "keyup", "blur"]) addEventListener(type, release);
+
 const page = startPage(window, (view) => {
   held = view;
-  render();
+  // What the dialog offers and what a run before showed are taken back at
+  // once, also under a press.
+  if (dialog.open || view.line === null || performance.now() - pressed > PRESS_MS) render();
 });

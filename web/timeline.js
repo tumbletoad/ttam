@@ -166,6 +166,7 @@ export function axis(cells) {
 /**
  * @typedef {object} Line
  * @property {string} key
+ * @property {string | null} row_id The row of AGENTS it leads to. Null on a group's line and on a parent that only shows where a match belongs.
  * @property {Seg[]} name
  * @property {{ long: Seg[], full: Seg[], short: Seg[], spoken: string } | null} strip Null on a group's line.
  * @property {Seg} worked
@@ -199,7 +200,7 @@ export function timelinePane(table, open = true) {
     if (line.kind === "host") continue;
     if (line.kind === "group") {
       group = together();
-      lines.push({ key: `group ${line.home}`, name: groupTitle(providerOf(table.providers, line.provider), line.profile), strip: null, ...NOTHING_YET });
+      lines.push({ key: `group ${line.home}`, row_id: null, name: groupTitle(providerOf(table.providers, line.provider), line.profile), strip: null, ...NOTHING_YET });
       groupLine = lines.at(-1);
       continue;
     }
@@ -225,6 +226,7 @@ export function timelinePane(table, open = true) {
     const spoken = STATES.map((shown) => ({ shown, ms: timeIn(hour, shown) })).filter(({ ms }) => ms > 0);
     lines.push({
       key: `agent ${agent.row_id}`,
+      row_id: table.parentsOnly.has(line.row.index) ? null : agent.row_id,
       name: nameSegs(table, line.row),
       strip: { long: marks(long ?? []), full: marks(full ?? []), short: marks(short ?? []), spoken: spoken.map(({ shown, ms }) => `${SHOWN[shown].label} ${age(ms)}`).join(", ") },
       worked: timeSeg(work, unknown, "green"),

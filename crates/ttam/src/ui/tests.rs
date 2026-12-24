@@ -369,7 +369,10 @@ fn event_lines(frame: &str) -> usize {
         .map(str::trim_start)
         .filter(|cell| {
             cell.starts_with(|c: char| c.is_ascii_digit())
-                && ["  ▲  ", "  ◆  ", "  ▼  "].iter().any(|m| cell.contains(m))
+                && matches!(
+                    cell.split_whitespace().nth(1),
+                    Some("▲" | "◆" | "▼" | "‖" | "◇")
+                )
         })
         .count()
 }
