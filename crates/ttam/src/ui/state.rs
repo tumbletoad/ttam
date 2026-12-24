@@ -40,6 +40,22 @@ pub(super) enum Panel {
     Projects(projects::Order),
 }
 
+impl Panel {
+    /// A panel's own key closes it. EVENTS and PAUSES are two pages of one
+    /// panel: `E` closes either, and `W` goes from EVENTS to PAUSES.
+    fn closes_on(self, key: char) -> bool {
+        match self {
+            Panel::None | Panel::Details => false,
+            Panel::Events => key == 'E',
+            Panel::Pauses => matches!(key, 'E' | 'W'),
+            Panel::Usage => key == 'U',
+            Panel::Coverage => key == 'C',
+            Panel::Resources(_) => key == 'R',
+            Panel::Projects(_) => key == 'P',
+        }
+    }
+}
+
 pub(super) fn page_step(height: usize) -> usize {
     height.saturating_sub(1).max(1)
 }
@@ -79,9 +95,10 @@ impl Scroll {
 
 impl PanelScroll {
     fn key(&mut self, code: KeyCode) -> bool {
-        let Some(step) = Scroll::from_key(code) else {
-            return false;
-        };
+        Scroll::from_key(code).map(|step| self.push(step)).is_some()
+    }
+
+    fn push(&mut self, step: Scroll) {
         if matches!(step, Scroll::Home | Scroll::End) {
             self.pending.clear();
         }
@@ -90,7 +107,6 @@ impl PanelScroll {
         if self.pending.len() < 64 {
             self.pending.push(step);
         }
-        true
     }
 
     /// Whether a key picked a new position. Home and End do so even
@@ -514,6 +530,19 @@ impl UiState {
         self.select(pick.map(|(_, id)| id.into()));
     }
 
+    /// Move the selection in the table.
+    fn go(&mut self, step: Scroll, snapshot: &Snapshot, keys: &KeyContext<'_>) {
+        let delta = match step {
+            Scroll::Up => -1,
+            Scroll::Down => 1,
+            Scroll::PageUp => -self.page(),
+            Scroll::PageDown => self.page(),
+            Scroll::Home => return self.jump(snapshot, false, keys.at_ms),
+            Scroll::End => return self.jump(snapshot, true, keys.at_ms),
+        };
+        self.step(snapshot, delta, keys);
+    }
+
     /// Select the next session down the table that waits for you, or that
     /// failed where none waits, and after the last one the first.
     fn next_calling(&mut self, snapshot: &Snapshot, at_ms: u64) {
@@ -679,16 +708,10 @@ impl UiState {
         {
             key.code = KeyCode::Char(c.to_ascii_uppercase());
         }
-        let navigation = matches!(
-            key.code,
-            KeyCode::Up
-                | KeyCode::Down
-                | KeyCode::PageUp
-                | KeyCode::PageDown
-                | KeyCode::Home
-                | KeyCode::End
-        ) || (self.panel == Panel::Details && matches!(key.code, KeyCode::Left | KeyCode::Right))
-            || (!self.searching && matches!(key.code, KeyCode::Char('j' | 'k' | 'w')))
+        let typed = self.searching && matches!(key.code, KeyCode::Char(_));
+        let navigation = !typed
+            && (Scroll::from_key(key.code).is_some() || key.code == KeyCode::Char('w'))
+            || (self.panel == Panel::Details && matches!(key.code, KeyCode::Left | KeyCode::Right))
             // A held Backspace erases in the settings editors.
             || (key.code == KeyCode::Backspace && self.settings.open && self.settings.editing());
         // Windows reports releases; repeats only make sense for movement.
@@ -729,175 +752,169 @@ impl UiState {
         snapshot: &Snapshot,
         keys: &KeyContext<'_>,
     ) -> InputResult {
-        let at_ms = keys.at_ms;
         if self.help {
-            if key.code == KeyCode::Char('q') {
-                return InputResult::Quit;
-            }
-            if !self.help_scroll.key(key.code) {
-                self.help = false;
-            }
-            return InputResult::Changed;
+            self.help_key(key.code)
+        } else if self.settings.open {
+            self.settings_key(key)
+        } else if self.searching {
+            self.filter_key(key, snapshot, keys)
+        } else if self.panel != Panel::None {
+            self.panel_key(key, snapshot, keys)
+        } else {
+            self.dashboard_key(key.code, snapshot, keys)
         }
-        if self.settings.open {
-            return self.settings_key(key);
+    }
+
+    fn help_key(&mut self, code: KeyCode) -> InputResult {
+        if code == KeyCode::Char('q') {
+            return InputResult::Quit;
         }
-        if self.searching {
-            match key.code {
-                KeyCode::Enter => {
-                    self.searching = false;
-                    self.filter = line_of(&self.filter);
-                }
-                KeyCode::Esc => {
-                    self.searching = false;
-                    self.filter.clear();
-                }
-                KeyCode::Backspace => {
-                    self.filter.pop();
-                }
-                KeyCode::Up => self.step(snapshot, -1, keys),
-                KeyCode::Down => self.step(snapshot, 1, keys),
-                KeyCode::PageUp => self.step(snapshot, -self.page(), keys),
-                KeyCode::PageDown => self.step(snapshot, self.page(), keys),
-                KeyCode::Home => self.jump(snapshot, false, at_ms),
-                KeyCode::End => self.jump(snapshot, true, at_ms),
-                KeyCode::Char(c)
-                    if !key
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                        && !c.is_control()
-                        && self.filter.chars().count() < 256 =>
-                {
-                    self.filter.push(c);
-                }
-                _ => return InputResult::Ignored,
+        if !self.help_scroll.key(code) {
+            self.help = false;
+        }
+        InputResult::Changed
+    }
+
+    fn filter_key(
+        &mut self,
+        key: KeyEvent,
+        snapshot: &Snapshot,
+        keys: &KeyContext<'_>,
+    ) -> InputResult {
+        match key.code {
+            KeyCode::Enter => {
+                self.searching = false;
+                self.filter = line_of(&self.filter);
             }
-            self.reconcile_selection(snapshot, at_ms);
-            return InputResult::Changed;
-        }
-        if self.panel != Panel::None {
-            match key.code {
-                KeyCode::Char('q') => return InputResult::Quit,
-                KeyCode::Char('?') => self.open_help(),
-                KeyCode::Enter if self.panel == Panel::Pauses => {
-                    // A refresh can clear the pick just before Enter. Only a
-                    // successful jump lets the next Enter open DETAILS.
-                    if let Some(id) = self.pauses.take(snapshot, &self.filter, at_ms) {
-                        self.select(Some(id));
-                        self.panel = Panel::None;
-                    }
-                }
-                KeyCode::Enter if self.panel == Panel::Events => {
-                    let view = View::build(snapshot, &self.filter, at_ms);
-                    if let Some(id) = self.events.session(&view, self.demo) {
-                        self.select(Some(id.to_owned()));
-                        self.panel = Panel::None;
-                    }
-                }
-                KeyCode::Enter
-                    if matches!(self.panel, Panel::Projects(_) | Panel::Resources(_)) =>
-                {
-                    let view = View::build(snapshot, &self.filter, at_ms);
-                    let agent = match self.panel {
-                        Panel::Projects(_) => self.projects.enter(&view),
-                        _ => self.resources.enter(&view),
-                    };
-                    if let Some(id) = agent {
-                        self.select(Some(id));
-                        self.panel = Panel::None;
-                    }
-                }
-                KeyCode::Esc
-                    if matches!(self.panel, Panel::Projects(_)) && self.projects.sessions() =>
-                {
-                    self.projects.back();
-                }
-                KeyCode::Esc
-                    if matches!(self.panel, Panel::Resources(_)) && self.resources.inside() =>
-                {
-                    self.resources.back()
-                }
-                KeyCode::Esc | KeyCode::Enter => self.panel = Panel::None,
-                KeyCode::Left | KeyCode::Right if self.panel == Panel::Details => {
-                    // A time-dependent filter can lose its selection between frames.
-                    self.reconcile_selection(snapshot, at_ms);
-                    if self.panel == Panel::Details {
-                        let step = if key.code == KeyCode::Left { -1 } else { 1 };
-                        self.step(snapshot, step, keys);
-                    }
-                }
-                KeyCode::Char('E') if matches!(self.panel, Panel::Events | Panel::Pauses) => {
-                    self.panel = Panel::None;
-                }
-                KeyCode::Char('W') if self.panel == Panel::Pauses => self.panel = Panel::None,
-                KeyCode::Char('W') if self.panel == Panel::Events => self.open_panel(Panel::Pauses),
-                KeyCode::Char('U') if self.panel == Panel::Usage => self.panel = Panel::None,
-                KeyCode::Char('C') if self.panel == Panel::Coverage => self.panel = Panel::None,
-                KeyCode::Char('R') if matches!(self.panel, Panel::Resources(_)) => {
-                    self.panel = Panel::None;
-                }
-                KeyCode::Char('P') if matches!(self.panel, Panel::Projects(_)) => {
-                    self.panel = Panel::None;
-                }
-                KeyCode::Tab | KeyCode::BackTab => {
-                    self.open_panel(match self.panel {
-                        Panel::Events => Panel::Pauses,
-                        Panel::Pauses => Panel::Events,
-                        Panel::Resources(order) if !self.resources.inside() => {
-                            Panel::Resources(order.other())
-                        }
-                        Panel::Projects(order) => {
-                            let back = key.code == KeyCode::BackTab
-                                || key.modifiers.contains(KeyModifiers::SHIFT);
-                            Panel::Projects(if back { order.previous() } else { order.next() })
-                        }
-                        _ => return InputResult::Ignored,
-                    });
-                }
-                KeyCode::Char('u') => self.request_refresh(keys),
-                code if matches!(self.panel, Panel::Projects(_) | Panel::Resources(_)) => {
-                    let Some(step) = Scroll::from_key(code) else {
-                        return InputResult::Ignored;
-                    };
-                    let view = View::build(snapshot, &self.filter, at_ms);
-                    match self.panel {
-                        Panel::Projects(order) => {
-                            self.projects.step(&view, self.visible.size, order, step)
-                        }
-                        Panel::Resources(order) => {
-                            self.resources.step(&view, self.visible.size, order, step)
-                        }
-                        _ => unreachable!(),
-                    }
-                }
-                code if matches!(self.panel, Panel::Events | Panel::Pauses) => {
-                    let Some(step) = Scroll::from_key(code) else {
-                        return InputResult::Ignored;
-                    };
-                    let view = View::build(snapshot, &self.filter, at_ms);
-                    let (size, demo) = (self.visible.size, self.demo);
-                    match self.panel {
-                        Panel::Events => self.events.step(&view, size, step, demo),
-                        _ => self.pauses.step(&view, size, step, demo),
-                    }
-                }
-                code if self.panel_scroll.key(code) => {
-                    if self.panel == Panel::Details {
-                        self.details.queued_at = self.visible.size;
-                    }
-                }
-                _ => return InputResult::Ignored,
+            KeyCode::Esc => {
+                self.searching = false;
+                self.filter.clear();
             }
-            return InputResult::Changed;
+            KeyCode::Backspace => {
+                self.filter.pop();
+            }
+            KeyCode::Char(c) => {
+                let text = !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                    && !c.is_control();
+                if !text || self.filter.chars().count() >= 256 {
+                    return InputResult::Ignored;
+                }
+                self.filter.push(c);
+            }
+            code => match Scroll::from_key(code) {
+                Some(step) => self.go(step, snapshot, keys),
+                None => return InputResult::Ignored,
+            },
         }
+        self.reconcile_selection(snapshot, keys.at_ms);
+        InputResult::Changed
+    }
+
+    fn panel_key(
+        &mut self,
+        key: KeyEvent,
+        snapshot: &Snapshot,
+        keys: &KeyContext<'_>,
+    ) -> InputResult {
+        let at_ms = keys.at_ms;
         match key.code {
             KeyCode::Char('q') => return InputResult::Quit,
-            KeyCode::Up | KeyCode::Char('k') => self.step(snapshot, -1, keys),
-            KeyCode::Down | KeyCode::Char('j') => self.step(snapshot, 1, keys),
-            KeyCode::PageUp => self.step(snapshot, -self.page(), keys),
-            KeyCode::PageDown => self.step(snapshot, self.page(), keys),
-            KeyCode::Home => self.jump(snapshot, false, at_ms),
-            KeyCode::End => self.jump(snapshot, true, at_ms),
+            KeyCode::Char('?') => self.open_help(),
+            KeyCode::Char('u') => self.request_refresh(keys),
+            KeyCode::Enter => self.enter(snapshot, at_ms),
+            KeyCode::Esc => {
+                let back = match self.panel {
+                    Panel::Projects(_) => self.projects.back(),
+                    Panel::Resources(_) => self.resources.back(),
+                    _ => false,
+                };
+                if !back {
+                    self.panel = Panel::None;
+                }
+            }
+            KeyCode::Tab | KeyCode::BackTab => {
+                let back =
+                    key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT);
+                self.open_panel(match self.panel {
+                    Panel::Events => Panel::Pauses,
+                    Panel::Pauses => Panel::Events,
+                    Panel::Resources(order) if !self.resources.inside() => {
+                        Panel::Resources(order.other())
+                    }
+                    Panel::Projects(order) if back => Panel::Projects(order.previous()),
+                    Panel::Projects(order) => Panel::Projects(order.next()),
+                    _ => return InputResult::Ignored,
+                });
+            }
+            KeyCode::Left | KeyCode::Right if self.panel == Panel::Details => {
+                // A time-dependent filter can lose its selection between frames.
+                self.reconcile_selection(snapshot, at_ms);
+                if self.panel == Panel::Details {
+                    let step = if key.code == KeyCode::Left { -1 } else { 1 };
+                    self.step(snapshot, step, keys);
+                }
+            }
+            KeyCode::Char('W') if self.panel == Panel::Events => self.open_panel(Panel::Pauses),
+            KeyCode::Char(c) if self.panel.closes_on(c) => self.panel = Panel::None,
+            code => match Scroll::from_key(code) {
+                Some(step) => self.scroll(step, snapshot, at_ms),
+                None => return InputResult::Ignored,
+            },
+        }
+        InputResult::Changed
+    }
+
+    /// Enter goes from a line to its session and closes the panel, or opens
+    /// the line's own list, or closes a panel that lists nothing. A list
+    /// whose pick is gone stays open: the next Enter would otherwise open
+    /// DETAILS of the session that was selected before.
+    fn enter(&mut self, snapshot: &Snapshot, at_ms: u64) {
+        let view = || View::build(snapshot, &self.filter, at_ms);
+        let session = match self.panel {
+            // A refresh can clear the pick just before Enter.
+            Panel::Pauses => self.pauses.take(snapshot, &self.filter, at_ms),
+            Panel::Events => self.events.session(&view(), self.demo).map(str::to_owned),
+            Panel::Projects(_) => self.projects.enter(&view()),
+            Panel::Resources(_) => self.resources.enter(&view()),
+            Panel::None | Panel::Details | Panel::Usage | Panel::Coverage => {
+                self.panel = Panel::None;
+                return;
+            }
+        };
+        if session.is_some() {
+            self.select(session);
+            self.panel = Panel::None;
+        }
+    }
+
+    /// Move the pick of a panel that lists something, or the page of another.
+    fn scroll(&mut self, step: Scroll, snapshot: &Snapshot, at_ms: u64) {
+        let view = || View::build(snapshot, &self.filter, at_ms);
+        let (size, demo) = (self.visible.size, self.demo);
+        match self.panel {
+            Panel::Events => self.events.step(&view(), size, step, demo),
+            Panel::Pauses => self.pauses.step(&view(), size, step, demo),
+            Panel::Projects(order) => self.projects.step(&view(), size, order, step),
+            Panel::Resources(order) => self.resources.step(&view(), size, order, step),
+            Panel::Details => {
+                self.panel_scroll.push(step);
+                self.details.queued_at = size;
+            }
+            Panel::None | Panel::Usage | Panel::Coverage => self.panel_scroll.push(step),
+        }
+    }
+
+    fn dashboard_key(
+        &mut self,
+        code: KeyCode,
+        snapshot: &Snapshot,
+        keys: &KeyContext<'_>,
+    ) -> InputResult {
+        let at_ms = keys.at_ms;
+        match code {
+            KeyCode::Char('q') => return InputResult::Quit,
             KeyCode::Char('w') => self.next_calling(snapshot, at_ms),
             KeyCode::Char('W') => self.open_panel(Panel::Pauses),
             KeyCode::Char('/') => self.searching = true,
@@ -927,7 +944,10 @@ impl UiState {
             KeyCode::Char('x') => self.open_kill(snapshot, Stop::Graceful, at_ms),
             KeyCode::Char('X') => self.open_kill(snapshot, Stop::Forced, at_ms),
             KeyCode::Char('?') => self.open_help(),
-            _ => return InputResult::Ignored,
+            _ => match Scroll::from_key(code) {
+                Some(step) => self.go(step, snapshot, keys),
+                None => return InputResult::Ignored,
+            },
         }
         InputResult::Changed
     }

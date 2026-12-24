@@ -126,11 +126,14 @@ impl Cursor {
         None
     }
 
-    pub(super) fn back(&mut self) {
-        if let Some((folder, page)) = self.open.take() {
-            self.picked = Some(Choice::Folder(folder));
-            self.page = page;
-        }
+    /// From a project's sessions to the list, if they are open.
+    pub(super) fn back(&mut self) -> bool {
+        let Some((folder, page)) = self.open.take() else {
+            return false;
+        };
+        self.picked = Some(Choice::Folder(folder));
+        self.page = page;
+        true
     }
 
     fn locate(&self, rows: &[Project<'_>]) -> Option<usize> {
