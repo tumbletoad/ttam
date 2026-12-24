@@ -40,7 +40,7 @@ pub struct CodexCollector {
     /// Per home and row: output counters keyed by session and owner, so a
     /// thread taken over by another process starts a new count.
     output: HashMap<PathBuf, HashMap<(String, crate::model::ProcessKey), OutputCounter>>,
-    /// Per home and live session: the verified rollout and its last bounded read.
+    /// Per home and live session: the verified rollout and what was read of it.
     rollouts: HashMap<PathBuf, HashMap<String, RolloutCache>>,
     /// Per home: the order its writer locks are asked about in.
     rotations: HashMap<PathBuf, crate::platform::Rotation>,
