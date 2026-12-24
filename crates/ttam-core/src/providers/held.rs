@@ -7,7 +7,7 @@
 //! showing a session, and after [`REDISCOVER_AFTER`] passes with nothing
 //! left to ask about.
 
-use super::listing::{Kept, MAX_ENTRIES, Tree};
+use super::listing::{Kept, MAX_ENTRIES, Tree, TreeListed};
 use super::{is_uuid, shows};
 use crate::homes::{Looks, PassHomes, listed};
 use crate::model::{
@@ -60,6 +60,85 @@ impl Layout {
     /// The source of the notes on `home`.
     fn source(&self, home: &Home) -> String {
         format!("{}:{}", self.provider.id(), home.label)
+    }
+
+    /// The note on files whose holder was not found but may have been missed.
+    fn missed(&self, found: &FileOwners) -> Option<String> {
+        let open = found.answers.iter().filter(|a| a.held().is_none()).count();
+        if open == 0 {
+            return None;
+        }
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        let mut why = Vec::new();
+        // A question per file on Windows, a read of `/proc` or of a
+        // file's status on Linux: either is a read.
+        if found.failed > 0 {
+            why.push(format!(
+                "{} failed read{}{}",
+                found.failed,
+                s(found.failed),
+                found
+                    .failure
+                    .as_deref()
+                    .map(|why| format!(" ({why})"))
+                    .unwrap_or_default()
+            ));
+        }
+        if found.unverified > 0 {
+            why.push(format!(
+                "{} holder identit{} could not be read",
+                found.unverified,
+                if found.unverified == 1 { "y" } else { "ies" }
+            ));
+        }
+        if found.limited {
+            why.push("a bounded read reached its limit".to_owned());
+        }
+        if why.is_empty() {
+            why.push("a process the scan could not read may hold one".to_owned());
+        }
+        Some(format!(
+            "No holder was found for {open} {} {}{}, and one may have been missed: {}. A {} may not be shown.",
+            self.provider.label(),
+            self.file,
+            s(open),
+            why.join(", "),
+            self.session
+        ))
+    }
+
+    /// The note on folders that could not be read.
+    fn unreadable(&self) -> String {
+        format!(
+            "The {} {} directory, or a folder in it, could not be read, so a {} in it may not be shown.",
+            self.provider.label(),
+            self.dir,
+            self.session
+        )
+    }
+
+    /// The note on what is left for later passes: folders to read, unless
+    /// the read `ended`, and files that wait while this pass asked about
+    /// `asked`.
+    fn unfinished(&self, ended: bool, waiting: usize, asked: usize) -> Option<String> {
+        let mut parts = Vec::new();
+        if !ended {
+            parts.push(format!("the {} directory is still being read", self.dir));
+        }
+        if waiting > 0 {
+            parts.push(format!("{waiting} {}s wait to be asked about", self.file));
+            parts.push(format!(
+                "this pass asked about {asked}, and a pass asks about at most {ASKED_PER_PASS}"
+            ));
+        }
+        (!parts.is_empty()).then(|| {
+            format!(
+                "A {} {} may not be shown yet: {}.",
+                self.provider.label(),
+                self.session,
+                parts.join("; ")
+            )
+        })
     }
 }
 
@@ -453,17 +532,85 @@ impl Sessions {
         expected: impl Fn(&ProcessInfo) -> bool,
         ask: impl FnOnce(&[PathBuf], &[ProcessKey]) -> FileOwners,
     ) -> Ownership {
-        let mut result = Ownership::default();
         let root = &home.join(layout.dir);
+        let listed = self.look(layout, root, candidates);
+        let names: BTreeSet<String> = self
+            .waiting
+            .iter()
+            .cloned()
+            .chain(self.rotation.first().map(str::to_owned))
+            .collect();
+        let names: Vec<String> = names.into_iter().collect();
+        let (chosen, _) = self.rotation.choose(&names, ASKED_PER_PASS);
+        let asking: Vec<&String> = chosen.iter().map(|&n| &names[n]).collect();
+        let asked: Vec<PathBuf> = asking
+            .iter()
+            .map(|name| session_dir(root, name).join(layout.held))
+            .collect();
         let keys: Vec<ProcessKey> = candidates.iter().map(|p| p.key).collect();
-        let arrived = keys.iter().any(|key| !self.candidates.contains(key));
+        let found = ask(&asked, &keys);
+        self.rotation.found(
+            asking
+                .iter()
+                .zip(&found.answers)
+                .map(|(name, answer)| (name.as_str(), answer.held())),
+        );
+        let mut sessions = Vec::new();
+        for (name, answer) in asking.iter().zip(&found.answers) {
+            if answer.held().is_some() {
+                self.waiting.remove(*name);
+            }
+            if !answer.owners.is_empty() {
+                sessions.push(Held {
+                    id: name.rsplit('/').next().unwrap_or_default().to_owned(),
+                    dir: session_dir(root, name),
+                    holders: answer.owners.clone(),
+                    evidence: layout.evidence,
+                });
+            }
+        }
+        if listed.ended && self.waiting.is_empty() {
+            self.quiet += 1;
+        }
+        let all_found = candidates
+            .iter()
+            .all(|p| !expected(p) || sessions.iter().any(|held| held.holders.contains(&p.key)));
+        // A process that let its session go may have resumed another.
+        if self.all_found && !all_found {
+            self.rediscover();
+        }
+        self.all_found = all_found;
+        let notes = [
+            layout.missed(&found),
+            listed.unreadable.then(|| layout.unreadable()),
+            layout.unfinished(listed.ended, names.len() - asking.len(), asking.len()),
+        ];
+        Ownership {
+            sessions,
+            diagnostics: notes
+                .into_iter()
+                .flatten()
+                .map(|note| Diagnostic::warning(source, note))
+                .collect(),
+        }
+    }
+
+    /// Read every folder again.
+    fn rediscover(&mut self) {
+        self.tree.rediscover();
+        self.quiet = 0;
+    }
+
+    /// Read the folders under `root` that changed, or all of them when it is
+    /// time, for sessions that `candidates` may hold.
+    fn look(&mut self, layout: &Layout, root: &Path, candidates: &[&ProcessInfo]) -> TreeListed {
+        let arrived = candidates.iter().any(|p| !self.candidates.contains(&p.key));
+        self.candidates = candidates.iter().map(|p| p.key).collect();
         // A process that appeared may have resumed an older session.
         let looking = !self.all_found || arrived;
         if arrived || self.quiet >= REDISCOVER_AFTER {
-            self.tree.rediscover();
-            self.quiet = 0;
+            self.rediscover();
         }
-        self.candidates = keys.iter().copied().collect();
         let since = candidates
             .iter()
             .map(|p| p.started_at_ms)
@@ -475,7 +622,7 @@ impl Sessions {
             _ => true,
         };
         let mut budget = MAX_ENTRIES;
-        let listed = self.tree.read(
+        self.tree.read(
             root,
             layout.folder,
             |folder, id, written, changed_after| {
@@ -500,134 +647,7 @@ impl Sessions {
             },
             &mut self.waiting,
             &mut budget,
-        );
-        let names: BTreeSet<String> = self
-            .waiting
-            .iter()
-            .cloned()
-            .chain(self.rotation.first().map(str::to_owned))
-            .collect();
-        let names: Vec<String> = names.into_iter().collect();
-        let (chosen, _) = self.rotation.choose(&names, ASKED_PER_PASS);
-        let asking: Vec<&String> = chosen.iter().map(|&n| &names[n]).collect();
-        let asked: Vec<PathBuf> = asking
-            .iter()
-            .map(|name| session_dir(root, name).join(layout.held))
-            .collect();
-        let found = ask(&asked, &keys);
-        self.rotation.found(
-            asking
-                .iter()
-                .zip(&found.answers)
-                .map(|(name, answer)| (name.as_str(), answer.held())),
-        );
-        for (name, answer) in asking.iter().zip(&found.answers) {
-            if answer.held().is_some() {
-                self.waiting.remove(*name);
-            }
-            if !answer.owners.is_empty() {
-                result.sessions.push(Held {
-                    id: name.rsplit('/').next().unwrap_or_default().to_owned(),
-                    dir: session_dir(root, name),
-                    holders: answer.owners.clone(),
-                    evidence: layout.evidence,
-                });
-            }
-        }
-        let Layout {
-            provider,
-            dir,
-            session,
-            file,
-            ..
-        } = layout;
-        let provider = provider.label();
-        let s = |n: usize| if n == 1 { "" } else { "s" };
-        let open = found.answers.iter().filter(|a| a.held().is_none()).count();
-        if open > 0 {
-            let mut why = Vec::new();
-            // A question per file on Windows, a read of `/proc` or of a
-            // file's status on Linux: either is a read.
-            if found.failed > 0 {
-                why.push(format!(
-                    "{} failed read{}{}",
-                    found.failed,
-                    s(found.failed),
-                    found
-                        .failure
-                        .as_deref()
-                        .map(|why| format!(" ({why})"))
-                        .unwrap_or_default()
-                ));
-            }
-            if found.unverified > 0 {
-                why.push(format!(
-                    "{} holder identit{} could not be read",
-                    found.unverified,
-                    if found.unverified == 1 { "y" } else { "ies" }
-                ));
-            }
-            if found.limited {
-                why.push("a bounded read reached its limit".to_owned());
-            }
-            if why.is_empty() {
-                why.push("a process the scan could not read may hold one".to_owned());
-            }
-            result.diagnostics.push(Diagnostic::warning(
-                source,
-                format!(
-                    "No holder was found for {open} {provider} {file}{}, and one may have been missed: {}. A {session} may not be shown.",
-                    s(open),
-                    why.join(", ")
-                ),
-            ));
-        }
-        if listed.unreadable {
-            result.diagnostics.push(Diagnostic::warning(
-                source,
-                format!(
-                    "The {provider} {dir} directory, or a folder in it, could not be read, so a {session} in it may not be shown."
-                ),
-            ));
-        }
-        let waiting = names.len() - asking.len();
-        if !listed.ended || waiting > 0 {
-            let mut parts = Vec::new();
-            if !listed.ended {
-                parts.push(format!("the {dir} directory is still being read"));
-            }
-            if waiting > 0 {
-                parts.push(format!("{waiting} {file}s wait to be asked about"));
-                parts.push(format!(
-                    "this pass asked about {}, and a pass asks about at most {ASKED_PER_PASS}",
-                    asking.len()
-                ));
-            }
-            result.diagnostics.push(Diagnostic::warning(
-                source,
-                format!(
-                    "A {provider} {session} may not be shown yet: {}.",
-                    parts.join("; ")
-                ),
-            ));
-        }
-        if listed.ended && self.waiting.is_empty() {
-            self.quiet += 1;
-        }
-        let all_found = candidates.iter().all(|p| {
-            !expected(p)
-                || result
-                    .sessions
-                    .iter()
-                    .any(|held| held.holders.contains(&p.key))
-        });
-        // A process that let its session go may have resumed another.
-        if self.all_found && !all_found {
-            self.tree.rediscover();
-            self.quiet = 0;
-        }
-        self.all_found = all_found;
-        result
+        )
     }
 }
 
