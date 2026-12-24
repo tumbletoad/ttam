@@ -841,7 +841,7 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   assert.equal(rows.length, 5);
   assert.deepEqual(
     rows[1]?.children.map((cell) => cell.textContent),
-    ["28m", "◆ question", "open", "dev-72", "waiting", "Claude", "6001", "~/Dev"],
+    ["28m", "◆ answer", "open", "dev-72", "waiting", "Claude", "6001", "~/Dev"],
   );
   assert.deepEqual([rows[1]?.children[3]?.attributes["scope"], rows[1]?.children[3]?.title], ["row", "dev-72"]);
   // A name is a button that leads to its session. Tab stops at the first one.
@@ -850,7 +850,7 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   const agent = byRowId(at.agents).get(buttons[1]?.dataset["row"]);
   assert.ok(cellIn(agent, "agent")?.textContent.includes("dev-72"));
   // The word is read where a phone shows only the mark.
-  assert.deepEqual(rows[1]?.children[1]?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]), [["◆", "true"], [" question", undefined]]);
+  assert.deepEqual(rows[1]?.children[1]?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]), [["◆", "true"], [" answer", undefined]]);
   show(START_MS, 2);
   assert.deepEqual(at.pauses.children, [head, ...rows]);
   assert.equal(at.pausesHead.children.at(-1), chart);

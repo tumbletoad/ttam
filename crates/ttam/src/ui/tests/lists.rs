@@ -1086,7 +1086,7 @@ fn events_show_individual_pauses_even_after_work_resumes() {
     assert_eq!(waits.len(), 2, "{frame}");
     for (wait, (end, request)) in waits
         .iter()
-        .zip([("26m", "◆ approval"), ("47m", "◆ question")])
+        .zip([("26m", "◆ approve"), ("47m", "◆ answer")])
     {
         assert!(wait.contains("5m") && wait.contains(end), "{wait}");
         assert!(wait.contains(request) && wait.contains("working"), "{wait}");

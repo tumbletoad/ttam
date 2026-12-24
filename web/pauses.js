@@ -1,6 +1,6 @@
 // PAUSES as the terminal writes it (crates/ttam/src/ui/pauses.rs): each
 // wait or suspension in the last hour, including sessions that ended.
-import { SHOWN, projectOf, providerOf, providerRole, shortAge, shownOf, stateOf } from "./agents.js";
+import { SHOWN, projectOf, providerOf, providerRole, requestLabel, shortAge, shownOf, stateOf } from "./agents.js";
 import { cardTitle } from "./cards.js";
 import { clean, plural, seg, shortPath, trim } from "./cells.js";
 import { concurrent, lasted, stretchesOf } from "./timeline.js";
@@ -99,8 +99,7 @@ export function pausesPane(table, setup, open = true) {
     const { session } = pause;
     const agent = "owner" in session ? session : null;
     const { glyph, label, role } = SHOWN[pause.waits ? "waiting" : "suspended"];
-    const { waitingFor } = pause;
-    const kind = pause.waits && (waitingFor === "approval" || waitingFor === "question" || waitingFor === "dialog") ? waitingFor : label;
+    const kind = pause.waits ? requestLabel(pause.waitingFor) ?? label : label;
     const now = agent === null ? null : SHOWN[shownOf(agent, end, setup.quiet_after_ms)];
     const { segs: project, own } = session.project !== null && agent !== null
       ? projectOf(table, agent, session.project, setup.home)

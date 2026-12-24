@@ -200,7 +200,7 @@ test("PAUSES keeps each request with its own wait and leaves unknown reasons gen
   const closed = { ...snapshot, agents: [], ended_sessions: [{ ...session, last_seen_ms: end, timeline }] };
   const page = pausesPane(agentsPane(closed, setup, end, false).table, setup);
   assert.deepEqual(page?.rows.map(({ cells }) => cells[1].map(([text]) => text).join("")),
-    ["◆ question", "◆ approval", "◆ waiting", "◆ dialog"]);
+    ["◆ answer", "◆ approve", "◆ waiting", "◆ dialog"]);
 });
 
 test("PAUSES finds simultaneous waits at the edges of a minute and at the scan", () => {

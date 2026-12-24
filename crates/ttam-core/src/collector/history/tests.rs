@@ -125,6 +125,9 @@ fn each_wait_keeps_its_own_request_when_the_session_resumes_and_ends() {
         .agents
         .push(crate::demo::snapshot().agents.remove(0));
     for (at, activity, since, request) in [
+        (160, Waiting, 150, Some(Approval)),
+        (170, Waiting, 150, Some(Question)),
+        (180, Waiting, 150, None),
         (200, Waiting, 150, Some(Approval)),
         (400, Waiting, 350, None),
         (500, Waiting, 350, Some(Question)),
@@ -139,9 +142,11 @@ fn each_wait_keeps_its_own_request_when_the_session_resumes_and_ends() {
             &mut snapshot,
             &HashMap::new(),
             false,
-            &Held::default(),
+            Held::default(),
             &Paused::default(),
         );
+        let current = snapshot.agents[0].timeline.last().unwrap();
+        assert_eq!((current.since_ms, current.waiting_for), (since, request));
     }
     let hour = &snapshot.agents[0].timeline;
     assert_eq!(
@@ -162,7 +167,7 @@ fn each_wait_keeps_its_own_request_when_the_session_resumes_and_ends() {
         &mut snapshot,
         &HashMap::new(),
         false,
-        &Held::default(),
+        Held::default(),
         &Paused::default(),
     );
     assert_eq!(snapshot.ended_sessions[0].timeline, hour);

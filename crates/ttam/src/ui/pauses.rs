@@ -21,7 +21,7 @@ use ratatui::{
     layout::{Rect, Size},
     text::{Line, Span},
 };
-use ttam_core::model::{Activity, Snapshot, Stretch, WaitingFor};
+use ttam_core::model::{Activity, Snapshot, Stretch};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Source {
@@ -676,9 +676,7 @@ impl Pause {
             Field::Kind if width == 1 => seg(kind.glyph(), t.s(kind.role())),
             Field::Kind => {
                 let label = match (self.stretch.activity, self.stretch.waiting_for) {
-                    (Activity::Waiting, Some(WaitingFor::Approval)) => "approval",
-                    (Activity::Waiting, Some(WaitingFor::Question)) => "question",
-                    (Activity::Waiting, Some(WaitingFor::Dialog)) => "dialog",
+                    (Activity::Waiting, Some(request)) => request.label(),
                     _ => kind.label(),
                 };
                 seg(format!("{} {label}", kind.glyph()), t.s(kind.role()))
