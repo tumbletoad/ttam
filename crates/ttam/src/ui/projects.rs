@@ -26,13 +26,23 @@ use std::collections::HashMap;
 pub(super) enum Order {
     Worked,
     Wrote,
+    Waited,
 }
 
 impl Order {
-    pub(super) fn other(self) -> Self {
+    pub(super) fn next(self) -> Self {
         match self {
             Self::Worked => Self::Wrote,
+            Self::Wrote => Self::Waited,
+            Self::Waited => Self::Worked,
+        }
+    }
+
+    pub(super) fn previous(self) -> Self {
+        match self {
+            Self::Worked => Self::Waited,
             Self::Wrote => Self::Worked,
+            Self::Waited => Self::Wrote,
         }
     }
 
@@ -40,6 +50,7 @@ impl Order {
         match self {
             Self::Worked => "WORKED",
             Self::Wrote => "WROTE",
+            Self::Waited => "WAITED",
         }
     }
 
@@ -47,6 +58,7 @@ impl Order {
         match self {
             Self::Worked => spent.worked(),
             Self::Wrote => spent.wrote,
+            Self::Waited => spent.waited(),
         }
     }
 }
@@ -161,7 +173,7 @@ impl<'a> List<'a> {
         if sums.is_empty() {
             let tab = if width < 24 { " Tab" } else { " · Tab" };
             title.push(seg(tab, t.s(Role::Dim)));
-            title.push(seg(format!(" {}", order.other().label()), t.s(Role::Dim)));
+            title.push(seg(format!(" {}", order.next().label()), t.s(Role::Dim)));
         }
         title.extend(sums);
         let (area, win) = scroll_area(
@@ -187,11 +199,17 @@ fn named(rows: &[Project<'_>]) -> usize {
 }
 
 fn rank(rows: &mut [Project<'_>], order: Order) {
+    use Order::*;
+    let [second, third] = match order {
+        Worked => [Wrote, Waited],
+        Wrote => [Worked, Waited],
+        Waited => [Worked, Wrote],
+    };
     rows.sort_unstable_by(|a, b| {
         let cmp = |by: Order| by.amount(&b.spent).cmp(&by.amount(&a.spent));
         cmp(order)
-            .then_with(|| cmp(order.other()))
-            .then_with(|| b.spent.waited().cmp(&a.spent.waited()))
+            .then_with(|| cmp(second))
+            .then_with(|| cmp(third))
             .then_with(|| a.folder.cmp(&b.folder))
     });
 }
@@ -200,7 +218,6 @@ fn rank(rows: &mut [Project<'_>], order: Order) {
 enum Column {
     Metric(Order),
     Share,
-    Waited,
     Agents,
     Sessions,
     Name,
@@ -223,11 +240,11 @@ impl Table {
         width: usize,
         ctx: &ViewContext,
     ) -> Self {
-        // `WORKED↓` and `WROTE↓`, so that Tab moves no column.
-        let (worked, wrote) = (7, 6);
-        let metric = match order {
-            Order::Worked => worked,
-            Order::Wrote => wrote,
+        // Keep the project name in place when all three metrics fit.
+        // WORKED and WAITED can share the extra cell for the sort arrow.
+        let (metric, last) = match order {
+            Order::Worked | Order::Waited => (7, 6),
+            Order::Wrote => (6, 7),
         };
         // Add columns in priority order, with one gap each, as RESOURCES does.
         let mut gaps = 1;
@@ -242,8 +259,8 @@ impl Table {
             gaps += 1;
             cells
         };
-        let waited = take(6, 8);
-        let other = take(worked + wrote - metric, 10);
+        let second = take(6, 8);
+        let third = take(last, 10);
         let agents = take(resources::AGENTS, 10);
         let mut share = take(5, 16);
         let sessions = take(8, 16);
@@ -258,22 +275,26 @@ impl Table {
             share += extra;
             free -= extra;
         }
-        let [worked, wrote] = match order {
-            Order::Worked => [metric, other],
-            Order::Wrote => [other, metric],
+        // With room for two numbers, pair waits with work unless sorting by output.
+        let [worked, wrote, waited] = match order {
+            Order::Worked => [metric, third, second],
+            Order::Wrote => [third, metric, second],
+            Order::Waited => [second, third, metric],
         };
         let mut columns = [
             (Column::Metric(Order::Worked), worked),
             (Column::Metric(Order::Wrote), wrote),
             (Column::Share, share),
-            (Column::Waited, waited),
+            (Column::Metric(Order::Waited), waited),
             (Column::Agents, agents),
             (Column::Sessions, sessions),
             (Column::Name, free),
         ];
         // SHARE stands beside what it is a share of.
-        if order == Order::Worked {
-            columns.swap(1, 2);
+        match order {
+            Order::Worked => columns.swap(1, 2),
+            Order::Wrote => {}
+            Order::Waited => columns.swap(2, 3),
         }
         let mut folders = Folders::default();
         for folder in rows.iter().filter_map(|row| row.folder) {
@@ -316,9 +337,9 @@ impl Table {
             Column::Share if width >= 11 => match self.order {
                 Order::Worked => "WORK SHARE",
                 Order::Wrote => "WROTE SHARE",
+                Order::Waited => "WAIT SHARE",
             },
             Column::Share => "SHARE",
-            Column::Waited => "WAITED",
             Column::Agents => "AGENTS",
             Column::Sessions => "SESSIONS",
             Column::Name => "PROJECT",
@@ -332,7 +353,7 @@ impl Table {
         let value = match col {
             Column::Metric(Order::Worked) => worked,
             Column::Metric(Order::Wrote) => wrote,
-            Column::Waited => waited,
+            Column::Metric(Order::Waited) => waited,
             Column::Share => match self.order.amount(&p.spent) {
                 Some(amount) if self.total > 0 => {
                     return resources::share(amount as f64 / self.total as f64, width, t);

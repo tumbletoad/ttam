@@ -1066,9 +1066,12 @@ tr:has(.leads:focus-visible) {
   width: 7ch;
 }
 
-#projects .u-wrote,
-#projects .u-waited {
+#projects .u-wrote {
   width: 8ch;
+}
+
+#projects .u-waited {
+  width: 9ch;
 }
 
 #projects .u-sessions {
@@ -1082,7 +1085,7 @@ tr:has(.leads:focus-visible) {
 
 /* As in the terminal, SESSIONS goes first, then SHARE and then AGENTS, so that
    the folder keeps 16 cells. */
-@container projects (width < 84ch) {
+@container projects (width < 85ch) {
   #projects .u-share {
     width: 7ch;
   }
@@ -1092,19 +1095,19 @@ tr:has(.leads:focus-visible) {
   }
 }
 
-@container projects (width < 74ch) {
+@container projects (width < 75ch) {
   #projects .u-sessions {
     display: none;
   }
 }
 
-@container projects (width < 64ch) {
+@container projects (width < 65ch) {
   #projects .u-share {
     display: none;
   }
 }
 
-@container projects (width < 57ch) {
+@container projects (width < 58ch) {
   #projects .u-agents {
     display: none;
   }

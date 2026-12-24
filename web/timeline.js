@@ -138,8 +138,11 @@ function marks(strip) {
   return segs;
 }
 
+/** A positive duration in the table or its spoken description. @param {number} ms */
+const duration = (ms, fraction = "<1s") => (ms < 1000 ? fraction : age(ms));
+
 /** A time in WORKED or WAITED. None at all beside a state not known is no zero. @param {number} ms @param {boolean} unknown @param {string} role */
-const timeSeg = (ms, unknown, role) => (ms === 0 ? seg(unknown ? "?" : "0", "shade") : seg(age(ms), role));
+const timeSeg = (ms, unknown, role) => (ms === 0 ? seg(unknown ? "?" : "0", "shade") : seg(duration(ms), role));
 
 /** Output tokens in WROTE, which are unknown where nothing counts them. @param {number | null} wrote */
 const wroteSeg = (wrote) => (wrote === null ? seg("—", "shade") : wrote === 0 ? seg("0", "shade") : seg(tokens(wrote), "text"));
@@ -259,7 +262,12 @@ export function timelinePane(table, open = true) {
       key: `agent ${agent.row_id}`,
       row_id: table.parentsOnly.has(line.row.index) ? null : agent.row_id,
       name: nameSegs(table, line.row),
-      strip: { long: marks(long ?? []), full: marks(full ?? []), short: marks(short ?? []), spoken: spoken.map(({ shown, ms }) => `${SHOWN[shown].label} ${age(ms)}`).join(", ") },
+      strip: {
+        long: marks(long ?? []),
+        full: marks(full ?? []),
+        short: marks(short ?? []),
+        spoken: spoken.map(({ shown, ms }) => `${SHOWN[shown].label} ${duration(ms, "less than one second")}`).join(", "),
+      },
       worked: timeSeg(work, unknown, "green"),
       waited: timeSeg(wait, unknown, "yellow"),
       wrote: wroteSeg(agent.usage.output_last_hour),

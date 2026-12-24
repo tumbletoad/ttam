@@ -7787,7 +7787,7 @@ mod tests {
     /// Two processes that show one session never count a call twice between
     /// them. A call before the second reading of a process may count for none.
     #[test]
-    fn a_session_in_two_processes_counts_each_call_once() {
+    fn a_session_in_two_processes_counts_no_call_twice() {
         let f = Fixture::new();
         let path = transcript(&f, &[]);
         let mut collector = ClaudeCollector::new();

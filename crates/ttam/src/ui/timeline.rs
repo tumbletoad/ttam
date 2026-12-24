@@ -242,6 +242,7 @@ fn time_seg(ms: Option<u64>, role: Role, t: Theme) -> Seg {
     match ms {
         None => seg("?", t.s(Role::Shade)),
         Some(0) => seg("0", t.s(Role::Shade)),
+        Some(1..=999) => seg("<1s", t.s(role)),
         Some(ms) => seg(age(ms), t.s(role)),
     }
 }

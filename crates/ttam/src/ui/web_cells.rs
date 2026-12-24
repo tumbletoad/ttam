@@ -250,6 +250,7 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
         "projects": {
             "worked": list_value(projects::whole(&view, projects::Order::Worked, &ctx), t),
             "wrote": list_value(projects::whole(&view, projects::Order::Wrote, &ctx), t),
+            "waited": list_value(projects::whole(&view, projects::Order::Waited, &ctx), t),
         },
         "resources": {
             "cpu": list_value(resources::whole(&view, resources::Order::Cpu, &ctx), t),
@@ -458,7 +459,14 @@ fn paused() -> Snapshot {
         ],
         &[(700_000, Waiting), (400_000, Idle), (0, Working)],
         &[(900_000, Waiting), (600_000, Working), (61_000, Waiting)],
-        &[(600_500, Suspended), (600_000, Working), (300, Suspended)],
+        // Both totals must distinguish a fraction of a second from zero.
+        &[
+            (600_500, Suspended),
+            (600_000, Idle),
+            (1_150, Working),
+            (800, Waiting),
+            (300, Suspended),
+        ],
         &[],
     ];
     s.agents.truncate(states.len());
