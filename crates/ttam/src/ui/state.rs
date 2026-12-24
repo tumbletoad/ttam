@@ -872,9 +872,9 @@ impl UiState {
     }
 
     /// Enter goes from a line to its session and closes the panel, or opens
-    /// the line's own list, or closes a panel that lists nothing. A list
-    /// whose pick is gone stays open: the next Enter would otherwise open
-    /// DETAILS of the session that was selected before.
+    /// the line's own list, or closes a panel without lines to pick, such as
+    /// USAGE. A list whose pick is gone stays open: the next Enter would
+    /// otherwise open DETAILS of the session that was selected before.
     fn enter(&mut self, snapshot: &Snapshot, at_ms: u64) {
         let view = || View::build(snapshot, &self.filter, at_ms);
         let session = match self.panel {
