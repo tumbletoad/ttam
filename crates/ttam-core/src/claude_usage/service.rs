@@ -1,3 +1,6 @@
+//! Requests to Claude's profile and usage endpoints. Web mode requires a
+//! profile proof. For resets alone the saved sign-in must name the account.
+
 use super::grants::resets;
 use super::{
     API, ClaudeReader, Found, Halves, ORGANIZATION_ID, Outcome, PROFILE, PROFILE_HEADERS, Proof,

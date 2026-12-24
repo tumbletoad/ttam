@@ -1,3 +1,6 @@
+//! Count the resets available now and find the next expiry among them.
+//! An incomplete grant can make the whole count unknown.
+
 use super::Found;
 use crate::model::{Resets, unix_ms};
 use crate::token_usage::{Failure, Object, lenient, object};

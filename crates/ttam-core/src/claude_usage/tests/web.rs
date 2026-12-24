@@ -1,3 +1,6 @@
+//! In web mode the profile proves who owns the token. One usage response
+//! then supplies both the plan windows and the resets.
+
 use super::*;
 
 fn web(reader: &ClaudeReader, home: &Home, proof: Option<Proof>) -> Web {
