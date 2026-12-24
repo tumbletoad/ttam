@@ -593,10 +593,10 @@ reads `/proc/<pid>/fd` as for the other providers.
   `permission_resolved {decision, wait_ms}` and `phase_changed` to `tool_execution`, with a shell
   child. A call that needs no approval, as every call of an `--always-approve` session in T3 Code,
   writes `permission_requested` and `permission_resolved` in the same millisecond, with `wait_ms`
-  0. A tool writes `tool_started` and `tool_completed`, and the turn ends with `turn_ended`. Grok
-  applies the Claude Code permission rules in
-  `~/.claude/settings.json` and a project's `.claude/settings.local.json`, so whether a call waits
-  depends on those rules.
+  0. A tool writes `tool_started`, with its `tool_name` in Grok CLI 1.0.116 (Windows, 2026-12-24),
+  and `tool_completed`, and the turn ends with `turn_ended`. Grok applies the Claude Code permission
+  rules in `~/.claude/settings.json` and a project's `.claude/settings.local.json`, so whether a
+  call waits depends on those rules.
 - No session-end event is written: after `/quit` the tail ends with `turn_ended`, and after a forced
   stop mid-tool it stays at `tool_execution`. So an events file proves no live session, and a turn
   event from before its holder started is a process's before it.

@@ -220,6 +220,7 @@ struct Event {
     ts: Option<String>,
     phase: Option<String>,
     model_id: Option<String>,
+    tool_name: Option<String>,
 }
 
 /// A turn's state, with what showed it.
@@ -243,6 +244,8 @@ struct Tail {
     last_ms: Option<u64>,
     /// The model the newest `turn_started` names.
     model: Option<String>,
+    /// The tool the newest `tool_started` names.
+    tool: Option<String>,
 }
 
 /// The state a turn-level event shows. An approval asked for and not yet
@@ -327,6 +330,10 @@ fn read_tail(path: &Path, since: Option<u64>) -> Option<Tail> {
     let events: Vec<Event> = lines
         .filter_map(|line| serde_json::from_slice(line).ok())
         .collect();
+    let newest = |kind: &str, name: fn(&Event) -> Option<&str>| {
+        let named = events.iter().rev().filter(|e| e.kind == kind);
+        named.filter_map(name).find_map(text)
+    };
     Some(Tail {
         state: turn_state(&events, since),
         turned: events.iter().any(|e| turn_event(e).is_some()),
@@ -334,11 +341,8 @@ fn read_tail(path: &Path, since: Option<u64>) -> Option<Tail> {
             .iter()
             .rev()
             .find_map(|e| e.ts.as_deref().and_then(timestamp)),
-        model: events
-            .iter()
-            .rev()
-            .filter(|e| e.kind == "turn_started")
-            .find_map(|e| e.model_id.as_deref().and_then(text)),
+        model: newest("turn_started", |e| e.model_id.as_deref()),
+        tool: newest("tool_started", |e| e.tool_name.as_deref()),
     })
 }
 
@@ -639,6 +643,7 @@ fn session_agent(
             };
             agent.activity_since_ms = tail.state.as_ref().and_then(|state| state.since_ms);
             agent.last_activity_ms = tail.last_ms;
+            agent.last_tool = tail.tool.clone();
         }
         None => {
             agent.activity_source = "events.jsonl could not be read this pass".into();
@@ -1125,6 +1130,27 @@ mod tests {
         );
         assert_eq!(tail.model.as_deref(), Some("grok-newer"));
         assert_eq!(tail.last_ms, timestamp("2026-11-24T09:00:00.000Z"));
+    }
+
+    #[test]
+    fn a_session_that_waits_for_approval_names_the_tool_it_asks_for() {
+        let f = Fixture::new();
+        let dir = f.session(SESSION, None, Some("streaming_text"));
+        let mut all = turn(MODEL, Some("streaming_text"), TS);
+        all.extend([
+            json!({"ts": TS, "type": "tool_started", "tool_name": "read_file"}),
+            json!({"ts": TS, "type": "tool_completed", "tool_name": "read_file"}),
+            json!({"ts": TS, "type": "tool_started", "tool_name": "run_terminal_command"}),
+            json!({"ts": TS, "type": "phase_changed", "phase": "permission_prompt"}),
+            json!({"ts": TS, "type": "permission_requested"}),
+        ]);
+        events(&dir, &all);
+        let cli = f.cli();
+        let held = [(SESSION, cli.key)];
+        let (result, _) = f.pass(&mut GrokCollector::new(), &[cli], &held);
+        let row = &result.agents[0];
+        assert_eq!(row.activity, Activity::Waiting);
+        assert_eq!(row.last_tool.as_deref(), Some("run_terminal_command"));
     }
 
     #[test]
