@@ -72,7 +72,8 @@ fn an_older_session_is_asked_about_only_while_a_process_shows_none() {
     assert_eq!(asked, [f.dir(SESSION).join("events.jsonl")]);
 }
 
-/// A running CLI can resume an older session in the place of its own.
+/// Where a process is no longer found to hold its session, every folder is read
+/// again for another one that it holds.
 #[test]
 fn a_process_that_lets_its_session_go_is_looked_for_in_the_older_ones() {
     let f = Fixture::new();
