@@ -164,6 +164,75 @@ fn duplicate_row_ids_keep_the_first_row_with_a_diagnostic() {
     assert_eq!(diagnostics.len(), 1);
 }
 
+/// A process that is gone, or another one with its PID, leaves no row and no
+/// decision that its session is shown. A child whose parent went with it
+/// stays, and says so.
+#[test]
+fn a_row_goes_with_its_process_and_its_children_say_so() {
+    let pid = std::process::id();
+    let started = crate::platform::creation_token(pid).unwrap().unwrap();
+    let here = ProcessKey { pid, started };
+    let gone = ProcessKey {
+        started: started - 1,
+        ..here
+    };
+    let row = |id: &str, owner, parent| Agent {
+        owner,
+        ..not_seen(id, id, pid, parent)
+    };
+    let mut snapshot = Snapshot::empty();
+    snapshot.agents = vec![
+        row("a", here, None),
+        row("a", here, None),
+        row("b", gone, None),
+        row("c", here, Some("b")),
+        row("d", here, Some("a")),
+    ];
+    let shown =
+        |key| Verdict::new(Provider::Claude, "session", VerdictStatus::Shown, "by").process(key);
+    let mut verdicts = [here, gone].map(shown);
+    let owners = verify_owners(&mut snapshot, &mut verdicts);
+    assert_eq!(owners, HashSet::from([here]));
+    let rows = snapshot
+        .agents
+        .iter()
+        .map(|a| (a.id.as_str(), a.parent_id.as_deref()));
+    let rows: Vec<_> = rows.collect();
+    assert_eq!(rows, [("a", None), ("c", None), ("d", Some("a"))]);
+    assert_eq!(
+        snapshot.agents[1].notes,
+        ["Parent is not currently observed."]
+    );
+    assert_eq!(snapshot.unobserved_parents, HashSet::from(["c".to_owned()]));
+    let statuses = verdicts.map(|verdict| verdict.status);
+    assert_eq!(statuses, [VerdictStatus::Shown, VerdictStatus::Rejected]);
+}
+
+/// What a session writes between two passes is in its last hour.
+#[test]
+fn a_pass_counts_what_a_session_wrote_since_the_one_before() {
+    const S: &str = "44444444-4444-4444-8444-444444444444";
+    let tmp = tempfile::tempdir().unwrap();
+    let home = made_home(tmp.path(), "home");
+    let mut collector = Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
+    let cli = FakeCli::start(Some(&home));
+    cli.register(&home, S);
+    let reply = |id: &str, at: u64, tokens: u64| {
+        let usage = serde_json::json!({"input_tokens": 1, "output_tokens": tokens});
+        let message =
+            serde_json::json!({"id": id, "model": "synthetic", "content": [], "usage": usage});
+        let record = serde_json::json!({"type": "assistant", "timestamp": at, "message": message});
+        format!("{record}\n")
+    };
+    let first = reply("one", now_ms() - 1000, 100);
+    transcript(&home, S, &first);
+    // Nothing from before the minute of the first look counts.
+    let looked_ms = pass(&mut collector, &[&cli]).captured_at_ms;
+    transcript(&home, S, &(first + &reply("two", looked_ms, 7)));
+    let snapshot = pass(&mut collector, &[&cli]);
+    assert_eq!(snapshot.agents[0].usage.output_last_hour, Some(7));
+}
+
 /// Usage is shown as of when its windows were chosen, not when the scan
 /// began: a window that reset in between is over.
 #[test]
@@ -880,6 +949,7 @@ fn an_incomplete_registration_pass_places_no_process_by_absence() {
             verdicts[0].reason.contains(expected),
             "cycle {cycle}: {verdicts:?}"
         );
+        assert_eq!(collector.settling(), cycle < 3, "cycle {cycle}");
     }
 }
 
@@ -1020,6 +1090,52 @@ fn a_stopped_pass_starts_no_usage_query() {
     assert!(!pass(), "a stopped pass attempted a usage query");
     stop.store(false, Ordering::Relaxed);
     assert!(pass(), "a pass that runs to its end attempts the query");
+}
+
+/// Counts its passes, and decides on every process it is asked about. `stop`
+/// ends the collector during each pass.
+struct Counted {
+    passes: Arc<std::sync::atomic::AtomicUsize>,
+    stop: bool,
+}
+
+impl Sessions for Counted {
+    fn collect(
+        &mut self,
+        _: &PassHomes,
+        _: &mut [ProcessInfo],
+        _: &Missed,
+        stop: &AtomicBool,
+    ) -> Vec<(String, ProviderResult)> {
+        self.passes.fetch_add(1, Ordering::Relaxed);
+        stop.store(self.stop, Ordering::Relaxed);
+        Vec::new()
+    }
+
+    fn unowned(&self, p: &ProcessInfo, _: &[Home], _: &[Home], _: &mut Looks) -> Option<Verdict> {
+        let verdict = Verdict::new(Provider::Codex, "process", VerdictStatus::Rejected, "by");
+        Some(verdict.process(p.key))
+    }
+
+    fn forget(&mut self, _: &std::path::Path) {}
+}
+
+#[test]
+fn a_stopped_pass_reads_no_further_provider_and_decides_on_no_process() {
+    let codex = codex_in(None);
+    for (stopping, read) in [(Some(Provider::Codex), 2), (None, Provider::ALL.len())] {
+        let passes = Arc::default();
+        let mut collector = Collector::new(synthetic_settings(Vec::new()), Admission::Queued);
+        collector.sessions = PerProvider::from_fn(|provider| {
+            Box::new(Counted {
+                passes: Arc::clone(&passes),
+                stop: stopping == Some(provider),
+            }) as Box<dyn Sessions>
+        });
+        let (_, verdicts) = decisions_about(&mut collector, vec![codex.clone()], codex.key);
+        assert_eq!(passes.load(Ordering::Relaxed), read, "{stopping:?}");
+        assert_eq!(verdicts.is_empty(), stopping.is_some(), "{verdicts:?}");
+    }
 }
 
 /// A pass whose read of one home does not answer waits for that home
