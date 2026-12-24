@@ -723,33 +723,40 @@ async function filterByKey(tab, dir) {
   await resize(tab, 1440, 900);
 }
 
-/** What is in the window after a choice, by a click, `w` and Escape: the row, or what a person reads of DETAILS. @param {any} tab */
+/** What is in the window after a click, `w`, Enter and Escape: DETAILS and the row it belongs to. @param {any} tab */
 async function inWindow(tab) {
-  // DETAILS' heading and each section, then the row with the focus.
-  const seen = `[...document.querySelectorAll("#details-heading, #details > *"), document.activeElement].map((part) => part.getBoundingClientRect()).map(({ top, bottom }) => top > -1 && bottom < innerHeight + 1)`;
+  // The row with the focus, then DETAILS' heading, which names the session, and each section.
+  const seen = `(() => {
+    const inside = ({ top, bottom }) => top > -1 && bottom < innerHeight + 1;
+    const row = document.activeElement.getBoundingClientRect();
+    const parts = [...document.querySelectorAll("#details-heading, #details > *")].map((part) => inside(part.getBoundingClientRect()));
+    return { row: inside(row), top: row.top < 40, parts, high: document.getElementById("details-pane").offsetHeight > innerHeight };
+  })()`;
   for (const [width, height] of [[1440, 900], [1366, 768], [1280, 720], [1024, 768], [820, 1180], [390, 844], [320, 640]]) {
     const at = `${width}x${height}`;
+    const details = async (/** @type {string} */ what) => {
+      const { parts, high } = await evaluate(tab, seen);
+      check(parts.length === 5 && parts.slice(0, high ? 2 : 5).every(Boolean), `${at}: ${what} shows ${high ? "the start" : "all"} of DETAILS (${parts.join(", ")})`);
+    };
     await resize(tab, width, height);
     await evaluate(tab, "window.scrollTo(0, 0)");
-    await click(tab, '[data-row-id="claude-sdk-docs"]');
-    let before = await evaluate(tab, seen);
-    const high = await evaluate(tab, `document.getElementById("details-pane").offsetHeight > innerHeight`);
-    check(before.slice(0, high ? 2 : 5).every(Boolean), `${at}: a click shows ${high ? "the start" : "all"} of DETAILS (${before.join(", ")})`);
-    for (let n = 0; n < 3; n += 1) {
+    await click(tab, '[data-row-id="claude-ttam-ui"]');
+    await details("a click");
+    await evaluate(tab, `scrollBy(0, document.querySelector("#details > :last-child").getBoundingClientRect().top - 6)`);
+    for (const what of ["w from LAST HOUR", "w", "w after the last one"]) {
       await press(tab, "w");
-      const now = await evaluate(tab, seen);
-      check(now.slice(0, 5).every((/** @type {boolean} */ shown, /** @type {number} */ part) => shown || !before[part]), `${at}: w keeps what was in view of it (${now.join(", ")})`);
-      before = now;
+      await details(what);
     }
     await press(tab, "Escape");
-    check((await evaluate(tab, seen)).at(-1) && (await evaluate(tab, DETAILS)) === null, `${at}: Escape shows the row that has the focus`);
-    await click(tab, '[data-row-id="claude-sdk-docs"]');
-    for (let n = 0; n < 3; n += 1) await press(tab, "w");
-    await evaluate(tab, `scrollBy(0, document.querySelector("#details > :last-child").getBoundingClientRect().top - 6)`);
-    await press(tab, "w");
-    const [, , , , last] = await evaluate(tab, seen);
-    check(last, `${at}: w keeps LAST HOUR alone in view`);
-    await press(tab, "Escape");
+    const left = await evaluate(tab, seen);
+    check(left.row && (await evaluate(tab, DETAILS)) === null, `${at}: Escape shows the row that has the focus`);
+    for (const key of ["Home", "End"]) {
+      await press(tab, key);
+      await press(tab, "Enter");
+      const { row, top, parts } = await evaluate(tab, seen);
+      check(row && (top || parts.every(Boolean)), `${at}: ${key} Enter shows the row and as much of DETAILS as there is room for (${parts.join(", ")})`);
+      await press(tab, "Escape");
+    }
   }
   await resize(tab, 1440, 900);
 }
