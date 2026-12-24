@@ -44,7 +44,7 @@ pub(super) fn said(text: Option<&str>) -> Option<String> {
     text.map(line_of).filter(|text| !text.is_empty())
 }
 
-/// Backspace follows the same grapheme boundaries as the display.
+/// Erase the last grapheme cluster as typed. The display can hide direction marks.
 pub(super) fn erase_last(text: &mut String) {
     if let Some((start, _)) = text.grapheme_indices(true).next_back() {
         text.truncate(start);
