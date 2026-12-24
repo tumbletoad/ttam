@@ -5,7 +5,6 @@ use super::*;
 /// A process that exits without waiting for its queries, as the end of
 /// `ttam query` does, leaves no query process and no descendant of one:
 /// the child test below starts one that starts another, and exits.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn an_exit_that_waits_for_nothing_leaves_no_query_process_or_descendant() {
     let temp = TempDir::new().unwrap();
@@ -129,7 +128,6 @@ fn exits_while_a_query_process_is_created() {
 /// A panic that ends the process unwinds the thread that holds the
 /// collector, and dropping its service ends each query process with its
 /// descendants, long before the query's own timeout would.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn a_panic_that_unwinds_leaves_no_query_process_or_descendant() {
     let temp = TempDir::new().unwrap();
@@ -175,7 +173,6 @@ fn a_query_cancelled_while_it_makes_ready_starts_nothing() {
 /// Every TTAM instance tells a usage query from an agent session by the
 /// marker in its environment, so the query process carries it, and so
 /// does what that process starts.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn a_query_process_and_its_descendants_carry_the_usage_query_marker() {
     let temp = TempDir::new().unwrap();
@@ -208,7 +205,6 @@ fn a_query_process_and_its_descendants_carry_the_usage_query_marker() {
 }
 
 // Run only by the test above.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 #[ignore = "exits the process it runs in"]
 fn exits_with_a_query_process_running() {
@@ -260,7 +256,6 @@ fn shutdown_cancels_workers_and_reaps_private_processes_promptly() {
     assert!(!homes[1].path.join("synthetic-calls").exists());
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn successful_query_also_reaps_descendants_holding_pipe_handles() {
     let temp = TempDir::new().unwrap();

@@ -2844,11 +2844,9 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     use crate::platform::tests::Holder;
 
     /// A holder as the scan gives an `agy` CLI.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn agy(holder: &Holder) -> ProcessInfo {
         let key = holder.key();
         ProcessInfo {
@@ -2858,7 +2856,6 @@ mod tests {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_cli_that_let_its_database_go_is_found_by_its_presence_lock() {
         let f = Fixture::new();
@@ -3356,7 +3353,6 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn an_acp_server_that_holds_a_conversation_may_still_hide_idle_ones() {
         let f = Fixture::new();
@@ -3391,7 +3387,6 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn every_loaded_cli_conversation_stays_shown_when_its_files_overfill_a_pass() {
         let f = Fixture::new();
@@ -3432,7 +3427,6 @@ mod tests {
         assert!(shown[1..].iter().all(|&n| n == count), "{count}: {shown:?}");
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_held_database_beyond_the_first_batch_is_found_and_stays_found() {
         let f = Fixture::new();

@@ -1,3 +1,6 @@
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+compile_error!("TTAM runs on Linux, macOS and Windows");
+
 pub mod account_usage;
 pub mod antigravity_sign_in;
 pub mod antigravity_usage;
