@@ -195,9 +195,9 @@ impl Memory for ProcessMemory<'_> {
 
 /// What `copy` reads of a process that may change it meanwhile. A copy counts
 /// only when two copies agree and `place` finds it in the same place before and
-/// after them, so what was replaced or edited in place during the copy is never
-/// taken. After [`STABLE_ATTEMPTS`] changing copies it is an error: unknown for
-/// now, and read again at the next scan.
+/// after them. Edits in place that both copies read alike go unseen. After
+/// [`STABLE_ATTEMPTS`] changing copies it is an error: unknown for now, and
+/// read again at the next scan.
 fn stable<P: PartialEq>(
     what: &str,
     place: impl Fn() -> io::Result<P>,
@@ -1380,8 +1380,9 @@ mod tests {
         ] {
             let memory = FakeMemory::new(|_, _| {});
             directory(&memory, 0x8000, &path, length);
-            let error = stable_directory(&memory, PEB).unwrap_err();
-            assert!(!error.to_string().contains("kept changing"), "{error}");
+            let error = stable_directory(&memory, PEB).unwrap_err().to_string();
+            assert!(error.contains("working directory"), "{error}");
+            assert!(!error.contains("kept changing"), "{error}");
         }
     }
 
