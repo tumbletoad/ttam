@@ -344,7 +344,7 @@ impl ClaudeCollector {
         let NativeChild { path, id, meta } = child;
         let id = id.as_str();
         let generation = self.generation;
-        let data = self.scan(&transcript, StreamKind::Transcript, generation, budget, out);
+        let mut data = self.scan(&transcript, StreamKind::Transcript, generation, budget, out);
         // The first identity-bearing transcript record is the run-start
         // evidence. The metadata mtime only affects read order.
         let Some(started) = data.first_at.filter(|_| {
@@ -367,20 +367,21 @@ impl ClaudeCollector {
         };
         // The session's resumed process can send a subagent of an earlier one
         // on, which then writes to its old transcript again.
-        let seen = match &data.named {
-            Some(record) if record.session == root.session && record.agent == id => {
-                record.at.max(started)
-            }
-            _ => started,
+        let live_since = root.process.started_by_ms();
+        let earlier = started < live_since;
+        let sent_on = if earlier {
+            self.ran_since(&transcript, &root.session, id, live_since)
+        } else {
+            None
         };
-        if seen < root.process.started_by_ms() {
+        if earlier && sent_on.is_none() {
             warn(
                 out,
                 "unfinished native candidate predates live parent incarnation; resumed-run liveness is unknown",
             );
             out.verdict(native_verdict(root, id,
                 VerdictStatus::Unknown,
-                if seen < root.process.started_at_ms {
+                if started < root.process.started_at_ms {
                     "unfinished child run started before the live parent process, and no record of it since then was read; resumed-run liveness is unknown"
                 } else {
                     START_UNCERTAIN
@@ -388,6 +389,7 @@ impl ClaudeCollector {
             ));
             return None;
         }
+        data.last_at = data.last_at.max(sent_on);
         let parent = meta.parent_agent_id.or(data.parent_agent_id.clone());
         let mut agent = child_agent(
             home,
@@ -396,7 +398,7 @@ impl ClaudeCollector {
             id,
             id,
             started.max(root.process.started_at_ms),
-            if started < root.process.started_by_ms() {
+            if earlier {
                 "native child transcript identity and a record of it since the live parent process started"
             } else {
                 "native child transcript identity and current-incarnation run start"

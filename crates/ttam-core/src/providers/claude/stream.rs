@@ -3,7 +3,8 @@ mod tests;
 
 use super::read::{
     Allowance, Budget, FileIdentity, MAX_FILES, MAX_PARSED, MAX_RECORD, RECENT_BYTES,
-    STARTUP_BYTES, STREAM_READ_BYTES, StartupBudget, TimedRead, file_identity,
+    STARTUP_BYTES, STREAM_READ_BYTES, StartupBudget, TimedRead, file_identity, file_stamp,
+    written_before,
 };
 use super::{CONTEXT_ASSISTANT, ClaudeCollector, RowOutput, Scalar, warn};
 use crate::files::open_regular;
@@ -235,6 +236,29 @@ impl ClaudeCollector {
         }
     }
 
+    /// When a run wrote a record at or after `since`, searched for from the
+    /// end of its transcript and kept with its stream once found.
+    pub(super) fn ran_since(
+        &mut self,
+        path: &Path,
+        session: &str,
+        agent: &str,
+        since: u64,
+    ) -> Option<u64> {
+        let mut stream = self.streams.get_mut(path);
+        let known = stream.as_ref().and_then(|stream| stream.ran_at);
+        let known = known.filter(|at| *at >= since);
+        if known.is_some() || written_before(file_stamp(path), since) {
+            return known;
+        }
+        let search = |read: &mut TimedRead| ran_since(path, session, agent, since, read);
+        let found = self.startup.headers.spend(search);
+        if let Some(stream) = &mut stream {
+            stream.ran_at = found;
+        }
+        found
+    }
+
     /// For scheduling only. The reader checks the file and cursor again.
     /// On later passes a cached cursor can tell us what it didn't finish
     /// without another metadata lookup on every file.
@@ -249,6 +273,41 @@ impl ClaudeCollector {
             .saturating_sub(stream.offset)
             .saturating_add(stream.tail.bytes.len() as u64)
     }
+}
+
+/// The search of [`ClaudeCollector::ran_since`]: first the end that holds most
+/// newest records, then as much as holds the longest line.
+fn ran_since(
+    path: &Path,
+    session: &str,
+    agent: &str,
+    since: u64,
+    read: &mut TimedRead,
+) -> Option<u64> {
+    let mut file = open_regular(path).ok()??;
+    let len = file.metadata().ok()?.len();
+    for span in [STREAM_READ_BYTES, MAX_LINE + STREAM_READ_BYTES] {
+        let start = len.saturating_sub(span as u64);
+        let mut end = vec![0; (len - start) as usize];
+        if read.exhausted() || read.remaining < end.len() {
+            return None;
+        }
+        read.remaining -= end.len();
+        file.seek(SeekFrom::Start(start)).ok()?;
+        file.read_exact(&mut end).ok()?;
+        // A line that the span cuts is no JSON.
+        let found = end
+            .rsplit(|b| *b == b'\n')
+            .filter_map(|line| serde_json::from_slice::<IdentityRecord>(line).ok())
+            .filter(|record| record.session_id.as_deref() == Some(session))
+            .filter(|record| record.agent_id.as_deref() == Some(agent))
+            .filter_map(|record| record.timestamp.as_ref().and_then(Scalar::timestamp))
+            .find(|at| *at >= since);
+        if found.is_some() || start == 0 {
+            return found;
+        }
+    }
+    None
 }
 
 /// Follow only links admitted before the read gap. A child must still
@@ -377,8 +436,6 @@ pub(super) struct StreamData {
     tool_at: Option<u64>,
     pub(super) first_at: Option<u64>,
     pub(super) last_at: Option<u64>,
-    /// The newest record that names a session and an agent.
-    pub(super) named: Option<Named>,
     pub(super) session: Option<String>,
     pub(super) agent_id: Option<String>,
     pub(super) parent_agent_id: Option<String>,
@@ -386,12 +443,6 @@ pub(super) struct StreamData {
     pub(super) complete: bool,
     pub(super) invalid: bool,
     pub(super) history_omitted: bool,
-}
-#[derive(Clone)]
-pub(super) struct Named {
-    pub(super) at: u64,
-    pub(super) session: String,
-    pub(super) agent: String,
 }
 #[derive(Clone)]
 pub(super) struct StartEvent {
@@ -465,6 +516,8 @@ pub(super) struct Stream {
     /// consumed bytes both agree with this stream's last observation.
     recheck: bool,
     child_output: Option<ChildOutput>,
+    /// The record that `ran_since` found.
+    ran_at: Option<u64>,
     message_order: u64,
     identity_unknown_len: Option<u64>,
     /// The original header can never yield identity: 64 complete records
@@ -563,6 +616,7 @@ impl Stream {
             told: None,
             recheck: false,
             child_output: None,
+            ran_at: None,
             message_order: 0,
             identity_unknown_len: None,
             identity_unknown: false,
@@ -642,6 +696,7 @@ impl Stream {
     fn reset(&mut self) {
         self.recheck = false;
         self.child_output = None;
+        self.ran_at = None;
         self.offset = 0;
         self.partial.clear();
         self.skipping = false;
@@ -1036,22 +1091,6 @@ impl Stream {
         }
     }
 
-    /// Takes in when a record was written, and for which run.
-    fn date(&mut self, record: &TranscriptRecord) -> Option<u64> {
-        let at = record.timestamp.as_ref().and_then(Scalar::timestamp)?;
-        self.state.last_at = self.state.last_at.max(Some(at));
-        if let (Some(session), Some(agent)) = (&record.session_id, &record.agent_id)
-            && self.state.named.as_ref().is_none_or(|named| named.at <= at)
-        {
-            self.state.named = Some(Named {
-                at,
-                session: session.clone(),
-                agent: agent.clone(),
-            });
-        }
-        Some(at)
-    }
-
     /// Bounded backwards search from `before` for the current context and the
     /// model. Each is the newest reading by timestamp, then file order:
     /// preserved history re-appended after a compaction keeps its old
@@ -1139,12 +1178,7 @@ impl Stream {
                 if line.is_empty() || line.len() > MAX_LINE {
                     continue;
                 }
-                // The newest record can be larger than the sample: any with a
-                // date counts until there is one.
-                let undated = self.state.last_at.is_none();
-                let line = &window[line];
-                if let Some(record) = TranscriptRecord::bootstrap(line, boundary_only, undated) {
-                    self.date(&record);
+                if let Some(record) = TranscriptRecord::bootstrap(&window[line], boundary_only) {
                     self.bootstrap_record(record, &mut found_context, &mut staged, &mut need_model);
                 }
             }
@@ -1420,7 +1454,10 @@ impl Stream {
                         return;
                     }
                 };
-                let at = self.date(&record);
+                if let Some(t) = record.timestamp.as_ref().and_then(Scalar::timestamp) {
+                    self.state.last_at = Some(self.state.last_at.unwrap_or(0).max(t));
+                }
+                let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
                 if record.of_a_turn() {
                     self.state.failure = record.failure().map(|kind| Failure { kind, at });
                     self.state.replied |= self.state.failure.is_some();
@@ -1601,8 +1638,6 @@ struct TranscriptRecord {
     kind: String,
     subtype: Option<String>,
     timestamp: Option<Scalar>,
-    session_id: Option<String>,
-    agent_id: Option<String>,
     message: Option<Message>,
     effort: Option<String>,
     #[serde(rename = "isApiErrorMessage")]
@@ -1627,11 +1662,9 @@ impl TranscriptRecord {
             || (matches!(stream, StreamKind::RootTranscript) && self.sidechain == Some(true))
     }
 
-    fn bootstrap(line: &[u8], boundary_only: bool, any: bool) -> Option<Self> {
+    fn bootstrap(line: &[u8], boundary_only: bool) -> Option<Self> {
         let line = std::str::from_utf8(line).ok()?;
-        if !any
-            && !line.contains("compact_boundary")
-            && (boundary_only || !line.contains("\"assistant\""))
+        if !line.contains("compact_boundary") && (boundary_only || !line.contains("\"assistant\""))
         {
             return None;
         }

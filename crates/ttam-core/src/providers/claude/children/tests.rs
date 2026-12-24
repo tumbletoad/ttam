@@ -231,8 +231,8 @@ fn native_completion_resumed_parent_and_actual_nested_hierarchy() {
     );
 }
 
-/// A session resumed at 3000 with an unfinished subagent of before, and what
-/// each new collector then shows: the subagents and since when they run.
+/// A session resumed at 3000 with an unfinished subagent of before, and what a
+/// collector then shows: the subagents and since when they run.
 struct Resumed(Fixture);
 
 impl Resumed {
@@ -253,13 +253,18 @@ impl Resumed {
     }
 
     fn rows(&self) -> Vec<(String, u64)> {
-        let agents = self.0.collect(&mut ClaudeCollector::new()).agents;
+        self.rows_of(&mut ClaudeCollector::new())
+    }
+
+    fn rows_of(&self, collector: &mut ClaudeCollector) -> Vec<(String, u64)> {
+        let agents = self.0.collect(collector).agents;
         let mut rows = Vec::new();
         for a in agents.into_iter().filter(|a| a.child_id.is_some()) {
             // The row says so where its run did not begin in this process.
             let since = a.started_at_ms.unwrap();
             let sent_on = a.evidence.contains("a record of it since");
             assert_eq!(sent_on, since == 3000, "{}", a.evidence);
+            assert!(!sent_on || a.last_activity_ms >= Some(3500));
             rows.push((a.child_id.unwrap(), since));
         }
         rows.sort();
@@ -299,13 +304,37 @@ fn only_a_record_of_its_own_shows_that_a_subagent_was_sent_on() {
 }
 
 #[test]
-fn a_large_newest_record_shows_that_a_subagent_was_sent_on() {
-    for len in [RECENT_BYTES / 2, RECENT_BYTES, 900_000] {
+fn a_large_record_shows_that_a_subagent_was_sent_on() {
+    for len in [RECENT_BYTES / 2, 2 * RECENT_BYTES, 900_000] {
         let s = Resumed::new("sent");
-        s.write("sent", message(SESSION, "sent", 2500, RECENT_BYTES / 2));
+        let mut kept = ClaudeCollector::new();
+        assert_eq!(s.rows_of(&mut kept), []);
         s.write("sent", message(SESSION, "sent", 3500, len));
-        assert_eq!(s.rows(), [("sent".to_owned(), 3000)], "{len}");
+        // An older record behind it and those of others do not hide it.
+        s.write("sent", message(SESSION, "sent", 2500, 9));
+        s.write("sent", message(SESSION, "other", 3600, 9));
+        s.write("sent", json!({"timestamp":3700}));
+        let sent = [("sent".to_owned(), 3000)];
+        assert_eq!(s.rows_of(&mut kept), sent, "{len}");
+        assert_eq!(s.rows(), sent, "{len}");
     }
+}
+
+#[test]
+fn many_subagents_sent_on_with_large_records_all_show() {
+    let s = Resumed::new("c0");
+    let ids: Vec<String> = (0..22).map(|n| format!("c{n}")).collect();
+    for id in &ids[1..] {
+        s.0.native(id, None, 2000, false);
+    }
+    let mut kept = ClaudeCollector::new();
+    assert_eq!(s.rows_of(&mut kept), []);
+    for id in &ids {
+        s.write(id, message(SESSION, id, 3500, 900_000));
+    }
+    // One pass reads no more than its allowance.
+    let shown: Vec<usize> = (0..4).map(|_| s.rows_of(&mut kept).len()).collect();
+    assert_eq!(shown[3], ids.len(), "{shown:?}");
 }
 
 #[test]
