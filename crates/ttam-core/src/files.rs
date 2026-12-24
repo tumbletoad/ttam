@@ -1,5 +1,7 @@
-//! The files that others write: opened without following a link, and stamped
-//! so that a later look tells whether one changed.
+//! The files that others write: opened, and stamped for a later look to
+//! compare. [`open_regular`] refuses a path that is a link itself, not one
+//! with a link on the way. [`handle_stamp`] stamps the file that was opened,
+//! also where a link led to it.
 
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -10,7 +12,7 @@ pub(crate) struct Stamp {
     pub(crate) path: PathBuf,
     pub(crate) length: u64,
     pub(crate) modified: Option<SystemTime>,
-    /// Only in [`native_stamp`].
+    /// Empty in a [`regular_stamp`].
     native: Native,
 }
 
