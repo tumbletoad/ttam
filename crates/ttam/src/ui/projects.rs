@@ -247,7 +247,7 @@ impl Table {
             share += extra;
             free -= extra;
         }
-        // With room for two columns, show waits beside work or output.
+        // With room for two numbers, pair waits with work unless sorting by output.
         let [worked, wrote, waited] = match order {
             Order::Worked => [metric, third, second],
             Order::Wrote => [third, metric, second],

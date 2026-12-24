@@ -131,6 +131,13 @@ pub(super) fn draw_footer(
         };
         if let Some(other) = other {
             keys.push(("Tab".into(), format!("by {other}"), 7));
+            if let Panel::Projects(order) = state.panel {
+                keys.push((
+                    "Shift+Tab".into(),
+                    format!("by {}", order.previous().label()),
+                    1,
+                ));
+            }
             keys.push(("?".into(), "help".into(), 8));
         } else if picking {
             keys.push(("?".into(), "help".into(), 8));

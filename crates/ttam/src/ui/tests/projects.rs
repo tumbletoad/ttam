@@ -136,6 +136,9 @@ fn projects_rank_waits_across_sessions_even_after_work_resumes() {
         "{waited:?}"
     );
     assert!(waited[4].contains("0 ━━━━━━━━━━ 0%"), "{waited:?}");
+    let narrow = panel(&s, &mut state, 33, 12);
+    assert_eq!(narrow[1], "│ WORKED WAITED↓ PROJECT │");
+    assert_eq!(narrow[2], "│ 4m 15m /src/app │");
 
     // Terminals can report Shift+Tab as BackTab or a modified Tab.
     let keys = KeyContext {
@@ -154,6 +157,33 @@ fn projects_rank_waits_across_sessions_even_after_work_resumes() {
     key(&mut state, &s, KeyCode::Tab);
     let worked = panel(&s, &mut state, 120, 44);
     assert!(worked[1].contains("WORKED↓"), "{worked:?}");
+}
+
+#[test]
+fn projects_distinguish_brief_waits_from_zero() {
+    let mut s = placed(&[("ttam-ui", Some("/a"), &[(Activity::Waiting, 1)], None)]);
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('P'));
+    key(&mut state, &s, KeyCode::BackTab);
+    for (ms, elapsed) in [(0, "0"), (1, "<1s"), (999, "<1s"), (1_000, "1s")] {
+        s.agents[0].timeline[0].since_ms = NOW - ms;
+        s.agents[0].activity_since_ms = Some(NOW - ms);
+        let shown = panel(&s, &mut state, 120, 44);
+        assert!(
+            shown[0].contains(&format!("· waited {elapsed} ·")),
+            "{shown:?}"
+        );
+        let share = if ms == 0 {
+            "—"
+        } else {
+            "━━━━━━━━━━ 100%"
+        };
+        assert!(
+            shown[2].contains(&format!(" {elapsed} {share} ")),
+            "{shown:?}"
+        );
+        assert_eq!(panel(&s, &mut state, 20, 5)[2], format!("{elapsed} /a"));
+    }
 }
 
 #[test]
@@ -306,7 +336,11 @@ fn projects_gain_columns_as_the_window_widens() {
     let s = placed(&[("ttam-ui", Some("/src/ab/cd/ef/gh"), working, Some(1_000))]);
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('P'));
-    for other in ["WROTE", "WAITED", "WORKED"] {
+    for (other, previous) in [
+        ("WROTE", "WAITED"),
+        ("WAITED", "WORKED"),
+        ("WORKED", "WROTE"),
+    ] {
         let mut before = 0;
         for w in 20..=160 {
             let shown = panel(&s, &mut state, w, 44);
@@ -325,8 +359,8 @@ fn projects_gain_columns_as_the_window_widens() {
         }
         assert_eq!(before, 9);
         let frame = panel(&s, &mut state, 160, 44);
-        let tab = format!("Tab by {other}");
-        assert!(frame.iter().any(|line| line.contains(&tab)), "{frame:?}");
+        let hints = format!("Tab by {other} Shift+Tab by {previous}");
+        assert!(frame.iter().any(|line| line.contains(&hints)), "{frame:?}");
         key(&mut state, &s, KeyCode::Tab);
     }
 }
