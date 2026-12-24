@@ -629,13 +629,17 @@ function writersText(account, { agents, captured_at_ms: end, ended_sessions: end
     addTokens(all, entry.output, end);
     for (const { row_id: id, output_last_hour: tokens } of entry.output.sessions) rows.set(id, (rows.get(id) ?? 0) + tokens);
   }
-  const nameOf = (/** @type {string} */ name) => truncate(lineOf(name), 24);
-  const wrote = [
-    ...agents.map(({ row_id, name }) => ({ name: nameOf(name), wrote: rows.get(row_id) ?? 0 })),
-    ...ended.map(({ row_id, name }) => ({ name: `${nameOf(name)} (ended)`, wrote: rows.get(row_id) ?? 0 })),
-  ].filter((one) => one.wrote > 0);
   const total = all.wrote;
   if (total === null) return null;
+  /** @type {{ name: string, wrote: number }[]} */
+  const wrote = [];
+  /** @param {{row_id: string, name: string}} session @param {string} suffix */
+  function writer(session, suffix) {
+    const n = rows.get(session.row_id);
+    if (n !== undefined && n > 0) wrote.push({ name: truncate(lineOf(session.name), 24) + suffix, wrote: n });
+  }
+  for (const agent of agents) writer(agent, "");
+  for (const one of ended) writer(one, " (ended)");
   const share = (/** @type {number} */ part) => wholePercent(String(Math.round((part / total) * 100)), part < total);
   wrote.sort((a, b) => b.wrote - a.wrote || byCodePoint(a.name, b.name));
   // One more takes no more room than to say that there is one.
