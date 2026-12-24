@@ -4,13 +4,19 @@ use super::{
     GAP, ViewContext,
     project::{Folders, paths},
     table::{agent_name_text, model_text},
-    text::{AGE_MIN, age_cells, clean, did_last, state_age, tw},
+    text::{AGE_MIN, age_cells, bytes, clean, did_last, percent, state_age, tw},
     timeline,
     tree::{AgentRow, tree_prefix},
     view::{Owned, Row, View},
 };
+use ttam_core::model::ResourceUsage;
 
 const AGENT_BASE: usize = 22;
+const AGENT_NARROW: usize = 16;
+pub(super) const CPU_SPARK: usize = 7;
+const CPU_DIGITS: usize = 4;
+const CPU_BASE: usize = CPU_SPARK + 1 + CPU_DIGITS;
+const MEM_BASE: usize = 5;
 /// The most cells PROJECT has before it shares what the table has to spare.
 pub(super) const PROJECT_MAX: usize = 19;
 
@@ -62,7 +68,7 @@ enum Shrink {
     ContextMeter,
     /// LAST ACTIVITY loses the tool.
     LastTool,
-    /// AGENT narrows down to 14 cells.
+    /// AGENT gives up its spare cells before the state age takes its share.
     AgentNarrow,
     /// STATE keeps its mark and loses the word and how long it has been so.
     StateWord,
@@ -150,9 +156,12 @@ impl ColumnPlan {
     fn shrink(&mut self, inner: usize, content: &Content) {
         for step in SHRINK_ORDER {
             let excess = self.end().saturating_sub(inner);
-            // Borrow the state time from the name before giving up any
-            // column for it. A change of age must never displace a column.
-            if excess <= self.state.time() {
+            // A longer state age or a wider reading should not displace
+            // another column. Borrow the extra cells from the name while
+            // the reading is visible, up to the usual limit for narrowing it.
+            let readings = self.width(Col::Cpu).saturating_sub(CPU_BASE)
+                + self.width(Col::Mem).saturating_sub(MEM_BASE);
+            if excess <= self.state.time() + readings.min(AGENT_BASE - AGENT_NARROW) {
                 if excess > 0 {
                     self.resize(Col::Agent, self.width(Col::Agent) - excess);
                 }
@@ -184,7 +193,9 @@ impl ColumnPlan {
                 Shrink::AgentNarrow => {
                     self.resize(
                         Col::Agent,
-                        self.width(Col::Agent).saturating_sub(excess).max(16),
+                        self.width(Col::Agent)
+                            .saturating_sub(excess)
+                            .max(AGENT_NARROW),
                     );
                 }
                 Shrink::StateWord => self.set_state(StateMode::Mark),
@@ -290,8 +301,8 @@ struct Content {
     pid: usize,
     has_context: bool,
     ctx: CtxMode,
-    has_cpu: bool,
-    has_mem: bool,
+    cpu: usize,
+    mem: usize,
 }
 
 impl Content {
@@ -304,9 +315,8 @@ impl Content {
                     // A group lists all its shared hosts, including the
                     // ones that spill onto their own lines.
                     for host in &group.hosts {
-                        content.has_cpu = true;
-                        content.has_mem |= view.host(*host).usage.is_some();
-                        content.pid = content.pid.max(host.pid.to_string().len());
+                        content.cpu = content.cpu.max(CPU_BASE);
+                        content.measure_process(host.pid, view.host(*host).usage);
                     }
                 }
                 Row::Host(..) | Row::Gap => {}
@@ -361,14 +371,17 @@ impl Content {
             self.up = self.up.max(age_cells([elapsed(at)]));
         }
 
-        match view.owned(row.index) {
-            Owned::Own(resource) => {
-                self.has_cpu |= resource.is_some();
-                self.has_mem |= resource.is_some();
-                self.pid = self.pid.max(agent.owner.pid.to_string().len());
-            }
-            Owned::Hosted(_) => self.has_cpu = true,
-            Owned::InParent => {}
+        if let Owned::Own(resource) = view.owned(row.index) {
+            self.measure_process(agent.owner.pid, resource);
+        }
+    }
+
+    fn measure_process(&mut self, pid: u32, resource: Option<&ResourceUsage>) {
+        self.pid = self.pid.max(pid.to_string().len());
+        if let Some(r) = resource {
+            let digits = r.cpu_percent.map_or(0, |cpu| percent(cpu).len());
+            self.cpu = self.cpu.max(CPU_SPARK + 1 + digits.max(CPU_DIGITS));
+            self.mem = self.mem.max(bytes(r.rss_bytes).len().max(MEM_BASE));
         }
     }
 
@@ -401,8 +414,8 @@ impl Content {
             Col::Context => self.has_context.then(|| ctx_width(self.ctx)),
             Col::Last => (last > 0).then_some(last),
             Col::Up => (self.up > 0).then_some(self.up),
-            Col::Cpu => self.has_cpu.then_some(12),
-            Col::Mem => self.has_mem.then_some(5),
+            Col::Cpu => (self.cpu > 0).then_some(self.cpu),
+            Col::Mem => (self.mem > 0).then_some(self.mem),
             Col::Pid => (self.pid > 0).then_some(self.pid.max(3)),
             Col::Hour | Col::Worked | Col::Waited | Col::Wrote => None,
         };

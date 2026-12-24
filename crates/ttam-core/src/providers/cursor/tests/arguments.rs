@@ -13,6 +13,7 @@ fn the_arguments_tell_the_cli_from_its_worker_its_acp_server_and_its_commands() 
         (&["--resume", "--force"], Mode::Cli),
         (&["-w", "feature", "--print", "go on"], Mode::Cli),
         (&["--", "status"], Mode::Cli),
+        (&["-w", "--", "status"], Mode::Cli),
         (&["agent", "fix it"], Mode::Cli),
         (&["ls"], Mode::Cli),
         (&["resume"], Mode::Cli),
