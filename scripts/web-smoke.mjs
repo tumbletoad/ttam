@@ -894,6 +894,11 @@ async function linesByKey(tab, dir) {
     check(same(await evaluate(tab, stands), ["filter", true]), "the filter takes the focus when the last session leaves TIMELINE");
   });
   check(same(await evaluate(tab, stands), ["filter", true]), "TIMELINE returning leaves the filter in view");
+  await evaluate(tab, 'document.getElementById("timeline-head").focus(); window.scrollTo(0, 0)');
+  const away = await evaluate(tab, stands);
+  await rewritten(tab, (s) => (s.agents = []), async () => {
+    check(same(away, ["timeline-head", false]) && (await evaluate(tab, 'document.activeElement.id === "filter" && scrollY === 0')), "losing TIMELINE leaves a reader at the top of the page");
+  });
   await resize(tab, 1440, 900);
 }
 

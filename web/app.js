@@ -137,7 +137,7 @@ function render() {
   const [kept, row, list] = [onSessions(), rowOf(focus), focus?.closest("#events-pane, .pane[tabindex]") ?? null];
   const listed = buttonsOf(list);
   const onPlan = focus?.classList.contains("b-head");
-  const seen = (row !== null || list !== null || onPlan || focus === filter) && inView();
+  const seen = (row !== null || list !== null || onPlan || focus === filter) && inView(focus === list);
   draw.render(text, selection, open);
   drawn = text.pane === null ? null : { view, table: text.pane.table };
   const snapshot = view.line?.snapshot;
@@ -162,7 +162,7 @@ function render() {
   }
   // The one place that scrolls after a render: the focus can be on another line
   // now, and new lines above it push it down.
-  if (seen && !inView()) {
+  if (seen && document.activeElement !== list && !inView()) {
     if (document.activeElement === filter) pane.scrollIntoView();
     else intoView();
   }
@@ -250,10 +250,14 @@ function focusAgain(was) {
   document.body.removeAttribute("tabindex");
 }
 
-/** Whether all of what has the focus is in the window, to a pixel: then a render leaves it so. What is cut off or gone was scrolled there. */
-function inView() {
+/**
+ * Keep a focused line in view only if it was fully visible. A click on a pane's
+ * text can focus the pane itself, which can be taller than the window.
+ * @param {boolean} [paneFocused]
+ */
+function inView(paneFocused = false) {
   const { top, bottom } = (document.activeElement ?? document.body).getBoundingClientRect();
-  return top > -1 && bottom < innerHeight + 1;
+  return paneFocused ? bottom > 0 && top < innerHeight : top > -1 && bottom < innerHeight + 1;
 }
 const intoView = () => document.activeElement?.scrollIntoView({ block: "nearest" });
 
