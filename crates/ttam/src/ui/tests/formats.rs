@@ -744,10 +744,10 @@ fn worktrees_of_a_repository_read_apart_at_every_width() {
             agent.project = Some(own);
             agent.worktree_of = repository;
             agent.branch = Some(branch.into());
-            agent.timeline = vec![ttam_core::model::Stretch {
-                activity: Activity::Waiting,
-                since_ms: NOW - 60_000,
-            }];
+            agent.timeline = vec![ttam_core::model::Stretch::new(
+                Activity::Waiting,
+                NOW - 60_000,
+            )];
         }
         for (open, heading, column, next) in [
             (None, "STATE  ", "PROJECT", Some("MODEL")),

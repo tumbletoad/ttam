@@ -19,6 +19,6 @@
  │ Esc          clear the filter, close a panel, or clear the selection, which hides DETAILS      │ 
  │ Enter        full details for the selected session. End shows its last hour                    │ 
  │ ← →          in full DETAILS, compare the previous or next matching session                    │ 
- │ R            hosts and helpers by CPU. Tab for memory. R or Esc returns                        │ 
- ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 89 ↓ ─╯ 
+ │ R            hosts and helpers by CPU. Tab for memory. ↑↓ then Enter for a host’s agents,      │ 
+ ╰───────────────────────────────────────────────────────────────────────────────── 1–20 of 90 ↓ ─╯ 
    ↑↓  scroll    any key  close    q  quit                          ◐ 2 coverage gaps · scan 38 ms  

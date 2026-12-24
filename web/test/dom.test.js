@@ -140,13 +140,13 @@ function page(change = () => {}) {
   const dom = createDom(/** @type {any} */ (doc), /** @type {any} */ (at));
   const setup = readSetup(SETUP);
   assert.ok(setup.ok);
-  /** @param {number} now @param {number} [generation] @param {import("../selection.js").Selection} [selection] @param {ReadonlySet<string>} [open] @param {Partial<import("../view.js").Orders>} [order] @param {string | null} [project] */
-  const show = (now, generation = 1, selection = NOTHING, open = new Set(), order = {}, project = null) => {
+  /** @param {number} now @param {number} [generation] @param {import("../selection.js").Selection} [selection] @param {ReadonlySet<string>} [open] @param {Partial<import("../view.js").Orders>} [order] @param {string | null} [project] @param {string | null} [host] @param {string} [filter] */
+  const show = (now, generation = 1, selection = NOTHING, open = new Set(), order = {}, project = null, host = null, filter = "") => {
     const body = JSON.parse(snapshotBody({ captured_at_ms: START_MS, generation }));
     change(body.snapshot);
     const line = readSnapshotAnswer(JSON.stringify(body));
     assert.ok(line.ok);
-    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection, false, { timeline: true, pauses: true, resources: true, projects: true, project, order: { projects: "worked", resources: "cpu", ...order } }), selection, open);
+    dom.render(present({ state: "live", line: line.value, setup: setup.value, now_ms: now }, () => 0, selection, false, { timeline: true, pauses: true, resources: true, projects: true, project, host, filter, order: { projects: "worked", resources: "cpu", ...order } }), selection, open);
   };
   const blank = () => dom.render(present({ state: "connecting", line: null, setup: setup.value, now_ms: START_MS }, () => 0), NOTHING);
   return { log, at: /** @type {Record<string, Element>} */ (at), show, blank, dom, setup: setup.value };
@@ -346,7 +346,7 @@ test("a screen reader hears what a sign stands for, and no sign that a word foll
   const { at, show } = page((snapshot) => {
     for (const agent of snapshot.agents) {
       if (agent.row_id === "codex-work-migration") agent.activity = "unknown";
-      if (agent.row_id === "claude-ttam-ui-scout") agent.timeline = [{ activity: "waiting", since_ms: START_MS - 600_000 }, { activity: "working", since_ms: START_MS - 60_000 }];
+      if (agent.row_id === "claude-ttam-ui-scout") agent.timeline = [{ activity: "waiting", since_ms: START_MS - 600_000, waiting_for: null }, { activity: "working", since_ms: START_MS - 60_000, waiting_for: null }];
     }
     for (const account of snapshot.account_usage) if (account.provider === "antigravity") account.status.refreshing = true;
     const claude = snapshot.account_usage.find((account) => account.provider === "claude");
@@ -808,8 +808,8 @@ test("TIMELINE announces changed durations even with the same sum and the same m
     for (const agent of snapshot.agents) {
       const first = agent.row_id === "claude-notes";
       agent.timeline = first || agent.row_id === "claude-ttam-ui" ? [
-        { activity: "working", since_ms: START_MS - (first ? 60_000 : 40_000 + offset) },
-        { activity: "idle", since_ms: START_MS - (first ? 25_000 : 15_000 + offset) },
+        { activity: "working", since_ms: START_MS - (first ? 60_000 : 40_000 + offset), waiting_for: null },
+        { activity: "idle", since_ms: START_MS - (first ? 25_000 : 15_000 + offset), waiting_for: null },
       ] : [];
     }
   });
@@ -827,8 +827,8 @@ test("TIMELINE moves the work peak with the hour even when the totals stay the s
     for (const agent of snapshot.agents) {
       const pair = agent.row_id === "claude-notes" || agent.row_id === "claude-ttam-ui";
       agent.timeline = pair ? [
-        { activity: "working", since_ms: START_MS - (ago + 1) * 60_000 },
-        { activity: "idle", since_ms: START_MS - ago * 60_000 },
+        { activity: "working", since_ms: START_MS - (ago + 1) * 60_000, waiting_for: null },
+        { activity: "idle", since_ms: START_MS - ago * 60_000, waiting_for: null },
       ] : [];
     }
   });
@@ -859,7 +859,7 @@ test("PAUSES keeps ended sessions readable and gives the first live one the tab 
   const { at, show } = page((snapshot) => {
     const past = snapshot.ended_sessions[0];
     past.name = "Review notes";
-    past.timeline = [{ activity: "waiting", since_ms: START_MS - 60 * 60_000 }];
+    past.timeline = [{ activity: "waiting", since_ms: START_MS - 60 * 60_000, waiting_for: null }];
     if (closed) snapshot.agents = [];
     else snapshot.agents = snapshot.agents.filter((/** @type {any} */ agent) => agent.activity !== "suspended");
   });
@@ -904,7 +904,7 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   assert.equal(rows.length, 6);
   assert.deepEqual(
     rows[2]?.children.map((cell) => cell.textContent),
-    ["28m", "◆ waiting", "open", "dev-72", "waiting", "Claude", "6001", "~/Dev"],
+    ["28m", "◆ answer", "open", "dev-72", "waiting", "Claude", "6001", "~/Dev"],
   );
   assert.deepEqual([rows[2]?.children[3]?.attributes["scope"], rows[2]?.children[3]?.title], ["row", "dev-72"]);
   // A name is a button that leads to its session. Tab stops at the first one.
@@ -913,7 +913,7 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   const agent = byRowId(at.agents).get(buttons[2]?.dataset["row"]);
   assert.ok(cellIn(agent, "agent")?.textContent.includes("dev-72"));
   // The word is read where a phone shows only the mark.
-  assert.deepEqual(rows[2]?.children[1]?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]), [["◆", "true"], [" waiting", undefined]]);
+  assert.deepEqual(rows[2]?.children[1]?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]), [["◆", "true"], [" answer", undefined]]);
   show(START_MS, 2);
   assert.deepEqual(at.pauses.children, [head, ...rows]);
   assert.equal(at.pausesHead.children.at(-1), chart);
@@ -981,6 +981,45 @@ test("PROJECTS opens the sessions of a folder and returns to the overview when i
   assert.equal(at.projects.children.length, 2);
   assert.equal(at.projects.children[0]?.children.at(-1)?.textContent, "PROJECT");
   assert.equal(at.projects.children[1]?.children.at(-1)?.textContent, "/other");
+});
+
+test("RESOURCES opens the agents on one host and leaves PID reuse in the process list", () => {
+  let reused = false;
+  const { at, show } = page((snapshot) => {
+    snapshot.helpers[0].cpu_percent = 125;
+    if (reused) {
+      for (const { owner } of [...snapshot.resources, ...snapshot.agents]) {
+        if (owner.pid === 7700) owner.started = "9999999999999999";
+      }
+    }
+  });
+  const button = (/** @type {number} */ atRow) => at.resources.children[atRow]?.children.at(-1)?.children[0];
+  show(START_MS);
+  assert.equal(button(1)?.tag, "span", "a helper has no agents");
+  assert.equal(button(2)?.attributes["tabindex"], "0");
+  const shared = at.resources.children.find((line) => line.textContent.includes("3 threads"))?.children.at(-1)?.children[0];
+  const host = shared?.dataset["host"];
+  assert.ok(host && shared?.attributes["aria-label"]?.includes("host 7700"));
+  assert.equal(shared.attributes["tabindex"], "-1");
+  const open = (/** @type {number} */ generation) => show(START_MS, generation, NOTHING, new Set(), {}, null, host, "bluetooth");
+  open(2);
+  const [caption, headings, shell, unknown, idle] = at.resources.children;
+  assert.equal(caption?.children[0]?.id, "all-resources");
+  assert.match(caption?.textContent ?? "", /HOST 7700 · 1 match · CPU 1\.2% · MEM 340M/);
+  assert.deepEqual(headings?.children.map((cell) => cell.textContent), ["STATE", "AGENT"]);
+  assert.match(shell?.textContent ?? "", /shell.*Release checklist/);
+  assert.match(unknown?.textContent ?? "", /unknown.*Old migration plan/);
+  assert.match(idle?.textContent ?? "", /idle.*Debug Bluetooth pairing/);
+  assert.equal(button(2)?.tag, "span");
+  assert.equal(button(3)?.tag, "span");
+  assert.equal(button(4)?.attributes["tabindex"], "0");
+  assert.equal(button(4)?.dataset["row"], "codex-work-bluetooth");
+  assert.deepEqual(at.resources.children, [caption, headings, shell, unknown, idle]);
+  reused = true;
+  open(3);
+  assert.equal(at.resources.children[0]?.tag, "tr");
+  assert.equal(at.resources.children.length, 16);
+  assert.ok(at.resources.children.every((line) => line.children.at(-1)?.children[0]?.dataset["host"] !== host));
 });
 
 test("RESOURCES names its columns, says which one sorts it, and keeps the lines that say the same", () => {

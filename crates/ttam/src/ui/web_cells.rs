@@ -507,10 +507,7 @@ fn paused() -> Snapshot {
     ];
     s.agents.truncate(states.len());
     for (agent, states) in s.agents.iter_mut().zip(states) {
-        let stretch = |&(ago, activity)| Stretch {
-            activity,
-            since_ms: NOW - ago,
-        };
+        let stretch = |&(ago, activity)| Stretch::new(activity, NOW - ago);
         agent.timeline = states.iter().map(stretch).collect();
         put(
             agent,
@@ -528,10 +525,7 @@ fn paused() -> Snapshot {
     s.agents[9].activity_since_ms = Some(NOW);
     let past = &mut s.ended_sessions[0];
     past.timeline = [(500_000, Failed), (300_000, Working), (200_000, Failed)]
-        .map(|(ago, activity)| Stretch {
-            activity,
-            since_ms: past.last_seen_ms - ago,
-        })
+        .map(|(ago, activity)| Stretch::new(activity, past.last_seen_ms - ago))
         .into();
     s
 }
@@ -600,10 +594,7 @@ fn worked() -> Snapshot {
     s.agents.truncate(sessions.len());
     let homes = [s.agents[0].home_id.clone(), "another".into()];
     let ago = |minutes: u64| NOW - minutes * 60_000;
-    let stretch = |&(minutes, activity): &(u64, Activity)| Stretch {
-        activity,
-        since_ms: ago(minutes),
-    };
+    let stretch = |&(minutes, activity): &(u64, Activity)| Stretch::new(activity, ago(minutes));
     let session = |(at, (last, (folder, states, wrote))): (usize, (u64, Session))| EndedSession {
         row_id: format!("ended {at}"),
         provider: Provider::Claude,

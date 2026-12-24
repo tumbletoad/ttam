@@ -71,39 +71,48 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794382200000
+          "since_ms": 1794382200000,
+          "waiting_for": null
         },
         {
           "activity": "waiting",
-          "since_ms": 1794382680000
+          "since_ms": 1794382680000,
+          "waiting_for": "question"
         },
         {
           "activity": "working",
-          "since_ms": 1794382980000
+          "since_ms": 1794382980000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794383160000
+          "since_ms": 1794383160000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794383340000
+          "since_ms": 1794383340000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794383700000
+          "since_ms": 1794383700000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794383760000
+          "since_ms": 1794383760000,
+          "waiting_for": null
         },
         {
           "activity": "waiting",
-          "since_ms": 1794383940000
+          "since_ms": 1794383940000,
+          "waiting_for": "approval"
         },
         {
           "activity": "working",
-          "since_ms": 1794384240000
+          "since_ms": 1794384240000,
+          "waiting_for": null
         }
       ],
       "evidence": "exact process start identity and session registration (synthetic)",
@@ -169,7 +178,8 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794385200000
+          "since_ms": 1794385200000,
+          "waiting_for": null
         }
       ],
       "evidence": "provider subagent metadata under a verified parent (synthetic)",
@@ -235,7 +245,8 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794385560000
+          "since_ms": 1794385560000,
+          "waiting_for": null
         }
       ],
       "evidence": "provider subagent metadata under a verified parent (synthetic)",
@@ -301,7 +312,8 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794384300000
+          "since_ms": 1794384300000,
+          "waiting_for": null
         }
       ],
       "evidence": "provider subagent metadata under a verified parent (synthetic)",
@@ -370,7 +382,8 @@
       "timeline": [
         {
           "activity": "idle",
-          "since_ms": 1794342600000
+          "since_ms": 1794342600000,
+          "waiting_for": null
         }
       ],
       "evidence": "exact process start identity and session registration (synthetic)",
@@ -439,35 +452,43 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794383100000
+          "since_ms": 1794383100000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794383460000
+          "since_ms": 1794383460000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794383520000
+          "since_ms": 1794383520000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794384000000
+          "since_ms": 1794384000000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794384420000
+          "since_ms": 1794384420000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794384600000
+          "since_ms": 1794384600000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794384780000
+          "since_ms": 1794384780000,
+          "waiting_for": null
         },
         {
           "activity": "waiting",
-          "since_ms": 1794385080000
+          "since_ms": 1794385080000,
+          "waiting_for": "approval"
         }
       ],
       "evidence": "exact process start identity and session registration (synthetic)",
@@ -535,7 +556,8 @@
       "timeline": [
         {
           "activity": "suspended",
-          "since_ms": 1794378600000
+          "since_ms": 1794378600000,
+          "waiting_for": null
         }
       ],
       "evidence": "exact process start identity and session registration (synthetic)",
@@ -606,11 +628,13 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794384000000
+          "since_ms": 1794384000000,
+          "waiting_for": null
         },
         {
           "activity": "waiting",
-          "since_ms": 1794384120000
+          "since_ms": 1794384120000,
+          "waiting_for": "question"
         }
       ],
       "evidence": "exact process start identity and session registration (synthetic)",
@@ -679,11 +703,13 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794382200000
+          "since_ms": 1794382200000,
+          "waiting_for": null
         },
         {
           "activity": "failed",
-          "since_ms": 1794382800000
+          "since_ms": 1794382800000,
+          "waiting_for": null
         }
       ],
       "evidence": "exact process start identity and session registration (synthetic)",
@@ -749,43 +775,53 @@
       "timeline": [
         {
           "activity": "idle",
-          "since_ms": 1794382200000
+          "since_ms": 1794382200000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794382320000
+          "since_ms": 1794382320000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794383040000
+          "since_ms": 1794383040000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794383220000
+          "since_ms": 1794383220000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794383520000
+          "since_ms": 1794383520000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794383880000
+          "since_ms": 1794383880000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794384360000
+          "since_ms": 1794384360000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794384540000
+          "since_ms": 1794384540000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794384840000
+          "since_ms": 1794384840000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794385260000
+          "since_ms": 1794385260000,
+          "waiting_for": null
         }
       ],
       "evidence": "exact process start identity and session registration (synthetic)",
@@ -851,7 +887,8 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794385500000
+          "since_ms": 1794385500000,
+          "waiting_for": null
         }
       ],
       "evidence": "exact process start identity and session registration (synthetic)",
@@ -917,7 +954,8 @@
       "timeline": [
         {
           "activity": "idle",
-          "since_ms": 1794371580000
+          "since_ms": 1794371580000,
+          "waiting_for": null
         }
       ],
       "evidence": "exact process start identity and session registration (synthetic)",
@@ -983,11 +1021,13 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794385380000
+          "since_ms": 1794385380000,
+          "waiting_for": null
         },
         {
           "activity": "shell",
-          "since_ms": 1794385620000
+          "since_ms": 1794385620000,
+          "waiting_for": null
         }
       ],
       "evidence": "exact process start identity and session registration (synthetic)",
@@ -1053,7 +1093,8 @@
       "timeline": [
         {
           "activity": "unknown",
-          "since_ms": 1794382200000
+          "since_ms": 1794382200000,
+          "waiting_for": null
         }
       ],
       "evidence": "exact process start identity and session registration (synthetic)",
@@ -1122,59 +1163,73 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794382200000
+          "since_ms": 1794382200000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794382320000
+          "since_ms": 1794382320000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794382500000
+          "since_ms": 1794382500000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794382800000
+          "since_ms": 1794382800000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794382860000
+          "since_ms": 1794382860000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794383280000
+          "since_ms": 1794383280000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794383400000
+          "since_ms": 1794383400000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794383820000
+          "since_ms": 1794383820000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794384120000
+          "since_ms": 1794384120000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794384300000
+          "since_ms": 1794384300000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794384420000
+          "since_ms": 1794384420000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794384600000
+          "since_ms": 1794384600000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794384840000
+          "since_ms": 1794384840000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794385440000
+          "since_ms": 1794385440000,
+          "waiting_for": null
         }
       ],
       "evidence": "open presence lock and exact process start identity (synthetic)",
@@ -1240,43 +1295,53 @@
       "timeline": [
         {
           "activity": "idle",
-          "since_ms": 1794382200000
+          "since_ms": 1794382200000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794382560000
+          "since_ms": 1794382560000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794383160000
+          "since_ms": 1794383160000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794383340000
+          "since_ms": 1794383340000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794383580000
+          "since_ms": 1794383580000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794383820000
+          "since_ms": 1794383820000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794384600000
+          "since_ms": 1794384600000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794384900000
+          "since_ms": 1794384900000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794385320000
+          "since_ms": 1794385320000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794385560000
+          "since_ms": 1794385560000,
+          "waiting_for": null
         }
       ],
       "evidence": "open conversation database and exact process start identity (synthetic)",
@@ -1343,7 +1408,8 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794385620000
+          "since_ms": 1794385620000,
+          "waiting_for": null
         }
       ],
       "evidence": "open conversation database and exact process start identity (synthetic)",
@@ -1393,19 +1459,23 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794382680000
+          "since_ms": 1794382680000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794383160000
+          "since_ms": 1794383160000,
+          "waiting_for": null
         },
         {
           "activity": "working",
-          "since_ms": 1794383940000
+          "since_ms": 1794383940000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794384360000
+          "since_ms": 1794384360000,
+          "waiting_for": null
         }
       ],
       "output_last_hour": 3100,
@@ -1422,11 +1492,13 @@
       "timeline": [
         {
           "activity": "working",
-          "since_ms": 1794384240000
+          "since_ms": 1794384240000,
+          "waiting_for": null
         },
         {
           "activity": "idle",
-          "since_ms": 1794384780000
+          "since_ms": 1794384780000,
+          "waiting_for": null
         }
       ],
       "output_last_hour": 2400,

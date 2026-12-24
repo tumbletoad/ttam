@@ -3,7 +3,7 @@
 // HELPERS and COVERAGE, as the terminal view writes them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentsPane } from "../agents.js";
+import { agentsPane, keyOf } from "../agents.js";
 import { cardTitle, coverageLines, coverageTitle, eventLines, helperLines } from "../cards.js";
 import { COLUMNS, pausesPane } from "../pauses.js";
 import { planPane } from "../plan.js";
@@ -115,6 +115,24 @@ for (const at of CELLS.cases) {
     }
   });
 
+  test(`a host lists every agent on that process and links only direct matches: ${at.name}`, () => {
+    const { pane, setup, snapshot } = paneOf(at);
+    const list = (/** @type {string | null} */ key) => resourcesPane(pane.table, setup.home, at.now_ms, "cpu", true, key);
+    for (const { key, host } of list(null)?.rows ?? []) {
+      const expected = snapshot.agents.filter((agent) => keyOf(agent.owner) === key);
+      if (expected.length === 0) {
+        assert.equal(host, null);
+        continue;
+      }
+      assert.equal(host, expected[0]?.owner.pid);
+      const agents = list(key);
+      assert.equal(agents?.showing?.key, key);
+      assert.equal(agents.rows.length, expected.length);
+      const matches = expected.map((a) => a.row_id).filter((id) => pane.rows.some((r) => r.kind === "agent" && r.found && r.row_id === id));
+      assert.deepEqual(agents.rows.flatMap(({ row_id }) => row_id ?? []).sort(), matches.sort());
+    }
+  });
+
   test(`PROJECTS and RESOURCES say what the terminal's say: ${at.name}`, () => {
     const { setup, pane } = paneOf(at);
     const text = (/** @type {readonly import("../cells.js").Seg[]} */ segs) => segs.map(([said]) => said).join("");
@@ -161,6 +179,22 @@ for (const at of CELLS.cases) {
   });
 }
 
+test("HOST names a single request, keeping the aggregate and unfamiliar requests generic", () => {
+  const { snapshot, setup } = paneOf(CELLS.cases[0]);
+  const end = snapshot.captured_at_ms;
+  const pid = 41230;
+  const requests = ["approval", "question", "dialog", "future"];
+  const agents = snapshot.agents.map((agent) => agent.owner.pid === pid
+    ? { ...agent, activity: "waiting", waiting_for: requests.shift() ?? null, activity_since_ms: end - 60_000 } : agent);
+  const { table } = agentsPane({ ...snapshot, agents }, setup, end, false);
+  const host = resourcesPane(table, setup.home, end, "cpu", true)?.rows.find((row) => row.host === pid);
+  assert.ok(host);
+  const children = resourcesPane(table, setup.home, end, "cpu", true, host.key);
+  const labels = children?.rows.map((row) => row.cells[0]?.map(([text]) => text).join("").replace(/ +/g, " "));
+  assert.deepEqual(labels?.sort(), ["◆ answer 1m", "◆ approve 1m", "◆ dialog 1m", "◆ waiting 1m"]);
+  assert.ok(host.cells.some((parts) => parts.some(([text]) => text.includes("waiting"))));
+});
+
 test("TIMELINE spells out brief work and waits for screen readers", () => {
   const at = CELLS.cases.find((/** @type {{name: string}} */ entry) => entry.name === "pauses");
   const lines = timelinePane(paneOf(at).pane.table)?.lines ?? [];
@@ -175,7 +209,7 @@ test("ended PAUSES keep the last sighting in the peak and filter by the fields s
   const last = end - 60_000;
   const ended = snapshot.ended_sessions.map((session, i) => ({
     ...session, name: i === 0 ? "Archive" : "Copy", project: "/work/report", worktree_of: "/src/calendar",
-    last_seen_ms: last, timeline: [{ activity: "waiting", since_ms: last }],
+    last_seen_ms: last, timeline: [{ activity: "waiting", since_ms: last, waiting_for: null }],
   }));
   assert.equal(ended.length, 2);
   const closed = { ...snapshot, agents: [], ended_sessions: ended };
@@ -189,15 +223,29 @@ test("ended PAUSES keep the last sighting in the peak and filter by the fields s
   assert.equal(show("archive missing"), null);
 });
 
+test("PAUSES keeps each request with its own wait and leaves unknown reasons generic", () => {
+  const { snapshot, setup } = paneOf(CELLS.cases[0]);
+  const end = snapshot.captured_at_ms;
+  const session = snapshot.ended_sessions[0];
+  const timeline = ["dialog", "future_value", "approval", "question"].flatMap((waiting_for, i) => [
+    { activity: "waiting", since_ms: end - (10 - 2 * i) * 60_000, waiting_for },
+    { activity: "working", since_ms: end - (9 - 2 * i) * 60_000, waiting_for: null },
+  ]);
+  const closed = { ...snapshot, agents: [], ended_sessions: [{ ...session, last_seen_ms: end, timeline }] };
+  const page = pausesPane(agentsPane(closed, setup, end, false).table, setup);
+  assert.deepEqual(page?.rows.map(({ cells }) => cells[1].map(([text]) => text).join("")),
+    ["◆ answer", "◆ approve", "◆ waiting", "◆ dialog"]);
+});
+
 test("PAUSES finds simultaneous waits at the edges of a minute and at the scan", () => {
   const { pane: { table }, setup } = paneOf(CELLS.cases[0]);
   const { snapshot } = table;
   const end = snapshot.captured_at_ms;
   const histories = [
-    [{ activity: "waiting", since_ms: end - 60_001 }, { activity: "working", since_ms: end - 30_000 }],
-    [{ activity: "waiting", since_ms: end - 30_000 }],
-    [{ activity: "waiting", since_ms: end }],
-    [{ activity: "suspended", since_ms: end - 180_000 }],
+    [{ activity: "waiting", since_ms: end - 60_001, waiting_for: null }, { activity: "working", since_ms: end - 30_000, waiting_for: null }],
+    [{ activity: "waiting", since_ms: end - 30_000, waiting_for: null }],
+    [{ activity: "waiting", since_ms: end, waiting_for: null }],
+    [{ activity: "suspended", since_ms: end - 180_000, waiting_for: null }],
   ];
   const agents = snapshot.agents.map((agent, i) => ({ ...agent, timeline: histories[i] ?? [] }));
   const shown = pausesPane({ ...table, snapshot: { ...snapshot, agents } }, setup);
@@ -210,9 +258,9 @@ test("TIMELINE distinguishes one second from a millisecond less", () => {
   const { snapshot } = table;
   const end = snapshot.captured_at_ms;
   const timeline = [
-    { activity: "working", since_ms: end - 1999 },
-    { activity: "waiting", since_ms: end - 1000 },
-    { activity: "idle", since_ms: end },
+    { activity: "working", since_ms: end - 1999, waiting_for: null },
+    { activity: "waiting", since_ms: end - 1000, waiting_for: null },
+    { activity: "idle", since_ms: end, waiting_for: null },
   ];
   const agents = snapshot.agents.map((agent) => ({ ...agent, timeline }));
   const row = timelinePane({ ...table, snapshot: { ...snapshot, agents } })?.lines.find((line) => line.strip);
@@ -226,9 +274,9 @@ test("TIMELINE's legend names a state that only a shorter strip draws", () => {
   const { snapshot } = pane.table;
   const start = snapshot.captured_at_ms - 3_600_000;
   const waits = [
-    { activity: "idle", since_ms: start },
-    { activity: "waiting", since_ms: start + 20_000 },
-    { activity: "working", since_ms: start + 52_000 },
+    { activity: "idle", since_ms: start, waiting_for: null },
+    { activity: "waiting", since_ms: start + 20_000, waiting_for: null },
+    { activity: "working", since_ms: start + 52_000, waiting_for: null },
   ];
   const agents = snapshot.agents.map((agent) => ({ ...agent, timeline: waits }));
   const said = timelinePane({ ...pane.table, snapshot: { ...snapshot, agents } });

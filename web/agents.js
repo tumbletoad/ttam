@@ -59,8 +59,14 @@ const failureLabel = (failure) => (Object.hasOwn(FAILURES, failure) ? /** @type 
 /** What a waiting row asks of you, by the wire's name for it. @type {ReadonlyMap<string, string>} */
 const ASKS = new Map([["approval", "approve"], ["question", "answer"], ["dialog", "dialog"]]);
 
-/** What a row asks of you, or null: also for a word this page does not know. @param {Agent} agent */
-const asksOf = ({ waiting_for: asks }) => (asks === null ? null : ASKS.get(asks) ?? null);
+/** Unknown requests have no label. @param {Agent["waiting_for"]} reason */
+export const requestLabel = (reason) => (reason === null ? null : ASKS.get(reason) ?? null);
+
+/** @param {Agent} agent */
+const asksOf = (agent) => requestLabel(agent.waiting_for);
+
+/** The label in STATE for a single session. @param {Shown} shown @param {Agent} agent */
+export const stateLabel = (shown, agent) => asksOf(agent) ?? SHOWN[shown].label;
 
 /** What a row did last: the error that ended its turn, else its newest tool. @param {Agent} agent */
 function didLast({ failure, last_tool: tool }) {
@@ -529,7 +535,7 @@ function planOf(table, atMs) {
 /** @typedef {ReturnType<typeof planOf>} Plan */
 
 /** A row's name, after its kind for a subagent whose kind says more. @param {Agent} agent @param {number} depth */
-function nameText(agent, depth) {
+export function nameText(agent, depth) {
   const name = clean(trim(agent.name));
   const kind = agent.agent_type === null ? null : trim(agent.agent_type);
   return depth > 0 && kind !== null && kind !== "" && kind !== name ? `${clean(kind)} · ${name}` : name;
@@ -682,8 +688,7 @@ function cellOf(table, plan, row, column, at) {
   switch (column) {
     case "state": {
       const { glyph, role } = SHOWN[shown];
-      // What a session asks of you says more than that it waits.
-      const label = asksOf(agent) ?? SHOWN[shown].label;
+      const label = stateLabel(shown, agent);
       // A reported row's hue blends toward the shade, which leaves a shade state as it is.
       const reported = agent.liveness === "reported" && role !== "shade";
       // Under reduced motion the spinner rests on its own glyph.
