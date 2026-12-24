@@ -1,5 +1,5 @@
 //! The rollout, the file Codex writes of a thread as it runs. Its bounded tail
-//! has the token counts.
+//! has the token counts and shows whether a turn ran.
 
 use super::{Diagnostics, parse_timestamp};
 use crate::model::Usage;
