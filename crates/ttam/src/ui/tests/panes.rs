@@ -1,4 +1,6 @@
 use super::*;
+use crate::ui::arrange::{CardKind, Room, Slot};
+use ratatui::layout::Size;
 
 const HC: [KeyCode; 2] = [KeyCode::Char('h'), KeyCode::Char('c')];
 
@@ -40,6 +42,95 @@ fn default_layout_runs_plan_agents_details_events_top_down() {
         text(&buf)
     );
     assert_complete_cards(&buf, "custom order");
+}
+
+/// The cards above the table, with PLAN between them.
+fn cards_first() -> LayoutSettings {
+    LayoutSettings {
+        order: [
+            Pane::Events,
+            Pane::Plan,
+            Pane::Helpers,
+            Pane::Coverage,
+            Pane::Agents,
+            Pane::Details,
+        ],
+        ..LayoutSettings::default()
+    }
+}
+
+#[test]
+fn one_or_two_lines_left_go_to_the_bottom_pane_and_more_to_older_events() {
+    let s = demo();
+    let view = View::build(&s, "", NOW);
+    let mut ranges = [None; 6];
+    ranges[Pane::Events as usize] = Some((3, 3));
+    ranges[Pane::Agents as usize] = Some((12, 12));
+    // EVENTS has two lines more than its events, and one stands under the
+    // summary bar.
+    for (left, events, table) in [(0, 3, 12), (2, 3, 14), (3, 6, 12)] {
+        let room = Room {
+            view: &view,
+            layout: &cards_first(),
+            size: Size::new(200, 18 + left),
+            ranges,
+        };
+        let slots = room.arrange(&room.sizes(), 0).slots;
+        let [Slot::Cards(rows), Slot::Agents(height)] = &slots[..] else {
+            panic!("{} panes", slots.len());
+        };
+        assert_eq!(rows[0].columns, [[CardKind::Events(events)]]);
+        assert_eq!(*height, table, "{left}");
+    }
+}
+
+#[test]
+fn only_a_table_that_shows_every_row_gets_lines_for_decoration() {
+    let s = demo();
+    let view = View::build(&s, "", NOW);
+    let agents = Pane::Agents as usize;
+    let mut ranges = [None; 6];
+    ranges[agents] = Some((10, 25));
+    let room = Room {
+        view: &view,
+        layout: &cards_first(),
+        size: Size::new(200, 40),
+        ranges,
+    };
+    for (table, whole) in [(24, false), (25, true)] {
+        let mut sizes = [None; 6];
+        sizes[agents] = Some(table);
+        let arranged = room.arrange(&sizes, 0);
+        assert_eq!((arranged.header_gap, arranged.gaps), (whole, whole));
+    }
+}
+
+/// PLAN comes last and splits the cards into lower rows, which leaves a line
+/// that the table lacked when it got its size.
+#[test]
+fn a_line_that_split_cards_leave_shows_one_more_session_of_a_table_that_is_cut() {
+    let mut s = demo();
+    s.events.truncate(1);
+    s.helpers = vec![s.helpers[0].clone(); 7];
+    s.diagnostics = vec![Diagnostic::info("synthetic", "A note."); 6];
+    s.account_usage = vec![s.account_usage.swap_remove(1)];
+    let layout = LayoutSettings {
+        priority: [
+            Pane::Events,
+            Pane::Helpers,
+            Pane::Coverage,
+            Pane::Agents,
+            Pane::Plan,
+            Pane::Details,
+        ],
+        stack_helpers_coverage: false,
+        ..cards_first()
+    };
+    let frame = text(&render_layout(&s, layout, &HC, 160, 37));
+    for pane in ["EVENTS", "PLAN", "HELPERS", "COVERAGE"] {
+        assert!(frame.contains(pane), "{pane}\n{frame}");
+    }
+    assert!(frame.contains("1–14 of 21"), "{frame}");
 }
 
 #[test]

@@ -109,8 +109,10 @@ impl Room<'_> {
     pub(super) fn arrange(&self, sizes: &Sizes, plan_rules: u16) -> Arrangement {
         let height = self.size.height;
         let mut slots = self.slots(sizes);
-        // A table that is cut takes every line it can get, so where one is
-        // left the table is whole.
+        // A pane of lower priority that splits a row of cards can leave lines
+        // beside a table that is cut: a pane takes those, not decoration.
+        let agents = Pane::Agents as usize;
+        let whole = sizes[agents] == self.ranges[agents].map(|(_, full)| full);
         let mut spare = height.saturating_sub(total(&slots));
         let mut spend = |lines: u16, wanted: bool| {
             let fits = wanted && lines <= spare;
@@ -119,8 +121,8 @@ impl Room<'_> {
         };
         let between = self.view.groups().saturating_sub(1) as u16;
         let rules = spend(plan_rules, sizes[Pane::Plan as usize].is_some());
-        let header_gap = spend(1, true);
-        let gaps = spend(between, between > 0 && height >= 28);
+        let header_gap = spend(1, whole);
+        let gaps = spend(between, whole && between > 0 && height >= 28);
         for slot in &mut slots {
             match slot {
                 Slot::Plan(h) if rules => *h += plan_rules,
@@ -137,8 +139,9 @@ impl Room<'_> {
         }
     }
 
-    /// Give the `spare` lines to older events, and what is left of them to the
-    /// bottom pane, so that no blank lines stand above the footer.
+    /// Give the `spare` lines, where there are more than two, to older events,
+    /// and what is left to the bottom pane, so that no blank lines stand above
+    /// the footer, unless the bottom pane is PLAN, which does not grow.
     fn fill(&self, slots: &mut [Slot], mut spare: u16) {
         let available = self.view.s.events.len().min(EVENTS_MAX);
         if spare > 2 {
