@@ -294,7 +294,7 @@ One block per account, with the lines that U shows in the live view: plan, statu
 }
 #[derive(Subcommand)]
 enum Command {
-    /// Report passive detection capabilities and coverage gaps.
+    /// List the homes and sessions TTAM sees here, and its coverage gaps.
     Doctor {
         #[command(flatten)]
         options: Options,

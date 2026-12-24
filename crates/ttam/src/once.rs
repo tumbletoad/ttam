@@ -12,7 +12,7 @@ use std::sync::Arc;
 use ttam_core::collector::Collector;
 use ttam_core::live_usage::Admission;
 use ttam_core::model::{
-    Diagnostic, HomeInfo, Liveness, Provider, Severity, Snapshot, Verdict, VerdictStatus, line_text,
+    Diagnostic, Provider, Severity, Snapshot, Verdict, VerdictStatus, line_text,
 };
 use ttam_core::usage::UsageReport;
 use ttam_core::watch::{GIVE_UP, Watch, collecting, one_shot};
@@ -96,34 +96,7 @@ pub fn print(snapshot: &Snapshot, report: &Report, out: &mut dyn Write) -> Resul
             writeln!(out)?;
         }
         Report::Doctor => {
-            writeln!(out, "TTAM doctor — passive observation")?;
-            writeln!(
-                out,
-                "Platform: {} / {}",
-                std::env::consts::OS,
-                std::env::consts::ARCH
-            )?;
-            writeln!(
-                out,
-                "Verified loaded sessions: {} | helpers: {} | collection: {} ms",
-                snapshot
-                    .agents
-                    .iter()
-                    .filter(|a| a.liveness == Liveness::Confirmed)
-                    .count(),
-                snapshot.helpers.len(),
-                snapshot.collection_ms
-            )?;
-            writeln!(
-                out,
-                "Loaded is not the same as working. Context is unavailable unless directly measured."
-            )?;
-            if snapshot.diagnostics.is_empty() {
-                writeln!(out, "No coverage gaps reported by the current observation.")?;
-            }
-            for d in &snapshot.diagnostics {
-                writeln!(out, "[{}] {}", severity(d), note(d))?;
-            }
+            write!(out, "{}", doctor_text(snapshot))?;
         }
         Report::Text | Report::Explain { .. } => {
             write!(out, "{}", crate::ui::format_once(snapshot))?;
@@ -192,6 +165,26 @@ pub fn print_usage(report: &UsageReport, json: bool, out: &mut dyn Write) -> Res
     Ok(())
 }
 
+/// The text of `ttam doctor`: what the pass that made `snapshot` saw of each
+/// home, and what it could not.
+fn doctor_text(snapshot: &Snapshot) -> String {
+    let mut out = Lines::default();
+    let sessions = snapshot.agents.iter().filter(|a| a.parent_id.is_none());
+    let sessions = sessions.count();
+    out.line("TTAM doctor — passive observation");
+    out.line(platform(snapshot));
+    out.line(format_args!(
+        "Sessions: {sessions} | subagents: {} | helpers: {}",
+        snapshot.agents.len() - sessions,
+        snapshot.helpers.len()
+    ));
+    write_sources(&mut out, snapshot);
+    write_coverage(&mut out, snapshot);
+    out.line("");
+    out.line("`ttam explain` says why each candidate is shown, rejected or unknown.");
+    out.0
+}
+
 /// Groups of at least this many identical identity-only verdicts print once.
 const GROUP_AT: usize = 3;
 
@@ -217,12 +210,7 @@ pub fn explain_text(
     let mut out = Lines::default();
     let count = |status| selected.iter().filter(|v| v.status == status).count();
     out.line("TTAM explain — passive observation");
-    out.line(format_args!(
-        "Platform: {} / {} | collection: {} ms",
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        snapshot.collection_ms
-    ));
+    out.line(platform(snapshot));
     out.line(format_args!(
         "Candidates: {} ({} shown, {} rejected, {} unknown){}",
         selected.len(),
@@ -241,26 +229,18 @@ pub fn explain_text(
             selected.iter().copied().filter(|v| v.provider == provider),
         );
     }
-    out.line("");
-    out.line("Sources");
-    write_sources(&mut out, &snapshot.homes);
-    out.line("");
-    out.line("Coverage diagnostics");
-    if snapshot.diagnostics.is_empty() {
-        out.line("  none reported by this observation");
-    }
-    let mut seen = HashSet::new();
-    for d in &snapshot.diagnostics {
-        if seen.insert((&d.source, &d.message)) {
-            out.line(format_args!(
-                "  [{}] {}: {}",
-                severity(d),
-                d.source,
-                d.message
-            ));
-        }
-    }
+    write_sources(&mut out, snapshot);
+    write_coverage(&mut out, snapshot);
     Ok(out.0)
+}
+
+fn platform(snapshot: &Snapshot) -> String {
+    format!(
+        "Platform: {} / {} | collection: {} ms",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        snapshot.collection_ms
+    )
 }
 
 /// A report whose lines each stay one, whatever the names in them hold.
@@ -327,14 +307,15 @@ fn write_candidates<'a>(out: &mut Lines, verdicts: impl Iterator<Item = &'a Verd
     }
 }
 
-/// The homes of each provider, and whether they are there.
-fn write_sources(out: &mut Lines, homes: &[HomeInfo]) {
+/// The homes of each provider, whether they are there, and the sessions seen
+/// in them.
+fn write_sources(out: &mut Lines, snapshot: &Snapshot) {
+    out.line("");
+    out.line("Sources");
     for provider in Provider::ALL {
         let label = provider.label();
-        let mut homes = homes
-            .iter()
-            .filter(|home| home.provider == provider)
-            .peekable();
+        let homes = snapshot.homes.iter().filter(|h| h.provider == provider);
+        let mut homes = homes.peekable();
         if homes.peek().is_none() {
             out.line(format_args!("  {label}: no home found"));
         }
@@ -344,10 +325,32 @@ fn write_sources(out: &mut Lines, homes: &[HomeInfo]) {
                 Some(false) => "not present",
                 Some(true) => "present",
             };
+            let sessions = snapshot.agents.iter().filter(|a| a.home_id == home.id);
+            let seen = match sessions.filter(|a| a.parent_id.is_none()).count() {
+                0 if home.present != Some(true) => String::new(),
+                0 => ", no session seen".into(),
+                1 => ", 1 session seen".into(),
+                n => format!(", {n} sessions seen"),
+            };
             out.line(format_args!(
-                "  {label} home {:?} ({}): {state}",
+                "  {label} home {:?} ({}): {state}{seen}",
                 home.label, home.path
             ));
+        }
+    }
+}
+
+/// Each note of the pass once, gaps first.
+fn write_coverage(out: &mut Lines, snapshot: &Snapshot) {
+    out.line("");
+    out.line("Coverage diagnostics");
+    if snapshot.diagnostics.is_empty() {
+        out.line("  none reported by this observation");
+    }
+    let mut seen = HashSet::new();
+    for d in crate::ui::sorted_diagnostics(snapshot) {
+        if seen.insert((&d.source, &d.message)) {
+            out.line(format_args!("  [{}] {}", severity(d), note(d)));
         }
     }
 }
@@ -374,7 +377,7 @@ fn write_verdict(out: &mut Lines, verdict: &Verdict) {
 mod tests {
     use super::*;
     use std::time::Duration;
-    use ttam_core::model::{Home, PerProvider, ProcessKey};
+    use ttam_core::model::{Agent, Home, PerProvider, ProcessKey};
     use ttam_core::watch::EXIT_GAVE_UP;
     use ttam_core::watch::test_support::{after_begin, child, child_case, stand_still, until};
 
@@ -646,6 +649,41 @@ mod tests {
         assert!(explain_text(&snapshot, &verdicts, Some("33333333")).is_err());
     }
 
+    /// `doctor` lists the homes of every provider with the sessions seen in
+    /// them, not their subagents, and then each note once, gaps first.
+    #[test]
+    fn doctor_says_what_was_seen_of_each_home_and_what_was_not() {
+        let mut snapshot = ttam_core::demo::snapshot();
+        let one = |a: &Agent| a.provider != Provider::Codex && a.id != "agy-uploader";
+        snapshot.agents.retain(one);
+        snapshot.homes[2].present = Some(false);
+        let gap = || Diagnostic::warning("codex:codex-work", "A gap.");
+        snapshot.diagnostics = vec![Diagnostic::info("demo", "Good to know."), gap(), gap()];
+        let mut text = Vec::new();
+        print(&snapshot, &Report::Doctor, &mut text).unwrap();
+        let text = String::from_utf8(text).unwrap();
+        let (_, seen) = text.split_once(" ms\n").unwrap();
+        assert_eq!(
+            seen,
+            r#"Sessions: 6 | subagents: 4 | helpers: 5
+
+Sources
+  Claude home "claude" (/home/demo/.claude): present, 5 sessions seen
+  Codex home "codex-work" (/home/demo/.codex-work): present, no session seen
+  Codex home "codex-personal" (/home/demo/.codex-personal): not present
+  Antigravity home "antigravity-cli" (/home/demo/.gemini/antigravity-cli): present, 1 session seen
+  Cursor: no home found
+  Grok: no home found
+
+Coverage diagnostics
+  [WARN] codex:codex-work: A gap.
+  [INFO] demo: Good to know.
+
+`ttam explain` says why each candidate is shown, rejected or unknown.
+"#
+        );
+    }
+
     /// A home is described as the pass saw it, whatever is at its path when
     /// the text is made.
     #[test]
@@ -673,7 +711,10 @@ mod tests {
                 .find(|line| line.contains(&format!("Claude home {label:?}")))
                 .unwrap()
         };
-        assert!(line("here").ends_with(": present"), "{text}");
+        assert!(
+            line("here").ends_with(": present, no session seen"),
+            "{text}"
+        );
         assert!(line("later").ends_with(": not present"), "{text}");
         assert!(
             line("share").ends_with(": could not be looked at"),
