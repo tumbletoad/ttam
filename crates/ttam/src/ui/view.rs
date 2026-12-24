@@ -10,7 +10,9 @@ use super::{
     tree::{self, AgentRow},
 };
 use std::collections::{HashMap, HashSet};
-use ttam_core::model::{Activity, Agent, Liveness, ProcessKey, Provider, ResourceUsage, Snapshot};
+use ttam_core::model::{
+    Activity, Agent, EndedSession, Liveness, ProcessKey, Provider, ResourceUsage, Snapshot,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Shown {
@@ -159,6 +161,7 @@ pub(super) struct View<'a> {
     pub(super) surface: Vec<Option<String>>,
     /// Ancestors kept in the tree only to show where a match belongs.
     pub(super) parents_only: HashSet<usize>,
+    query: String,
     pub(super) agent_rows: usize,
     pub(super) at_ms: u64,
 }
@@ -285,9 +288,25 @@ impl<'a> View<'a> {
             hosts,
             surface,
             parents_only: ordered.parents_only,
+            query,
             agent_rows,
             at_ms,
         }
+    }
+
+    /// Ended sessions have no current row, PID, branch or model to search.
+    pub(super) fn matches_ended(&self, session: &EndedSession) -> bool {
+        self.query.is_empty()
+            || matches_words(
+                &self.query,
+                &[
+                    &session.name,
+                    session.provider.label(),
+                    session.project.as_deref().unwrap_or_default(),
+                    session.worktree_of.as_deref().unwrap_or_default(),
+                    "ended",
+                ],
+            )
     }
 
     /// Only direct matches are selectable. A visible ancestor may own
@@ -465,8 +484,11 @@ pub(super) fn matches_filter(agent: &Agent, shown: Shown, query: &str) -> bool {
             .as_deref()
             .map(tool_label)
             .unwrap_or_default(),
-    ]
-    .join(" ")
-    .to_lowercase();
+    ];
+    matches_words(query, &labels)
+}
+
+fn matches_words(query: &str, labels: &[&str]) -> bool {
+    let labels = labels.join(" ").to_lowercase();
     query.split_whitespace().all(|term| labels.contains(term))
 }

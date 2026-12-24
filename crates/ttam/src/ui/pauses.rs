@@ -14,17 +14,36 @@ use super::{
     text::{Align, Seg, clean, cut_middle, fit, plural, put_line, seg, state_age, tw, width_of},
     theme::{Role, Theme},
     timeline,
-    view::{Row, Shown, View, matching_agent},
+    view::{Shown, View, matching_agent},
 };
 use ratatui::{
     buffer::Buffer,
     layout::{Rect, Size},
     text::{Line, Span},
 };
-use ttam_core::model::{Activity, Agent, Snapshot, Stretch};
+use ttam_core::model::{Activity, Snapshot, Stretch};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Source {
+    Live(usize),
+    Ended(usize),
+}
+
+impl Source {
+    fn id(self, snapshot: &Snapshot) -> &str {
+        match self {
+            Self::Live(i) => &snapshot.agents[i].id,
+            Self::Ended(i) => &snapshot.ended_sessions[i].row_id,
+        }
+    }
+
+    fn ended(self) -> bool {
+        matches!(self, Self::Ended(_))
+    }
+}
 
 struct Pause {
-    index: usize,
+    source: Source,
     stretch: Stretch,
     duration: u64,
     end: End,
@@ -42,6 +61,7 @@ pub(super) struct Cursor {
 #[derive(Debug)]
 struct Choice {
     session: String,
+    ended: bool,
     stretch: Stretch,
     demo_at: Option<u64>,
 }
@@ -61,19 +81,24 @@ impl Choice {
 
 impl Cursor {
     pub(super) fn session(&self) -> Option<&str> {
-        self.picked.as_ref().map(|p| p.session.as_str())
+        self.picked
+            .as_ref()
+            .filter(|p| !p.ended)
+            .map(|p| p.session.as_str())
     }
 
     fn locate(&self, view: &View<'_>, list: &List) -> Option<usize> {
         let choice = self.picked.as_ref()?;
         let stretch = choice.at(view.s);
-        list.rows
-            .iter()
-            .position(|row| row.stretch == stretch && view.s.agents[row.index].id == choice.session)
+        list.rows.iter().position(|row| {
+            row.stretch == stretch
+                && row.source.ended() == choice.ended
+                && row.source.id(view.s) == choice.session
+        })
     }
 
     pub(super) fn take(&mut self, snapshot: &Snapshot, filter: &str, at_ms: u64) -> Option<String> {
-        let choice = self.picked.take()?;
+        let choice = self.picked.take_if(|picked| !picked.ended)?;
         let stretch = choice.at(snapshot);
         let owner = matching_agent(snapshot, &choice.session, filter, at_ms)?;
         timeline::stretches(owner, snapshot.captured_at_ms)
@@ -123,7 +148,8 @@ impl Cursor {
         self.window(n, height, Some(next));
         let row = &list.rows[next];
         self.picked = Some(Choice {
-            session: view.s.agents[row.index].id.clone(),
+            session: row.source.id(view.s).into(),
+            ended: row.source.ended(),
             stretch: row.stretch,
             demo_at: demo.then_some(view.s.captured_at_ms),
         });
@@ -137,8 +163,15 @@ enum End {
     Observed { ago: u64, gap: bool },
 }
 
-/// Elapsed time in the recorded waits. Each agent has at most one
-/// stretch open at a time, so two open waits mean two different agents.
+/// At a tie, a known transition has already ended the old wait. A last
+/// sighting still counts at that instant, even for a wait first seen then.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Edge {
+    Left,
+    Began,
+    LastSeen,
+}
+
 struct Waiting {
     any: u64,
     together: u64,
@@ -147,15 +180,14 @@ struct Waiting {
 }
 
 impl Waiting {
-    fn measure(mut changes: Vec<(u64, isize)>, open: usize, end: u64) -> Self {
+    fn measure(mut changes: Vec<(u64, Edge)>, end: u64) -> Self {
         changes.sort_unstable();
         let mut time = Self {
             any: 0,
             together: 0,
             minutes: [0; 60],
         };
-        // Include waits first seen at the scan without lending them any time.
-        time.minutes[59] = open;
+        let minute = |at: u64| (60 - (end - at).div_ceil(60_000) as usize).min(59);
         let mut previous = 0;
         let mut active = 0;
         for (at, change) in changes {
@@ -167,13 +199,21 @@ impl Waiting {
                 }
                 // Count simultaneous waits, not all waits touching a minute.
                 // [previous, at) excludes the start of the next minute.
-                let first = 60 - (end - previous).div_ceil(60_000) as usize;
+                let first = minute(previous);
                 let after = 60 - ((end - at) / 60_000) as usize;
                 for peak in &mut time.minutes[first..after] {
-                    *peak = (*peak).max(active as usize);
+                    *peak = (*peak).max(active);
                 }
             }
-            active += change;
+            match change {
+                Edge::Left => active -= 1,
+                Edge::Began => active += 1,
+                Edge::LastSeen => {
+                    let peak = &mut time.minutes[minute(at)];
+                    *peak = (*peak).max(active);
+                    active -= 1;
+                }
+            }
             previous = at;
         }
         time
@@ -257,45 +297,52 @@ impl List {
         let end = view.s.captured_at_ms;
         let mut rows = Vec::new();
         let mut waits = 0;
-        let mut open = 0;
         let mut changes = Vec::new();
-        for row in &view.rows {
-            let Row::Agent(row) = row else { continue };
-            let index = row.index;
-            if view.parents_only.contains(&index) {
-                continue;
-            }
-            for (stretch, from, to, next) in timeline::stretches(&view.s.agents[index], end) {
+        let mut add =
+            |source: Source, (stretch, from, to, next): (Stretch, u64, u64, Option<Activity>)| {
                 match stretch.activity {
                     Activity::Waiting => {
                         waits += 1;
-                        open += usize::from(next.is_none());
-                        if from < to {
-                            changes.extend([(from, 1), (to, -1)]);
-                        }
+                        let edge = if next.is_none() {
+                            Edge::LastSeen
+                        } else {
+                            Edge::Left
+                        };
+                        changes.extend([(from, Edge::Began), (to, edge)]);
                     }
                     Activity::Suspended => {}
-                    _ => continue,
+                    _ => return,
                 }
                 rows.push(Pause {
-                    index,
+                    source,
                     stretch,
                     duration: to - from,
                     end: match next {
-                        None => End::Open,
-                        Some(activity) => End::Observed {
+                        None if !source.ended() => End::Open,
+                        other => End::Observed {
                             ago: end - to,
-                            gap: activity == Activity::Unknown,
+                            gap: matches!(other, None | Some(Activity::Unknown)),
                         },
                     },
                 });
+            };
+        for (_, row) in view.selectable_agents() {
+            for stretch in timeline::stretches(&view.s.agents[row.index], end) {
+                add(Source::Live(row.index), stretch);
             }
         }
-        rows.sort_unstable_by_key(|row| (std::cmp::Reverse(row.duration), row.end, row.index));
+        for (i, session) in view.s.ended_sessions.iter().enumerate() {
+            if view.matches_ended(session) {
+                for stretch in timeline::ended_stretches(session, end) {
+                    add(Source::Ended(i), stretch);
+                }
+            }
+        }
+        rows.sort_unstable_by_key(|row| (std::cmp::Reverse(row.duration), row.end, row.source));
         Self {
             rows,
             waits,
-            waiting: Waiting::measure(changes, open, end),
+            waiting: Waiting::measure(changes, end),
         }
     }
 
@@ -371,12 +418,7 @@ impl List {
             return;
         }
         let width = panel_table_width(rect.width) as usize;
-        let table = Table::new(
-            width,
-            self.rows.iter().map(|row| &view.s.agents[row.index]),
-            !filter.is_empty(),
-            ctx,
-        );
+        let table = Table::new(width, &self.rows, view.s, !filter.is_empty(), ctx);
         let mut headers = Vec::with_capacity(2);
         if self.has_summary() {
             headers.push(self.waiting.summary(width, t));
@@ -446,8 +488,7 @@ impl List {
     #[cfg(test)]
     pub(super) fn whole(&self, view: &View<'_>, ctx: &ViewContext) -> Whole {
         const WIDTH: usize = 1_000;
-        let agents = self.rows.iter().map(|row| &view.s.agents[row.index]);
-        let table = Table::new(WIDTH, agents, false, ctx);
+        let table = Table::new(WIDTH, &self.rows, view.s, false, ctx);
         let cells = |row: &Pause| {
             let cell = |&(field, width)| row.cell(field, width, &table.folders, view, ctx);
             table.columns.iter().map(cell).collect()
@@ -610,9 +651,10 @@ struct Table {
 }
 
 impl Table {
-    fn new<'a>(
+    fn new(
         width: usize,
-        agents: impl Iterator<Item = &'a Agent>,
+        rows: &[Pause],
+        snapshot: &Snapshot,
         filtered: bool,
         ctx: &ViewContext,
     ) -> Self {
@@ -620,10 +662,23 @@ impl Table {
         // Add fields in order so none disappears as the window grows.
         let (mut app, mut pid) = (3, 0);
         let mut folders = Folders::default();
-        for agent in agents {
-            folders.add(agent, ctx);
-            app = app.max(agent.provider.label().len());
-            pid = pid.max(agent.owner.pid);
+        for row in rows {
+            let provider = match row.source {
+                Source::Live(i) => {
+                    let agent = &snapshot.agents[i];
+                    folders.add(agent, ctx);
+                    pid = pid.max(agent.owner.pid);
+                    agent.provider
+                }
+                Source::Ended(i) => {
+                    let session = &snapshot.ended_sessions[i];
+                    if let Some(path) = session.project.as_deref() {
+                        folders.add_folder(path, ctx);
+                    }
+                    session.provider
+                }
+            };
+            app = app.max(provider.label().len());
         }
         let time = if width < 40 { 5 } else { 6 };
         let mut free = width.saturating_sub(time + 1 + 4 + 3);
@@ -720,8 +775,21 @@ impl Pause {
         ctx: &ViewContext,
     ) -> Vec<Seg> {
         let t = ctx.theme;
-        let agent = &view.s.agents[self.index];
-        let provider = t.provider_detail(agent.provider);
+        let (name, prefix, provider, agent) = match self.source {
+            Source::Live(i) => {
+                let a = &view.s.agents[i];
+                (
+                    &a.name,
+                    if view.is_root[i] { "" } else { "↳ " },
+                    a.provider,
+                    Some(a),
+                )
+            }
+            Source::Ended(i) => {
+                let s = &view.s.ended_sessions[i];
+                (&s.name, "▼ ", s.provider, None)
+            }
+        };
         let kind = Shown::from(self.stretch.activity);
         let cell = match field {
             Field::Time => seg(timeline::elapsed(self.duration, width), t.bold(kind.role())),
@@ -744,23 +812,35 @@ impl Pause {
                     seg(format!("{when}{ago}"), t.s(Role::Subtle))
                 }
             },
-            Field::Agent => {
-                let name = clean(agent.name.trim());
-                let prefix = if view.is_root[self.index] { "" } else { "↳ " };
-                seg(format!("{prefix}{name}"), t.s(Role::Text))
-            }
-            Field::Now => {
-                let current = Shown::of(agent, view.s.captured_at_ms);
-                seg(current.label(), t.s(current.role()))
-            }
-            Field::App => seg(agent.provider.label(), t.s(provider)),
-            Field::Host => seg(agent.owner.pid.to_string(), t.s(Role::Subtle)),
-            Field::Project => {
-                let styles = [Role::Soft, Role::Purple].map(|role| t.s(role));
-                match folders.segs(agent, width, ctx, styles) {
-                    Some(segs) => return segs,
-                    None => seg("—", t.s(Role::Soft)),
+            Field::Agent => seg(format!("{prefix}{}", clean(name.trim())), t.s(Role::Text)),
+            Field::Now => match agent {
+                Some(agent) => {
+                    let current = Shown::of(agent, view.s.captured_at_ms);
+                    seg(current.label(), t.s(current.role()))
                 }
+                None => seg("ended", t.s(Role::Dim)),
+            },
+            Field::App => seg(provider.label(), t.s(t.provider_detail(provider))),
+            Field::Host => match agent {
+                Some(agent) => seg(agent.owner.pid.to_string(), t.s(Role::Subtle)),
+                None => seg("—", t.s(Role::Soft)),
+            },
+            Field::Project => {
+                let style = t.s(Role::Soft);
+                match self.source {
+                    Source::Live(i) => {
+                        let styles = [style, t.s(Role::Purple)];
+                        if let Some(segs) = folders.segs(&view.s.agents[i], width, ctx, styles) {
+                            return segs;
+                        }
+                    }
+                    Source::Ended(i) => {
+                        if let Some(path) = view.s.ended_sessions[i].project.as_deref() {
+                            return vec![seg(folders.folder(path, width, ctx), style)];
+                        }
+                    }
+                }
+                seg("—", style)
             }
         };
         vec![cell]

@@ -96,11 +96,14 @@ for (const at of CELLS.cases) {
     assert.deepEqual((said?.rows ?? []).map(({ cells }) => cells.map(whole)), expected.rows);
   });
 
-  test(`each line of TIMELINE and PAUSES leads to a row that can be chosen: ${at.name}`, () => {
+  test(`each live line of TIMELINE and PAUSES leads to a row that can be chosen: ${at.name}`, () => {
     const { pane, setup } = paneOf(at);
     const found = pane.rows.flatMap((row) => (row.kind === "agent" && row.found ? [row.row_id] : []));
     assert.deepEqual((timelinePane(pane.table)?.lines ?? []).flatMap(({ row_id }) => row_id ?? []), found);
-    for (const { row_id } of pausesPane(pane.table, setup)?.rows ?? []) assert.ok(found.includes(row_id), row_id);
+    for (const { row_id, cells } of pausesPane(pane.table, setup)?.rows ?? []) {
+      if (cells[4]?.[0]?.[0] === "ended") assert.equal(row_id, null);
+      else assert.ok(row_id !== null && found.includes(row_id), row_id ?? "missing session link");
+    }
   });
 
   test(`PROJECTS and RESOURCES say what the terminal's say: ${at.name}`, () => {
@@ -150,6 +153,25 @@ test("TIMELINE spells out brief work and waits for screen readers", () => {
   const row = lines.find(({ strip, worked, waited }) => strip && worked[0] === "<1s" && waited[0] === "<1s");
   assert.match(row?.strip?.spoken ?? "", /working less than one second/);
   assert.match(row?.strip?.spoken ?? "", /waiting less than one second/);
+});
+
+test("ended PAUSES keep the last sighting in the peak and filter by the fields still known", () => {
+  const { snapshot, setup } = paneOf(CELLS.cases[0]);
+  const end = snapshot.captured_at_ms;
+  const last = end - 60_000;
+  const ended = snapshot.ended_sessions.map((session, i) => ({
+    ...session, name: i === 0 ? "Archive" : "Copy", project: "/work/report", worktree_of: "/src/calendar",
+    last_seen_ms: last, timeline: [{ activity: "waiting", since_ms: last }],
+  }));
+  assert.equal(ended.length, 2);
+  const closed = { ...snapshot, agents: [], ended_sessions: ended };
+  const show = (filter = "") => pausesPane(agentsPane(closed, setup, end, false, undefined, filter).table, setup);
+  const all = show();
+  assert.deepEqual(all?.minutes, [...Array(59).fill(0), 2]);
+  assert.match(all?.head.map(([text]) => text).join("") ?? "", /waiting 0s · two or more at once 0s · peak 2/);
+  const one = show("archiVE report Calendar ended");
+  assert.deepEqual(one?.rows.map(({ row_id, cells }) => [row_id, cells.slice(0, 5).map((parts) => parts.map(([text]) => text).join(""))]), [[null, ["0s", "◆ waiting", "1m?", "▼ Archive", "ended"]]]);
+  assert.equal(show("archive missing"), null);
 });
 
 test("PAUSES finds simultaneous waits at the edges of a minute and at the scan", () => {
