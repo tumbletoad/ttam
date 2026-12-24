@@ -926,7 +926,10 @@ termination.
 
 ### In the live view
 
-`x` on a selected row opens a dialog with the same facts, and `X` one for SIGKILL. Only `y`
+When the latest snapshot has no End action, DETAILS says **cannot end** beside the PID.
+The compact card keeps the warning ahead of the reason when only one fits.
+Press `x` on a selected row in AGENTS to check again. TTAM shows why it refuses or opens
+a dialog with the same facts as `ttam kill`. On Unix, `X` asks for SIGKILL. Only `y`
 confirms, and only after the dialog has been on screen for 300 ms. Resizing the window restarts
 that time once the whole dialog fits again. A `y` that arrives sooner, such as from a paste,
 cancels. Every other key cancels, and no key reaches the dashboard meanwhile. A window too
@@ -936,10 +939,13 @@ end or changes what the dialog showed, TTAM cancels. The result shows in the foo
 
 ### In the browser view
 
-DETAILS of the chosen session ends with **End session…**, and on Linux **Force end…**. A row
-TTAM refuses gets the reason above DETAILS and no dialog. Otherwise a dialog shows the same facts,
-with the focus on Cancel. The confirm button appears once the dialog has been visible for 300 ms,
-and takes only a press or key that began on it; no letter key confirms.
+When the current session offers End, DETAILS ends with **End session…** and, on Linux
+and macOS, **Force end…**. These buttons stay available if the snapshot ages while the next
+pass runs. Otherwise **Check if TTAM can end it…** checks the server's
+latest snapshot. If TTAM refuses, it gives the reason above DETAILS. If it can proceed,
+a dialog shows the same facts, with the focus on Cancel. The confirm button appears once the
+dialog has been visible for 300 ms and takes only a press or key that began on it. No letter
+key confirms.
 
 On confirm, `ttam web` waits for a new snapshot, acts only if it still shows what the dialog
 showed, and checks the PID and creation time again. The result shows above DETAILS, and the
@@ -971,7 +977,8 @@ does nothing.
 - a row whose liveness is only reported, whose process identity, type or arguments are unknown,
   whose parent is not observed or could not be checked this cycle, or whose provider has a home
   that could not be looked at this cycle;
-- this monitor or one of its ancestors, such as the agent whose shell runs `ttam`;
+- PID 0 or 1, a PID above 2,147,483,647, this monitor or one of its ancestors, such as the agent
+  whose shell runs `ttam`;
 - a PID that is not a detected agent session, such as a helper;
 - a session with no prompt seen.
 

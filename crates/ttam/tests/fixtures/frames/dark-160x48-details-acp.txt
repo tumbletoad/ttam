@@ -38,11 +38,11 @@
  ╭ DETAILS · Port the tile cache to Rust ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                             ACTIVITY                                             RESOURCES AND USAGE                              │ 
  │ liveness  verified · exact live process identity     state     working for 4m                             cpu/mem   4.6% · 270M                            │ 
- │ pid       8810                                       source    agy's newest step is running               context   96k · window unknown · agy transcript… │ 
+ │ pid       8810 · cannot end                          source    agy's newest step is running               context   96k · window unknown · agy transcript… │ 
  │ session   4e588f64…                                  last      12s ago · run_command                      window    unknown · no measured or documented c… │ 
  │ version   —                                          model     gemini-4-pro                               output    +4.3k since TTAM started               │ 
  │ surface   T3 Code · agy acp server started by "t…    effort    —                                          note      When its process took up this session… │ 
  │ uptime    —                                          project   ~/Projects/atlas                           note      Synthetic demo row.                    │ 
  │ evidence  open conversation database and exact p…    branch    rust-tile-cache                                                                             │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-   q  quit   ↑↓  select   w  waiting   /  filter   Esc  clear   Enter  open   x  kill   p e h c  panes   E  events   s  settings   ?  help            C 2 gaps  
+   q  quit   ↑↓  select   w  waiting   /  filter   Esc  clear   Enter  open   x  check kill   p e h c  panes   E  events   s  settings   ?  help      C 2 gaps  

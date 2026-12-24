@@ -268,18 +268,27 @@ fn details_keeps_the_new_field_after_scrolling_and_resizing() {
     let s = demo();
     let mut state = UiState::new();
     state.filter = "codex".into();
+    let top = |state: &mut UiState, w| lines(&render(&s, state, w, 8))[2].clone();
     for code in [
         KeyCode::Home,
         KeyCode::Enter,
         KeyCode::PageDown,
         KeyCode::PageDown,
-        KeyCode::Right,
-        KeyCode::Down,
     ] {
         key(&mut state, &s, code);
         render(&s, &mut state, 40, 8);
     }
-    let top = |state: &mut UiState, w| lines(&render(&s, state, w, 8))[2].clone();
+    // A shared host can take more lines than a PID alone.
+    for _ in 0..10 {
+        if top(&mut state, 40).contains("version") {
+            break;
+        }
+        key(&mut state, &s, KeyCode::Down);
+    }
+    assert!(top(&mut state, 40).contains("version"));
+    key(&mut state, &s, KeyCode::Right);
+    assert!(top(&mut state, 40).contains("version"));
+    key(&mut state, &s, KeyCode::Down);
     assert!(top(&mut state, 40).contains("surface"));
     assert!(top(&mut state, 80).contains("surface"));
     key(&mut state, &s, KeyCode::Right);
@@ -339,7 +348,7 @@ fn details_script_shows_identity_activity_and_resources() {
             .session_id,
     );
     for part in [
-        "7700 · host shared by 3 threads",
+        "7700 · shared by 3 threads · cannot end",
         session.as_str(),
         "0.167.0",
         "surface   CLI",

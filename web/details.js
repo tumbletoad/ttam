@@ -15,6 +15,9 @@ import { lastHour } from "./timeline.js";
 /** @param {ReadonlyMap<string, number>} roots @param {import("./wire.js").ProcessKey} key */
 const threadsOf = (roots, key) => roots.get(`${key.pid}:${key.started}`) ?? 0;
 
+/** @param {Agent} agent */
+export const offersEnd = (agent) => agent.actions.includes("end");
+
 /** A session ID cut to eight cells. @param {string} id */
 function sessionShort(id) {
   const text = clean(trim(id));
@@ -51,9 +54,9 @@ export function detailSections(table, index, setup, atMs) {
     owned.kind === "own"
       ? String(agent.owner.pid)
       : owned.kind === "hosted"
-        ? `${owned.host.pid} · host shared by ${plural(threads, "thread", "threads")}`
-        : `${agent.owner.pid} · inside the parent process`;
-  identity.push(["pid", pid, "text"]);
+        ? `${owned.host.pid} · shared by ${plural(threads, "thread", "threads")}`
+        : `${agent.owner.pid} · in parent process`;
+  identity.push(["pid", offersEnd(agent) ? pid : `${pid} · cannot end`, "text"]);
   identity.push(["session", sessionShort(agent.conversation.session_id), "text"]);
   identity.push(["version", agent.version === null ? "—" : clean(agent.version), "text"]);
   const surface = surfaceText(agent.surface) ?? "—";

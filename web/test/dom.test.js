@@ -123,7 +123,7 @@ class Element {
   }
 }
 
-const PLACES = ["barLeft", "barRight", "agents", "pane", "planPane", "plan", "detailsPane", "detailsTitle", "details", "eventsPane", "eventsTitle", "events", "timelinePane", "timelineTitle", "timeline", "timelineLegend", "pausesPane", "pausesTitle", "pausesHead", "pauses", "projectsPane", "projectsTitle", "projectsHead", "projects", "resourcesPane", "resourcesTitle", "resourcesHead", "resources", "helpersPane", "helpersTitle", "helpers", "coveragePane", "coverageTitle", "coverage", "helpPane", "helpTitle", "help"];
+const PLACES = ["barLeft", "barRight", "agents", "pane", "planPane", "plan", "detailsPane", "detailsTitle", "details", "endActions", "endOpen", "endForce", "eventsPane", "eventsTitle", "events", "timelinePane", "timelineTitle", "timeline", "timelineLegend", "pausesPane", "pausesTitle", "pausesHead", "pauses", "projectsPane", "projectsTitle", "projectsHead", "projects", "resourcesPane", "resourcesTitle", "resourcesHead", "resources", "helpersPane", "helpersTitle", "helpers", "coveragePane", "coverageTitle", "coverage", "helpPane", "helpTitle", "help"];
 
 /** A page of the demo, each snapshot changed by `change`. @param {(snapshot: any) => void} [change] */
 function page(change = () => {}) {
@@ -567,10 +567,40 @@ test("a chosen row is marked, Tab lands on it, and DETAILS shows it until it is 
     ["IDENTITY", "ACTIVITY", "RESOURCES AND USAGE", "LAST HOUR"],
   );
   const pid = at.details.children[0]?.children[1]?.children.find((field) => field.children[0]?.textContent === "pid");
-  assert.equal(pid?.children[1]?.textContent, "7700 · host shared by 3 threads");
+  assert.equal(pid?.children[1]?.textContent, "7700 · shared by 3 threads · cannot end");
   show(START_MS, 1, { focus: "codex-work-bluetooth", chosen: null });
   assert.equal(at.detailsPane.hidden, true);
   assert.equal(byRowId(at.agents).get("codex-work-bluetooth")?.dataset["chosen"], undefined);
+});
+
+test("when Force goes away, focus follows it to the remaining check only if Force had focus", () => {
+  const { dom, at, log, setup } = page();
+  const chosen = { focus: "claude-ttam-ui", chosen: "claude-ttam-ui" };
+  const show = (eligible = true, graceful = true) => {
+    const body = JSON.parse(snapshotBody({ captured_at_ms: START_MS }));
+    const agent = body.snapshot.agents.find((/** @type {any} */ a) => a.row_id === chosen.chosen);
+    agent.actions = eligible ? ["end"] : [];
+    const line = readSnapshotAnswer(JSON.stringify(body));
+    assert.ok(line.ok);
+    const text = present({ state: "live", actions: true, line: line.value, setup: { ...setup, graceful }, now_ms: START_MS }, () => 0, chosen);
+    dom.render(text, chosen);
+  };
+  show();
+  assert.equal(at.endActions.hidden, false);
+  assert.equal(at.endOpen.textContent, "End session…");
+  assert.equal(at.endForce.hidden, false);
+  at.endForce.focus();
+  show(false);
+  assert.equal(at.endOpen.textContent, "Check if TTAM can end it…");
+  assert.equal(at.endForce.hidden, true);
+  assert.ok(log.focused === at.endOpen);
+  show();
+  at.detailsTitle.focus();
+  show(false);
+  assert.ok(log.focused === at.detailsTitle);
+  show(true, false);
+  assert.equal(at.endOpen.textContent, "End session…");
+  assert.equal(at.endForce.hidden, true);
 });
 
 /** Each PLAN block's lines as they show, without what only a screen reader says. @param {Element} plan */

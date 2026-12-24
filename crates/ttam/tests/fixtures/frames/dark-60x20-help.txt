@@ -16,5 +16,5 @@
  │ PgUp PgDn    move one page                             │ 
  │ Home End     first or last session                     │ 
  │ w            next session shown waiting, else failed,  │ 
- ╰──────────────────────────────────────── 1–16 of 143 ↓ ─╯ 
+ ╰──────────────────────────────────────── 1–16 of 142 ↓ ─╯ 
    ↑↓  scroll   any key  close   q  quit          ◐ 2 gaps  

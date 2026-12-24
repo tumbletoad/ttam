@@ -35,7 +35,7 @@
  ╭ DETAILS · Debug Bluetooth pairing ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                                          ACTIVITY                                                          RESOURCES AND USAGE                                            │ 
  │ liveness  verified · exact live process identity                  state     idle for 3h57                                           cpu/mem   host 7700 · 1.2% · 340M · counted once for 3 threads │ 
- │ pid       7700 · host shared by 3 threads                         source    rollout turn events                                     context   50k of 400k (12%) · rollout token_count last_token_… │ 
+ │ pid       7700 · shared by 3 threads · cannot end                 source    rollout turn events                                     context   50k of 400k (12%) · rollout token_count last_token_… │ 
  │ session   31b8e9f4…                                               last      3h57 ago · shell                                        window    400k · Codex token_count.info.model_context_window…  │ 
  │ version   0.167.0                                                 model     gpt-6.1-sol                                             output    +5.1k since TTAM started                             │ 
  │ surface   CLI · Codex thread row originator "codex-tui"           effort    xhigh                                                   stored    450k tokens · historical total, not context          │ 
@@ -47,4 +47,4 @@
  │   7m  ▲  Codex · gpt-6.1-sol·med · Release checklist started                                                                                                                                       │ 
  │   9m  ▼  Antigravity · Draft the tile format notes ended                                                                                                                                           │ 
  ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── E all events ─╯ 
-   q  quit    ↑↓  select    w  waiting    /  filter    Esc  clear    Enter  open    x  kill    p e h c  panes    E  events    s  settings    ?  help                    C 2 coverage gaps · scan 38 ms  
+   q  quit    ↑↓  select    w  waiting    /  filter    Esc  clear    Enter  open    x  check kill    p e h c  panes    E  events    s  settings    ?  help              C 2 coverage gaps · scan 38 ms  

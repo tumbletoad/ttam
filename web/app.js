@@ -25,6 +25,10 @@ const captured = element("captured");
 const notice = element("notice");
 const agents = element("agents");
 const pane = element("agents-pane");
+/** @param {string} id */
+const button = (id) => /** @type {HTMLButtonElement} */ (element(id));
+const endOpen = button("end-open");
+const endForce = button("end-force");
 const draw = createDom(document, {
   barLeft: element("bar-left"),
   barRight: element("bar-right"),
@@ -35,6 +39,9 @@ const draw = createDom(document, {
   detailsPane: element("details-pane"),
   detailsTitle: element("details-heading"),
   details: element("details"),
+  endActions: element("end-actions"),
+  endOpen,
+  endForce,
   eventsPane: element("events-pane"),
   eventsTitle: element("events-heading"),
   events: element("events"),
@@ -70,11 +77,6 @@ function write(node, text) {
   if (node.textContent !== text) node.textContent = text;
 }
 
-/** @param {string} id */
-const button = (id) => /** @type {HTMLButtonElement} */ (element(id));
-const endActions = element("end-actions");
-const endOpen = button("end-open");
-const endForce = button("end-force");
 const endMessage = element("end-message");
 const dialog = /** @type {HTMLDialogElement} */ (element("end-dialog"));
 const endHeading = element("end-heading");
@@ -82,7 +84,6 @@ const endNote = element("end-note");
 const endFacts = element("end-facts");
 const endCancel = button("end-cancel");
 const endWait = element("end-wait");
-endOpen.textContent = end.LABELS.end;
 endForce.textContent = end.LABELS.force;
 endCancel.textContent = end.LABELS.cancel;
 
@@ -139,8 +140,6 @@ function render() {
   const listed = buttonsOf(list);
   const seen = (row !== null || list !== null) && inView();
   draw.render(text, selection, open);
-  endActions.hidden = !view.actions || text.details === null;
-  endForce.hidden = view.setup === null || !view.setup.graceful;
   const snapshot = view.line?.snapshot;
   act(view.actions ? end.rows(ending, snapshot?.agents.map((agent) => agent.row_id) ?? [], snapshot?.homes ?? []) : end.withdrawn(ending));
   performance.measure("render", { start: began });
@@ -449,6 +448,7 @@ function act(step) {
   if (step.dialog === "close") {
     if (dialog.open) dialog.close();
     if (opener.checkVisibility()) opener.focus();
+    else if (opener === endForce && endOpen.checkVisibility()) endOpen.focus();
   }
   const dwell = step.dwell;
   if (dwell !== undefined) setTimeout(() => act(end.dwelt(ending, dwell)), end.DWELL_MS);

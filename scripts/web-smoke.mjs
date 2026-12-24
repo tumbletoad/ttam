@@ -1532,7 +1532,7 @@ async function endSession(cdp, origin, link, dir) {
       if ((await evaluate(tab, `document.querySelector('[data-row-id="${row}"]')?.dataset.chosen ?? null`)) !== "") await click(tab, `[data-row-id="${row}"]`);
       await evaluate(tab, `document.getElementById("end-actions").scrollIntoView({ block: "nearest" })`);
     };
-    /** Presses "End session…" for the chosen row: "dialog", or the message it shows instead. */
+    /** Checks the chosen row. Returns "dialog" or the message it shows instead. */
     const open = async () => {
       await evaluate(tab, `document.getElementById("end-message").textContent = ""`);
       await click(tab, "#end-open");
@@ -1544,11 +1544,16 @@ async function endSession(cdp, origin, link, dir) {
     for (const row of rows) {
       if (endable !== null && refused !== null) break;
       await choose(row);
+      const [label, forceHidden, unavailable] = await evaluate(tab, `[document.getElementById("end-open").textContent, document.getElementById("end-force").hidden, document.getElementById("details").textContent.includes(" · cannot end")]`);
       const what = await open();
       if (what === "dialog") {
+        check(label === "End session…" && !unavailable, `DETAILS offers End for ${row}`);
         endable ??= row;
         await press(tab, "Escape");
-      } else refused ??= { row, what, dialog: await evaluate(tab, DIALOG_OPEN) };
+      } else {
+        check(label === "Check if TTAM can end it…" && forceHidden && unavailable, `DETAILS offers a check, never Force, for ${row}`);
+        refused ??= { row, what, dialog: await evaluate(tab, DIALOG_OPEN) };
+      }
     }
     check(refused !== null && refused.what.startsWith("cannot kill: ") && refused.dialog === false, `a row the terminal refuses says why and opens no dialog (${refused?.row}: ${refused?.what})`);
     check(endable !== null, `the demo has a row the dialog opens for (${endable})`);
