@@ -217,18 +217,18 @@ fn a_pass_counts_what_a_session_wrote_since_the_one_before() {
     let mut collector = Collector::new(synthetic_settings(vec![home.clone()]), Admission::Queued);
     let cli = FakeCli::start(Some(&home));
     cli.register(&home, S);
-    let reply = |id: &str, tokens: u64| {
+    let reply = |id: &str, at: u64, tokens: u64| {
         let usage = serde_json::json!({"input_tokens": 1, "output_tokens": tokens});
         let message =
             serde_json::json!({"id": id, "model": "synthetic", "content": [], "usage": usage});
-        let record =
-            serde_json::json!({"type": "assistant", "timestamp": now_ms(), "message": message});
+        let record = serde_json::json!({"type": "assistant", "timestamp": at, "message": message});
         format!("{record}\n")
     };
-    let first = reply("one", 100);
+    let now = now_ms();
+    let first = reply("one", now - 1000, 100);
     transcript(&home, S, &first);
     pass(&mut collector, &[&cli]);
-    transcript(&home, S, &(first + &reply("two", 7)));
+    transcript(&home, S, &(first + &reply("two", now, 7)));
     let snapshot = pass(&mut collector, &[&cli]);
     assert_eq!(snapshot.agents[0].usage.output_last_hour, Some(7));
 }
@@ -1092,7 +1092,8 @@ fn a_stopped_pass_starts_no_usage_query() {
     assert!(pass(), "a pass that runs to its end attempts the query");
 }
 
-/// Counts its passes, and `stop` ends the collector during each of them.
+/// Counts its passes, and decides on every process it is asked about. `stop`
+/// ends the collector during each pass.
 struct Counted {
     passes: Arc<std::sync::atomic::AtomicUsize>,
     stop: bool,
@@ -1111,15 +1112,17 @@ impl Sessions for Counted {
         Vec::new()
     }
 
-    fn unowned(&self, _: &ProcessInfo, _: &[Home], _: &[Home], _: &mut Looks) -> Option<Verdict> {
-        None
+    fn unowned(&self, p: &ProcessInfo, _: &[Home], _: &[Home], _: &mut Looks) -> Option<Verdict> {
+        let verdict = Verdict::new(Provider::Codex, "process", VerdictStatus::Rejected, "by");
+        Some(verdict.process(p.key))
     }
 
     fn forget(&mut self, _: &std::path::Path) {}
 }
 
 #[test]
-fn a_stopped_pass_reads_no_further_provider() {
+fn a_stopped_pass_reads_no_further_provider_and_decides_on_no_process() {
+    let codex = codex_in(None);
     for (stopping, read) in [(Some(Provider::Codex), 2), (None, Provider::ALL.len())] {
         let passes = Arc::default();
         let mut collector = Collector::new(synthetic_settings(Vec::new()), Admission::Queued);
@@ -1129,12 +1132,9 @@ fn a_stopped_pass_reads_no_further_provider() {
                 stop: stopping == Some(provider),
             }) as Box<dyn Sessions>
         });
-        collector.collect_from(
-            ProcessSnapshot::default(),
-            Instant::now(),
-            UsageMode::Cached,
-        );
+        let (_, verdicts) = decisions_about(&mut collector, vec![codex.clone()], codex.key);
         assert_eq!(passes.load(Ordering::Relaxed), read, "{stopping:?}");
+        assert_eq!(verdicts.is_empty(), stopping.is_some(), "{verdicts:?}");
     }
 }
 
