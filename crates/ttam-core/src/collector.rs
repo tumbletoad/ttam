@@ -627,12 +627,13 @@ fn ancestors<'a>(
 }
 
 /// Move what each row that ended wrote to the nearest row above it that
-/// `stays`, or to the topmost, which can be parked. A subagent that comes
-/// back counts from then on.
+/// `stays`, or to the topmost, which can be parked. The topmost ends as a
+/// root row, also where its parent ended in a pass that could not tell of
+/// it. A subagent that comes back counts from then on.
 fn hand_on(rows: &mut HashMap<String, Seen>, stays: impl Fn(&str, &Seen) -> bool) {
     let ended = rows.iter().filter(|(id, seen)| !stays(id, seen));
-    let heirs: Vec<(String, String)> = ended
-        .filter_map(|(id, _)| {
+    let heirs: Vec<(String, Option<String>)> = ended
+        .map(|(id, _)| {
             let mut heir = None;
             for (above, seen) in ancestors(rows, id) {
                 heir = Some(above.to_owned());
@@ -640,15 +641,20 @@ fn hand_on(rows: &mut HashMap<String, Seen>, stays: impl Fn(&str, &Seen) -> bool
                     break;
                 }
             }
-            Some((id.clone(), heir?))
+            (id.clone(), heir)
         })
         .collect();
     for (id, heir) in heirs {
-        let output = rows
-            .get_mut(&id)
-            .map(|seen| std::mem::take(&mut seen.output));
-        if let Some((output, seen)) = output.zip(rows.get_mut(&heir)) {
-            seen.output.absorb(&output);
+        let Some(seen) = rows.get_mut(&id) else {
+            continue;
+        };
+        let Some(heir) = heir else {
+            seen.parent = None;
+            continue;
+        };
+        let output = std::mem::take(&mut seen.output);
+        if let Some(above) = rows.get_mut(&heir) {
+            above.output.absorb(&output);
         }
     }
 }
@@ -4775,6 +4781,59 @@ mod tests {
             ] {
                 assert_eq!(told[&minute], (open, ended), "{minute}, {writes}");
             }
+        }
+    }
+
+    /// The pass in which the session ends cannot tell of its subagent. What
+    /// that wrote is told once: by the session if it comes back before the
+    /// subagent ends, and else by the subagent itself.
+    #[test]
+    fn a_subagent_that_ends_after_its_session_tells_what_it_wrote() {
+        use crate::kill::test_support::{NOW, row};
+        let session = || row("a", "a", 30, None, RowKind::Session);
+        let subagent = || row("b", "b", 30, Some("a"), RowKind::Subagent);
+        let written = |tokens| {
+            let mut written = Written::default();
+            written.add(Some(NOW + 60_000), tokens);
+            written
+        };
+        let both = HashMap::from([("a".into(), written(5)), ("b".into(), written(40))]);
+        let own = |id: &str, tokens| (id.to_owned(), Some(tokens));
+        for (back, open, ended) in [
+            (false, vec![], vec![own("a", 5), own("b", 40)]),
+            (true, vec![own("a", 45)], vec![]),
+        ] {
+            let mut history = History::default();
+            let mut told = Vec::new();
+            for (minute, agents, holds) in [
+                (0, vec![session(), subagent()], false),
+                (1, vec![session(), subagent()], false),
+                (2, vec![], true),
+                (3, back.then(session).into_iter().collect(), true),
+                (4, back.then(session).into_iter().collect(), false),
+            ] {
+                let mut snapshot = Snapshot::empty();
+                snapshot.captured_at_ms = NOW + minute * 60_000;
+                snapshot.agents = agents;
+                let held = Held {
+                    rows: holds.then(|| "b".to_owned()).into_iter().collect(),
+                    ..Held::default()
+                };
+                let written = match minute {
+                    0 => &HashMap::from([("a".into(), written(0)), ("b".into(), written(0))]),
+                    1 => &both,
+                    _ => &HashMap::new(),
+                };
+                history.record(&mut snapshot, written, false, &held, &Paused::default());
+                let rows = snapshot.agents.into_iter();
+                let rows = rows.map(|row| (row.id, row.usage.output_last_hour));
+                let past = snapshot.ended_sessions.into_iter();
+                let mut past: Vec<_> = past.map(|p| (p.row_id, p.output_last_hour)).collect();
+                past.sort();
+                told.push((rows.collect::<Vec<_>>(), past));
+            }
+            assert_eq!(told[2], (vec![], vec![own("a", 5)]), "{back}");
+            assert_eq!(told[4], (open, ended), "{back}");
         }
     }
 
