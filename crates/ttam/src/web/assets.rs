@@ -72,6 +72,7 @@ pub(crate) const FILES: &[Asset] = &[
     asset!("cards.js"),
     asset!("timeline.js"),
     asset!("pauses.js"),
+    asset!("projects.js"),
     asset!("resources.js"),
     asset!("help.js"),
     asset!("end.js"),

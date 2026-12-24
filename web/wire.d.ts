@@ -17,6 +17,8 @@ export type Snapshot = {
   readonly homes: readonly Home[];
   /** Agent rows. Order is not significant. */
   readonly agents: readonly Agent[];
+  /** Rows that ended with no row above them, and that this TTAM process last read within the hour, the one read last first. */
+  readonly ended_sessions: readonly EndedSession[];
   /** Provider processes that own no row, among them the processes of sessions that have not started a prompt yet, and each T3 Code process with threads that wait for their delegates. */
   readonly helpers: readonly Helper[];
   /** CPU and memory, exactly once per process that owns rows. */
@@ -162,6 +164,24 @@ export type Agent = {
   readonly started_at_ms: NullableSafeUInt;
   readonly usage: Usage;
   readonly notes: readonly string[];
+};
+
+/** A row that ended with no row above it. Its last hour adds to those of the rows of agents whose parent_row_id is null. */
+export type EndedSession = {
+  /** The row it had. No row of agents has it. */
+  readonly row_id: string;
+  readonly provider: Provider;
+  readonly home_id: string;
+  readonly name: string;
+  readonly project: NullableString;
+  readonly worktree_of: NullableString;
+  /** When a collection last read it. Its last stretch lasts until then. */
+  readonly last_seen_ms: SafeUInt;
+  /** As the row's. */
+  readonly timeline: readonly Stretch[];
+  /** As the row's, with its subagents. */
+  readonly output_last_hour: NullableSafeUInt;
+  readonly output_counted_since_ms: NullableSafeUInt;
 };
 
 export type Helper = {
@@ -474,6 +494,7 @@ export interface Wire {
   Conversation: Conversation;
   Usage: Usage;
   Agent: Agent;
+  EndedSession: EndedSession;
   Helper: Helper;
   ResourceUsage: ResourceUsage;
   Diagnostic: Diagnostic;
