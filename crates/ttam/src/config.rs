@@ -730,7 +730,14 @@ pub fn edit_config_text(
             }
         }
     }
-    let text = doc.to_string();
+    // toml_edit ends every line with `\n`. The file's first line says how it ends its own.
+    let windows = text
+        .split_once('\n')
+        .is_some_and(|(first, _)| first.ends_with('\r'));
+    let mut text = doc.to_string();
+    if windows {
+        text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
     let values = FileSettings::parse(&text)?;
     Ok((text, values))
 }
@@ -1387,6 +1394,31 @@ homes = { work = '~/.codex-synthetic' }
             COMMENTED
         );
         assert_eq!(edit_config_text("", "layout.order", None).unwrap().0, "");
+    }
+
+    #[test]
+    fn a_file_with_windows_line_ends_keeps_them() {
+        use SettingValue::*;
+        let windows = |text: &str| text.replace('\n', "\r\n");
+        let order = ["plan", "agents", "events", "details", "coverage", "helpers"];
+        for (key, value) in [
+            ("theme", Some(Text("dark".into()))),
+            (
+                "layout.priority",
+                Some(List(order.map(String::from).to_vec())),
+            ),
+            ("usage.live", Some(Bool(false))),
+            ("layout.priority", None),
+            // Not in the file.
+            ("claude.binary", None),
+        ] {
+            let edit = |text: &str| edit_config_text(text, key, value.as_ref()).unwrap().0;
+            assert_eq!(
+                edit(&windows(COMMENTED)),
+                windows(&edit(COMMENTED)),
+                "{key}"
+            );
+        }
     }
 
     #[test]
