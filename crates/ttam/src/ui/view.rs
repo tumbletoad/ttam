@@ -108,7 +108,7 @@ impl Shown {
     pub(super) fn pause(self) -> Option<[&'static str; 2]> {
         match self {
             Self::Waiting => Some(["wait", "waits"]),
-            Self::Failed => Some(["error", "errors"]),
+            Self::Failed => Some(["failed period", "failed periods"]),
             Self::Suspended => Some(["stop", "stops"]),
             _ => None,
         }

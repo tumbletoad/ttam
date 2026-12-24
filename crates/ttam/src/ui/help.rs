@@ -147,7 +147,7 @@ pub(super) fn help_entries(ctx: &ViewContext) -> Vec<HelpEntry> {
         Pair("h", "show or hide HELPERS, the helper processes".into()),
         Pair("c / C", "show or hide COVERAGE / read all notes, gaps first".into()),
         Pair("", "Toggles last for this session. [panes] and [layout] in the configuration file set the defaults, the order, which panes stay longest when space is short and the spacing. s edits them".into()),
-        Pair("E", "all events. ↑↓ picks one, Enter selects its session. Tab for waits, errors and stops in the last hour".into()),
+        Pair("E", "all events. ↑↓ picks one, Enter selects its session. Tab for waits, failed periods and stops in the last hour".into()),
         Pair(
             "u",
             if ctx.live_usage.any() {

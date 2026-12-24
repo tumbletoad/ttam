@@ -823,7 +823,7 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   assert.equal(at.pausesTitle.textContent, "PAUSES · the last hour");
   const chart = at.pausesHead.children.at(-1);
   const summary = at.pausesHead.children.slice(0, -1).map((part) => part.textContent).join("");
-  assert.equal(summary, "any session waiting 36m · two or more at once 14m · peak 2 · 4 waits, 1 error, 1 stop");
+  assert.equal(summary, "any session waiting 36m · two or more at once 14m · peak 2 · 4 waits, 1 failed period, 1 stop");
   assert.deepEqual(chart?.children.map((part) => part.textContent), ["−1h", "", "now"]);
   assert.equal(chart?.attributes["role"], "img");
   assert.match(chart?.attributes["aria-label"] ?? "", /peak of 2 occurred most recently in the last minute/);

@@ -695,7 +695,7 @@ mod tests {
         let paused = last_hour(did(&[(Waiting, 8), (Working, 3), (Waiting, 2)]));
         assert!(paused.contains("waited    7m · 2 waits · max 5m · open 2m"));
         let failed = last_hour(did(&[(Failed, 9), (Working, 6), (Failed, 4)]));
-        assert!(failed.contains("failed    7m · 2 errors · max 4m · open 4m"));
+        assert!(failed.contains("failed    7m · 2 failed periods · max 4m · open 4m"));
     }
 
     #[test]

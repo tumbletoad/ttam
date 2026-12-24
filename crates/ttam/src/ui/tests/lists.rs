@@ -383,7 +383,7 @@ fn ended_pauses_contribute_only_through_the_last_sighting() {
     let compact = panel.split_whitespace().collect::<Vec<_>>().join(" ");
     for part in [
         "any session waiting 40m · two or more at once 10m · peak 2",
-        "3 waits, 1 error, 1 stop",
+        "3 waits, 1 failed period, 1 stop",
         "25m ◆ waiting",
         "5m? ▼ Past",
         "10m ◆ waiting",
@@ -1444,9 +1444,12 @@ fn pauses_keep_the_tally_as_the_title_grows() {
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('E'));
     key(&mut state, &s, KeyCode::Tab);
-    for width in [42, 60, 100] {
+    for width in [50, 60, 100] {
         let frame = text(&render(&s, &mut state, width, 12));
-        assert!(frame.contains("4 waits, 1 error, 1 stop"), "{frame}");
+        assert!(
+            frame.contains("4 waits, 1 failed period, 1 stop"),
+            "{frame}"
+        );
     }
     s.agents.retain(|a| a.activity != Activity::Failed);
     for width in [31, 37, 38, 40, 42, 60, 100] {

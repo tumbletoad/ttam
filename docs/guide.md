@@ -241,9 +241,11 @@ In the terminal, select a session and press Enter, then End for **LAST HOUR**.
 Use Left and Right to compare sessions. If the section is taller than the window,
 scroll up to see the rest. On the browser page it is part of a chosen session's DETAILS.
 It lists how long the session spent in each state it showed, including short waits that
-do not fill a cell. For repeated waits, errors or stops it also shows the count, the
+do not fill a cell. For repeated waits, failed periods or stops it also shows the count, the
 longest one and the length of any still open.
-A wait seen again after a gap counts separately, as it does in `W`. **history** says how
+A wait seen again after a gap counts separately, as it does in `W`. A failed period is a time in
+`failed`, not an error: a question, a stop or a gap divides one, and a turn that fails again before
+the next collection does not. [EVENTS](#events) tells errors apart. **history** says how
 much of the hour the strip covers when it starts late. That includes time marked **unknown**.
 **wrote** gives the output count and its own time span, even in a narrow window.
 
@@ -393,7 +395,7 @@ an open confirmation takes the key.
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
 | `w` | select the next session shown waiting |
-| `W` | [waits, errors and stops](#timeline) in the last hour, including waits that overlap |
+| `W` | [waits, failed periods and stops](#timeline) in the last hour, including waits that overlap |
 | `Enter` | full details of the selected session |
 | `←` `→` | in full DETAILS, move to the previous or next matching session |
 | `/` | filter sessions by one or more words |

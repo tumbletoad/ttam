@@ -48,7 +48,7 @@ export const SHOWN = {
 /** @typedef {keyof typeof SHOWN} Shown */
 
 /** What one time in a state and several are called, where the session stands still in it until someone does something. @type {Readonly<Partial<Record<Shown, readonly [string, string]>>>} */
-export const PAUSE = { waiting: ["wait", "waits"], failed: ["error", "errors"], suspended: ["stop", "stops"] };
+export const PAUSE = { waiting: ["wait", "waits"], failed: ["failed period", "failed periods"], suspended: ["stop", "stops"] };
 
 /** The errors that end a turn, as the wire names them. @type {Readonly<Record<string, string>>} */
 const FAILURES = { usage_limit: "usage limit", rate_limit: "rate limit", server_error: "server error", sign_in: "sign-in refused" };

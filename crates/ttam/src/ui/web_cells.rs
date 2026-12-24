@@ -447,7 +447,8 @@ fn list_value(whole: resources::Whole, t: Theme) -> Value {
 
 /// Pauses of every kind: open and over, before the hour and at the scan, one
 /// that a gap ended, shorter than a second, several at once, and three alike
-/// in length and end; and a row whose hour TTAM knows nothing of.
+/// in length and end; a row whose hour TTAM knows nothing of and a session
+/// that ended.
 fn paused() -> Snapshot {
     use Activity::{Failed, Idle, Suspended, Unknown, Waiting, Working};
     use ttam_core::model::Stretch;
@@ -516,6 +517,15 @@ fn paused() -> Snapshot {
     s.agents[1].project = None;
     s.agents[2].worktree_of = Some(format!("{HOME}/Projects/api"));
     s.agents[2].branch = None;
+    s.agents[9].failure = Some(TurnFailure::UsageLimit);
+    s.agents[9].activity_since_ms = Some(NOW);
+    let past = &mut s.ended_sessions[0];
+    past.timeline = [(500_000, Failed), (300_000, Working), (200_000, Failed)]
+        .map(|(ago, activity)| Stretch {
+            activity,
+            since_ms: past.last_seen_ms - ago,
+        })
+        .into();
     s
 }
 
