@@ -704,13 +704,17 @@ export function createDom(doc, at) {
       const [sessions = [], ...totals] = text.total;
       children.push({
         key: "total",
-        said: JSON.stringify([text.total, text.minutes]),
+        said: JSON.stringify([text.total, text.work]),
         make: () => {
           const name = holding("th", "cell t-name", sessions);
           name.setAttribute("scope", "row");
           name.title = textOf(sessions);
           const strip = element("td", "cell t-strip");
-          if (text.minutes) strip.replaceChildren(minuteChart(text.minutes, "working"));
+          if (text.work) {
+            const { any, together, minutes } = text.work;
+            const elapsed = `At least one session worked for ${any}. Two or more worked at once for ${together}. `;
+            strip.replaceChildren(minuteChart(minutes, "working", elapsed.replaceAll("<1s", "less than one second")));
+          }
           return row("t-total", [name, strip, ...totalsOf("td", totals.length === 0 ? undefined : totals)]);
         },
       });
@@ -723,8 +727,8 @@ export function createDom(doc, at) {
     );
   }
 
-  /** @param {readonly number[]} minutes @param {"working" | "waiting"} state */
-  function minuteChart(minutes, state) {
+  /** @param {readonly number[]} minutes @param {"working" | "waiting"} state @param {string} [elapsed] */
+  function minuteChart(minutes, state, elapsed = "") {
     const working = state === "working";
     const peak = Math.max(...minutes);
     const ago = minutes.length - 1 - minutes.lastIndexOf(peak);
@@ -732,7 +736,7 @@ export function createDom(doc, at) {
     const bars = element("span", working ? "work-minutes" : "wait-minutes");
     const chart = working ? bars : element("span", "wait-chart");
     chart.setAttribute("role", "img");
-    chart.setAttribute("aria-label", `Most sessions ${state} at once in each minute of the hour. The peak of ${peak} occurred most recently ${last}.`);
+    chart.setAttribute("aria-label", `${elapsed}Most sessions ${state} at once in each minute of the hour. The peak of ${peak} occurred most recently ${last}.`);
     const color = working ? "r-green" : "r-yellow";
     bars.replaceChildren(...minutes.map((count, i) => {
       const bar = element("span", count ? color : "r-track");

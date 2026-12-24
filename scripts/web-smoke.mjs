@@ -1225,6 +1225,14 @@ async function changed(tab, dir) {
     }
   }
 
+  await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+  const ink = await evaluate(tab, `(() => {
+    const bar = getComputedStyle(document.querySelector("#timeline .work-minutes > .r-green"));
+    return bar.backgroundColor === bar.color && bar.backgroundColor !== "rgba(0, 0, 0, 0)";
+  })()`);
+  check(ink, "TIMELINE keeps the work bars visible in forced colors");
+  await tab.send("Emulation.setEmulatedMedia", { features: [] });
+
   // PAUSES says how long anyone waited while it is closed. Open, it cuts only
   // a name or a project, and a phone keeps the time, the end and the name.
   const pauses = `document.getElementById("pauses").checkVisibility()`;

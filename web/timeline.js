@@ -258,7 +258,7 @@ export function concurrent(intervals, end) {
 export function timelinePane(table, open = true) {
   const title = cardTitle("TIMELINE", `the last hour${table.filtered ? " · filtered" : ""}`);
   if (table.snapshot.agents.length === 0) return null;
-  if (!open) return { title, lines: [], total: [], legend: [], minutes: null };
+  if (!open) return { title, lines: [], total: [], legend: [], work: null };
   // What a pass read holds for that pass, however old it is by now.
   const end = table.snapshot.captured_at_ms;
   let sessions = 0;
@@ -313,13 +313,15 @@ export function timelinePane(table, open = true) {
   /** @type {Seg[][]} */
   const legend = STATES.filter((shown) => seen.has(shown)).map((shown) => [seg(markOf(shown), SHOWN[shown].role, "drawn"), seg(` ${SHOWN[shown].label}`, "dim")]);
   if (seen.has(null)) legend.push([seg("blank: no history", "dim")]);
-  const work = sessions > 1 ? concurrent(working, end) : null;
-  const minutes = work && work.together > 0 ? work.minutes : null;
-  if (work && minutes) {
+  const measured = sessions > 1 ? concurrent(working, end) : null;
+  const work = measured && measured.together > 0
+    ? { any: lasted(measured.any), together: lasted(measured.together), minutes: measured.minutes }
+    : null;
+  if (work) {
     legend.unshift(
-      [seg("1+ working ", "dim"), seg(lasted(work.any), "green")],
-      [seg("2+ at once ", "dim"), seg(lasted(work.together), "green")],
-      [seg("peak ", "dim"), seg(String(Math.max(...minutes)), "green", "bold")],
+      [seg("1+ working ", "dim"), seg(work.any, "green")],
+      [seg("2+ at once ", "dim"), seg(work.together, "green")],
+      [seg("peak ", "dim"), seg(String(Math.max(...work.minutes)), "green", "bold")],
     );
   }
   const { worked, waited, wrote } = totalsOf(all);
@@ -335,6 +337,6 @@ export function timelinePane(table, open = true) {
       [wrote, ...(counted === null ? [] : [seg(`\nin ${counted}`, "dim")])],
     ],
     legend,
-    minutes,
+    work,
   };
 }

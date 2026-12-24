@@ -62,7 +62,7 @@ for (const at of CELLS.cases) {
   test(`TIMELINE says what the terminal's says: ${at.name}`, () => {
     const said = timelinePane(paneOf(at).pane.table);
     const work = at.timeline.full.working;
-    assert.deepEqual(said?.minutes ?? null, work?.minutes ?? null);
+    assert.deepEqual(said?.work ?? null, work ?? null);
     if (work) {
       assert.deepEqual(said?.legend.slice(0, 3).map((parts) => parts.map(([text]) => text).join("")), [
         `1+ working ${work.any}`,

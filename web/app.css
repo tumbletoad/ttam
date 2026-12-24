@@ -1281,7 +1281,8 @@ tr:has(.leads:focus-visible) {
     color: GrayText;
   }
 
-  .wait-minutes > .r-yellow {
+  .wait-minutes > .r-yellow,
+  .work-minutes > .r-green {
     forced-color-adjust: none;
     color: CanvasText;
   }
