@@ -21,7 +21,6 @@ use ratatui::{
     text::{Line, Span},
 };
 use std::collections::HashMap;
-use ttam_core::model::Agent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Order {
@@ -65,17 +64,33 @@ impl Order {
 }
 
 /// The folder of a session, in a worktree the same one of its repository.
-fn folder(agent: &Agent) -> Option<&str> {
-    agent.worktree_of.as_deref().or(agent.project.as_deref())
+fn folder<'a>(worktree_of: &'a Option<String>, project: &'a Option<String>) -> Option<&'a str> {
+    worktree_of.as_deref().or(project.as_deref())
 }
 
 pub(super) struct Project<'a> {
     /// Nothing where no folder is recorded.
     folder: Option<&'a str>,
     sessions: usize,
+    /// How many more ended in the hour, and how long ago the last of them.
+    ended: usize,
+    ended_ago: Option<u64>,
     spent: Together,
-    /// What its agents do now, subagents included.
-    state: Joint,
+    /// What its agents do now, subagents included, if it has any.
+    state: Option<Joint>,
+}
+
+impl<'a> Project<'a> {
+    fn new(folder: Option<&'a str>) -> Self {
+        Self {
+            folder,
+            sessions: 0,
+            ended: 0,
+            ended_ago: None,
+            spent: Together::default(),
+            state: None,
+        }
+    }
 }
 
 /// Every project, and what all their sessions did together.
@@ -91,22 +106,31 @@ impl<'a> List<'a> {
         let mut projects = HashMap::<Option<String>, Project<'_>>::new();
         let mut all = Together::default();
         for (index, &root) in tree::roots(&parents).iter().enumerate() {
-            let folder = folder(&agents[root]);
+            let folder = folder(&agents[root].worktree_of, &agents[root].project);
             let state = Joint::of(view, index);
             let project = projects
                 .entry(folder.map(project::plain))
-                .and_modify(|project| project.state = project.state.join(state))
-                .or_insert_with(|| Project {
-                    folder,
-                    sessions: 0,
-                    spent: Together::default(),
-                    state,
-                });
+                .or_insert_with(|| Project::new(folder));
+            project.state = Some(project.state.map_or(state, |all| all.join(state)));
             if index == root {
                 project.sessions += 1;
                 for spent in [&mut project.spent, &mut all] {
                     spent.add(view, index);
                 }
+            }
+        }
+        for session in &view.s.ended_sessions {
+            let folder = folder(&session.worktree_of, &session.project);
+            let project = projects
+                .entry(folder.map(project::plain))
+                .or_insert_with(|| Project::new(folder));
+            project.ended += 1;
+            // The latest is first.
+            project
+                .ended_ago
+                .get_or_insert(view.at_ms.saturating_sub(session.last_seen_ms));
+            for spent in [&mut project.spent, &mut all] {
+                spent.add_ended(session, view.s.captured_at_ms);
             }
         }
         Self {
@@ -332,8 +356,21 @@ impl Table {
                 }
                 _ => seg("—", t.s(Role::Shade)),
             },
-            Column::Agents => return p.state.segs(t),
-            Column::Sessions => seg(p.sessions.to_string(), t.s(Role::Subtle)),
+            Column::Agents => match p.state {
+                Some(state) => return state.segs(t),
+                None => return resources::state("▼", "ended", p.ended_ago, Role::Dim, t),
+            },
+            Column::Sessions => {
+                let mut counts = Vec::new();
+                if p.sessions > 0 {
+                    counts.push(seg(p.sessions.to_string(), t.s(Role::Subtle)));
+                }
+                if p.ended > 0 {
+                    let space = if p.sessions > 0 { " " } else { "" };
+                    counts.push(seg(format!("{space}+{}", p.ended), t.s(Role::Dim)));
+                }
+                return counts;
+            }
             Column::Name => match p.folder {
                 Some(folder) => seg(self.folders.folder(folder, width, ctx), t.s(Role::Bright)),
                 None => seg("no folder recorded", t.s(Role::Dim)),

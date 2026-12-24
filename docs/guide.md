@@ -234,12 +234,12 @@ whose output TTAM has not read, or only once, or not in the last hour.
 
 A strip begins where TTAM first saw the row, or where the provider dates the state it then had, and
 stays blank before that. TTAM keeps the timeline in memory, so it starts anew with TTAM, and a
-session that ends takes its row along. A state shorter than the pace of the collections can be
-missed, and a row keeps its last 100 changes. `?` in the strip counts as neither work nor
-waiting. It marks a state
-TTAM does not know, the time in which a T3 Code thread that waits for its delegates has no process,
-or more than a minute in which TTAM could not read the row. With `--interval 60` that includes a
-collection that takes longer than ten seconds.
+session that ends takes its row along, until the same process opens it again. A state shorter than
+the pace of the collections can be missed, and a row keeps its last 100 changes. `?` in the strip
+counts as neither work nor waiting. It marks a state TTAM does not know, the time in which a T3 Code
+thread that waits for its delegates has no process or a session was closed before its process opened
+it again, or more than a minute in which TTAM could not read the row. With `--interval 60` that
+includes a collection that takes longer than ten seconds.
 
 Press `W` to see individual pauses in that hour, longest first. Two five-minute waits
 have separate lines even if the agent has gone back to work. `◆` means waiting for you and
@@ -314,8 +314,11 @@ waiting for you, even if they have since resumed. Tab cycles through WORKED, WRO
 SHARE follows the column marked ↓. A project with 15 of the 30 minutes spent waiting has a 50%
 wait share. Press `P` or Esc to return.
 
-AGENTS says what the project's agents do now, as in [resources](#resources). The times and tokens are
-those of the [timeline](#timeline): a session that has ended is no longer in them.
+AGENTS says what the project's agents do now, as in [resources](#resources). The times and tokens
+are those of the [timeline](#timeline), and here a session that ended in the hour still counts, up
+to when TTAM last saw it. `2 +1` in SESSIONS is two sessions and one that ended. Where all have
+ended, AGENTS says how long ago TTAM last saw one of them. TTAM keeps at most a hundred ended
+sessions: past that it drops those it saw longest ago.
 
 ### Layout
 

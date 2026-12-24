@@ -982,7 +982,11 @@ fn set_history(s: &mut Snapshot, now: u64) {
             }
         }
     }
-    for (age, provider, name, model, effort) in [
+    use Activity::{Idle, Working};
+    // Of those that ended in the last hour: the folder, the states since so
+    // many minutes ago, and the output.
+    type Hour = (&'static str, &'static [(Activity, u64)], u64);
+    let ended: [(_, _, _, _, _, Option<Hour>); 3] = [
         // An idle ACP session that agy let go. It never reported a model.
         (
             9 * MIN,
@@ -990,6 +994,11 @@ fn set_history(s: &mut Snapshot, now: u64) {
             "Draft the tile format notes",
             None,
             None,
+            Some((
+                "~/Projects/atlas",
+                &[(Working, 52), (Idle, 44), (Working, 31), (Idle, 24)],
+                3_100,
+            )),
         ),
         (
             15 * MIN,
@@ -997,6 +1006,7 @@ fn set_history(s: &mut Snapshot, now: u64) {
             "Lint the workspace",
             Some("claude-sonnet-5-5"),
             Some("medium"),
+            Some(("~/Dev/tools", &[(Working, 26), (Idle, 17)], 2_400)),
         ),
         (
             2 * HOUR + 18 * MIN,
@@ -1004,8 +1014,34 @@ fn set_history(s: &mut Snapshot, now: u64) {
             "Nightly import",
             Some("gpt-6.1-sol"),
             Some("high"),
+            None,
         ),
-    ] {
+    ];
+    s.ended_sessions.clear();
+    for (age, provider, name, model, effort, hour) in ended {
+        if let Some((project, states, wrote)) = hour
+            && let Some(home) = s.agents.iter().find(|agent| agent.provider == provider)
+        {
+            let begun = now.saturating_sub(states[0].1 * MIN);
+            s.ended_sessions.push(EndedSession {
+                row_id: name.to_lowercase().replace(' ', "-"),
+                provider,
+                home_id: home.home_id.clone(),
+                name: name.into(),
+                project: Some(project.into()),
+                worktree_of: None,
+                last_seen_ms: now.saturating_sub(age),
+                timeline: states
+                    .iter()
+                    .map(|&(activity, ago)| Stretch {
+                        activity,
+                        since_ms: now.saturating_sub(ago * MIN),
+                    })
+                    .collect(),
+                output_last_hour: Some(wrote),
+                output_counted_since_ms: Some(begun),
+            });
+        }
         s.events.push(Event {
             at_ms: now.saturating_sub(age),
             message: format!("No longer observed: {name}"),
