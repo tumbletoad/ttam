@@ -1,5 +1,5 @@
-use super::super::CodexCollector;
 use super::super::tests::{CHILD, Fixture, ROOT, append, process, rollout_with_tokens, token_line};
+use super::super::{CodexCollector, diagnostics};
 use super::*;
 use crate::model::{Activity, Home, ProcessInfo, ProcessKey, ProviderResult, SessionOwner};
 use rusqlite::params;
@@ -167,7 +167,7 @@ fn a_rollout_dates_its_output() {
     let mut collector = CodexCollector::new();
     let mut row = crate::output::Output::default();
     let date = |time: &str| format!("2026-11-11T{time}Z");
-    let at = |time: &str| parse_timestamp(&date(time)).unwrap();
+    let at = |time: &str| unix_ms(&date(time)).unwrap();
     let wrote = |time, total| append(&path, &token_line(&date(time), 42, total));
     // The tokens of the hour, since when they are counted, and whether
     // the row has been read twice.
@@ -267,7 +267,7 @@ fn latest_call_context_never_uses_cumulative_total_or_cross_record_capacity() {
     let mut meta = RolloutReading::default();
     let observe = |meta: &mut RolloutReading, info: &str, at: &str| {
         let record = serde_json::from_str::<RolloutRecord>(&format!(r#"{{"type":"event_msg","timestamp":"{at}","payload":{{"type":"token_count","info":{info},"content":"PRIVATE CONTENT SENTINEL"}}}}"#)).unwrap();
-        meta.observe_tokens(record.payload.info, parse_timestamp(at));
+        meta.observe_tokens(record.payload.info, unix_ms(at));
     };
     observe(
         &mut meta,
@@ -425,7 +425,7 @@ fn paginated_rollouts_with_thread_and_root_session_ids_supply_native_context() {
     assert_eq!(root.usage.context_capacity, Some(475000));
     assert_eq!(
         root.usage.context_observed_at_ms,
-        parse_timestamp("2026-11-11T06:10:12.750Z")
+        unix_ms("2026-11-11T06:10:12.750Z")
     );
     let source = root.usage.context_source.as_deref().unwrap();
     assert!(source.contains("last_token_usage") && source.contains("latest persisted turn start"));
@@ -522,7 +522,7 @@ fn rollout_is_read_once_per_change_and_reverified_when_replaced() {
     let path = fixture.home.path.join("root.jsonl");
     let length = fs::metadata(&path).unwrap().len() as usize;
     let mut cache = HashMap::new();
-    let mut diagnostics = Diagnostics::new(&fixture.home);
+    let mut diagnostics = diagnostics(&fixture.home);
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut read = |budget: &mut usize| {
         read_rollout(&mut cache, &path, ROOT, budget, deadline, &mut diagnostics)
@@ -573,7 +573,7 @@ fn a_fold_cut_short_by_the_deadline_is_never_reused_or_current() {
     let fixture = Fixture::new();
     paginated(&fixture);
     let path = fixture.home.path.join("root.jsonl");
-    let mut diagnostics = Diagnostics::new(&fixture.home);
+    let mut diagnostics = diagnostics(&fixture.home);
     let mut file = File::open(&path).unwrap();
     let length = file.metadata().unwrap().len();
     let mut budget = ROLLOUT_BYTE_BUDGET;
@@ -634,7 +634,7 @@ fn a_tail_shortened_by_the_byte_budget_is_read_again_with_more_budget() {
     }
     fs::write(&path, text).unwrap();
     let mut cache = HashMap::new();
-    let mut diagnostics = Diagnostics::new(&fixture.home);
+    let mut diagnostics = diagnostics(&fixture.home);
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut read = |budget: &mut usize| {
         read_rollout(

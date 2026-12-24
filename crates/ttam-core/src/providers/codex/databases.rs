@@ -1,8 +1,9 @@
 //! Codex's two databases, read through their indexes: the state database with
 //! a row for each thread and its spawn edge, and the turn history.
 
-use super::{Diagnostics, MAX_HOME_ENTRIES, clean_metadata, parse_timestamp, project_basename};
-use crate::model::{Activity, Agent, TurnFailure};
+use super::{MAX_HOME_ENTRIES, clean_metadata, project_basename};
+use crate::diagnostics::Diagnostics;
+use crate::model::{Activity, Agent, TurnFailure, unix_ms};
 use crate::providers::database::{self, Unread};
 use rusqlite::{Connection, OptionalExtension, Row, types::ValueRef};
 use std::collections::{HashMap, HashSet};
@@ -871,7 +872,7 @@ impl TurnMeta {
 fn sql_timestamp(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<u64>> {
     Ok(match row.get_ref(index)? {
         ValueRef::Integer(value) if value >= 0 => (value as u64).checked_mul(1000),
-        ValueRef::Text(value) => std::str::from_utf8(value).ok().and_then(parse_timestamp),
+        ValueRef::Text(value) => std::str::from_utf8(value).ok().and_then(unix_ms),
         _ => None,
     })
 }

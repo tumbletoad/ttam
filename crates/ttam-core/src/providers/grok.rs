@@ -10,6 +10,7 @@ use super::held::{
 };
 use crate::model::{
     Activity, Home, ProcessInfo, ProcessKey, Prompt, Provider, ProviderResult, VerdictStatus,
+    unix_ms,
 };
 use crate::platform::FileOwners;
 use crate::token_usage::lenient;
@@ -148,12 +149,6 @@ fn surface(process: &ProcessInfo) -> Result<(String, String), &'static str> {
     }
 }
 
-fn timestamp(value: &str) -> Option<u64> {
-    time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
-        .ok()
-        .and_then(|t| u64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok())
-}
-
 /// A session's `summary.json`, as far as it is read.
 #[derive(Debug, Default, Deserialize)]
 struct Summary {
@@ -251,7 +246,7 @@ fn turn_event(event: &Event) -> Option<(Activity, &'static str)> {
 /// event is the state of a process before this one: a session with a turn
 /// only before its process started is idle.
 fn turn_state(events: &[Event], since: Option<u64>) -> Option<State> {
-    let at = |event: &Event| event.ts.as_deref().and_then(timestamp);
+    let at = |event: &Event| event.ts.as_deref().and_then(unix_ms);
     let ours = |event: &&Event| match (since, at(event)) {
         (Some(since), Some(at)) => at >= since,
         _ => true,
@@ -315,7 +310,7 @@ fn read_tail(path: &Path, since: Option<u64>) -> Option<Tail> {
         last_ms: events
             .iter()
             .rev()
-            .find_map(|e| e.ts.as_deref().and_then(timestamp)),
+            .find_map(|e| e.ts.as_deref().and_then(unix_ms)),
         model: events
             .iter()
             .rev()
@@ -454,7 +449,7 @@ fn fill(row: &mut Row<'_>) -> bool {
     agent.effort = summary.reasoning_effort.as_deref().and_then(text);
     // A session that the process resumed began before it, and one it
     // opened with `/new` after its start.
-    let created = summary.created_at.as_deref().and_then(timestamp);
+    let created = summary.created_at.as_deref().and_then(unix_ms);
     agent.started_at_ms = Some(process.started_at_ms)
         .filter(|&at| at > 0)
         .max(created);
@@ -798,11 +793,11 @@ mod tests {
         assert_eq!(state(start()), None);
         assert_eq!(
             state(turn(MODEL, None, TS)),
-            Some((Activity::Idle, timestamp(TS)))
+            Some((Activity::Idle, unix_ms(TS)))
         );
         assert_eq!(
             state(turn(MODEL, Some("streaming_reasoning"), TS)),
-            Some((Activity::Working, timestamp(TS)))
+            Some((Activity::Working, unix_ms(TS)))
         );
         let mut approval = turn(MODEL, Some("streaming_text"), TS);
         approval.extend([
@@ -812,7 +807,7 @@ mod tests {
         ]);
         assert_eq!(
             state(approval.clone()),
-            Some((Activity::Waiting, timestamp(ASKED)))
+            Some((Activity::Waiting, unix_ms(ASKED)))
         );
         approval.extend([
             json!({"ts": ANSWERED, "type": "permission_resolved", "decision": "allow", "wait_ms": 0}),
@@ -821,7 +816,7 @@ mod tests {
         ]);
         assert_eq!(
             state(approval.clone()),
-            Some((Activity::Working, timestamp(ANSWERED)))
+            Some((Activity::Working, unix_ms(ANSWERED)))
         );
         // Grok asks and answers at once for a call that needs no approval.
         let mut allowed = turn(MODEL, Some("streaming_text"), TS);
@@ -832,7 +827,7 @@ mod tests {
         ]);
         assert_eq!(
             state(allowed.clone()),
-            Some((Activity::Working, timestamp(TS)))
+            Some((Activity::Working, unix_ms(TS)))
         );
         // A tail that begins within the turn does not say when it began.
         assert_eq!(
@@ -862,7 +857,7 @@ mod tests {
             Some(Activity::Working)
         );
         assert_eq!(tail.model.as_deref(), Some("grok-newer"));
-        assert_eq!(tail.last_ms, timestamp("2026-11-24T09:00:00.000Z"));
+        assert_eq!(tail.last_ms, unix_ms("2026-11-24T09:00:00.000Z"));
     }
 
     /// Its state is what its events say, also where one of them holds
@@ -933,9 +928,9 @@ mod tests {
             (row.usage.context_tokens, row.usage.context_capacity),
             (Some(12_800), Some(256_000))
         );
-        assert_eq!(row.last_activity_ms, timestamp("2026-11-24T08:01:00.000Z"));
+        assert_eq!(row.last_activity_ms, unix_ms("2026-11-24T08:01:00.000Z"));
         // The session was made after its process started, as `/new` makes one.
-        assert_eq!(row.started_at_ms, timestamp(TS));
+        assert_eq!(row.started_at_ms, unix_ms(TS));
         assert_eq!(row.prompt, Prompt::Seen);
         assert!(row.notes.is_empty(), "{:?}", row.notes);
         assert!(
@@ -993,7 +988,7 @@ mod tests {
         events(&dir, &all);
         let row = |started: &str| {
             let holder = ProcessInfo {
-                started_at_ms: timestamp(started).unwrap(),
+                started_at_ms: unix_ms(started).unwrap(),
                 ..f.cli()
             };
             let (result, _) = f.pass(
@@ -1012,7 +1007,7 @@ mod tests {
         );
         // The turn before is still evidence of a prompt.
         assert_eq!(resumed.prompt, Prompt::Seen);
-        assert_eq!(resumed.last_activity_ms, timestamp(resumed_at));
+        assert_eq!(resumed.last_activity_ms, unix_ms(resumed_at));
         // The process that wrote the turn shows it as it was left.
         assert_eq!(row(TS).activity, Activity::Working);
     }

@@ -1,11 +1,11 @@
 //! The rate limits that Codex writes into its session files, its rollouts.
 
-use super::{
-    BUDGET_SPENT, CACHED_NOTE, Diagnostics, empty, metadata_label, percentage, timestamp,
-    valid_observation,
-};
+use super::{BUDGET_SPENT, CACHED_NOTE, empty, metadata_label, percentage, valid_observation};
+use crate::diagnostics::Diagnostics;
 use crate::files::{Stamp, open_regular, regular_stamp};
-use crate::model::{AccountReading, Credits, Home, Provider, UsageWindow, WINDOWS_MAX, WindowKind};
+use crate::model::{
+    AccountReading, Credits, Home, Provider, UsageWindow, WINDOWS_MAX, WindowKind, unix_ms,
+};
 use serde::Deserialize;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -279,7 +279,7 @@ pub(super) fn read_codex(
             let Some(observed) = record
                 .timestamp
                 .as_deref()
-                .and_then(timestamp)
+                .and_then(unix_ms)
                 .filter(|value| valid_observation(*value, at_ms) && *value >= since_ms)
             else {
                 continue;

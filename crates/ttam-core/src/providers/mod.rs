@@ -22,6 +22,9 @@ use std::ops::{Index, IndexMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+/// The most diagnostics that a home's sessions give in one pass.
+const MAX_DIAGNOSTICS: usize = 24;
+
 /// One provider's session collection, which the collector runs once per
 /// pass, the providers in [`Provider::ALL`] order.
 pub trait Sessions: Send {

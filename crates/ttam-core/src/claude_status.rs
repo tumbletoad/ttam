@@ -2,12 +2,11 @@
 //! user-installed status line export (docs/account-usage.md). The
 //! cache is unscoped, so it is attributable only to the user's default Claude
 //! home.
-use crate::model::{Diagnostic, Home, UsageWindow, WindowKind};
+use crate::model::{Diagnostic, Home, UsageWindow, WindowKind, unix_ms};
 use serde::Deserialize;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const FILE_BYTES: usize = 64 * 1024;
 const READ_BYTES: usize = 512 * 1024;
@@ -294,9 +293,7 @@ impl Timestamp {
                 if let Ok(n) = s.parse() {
                     Some(n)
                 } else {
-                    return OffsetDateTime::parse(&s, &Rfc3339)
-                        .ok()
-                        .and_then(|t| u64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok());
+                    return unix_ms(&s);
                 }
             }
         }?;

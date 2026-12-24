@@ -6,7 +6,7 @@ use crate::claude_status::StatuslineReading;
 use crate::explain::{OUTPUT_DETAIL, row_details};
 use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, ProcessInfo, ProcessKey, Prompt, Provider,
-    ProviderResult, RowKind, TurnFailure, Usage, Verdict, VerdictStatus, now_ms,
+    ProviderResult, RowKind, TurnFailure, Usage, Verdict, VerdictStatus, now_ms, unix_ms,
 };
 use crate::output::Written;
 use crate::platform::PidDomain;
@@ -20,7 +20,6 @@ use std::fs::{self, File, Metadata};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const CYCLE_BYTES: usize = 512 * 1024;
 const MAX_RECORD: usize = 64 * 1024;
@@ -3717,9 +3716,7 @@ impl Scalar {
         let Self::Text(s) = self else {
             return None;
         };
-        OffsetDateTime::parse(s, &Rfc3339)
-            .ok()
-            .and_then(|t| u64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok())
+        unix_ms(s)
     }
 }
 

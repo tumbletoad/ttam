@@ -2,13 +2,15 @@
 //! line export.
 
 use super::{
-    BUDGET_SPENT, CACHED_NOTE, Diagnostics, Lenient, lenient_list, metadata_label, percentage,
-    timestamp, unread, valid_observation,
+    BUDGET_SPENT, CACHED_NOTE, Lenient, lenient_list, metadata_label, percentage, unread,
+    valid_observation,
 };
 use crate::claude_sign_in::CLAUDE_MAX;
+use crate::diagnostics::Diagnostics;
 use crate::files::{open_regular, regular_stamp};
 use crate::model::{
     AccountReading, AccountUsage, Home, Provider, Record, UsageWindow, WindowKind, same_scope,
+    unix_ms,
 };
 use crate::sign_in::Account;
 use crate::wire::MAX_SAFE_INTEGER;
@@ -165,7 +167,7 @@ impl<'de> Deserialize<'de> for ResetsAt {
             Other(serde::de::IgnoredAny),
         }
         let ms = match Raw::deserialize(deserializer)? {
-            Raw::Text(text) => timestamp(&text),
+            Raw::Text(text) => unix_ms(&text),
             // Rounded, since a decimal fraction of a second is not exact in
             // binary. Saturates: NaN and a time before 1970 become 0, a
             // huge one u64::MAX, and the range below drops both.
