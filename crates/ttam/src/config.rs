@@ -671,6 +671,7 @@ pub fn edit_config_text(
                 .with_context(|| format!("{part} is not a table"))?,
         );
     }
+    let mut removed = false;
     // Comments above a removed key that are not about it, to put back.
     let mut orphans = None;
     if let Some(table) = table {
@@ -691,7 +692,7 @@ pub fn edit_config_text(
                             && !item.as_table().is_some_and(|table| !table.is_dotted())
                     })
                     .map(|(key, _)| key.to_owned());
-                table.remove(name);
+                removed = table.remove(name).is_some();
                 if let Some(kept) = kept {
                     match next.and_then(|next| table.key_mut(&next)) {
                         Some(mut key) => prepend(key.leaf_decor_mut(), &kept),
@@ -730,13 +731,17 @@ pub fn edit_config_text(
             }
         }
     }
-    // toml_edit ends every line with `\n`. The file's first line says how it ends its own.
+    if value.is_none() && !removed {
+        return Ok((text.to_owned(), FileSettings::parse(text)?));
+    }
+    // toml_edit ends each line with `\n`, but for those within a string. The file's first line
+    // says how it ends its own.
     let windows = text
         .split_once('\n')
         .is_some_and(|(first, _)| first.ends_with('\r'));
-    let mut text = doc.to_string();
+    let mut text = doc.to_string().replace("\r\n", "\n");
     if windows {
-        text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+        text = text.replace('\n', "\r\n");
     }
     let values = FileSettings::parse(&text)?;
     Ok((text, values))
@@ -1387,19 +1392,20 @@ homes = { work = '~/.codex-synthetic' }
             )
         );
         // Removing what is not there changes nothing, and creates no table.
-        assert_eq!(
-            edit_config_text(COMMENTED, "claude.binary", None)
-                .unwrap()
-                .0,
-            COMMENTED
-        );
-        assert_eq!(edit_config_text("", "layout.order", None).unwrap().0, "");
+        for text in [COMMENTED, COMMENTED.trim_end(), ""] {
+            for key in ["claude.binary", "layout.order"] {
+                assert_eq!(edit_config_text(text, key, None).unwrap().0, text);
+            }
+        }
     }
 
+    /// Of a file with both kinds, the first line counts.
     #[test]
     fn a_file_with_windows_line_ends_keeps_them() {
         use SettingValue::*;
         let windows = |text: &str| text.replace('\n', "\r\n");
+        let text = COMMENTED.replace("'light'", "\"\"\"\nlight\"\"\"");
+        let mixed = windows(&text).replacen("\r\n", "\n", 1);
         let order = ["plan", "agents", "events", "details", "coverage", "helpers"];
         for (key, value) in [
             ("theme", Some(Text("dark".into()))),
@@ -1409,15 +1415,10 @@ homes = { work = '~/.codex-synthetic' }
             ),
             ("usage.live", Some(Bool(false))),
             ("layout.priority", None),
-            // Not in the file.
-            ("claude.binary", None),
         ] {
             let edit = |text: &str| edit_config_text(text, key, value.as_ref()).unwrap().0;
-            assert_eq!(
-                edit(&windows(COMMENTED)),
-                windows(&edit(COMMENTED)),
-                "{key}"
-            );
+            assert_eq!(edit(&windows(&text)), windows(&edit(&text)), "{key}");
+            assert_eq!(edit(&mixed), edit(&text), "{key}");
         }
     }
 
