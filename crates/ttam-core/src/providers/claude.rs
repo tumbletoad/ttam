@@ -4532,6 +4532,10 @@ impl Stream {
             };
         }
         let mut data = self.state.clone();
+        // What is still to be read can hold the session's next message.
+        if !data.complete {
+            data.failure = None;
+        }
         data.interrupted = matches!(self.kind, StreamKind::Transcript)
             && self.state.first_at.is_none()
             && !self.identity_unknown
@@ -9849,6 +9853,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A pass that ends within the next message has not read that it is one.
+    #[test]
+    fn an_error_is_not_told_while_newer_records_wait_to_be_read() {
+        let f = Fixture::new();
+        let mut collector = ClaudeCollector::new();
+        let error = api_error(json!({"error":"server_error"}));
+        let path = transcript(&f, &[call("real", 2000, "claude-opus-5-5", 1), error]);
+        let failed = (Activity::Failed, Some(TurnFailure::ServerError));
+        assert_eq!(failure_as(&f, &mut collector, "idle"), failed);
+        assert_eq!(
+            failure_as(&f, &mut collector, "busy"),
+            (Activity::Working, None)
+        );
+        let prompt = |text: usize| {
+            format!(
+                "{{\"type\":\"user\",\"timestamp\":3300,\"message\":{{\"content\":\"{}\"}}}}\n",
+                "x".repeat(text)
+            )
+        };
+        append(&path, &prompt(STREAM_READ_BYTES - prompt(0).len()));
+        let idle = (Activity::Idle, None);
+        assert_eq!(failure_as(&f, &mut collector, "idle"), idle);
+        append(&path, &call("next", 3400, "claude-opus-5-5", 1));
+        assert_eq!(failure_as(&f, &mut collector, "idle"), idle);
+        // Nor does the first look at a session.
+        let f = Fixture::new();
+        let error = api_error(json!({"error":"server_error"}));
+        let next = prompt(STREAM_READ_BYTES + 1 - error.len() - prompt(0).len());
+        transcript(&f, &[error, next]);
+        assert_eq!(failure_as(&f, &mut ClaudeCollector::new(), "idle"), idle);
     }
 
     /// What a skip leaves unread can hold the next message.
