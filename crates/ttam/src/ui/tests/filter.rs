@@ -182,6 +182,34 @@ fn typing_a_filter_lets_go_of_a_session_that_it_leaves_out() {
 }
 
 #[test]
+fn backspace_erases_one_displayed_character_at_a_time_in_the_filter() {
+    let s = demo();
+    let mut state = UiState::new();
+    for c in "/map🇳🇱e\u{301}".chars() {
+        key(&mut state, &s, KeyCode::Char(c));
+    }
+    key(&mut state, &s, KeyCode::Backspace);
+    assert_eq!(state.filter, "map🇳🇱");
+
+    let keys = KeyContext {
+        view: &ctx(Palette::Dark, false),
+        refresh: None,
+        at_ms: NOW,
+    };
+    let erase = |kind| KeyEvent::new_with_kind(KeyCode::Backspace, KeyModifiers::NONE, kind);
+    let held = erase(KeyEventKind::Repeat);
+    state.key(held, &s, &keys);
+    assert_eq!(state.filter, "map");
+    state.key(erase(KeyEventKind::Release), &s, &keys);
+    assert!(text(&render(&s, &mut state, 80, 24)).contains("map▏"));
+    for _ in 0..3 {
+        state.key(held, &s, &keys);
+    }
+    assert!(state.filter.is_empty());
+    assert_eq!(state.key(held, &s, &keys), InputResult::Ignored);
+}
+
+#[test]
 fn a_filter_has_at_most_256_characters() {
     let s = demo();
     let mut state = UiState::new();
