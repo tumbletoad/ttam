@@ -156,7 +156,7 @@ impl TurnFailure {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitingFor {
-    /// Your consent to a tool call.
+    /// Your consent to a tool call or to what it may reach.
     Approval,
     /// Your answer or other input.
     Question,
