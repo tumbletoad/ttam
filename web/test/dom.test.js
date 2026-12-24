@@ -167,6 +167,16 @@ const wide = (node) => (node === undefined || ["short", "l-pid", "visually-hidde
 const heard = (node) =>
   node === undefined || node.className === "short" || node.attributes["aria-hidden"] === "true" ? "" : node.children.length > 0 ? node.children.map(heard).join(" ").replace(/\s+/gu, " ").trim() : node.textContent;
 
+// Compare identities first. Printing an element on failure can follow the
+// same parent, child and focus links many times over.
+/** @param {Element[]} actual @param {(Element | undefined)[]} expected */
+function sameElements(actual, expected) {
+  assert.equal(actual.length, expected.length, "number of elements");
+  for (const [index, node] of expected.entries()) {
+    assert.ok(actual[index] === node, `same element at index ${index}`);
+  }
+}
+
 test("a row keeps its element across answers, and a cell is written again only when it changed", () => {
   const { log, at, show } = page();
   // A second in: at the demo's own instant each reset is on a minute's edge.
@@ -179,8 +189,8 @@ test("a row keeps its element across answers, and a cell is written again only w
   const before = log.writes;
   show(START_MS + 1200, 2);
   const second = byRowId(at.agents);
-  for (const [id, row] of first) assert.equal(second.get(id), row, id);
-  assert.deepEqual([...at.agents.children], lines, "the table's lines stay in place");
+  for (const [id, row] of first) assert.ok(second.get(id) === row, id);
+  sameElements(at.agents.children, lines);
   for (const [id, row] of second) {
     const changed = row.children.filter((cell, index) => cell !== cells.get(id)?.[index]);
     const expected = row.dataset["state"] === "working" ? ["cell c-state a-left"] : [];
@@ -240,7 +250,7 @@ test("a cell that says the same stays the same attached element across a tick, s
   const data = log.data;
   // 200 ms on, the row's spinner has moved and its name has not.
   show(START_MS + 1200, 2);
-  assert.equal(cellIn(row, "agent"), name);
+  assert.ok(cellIn(row, "agent") === name, "a tick keeps the name cell");
   assert.ok(name.under(at.agents), "the cell never left the table");
   assert.equal(log.data, data, "no data attribute is written again with the same value");
 });
@@ -262,8 +272,8 @@ test("a row with the keyboard's focus keeps it when a refresh moves it", () => {
   show(START_MS + 2000, 2);
   assert.notDeepEqual(order(), before, "the refresh moved rows");
   assert.equal(order()[0], "claude-notes");
-  assert.equal(byRowId(at.agents).get("claude-notes"), notes, "the same element");
-  assert.equal(log.focused, notes, "and it still holds the focus");
+  assert.ok(byRowId(at.agents).get("claude-notes") === notes, "sorting keeps the row");
+  assert.ok(log.focused === notes, "sorting keeps focus");
   assert.deepEqual(order().toSorted(), before.toSorted());
 });
 
@@ -557,7 +567,7 @@ test("a chosen row is marked, Tab lands on it, and DETAILS shows it until it is 
   const chosen = { focus: "codex-work-bluetooth", chosen: "codex-work-bluetooth" };
   show(START_MS, 1, chosen);
   const row = byRowId(at.agents).get("codex-work-bluetooth");
-  assert.equal(row, rows.get("codex-work-bluetooth"), "choosing keeps the row's element");
+  assert.ok(row === rows.get("codex-work-bluetooth"), "choosing keeps the row's element");
   assert.deepEqual([row?.attributes["aria-selected"], row?.attributes["tabindex"], row?.dataset["chosen"]], ["true", "0", ""]);
   assert.equal(rows.get("claude-dev-72")?.attributes["tabindex"], "-1");
   assert.equal(at.detailsPane.hidden, false);
@@ -792,7 +802,7 @@ test("HELP explains the page's keys, and every state and term in the terminal's 
   show(START_MS);
   const legend = new Map(setup.legend.states.map(({ word, role }) => [word, role]));
   for (const { label, role } of Object.values(SHOWN)) assert.equal(legend.get(label), role, label);
-  assert.equal(at.help.children[1], states, "an answer writes HELP no second time");
+  assert.ok(at.help.children[1] === states, "refresh keeps the HELP legend");
 });
 
 test("EVENTS lists newest first, and each COVERAGE mark says its severity", () => {
@@ -837,7 +847,7 @@ test("EVENTS keeps focus on a session while its age changes", () => {
   link.focus();
   show(START_MS + 60_000);
   assert.notEqual(at.events.children[0]?.children[0]?.textContent, age);
-  assert.equal(log.focused, link);
+  assert.ok(log.focused === link, "the event keeps focus");
 });
 
 test("a line of EVENTS leads to its session while the page shows it, and Tab stops at the first that does", () => {
@@ -869,7 +879,7 @@ test("a line of EVENTS leads to its session while the page shows it, and Tab sto
   assert.equal(leads()[5], null);
   later = 2500;
   show(START_MS + later, 2);
-  assert.deepEqual(at.events.children, lines);
+  sameElements(at.events.children, lines);
   // The focus goes by the link's ID, so a newer line above leaves each its own.
   const links = () => at.events.children.map((line) => line.children[2]?.children[0]?.id);
   const before = links();
@@ -977,7 +987,7 @@ test("TIMELINE keeps focus on a session as its strip and totals advance", () => 
   link.focus();
   seconds = 43;
   show(START_MS, 2);
-  assert.equal(log.focused, link);
+  assert.ok(log.focused === link, "the session keeps focus");
   assert.equal(session()?.children[2]?.textContent, "43s");
   assert.match(heard(session()?.children[1]), /working 43s/);
 });
@@ -1016,8 +1026,8 @@ test("PAUSES keeps the focused agent when a wait closes and the order changes", 
   button.focus();
   answered = true;
   show(START_MS, 2);
-  assert.equal(log.focused, button);
-  assert.equal(at.pauses.children[2], main);
+  assert.ok(log.focused === button, "the answered pause keeps focus");
+  assert.ok(at.pauses.children[2] === main, "the answered pause moves down");
   assert.equal(button.attributes["tabindex"], "-1");
   assert.equal(child.children[3]?.children[0]?.attributes["tabindex"], "0");
   assert.deepEqual(main.children.slice(0, 5).map((cell) => cell.textContent), ["11s", "◆ answer", "4s ago", "ttam-ui", "working"]);
@@ -1069,7 +1079,7 @@ test("PAUSES keeps ended sessions readable and gives the first live one the tab 
   show(START_MS, 2);
   assert.equal(at.pausesPane.hidden, false);
   assert.equal(at.pauses.children.length, 2);
-  assert.equal(at.pauses.children[1], past);
+  assert.ok(at.pauses.children[1] === past, "the ended session keeps its row");
 });
 
 test("PAUSES names its columns and each pause's agent, and an answer keeps the lines that say the same", () => {
@@ -1109,8 +1119,8 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   // The word is read where a phone shows only the mark.
   assert.deepEqual(rows[2]?.children[1]?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]), [["◆", "true"], [" answer", undefined]]);
   show(START_MS, 2);
-  assert.deepEqual(at.pauses.children, [head, ...rows]);
-  assert.equal(at.pausesHead.children.at(-1), chart);
+  sameElements(at.pauses.children, [head, ...rows]);
+  assert.ok(at.pausesHead.children.at(-1) === chart, "the chart stays in place");
 });
 
 test("PROJECTS keeps the focused folder when SHARE moves to a different column", () => {
@@ -1120,7 +1130,7 @@ test("PROJECTS keeps the focused folder when SHARE moves to a different column",
   assert.ok(folder && folder.dataset["folder"]);
   folder.focus();
   show(START_MS, 2, NOTHING, new Set(), { projects: "waited" });
-  assert.equal(log.focused, folder);
+  assert.ok(log.focused === folder, "the folder keeps focus");
   const lines = at.projects.children.slice(1);
   assert.deepEqual(lines.map((line) => line.children.at(-1)?.children[0]?.attributes["tabindex"]), lines.map((_, i) => i === 0 ? "0" : "-1"));
   assert.equal(folder.attributes["tabindex"], "-1");
@@ -1195,7 +1205,7 @@ test("PROJECTS opens the sessions of a folder and returns to the overview when i
   assert.equal(link.attributes["tabindex"], "0");
   assert.equal(ended?.children.at(-1)?.children[0]?.tag, "span");
   open(3);
-  assert.deepEqual(at.projects.children, [caption, head, live, ended]);
+  sameElements(at.projects.children, [caption, head, live, ended]);
   gone = true;
   open(4);
   assert.equal(at.projects.children.length, 2);
@@ -1238,10 +1248,10 @@ test("RESOURCES keeps focus on a host when CPU changes the order", () => {
   button.focus();
   busy = true;
   show(START_MS, 2);
-  assert.equal(log.focused, button);
+  assert.ok(log.focused === button, "the host keeps focus");
   assert.equal(button.attributes["tabindex"], "0");
   assert.equal(at.resources.children[1]?.children[0]?.textContent, "125%");
-  assert.equal(at.resources.children[1]?.children.at(-1)?.children[0], button);
+  assert.ok(at.resources.children[1]?.children.at(-1)?.children[0] === button, "the button moves with the host");
 });
 
 test("RESOURCES opens the agents on one host and leaves PID reuse in the process list", () => {
@@ -1275,7 +1285,7 @@ test("RESOURCES opens the agents on one host and leaves PID reuse in the process
   assert.equal(button(3)?.tag, "span");
   assert.equal(button(4)?.attributes["tabindex"], "0");
   assert.equal(button(4)?.dataset["row"], "codex-work-bluetooth");
-  assert.deepEqual(at.resources.children, [caption, headings, shell, unknown, idle]);
+  sameElements(at.resources.children, [caption, headings, shell, unknown, idle]);
   reused = true;
   open(3);
   assert.equal(at.resources.children[0]?.tag, "tr");
@@ -1306,7 +1316,7 @@ test("RESOURCES names its columns, says which one sorts it, and keeps the lines 
   const widths = (/** @type {number} */ index) => first?.children[index]?.children.map((part) => part.style["width"]);
   assert.deepEqual([widths(1), widths(3), widths(6)], [["6ch", "4ch", undefined], Array(12).fill("1ch"), ["1ch", undefined]]);
   show(START_MS, 2);
-  assert.deepEqual([at.resources.children[0], at.resources.children[1]], [head, first]);
+  sameElements(at.resources.children.slice(0, 2), [head, first]);
   show(START_MS, 3, NOTHING, new Set(), { resources: "mem" });
   assert.deepEqual(heads(), [...plain(["CPU"]), ["MEM↓", "col", "descending"], ...plain(["MEM SHARE"]), ...rest]);
   assert.deepEqual(at.resources.children[2]?.children.slice(0, 3).map((cell) => cell.textContent), ["0.0%", "380M", "━━━━━━━━━━  12%"]);
