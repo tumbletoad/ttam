@@ -1,3 +1,4 @@
+use super::ending::os_error_text;
 use super::{
     CpuReading, FileOwners, Holders, Inventory, Listed, Rotation, Stop, TerminateReport,
     Termination, codex_candidates, creation_token, writer_session,
@@ -761,14 +762,6 @@ impl Armed {
             Termination::Sent
         })
     }
-}
-
-/// An OS error without paths or arguments.
-fn os_error_text(error: &io::Error) -> String {
-    error
-        .raw_os_error()
-        .map(|code| format!("OS error {code}"))
-        .unwrap_or_else(|| format!("{:?}", error.kind()))
 }
 
 /// A running process's creation time and its CPU time, from one call.
