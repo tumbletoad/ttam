@@ -26,7 +26,7 @@ mod open_files;
 mod windows;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use classify::mode_from_arguments;
-pub(crate) use classify::{CodexMode, codex_mode, runtime_script};
+pub(crate) use classify::{CodexMode, codex_mode, may_be_command, runtime_script};
 pub use classify::{
     classified, is_t3_code, owner_process, process_label, provider_for_process, rejected_candidate,
 };

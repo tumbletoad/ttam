@@ -8,7 +8,7 @@ import { createDom, listId } from "./dom.js";
 import * as end from "./end.js";
 import { startPage } from "./page.js";
 import { NOTHING, afterKey, afterPick, goOn, nextCalling, settle, stepped, tabStop } from "./selection.js";
-import { present } from "./view.js";
+import { detailsOf, present } from "./view.js";
 
 /** @typedef {import("./client.js").View} View */
 
@@ -99,6 +99,8 @@ const detailsPane = element("details-pane");
 
 /** @type {View | null} */
 let held = null;
+/** @type {{ view: View, table: import("./agents.js").Table } | null} */
+let drawn = null;
 let selection = NOTHING;
 /** @type {readonly string[]} */
 let ids = [];
@@ -117,15 +119,10 @@ function render() {
   // Only the last render's time stays measured, for a check to read.
   performance.clearMeasures("render");
   const began = performance.now();
-  const says = () => present(view, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open, projects: projects.open, project: picked.projects, resources: uses.open, host: picked.resources, order, filter: filter.value });
-  let text = says();
+  const text = present(view, (ms) => -new Date(ms).getTimezoneOffset(), selection, still.matches, { timeline: hour.open, pauses: pauses.open, projects: projects.open, project: picked.projects, resources: uses.open, host: picked.resources, order, filter: filter.value });
   const before = ids;
   ({ ids, calling } = text);
-  const settled = settle(selection, ids);
-  if (settled !== selection) {
-    selection = settled;
-    text = says();
-  }
+  selection = settle(selection, ids);
   picked.projects = text.projects?.showing?.key ?? null;
   picked.resources = text.resources?.showing?.key ?? null;
   write(version, text.version);
@@ -140,6 +137,7 @@ function render() {
   const listed = buttonsOf(list);
   const seen = (row !== null || list !== null) && inView();
   draw.render(text, selection, open);
+  drawn = text.pane === null ? null : { view, table: text.pane.table };
   const snapshot = view.line?.snapshot;
   act(view.actions ? end.rows(ending, snapshot?.agents.map((agent) => agent.row_id) ?? [], snapshot?.homes ?? []) : end.withdrawn(ending));
   performance.measure("render", { start: began });
@@ -179,6 +177,16 @@ function rowOf(target) {
   return row instanceof HTMLElement ? row.dataset["rowId"] ?? null : null;
 }
 
+/** @param {import("./selection.js").Selection} next */
+function select(next) {
+  const before = selection;
+  selection = next;
+  // A new view can be waiting for a press to end. In that case settle the
+  // choice against its rows and check any action in progress as usual.
+  if (drawn === null || drawn.view !== held) return render();
+  draw.select(before, selection, ids, detailsOf(drawn.view, drawn.table, selection.chosen));
+}
+
 /**
  * Chooses, and is the one place that says what is in the window after that:
  * - `details`: all of DETAILS, or its start where it is higher than the
@@ -188,8 +196,7 @@ function rowOf(target) {
  * @param {import("./selection.js").Selection} next @param {"details" | "both" | "row"} shows
  */
 function choose(next, shows) {
-  selection = next;
-  render();
+  select(next);
   const row = next.focus === null ? null : draw.row(next.focus);
   if (row === null) return;
   row.focus({ preventScroll: true });
@@ -416,10 +423,7 @@ element("plan").addEventListener("click", (event) => {
 });
 agents.addEventListener("focusin", (event) => {
   const id = rowOf(event.target);
-  if (id !== null && id !== selection.focus) {
-    selection = { ...selection, focus: id };
-    render();
-  }
+  if (id !== null && id !== selection.focus) select({ ...selection, focus: id });
 });
 
 /** @type {end.State} */

@@ -6,9 +6,9 @@ use super::{
     plain::{lasted, state_text},
     state::UiState,
     text::{
-        Align, Seg, age, bytes, clean, context_details, cpu_text, fit, out_tokens, plural,
-        put_line, seg, short_path, surface_label, take_width, tokens, tool_label, truncate, tw,
-        wrap,
+        Align, Seg, age, bytes, clean, context_details, cpu_text, fit, line_of, out_tokens, plural,
+        put_line, said, seg, short_path, surface_text, take_width, tokens, tool_label, truncate,
+        tw, wrap,
     },
     theme::{Role, Theme},
     view::{Owned, Shown, View},
@@ -45,7 +45,7 @@ pub(super) struct Section {
 }
 
 pub(super) fn session_short(id: &str) -> String {
-    let id = clean(id.trim());
+    let id = line_of(id);
     if tw(&id) > 12 {
         format!("{}…", take_width(&id, 8).0)
     } else {
@@ -65,8 +65,8 @@ pub(super) fn detail_sections(
     let agent = &s.agents[index];
     let ago = |at: u64| format!("{} ago", age(at_ms.saturating_sub(at)));
     let mut identity = Vec::new();
-    if let Some(kind) = &agent.agent_type {
-        identity.push(field("type", clean(kind), Role::Text));
+    if let Some(kind) = said(agent.agent_type.as_deref()) {
+        identity.push(field("type", kind, Role::Text));
     }
     identity.push(field(
         "liveness",
@@ -117,13 +117,12 @@ pub(super) fn detail_sections(
     ));
     identity.push(field(
         "surface",
-        match &agent.surface_source {
-            Some(source) if agent.surface.is_some() => format!(
-                "{} · {}",
-                surface_label(agent.surface.as_deref()),
-                clean(source)
-            ),
-            _ => surface_label(agent.surface.as_deref()),
+        match (
+            surface_text(agent.surface.as_deref()),
+            &agent.surface_source,
+        ) {
+            (Some(surface), Some(source)) => format!("{surface} · {}", clean(source)),
+            (surface, _) => surface.unwrap_or_else(|| "—".into()),
         },
         Role::Text,
     ));
@@ -180,11 +179,7 @@ pub(super) fn detail_sections(
     ));
     activity.push(field(
         "effort",
-        agent
-            .effort
-            .as_deref()
-            .map(clean)
-            .unwrap_or_else(|| "—".into()),
+        said(agent.effort.as_deref()).unwrap_or_else(|| "—".into()),
         Role::Text,
     ));
     activity.push(field(
@@ -208,7 +203,7 @@ pub(super) fn detail_sections(
         .as_ref()
         .and_then(|id| s.agents.iter().find(|a| &a.id == id))
     {
-        activity.push(field("parent", clean(&parent.name), Role::Text));
+        activity.push(field("parent", line_of(&parent.name), Role::Text));
     }
 
     let mut resources = Vec::new();
@@ -429,7 +424,7 @@ impl DetailsCard {
         };
         let agent = &view.s.agents[index];
         Some(Self {
-            title: card_title(t, "DETAILS", Some(truncate(&clean(&agent.name), 40))),
+            title: card_title(t, "DETAILS", Some(truncate(&line_of(&agent.name), 40))),
             columns,
             gap,
         })

@@ -148,7 +148,14 @@ Claude Code 2.1.332 (Windows 11, 2026-11-30): a subagent's `subagents/agent-<id>
 `finished: true` from the moment the subagent ends a turn, also when it then waits for a
 background command of its own. When that command reports and the subagent goes on, Claude Code
 rewrites the file without `finished`, and sets it again at the next pause. While `finished` is
-absent, the subagent's transcript gets a record per message and tool result.
+absent, the subagent's transcript gets a record per message and tool result. Every record in it
+names the session and the subagent, whatever its `type` (2.1.358 with an invented server, Windows
+11, 2026-12-24).
+
+A session that a new process resumed can send a subagent of the earlier process on. Claude Code
+2.1.358 then appended the message to the subagent's transcript and rewrote its metadata file without
+`finished`. Resuming alone changed neither file, also not those of a subagent whose process was
+killed at work (with an invented server, Windows 11, 2026-12-24).
 
 ### Workflow members
 

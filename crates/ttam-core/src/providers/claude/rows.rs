@@ -56,7 +56,7 @@ pub(super) fn root_agent(home: &Home, root: &Root, now: u64) -> Agent {
         agent.name = reg
             .name
             .clone()
-            .filter(|s| !s.trim().is_empty())
+            .filter(|s| crate::providers::shows(s))
             .unwrap_or_else(|| project_name(agent.project.as_deref()));
         agent.version = reg.version.clone();
         agent.activity = match reg.status.as_deref() {

@@ -12,6 +12,7 @@ use super::rows::{apply_capacity, apply_transcript, child_agent, transcript_acti
 use super::stream::{ConsumedTail, ReadPlan, StartEvent, StreamKind};
 use super::{ClaudeCollector, Scalar, safe_id, warn};
 use crate::model::{Activity, Home, Provider, ProviderResult, RowKind, Verdict, VerdictStatus};
+use crate::providers::shows;
 use serde::Deserialize;
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{OsStr, OsString};
@@ -367,7 +368,11 @@ impl ClaudeCollector {
             ));
             return None;
         };
-        if started < root.process.started_by_ms() {
+        // The session's resumed process can send a subagent of an earlier one
+        // on, which then writes to its old transcript again.
+        let live_since = root.process.started_by_ms();
+        let earlier = started < live_since;
+        if earlier && data.last_at.is_none_or(|at| at < live_since) {
             warn(
                 out,
                 "unfinished native candidate predates live parent incarnation; resumed-run liveness is unknown",
@@ -375,7 +380,7 @@ impl ClaudeCollector {
             out.verdict(native_verdict(root, id,
                 VerdictStatus::Unknown,
                 if started < root.process.started_at_ms {
-                    "unfinished child run started before the live parent process; resumed-run liveness is unknown"
+                    "unfinished child run started before the live parent process, and no record of it since then was read; resumed-run liveness is unknown"
                 } else {
                     START_UNCERTAIN
                 },
@@ -389,15 +394,19 @@ impl ClaudeCollector {
             RowKind::Subagent,
             id,
             id,
-            started,
-            "native child transcript identity and current-incarnation run start",
+            started.max(root.process.started_at_ms),
+            if earlier {
+                "native child transcript identity and a record of it since the live parent process started"
+            } else {
+                "native child transcript identity and current-incarnation run start"
+            },
         );
         self.bind_child_output(&transcript, &agent);
         agent.agent_type = meta.agent_type;
-        agent.name = meta
-            .description
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| agent.agent_type.clone())
+        agent.name = [meta.description, agent.agent_type.clone()]
+            .into_iter()
+            .flatten()
+            .find(|s| shows(s))
             .unwrap_or_else(|| format!("Agent {id}"));
         agent.model = meta.model;
         agent.effort = meta.effort;
@@ -1116,7 +1125,9 @@ impl ClaudeCollector {
             },
         );
         self.bind_child_output(&transcript, &agent);
-        agent.name = label.unwrap_or_else(|| format!("Workflow agent {id}"));
+        agent.name = label
+            .filter(|s| shows(s))
+            .unwrap_or_else(|| format!("Workflow agent {id}"));
         if let Some(summary) = summary {
             agent.model = progress
                 .and_then(|p| p.model.clone())

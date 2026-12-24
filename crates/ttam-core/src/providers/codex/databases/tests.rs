@@ -108,7 +108,7 @@ fn readable_names_are_bounded_clean_display_metadata_only() {
         ),
         (
             None,
-            Some(" "),
+            Some(" \u{200e} "),
             Some("Nickname"),
             "/synthetic/project",
             "Nickname",

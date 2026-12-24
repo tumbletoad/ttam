@@ -29,7 +29,7 @@ provider is added only as far as its sessions and limits can be observed truthfu
 - `colour`: dark, light and ANSI values distinct from every other provider and state, and a
   letter for the golden frames' style maps.
 
-Discovery (`homes.rs`) and the app's configuration tables (`crates/ttam/src/config.rs`) are built
+Discovery (`homes.rs`) and the app's configuration tables (`crates/ttam/src/config/parse.rs`) are built
 from the specs and need nothing more.
 
 ## 2. Sessions
@@ -134,9 +134,11 @@ which no compiler checks. Where the two differ, the page's PLAN disagrees with t
   a capture is never a fixture.
 - **The demo** (`demo.rs`) has arms for every provider; a demo session gives the golden frames
   and the web page the provider's colour.
-- **The samples** come from the invented machine in `wire/samples/world.rs`: add a home there,
-  with what the provider answers a usage query, and describe it under
-  [Recorded conversations](json-schema.md#recorded-conversations).
+- **The samples** come from an invented machine. Under `wire/samples/`, add a home in
+  `world.rs`, its processes in `world/processes.rs`, the provider's steps in `world/script.rs`
+  and the records they write in `world/script/records.rs`. Give the reader its place in
+  `world/monitor.rs` and the provider's answers to usage queries in `world/accounts.rs`.
+  Describe the result under [Recorded conversations](json-schema.md#recorded-conversations).
 - **The schemas.** Add the value to the `Provider` enum in
   [schemas/snapshot-v8.schema.json](../schemas/snapshot-v8.schema.json) and to the provider lists
   of [the JSON reference](json-schema.md), then regenerate the web page's types with

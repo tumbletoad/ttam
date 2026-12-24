@@ -6,7 +6,7 @@
 //! short command or a TUI at its trust prompt.
 
 use super::held::{
-    HeldCollector, HeldProvider, Layout, Ownership, Row, Sessions, read_json, runs_in, text,
+    HeldCollector, HeldProvider, Layout, Ownership, Row, Sessions, name, read_json, runs_in, text,
 };
 use super::option;
 use crate::model::{
@@ -39,54 +39,107 @@ pub enum Mode {
     Unknown,
 }
 
-/// The CLI's options that take a value, as its README (1.0.92) documents
-/// them for the TUI, headless mode and `agent`.
+/// The options that take a value, the CLI's and those of `agent` (Grok CLI
+/// 1.0.116, 2026-12-24).
 const VALUE_OPTIONS: &[&str] = &[
-    "m",
-    "model",
-    "s",
-    "session-id",
-    "r",
-    "resume",
-    "cwd",
-    "prompt",
-    "rules",
-    "sandbox",
+    "add-dir",
+    "agent",
     "agent-profile",
+    "agents",
     "allow",
-    "deny",
-    "tools",
-    "disallowed-tools",
-    "reasoning-effort",
-    "effort",
-    "permission-mode",
-    "max-turns",
-    "output-format",
-    "plugin-dir",
+    "allowed-tools",
+    "allowedTools",
+    "api-key",
+    "append-system-prompt",
+    "auth-token",
+    "background-shell-timeout",
+    "background-wait-timeout",
+    "cli-chat-proxy-base-url",
+    "client-identifier",
+    "compaction-detail",
+    "compaction-mode",
+    "conversation-history-file",
+    "cwd",
     "debug-file",
-    "web-search-model",
+    "deny",
+    "disallowed-tools",
+    "disallowedTools",
+    "effort",
+    "exclude-tools",
+    "grok-ws-origin",
     "grok-ws-url",
+    "harness",
+    "header",
+    "hunk-tracker-mode",
+    "image",
+    "installer",
+    "json-schema",
+    "leader-socket",
+    "load",
+    "m",
+    "max-turns",
+    "min-version",
+    "mode",
+    "model",
+    "output-format",
+    "permission-mode",
+    "plugin-dir",
+    "prompt-file",
+    "prompt-json",
+    "reasoning-effort",
+    "ref",
+    "rules",
+    "s",
+    "sandbox",
+    "session-id",
+    "statsig-overrides",
+    "storage-mode",
+    "system-prompt",
+    "system-prompt-file",
+    "system-prompt-override",
+    "tools",
+    "workspace",
+    "worktree-base",
+    "worktree-ref",
+    "xai-api-base-url",
 ];
+/// Its options whose value is optional: they take the next argument unless
+/// that begins with `-`.
+const OPTIONAL_VALUE: &[&str] = &["fork", "r", "resume", "w", "worktree"];
 
 pub fn mode(args: &[String]) -> Mode {
     if !crate::platform::arguments_known(args) {
         return Mode::Unknown;
     }
     let mut words = Vec::new();
-    let mut args = args[1..].iter();
+    // Whether the last argument was an option in neither list, which may take
+    // a value all the same, and whether a prompt may have begun in one's place.
+    let (mut unlisted, mut prompt) = (false, false);
+    let mut args = args[1..].iter().peekable();
     while let Some(arg) = args.next() {
         if arg == "--" {
             break;
         }
+        let may_be_value = std::mem::take(&mut unlisted);
         match option(arg) {
             // A headless prompt: the words around `-p` are joined to it.
-            Some(("p" | "single", None)) => return Mode::Cli,
+            Some(("p" | "print" | "single", None)) => return Mode::Cli,
             Some((name, None)) if VALUE_OPTIONS.contains(&name) => {
                 if args.next().is_none() {
                     return Mode::Unclear;
                 }
             }
-            Some(_) => {}
+            Some((name, None)) if OPTIONAL_VALUE.contains(&name) => {
+                args.next_if(|next| !next.starts_with('-'));
+            }
+            Some((_, value)) => unlisted = value.is_none(),
+            // The first words of a prompt.
+            None if words.is_empty() && !crate::platform::may_be_command(arg) => {
+                if !may_be_value {
+                    return Mode::Cli;
+                }
+                prompt = true;
+            }
             None => words.push(arg.as_str()),
         }
         if words.len() == 2 {
@@ -95,7 +148,7 @@ pub fn mode(args: &[String]) -> Mode {
     }
     match words[..] {
         [] => Mode::Cli,
-        ["agent", "stdio"] => Mode::Acp,
+        ["agent", "stdio"] if !prompt => Mode::Acp,
         _ => Mode::Unclear,
     }
 }
@@ -399,8 +452,8 @@ impl HeldProvider for Grok {
             let agent = &mut rows[at].agent;
             if let Some((told, _)) = record {
                 agent.parent_id = parent_id;
-                agent.agent_type = told.subagent_type.as_deref().and_then(text);
-                if let Some(task) = told.description.as_deref().and_then(text) {
+                agent.agent_type = told.subagent_type.as_deref().and_then(name);
+                if let Some(task) = told.description.as_deref().and_then(name) {
                     agent.name = task;
                 }
             } else if marked[at] {
@@ -717,6 +770,41 @@ mod tests {
                 Mode::Cli,
             ),
             (&["grok", "--resume", SESSION], Mode::Cli),
+            // The most recent session, one by its title, and options after either.
+            (&["grok", "--resume"], Mode::Cli),
+            (&["grok", "-r", "-m", "grok-build"], Mode::Cli),
+            (&["grok", "-r", "tidy"], Mode::Cli),
+            (&["grok", "-w", "feature", "fix the test"], Mode::Cli),
+            (&["grok", "fix the test"], Mode::Cli),
+            (&["grok", "Why", "does", "it", "fail"], Mode::Cli),
+            (&["grok", "--agent", "reviewer"], Mode::Cli),
+            (&["grok", "--mode", "plan"], Mode::Cli),
+            (&["grok", "-w", "--", "tidy"], Mode::Cli),
+            (
+                &["grok", "--leader-socket", "/work/x", "agent", "stdio"],
+                Mode::Acp,
+            ),
+            (
+                &["grok", "--header", "Name: value", "agent", "stdio"],
+                Mode::Acp,
+            ),
+            (
+                &[
+                    "grok",
+                    "--append-system-prompt",
+                    "Be brief.",
+                    "agent",
+                    "stdio",
+                ],
+                Mode::Acp,
+            ),
+            // An option in neither list: text after it is a prompt or its value.
+            (&["grok", "--always-approve", "fix the test"], Mode::Cli),
+            (&["grok", "--always-approve", "agent", "stdio"], Mode::Acp),
+            (
+                &["grok", "--later", "Some value", "agent", "stdio"],
+                Mode::Unclear,
+            ),
             (&["grok", "--model=agent"], Mode::Cli),
             (&["grok", "agent", "stdio"], Mode::Acp),
             (
@@ -731,11 +819,12 @@ mod tests {
             ),
             (&["grok", "--cwd", "/work/project"], Mode::Cli),
             (
-                &["grok", "--sandbox", "workspace", "--prompt", "fix it"],
+                &["grok", "--sandbox", "workspace", "--prompt-file", "fix"],
                 Mode::Cli,
             ),
             (&["grok", "-p", "say", "hi"], Mode::Cli),
             (&["grok", "say", "-p", "hi"], Mode::Cli),
+            (&["grok", "say", "--print", "hi"], Mode::Cli),
             (&["grok", "--cwd"], Mode::Unclear),
             (&["grok", "agent", "headless"], Mode::Unclear),
             (&["grok", "models"], Mode::Unclear),

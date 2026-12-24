@@ -91,7 +91,8 @@ pub(super) fn admit(
         let mut changed = false;
         for (candidate, parent_key) in candidates.iter_mut().zip(&parents) {
             let parent = match parent_key {
-                None => Some((root_id.to_owned(), root.process.started_at_ms)),
+                // Each was already seen to run in this process.
+                None => Some((root_id.to_owned(), 0)),
                 Some(None) => None,
                 Some(Some(key)) => admitted.get(key).cloned(),
             };

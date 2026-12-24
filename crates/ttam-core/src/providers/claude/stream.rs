@@ -508,6 +508,8 @@ struct Marks {
 /// until the search completes.
 #[derive(Default)]
 struct Staged {
+    /// Of a child's transcript only.
+    last_at: Option<u64>,
     context: Option<Reading>,
     model: Option<StagedModel>,
 }
@@ -881,6 +883,11 @@ impl Stream {
             self.output_written.skip();
             meta.len()
         });
+        // Until it is known whose transcript this is, none of its records can
+        // be told from one of another.
+        if matches!(self.kind, StreamKind::Transcript) && self.state.first_at.is_none() {
+            return;
+        }
         if defer_activity {
             if self.offset < meta.len() {
                 warn(out, "child transcript activity deferred by the read budget");
@@ -943,7 +950,6 @@ impl Stream {
         // prevent us from checking the complete calls before it.
         if self.offset == meta.len()
             && !self.jump_skip
-            && (!matches!(self.kind, StreamKind::Transcript) || self.state.first_at.is_some())
             && let Some(from) = self.bootstrap_from
             && startup
                 .history
@@ -1028,15 +1034,24 @@ impl Stream {
         }
     }
 
+    /// Whether a record in a child's transcript does not name the child's
+    /// session and the child itself. Such a one says nothing about it.
+    fn of_another(&self, record: &TranscriptRecord) -> bool {
+        matches!(self.kind, StreamKind::Transcript)
+            && (record.session_id != self.state.session || record.agent_id != self.state.agent_id)
+    }
+
     /// Bounded backwards search from `before` for the current context and the
     /// model. Each is the newest reading by timestamp, then file order:
     /// preserved history re-appended after a compaction keeps its old
     /// timestamps, so the physically last call is not necessarily current. The
     /// search for context ends at the first compaction boundary, because
     /// everything before a boundary is older than it; the search for a model
-    /// ends at one newer than the marked model. What it finds counts only
-    /// once it completes. An interrupted or deferred search retries from
-    /// the start on the next cycle.
+    /// ends at one newer than the marked model. In a child's transcript it
+    /// also finds when the child was last at work: the newest time of the
+    /// first dated record it meets and of the calls and compactions behind
+    /// that. What it finds counts only once it completes. An interrupted or
+    /// deferred search retries from the start on the next cycle.
     fn bootstrap_search(
         &mut self,
         file: &mut (impl Read + Seek),
@@ -1068,6 +1083,9 @@ impl Stream {
         } else {
             budget
         };
+        // A child's newest record can stand in what the sample left out. A
+        // complete sample has it.
+        let dates = !boundary_only && matches!(self.kind, StreamKind::Transcript);
         let mut staged = Staged::default();
         // The start of the oldest line examined: every record from here to
         // `before` has been examined.
@@ -1115,11 +1133,17 @@ impl Stream {
                 if line.is_empty() || line.len() > MAX_LINE {
                     continue;
                 }
-                if let Some(record) = TranscriptRecord::bootstrap(&window[line], boundary_only) {
+                let record = if dates && staged.last_at.is_none() {
+                    serde_json::from_slice(&window[line]).ok()
+                } else {
+                    TranscriptRecord::bootstrap(&window[line], boundary_only)
+                };
+                if let Some(record) = record.filter(|record| !self.of_another(record)) {
                     self.bootstrap_record(record, &mut found_context, &mut staged, &mut need_model);
                 }
             }
         }
+        self.state.last_at = self.state.last_at.max(staged.last_at);
         if let Some(reading) = staged.context {
             self.offer_context(reading);
         }
@@ -1157,10 +1181,13 @@ impl Stream {
                 *best = Some(reading);
             }
         };
+        let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
+        if matches!(self.kind, StreamKind::Transcript) {
+            staged.last_at = staged.last_at.max(at);
+        }
         if record.unrelated(self.kind) {
             return;
         }
-        let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
         if let Some(post) = record.compaction_tokens() {
             if !*found_context {
                 offer(
@@ -1391,10 +1418,11 @@ impl Stream {
                         return;
                     }
                 };
-                if let Some(t) = record.timestamp.as_ref().and_then(Scalar::timestamp) {
-                    self.state.last_at = Some(self.state.last_at.unwrap_or(0).max(t));
+                if self.of_another(&record) {
+                    return;
                 }
                 let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
+                self.state.last_at = self.state.last_at.max(at);
                 if record.of_a_turn() {
                     self.state.failure = record.failure().map(|kind| Failure { kind, at });
                     self.state.replied |= self.state.failure.is_some();
@@ -1574,6 +1602,8 @@ struct TranscriptRecord {
     #[serde(rename = "type", default)]
     kind: String,
     subtype: Option<String>,
+    session_id: Option<String>,
+    agent_id: Option<String>,
     timestamp: Option<Scalar>,
     message: Option<Message>,
     effort: Option<String>,

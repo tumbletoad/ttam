@@ -287,7 +287,7 @@ A home that is not `true` is not read in that pass.
 | `agent_type` | string or null | Provider's agent type, for example `Explore`. |
 | `last_activity_ms` | integer or null | Latest persisted activity time. |
 | `last_tool` | string or null | Latest tool name. |
-| `started_at_ms` | integer or null | When the row's agent started (see below for Antigravity). |
+| `started_at_ms` | integer or null | When the row's agent started (see below for Grok, Claude subagents and Antigravity). |
 | `usage` | Usage | Token observations. |
 | `notes` | array of string | Caveats for this row. |
 
@@ -348,6 +348,9 @@ or error also counts as entering the state for `events`.
 
 **`started_at_ms`** for Grok: the later of the process's start and the session's creation, so a
 session opened with `/new` begins at its creation and a resumed one at its process's start.
+
+**`started_at_ms`** for a Claude subagent: the later of the process's start and the first dated
+record of its transcript that names its session and itself.
 
 **`started_at_ms`** for Antigravity:
 

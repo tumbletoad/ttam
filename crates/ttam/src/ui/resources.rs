@@ -13,7 +13,7 @@ use super::{
     state::{Scroll, UiState},
     table::{agent_name_text, cpu_role, meter_in},
     text::{
-        Align, Seg, bytes, clean, cpu_text, fit, plural, put_line, scaled_sparkline, seg,
+        Align, Seg, bytes, clean, cpu_text, fit, line_of, plural, put_line, scaled_sparkline, seg,
         state_age, surface_text, total_cpu, tw, whole_percent, width_of,
     },
     theme::{Role, Theme},
@@ -182,7 +182,7 @@ impl Process<'_> {
                     return vec![seg(name, t.bold(Role::Bright))];
                 }
                 agent_name(
-                    seg(clean(&agent.name), t.s(Role::Bright)),
+                    seg(line_of(&agent.name), t.s(Role::Bright)),
                     agent,
                     width,
                     &table.folders,
