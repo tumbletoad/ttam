@@ -1,7 +1,7 @@
 // EVENTS, HELPERS and COVERAGE as the terminal writes each of their lines
 // (crates/ttam/src/ui/cards.rs, event_segs, helper_segs and coverage_items), before it fits a
 // line to its card.
-import { age, ageCells, bytes, clean, fixed, plural, seg, shortEffort, shortModel, trim } from "./cells.js";
+import { age, ageCells, blank, bytes, clean, fixed, plural, seg, shortEffort, shortModel, trim } from "./cells.js";
 import { homeName, providerOf, providerRole } from "./agents.js";
 
 /** @typedef {import("./cells.js").Seg} Seg */
@@ -45,7 +45,7 @@ export function eventLines(snapshot, providers, atMs) {
       verb = clean(word);
     }
     /** @type {Seg[]} */
-    const segs = [seg(age(Math.max(atMs - event.at_ms, 0)).padStart(cells), "dim"), seg(` ${mark} `, role)];
+    const segs = [seg(age(Math.max(atMs - event.at_ms, 0)).padStart(cells), "dim"), seg(` ${mark} `, role, "drawn")];
     if (event.provider !== null) segs.push(seg(providerOf(providers, event.provider).label, providerRole(event.provider)), seg(" · ", "dim"));
     if (event.model !== null) {
       segs.push(seg(shortModel(event.model), "accent"));
@@ -65,7 +65,7 @@ export function eventLines(snapshot, providers, atMs) {
  */
 export function helperLines(snapshot) {
   return snapshot.helpers.map((helper) => [
-    seg("■ ", helper.provider === null ? "dim" : providerRole(helper.provider)),
+    seg("■ ", helper.provider === null ? "dim" : providerRole(helper.provider), "drawn"),
     seg(clean(helper.label), "text"),
     seg(clean(helper.detail ?? ""), "dim"),
     seg(bytes(helper.rss_bytes), "soft"),
@@ -73,12 +73,12 @@ export function helperLines(snapshot) {
   ]);
 }
 
-/** A severity's rank, its mark and the word a screen reader says for the mark. A severity this page does not know is a gap of its own. */
+/** A severity's rank and its mark. A severity this page does not know is a gap of its own. */
 const SEVERITIES = {
-  error: { rank: 0, mark: seg("✗", "red"), spoken: "error" },
-  warning: { rank: 1, mark: seg("◐", "yellow"), spoken: "warning" },
-  unknown: { rank: 2, mark: seg("?", "shade"), spoken: "unknown severity" },
-  info: { rank: 3, mark: seg("○", "dim"), spoken: "note" },
+  error: { rank: 0, mark: seg("✗", "red", "as:error") },
+  warning: { rank: 1, mark: seg("◐", "yellow", "as:warning") },
+  unknown: { rank: 2, mark: seg("?", "shade", "as:unknown severity") },
+  info: { rank: 3, mark: seg("○", "dim", "as:note") },
 };
 /** @param {string} severity */
 const severityOf = (severity) => SEVERITIES[severity === "error" || severity === "warning" || severity === "info" ? severity : "unknown"];
@@ -100,22 +100,18 @@ function sourceName(source, providers) {
 }
 
 /**
- * COVERAGE: when exits are seen, then every note, gaps first, each with the
- * word for its mark.
+ * COVERAGE: when exits are seen, then every note, gaps first.
  * @param {Snapshot} snapshot
  * @param {readonly ProviderInfo[]} providers
  * @param {number} intervalMs
- * @returns {{ spoken: string, segs: Seg[] }[]}
+ * @returns {Seg[][]}
  */
 export function coverageLines(snapshot, providers, intervalMs) {
   const notes = snapshot.diagnostics
     .map((d, index) => ({ d, index }))
     .sort((a, b) => severityOf(a.d.severity).rank - severityOf(b.d.severity).rank || a.index - b.index)
-    .map(({ d }) => {
-      const { mark, spoken } = severityOf(d.severity);
-      return { spoken, segs: [mark, seg(` ${sourceName(d.source, providers)}`, "subtle"), /** @type {Seg} */ (["  "]), seg(clean(d.message), d.severity === "info" ? "dim" : "text")] };
-    });
-  return [{ spoken: "note", segs: [seg("○ ", "dim"), seg(`exits are detected at the next collection (every ${intervalText(intervalMs)})`, "subtle")] }, ...notes];
+    .map(({ d }) => [severityOf(d.severity).mark, seg(` ${sourceName(d.source, providers)}`, "subtle"), blank("  "), seg(clean(d.message), d.severity === "info" ? "dim" : "text")]);
+  return [[seg("○ ", "dim", "as:note"), seg(`exits are detected at the next collection (every ${intervalText(intervalMs)})`, "subtle")], ...notes];
 }
 
 /** COVERAGE's title, with how many of its notes are gaps. @param {Snapshot} snapshot */

@@ -556,6 +556,8 @@ main {
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+    -webkit-user-select: none;
+    user-select: none;
   }
 }
 
@@ -954,6 +956,8 @@ summary:focus-visible {
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+    -webkit-user-select: none;
+    user-select: none;
   }
 }
 

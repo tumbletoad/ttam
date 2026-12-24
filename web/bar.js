@@ -38,7 +38,7 @@ export function topBar(table, setup, atMs, offsetMinutes, waiting = null) {
   const collecting = snapshot.generation === 0;
   const c = countsOf(table);
   /** @type {Item[]} */
-  const left = [{ key: "title", segs: [seg("◆", "accent"), blank(" "), seg("Agent Monitor", "bright", "bold")] }];
+  const left = [{ key: "title", segs: [seg("◆", "accent", "drawn"), blank(" "), seg("Agent Monitor", "bright", "bold")] }];
   /** @param {string} key @param {Seg} value */
   const stat = (key, value) => left.push({ key, segs: [seg(`${key} `, "dim"), value] });
   if (!collecting) {
@@ -72,9 +72,9 @@ export function topBar(table, setup, atMs, offsetMinutes, waiting = null) {
 
   /** @returns {Seg[]} */
   function status() {
-    if (waiting !== null) return [seg(`◌ ${waitingText(waiting, atMs)}`, "yellow", "bold")];
-    if (collecting) return [seg("◌ collecting…", "dim")];
-    if (atMs - snapshot.captured_at_ms > setup.stale_after_ms) return [seg(`● stale ${age(atMs - snapshot.captured_at_ms)}`, "red", "bold")];
-    return [seg("●", "green"), seg(` ${clock(atMs, offsetMinutes)}`, "bright", "bold")];
+    if (waiting !== null) return [seg(`◌ ${waitingText(waiting, atMs)}`, "yellow", "bold", "sign:◌")];
+    if (collecting) return [seg("◌ collecting…", "dim", "sign:◌")];
+    if (atMs - snapshot.captured_at_ms > setup.stale_after_ms) return [seg(`● stale ${age(atMs - snapshot.captured_at_ms)}`, "red", "bold", "sign:●")];
+    return [seg("●", "green", "drawn"), seg(` ${clock(atMs, offsetMinutes)}`, "bright", "bold")];
   }
 }
