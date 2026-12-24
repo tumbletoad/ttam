@@ -133,8 +133,10 @@ which no compiler checks. Where the two differ, the page's PLAN disagrees with t
   `providers/grok/fixture.rs`. Nothing of a real session, account or machine goes in
   one. The debug toolkit in `tools/debug/` writes sanitised captures to learn a case's shape;
   a capture is never a fixture.
-- **The demo** (`demo.rs`) has arms for every provider; a demo session gives the golden frames
-  and the web page the provider's colour.
+- **The demo** gives the golden frames and the web page the provider's colour. The standard
+  sessions are in `demo/agents.rs`, the readings in `demo/accounts.rs` and the homes and
+  surface evidence in `demo.rs`. For a provider outside the standard demo, see
+  `with_providers_at` in `demo/variants.rs`.
 - **The samples** come from an invented machine. Under `wire/samples/`, add a home in
   `world.rs`, its processes in `world/processes.rs`, the provider's steps in `world/script.rs`
   and the records they write in `world/script/records.rs`. Give the reader its place in

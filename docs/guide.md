@@ -393,7 +393,8 @@ the page each session shows its end. Esc returns to the table with the last sess
 The live view also ends when its terminal closes, and on SIGTERM, SIGHUP or, on Windows, Ctrl+Break.
 
 `NO_COLOR` turns colours off. `--plain` prints a plain stream in an interactive terminal, and
-redirected output is one plain snapshot.
+redirected output is one plain snapshot. A command such as `ttam usage` refuses an option that it
+has no use for; its `--help` lists the ones it takes.
 
 ### Bell
 
@@ -859,8 +860,7 @@ a PID.
    same rows ending with it (a `/clear` meanwhile leaves another session on that process). Then it
    checks the PID and creation time again, acts and reports.
 
-It exits non-zero when it refuses, is cancelled or fails. It refuses with `--demo` and with an
-output mode flag.
+It exits non-zero when it refuses, is cancelled or fails.
 
 **How a process stops.** On Linux and macOS TTAM sends SIGTERM, so the agent can exit cleanly,
 and `--force` sends SIGKILL. A suspended agent receives SIGTERM only when it resumes, and the
