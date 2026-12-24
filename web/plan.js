@@ -650,8 +650,8 @@ function writersText(account, { agents, captured_at_ms: end, ended_sessions: end
 }
 
 /**
- * The main limit of an account (crates/ttam/src/ui/plan.rs, main_window): the week, then
- * the month, then any other period, then five hours, the account-wide window
+ * The main limit of an account (crates/ttam/src/ui/plan/group.rs, main_window): the week,
+ * then the month, then any other period, then five hours, the account-wide window
  * before a scoped one, and among scoped ones the provider's first.
  * @param {AccountUsage} entry
  */

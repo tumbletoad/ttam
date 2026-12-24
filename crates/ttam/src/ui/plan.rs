@@ -645,27 +645,6 @@ fn reached(windows: &[UsageWindow], at_ms: u64) -> Vec<String> {
     texts
 }
 
-/// The main limit of an account: the window its group lines show. It goes by
-/// which windows the reading has, never by their shares: the week, then the
-/// month, then any other period, then five hours, the account-wide window
-/// before a scoped one, and among scoped ones the provider's first.
-pub(super) fn main_window(entry: &AccountUsage) -> Option<&UsageWindow> {
-    let rank = |window: &UsageWindow| match window.kind {
-        WindowKind::Weekly => 0,
-        WindowKind::Monthly => 1,
-        WindowKind::Other => 2,
-        WindowKind::Session => 3,
-    };
-    entry.windows.iter().min_by_key(|window| {
-        let other = window.kind == WindowKind::Other;
-        (
-            rank(window),
-            window.scope.is_some(),
-            other.then(|| window.period()),
-        )
-    })
-}
-
 /// A limit's label in PLAN and on a group line: its period, and for a
 /// scoped limit a word of the scope after it (`week · Fable`). The `U`
 /// panel names the scope whole.
@@ -1138,77 +1117,5 @@ mod tests {
         rows[0].observed_at_ms = Some(NOW - MIN);
         rows[2].observed_at_ms = None;
         assert_eq!(accounts(&rows, &[])[0].entry().profile, "codex-a");
-    }
-
-    /// The window a group line shows of each provider's shape: chosen by
-    /// which windows the reading has, never by their shares.
-    #[test]
-    fn the_main_limit_goes_by_the_windows_a_reading_has() {
-        let w = |scope: Option<&str>, minutes: u64, used: f64| {
-            ttam_core::demo::window(scope, used, minutes, Some(NOW + 60 * MIN), NOW)
-        };
-        let other = |scope: Option<&str>, label: &str, minutes: u64| UsageWindow {
-            kind: WindowKind::Other,
-            label: Some(label.into()),
-            ..w(scope, minutes, 10.0)
-        };
-        let main = |windows: Vec<UsageWindow>| {
-            let mut row = entry("work", Some(0));
-            row.windows = windows;
-            main_window(&row).map(|window| limit_label(&row, window))
-        };
-        let cases: [(&str, Vec<UsageWindow>, Option<&str>); 9] = [
-            (
-                "Claude: the account's week over a fuller five hours and a scoped week",
-                vec![
-                    w(None, 300, 99.0),
-                    w(None, 10_080, 1.0),
-                    w(Some("Fable"), 10_080, 90.0),
-                ],
-                Some("week"),
-            ),
-            (
-                "Codex with credits",
-                vec![w(None, 300, 10.0), w(None, 10_080, 40.0)],
-                Some("week"),
-            ),
-            (
-                "Antigravity, scoped only: the provider's first week",
-                vec![
-                    w(Some("Gemini Models"), 300, 15.0),
-                    w(Some("Claude and GPT"), 10_080, 80.0),
-                    w(Some("Gemini Models"), 10_080, 30.0),
-                ],
-                Some("week · Claude"),
-            ),
-            (
-                "Cursor: the plan's month over its parts",
-                vec![w(Some("Auto"), 43_200, 52.0), w(None, 43_200, 34.0)],
-                Some("month"),
-            ),
-            (
-                "a monthly part alone",
-                vec![w(Some("Auto"), 43_200, 52.0)],
-                Some("month · Auto"),
-            ),
-            (
-                "another period: the account's before a scoped one",
-                vec![
-                    other(Some("Pro"), "Quota", 1440),
-                    other(None, "Daily", 1440),
-                ],
-                Some("Daily"),
-            ),
-            ("five hours alone", vec![w(None, 300, 10.0)], Some("5h")),
-            (
-                "scoped five hours alone",
-                vec![w(Some("Pro"), 300, 10.0)],
-                Some("5h · Pro"),
-            ),
-            ("no window", vec![], None),
-        ];
-        for (shape, windows, label) in cases {
-            assert_eq!(main(windows).as_deref(), label, "{shape}");
-        }
     }
 }

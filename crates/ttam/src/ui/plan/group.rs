@@ -1,8 +1,8 @@
 //! What a group line of AGENTS says of its home's account.
 
 use super::{
-    Account, State, WindowState, account_name, limit_label, main_window, own_limit, period_text,
-    reached_reason, scope_of, usage_share, window_lag, window_state,
+    Account, State, WindowState, account_name, limit_label, own_limit, period_text, reached_reason,
+    scope_of, usage_share, window_lag, window_state,
 };
 use crate::ui::{
     table::severity,
@@ -10,7 +10,7 @@ use crate::ui::{
     theme::{Role, Theme},
 };
 use ratatui::style::Style;
-use ttam_core::model::same_scope;
+use ttam_core::model::{AccountUsage, UsageWindow, WindowKind, same_scope};
 
 /// Which parts of the usage a group line keeps: a short line gives them up
 /// in this order, then the label narrows to `slot` cells, and last the
@@ -46,6 +46,27 @@ struct AccountWarning {
     badge: Seg,
     /// State segments to keep beside the badge, including any query mark.
     keep: usize,
+}
+
+/// The main limit of an account: the window its group lines show. It goes by
+/// which windows the reading has, never by their shares: the week, then the
+/// month, then any other period, then five hours, the account-wide window
+/// before a scoped one, and among scoped ones the provider's first.
+fn main_window(entry: &AccountUsage) -> Option<&UsageWindow> {
+    let rank = |window: &UsageWindow| match window.kind {
+        WindowKind::Weekly => 0,
+        WindowKind::Monthly => 1,
+        WindowKind::Other => 2,
+        WindowKind::Session => 3,
+    };
+    entry.windows.iter().min_by_key(|window| {
+        let other = window.kind == WindowKind::Other;
+        (
+            rank(window),
+            window.scope.is_some(),
+            other.then(|| window.period()),
+        )
+    })
 }
 
 // Keep part of the model family when “week · Fable” would read “week ·…”.
@@ -251,7 +272,7 @@ mod tests {
     use super::*;
     use crate::ui::theme::Palette;
     use ttam_core::demo::FROZEN_NOW_MS as NOW;
-    use ttam_core::model::{AccountUsage, HomeInfo, WindowKind};
+    use ttam_core::model::HomeInfo;
 
     /// A group line's usage in the fullest form, with the label's slot six
     /// cells wide.
@@ -452,5 +473,77 @@ mod tests {
         assert_eq!(limits(&row), ["independent window reason", "weekly limit"]);
         row.windows[1].resets_at_ms = Some(NOW);
         assert_eq!(limits(&row), ["weekly limit"]);
+    }
+
+    /// The window a group line shows of each provider's shape: chosen by
+    /// which windows the reading has, never by their shares.
+    #[test]
+    fn the_main_limit_goes_by_the_windows_a_reading_has() {
+        let w = |scope: Option<&str>, minutes: u64, used: f64| {
+            ttam_core::demo::window(scope, used, minutes, Some(NOW + 60 * MIN), NOW)
+        };
+        let other = |scope: Option<&str>, label: &str, minutes: u64| UsageWindow {
+            kind: WindowKind::Other,
+            label: Some(label.into()),
+            ..w(scope, minutes, 10.0)
+        };
+        let main = |windows: Vec<UsageWindow>| {
+            let mut row = entry("work", Some(0));
+            row.windows = windows;
+            main_window(&row).map(|window| limit_label(&row, window))
+        };
+        let cases: [(&str, Vec<UsageWindow>, Option<&str>); 9] = [
+            (
+                "Claude: the account's week over a fuller five hours and a scoped week",
+                vec![
+                    w(None, 300, 99.0),
+                    w(None, 10_080, 1.0),
+                    w(Some("Fable"), 10_080, 90.0),
+                ],
+                Some("week"),
+            ),
+            (
+                "Codex with credits",
+                vec![w(None, 300, 10.0), w(None, 10_080, 40.0)],
+                Some("week"),
+            ),
+            (
+                "Antigravity, scoped only: the provider's first week",
+                vec![
+                    w(Some("Gemini Models"), 300, 15.0),
+                    w(Some("Claude and GPT"), 10_080, 80.0),
+                    w(Some("Gemini Models"), 10_080, 30.0),
+                ],
+                Some("week · Claude"),
+            ),
+            (
+                "Cursor: the plan's month over its parts",
+                vec![w(Some("Auto"), 43_200, 52.0), w(None, 43_200, 34.0)],
+                Some("month"),
+            ),
+            (
+                "a monthly part alone",
+                vec![w(Some("Auto"), 43_200, 52.0)],
+                Some("month · Auto"),
+            ),
+            (
+                "another period: the account's before a scoped one",
+                vec![
+                    other(Some("Pro"), "Quota", 1440),
+                    other(None, "Daily", 1440),
+                ],
+                Some("Daily"),
+            ),
+            ("five hours alone", vec![w(None, 300, 10.0)], Some("5h")),
+            (
+                "scoped five hours alone",
+                vec![w(Some("Pro"), 300, 10.0)],
+                Some("5h · Pro"),
+            ),
+            ("no window", vec![], None),
+        ];
+        for (shape, windows, label) in cases {
+            assert_eq!(main(windows).as_deref(), label, "{shape}");
+        }
     }
 }
