@@ -12,7 +12,7 @@ import { addEnded, addHour, countedIn, together, totalsOf } from "./timeline.js"
 /** @typedef {import("./agents.js").Table} Table */
 /** @typedef {import("./resources.js").Column} Column */
 /** @typedef {import("./timeline.js").Together} Together */
-/** What the list is sorted by. @typedef {"worked" | "wrote"} Order */
+/** What the list is sorted by. @typedef {(typeof ORDERS)[number]} Order */
 /**
  * @typedef {object} Project
  * @property {string | null} folder Null where none is recorded.
@@ -23,14 +23,16 @@ import { addEnded, addHour, countedIn, together, totalsOf } from "./timeline.js"
  * @property {import("./resources.js").State | null} state What its agents do now, subagents included, if it has any.
  */
 
+const ORDERS = /** @type {const} */ (["worked", "wrote", "waited"]);
+/** The heading of its share. @type {Record<Order, string>} */
+const SHARE = { worked: "WORK SHARE", wrote: "WROTE SHARE", waited: "WAIT SHARE" };
+
 /** The columns from left to right. SHARE follows the one it is of. @param {Order} order @returns {Column[]} */
 export function columnsOf(order) {
   /** @param {string} id @param {string} label @returns {Column} */
   const right = (id, label) => ({ id, label, align: "right" });
-  const [worked, wrote] = [{ ...right("worked", "WORKED"), sorts: true }, { ...right("wrote", "WROTE"), sorts: true }];
   return [
-    ...(order === "worked" ? [worked, right("share", "WORK SHARE"), wrote] : [worked, wrote, right("share", "WROTE SHARE")]),
-    right("waited", "WAITED"),
+    ...ORDERS.flatMap((by) => [{ ...right(by, by.toUpperCase()), sorts: true }, ...(by === order ? [right("share", SHARE[by])] : [])]),
     { id: "agents", label: "AGENTS", align: "left" },
     right("sessions", "SESSIONS"),
     { id: "folder", label: "PROJECT", align: "left" },
@@ -68,12 +70,12 @@ function projectsOf(table, atMs) {
   return { projects: [...projects.values()], all };
 }
 
-/** What a project is sorted by, or null where that is not known. @param {Together} spent @param {Order | "waited"} by */
+/** What a project is sorted by, or null where that is not known. @param {Together} spent @param {Order} by */
 const amountOf = (spent, by) => (by !== "wrote" && spent[by] === 0 && spent.unsure ? null : spent[by]);
 
 /** Those with more before those with less, and one not known last. @param {Order} order @returns {(a: Project, b: Project) => number} */
 function byAmount(order) {
-  const keys = /** @type {const} */ ([order, order === "worked" ? "wrote" : "worked", "waited"]);
+  const keys = [order, ...ORDERS.filter((by) => by !== order)];
   return (a, b) => {
     for (const by of keys) {
       const [x, y] = [amountOf(a.spent, by) ?? -1, amountOf(b.spent, by) ?? -1];

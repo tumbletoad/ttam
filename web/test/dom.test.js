@@ -733,22 +733,24 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   assert.deepEqual(at.pauses.children, [head, ...rows]);
 });
 
-test("PROJECTS sorts by either of its columns, and a folder's title says it whole", () => {
+test("PROJECTS sorts by each of its three amounts, and a folder's title says it whole", () => {
   const { at, show } = page();
   show(START_MS);
   assert.deepEqual([at.projectsPane.hidden, at.projectsTitle.textContent], [false, "PROJECTS · the last hour"]);
   assert.equal(at.projectsHead.textContent, "11 projects · worked 3h42 · waited 50m · wrote 41k");
   const heads = () => at.projects.children[0]?.children.map((cell) => `${cell.textContent} ${cell.children[0]?.dataset["order"] ?? ""} ${cell.attributes["aria-sort"] ?? ""}`.trim());
-  const rest = ["WAITED", "AGENTS", "SESSIONS", "PROJECT"];
-  assert.deepEqual(heads(), ["WORKED↓ worked descending", "WORK SHARE", "WROTE wrote", ...rest]);
+  const rest = ["AGENTS", "SESSIONS", "PROJECT"];
+  assert.deepEqual(heads(), ["WORKED↓ worked descending", "WORK SHARE", "WROTE wrote", "WAITED waited", ...rest]);
   const folders = () => at.projects.children.slice(1).map((row) => row.children.at(-1));
   const long = folders()[4];
   assert.deepEqual([long?.textContent, long?.title, long?.attributes["scope"], long?.children[0]?.className], [...Array(2).fill("~/Dev/Bookstore/docs/sdk/reference"), "row", "path"]);
   assert.equal(folders().at(-1)?.textContent, "~/notes");
   show(START_MS, 2, NOTHING, new Set(), { projects: "wrote" });
-  assert.deepEqual(heads(), ["WORKED worked", "WROTE↓ wrote descending", "WROTE SHARE", ...rest]);
+  assert.deepEqual(heads(), ["WORKED worked", "WROTE↓ wrote descending", "WROTE SHARE", "WAITED waited", ...rest]);
   assert.equal(at.projects.children[0]?.children[2]?.children[0]?.textContent, "WROTE ", "what a narrow pane leaves out");
   assert.equal(folders().at(-1)?.textContent, "~/Dev/release");
+  show(START_MS, 2, NOTHING, new Set(), { projects: "waited" });
+  assert.deepEqual(heads(), ["WORKED worked", "WROTE wrote", "WAITED↓ waited descending", "WAIT SHARE", ...rest]);
 });
 
 test("RESOURCES names its columns, says which one sorts it, and keeps the lines that say the same", () => {

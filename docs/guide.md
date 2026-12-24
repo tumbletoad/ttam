@@ -321,7 +321,7 @@ ended, AGENTS says how long ago TTAM last saw one of them. TTAM keeps at most a 
 sessions: past that it drops those it saw longest ago.
 
 On the browser page PROJECTS says what all sessions did together, and `P` opens the list. A click on
-WORKED or WROTE in its first line sorts it.
+WORKED, WROTE or WAITED in its first line sorts it.
 
 ### Layout
 

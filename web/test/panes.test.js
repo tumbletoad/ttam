@@ -106,7 +106,7 @@ for (const at of CELLS.cases) {
     const { setup, pane } = paneOf(at);
     const text = (/** @type {readonly import("../cells.js").Seg[]} */ segs) => segs.map(([said]) => said).join("");
     const lists = [
-      ...(/** @type {const} */ (["worked", "wrote"])).map((order) => ({ order, expected: at.projects[order], pane: (/** @type {boolean} */ open) => projectsPane(pane.table, setup.home, at.now_ms, order, open) })),
+      ...(/** @type {const} */ (["worked", "wrote", "waited"])).map((order) => ({ order, expected: at.projects[order], pane: (/** @type {boolean} */ open) => projectsPane(pane.table, setup.home, at.now_ms, order, open) })),
       ...(/** @type {const} */ (["cpu", "mem"])).map((order) => ({ order, expected: at.resources[order], pane: (/** @type {boolean} */ open) => resourcesPane(pane.table, setup.home, at.now_ms, order, open) })),
     ];
     for (const { order, expected, pane } of lists) {

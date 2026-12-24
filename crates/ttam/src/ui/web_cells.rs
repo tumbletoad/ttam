@@ -250,6 +250,7 @@ fn case_value(case: &Case, snapshot: &Snapshot, unfamiliar: &[(&str, &str)]) -> 
         "projects": {
             "worked": list_value(projects::whole(&view, projects::Order::Worked, &ctx), t),
             "wrote": list_value(projects::whole(&view, projects::Order::Wrote, &ctx), t),
+            "waited": list_value(projects::whole(&view, projects::Order::Waited, &ctx), t),
         },
         "resources": {
             "cpu": list_value(resources::whole(&view, resources::Order::Cpu, &ctx), t),
