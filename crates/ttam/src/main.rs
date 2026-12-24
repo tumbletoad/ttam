@@ -294,7 +294,7 @@ One block per account, with the lines that U shows in the live view: plan, statu
 }
 #[derive(Subcommand)]
 enum Command {
-    /// Show each home TTAM looks in, how many sessions it shows there, and coverage gaps.
+    /// List each home, how many sessions of it are shown, and coverage gaps.
     Doctor {
         #[command(flatten)]
         options: Options,
