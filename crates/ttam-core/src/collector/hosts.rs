@@ -1,5 +1,5 @@
-//! The processes of a pass: those that host rows with their CPU and memory,
-//! once each, the helpers, and why any other process is none.
+//! The processes of a pass: the hosts of its rows, the helpers, and decisions
+//! for `ttam explain`.
 
 use crate::model::*;
 use crate::platform::{process_label, provider_for_process, rejected_candidate};
