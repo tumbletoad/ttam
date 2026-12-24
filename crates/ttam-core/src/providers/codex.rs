@@ -207,6 +207,7 @@ impl CodexCollector {
                 Conversation::new(Provider::Codex, home_id.clone(), owner.session_id.clone());
             let mut agent = Agent {
                 liveness: crate::model::Liveness::Confirmed,
+                actions: &[],
                 id: crate::wire::row_id(&conversation, owner.owner, None),
                 kind: RowKind::Session,
                 home_id: home_id.clone(),

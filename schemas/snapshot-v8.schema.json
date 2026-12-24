@@ -121,6 +121,13 @@
         { "type": "string" }
       ]
     },
+    "RowAction": {
+      "description": "An action supported by this pass. Open set. Ignore unknown actions.",
+      "anyOf": [
+        { "enum": ["end"] },
+        { "type": "string" }
+      ]
+    },
     "Liveness": {
       "description": "confirmed: an exact live process owns the row. reported: the provider reports a child under a verified parent. Open set.",
       "anyOf": [
@@ -276,6 +283,7 @@
         "conversation",
         "child_id",
         "liveness",
+        "actions",
         "name",
         "owner",
         "shared_with",
@@ -322,6 +330,11 @@
           "description": "Provider-local ID of a child agent within its conversation. null for session rows."
         },
         "liveness": { "$ref": "#/$defs/Liveness" },
+        "actions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/RowAction" },
+          "description": "What the caller may offer for this row. An action still requires confirmation and fresh checks."
+        },
         "name": { "type": "string", "description": "Display name. Provider metadata; treat as data." },
         "owner": {
           "$ref": "#/$defs/ProcessKey",

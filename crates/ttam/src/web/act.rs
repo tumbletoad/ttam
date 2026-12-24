@@ -372,6 +372,7 @@ mod tests {
             conversation: Conversation::new(Provider::Claude, "claude-home", format!("s-{id}")),
             child_id: None,
             liveness: Liveness::Confirmed,
+            actions: &[],
             name: format!("name {id}"),
             owner,
             shared_with: None,

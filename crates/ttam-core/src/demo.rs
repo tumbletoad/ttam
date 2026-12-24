@@ -662,6 +662,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
         let child = row.provider == Provider::Claude && row.parent.is_some();
         s.agents.push(Agent {
             liveness: row.liveness,
+            actions: &[],
             id: row.id.into(),
             kind: if child {
                 RowKind::Subagent
@@ -948,8 +949,13 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             sign_in: None,
         },
     ];
-    set_history(&mut s, now);
+    finish(&mut s, now);
     s
+}
+
+fn finish(s: &mut Snapshot, now: u64) {
+    crate::kill::list_actions(s, &[]);
+    set_history(s, now);
 }
 
 /// What a TTAM that has run for five hours knows of the past: the last hour of
@@ -1229,6 +1235,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         conversation,
         child_id: None,
         liveness: Liveness::Confirmed,
+        actions: &[],
         name: "Tidy the billing exports".into(),
         owner: cli,
         shared_with: None,
@@ -1333,6 +1340,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         ),
         child_id: None,
         liveness: Liveness::Confirmed,
+        actions: &[],
         name: "Draft the release notes".into(),
         owner: tui,
         shared_with: None,
@@ -1376,7 +1384,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
     s.owners
         .insert(tui, crate::model::OwnerProcess::cli(Provider::Grok));
     s.homes.push(grok);
-    set_history(&mut s, now);
+    finish(&mut s, now);
     s
 }
 
@@ -1603,7 +1611,7 @@ pub fn wide_at(now: u64) -> Snapshot {
     {
         credits.balance = Some("53137.25257".into());
     }
-    set_history(&mut s, now);
+    finish(&mut s, now);
     s
 }
 
@@ -1699,7 +1707,7 @@ pub fn overflow_at(now: u64, count: usize) -> Snapshot {
             cpu_history: vec![0.1, 0.2],
         })
         .collect();
-    set_history(&mut s, now);
+    finish(&mut s, now);
     s
 }
 
