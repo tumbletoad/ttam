@@ -224,11 +224,11 @@ fn a_pass_counts_what_a_session_wrote_since_the_one_before() {
         let record = serde_json::json!({"type": "assistant", "timestamp": at, "message": message});
         format!("{record}\n")
     };
-    let now = now_ms();
-    let first = reply("one", now - 1000, 100);
+    let first = reply("one", now_ms() - 1000, 100);
     transcript(&home, S, &first);
-    pass(&mut collector, &[&cli]);
-    transcript(&home, S, &(first + &reply("two", now, 7)));
+    // Nothing from before the minute of the first look counts.
+    let looked_ms = pass(&mut collector, &[&cli]).captured_at_ms;
+    transcript(&home, S, &(first + &reply("two", looked_ms, 7)));
     let snapshot = pass(&mut collector, &[&cli]);
     assert_eq!(snapshot.agents[0].usage.output_last_hour, Some(7));
 }
