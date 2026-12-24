@@ -827,6 +827,19 @@ test("each run of a TIMELINE strip has its cells in any font", () => {
   }
 });
 
+test("EVENTS keeps focus on a session while its age changes", () => {
+  const { log, at, show } = page();
+  show(START_MS);
+  const event = at.events.children[0];
+  const link = event?.children[2]?.children[0];
+  assert.ok(link && link.tag === "button");
+  const age = event?.children[0]?.textContent;
+  link.focus();
+  show(START_MS + 60_000);
+  assert.notEqual(at.events.children[0]?.children[0]?.textContent, age);
+  assert.equal(log.focused, link);
+});
+
 test("a line of EVENTS leads to its session while the page shows it, and Tab stops at the first that does", () => {
   /** @type {(string | null)[]} */
   const ended = [];
@@ -914,11 +927,89 @@ test("TIMELINE moves the work peak with the hour even when the totals stay the s
   assert.match(chart()?.attributes["aria-label"] ?? "", /peak of 2 occurred most recently in the last minute/);
 });
 
+test("TIMELINE keeps focus on a session as its strip and totals advance", () => {
+  let seconds = 21;
+  const { log, at, show } = page((snapshot) => {
+    snapshot.agents.length = 1;
+    snapshot.agents[0].timeline = [{ activity: "working", since_ms: START_MS - seconds * 1000, waiting_for: null }];
+  });
+  const session = () => at.timeline.children.find((line) => line.className === "t-row");
+  show(START_MS);
+  const link = session()?.children[0]?.children[0];
+  assert.ok(link && link.tag === "button");
+  assert.equal(session()?.children[2]?.textContent, "21s");
+  link.focus();
+  seconds = 43;
+  show(START_MS, 2);
+  assert.equal(log.focused, link);
+  assert.equal(session()?.children[2]?.textContent, "43s");
+  assert.match(heard(session()?.children[1]), /working 43s/);
+});
+
 test("Tab stops at the first line of TIMELINE that leads to a session", () => {
   const { at, show } = page();
   show(START_MS);
   const buttons = at.timeline.children.flatMap((row) => row.children[0]?.children ?? []).filter((part) => part.tag === "button");
   assert.deepEqual(buttons.map((button) => button.attributes["tabindex"]), Array.from({ length: 17 }, (_, index) => (index === 0 ? "0" : "-1")));
+});
+
+test("PAUSES keeps the focused agent when a wait closes and the order changes", () => {
+  let answered = false;
+  const { log, at, show } = page((snapshot) => {
+    snapshot.ended_sessions = [];
+    snapshot.agents.length = 2;
+    const [main] = snapshot.agents;
+    for (const agent of snapshot.agents) {
+      agent.activity = "waiting";
+      agent.waiting_for = "question";
+      agent.timeline = [{ activity: "waiting", since_ms: START_MS - (agent === main ? 15_000 : 12_000), waiting_for: "question" }];
+    }
+    if (answered) {
+      main.activity = "working";
+      main.waiting_for = null;
+      main.timeline.push({ activity: "working", since_ms: START_MS - 4_000, waiting_for: null });
+    }
+  });
+  show(START_MS);
+  const [, main, child] = at.pauses.children;
+  const button = main?.children[3]?.children[0];
+  assert.ok(button && child && main);
+  assert.equal(button.textContent, "ttam-ui");
+  assert.equal(button.attributes["tabindex"], "0");
+  assert.equal(main.children[0]?.textContent, "15s");
+  button.focus();
+  answered = true;
+  show(START_MS, 2);
+  assert.equal(log.focused, button);
+  assert.equal(at.pauses.children[2], main);
+  assert.equal(button.attributes["tabindex"], "-1");
+  assert.equal(child.children[3]?.children[0]?.attributes["tabindex"], "0");
+  assert.deepEqual(main.children.slice(0, 5).map((cell) => cell.textContent), ["11s", "◆ answer", "4s ago", "ttam-ui", "working"]);
+});
+
+test("PAUSES withdraws a link when the same wait moves to ended sessions", () => {
+  let ended = false;
+  const { at, show } = page((snapshot) => {
+    const [main] = snapshot.agents;
+    const { row_id, home_id, provider, name, project, worktree_of } = main;
+    const timeline = [{ activity: "waiting", since_ms: START_MS - 50_000, waiting_for: "approval" }];
+    snapshot.agents = ended ? [] : [{ ...main, activity: "waiting", waiting_for: "approval", timeline }];
+    snapshot.ended_sessions = ended
+      ? [{ ...snapshot.ended_sessions[0], row_id, home_id, provider, name, project, worktree_of, timeline, last_seen_ms: START_MS }]
+      : [];
+  });
+  const name = () => at.pauses.children[1]?.children[3];
+  show(START_MS);
+  assert.equal(name()?.children[0]?.tag, "button");
+  ended = true;
+  show(START_MS, 2);
+  assert.equal(name()?.attributes["aria-label"], "Ended session ttam-ui");
+  assert.equal(name()?.children.some((part) => part.tag === "button"), false);
+  assert.equal(at.pauses.children[1]?.children[4]?.textContent, "ended");
+  ended = false;
+  show(START_MS, 3);
+  assert.equal(name()?.children[0]?.dataset["row"], "claude-ttam-ui");
+  assert.equal(name()?.children[0]?.attributes["tabindex"], "0");
 });
 
 test("PAUSES keeps ended sessions readable and gives the first live one the tab stop", () => {
@@ -986,6 +1077,20 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   assert.equal(at.pausesHead.children.at(-1), chart);
 });
 
+test("PROJECTS keeps the focused folder when SHARE moves to a different column", () => {
+  const { log, at, show } = page();
+  show(START_MS);
+  const folder = at.projects.children[1]?.children.at(-1)?.children[0];
+  assert.ok(folder && folder.dataset["folder"]);
+  folder.focus();
+  show(START_MS, 2, NOTHING, new Set(), { projects: "waited" });
+  assert.equal(log.focused, folder);
+  const lines = at.projects.children.slice(1);
+  assert.deepEqual(lines.map((line) => line.children.at(-1)?.children[0]?.attributes["tabindex"]), lines.map((_, i) => i === 0 ? "0" : "-1"));
+  assert.equal(folder.attributes["tabindex"], "-1");
+  assert.ok(lines.every((line) => line.children[3]?.className.includes("u-share")));
+});
+
 test("PROJECTS sorts by each of its three amounts, and a folder's title says it whole", () => {
   const { at, show } = page();
   show(START_MS);
@@ -1048,6 +1153,27 @@ test("PROJECTS opens the sessions of a folder and returns to the overview when i
   assert.equal(at.projects.children.length, 2);
   assert.equal(at.projects.children[0]?.children.at(-1)?.textContent, "PROJECT");
   assert.equal(at.projects.children[1]?.children.at(-1)?.textContent, "/other");
+});
+
+test("RESOURCES keeps focus on a host when CPU changes the order", () => {
+  let busy = false;
+  const { log, at, show } = page((snapshot) => {
+    if (busy) {
+      for (const host of snapshot.resources) if (host.owner.pid === 7700) host.cpu_percent = 125;
+    }
+  });
+  show(START_MS);
+  const host = at.resources.children.find((line) => line.textContent.includes("3 threads"));
+  const button = host?.children.at(-1)?.children[0];
+  assert.ok(button && button.dataset["host"]);
+  assert.equal(button.attributes["tabindex"], "-1");
+  button.focus();
+  busy = true;
+  show(START_MS, 2);
+  assert.equal(log.focused, button);
+  assert.equal(button.attributes["tabindex"], "0");
+  assert.equal(at.resources.children[1]?.children[0]?.textContent, "125%");
+  assert.equal(at.resources.children[1]?.children.at(-1)?.children[0], button);
 });
 
 test("RESOURCES opens the agents on one host and leaves PID reuse in the process list", () => {
