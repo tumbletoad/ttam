@@ -313,11 +313,11 @@ fn altgr_characters_are_typed_and_backspace_repeats_in_editors() {
     press(&mut state, Enter);
     // Windows reports AltGr as Ctrl+Alt.
     let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
-    for c in ['~', '\\', '@'] {
+    for c in ['~', '\\', '@', 'C'] {
         press_with(&mut state, Char(c), altgr);
     }
     typed(&mut state, "x");
-    assert_eq!(state.settings.edit, Edit::Path("~\\@x".into()));
+    assert_eq!(state.settings.edit, Edit::Path("~\\@Cx".into()));
     let keys = KeyContext {
         view: &export::context(Palette::Dark, LiveUsage::default()),
         refresh: None,
@@ -327,7 +327,7 @@ fn altgr_characters_are_typed_and_backspace_repeats_in_editors() {
     for _ in 0..2 {
         state.key(held, &Snapshot::empty(), &keys);
     }
-    assert_eq!(state.settings.edit, Edit::Path("~\\".into()));
+    assert_eq!(state.settings.edit, Edit::Path("~\\@".into()));
 }
 
 #[test]

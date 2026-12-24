@@ -724,10 +724,7 @@ impl UiState {
             return self.kill_key(dialog, key, at_ms, received);
         }
         // Windows reports Ctrl-C as `C` while Caps Lock is on.
-        if matches!(key.code, KeyCode::Char('c' | 'C'))
-            && key.modifiers.contains(KeyModifiers::CONTROL)
-            && !key.modifiers.contains(KeyModifiers::SHIFT)
-        {
+        if matches!(key.code, KeyCode::Char('c' | 'C')) && key.modifiers == KeyModifiers::CONTROL {
             return InputResult::Quit;
         }
         // Another letter with Ctrl or Alt is no key of TTAM. Windows reports

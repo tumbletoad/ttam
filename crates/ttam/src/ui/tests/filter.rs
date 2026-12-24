@@ -192,7 +192,10 @@ fn a_filter_has_at_most_256_characters() {
 }
 
 /// The `r` of the settings page resets a setting in the file, and the `x` of
-/// the dashboard offers to end a session: Ctrl+R and Ctrl+X do neither.
+/// the dashboard offers to end a session: Ctrl+R and Ctrl+X do neither. Ctrl-C
+/// quits, also as the `C` that Windows reports while Caps Lock is on. Windows
+/// reports AltGr as Ctrl and Alt: it types a character as if it were not held,
+/// but a letter only where text is typed.
 #[test]
 fn a_letter_with_ctrl_or_alt_is_no_key_in_any_part() {
     let s = demo();
@@ -202,49 +205,40 @@ fn a_letter_with_ctrl_or_alt_is_no_key_in_any_part() {
         at_ms: NOW,
     };
     let (ctrl, alt) = (KeyModifiers::CONTROL, KeyModifiers::ALT);
-    // Windows reports AltGr as both.
-    let altgr = ctrl | alt;
     for part in [None, Some('/'), Some('s'), Some('?'), Some('U'), Some('E')] {
+        let open = |state: &mut UiState| {
+            if let Some(part) = part {
+                key(state, &s, KeyCode::Char(part));
+            }
+        };
         let mut state = UiState::new();
         select(&mut state, &s, "Debug Bluetooth pairing");
-        if let Some(part) = part {
-            key(&mut state, &s, KeyCode::Char(part));
-        }
+        open(&mut state);
+        let text = part == Some('/');
         for c in ' '..='~' {
-            for held in [ctrl, alt, altgr] {
-                let quits = matches!(c, 'c' | 'C') && held.contains(ctrl);
-                let types = held == altgr && (part == Some('/') || !c.is_ascii_alphabetic());
-                if quits || types {
-                    continue;
+            for held in [ctrl, alt, ctrl | alt] {
+                let what = format!("{part:?} {held:?} {c}");
+                let pressed = KeyEvent::new(KeyCode::Char(c), held);
+                if held == ctrl | alt && (text || !c.is_ascii_alphabetic()) {
+                    let (mut with, mut without) = (UiState::new(), UiState::new());
+                    open(&mut with);
+                    open(&mut without);
+                    let result = with.key(pressed, &s, &keys);
+                    assert_eq!(result, key(&mut without, &s, KeyCode::Char(c)), "{what}");
+                    assert!(!text || with.filter == c.to_string(), "{what}");
+                } else if held == ctrl && matches!(c, 'c' | 'C') {
+                    assert_eq!(state.key(pressed, &s, &keys), InputResult::Quit, "{what}");
+                } else {
+                    let result = state.key(pressed, &s, &keys);
+                    assert_eq!(result, InputResult::Ignored, "{what}");
                 }
-                let result = state.key(KeyEvent::new(KeyCode::Char(c), held), &s, &keys);
-                assert_eq!(result, InputResult::Ignored, "{part:?} {held:?} {c}");
             }
         }
     }
-    let mut state = UiState::new();
-    for c in ['/', '@', 'a'] {
-        state.key(KeyEvent::new(KeyCode::Char(c), altgr), &s, &keys);
-    }
-    assert_eq!(state.filter, "@a");
-}
-
-/// Windows reports a letter as Caps Lock and Shift make it, also with Ctrl.
-/// Ctrl+Shift+C copies in many terminals.
-#[test]
-fn ctrl_c_quits_with_caps_lock_on_too() {
-    let s = demo();
-    let keys = KeyContext {
-        view: &ctx(Palette::Dark, false),
-        refresh: None,
-        at_ms: NOW,
-    };
-    let ctrl = KeyModifiers::CONTROL;
-    let press = |c, held| UiState::new().key(KeyEvent::new(KeyCode::Char(c), held), &s, &keys);
-    assert_eq!(press('c', ctrl), InputResult::Quit);
-    assert_eq!(press('C', ctrl), InputResult::Quit);
-    let copy = ctrl | KeyModifiers::SHIFT;
-    assert_eq!(press('C', copy), InputResult::Ignored);
+    // Many terminals copy with it.
+    let copy = KeyEvent::new(KeyCode::Char('C'), ctrl | KeyModifiers::SHIFT);
+    let result = UiState::new().key(copy, &s, &keys);
+    assert_eq!(result, InputResult::Ignored);
 }
 
 #[test]
