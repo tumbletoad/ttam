@@ -8,6 +8,7 @@
 use super::held::{
     HeldCollector, HeldProvider, Layout, Ownership, Row, Sessions, read_json, runs_in, text,
 };
+use super::option;
 use crate::model::{
     Activity, Home, ProcessInfo, ProcessKey, Prompt, Provider, ProviderResult, VerdictStatus,
     unix_ms,
@@ -77,15 +78,16 @@ pub fn mode(args: &[String]) -> Mode {
         if arg == "--" {
             break;
         }
-        match arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) {
+        match option(arg) {
             // A headless prompt: the words around `-p` are joined to it.
-            Some("p" | "single") => return Mode::Cli,
-            Some(name) if !name.is_empty() => {
-                if !name.contains('=') && VALUE_OPTIONS.contains(&name) && args.next().is_none() {
+            Some(("p" | "single", None)) => return Mode::Cli,
+            Some((name, None)) if VALUE_OPTIONS.contains(&name) => {
+                if args.next().is_none() {
                     return Mode::Unclear;
                 }
             }
-            _ => words.push(arg.as_str()),
+            Some(_) => {}
+            None => words.push(arg.as_str()),
         }
         if words.len() == 2 {
             break;

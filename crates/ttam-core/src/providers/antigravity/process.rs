@@ -65,7 +65,7 @@ pub fn mode(args: &[String]) -> Mode {
         }
         match option(arg) {
             Some((name, inline)) => {
-                if !inline && VALUE_OPTIONS.contains(&name) && args.next().is_none() {
+                if inline.is_none() && VALUE_OPTIONS.contains(&name) && args.next().is_none() {
                     return Mode::Command;
                 }
                 names.push(name);
@@ -96,13 +96,10 @@ fn acp_value<'a>(args: &'a [String], names: &[&str]) -> Option<&'a str> {
     let mut args = args.iter().skip(1).take_while(|arg| *arg != "--");
     let mut found = None;
     while let Some(arg) = args.next() {
-        let Some(name) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) else {
-            continue;
-        };
-        match name.split_once('=') {
-            Some((name, value)) if names.contains(&name) => found = Some(value),
-            None if names.contains(&name) => found = args.next().map(String::as_str),
-            _ => {}
+        if let Some((name, inline)) = option(arg)
+            && names.contains(&name)
+        {
+            found = inline.or_else(|| args.next().map(String::as_str));
         }
     }
     found

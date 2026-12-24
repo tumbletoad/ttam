@@ -3,7 +3,8 @@
 use crate::model::Diagnostic;
 use std::collections::HashSet;
 
-/// The diagnostics of one source, up to a limit.
+/// The diagnostics of a reader, up to a limit. `warn` and `info` name its own
+/// source.
 #[derive(Clone)]
 pub(crate) struct Diagnostics {
     source: String,

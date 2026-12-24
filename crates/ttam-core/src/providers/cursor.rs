@@ -149,13 +149,13 @@ pub fn mode(args: &[String]) -> Mode {
             return Mode::Cli;
         }
         match option(arg) {
-            Some((_, true)) => {}
-            Some((name, false)) if VALUE_OPTIONS.contains(&name) => {
+            Some((_, Some(_))) => {}
+            Some((name, None)) if VALUE_OPTIONS.contains(&name) => {
                 if args.next().is_none() {
                     return Mode::Unclear;
                 }
             }
-            Some((name, false)) if OPTIONAL_VALUE.contains(&name) => {
+            Some((name, None)) if OPTIONAL_VALUE.contains(&name) => {
                 args.next_if(|next| option(next).is_none());
             }
             Some(_) => {}

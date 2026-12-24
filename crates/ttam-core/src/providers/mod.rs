@@ -22,7 +22,8 @@ use std::ops::{Index, IndexMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-/// The most diagnostics that a home's sessions give in one pass.
+/// The most diagnostics that the Codex and the Antigravity reader give of a
+/// home in one pass.
 const MAX_DIAGNOSTICS: usize = 24;
 
 /// One provider's session collection, which the collector runs once per
@@ -63,16 +64,16 @@ pub trait Sessions: Send {
     fn forget(&mut self, home: &Path);
 }
 
-/// An option's name, without its dashes and an `=value`, and whether the
-/// value was inline.
-fn option(arg: &str) -> Option<(&str, bool)> {
+/// An option's name, without its dashes, and the value that follows it after
+/// a `=`.
+fn option(arg: &str) -> Option<(&str, Option<&str>)> {
     let name = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'))?;
     if name.is_empty() {
         return None;
     }
     Some(match name.split_once('=') {
-        Some((name, _)) => (name, true),
-        None => (name, false),
+        Some((name, value)) => (name, Some(value)),
+        None => (name, None),
     })
 }
 
