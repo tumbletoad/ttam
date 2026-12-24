@@ -131,13 +131,7 @@ pub fn mode(args: &[String]) -> Mode {
                     "agent" | "ls" | "resume" => Mode::Cli,
                     "worker-server" => Mode::Worker,
                     "acp" => Mode::Acp,
-                    word if word.starts_with(|c: char| c.is_ascii_lowercase())
-                        && word
-                            .chars()
-                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') =>
-                    {
-                        Mode::Unclear
-                    }
+                    word if crate::platform::may_be_command(word) => Mode::Unclear,
                     // The first words of a prompt.
                     _ => Mode::Cli,
                 };

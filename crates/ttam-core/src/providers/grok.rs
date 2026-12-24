@@ -39,41 +39,58 @@ pub enum Mode {
     Unknown,
 }
 
-/// The CLI's options that take a value, as its README (1.0.92) documents
-/// them for the TUI, headless mode and `agent`.
+/// The options that take a value, the CLI's and those of `agent` (Grok CLI
+/// 1.0.116, 2026-12-24).
 const VALUE_OPTIONS: &[&str] = &[
-    "m",
-    "model",
-    "s",
-    "session-id",
-    "r",
-    "resume",
-    "cwd",
-    "prompt",
-    "rules",
-    "sandbox",
+    "add-dir",
+    "agent",
     "agent-profile",
+    "agents",
     "allow",
-    "deny",
-    "tools",
-    "disallowed-tools",
-    "reasoning-effort",
-    "effort",
-    "permission-mode",
-    "max-turns",
-    "output-format",
-    "plugin-dir",
+    "allowed-tools",
+    "allowedTools",
+    "cli-chat-proxy-base-url",
+    "cwd",
     "debug-file",
-    "web-search-model",
+    "deny",
+    "disallowed-tools",
+    "disallowedTools",
+    "effort",
+    "grok-ws-origin",
     "grok-ws-url",
+    "json-schema",
+    "leader-socket",
+    "m",
+    "max-turns",
+    "model",
+    "output-format",
+    "permission-mode",
+    "plugin-dir",
+    "prompt-file",
+    "prompt-json",
+    "reasoning-effort",
+    "ref",
+    "rules",
+    "s",
+    "sandbox",
+    "session-id",
+    "system-prompt",
+    "system-prompt-file",
+    "system-prompt-override",
+    "tools",
+    "worktree-ref",
+    "xai-api-base-url",
 ];
+/// Its options whose value is optional: they take the next argument unless
+/// it is an option.
+const OPTIONAL_VALUE: &[&str] = &["fork", "r", "resume", "w", "worktree"];
 
 pub fn mode(args: &[String]) -> Mode {
     if !crate::platform::arguments_known(args) {
         return Mode::Unknown;
     }
     let mut words = Vec::new();
-    let mut args = args[1..].iter();
+    let mut args = args[1..].iter().peekable();
     while let Some(arg) = args.next() {
         if arg == "--" {
             break;
@@ -86,7 +103,12 @@ pub fn mode(args: &[String]) -> Mode {
                     return Mode::Unclear;
                 }
             }
+            Some((name, None)) if OPTIONAL_VALUE.contains(&name) => {
+                args.next_if(|next| option(next).is_none());
+            }
             Some(_) => {}
+            // The first words of a prompt.
+            None if words.is_empty() && !crate::platform::may_be_command(arg) => return Mode::Cli,
             None => words.push(arg.as_str()),
         }
         if words.len() == 2 {
@@ -717,6 +739,18 @@ mod tests {
                 Mode::Cli,
             ),
             (&["grok", "--resume", SESSION], Mode::Cli),
+            // The most recent session, one by its title, and options after either.
+            (&["grok", "--resume"], Mode::Cli),
+            (&["grok", "-r", "-m", "grok-build"], Mode::Cli),
+            (&["grok", "-r", "tidy"], Mode::Cli),
+            (&["grok", "-w", "feature", "fix the test"], Mode::Cli),
+            (&["grok", "fix the test"], Mode::Cli),
+            (&["grok", "Why", "does", "it", "fail"], Mode::Cli),
+            (&["grok", "--agent", "reviewer"], Mode::Cli),
+            (
+                &["grok", "--leader-socket", "/work/x", "agent", "stdio"],
+                Mode::Acp,
+            ),
             (&["grok", "--model=agent"], Mode::Cli),
             (&["grok", "agent", "stdio"], Mode::Acp),
             (
@@ -731,7 +765,7 @@ mod tests {
             ),
             (&["grok", "--cwd", "/work/project"], Mode::Cli),
             (
-                &["grok", "--sandbox", "workspace", "--prompt", "fix it"],
+                &["grok", "--sandbox", "workspace", "--prompt-file", "fix"],
                 Mode::Cli,
             ),
             (&["grok", "-p", "say", "hi"], Mode::Cli),
