@@ -1223,6 +1223,8 @@ async function changed(tab, dir) {
     return document.activeElement === field && box.top >= -1 && box.bottom <= innerHeight + 1;
   })()`;
   await rewritten(tab, (s) => { s.account_usage = []; }, async () => {
+    // At the top the browser cannot hide a missed scroll by anchoring the filter.
+    await evaluate(tab, "window.scrollTo(0, 0)");
     check(await evaluate(tab, `!document.querySelector("#plan .b-head") && ${visibleFilter}`), "when PLAN empties the filter has the focus in view");
   });
   check(await evaluate(tab, `document.querySelectorAll("#plan .b-head").length === 4 && ${visibleFilter}`), "returning PLAN readings keep the focused filter in view");
