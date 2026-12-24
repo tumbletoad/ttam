@@ -1844,6 +1844,36 @@ fn a_found_home_leaves_every_output_once_its_directory_is_gone() {
     );
 }
 
+/// A home made again at the path of one that went is a new home: while its
+/// own account cannot be read, it shows no usage of the one before.
+#[test]
+fn a_home_made_again_shows_no_usage_of_the_one_before() {
+    let tmp = tempfile::tempdir().unwrap();
+    let found = Home {
+        origin: crate::model::Origin::Sibling,
+        ..made_home(tmp.path(), "found")
+    };
+    let mut collector = Collector::new(synthetic_settings(vec![found.clone()]), Admission::Queued);
+    collector.sign_ins = crate::sign_in::SignIns::new(None, None);
+    let shows_usage = |collector: &mut Collector| {
+        let snapshot = collector.collect_from(
+            ProcessSnapshot::default(),
+            Instant::now(),
+            UsagePass::Cached,
+        );
+        let usage = snapshot.account_usage.first();
+        usage.map(|row| !row.windows.is_empty())
+    };
+    crate::account_usage::tests::claude_fixture(&found.path, "synthetic-current", 12.0);
+    assert_eq!(shows_usage(&mut collector), Some(true));
+    std::fs::remove_dir_all(&found.path).unwrap();
+    assert_eq!(shows_usage(&mut collector), None);
+    // A folder in the place of its settings cannot be read as settings.
+    std::fs::create_dir_all(found.path.join("settings.json")).unwrap();
+    collector.settings.homes[Provider::Claude].push(found);
+    assert_eq!(shows_usage(&mut collector), Some(false));
+}
+
 /// A folder for a test's homes, and beside it one for a collector's
 /// `temp_roots`, beneath which a process alone adds no home: the test
 /// does not depend on where the system's temporary folder and the test

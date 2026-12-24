@@ -24,7 +24,7 @@ pub(crate) use codex::CODEX_ROLLOUT_SOURCE;
 pub(crate) use codex::{CODEX_CACHED_SOURCE, CodexLimits};
 use codex::{discover_codex, read_codex};
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -97,6 +97,22 @@ struct Cached {
     shown: Option<AccountReading>,
 }
 
+/// What a pass hands from home to home.
+struct Pass {
+    now: Moment,
+    /// How many bytes of the homes' caches it may still read.
+    budget: usize,
+    diagnostics: Diagnostics,
+}
+
+/// The fields of [`SignIn::Known`].
+#[derive(Clone, Copy)]
+struct Known {
+    account: Account,
+    generation: Generation,
+    since_ms: u64,
+}
+
 impl Default for AccountUsageCollector {
     fn default() -> Self {
         Self::new()
@@ -133,266 +149,241 @@ impl AccountUsageCollector {
         looks: &mut Looks,
         now: Moment,
     ) -> (Vec<AccountReading>, Vec<Diagnostic>) {
+        let mut pass = Pass {
+            now,
+            budget: BYTE_BUDGET,
+            diagnostics: diagnostics(),
+        };
         let mut rows = Vec::new();
-        let mut diagnostics = diagnostics();
-        let mut budget = BYTE_BUDGET;
         for (provider, homes) in homes.iter() {
             let Some(reader) = reader(provider) else {
                 continue;
             };
-            for home in homes.iter().take(HOMES_MAX) {
+            let (read, past) = homes.split_at(homes.len().min(HOMES_MAX));
+            for home in read {
                 let key = cache_key(provider, &home.path);
-                match looks.presence(&home.path) {
-                    Presence::There => {}
-                    // A file beside the home, such as the default Claude
-                    // home's account file, can outlive it.
-                    Presence::Gone => {
-                        self.cache.remove(&key);
-                        let mut row = unread(provider, home);
-                        row.row.note = Some(MISSING_HOME.into());
-                        rows.push(row);
-                        continue;
-                    }
-                    // As for a sign-in that cannot be read. A share that fails
-                    // can report the sign-in file as not found, which reads as
-                    // signed out, so nothing of the home is read. What was
-                    // shown keeps its own time, but nothing says it is current.
-                    Presence::Unknown => {
-                        let mut row = self
-                            .cache
-                            .get(&key)
-                            .and_then(|cache| cache.shown.clone())
-                            .unwrap_or_else(|| {
-                                let mut row = unread(provider, home);
-                                row.row.note = Some(UNKNOWN_HOME.into());
-                                row
-                            });
-                        row.row.status.error = Some(UNKNOWN_HOME.into());
-                        row.live = None;
-                        rows.push(row);
-                        continue;
-                    }
-                }
-                let (account, generation, since_ms) = match sign_ins.check(provider, home) {
-                    SignIn::Known {
-                        account,
-                        generation,
-                        since_ms,
-                    } => (account, generation, since_ms),
-                    // Nothing read for the account saved is kept either: a
-                    // later check that fails would show it again.
-                    SignIn::Overridden(name) => {
-                        self.cache.remove(&key);
-                        rows.push(overridden(home, name));
-                        continue;
-                    }
-                    SignIn::Unknown(why @ (Unknown::Unreadable | Unknown::Settings)) => {
-                        diagnostics.warn("sign-in", why.why());
-                        let mut row = self
-                            .cache
-                            .get(&key)
-                            .and_then(|cache| cache.shown.clone())
-                            .unwrap_or_else(|| unread(provider, home));
-                        // A reading is live only for the sign-in seen.
-                        row.row.status.error = Some(why.why().into());
-                        row.live = None;
-                        rows.push(row);
-                        continue;
-                    }
-                    // What was read may be of another sign-in than the one
-                    // Claude Code uses.
-                    SignIn::Unknown(why @ Unknown::AccountFile) => {
-                        let mut row = unread(provider, home);
-                        row.row.note = Some(why.why().into());
-                        if let Some(cache) = self.cache.get_mut(&key) {
-                            cache.shown = Some(row.clone());
-                        }
-                        rows.push(row);
-                        continue;
-                    }
-                };
-                if let Some(limit) = sign_ins.over_bound(provider, home) {
-                    let message = format!(
-                        "The sign-in file of {} home {} is larger than its {} read bound, so an account switch there is not seen.",
-                        provider.label(),
-                        home.label,
-                        size(limit)
-                    );
-                    diagnostics.push(Diagnostic::warning(SOURCE, message));
-                }
-                let subject = crate::watch::Subject::Home(provider, &home.label);
-                let mut row = crate::watch::reading(subject, || match reader {
-                    Reader::Claude => self.claude(
-                        sign_ins,
-                        home,
-                        account,
-                        generation,
-                        since_ms,
-                        now,
-                        &mut budget,
-                        &mut diagnostics,
-                    ),
-                    Reader::Codex => self.codex(
-                        home,
-                        generation,
-                        since_ms,
-                        now,
-                        &mut budget,
-                        &mut diagnostics,
-                    ),
-                });
-                // Whose reading it is cannot be told: no record the passive
-                // readers read names its account.
-                if !matches!(account, Account::Named(_)) && row.row.observed_at_ms.is_some() {
-                    row.live = None;
-                    row.row.status.error = Some(UNIDENTIFIED.into());
-                }
-                if let Some(cache) = self.cache.get_mut(&key) {
-                    cache.shown = Some(row.clone());
-                }
-                rows.push(row);
+                let presence = looks.presence(&home.path);
+                rows.push(self.home(reader, &key, home, presence, sign_ins, &mut pass));
             }
-            rows.extend(
-                homes
-                    .iter()
-                    .skip(HOMES_MAX)
-                    .map(|home| capped(provider, home)),
-            );
+            for home in past {
+                self.forget(provider, &home.path);
+                rows.push(capped(provider, home));
+            }
         }
-        let listed: HashSet<_> = homes
-            .iter()
-            .flat_map(|(provider, homes)| {
-                homes
-                    .iter()
-                    .take(HOMES_MAX)
-                    .map(move |home| cache_key(provider, &home.path))
-            })
-            .collect();
-        self.cache.retain(|key, _| listed.contains(key));
         if homes.values().any(|homes| homes.len() > HOMES_MAX) {
-            diagnostics.warn("homes", CAPPED);
+            pass.diagnostics.warn("homes", CAPPED);
         }
-        (rows, diagnostics.items)
+        (rows, pass.diagnostics.items)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// The reading of `home`, which is kept under `key`.
+    fn home(
+        &mut self,
+        reader: Reader,
+        key: &CacheKey,
+        home: &Home,
+        presence: Presence,
+        sign_ins: &mut SignIns,
+        pass: &mut Pass,
+    ) -> AccountReading {
+        let provider = key.0;
+        match presence {
+            Presence::There => {}
+            // A file beside the home, such as the default Claude home's
+            // account file, can outlive it.
+            Presence::Gone => {
+                self.cache.remove(key);
+                return noted(provider, home, MISSING_HOME);
+            }
+            // As for a sign-in that cannot be read. A share that fails can
+            // report the sign-in file as not found, which reads as signed
+            // out, so nothing of the home is read.
+            Presence::Unknown => {
+                return self.last_shown(key, UNKNOWN_HOME, noted(provider, home, UNKNOWN_HOME));
+            }
+        }
+        let sign_in = match sign_ins.check(provider, home) {
+            SignIn::Known {
+                account,
+                generation,
+                since_ms,
+            } => Known {
+                account,
+                generation,
+                since_ms,
+            },
+            // Nothing read for the account saved is kept either: a later
+            // check that fails would show it again.
+            SignIn::Overridden(name) => {
+                self.cache.remove(key);
+                return overridden(home, name);
+            }
+            SignIn::Unknown(why @ (Unknown::Unreadable | Unknown::Settings)) => {
+                pass.diagnostics.warn("sign-in", why.why());
+                return self.last_shown(key, why.why(), unread(provider, home));
+            }
+            // What was read may be of another sign-in than the one Claude
+            // Code uses.
+            SignIn::Unknown(why @ Unknown::AccountFile) => {
+                let row = noted(provider, home, why.why());
+                self.show(key, &row);
+                return row;
+            }
+        };
+        if let Some(limit) = sign_ins.over_bound(provider, home) {
+            let message = format!(
+                "The sign-in file of {} home {} is larger than its {} read bound, so an account switch there is not seen.",
+                provider.label(),
+                home.label,
+                size(limit)
+            );
+            pass.diagnostics.push(Diagnostic::warning(SOURCE, message));
+        }
+        let subject = crate::watch::Subject::Home(provider, &home.label);
+        let mut row = crate::watch::reading(subject, || match reader {
+            Reader::Claude => self.claude(key, home, sign_in, sign_ins, pass),
+            Reader::Codex => self.codex(key, home, sign_in, pass),
+        });
+        // Whose reading it is cannot be told: no record the passive readers
+        // read names its account.
+        if !matches!(sign_in.account, Account::Named(_)) && row.row.observed_at_ms.is_some() {
+            row.live = None;
+            row.row.status.error = Some(UNIDENTIFIED.into());
+        }
+        self.show(key, &row);
+        row
+    }
+
+    /// Keep `row` as what a home shows while it cannot be read.
+    fn show(&mut self, key: &CacheKey, row: &AccountReading) {
+        if let Some(cache) = self.cache.get_mut(key) {
+            cache.shown = Some(row.clone());
+        }
+    }
+
+    /// What a home that cannot be read now, for the reason `why`, showed
+    /// last, else `unread`. It keeps its own time, but nothing says it is
+    /// current.
+    fn last_shown(&self, key: &CacheKey, why: &str, unread: AccountReading) -> AccountReading {
+        let shown = self.cache.get(key).and_then(|cache| cache.shown.clone());
+        let mut row = shown.unwrap_or(unread);
+        row.row.status.error = Some(why.into());
+        row.live = None;
+        row
+    }
+
     fn claude(
         &mut self,
-        sign_ins: &mut SignIns,
+        key: &CacheKey,
         home: &Home,
-        account: Account,
-        generation: Generation,
-        since_ms: u64,
-        now: Moment,
-        budget: &mut usize,
-        diagnostics: &mut Diagnostics,
+        sign_in: Known,
+        sign_ins: &mut SignIns,
+        pass: &mut Pass,
     ) -> AccountReading {
         let default = sign_ins.default_claude_home(home);
         if default && fs::symlink_metadata(&home.path).is_ok_and(|m| m.file_type().is_symlink()) {
             return unread(Provider::Claude, home);
         }
-        let key = cache_key(Provider::Claude, &home.path);
         let Some(path) = sign_ins.claude_account_file(home) else {
             return unread(Provider::Claude, home);
         };
-        if self
-            .cache
-            .get(&key)
-            .is_none_or(|cache| due(cache, generation, now))
-        {
-            let stamps: Vec<_> = regular_stamp(&path).into_iter().collect();
-            match self.cache.get_mut(&key) {
-                Some(cache)
-                    if cache.generation == generation
-                        && cache.stamps == stamps
-                        && cache.reading.has_windows() =>
-                {
-                    cache.checked = now.at;
+        let since_ms = sign_in.since_ms;
+        let mut reading = self.of_files(
+            key,
+            home,
+            sign_in.generation,
+            pass,
+            |_| regular_stamp(&path).into_iter().collect(),
+            |_, pass| {
+                let (budget, diagnostics) = (&mut pass.budget, &mut pass.diagnostics);
+                let (reading, named) =
+                    read_claude(&path, home, since_ms, pass.now.at_ms, budget, diagnostics);
+                // The file changed since the check: its reading is the next
+                // generation's.
+                if named == Some(sign_in.account) {
+                    reading
+                } else {
+                    unread(Provider::Claude, home)
                 }
-                _ => {
-                    let (mut reading, named) =
-                        read_claude(&path, home, since_ms, now.at_ms, budget, diagnostics);
-                    // The file changed since the check: its reading is the
-                    // next generation's.
-                    if named != Some(account) {
-                        reading = unread(Provider::Claude, home);
-                    }
-                    self.cache.insert(
-                        key.clone(),
-                        Cached {
-                            checked: now.at,
-                            generation,
-                            stamps,
-                            reading,
-                            shown: None,
-                        },
-                    );
-                }
-            }
-        }
-        let mut reading = self.cache[&key].reading.clone();
-        reading.row.home_id = home.id(Provider::Claude);
-        reading.row.profile = home.label.clone();
-        reading.row.sign_in = Some(generation);
+            },
+        );
         // The export does not say which account wrote it: only the account
         // of the Claude Code run without `CLAUDE_CONFIG_DIR`.
         if sign_ins.claude_config_dir(home) == ClaudeConfigDir::Unset
             && let Some(user_home) = sign_ins.user_home()
         {
+            let at_ms = pass.now.at_ms;
             let directory = crate::claude_status::directory(self.cache_home.as_deref(), user_home);
             let (readings, status_diagnostics) =
-                crate::claude_status::read_directory(user_home, home, &directory, now.at_ms);
+                crate::claude_status::read_directory(user_home, home, &directory, at_ms);
             for diagnostic in status_diagnostics {
-                diagnostics.push(diagnostic);
+                pass.diagnostics.push(diagnostic);
             }
-            merge_statusline(&mut reading, &readings, now.at_ms, since_ms);
+            merge_statusline(&mut reading, &readings, at_ms, since_ms);
         }
         reading
     }
 
+    /// Rollouts do not name their account.
     fn codex(
         &mut self,
+        key: &CacheKey,
+        home: &Home,
+        sign_in: Known,
+        pass: &mut Pass,
+    ) -> AccountReading {
+        self.of_files(
+            key,
+            home,
+            sign_in.generation,
+            pass,
+            |pass| discover_codex(&home.path, pass.now.at_ms, &mut pass.diagnostics),
+            |stamps, pass| {
+                let (budget, diagnostics) = (&mut pass.budget, &mut pass.diagnostics);
+                let (since_ms, at_ms) = (sign_in.since_ms, pass.now.at_ms);
+                read_codex(home, stamps, since_ms, at_ms, budget, diagnostics)
+            },
+        )
+    }
+
+    /// What `read` gives of the files that `look` finds. The reading kept for
+    /// this generation stands until it is [`due`]. It then stands on if it
+    /// has limits and the files are the same.
+    fn of_files(
+        &mut self,
+        key: &CacheKey,
         home: &Home,
         generation: Generation,
-        since_ms: u64,
-        now: Moment,
-        budget: &mut usize,
-        diagnostics: &mut Diagnostics,
+        pass: &mut Pass,
+        look: impl FnOnce(&mut Pass) -> Vec<Stamp>,
+        read: impl FnOnce(&[Stamp], &mut Pass) -> AccountReading,
     ) -> AccountReading {
-        let key = cache_key(Provider::Codex, &home.path);
-        if self
-            .cache
-            .get(&key)
-            .is_none_or(|cache| due(cache, generation, now))
-        {
-            let stamps = discover_codex(&home.path, now.at_ms, diagnostics);
-            match self.cache.get_mut(&key) {
+        let checked = pass.now.at;
+        let cached = self.cache.get(key);
+        if cached.is_none_or(|cache| due(cache, generation, pass.now)) {
+            let stamps = look(pass);
+            match self.cache.get_mut(key) {
                 Some(cache)
                     if cache.generation == generation
                         && cache.stamps == stamps
                         && cache.reading.has_windows() =>
                 {
-                    cache.checked = now.at;
+                    cache.checked = checked;
                 }
                 _ => {
-                    // Rollouts do not name their account.
-                    let reading =
-                        read_codex(home, &stamps, since_ms, now.at_ms, budget, diagnostics);
-                    self.cache.insert(
-                        key.clone(),
-                        Cached {
-                            checked: now.at,
-                            generation,
-                            stamps,
-                            reading,
-                            shown: None,
-                        },
-                    );
+                    let cached = Cached {
+                        checked,
+                        generation,
+                        reading: read(&stamps, pass),
+                        stamps,
+                        shown: None,
+                    };
+                    self.cache.insert(key.clone(), cached);
                 }
             }
         }
-        let mut reading = self.cache[&key].reading.clone();
-        reading.row.home_id = home.id(Provider::Codex);
+        let mut reading = self.cache[key].reading.clone();
+        reading.row.home_id = home.id(key.0);
         reading.row.profile = home.label.clone();
         reading.row.sign_in = Some(generation);
         reading
@@ -415,8 +406,13 @@ fn cache_key(provider: Provider, home: &Path) -> CacheKey {
 /// The entry of a home beyond [`HOMES_MAX`]: every home keeps one, and it
 /// says why it has no reading.
 pub fn capped(provider: Provider, home: &Home) -> AccountReading {
+    noted(provider, home, CAPPED)
+}
+
+/// The entry of a home that says why it has no reading.
+fn noted(provider: Provider, home: &Home, why: &str) -> AccountReading {
     let mut reading = unread(provider, home);
-    reading.row.note = Some(CAPPED.into());
+    reading.row.note = Some(why.into());
     reading
 }
 
