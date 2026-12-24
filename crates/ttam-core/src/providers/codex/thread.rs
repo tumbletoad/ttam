@@ -137,13 +137,12 @@ impl<'a> Pass<'a> {
         history: HistoryRow,
     ) -> Option<PathBuf> {
         let mut path = thread.owner.rollout_path.clone();
-        let mut source = None;
+        let source = state.thread.as_ref().and_then(|m| m.source.as_deref());
+        thread.parent = Parent::of(state.edge, source);
         if let Some(meta) = state.thread {
             path = path.or_else(|| meta.rollout_path.as_ref().map(PathBuf::from));
-            source = meta.source.clone();
             meta.apply(&mut thread.agent);
         }
-        thread.parent = Parent::of(state.edge, source.as_deref());
         if let Some(turn) = &history.turn {
             turn.apply(&mut thread.agent, &mut self.diagnostics);
         }

@@ -620,11 +620,12 @@ fn a_turn_that_starts_before_the_recheck_leaves_only_its_thread_unknown() {
     let fixture = Fixture::new();
     let ids = native_threads(&fixture, 3);
     let ids: Vec<_> = ids.iter().map(String::as_str).collect();
-    // Every rollout has been read when the history is read again.
+    // Every rollout has been read when the history is read again. The new
+    // turn starts in the second of the one before it, so only its ID tells.
     let (result, _) = collect_disturbed(&fixture, &ids, 1, |path| {
         database::fixture(path)
             .execute(
-                "INSERT INTO thread_turns (thread_id,turn_id,rollout_ordinal,status,started_at) VALUES ('thread-1','turn-2',2,'inProgress',1794378030)",
+                "INSERT INTO thread_turns (thread_id,turn_id,rollout_ordinal,status,started_at) VALUES ('thread-1','turn-2',2,'inProgress',1794378000)",
                 [],
             )
             .unwrap();
