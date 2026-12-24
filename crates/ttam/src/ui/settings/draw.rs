@@ -415,6 +415,111 @@ impl SettingsPage {
             starts,
         }
     }
+
+    /// How the last change went, or that it is being saved, in at most three
+    /// lines.
+    fn status_lines(&self, t: Theme, width: usize) -> Vec<Line<'static>> {
+        let saving = self.saving.as_ref().map(Saving::notice);
+        let message = saving
+            .as_deref()
+            .map(|text| (text, Role::Yellow))
+            .or_else(|| self.status.as_ref().map(Notice::details));
+        let Some((text, role)) = message else {
+            return Vec::new();
+        };
+        let parts = wrap(text, width);
+        let cut = parts.len() > 3;
+        let lines = parts.into_iter().take(3).enumerate().map(|(n, part)| {
+            let (part, role) = if cut && n == 2 {
+                (format!("{}…", part.trim_end()), Role::Red)
+            } else {
+                (part, role)
+            };
+            Line::from(fit(vec![seg(part, t.s(role))], width, Align::Left))
+        });
+        lines.collect()
+    }
+
+    /// What stands around `list` where the page has `height` lines.
+    fn around(&self, list: &SettingLines, t: Theme, width: usize, height: usize) -> Around {
+        let mut notes = self.note_lines(t, width);
+        notes.push(Line::default());
+        let mut around = Around {
+            path: self.path_lines(t, width, 3),
+            notes,
+            rule: true,
+            status: self.status_lines(t, width),
+            hints: hint_lines(&self.hints(), width, t, 2),
+        };
+        // Room for the selected setting first: drop the file note, the path's
+        // extra lines and the rule above the keys. Then keep at least three
+        // setting lines: also drop the status and the second line of keys. The
+        // first path line gives way to the field and the first edit hint.
+        for need in [list.focus.len().max(3), 3] {
+            while around.len() + need > height {
+                if around.notes.pop().is_some() {
+                } else if around.path.len() > 1 {
+                    around.path = self.path_lines(t, width, around.path.len() - 1);
+                } else if around.rule {
+                    around.rule = false;
+                } else if need == 3 && around.status.pop().is_some() {
+                } else if need == 3 && around.hints.len() > 1 {
+                    around.hints.pop();
+                } else {
+                    break;
+                }
+            }
+        }
+        if height < 4 {
+            let spare = height.saturating_sub(list.field.len().min(2));
+            around.hints.truncate(spare);
+            around.path.truncate(spare - around.hints.len());
+        }
+        if matches!(self.edit, Edit::Path(_)) && around.len() + list.field.len() > height {
+            around.path.clear();
+        }
+        around
+    }
+
+    /// The page's name, and how changes are saved or how the last one went.
+    /// `told`: the lines around the list say the latter.
+    fn title(&self, t: Theme, width: usize, told: bool) -> Vec<Seg> {
+        let heading = if self.saving() {
+            "Saving…"
+        } else if self.source.save_path.is_none() {
+            if width >= 26 {
+                "demo, not saved"
+            } else {
+                "demo"
+            }
+        } else if told {
+            "auto-save"
+        } else {
+            self.status.as_ref().map_or("auto-save", Notice::label)
+        };
+        let mut title = card_title(t, "SETTINGS", None);
+        let gap = if width_of(&title) + 3 + tw(heading) <= width {
+            " · "
+        } else {
+            " "
+        };
+        title.push(seg(format!("{gap}{heading}"), t.s(Role::Dim)));
+        title
+    }
+
+    /// What can be done with the selected setting, in a word or two.
+    fn action(&self) -> String {
+        match DEFS[self.selected].kind {
+            _ if self.broken.is_some() => "fix the file".into(),
+            _ if self.editing() => "Enter accept".into(),
+            Kind::ReadOnly => "edit in file".into(),
+            Kind::Choice(..) => "Enter next".into(),
+            _ => {
+                let (key, label) = &self.hints()[0];
+                format!("{key} {label}")
+            }
+        }
+    }
 }
 
 struct SettingLines {
@@ -427,6 +532,59 @@ struct SettingLines {
     marked: Vec<usize>,
     /// The first line of each setting.
     starts: Vec<usize>,
+}
+
+impl SettingLines {
+    /// The first line to show of a list that has `height` lines, where
+    /// `scroll` was the first one before.
+    fn scrolled(&self, scroll: usize, height: usize) -> usize {
+        // Start the view at a setting rather than in the middle of one, at the
+        // list's end and in a window of another width too.
+        let setting_from = |line| self.starts.iter().copied().find(|&start| start >= line);
+        let last = self.lines.len().saturating_sub(height);
+        let scroll = setting_from(scroll.min(last)).unwrap_or(last);
+        if self.focus.len() > height || self.focus.start < scroll {
+            // The value or reorder cursor takes precedence over a section heading.
+            self.focus.start.max(self.field.end.saturating_sub(height))
+        } else if self.focus.end > scroll + height {
+            setting_from(self.focus.end - height).unwrap_or(self.focus.start)
+        } else {
+            scroll
+        }
+    }
+
+    /// Keeps the key and the end of `path`, the one being edited, together on
+    /// a page that has `height` lines for the list.
+    fn shorten_path(&mut self, path: &str, t: Theme, width: usize, height: usize) {
+        if self.field.len() <= height || height < 2 {
+            return;
+        }
+        self.field.end = self.field.start + height;
+        let parts = path_parts(&input(path), width.saturating_sub(INDENT), height - 1);
+        let lines = &mut self.lines[self.field.start + 1..self.field.end];
+        for (line, part) in lines.iter_mut().zip(parts) {
+            *line = indented(vec![seg(part, t.bold(Role::Bright))], width);
+        }
+    }
+}
+
+/// What stands above the list, the path and its notes, and below it.
+struct Around {
+    path: Vec<Line<'static>>,
+    notes: Vec<Line<'static>>,
+    rule: bool,
+    status: Vec<Line<'static>>,
+    hints: Vec<Line<'static>>,
+}
+
+impl Around {
+    fn len(&self) -> usize {
+        self.path.len()
+            + self.notes.len()
+            + usize::from(self.rule)
+            + self.status.len()
+            + self.hints.len()
+    }
 }
 
 /// At five rows a wrapped value can use both content lines. Return the
@@ -442,164 +600,56 @@ pub(in crate::ui) fn draw_settings(
     let (outer, content) = panel_rects(body);
     let width = content.width as usize;
     let height = content.height as usize;
-    let mut path = page.path_lines(t, width, 3);
-    let mut notes = page.note_lines(t, width);
-    notes.push(Line::default());
-    let saving = page.saving.as_ref().map(Saving::notice);
-    let message = saving
-        .as_deref()
-        .map(|text| (text, Role::Yellow))
-        .or_else(|| page.status.as_ref().map(Notice::details));
-    let mut status = match message {
-        Some((text, role)) => wrap(text, width)
-            .into_iter()
-            .map(|part| Line::from(fit(vec![seg(part, t.s(role))], width, Align::Left)))
-            .collect(),
-        None => Vec::new(),
-    };
-    if status.len() > 3 {
-        status.truncate(3);
-        if let Some(last) = status.last_mut() {
-            let text: String = last.spans.iter().map(|s| s.content.as_ref()).collect();
-            *last = Line::from(fit(
-                vec![seg(format!("{}…", text.trim_end()), t.s(Role::Red))],
-                width,
-                Align::Left,
-            ));
-        }
+    let mut list = page.list_lines(ctx, content);
+    let around = page.around(&list, t, width, height);
+    let title = page.title(t, width, !around.status.is_empty());
+    let action = (around.hints.is_empty() && !page.saving()).then(|| page.action());
+    let list_h = height.saturating_sub(around.len());
+    if let Edit::Path(path) = &page.edit {
+        list.shorten_path(path, t, width, list_h);
     }
-    let mut rule = true;
-    let actions = page.hints();
-    let mut hints = hint_lines(&actions, width, t, 2);
-    let SettingLines {
-        mut lines,
-        focus,
-        mut field,
-        marked,
-        starts,
-    } = page.list_lines(ctx, content);
-    // Room for the selected setting first: drop the file note, the path's
-    // extra lines and the rule above the keys. Then keep at least three
-    // setting lines: also drop the status and the second line of keys. The
-    // first path line gives way to the field and the first edit hint.
-    for need in [focus.len().max(3), 3] {
-        while path.len() + notes.len() + status.len() + usize::from(rule) + hints.len() + need
-            > height
-        {
-            if notes.pop().is_some() {
-            } else if path.len() > 1 {
-                path = page.path_lines(t, width, path.len() - 1);
-            } else if rule {
-                rule = false;
-            } else if need == 3 && status.pop().is_some() {
-            } else if need == 3 && hints.len() > 1 {
-                hints.pop();
-            } else {
-                break;
-            }
-        }
-    }
-    if height < 4 {
-        let spare = height.saturating_sub(field.len().min(2));
-        hints.truncate(spare);
-        path.truncate(spare - hints.len());
-    }
-    let heading = if page.saving() {
-        "Saving…"
-    } else if page.source.save_path.is_none() {
-        if width >= 26 {
-            "demo, not saved"
-        } else {
-            "demo"
-        }
-    } else if status.is_empty() {
-        page.status.as_ref().map_or("auto-save", Notice::label)
-    } else {
-        "auto-save"
-    };
-    let mut title = card_title(t, "SETTINGS", None);
-    let gap = if width_of(&title) + 3 + tw(heading) <= width {
-        " · "
-    } else {
-        " "
-    };
-    title.push(seg(format!("{gap}{heading}"), t.s(Role::Dim)));
-    let mut bottom_lines = Vec::new();
-    if rule {
-        bottom_lines.push(Line::from(fit(
-            vec![seg("─".repeat(width), t.s(Role::Track))],
-            width,
-            Align::Left,
-        )));
-    }
-    bottom_lines.extend(status);
-    let needs_action = hints.is_empty() && !page.saving();
-    bottom_lines.extend(hints);
-    let bottom = bottom_lines.len();
-    if matches!(page.edit, Edit::Path(_)) && path.len() + field.len() + bottom > height {
-        path.clear();
-    }
-    let top: Vec<Line> = path.into_iter().chain(notes).collect();
-    let list_h = height.saturating_sub(top.len() + bottom);
-    if field.len() > list_h
-        && list_h >= 2
-        && let Edit::Path(text) = &page.edit
-    {
-        // Keep the key and the end being edited together on a short page.
-        field.end = field.start + list_h;
-        let parts = path_parts(&input(text), width.saturating_sub(INDENT), list_h - 1);
-        for (line, part) in lines[field.start + 1..field.end].iter_mut().zip(parts) {
-            *line = indented(vec![seg(part, t.bold(Role::Bright))], width);
-        }
-    }
-    let total = lines.len();
-    // Start the view at a setting rather than in the middle of one, at the
-    // list's end and in a window of another width too.
-    let setting_from = |line| starts.iter().copied().find(|&start| start >= line);
-    let last = total.saturating_sub(list_h);
-    let mut scroll = setting_from(page.scroll.min(last)).unwrap_or(last);
-    if focus.len() > list_h || focus.start < scroll {
-        // The value or reorder cursor takes precedence over a section heading.
-        scroll = focus.start.max(field.end.saturating_sub(list_h));
-    } else if focus.end > scroll + list_h {
-        scroll = setting_from(focus.end - list_h).unwrap_or(focus.start);
-    }
-    page.scroll = scroll;
-    let end = content.y + content.height;
-    let below = end.saturating_sub(bottom as u16).max(content.y);
-    let listed = lines.iter().enumerate().skip(scroll).take(list_h);
-    let rows = top
-        .iter()
+    page.scroll = list.scrolled(page.scroll, list_h);
+
+    let above = around.path.iter().chain(&around.notes);
+    let listed = list.lines.iter().enumerate();
+    let listed = listed.skip(page.scroll).take(list_h);
+    let rows = above
         .map(|line| (None, line))
         .chain(listed.map(|(n, line)| (Some(n), line)));
+    let end = content.y + content.height;
     for (y, (index, line)) in (content.y..end).zip(rows) {
         put_line(buf, content.x, y, width, line);
-        if index.is_some_and(|index| marked.contains(&index)) {
+        if index.is_some_and(|index| list.marked.contains(&index)) {
             buf.set_style(Rect::new(content.x, y, content.width, 1), t.selected());
         }
     }
-    for (y, line) in (below..end).zip(&bottom_lines) {
+    let rule = around.rule.then(|| {
+        let rule = vec![seg("─".repeat(width), t.s(Role::Track))];
+        Line::from(fit(rule, width, Align::Left))
+    });
+    let below: Vec<&Line> = rule
+        .iter()
+        .chain(&around.status)
+        .chain(&around.hints)
+        .collect();
+    let first = end.saturating_sub(below.len() as u16).max(content.y);
+    for (y, line) in (first..end).zip(below) {
         put_line(buf, content.x, y, width, line);
     }
-    if let Some(outer) = outer {
-        let mut block = card_block(t, title, Role::Track);
-        let win = Window {
-            sticky: None,
-            start: scroll,
-            end: (scroll + list_h).min(total),
-        };
-        if let Some(note) = scroll_note(&win, total) {
-            block = block.title_bottom(bottom_note(t, note));
-        }
-        block.render(outer, buf);
-    } else {
+    let Some(outer) = outer else {
         put(buf, body.x, body.y, width, title, Align::Left);
+        return action;
+    };
+    let mut block = card_block(t, title, Role::Track);
+    let total = list.lines.len();
+    let win = Window {
+        sticky: None,
+        start: page.scroll,
+        end: (page.scroll + list_h).min(total),
+    };
+    if let Some(note) = scroll_note(&win, total) {
+        block = block.title_bottom(bottom_note(t, note));
     }
-    needs_action.then(|| match DEFS[page.selected].kind {
-        _ if page.broken.is_some() => "fix the file".into(),
-        _ if page.editing() => "Enter accept".into(),
-        Kind::ReadOnly => "edit in file".into(),
-        Kind::Choice(..) => "Enter next".into(),
-        _ => format!("{} {}", actions[0].0, actions[0].1),
-    })
+    block.render(outer, buf);
+    action
 }
