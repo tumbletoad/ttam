@@ -400,15 +400,13 @@ of every row begins at the later pass at once.
 
 ### EndedSession
 
-A root row that ended, and that a collection last read within the hour. A root row has none above it:
-its `parent_row_id` was null when it was last read, or the row above it ended first. Any other row
-that ends leaves what it wrote to a row above it, and is not here. So add these to the rows of
-`agents` whose `parent_row_id` is null for what TTAM can tell of the last hour. A root row is in
-neither list:
+A row that ended with no row above it, and that a collection last read within the hour. Any other
+row that ends leaves what it wrote to a row above it. So these and the rows of `agents` whose
+`parent_row_id` is null count no token twice: add them up for what TTAM can tell of the last hour.
 
-- while TTAM cannot tell whether it is still open, as when its home cannot be read;
-- while it is a T3 Code thread that waits for its delegates without a process of its own;
-- when it ended, and 100 others that ended were last read after it.
+That is not always all of it. What TTAM cannot tell of for now is in neither, such as a session
+whose home cannot be read, or a T3 Code thread that waits for its delegates without a process of its
+own. Of more than 100 that ended, the 100 that were read last are here.
 
 | Field | Type | Notes |
 |---|---|---|
