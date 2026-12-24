@@ -1244,12 +1244,28 @@ async function changed(tab, dir) {
     check(spare <= 1, `${width}px: TIMELINE's columns fill it (${spare} px left)`);
     const drawn = await evaluate(tab, strips);
     check(drawn.length > 0 && drawn.every((/** @type {any} */ n) => n === cells), `${width}px: TIMELINE draws each row's hour whole in ${cells} cells (${[...new Set(drawn)].join(" ")})`);
+    const peaks = await evaluate(tab, `(() => {
+      const strip = document.querySelector("#timeline .t-total .t-strip");
+      const bars = [...strip.querySelectorAll(".work-minutes > span")].map((e) => e.getBoundingClientRect());
+      const axis = [...document.querySelectorAll("#timeline .t-head .long, #timeline .t-head .full, #timeline .t-head .short")].find((e) => e.checkVisibility()).getBoundingClientRect();
+      return bars.length === 60 && bars.every((bar) => bar.width > 0) &&
+        Math.abs(bars[0].left - axis.left) <= 1 && Math.abs(bars.at(-1).right - axis.right) <= 1 && strip.scrollWidth <= strip.clientWidth + 1;
+    })()`);
+    check(peaks, `${width}px: TIMELINE's sixty work peaks line up with the hour`);
     if (dir !== undefined) {
       await evaluate(tab, `document.getElementById("timeline-pane").scrollIntoView()`);
       await capture(tab, join(dir, `web-dark-${width}x${height}-timeline.png`));
       await evaluate(tab, `window.scrollTo(0, 0)`);
     }
   }
+
+  await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+  const ink = await evaluate(tab, `(() => {
+    const bar = getComputedStyle(document.querySelector("#timeline .work-minutes > .r-green"));
+    return bar.backgroundColor === bar.color && bar.backgroundColor !== "rgba(0, 0, 0, 0)";
+  })()`);
+  check(ink, "TIMELINE keeps the work bars visible in forced colors");
+  await tab.send("Emulation.setEmulatedMedia", { features: [] });
 
   // PAUSES says how long anyone waited while it is closed. Open, it cuts only
   // a name or a project, and a phone keeps the time, the end and the name.

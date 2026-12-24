@@ -820,28 +820,36 @@ summary:focus-visible {
 }
 
 .wait-minutes {
-  display: grid;
   width: min(60ch, 100cqi - 13ch);
+}
+
+.work-minutes {
+  vertical-align: middle;
+  width: 100%;
+}
+
+:is(.wait-minutes, .work-minutes) {
+  display: inline-grid;
   height: 0.9em;
   grid-template-columns: repeat(60, 1fr);
   align-items: end;
 }
 
-.wait-minutes > span {
+:is(.wait-minutes, .work-minutes) > span {
   position: relative;
   height: 1px;
   background-color: currentColor;
 }
 
 /* Give even a one-pixel baseline the full height for its tooltip. */
-.wait-minutes > span::after {
+:is(.wait-minutes, .work-minutes) > span::after {
   content: "";
   position: absolute;
   inset: auto 0 0;
   height: 0.9em;
 }
 
-.wait-minutes > span:hover::after {
+:is(.wait-minutes, .work-minutes) > span:hover::after {
   outline: 1px solid currentColor;
 }
 
@@ -1273,7 +1281,8 @@ summary:focus-visible {
     color: GrayText;
   }
 
-  .wait-minutes > .r-yellow {
+  .wait-minutes > .r-yellow,
+  .work-minutes > .r-green {
     forced-color-adjust: none;
     color: CanvasText;
   }
