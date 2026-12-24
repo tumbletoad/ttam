@@ -18,7 +18,7 @@ const HOUR_MS = 60 * 60 * 1000;
 export const STRIPS = { long: 100, full: 60, short: 20 };
 
 /** Each state in the order the legend names them. @type {readonly Shown[]} */
-const STATES = ["working", "waiting", "shell", "idle", "suspended", "quiet", "unknown"];
+const STATES = ["working", "waiting", "shell", "failed", "idle", "suspended", "quiet", "unknown"];
 /** Marks that fill a strip's cells: work is a bar, and an idle time the ground it stands on. @param {Shown} shown */
 const markOf = (shown) => (shown === "working" ? "▆" : shown === "idle" ? "▁" : shown === "suspended" ? "║" : SHOWN[shown].glyph);
 

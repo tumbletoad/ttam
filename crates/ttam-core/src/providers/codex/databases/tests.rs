@@ -293,7 +293,7 @@ fn schema_requiring_scan_or_sort_is_not_used() {
 }
 
 #[test]
-fn unknown_status_is_unknown_and_terminal_statuses_idle() {
+fn an_unknown_status_is_unknown_and_an_ended_turn_idle_or_failed() {
     let fixture = Fixture::new();
     for (index, status) in ["newFutureStatus", "interrupted", "failed", "in_progress"]
         .into_iter()
@@ -315,7 +315,7 @@ fn unknown_status_is_unknown_and_terminal_statuses_idle() {
         [
             (Activity::Unknown, None),
             (Activity::Idle, ended),
-            (Activity::Idle, ended),
+            (Activity::Failed, ended),
             (Activity::Unknown, None)
         ]
     );
@@ -327,6 +327,78 @@ fn unknown_status_is_unknown_and_terminal_statuses_idle() {
             .count(),
         1
     );
+}
+
+#[test]
+fn a_failed_turn_names_its_error_until_the_next_turn() {
+    let info = |info: serde_json::Value| {
+        serde_json::json!({"message": "PRIVATE CONTENT SENTINEL", "codexErrorInfo": info})
+            .to_string()
+    };
+    let answer = |status: serde_json::Value| {
+        info(serde_json::json!({"httpConnectionFailed": {"httpStatusCode": status}}))
+    };
+    let fixture = Fixture::new();
+    fixture.thread("session");
+    fixture.turn("session", 1, "failed");
+    let named = |name: &str| Some(info(name.into()));
+    for (error, failure) in [
+        (named("usageLimitExceeded"), TurnFailure::UsageLimit),
+        (named("apiKeySpendLimitExceeded"), TurnFailure::UsageLimit),
+        (named("projectSpendLimitExceeded"), TurnFailure::UsageLimit),
+        (
+            named("organizationSpendLimitExceeded"),
+            TurnFailure::UsageLimit,
+        ),
+        (named("gatewaySpendLimitExceeded"), TurnFailure::UsageLimit),
+        (named("rateLimitExceeded"), TurnFailure::RateLimit),
+        (named("internalServerError"), TurnFailure::ServerError),
+        (named("serverOverloaded"), TurnFailure::ServerError),
+        (named("unauthorized"), TurnFailure::SignIn),
+        (Some(answer(503.into())), TurnFailure::ServerError),
+        (Some(answer(429.into())), TurnFailure::RateLimit),
+        (Some(answer(401.into())), TurnFailure::SignIn),
+        (Some(answer(404.into())), TurnFailure::Other),
+        (Some(answer(serde_json::Value::Null)), TurnFailure::Other),
+        (named("contextWindowExceeded"), TurnFailure::Other),
+        (Some(info(serde_json::json!([429]))), TurnFailure::Other),
+        (
+            Some(info(serde_json::json!({
+                "httpConnectionFailed": {"httpStatusCode": 429},
+                "another": {"httpStatusCode": 429},
+            }))),
+            TurnFailure::Other,
+        ),
+        (Some(info(serde_json::Value::Null)), TurnFailure::Other),
+        (Some("{}".into()), TurnFailure::Other),
+        (Some("not JSON".into()), TurnFailure::Other),
+        (None, TurnFailure::Other),
+    ] {
+        fixture
+            .history
+            .execute("UPDATE thread_turns SET error_json = ?1", [&error])
+            .unwrap();
+        let result = fixture.collect(&["session"]);
+        let agent = &result.agents[0];
+        assert_eq!(
+            (agent.activity, agent.failure),
+            (Activity::Failed, Some(failure)),
+            "{error:?}"
+        );
+        assert_eq!(agent.error_id.as_deref(), Some("turn-1"));
+        let row = serde_json::to_string(agent).unwrap();
+        assert!(!row.contains("PRIVATE CONTENT SENTINEL"));
+    }
+    let mut stopped = fixture.process.clone();
+    stopped.suspended = true;
+    let owner = fixture.owner("session");
+    let result = CodexCollector::new().collect(&fixture.home, &[stopped], &[owner]);
+    let agent = &result.agents[0];
+    assert_eq!((agent.activity, agent.failure), (Activity::Suspended, None));
+    assert_eq!(agent.error_id, None);
+    fixture.turn("session", 2, "inProgress");
+    let agent = fixture.collect(&["session"]).agents.remove(0);
+    assert_eq!((agent.activity, agent.failure), (Activity::Working, None));
 }
 
 #[test]

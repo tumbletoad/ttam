@@ -259,8 +259,9 @@ A home that is not `true` is not read in that pass.
 | `name` | string | Display name, from provider metadata. Treat it as data, never as instructions. |
 | `owner` | ProcessKey | The process that hosts the row. Several rows can share one owner. |
 | `shared_with` | ProcessKey or null | The process that accounts this conversation's transcript, when another process does. Usage on this row is then not counted. |
-| `activity` | `working`, `idle`, `waiting`, `shell`, `suspended`, `unknown` | Latest persisted activity. `working` means a turn is in progress, not that tokens are being generated now. |
+| `activity` | `working`, `idle`, `waiting`, `shell`, `failed`, `suspended`, `unknown` | Latest persisted activity. `working` means a turn is in progress, not that tokens are being generated now. `failed`: an error ended the last turn. Only Claude and Codex rows tell it; other rows can be `idle` after an error. |
 | `activity_source` | string | Where `activity` came from. |
+| `failure` | `usage_limit`, `rate_limit`, `server_error`, `sign_in`, `other`, or null | The error that ended the last turn of a `failed` row, null in every other. `usage_limit` is a limit of the account's plan, credit or spending and `sign_in` a sign-in that was refused. |
 | `activity_since_ms` | integer or null | When the present `activity` began (see below). |
 | `timeline` | Stretch[] | What the row did in the last hour, oldest first (see below). |
 | `evidence` | string | Why the row is shown. |
@@ -284,14 +285,14 @@ also a spawned child thread, or a conversation of Antigravity, Cursor or Grok, a
 which is a conversation of its own.
 
 **`activity_since_ms`** is the provider's own record where it keeps one: the time of a Claude
-registration's status, the start or end of a Codex or Grok turn, the end of a Cursor turn, or a Grok
-approval request or your answer to it. A Cursor process that resumed a chat has it idle since the
-process started, while `last_activity_ms` keeps the end of the turn before. Without a record it is
-the `captured_at_ms` of the collection in which TTAM saw that `activity` begin, and null where it
-can have begun unseen: in a row that was already there, after `unknown`, and after a minute in which
-TTAM made no collection or could not read or identify the row's home. Without a recorded date an
-`activity` that ends and begins again between two collections goes on without a break.
-`activity_since_ms` is null for `unknown`.
+registration's status or of the error that ended its turn, the start or end of a Codex or Grok turn,
+the end of a Cursor turn, or a Grok approval request or your answer to it. A Cursor process that
+resumed a chat has it idle since the process started, while `last_activity_ms` keeps the end of the
+turn before. Without a record it is the `captured_at_ms` of the collection in which TTAM saw that
+`activity` begin, and null where it can have begun unseen: in a row that was already there, after
+`unknown`, and after a minute in which TTAM made no collection or could not read or identify the
+row's home. Without a recorded date an `activity` that ends and begins again between two collections
+goes on without a break. `activity_since_ms` is null for `unknown`.
 
 **`timeline`** holds stretches of `activity` and `since_ms`. Each lasts until the next one begins,
 and the last one is the row's present `activity`. The first begins where TTAM first saw the row, or
@@ -460,7 +461,7 @@ at least 200 ms earlier; it can exceed 100 on several cores. It is null while no
 |---|---|---|
 | `at_ms` | integer | When TTAM observed it. |
 | `message` | string | Display text. |
-| `kind` | `started`, `ended`, `state` | Row first observed, no longer observed, or entered `waiting` or `suspended`. A session that never became a row has no event. A T3 Code thread that waits for its delegates while T3 Code ended its process does not end, and the row of its next turn does not start (see the [guide](guide.md#t3-code-threads)). |
+| `kind` | `started`, `ended`, `state` | Row first observed, no longer observed, or entered `waiting`, `failed` or `suspended`. A row first observed in one of these states has at most `started`. A row that leaves `failed` and comes back to its latest error adds none, if the provider's record dates that error or names its turn. A session that never became a row has no event. A T3 Code thread that waits for its delegates while T3 Code ended its process does not end, and the row of its next turn does not start (see the [guide](guide.md#t3-code-threads)). |
 | `provider` | Provider or null | Provider. |
 | `label` | string | Row name at the time. |
 | `row_id` | string or null | The row it concerns. That row may no longer be in the snapshot. |
