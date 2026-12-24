@@ -1508,6 +1508,13 @@ pub fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+/// An RFC 3339 time, as the providers write it, in Unix milliseconds.
+pub(crate) fn unix_ms(text: &str) -> Option<u64> {
+    let at =
+        time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339).ok()?;
+    u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
+}
+
 /// One moment on both clocks. The wall clock dates records; the steady
 /// clock times waits, so a change of the wall clock neither stalls nor
 /// floods them.

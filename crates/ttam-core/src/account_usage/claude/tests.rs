@@ -1,6 +1,6 @@
 use super::*;
 use crate::account_usage::tests::{claude_fixture, home, reset_times, sign_ins};
-use crate::account_usage::{AccountUsageCollector, BYTE_BUDGET, NO_READING};
+use crate::account_usage::{AccountUsageCollector, BYTE_BUDGET, NO_READING, diagnostics};
 use crate::homes::Looks;
 use crate::model::{PerProvider, Unusable, WINDOWS_MAX, now_ms};
 use crate::sign_in::Unknown;
@@ -319,13 +319,7 @@ fn a_claude_profile_without_billing_does_not_confirm_a_paid_personal_tier() {
     let home = home(temp.path(), ".claude");
     let read = |kind: &str, billing: &str, fetched: u64, profile: &str| {
         fs::write(&path, format!(r#"{{"oauthAccount":{{"accountUuid":"same","organizationType":"{kind}","billingType":{billing},"profileFetchedAt":{profile}}},"cachedUsageUtilization":{{"accountUuid":"same","fetchedAtMs":{fetched},"utilization":{{"seven_day":{{"utilization":38}}}}}}}}"#)).unwrap();
-        claude_row(
-            &path,
-            &home,
-            &mut BYTE_BUDGET.clone(),
-            &mut Diagnostics::default(),
-        )
-        .0
+        claude_row(&path, &home, &mut BYTE_BUDGET.clone(), &mut diagnostics()).0
     };
     for kind in ["claude_max", "claude_pro"] {
         let old = read(kind, r#""none""#, 1000, "2000");
@@ -363,7 +357,7 @@ fn a_claude_organization_with_a_personal_rate_limit_keeps_its_plan_and_usage() {
             &path,
             &home(temp.path(), ".claude"),
             &mut BYTE_BUDGET.clone(),
-            &mut Diagnostics::default(),
+            &mut diagnostics(),
         )
         .0;
         assert_eq!(row.plan.as_deref(), Some(expected));
@@ -381,7 +375,7 @@ fn a_claude_plan_is_named_by_a_display_name_claude_code_accepts_else_by_type_and
             &path,
             &home(temp.path(), ".claude"),
             &mut BYTE_BUDGET.clone(),
-            &mut Diagnostics::default(),
+            &mut diagnostics(),
         )
         .0
         .plan
@@ -424,7 +418,7 @@ fn claude_locked_reason_and_extra_usage_are_allowlisted_metadata() {
         &path,
         &home(temp.path(), ".claude"),
         &mut BYTE_BUDGET.clone(),
-        &mut Diagnostics::default(),
+        &mut diagnostics(),
     )
     .0;
     assert_eq!(row.status.limited.as_deref(), Some("organization_policy"));
@@ -443,7 +437,7 @@ fn claude_cached(utilization: &str) -> AccountUsage {
         &path,
         &home(temp.path(), ".claude"),
         &mut BYTE_BUDGET.clone(),
-        &mut Diagnostics::default(),
+        &mut diagnostics(),
     )
     .0
 }
@@ -455,7 +449,7 @@ fn a_usage_answer_that_cannot_be_read_says_so_and_keeps_the_plan() {
         let path = temp.path().join("synthetic.json");
         let fetched = now_ms() - 60_000;
         fs::write(&path, format!(r#"{{"oauthAccount":{{"accountUuid":"same","organizationType":"claude_max","organizationRateLimitTier":"default_claude_max_20x"}},"cachedUsageUtilization":{{"accountUuid":"same","fetchedAtMs":{fetched},"utilization":{utilization}}}}}"#)).unwrap();
-        let mut diagnostics = Diagnostics::default();
+        let mut diagnostics = diagnostics();
         let (row, _) = claude_row(
             &path,
             &home(temp.path(), ".claude"),
@@ -464,10 +458,10 @@ fn a_usage_answer_that_cannot_be_read_says_so_and_keeps_the_plan() {
         );
         assert_eq!(row.plan.as_deref(), Some("Claude Max 20x"), "{utilization}");
         assert!(row.observed_at_ms.is_none() && row.windows.is_empty());
-        let warned = diagnostics
-            .items
-            .iter()
-            .any(|item| item.message.contains("usage answer that could not be read"));
+        let warned = diagnostics.items.iter().any(|item| {
+            item.source == "account_usage"
+                && item.message.contains("usage answer that could not be read")
+        });
         assert_eq!(warned, said, "{utilization}");
     }
 }
@@ -856,7 +850,7 @@ fn a_claude_row_names_the_record_its_time_is_of() {
     ] {
         fs::write(&path, format!(r#"{{"oauthAccount":{{"accountUuid":"same"}},"cachedUsageUtilization":{{"accountUuid":"same","fetchedAtMs":{fetched},"utilization":{{"five_hour":{{"utilization":80,"resets_at":{}}}}}}}}}"#, reset / 1000)).unwrap();
         let used = 70.0;
-        let (mut budget, mut diagnostics) = (usize::MAX, Diagnostics::default());
+        let (mut budget, mut diagnostics) = (usize::MAX, diagnostics());
         let (mut reading, _) = read_claude(&path, &home, 0, at, &mut budget, &mut diagnostics);
         let status = StatuslineReading {
             session_id: "synthetic".into(),
@@ -1222,7 +1216,7 @@ fn with_status_lines(
         0,
         at,
         &mut BYTE_BUDGET.clone(),
-        &mut Diagnostics::default(),
+        &mut diagnostics(),
     );
     let files: Vec<_> = files
         .iter()

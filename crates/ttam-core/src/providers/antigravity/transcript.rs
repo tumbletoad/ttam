@@ -1,7 +1,7 @@
 //! What the transcripts of a home's rows say, as far as they were read.
 
 use super::{MAX_RECORD, text};
-use crate::model::{Agent, ProcessKey};
+use crate::model::{Agent, ProcessKey, unix_ms};
 use crate::output::Written;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -178,7 +178,7 @@ impl Transcript {
                 .and_then(|end| serde_json::from_slice::<Record>(&bytes[..end]).ok());
             if let Some(first) = first {
                 self.turn |= first.turn();
-                self.started_at = first.created_at.as_deref().and_then(timestamp);
+                self.started_at = first.created_at.as_deref().and_then(unix_ms);
             }
         }
         let skips = start > 0 && Some(start) != self.offset;
@@ -212,7 +212,7 @@ impl Transcript {
                     continue;
                 };
                 if start == 0 && index == 0 {
-                    self.started_at = record.created_at.as_deref().and_then(timestamp);
+                    self.started_at = record.created_at.as_deref().and_then(unix_ms);
                 }
                 self.observe(record, !first);
             }
@@ -248,7 +248,7 @@ impl Transcript {
 
     fn observe(&mut self, record: Record, counted: bool) {
         self.turn |= record.turn();
-        let at = record.created_at.as_deref().and_then(timestamp);
+        let at = record.created_at.as_deref().and_then(unix_ms);
         if at.is_some() {
             self.reading.last_at = at;
         }
@@ -346,10 +346,4 @@ impl Rows {
             self.forgetful.insert(key.1);
         }
     }
-}
-
-pub(super) fn timestamp(value: &str) -> Option<u64> {
-    let at =
-        time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()?;
-    u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
 }
