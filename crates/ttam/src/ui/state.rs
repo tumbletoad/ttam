@@ -8,7 +8,7 @@ use super::{
     settings::SettingsPage,
     start_kill,
     table::Window,
-    text::{Spinner, line_of},
+    text::{Spinner, erase_last, line_of},
     theme::{Role, Theme},
     view::{View, matching_agent},
 };
@@ -708,14 +708,13 @@ impl UiState {
         {
             key.code = KeyCode::Char(c.to_ascii_uppercase());
         }
-        let typed = self.searching && matches!(key.code, KeyCode::Char(_));
-        let navigation = !typed
-            && (Scroll::from_key(key.code).is_some() || key.code == KeyCode::Char('w'))
-            || (self.panel == Panel::Details && matches!(key.code, KeyCode::Left | KeyCode::Right))
-            // A held Backspace erases in the settings editors.
-            || (key.code == KeyCode::Backspace && self.settings.open && self.settings.editing());
-        // Windows reports releases; repeats only make sense for movement.
-        if key.kind == KeyEventKind::Release || (key.kind == KeyEventKind::Repeat && !navigation) {
+        let repeatable = match key.code {
+            KeyCode::Char(_) if self.taking_text() => false,
+            KeyCode::Backspace => self.searching || (self.settings.open && self.settings.editing()),
+            KeyCode::Left | KeyCode::Right => self.panel == Panel::Details,
+            code => Scroll::from_key(code).is_some() || code == KeyCode::Char('w'),
+        };
+        if key.kind == KeyEventKind::Release || (key.kind == KeyEventKind::Repeat && !repeatable) {
             return InputResult::Ignored;
         }
         let at_ms = keys.at_ms;
@@ -802,9 +801,7 @@ impl UiState {
                 self.searching = false;
                 self.filter.clear();
             }
-            KeyCode::Backspace => {
-                self.filter.pop();
-            }
+            KeyCode::Backspace if !self.filter.is_empty() => erase_last(&mut self.filter),
             KeyCode::Char(c) => {
                 if c.is_control() || self.filter.chars().count() >= 256 {
                     return InputResult::Ignored;

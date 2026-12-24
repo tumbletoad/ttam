@@ -44,6 +44,13 @@ pub(super) fn said(text: Option<&str>) -> Option<String> {
     text.map(line_of).filter(|text| !text.is_empty())
 }
 
+/// Erase the last grapheme cluster as typed. The display can hide direction marks.
+pub(super) fn erase_last(text: &mut String) {
+    if let Some((start, _)) = text.grapheme_indices(true).next_back() {
+        text.truncate(start);
+    }
+}
+
 /// Cells one grapheme cluster takes when the buffer draws it, which skips
 /// clusters with a control character.
 pub(super) fn gw(grapheme: &str) -> usize {
