@@ -502,7 +502,7 @@ test("a chosen row is marked, Tab lands on it, and DETAILS shows it until it is 
   assert.equal(at.detailsTitle.textContent, "DETAILS · Debug Bluetooth pairing");
   assert.deepEqual(
     at.details.children.map((section) => section.children[0]?.textContent),
-    ["IDENTITY", "ACTIVITY", "RESOURCES AND USAGE"],
+    ["IDENTITY", "ACTIVITY", "RESOURCES AND USAGE", "LAST HOUR"],
   );
   const pid = at.details.children[0]?.children[1]?.children.find((field) => field.children[0]?.textContent === "pid");
   assert.equal(pid?.children[1]?.textContent, "7700 · host shared by 3 threads");

@@ -336,6 +336,7 @@ fn details_value(view: &View<'_>, ctx: &ViewContext, at_ms: u64) -> Vec<Value> {
             let agent = &view.s.agents[index];
             let sections: Vec<Value> = detail_sections(view, index, ctx, at_ms, None)
                 .iter()
+                .chain([&timeline::details(view, index)])
                 .map(|section| {
                     let fields: Vec<Value> = section
                         .fields
@@ -413,7 +414,7 @@ fn resources_value(view: &View<'_>, order: resources::Order, ctx: &ViewContext) 
 
 /// Pauses of every kind: open and over, before the hour and at the scan, one
 /// that a gap ended, shorter than a second, several at once, and three alike
-/// in length and end.
+/// in length and end; and a row whose hour TTAM knows nothing of.
 fn paused() -> Snapshot {
     use Activity::{Idle, Suspended, Unknown, Waiting, Working};
     use ttam_core::model::Stretch;
@@ -447,7 +448,10 @@ fn paused() -> Snapshot {
             (900_000, Waiting),
             (600_000, Working),
         ],
-        &[(700_000, Waiting), (400_000, Idle)],
+        &[(700_000, Waiting), (400_000, Idle), (0, Working)],
+        &[(900_000, Waiting), (600_000, Working), (61_000, Waiting)],
+        &[(600_500, Suspended), (600_000, Working), (300, Suspended)],
+        &[],
     ];
     s.agents.truncate(states.len());
     for (agent, states) in s.agents.iter_mut().zip(states) {
@@ -456,7 +460,10 @@ fn paused() -> Snapshot {
             since_ms: NOW - ago,
         };
         agent.timeline = states.iter().map(stretch).collect();
+        agent.activity = agent.timeline.last().map_or(Unknown, |last| last.activity);
     }
+    s.agents[0].usage.output_last_hour = Some(1);
+    s.agents[0].usage.output_counted_since_ms = None;
     s.agents[0].project = Some(format!("{HOME}/notes"));
     s.agents[0].worktree_of = Some(format!("{HOME}/Projects/notes"));
     s.agents[1].project = None;
