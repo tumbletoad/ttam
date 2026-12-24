@@ -1,6 +1,6 @@
-// The AGENTS pane as the terminal view builds it (crates/ttam/src/ui/view.rs and
-// table.rs): groups per provider and home, each session's tree of subagents, who
-// owns which process, and every cell's text and role, at a width where
+// The AGENTS pane as the terminal view builds it (crates/ttam/src/ui/view.rs, table.rs
+// and table/groups.rs): groups per provider and home, each session's tree of
+// subagents, who owns which process, and every cell's text and role, at a width where
 // nothing is cut. app.css sizes the columns, cuts their text and leaves
 // columns out on a narrow page; CONTEXT and LAST also carry the short form a
 // narrow table shows.
@@ -778,7 +778,7 @@ export function groupTitle(provider, profile) {
 
 /**
  * A shared host's numbers: CPU, memory and PID in the table's own columns,
- * and `host · 3 threads` before them (crates/ttam/src/ui/table.rs, host_line).
+ * and `host · 3 threads` before them (crates/ttam/src/ui/table/groups.rs, host_line).
  * @param {Table} table
  * @param {string} provider
  * @param {ProcessKey} host

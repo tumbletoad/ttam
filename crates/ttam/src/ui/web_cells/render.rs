@@ -14,7 +14,10 @@ use crate::ui::{
     session::detail_sections,
     stale_after,
     summary::summary,
-    table::{Piece, cell, column_header, group_heading, host_line},
+    table::{
+        cell, column_header,
+        groups::{Piece, group_heading, host_line},
+    },
     text::{Align, Seg, line_of, no_sessions, seg, truncate},
     theme::{Palette, Role, Theme},
     timeline,
