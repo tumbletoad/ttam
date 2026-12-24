@@ -1183,6 +1183,13 @@ tr:has(.leads:focus-visible) {
     -webkit-line-clamp: 2;
     overflow: hidden;
   }
+
+  /* So the numbers stand at the first line of a name that wraps, and two such
+     names do not read as one. */
+  .list .cell {
+    padding-block-end: 4px;
+    vertical-align: top;
+  }
 }
 
 @media (forced-colors: active) {
