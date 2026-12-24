@@ -1,11 +1,13 @@
 //! Live usage as a poll meets it, asked of stand-ins for the providers' programs
 //! and usage services.
 
-use super::attempt::{JITTER_MAX, REFUSED_WAIT, Refusal};
+use super::attempt::{Answer, Attempt, JITTER_MAX, REFUSED_WAIT, Refusal, empty};
 use super::child::{
-    CACHED_BEFORE, CANCELLED, CODEX_OUTPUT, HOME_NOT_THERE, NOT_STARTED, STDERR_BYTES, query,
+    CACHED_BEFORE, CANCELLED, CODEX_OUTPUT, HOME_NOT_THERE, NOT_STARTED, STDERR_BYTES, Unstarted,
+    query,
 };
 use super::exchange::{CLAUDE_LIVE_SOURCE, Exchange, ResponseResult, Step, codex_reading};
+use super::job::CHANGED;
 use super::process::{ProcessTree, exit};
 use super::program::{AGY_ELSEWHERE, found_only, resolve_candidate};
 use super::route::{ChildMode, Mode, RENEWAL_WAIT_MAX, RenewalHeld};
@@ -19,9 +21,9 @@ use crate::account_usage::SAVED_SOURCE;
 use crate::antigravity_usage::WORDS as AGY_WORDS;
 use crate::claude_usage::tests::Service;
 use crate::http::{Cancel, HttpError, Request, Transport};
-use crate::model::{LIVE_FOR, Origin, ResetCredits, UsageWindow, WindowKind};
+use crate::model::{LIVE_FOR, Origin, ResetCredits, Unusable, UsageWindow, WindowKind};
 use crate::sign_in::{ClaudeConfigDir, Generation, SignIn, Unknown};
-use crate::token_usage::TurnedAway;
+use crate::token_usage::{NotAsked, TurnedAway};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};

@@ -1147,6 +1147,29 @@ fn a_renewal_whose_claude_code_could_not_be_started_says_so() {
     assert_eq!(code.started(), 1);
 }
 
+/// A Claude Code that is told to fetch nothing renews no sign-in, and the
+/// row says how to sign in again.
+#[test]
+fn a_renewal_by_a_claude_code_that_fetches_nothing_says_so() {
+    use crate::claude_sign_in::tests::{ACCOUNT, credentials};
+    let temp = TempDir::new().unwrap();
+    let home = claude_home(temp.path(), ACCOUNT);
+    fs::write(
+        home.path.join(crate::claude_sign_in::CREDENTIALS_FILE),
+        credentials(Some(ACCOUNT), 1_000_000_000_000),
+    )
+    .unwrap();
+    let (mut service, ..) = claude_web(temp.path(), &home);
+    let mut launcher = mock_launcher("claude-success");
+    let quiet = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC";
+    launcher.inherit.push((quiet.into(), "1".into()));
+    service.sources[Provider::Claude] = Some(Ok(Source::Child(launcher)));
+    let row = run(&mut service, 1000, false);
+    assert_eq!(row.status.unusable, Some(Unusable::Expired), "{row:?}");
+    let said = Some(crate::claude_usage::NOT_RENEWED_OFFLINE);
+    assert_eq!(row.status.unavailable.as_deref(), said);
+}
+
 /// `u` asks a home's resets once: an answer of the usage and the resets
 /// together serves it, so the resets slot does not ask again on its own
 /// when the home is read through Claude Code next.

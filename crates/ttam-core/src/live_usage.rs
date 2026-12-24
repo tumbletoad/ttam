@@ -28,16 +28,14 @@
 
 use crate::account_usage::HOMES_MAX;
 use crate::antigravity_usage::QuotaReader;
-use crate::claude_usage::{ClaudeReader, Refused};
+use crate::claude_usage::ClaudeReader;
 use crate::cursor_usage::UsageReader;
 use crate::grok_usage::BillingReader;
 use crate::homes::{Looks, Presence};
-use crate::model::{
-    AccountReading, AccountUsage, Home, Moment, PerProvider, Provider, Unusable, now_ms,
-};
+use crate::model::{AccountReading, AccountUsage, Home, Moment, PerProvider, Provider, now_ms};
 use crate::settings::LiveQuery;
 use crate::sign_in::{Account, AccountId, SignIns};
-use crate::token_usage::{self, Failure, NotAsked, Query, Service, Unread, Words};
+use crate::token_usage::{self, Failure, Query, Service, Unread, Words};
 use crate::watch::{Subject, reading};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -50,6 +48,7 @@ use std::time::{Duration, Instant};
 mod attempt;
 mod child;
 mod exchange;
+mod job;
 mod process;
 mod program;
 mod route;
@@ -58,18 +57,14 @@ mod state;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use attempt::{
-    Answer, Attempt, ClaudeAttempt, Done, TO_CHILD, claude_child, empty, endpoint_attempt, jitter,
-    resets_answer, usage_reading, web_attempt,
-};
+use attempt::{Done, TO_CHILD, jitter};
 #[cfg(test)]
-use child::Ready;
-use child::{CLAUDE_EXIT_GRACE, Run, Unstarted, credentials, launcher_query, renew};
+use child::script_query;
+use child::{CLAUDE_EXIT_GRACE, credentials, launcher_query};
 pub(crate) use exchange::CODEX_LIVE_SOURCE;
-#[cfg(test)]
-use exchange::scripted;
+use job::{ClaudeQuery, Job};
 pub use process::exit;
-use program::{Agy, Executable, Launcher, Renewal, find_on_path, offline, resolve_launcher};
+use program::{Agy, Executable, Launcher, find_on_path, offline, resolve_launcher};
 use route::{Route, Turn, UNREACHABLE_TO_CHILD, passive_fresh_until};
 use slot::{CADENCE_MS, Slot, Task, Work};
 use state::{Fact, Fault, Seen};
@@ -97,8 +92,6 @@ const _: () = assert!(
         + CLEANUP.as_secs()
         <= ONE_SHOT_WAIT.as_secs()
 );
-/// Why an answer of Claude Code is not taken.
-const CHANGED: &str = "The saved Claude sign-in changed while Claude Code answered, so whose usage it read is not known; asked again.";
 /// How long a one-shot mode waits for its live account queries: a query's
 /// deadline, Claude Code's exit grace, and cleanup.
 pub const ONE_SHOT_WAIT: Duration =
@@ -752,216 +745,92 @@ impl LiveUsageService {
         at: Instant,
         sign_ins: &mut SignIns,
     ) {
-        let child_time = self.child_time();
+        let slot = &self.slots[index];
+        let job = match ask {
+            Ask::Resets => self.claude.as_ref().map(|reader| {
+                let place = sign_ins.claude_place(&slot.home);
+                Ok(job::resets(Arc::clone(reader), place, seen.account))
+            }),
+            // A provider switched off has no slot.
+            Ask::Usage(route) => self.sources[slot.provider]
+                .as_ref()
+                .map(|source| self.usage_job(source, slot, seen, route, at, sign_ins)),
+        };
         let slot = &mut self.slots[index];
-        let state = &mut slot.state;
-        state.held_until = None;
+        slot.state.held_until = None;
         let fact = match ask {
-            Ask::Resets => &mut state.resets,
-            Ask::Usage(_) => &mut state.usage,
+            Ask::Resets => &mut slot.state.resets,
+            Ask::Usage(_) => &mut slot.state.usage,
         };
         fact.requested = None;
         fact.soon = None;
         fact.last_attempt = Some(at);
-        let cancel = Arc::new(AtomicBool::new(false));
-        // The service's stop ends every query at the same moment.
-        let flags = [Arc::clone(&cancel), Arc::clone(&self.stop)];
-        let home = slot.home.clone();
-        let job: Box<dyn FnOnce() -> Done + Send> = match ask {
-            Ask::Resets => {
-                let Some(reader) = self.claude.as_ref().map(Arc::clone) else {
-                    return;
-                };
-                let place = sign_ins.claude_place(&home);
-                Box::new(move || {
-                    let query = reader.resets(&place, seen.account, &flags);
-                    Done::Resets(endpoint_attempt(
-                        &crate::claude_usage::RESETS,
-                        query,
-                        resets_answer,
-                    ))
-                })
+        match job {
+            Some(Ok(job)) => slot.start(at, seen.generation, work, &self.stop, job),
+            Some(Err(error)) => slot.state.usage.failed(Fault::Failed(error)),
+            None => {}
+        }
+    }
+
+    /// The query of `slot`'s usage by `route`, or why nothing can ask it.
+    fn usage_job(
+        &self,
+        source: &Result<Source, String>,
+        slot: &Slot,
+        seen: Seen,
+        route: Route,
+        at: Instant,
+        sign_ins: &mut SignIns,
+    ) -> Result<Job, String> {
+        let (provider, home) = (slot.provider, &slot.home);
+        let child = match source {
+            Ok(Source::Reader(reader)) => {
+                return Ok(match (reader, &self.agy) {
+                    (Reader::Antigravity(reader), Some(agy)) if slot.programs() => job::Renewing {
+                        agy: agy.clone(),
+                        reader: Arc::clone(reader),
+                        place: sign_ins.antigravity_place(home),
+                        expected: seen.account,
+                        due: slot
+                            .renewed
+                            .is_none_or(|last| at >= last + AGY_RENEWAL_EVERY),
+                        timeout: self.child_time(),
+                    }
+                    .job(home),
+                    _ => job::request(provider, reader, home, seen.account, sign_ins),
+                });
             }
-            Ask::Usage(route) => {
-                // A provider switched off has no slot.
-                let Some(source) = &self.sources[slot.provider] else {
-                    return;
-                };
-                let timeout = match route {
-                    Route::Renew { .. } => child_time.min(RENEWAL_TIMEOUT),
-                    _ => child_time,
-                };
-                // The provider's own program, with whether it renews nothing.
-                // A launcher that could not be found fails only a query that
-                // needs it.
-                let child: Result<(Run, bool), String> = match source {
-                    Err(error) => Err(error.clone()),
-                    Ok(Source::Reader(reader)) => {
-                        let words = reader.words();
-                        let read = reader.ask(sign_ins, &home, seen.account);
-                        let provider = slot.provider;
-                        let renewal = match (reader, &self.agy) {
-                            (Reader::Antigravity(reader), Some(agy)) if slot.programs() => {
-                                Some(Renewal {
-                                    agy: agy.clone(),
-                                    reader: Arc::clone(reader),
-                                    place: sign_ins.antigravity_place(&home),
-                                    due: slot
-                                        .renewed
-                                        .is_none_or(|last| at >= last + AGY_RENEWAL_EVERY),
-                                })
-                            }
-                            _ => None,
-                        };
-                        let job = Box::new(move || {
-                            let answer = |reading| {
-                                Answer::Reading(Box::new(usage_reading(
-                                    provider, &home, words, reading,
-                                )))
-                            };
-                            let Some(renewal) = renewal else {
-                                return endpoint_attempt(words, read(&flags), answer).into();
-                            };
-                            // Renewed only when the read that found the
-                            // sign-in expired took it from the Credential
-                            // Manager.
-                            let (query, store) =
-                                renewal
-                                    .reader
-                                    .read_from(&renewal.place, seen.account, &flags);
-                            let expired = matches!(query,
-                                Query::NotAsked(account, NotAsked::Expired) if account == seen.account);
-                            if !expired
-                                || store != crate::antigravity_sign_in::Store::CredentialManager
-                            {
-                                return endpoint_attempt(words, query, answer).into();
-                            }
-                            let not_renewed = Attempt::Unusable(
-                                Unusable::Expired,
-                                crate::antigravity_usage::NOT_RENEWED,
-                            );
-                            if !renewal.due {
-                                return not_renewed.into();
-                            }
-                            renewal.agy.renew(child_time, &flags);
-                            Done::Renewed(match read(&flags) {
-                                Query::NotAsked(account, NotAsked::Expired)
-                                    if account == seen.account =>
-                                {
-                                    not_renewed
-                                }
-                                query => endpoint_attempt(words, query, answer),
-                            })
-                        });
-                        return slot.start(at, seen.generation, work, cancel, job);
-                    }
-                    Ok(Source::Child(launcher)) => Ok((
-                        launcher_query(
-                            launcher,
-                            slot.provider,
-                            &home,
-                            seen.since_ms
-                                .max(state.unbilled_profile_ms.unwrap_or_default()),
-                            sign_ins,
-                            timeout,
-                            matches!(route, Route::Renew { .. }),
-                        ),
-                        offline(launcher),
-                    )),
-                    #[cfg(test)]
-                    Ok(Source::Script { child, lines, at }) => {
-                        let (child, lines, at) = (*child, Arc::clone(lines), *at);
-                        let home = home.clone();
-                        let query: Run = Box::new(move |ready: Ready<'_>, _| {
-                            if !ready() {
-                                return Err(Unstarted::NotReady);
-                            }
-                            Ok(scripted(child, &home, &lines(child.provider(), &home), at))
-                        });
-                        Ok((query, false))
-                    }
-                };
-                match self.claude.as_ref().filter(|_| slot.routed) {
-                    Some(reader) => {
-                        let program = slot.no_program();
-                        let reader = Arc::clone(reader);
-                        let place = sign_ins.claude_place(&home);
-                        let proof = slot.state.mode.proof;
-                        let row = empty(Provider::Claude, &home);
-                        Box::new(move || {
-                            let cancel: crate::http::Cancel<'_> = &flags;
-                            let (child, offline) = match child {
-                                Ok((child, offline)) => (Ok(child), offline),
-                                Err(error) => (Err(error), false),
-                            };
-                            let run = |child: Result<Run, String>| match child {
-                                Ok(child) => {
-                                    child(&mut || true, cancel).unwrap_or_else(Unstarted::attempt)
-                                }
-                                Err(error) => Attempt::Failed(error),
-                            };
-                            match route {
-                                Route::Request => web_attempt(
-                                    reader.web(&place, seen.account, proof, row, cancel),
-                                    program,
-                                ),
-                                Route::Program { read } => {
-                                    let check = match reader.launch(
-                                        &place,
-                                        seen.account,
-                                        proof,
-                                        read.then_some(row),
-                                        cancel,
-                                    ) {
-                                        Ok(check) => check,
-                                        Err(Refused::Web(web)) => {
-                                            return web_attempt(web, program);
-                                        }
-                                        // Nothing proves whose token Claude
-                                        // Code answers with here but the
-                                        // token itself.
-                                        Err(Refused::Untied) => {
-                                            return claude_child(Attempt::Failed(
-                                                crate::claude_usage::UNTIED.into(),
-                                            ));
-                                        }
-                                    };
-                                    let attempt = run(child);
-                                    if reader.accepts(&place, &check, cancel) {
-                                        claude_child(attempt)
-                                    } else {
-                                        ClaudeAttempt {
-                                            usage: Some(Attempt::Failed(CHANGED.into())),
-                                            resets: None,
-                                            turn: Turn::Changed,
-                                        }
-                                        .into()
-                                    }
-                                }
-                                Route::Renew { token } => renew(
-                                    &reader,
-                                    &place,
-                                    child,
-                                    offline,
-                                    seen.account,
-                                    token,
-                                    cancel,
-                                ),
-                            }
-                        })
-                    }
-                    None => match child {
-                        Ok((child, _)) => Box::new(move || {
-                            child(&mut || true, &flags)
-                                .unwrap_or_else(Unstarted::attempt)
-                                .into()
-                        }),
-                        Err(error) => return slot.state.usage.failed(Fault::Failed(error)),
-                    },
-                }
-            }
+            Ok(Source::Child(launcher)) => Ok(launcher_query(
+                launcher,
+                provider,
+                home,
+                seen.since_ms
+                    .max(slot.state.unbilled_profile_ms.unwrap_or_default()),
+                sign_ins,
+                match route {
+                    Route::Renew { .. } => self.child_time().min(RENEWAL_TIMEOUT),
+                    _ => self.child_time(),
+                },
+                matches!(route, Route::Renew { .. }),
+            )),
+            #[cfg(test)]
+            Ok(Source::Script { child, lines, at }) => Ok(script_query(*child, home, lines, *at)),
+            Err(error) => Err(error.clone()),
         };
-        slot.start(at, seen.generation, work, cancel, job);
+        let Some(reader) = self.claude.as_ref().filter(|_| slot.routed) else {
+            return child.map(job::program);
+        };
+        // A Claude Code that was not found fails only a query that needs it.
+        let query = ClaudeQuery {
+            reader: Arc::clone(reader),
+            place: sign_ins.claude_place(home),
+            expected: seen.account,
+            proof: slot.state.mode.proof,
+            child,
+            offline: matches!(source, Ok(Source::Child(launcher)) if offline(launcher)),
+            no_program: slot.no_program(),
+        };
+        Ok(query.job(home, route))
     }
 
     /// What a Claude Code query started now gets: its deadline, or in a

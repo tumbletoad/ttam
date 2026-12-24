@@ -20,6 +20,7 @@ use ttam_core::collector::LatestSnapshot;
 use ttam_core::model::{PerProvider, Provider, Snapshot, now_ms};
 use ttam_core::platform::Stop;
 
+mod arrange;
 mod blocks;
 mod cards;
 mod columns;
