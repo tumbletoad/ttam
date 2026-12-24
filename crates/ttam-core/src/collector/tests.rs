@@ -186,6 +186,7 @@ fn usage_is_shown_as_of_when_its_windows_were_chosen() {
         note: None,
         status: AccountStatus::default(),
         reset_credits: None,
+        output: None,
         sign_in: None,
     });
     reading.observe(
@@ -959,6 +960,61 @@ fn a_missing_home_is_noted_only_while_it_is_missing() {
     std::fs::create_dir_all(&home.path).unwrap();
     assert_eq!(cycle(&mut collector), (Some(true), false));
     assert_eq!(cycle(&mut collector), (Some(true), false));
+}
+
+/// What was written before a home was found signed in to another account is
+/// not told of that one, also where the session has ended, and nothing is
+/// while nobody can tell the account.
+#[test]
+fn an_account_has_nothing_of_the_one_before_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let share = tmp.path().join("share");
+    let away = tmp.path().join("away");
+    let home = made_home(&share, "codex");
+    let sign_in = |id: &str| {
+        let saved = serde_json::json!({ "tokens": { "account_id": id } });
+        std::fs::write(home.path.join("auth.json"), saved.to_string()).unwrap();
+    };
+    sign_in("synthetic-account");
+    let mut settings = synthetic_settings(vec![]);
+    settings.homes[Provider::Codex] = vec![home.clone()];
+    let mut collector = Collector::new(settings, Admission::Queued);
+    collector.sign_ins = crate::sign_in::SignIns::new(None, None);
+    let read_ms = now_ms() - 600_000;
+    for (at_ms, tokens) in [(read_ms, 0), (read_ms + 1_000, 600)] {
+        let session = crate::model::RowKind::Session;
+        let mut row = crate::kill::test_support::row("session", "session", 30, None, session);
+        (row.provider, row.home_id) = (Provider::Codex, home.id(Provider::Codex));
+        let mut snapshot = Snapshot::empty();
+        (snapshot.captured_at_ms, snapshot.agents) = (at_ms, vec![row]);
+        let mut written = crate::output::Written::default();
+        written.add(Some(at_ms), tokens);
+        collector.history.record(
+            &mut snapshot,
+            &HashMap::from([("session".into(), written)]),
+            false,
+            &Held::default(),
+            &Paused::default(),
+        );
+    }
+    let mut wrote = || {
+        let processes = ProcessSnapshot::default();
+        let snapshot = collector.collect_from(processes, Instant::now(), UsageMode::Cached);
+        let ended = snapshot.ended_sessions[0].output_last_hour;
+        let output = snapshot.account_usage[0].output.as_ref();
+        (ended, output.map(|output| output.output_last_hour))
+    };
+    assert_eq!(wrote(), (Some(600), Some(600)));
+    std::fs::write(home.path.join("auth.json"), "{").unwrap();
+    assert_eq!(wrote(), (Some(600), None));
+    sign_in("synthetic-account");
+    assert_eq!(wrote(), (Some(600), Some(600)));
+    std::fs::rename(&share, &away).unwrap();
+    assert_eq!(wrote(), (Some(600), None));
+    std::fs::rename(&away, &share).unwrap();
+    assert_eq!(wrote(), (Some(600), Some(600)));
+    sign_in("another-synthetic-account");
+    assert_eq!(wrote(), (Some(600), None));
 }
 
 #[test]

@@ -40,6 +40,10 @@ struct Parts {
 }
 
 impl Parts {
+    fn is_empty(&self) -> bool {
+        self.minutes.is_empty() && self.gaps.is_empty()
+    }
+
     /// Add `tokens` to their minute, or make them one gap with those that
     /// they overlap.
     fn add(&mut self, from_ms: u64, to_ms: u64, tokens: u64) {
@@ -129,6 +133,28 @@ struct Told {
     last_ms: u64,
 }
 
+/// Of a row's output, what agents of one home wrote.
+#[derive(Clone, Default)]
+struct Share {
+    /// When a pass first read the records of one of them.
+    since_ms: Option<u64>,
+    parts: Parts,
+}
+
+impl Share {
+    fn hour(&self, from_ms: u64) -> Hour {
+        let minutes = self.parts.minutes.range(from_ms..);
+        let gaps = self.parts.gaps.iter().filter(|gap| gap.from_ms >= from_ms);
+        let counted = minutes
+            .map(|(_, tokens)| tokens)
+            .chain(gaps.map(|gap| &gap.tokens));
+        Hour {
+            tokens: counted.fold(0, |sum, tokens| sum.saturating_add(*tokens)),
+            since_ms: self.since_ms.map(|since_ms| since_ms.max(from_ms)),
+        }
+    }
+}
+
 /// What the passes saw a row write.
 #[derive(Clone, Default)]
 pub(crate) struct Output {
@@ -139,8 +165,11 @@ pub(crate) struct Output {
     counted_ms: Option<u64>,
     /// When a pass first read them, or those of a subagent that ended.
     since_ms: Option<u64>,
-    /// With what its subagents wrote that ended.
-    parts: Parts,
+    /// Its own, with what its subagents of the same home wrote that ended.
+    own: Share,
+    /// What its subagents of other homes wrote that ended, by home, while any
+    /// of it can be in an hour.
+    others: BTreeMap<String, Share>,
 }
 
 impl Output {
@@ -156,20 +185,26 @@ impl Output {
                 self.counted_ms = Some(at_ms);
                 // An older record is a copy: a compaction writes calls again
                 // that the reader never saw.
-                self.parts.extend(&written.dated, told.first_ms);
+                self.own.parts.extend(&written.dated, told.first_ms);
                 // A record without a time came between the two readings.
-                self.parts.add(before.last_ms, at_ms, written.undated);
+                let parts = &mut self.own.parts;
+                parts.add(before.last_ms, at_ms, written.undated);
                 if written.skipped {
-                    self.parts.join(Gap::until(at_ms));
+                    parts.join(Gap::until(at_ms));
                 }
             }
+            self.own.since_ms = earlier(self.own.since_ms, Some(at_ms));
             self.since_ms = earlier(self.since_ms, Some(at_ms));
         }
         self.counted_ms = self.counted_ms.filter(|&ms| !is_over(minute(ms), at_ms));
         // The clock can have gone back.
         let stays = |from_ms, to_ms| from_ms <= at_ms && !is_over(to_ms, at_ms);
-        self.parts.minutes.retain(|&at_ms, _| stays(at_ms, at_ms));
-        self.parts.gaps.retain(|gap| stays(gap.from_ms, gap.to_ms));
+        for share in std::iter::once(&mut self.own).chain(self.others.values_mut()) {
+            let parts = &mut share.parts;
+            parts.minutes.retain(|&at_ms, _| stays(at_ms, at_ms));
+            parts.gaps.retain(|gap| stays(gap.from_ms, gap.to_ms));
+        }
+        self.others.retain(|_, share| !share.parts.is_empty());
     }
 
     /// Go on with another reader, which begins anew.
@@ -180,25 +215,43 @@ impl Output {
         }
     }
 
-    /// Take over what a subagent that ended wrote.
-    pub(crate) fn absorb(&mut self, ended: &Self) {
-        self.parts.extend(&ended.parts, 0);
+    /// Take over, for a row of the home `home`, what a subagent of the home
+    /// `from` wrote that ended.
+    pub(crate) fn absorb(&mut self, home: &str, ended: &Self, from: &str) {
         self.since_ms = earlier(self.since_ms, ended.since_ms);
+        for (from, theirs) in ended.shares(from) {
+            let share = if from == home {
+                &mut self.own
+            } else {
+                self.others.entry(from.to_owned()).or_default()
+            };
+            share.parts.extend(&theirs.parts, 0);
+            share.since_ms = earlier(share.since_ms, theirs.since_ms);
+        }
+    }
+
+    /// What it wrote, by home, for a row of the home `home`.
+    fn shares<'a>(&'a self, home: &'a str) -> impl Iterator<Item = (&'a str, &'a Share)> {
+        let others = self.others.iter();
+        std::iter::once((home, &self.own)).chain(others.map(|(home, share)| (home.as_str(), share)))
     }
 
     /// Its part of an hour's sum, which counts from `from_ms`.
     pub(crate) fn hour(&self, from_ms: u64) -> Hour {
-        let minutes = self
-            .parts
-            .minutes
-            .range(from_ms..)
-            .map(|(_, tokens)| tokens);
-        let gaps = self.parts.gaps.iter().filter(|gap| gap.from_ms >= from_ms);
-        let counted = minutes.chain(gaps.map(|gap| &gap.tokens));
-        Hour {
-            tokens: counted.fold(0, |sum, tokens| sum.saturating_add(*tokens)),
-            since_ms: self.since_ms.map(|since_ms| since_ms.max(from_ms)),
+        let mut hour = Hour::default();
+        for (_, share) in self.shares("") {
+            hour.add(share.hour(from_ms));
         }
+        hour.since_ms = self.since_ms.map(|since_ms| since_ms.max(from_ms));
+        hour
+    }
+
+    /// The part of [`Self::hour`] that agents of the home `of` wrote, for a
+    /// row of the home `home`.
+    pub(crate) fn hour_of(&self, home: &str, of: &str, from_ms: u64) -> Hour {
+        self.shares(home)
+            .find(|(home, _)| *home == of)
+            .map_or_else(Hour::default, |(_, share)| share.hour(from_ms))
     }
 
     /// Whether the row's own records tell what it wrote.
@@ -208,15 +261,31 @@ impl Output {
 }
 
 /// Since when the hour before `at_ms` can be counted for all `rows`, if not
-/// from its begin. Nobody knows what of a gap that is only partly in the hour
-/// belongs to it, so the hour begins after that. Gaps that overlap, of any
-/// rows, are joined first, so that it begins in none.
+/// from its begin.
 pub(crate) fn hour_from<'a>(rows: impl Iterator<Item = &'a Output>, at_ms: u64) -> Option<u64> {
+    after_gaps(rows, |from_ms| is_over(from_ms, at_ms))
+}
+
+/// Since when what `rows` wrote can be counted for an account that was found
+/// signed in at `at_ms`: the minute before may have tokens of another one.
+pub(crate) fn account_from<'a>(rows: impl Iterator<Item = &'a Output>, at_ms: u64) -> u64 {
+    let next = minute(at_ms) + MINUTE_MS;
+    after_gaps(rows, |from_ms| from_ms < next).map_or(next, |to_ms| to_ms.max(next))
+}
+
+/// The end of the last gap that `began` too early. Nobody knows what of a gap
+/// that is only partly in a time belongs to it, so the time begins after
+/// that. Gaps that overlap, of any rows, are joined first, so that it begins
+/// in none.
+fn after_gaps<'a>(
+    rows: impl Iterator<Item = &'a Output>,
+    began: impl Fn(u64) -> bool,
+) -> Option<u64> {
     let mut all = Parts::default();
-    for gap in rows.flat_map(|row| &row.parts.gaps) {
+    for gap in rows.flat_map(|row| row.shares("").flat_map(|(_, share)| &share.parts.gaps)) {
         all.join(*gap);
     }
-    let begun = all.gaps.iter().filter(|gap| is_over(gap.from_ms, at_ms));
+    let begun = all.gaps.iter().filter(|gap| began(gap.from_ms));
     begun.map(|gap| gap.to_ms).max()
 }
 
@@ -404,7 +473,7 @@ pub(crate) mod tests {
             row.read(Some(&written(minutes, skips)), minute * MIN);
             host.read(Some(&Written::default()), minute * MIN);
             let mut with = host.clone();
-            with.absorb(&row);
+            with.absorb("home", &row, "another");
             for row in [&row, &with] {
                 let from_ms = hour_from([row].into_iter(), minute * MIN);
                 assert_eq!(from_ms, from.map(|from: u64| from * MIN), "{minute}");
@@ -413,6 +482,30 @@ pub(crate) mod tests {
                 assert_eq!(hour.since_ms, from_ms.or(Some(100 * MIN)), "{minute}");
             }
         }
+    }
+
+    /// A row that outlasts many subagents of other homes keeps nothing of one
+    /// that wrote nothing or whose hour is over, except since when its own
+    /// hour is counted.
+    #[test]
+    fn what_subagents_wrote_in_other_homes_goes_with_its_hour() {
+        let mut row = Output::default();
+        for minute in 0..300 {
+            let mut ended = Output::default();
+            ended.read(Some(&Written::default()), minute * MIN);
+            if minute % 2 == 0 {
+                let mut written = Written::default();
+                written.add(Some(minute * MIN), 1);
+                ended.read(Some(&written), minute * MIN);
+            }
+            row.absorb("own", &ended, &format!("home {minute}"));
+            row.read(None, minute * MIN);
+            assert!(row.others.len() <= 31, "{minute}");
+        }
+        row.read(None, 400 * MIN);
+        assert!(row.others.is_empty());
+        let hour = row.hour(0);
+        assert_eq!((hour.tokens, hour.since_ms), (0, Some(0)));
     }
 
     /// What a row wrote before the first reading is not told, however late a
@@ -461,9 +554,9 @@ pub(crate) mod tests {
                 written.add_between(from_ms, to_ms, 1);
                 ended.read(Some(&Written::default()), 0);
                 ended.read(Some(&written), 43 * MIN);
-                row.absorb(&ended);
+                row.absorb("", &ended, "");
             }
-            assert_eq!(row.parts.gaps.len(), 1);
+            assert_eq!(row.own.parts.gaps.len(), 1);
             for (minute, from, tokens) in [(60, None, tokens), (61, Some(42), 0)] {
                 let from_ms = hour_from([&row].into_iter(), minute * MIN);
                 assert_eq!(from_ms, from.map(|from| from * MIN));
