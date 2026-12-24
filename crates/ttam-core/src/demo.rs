@@ -679,6 +679,7 @@ pub fn snapshot_at(now: u64) -> Snapshot {
             activity: row.activity,
             activity_source: row.activity_source.into(),
             failure: (row.activity == Activity::Failed).then_some(TurnFailure::UsageLimit),
+            error_id: None,
             waiting_for: (row.activity == Activity::Waiting).then_some(match row.last {
                 Some(_) => WaitingFor::Approval,
                 None => WaitingFor::Question,
@@ -1238,6 +1239,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         activity: Activity::Unknown,
         activity_source: crate::providers::cursor::TURN_OPEN.into(),
         failure: None,
+        error_id: None,
         waiting_for: None,
         activity_since_ms: None,
         timeline: Vec::new(),
@@ -1342,6 +1344,7 @@ pub fn with_providers_at(now: u64) -> Snapshot {
         activity: Activity::Working,
         activity_source: "events.jsonl: a turn is under way".into(),
         failure: None,
+        error_id: None,
         waiting_for: None,
         activity_since_ms: Some(ago(2 * MIN)),
         timeline: Vec::new(),

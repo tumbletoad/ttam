@@ -420,7 +420,7 @@ export function tableOf(snapshot, providers, atMs, quietAfterMs, filter = "") {
     }
   }
 
-  return { snapshot, providers, shown, silent, parentOf, isRoot, hostRoots, resources, surface, lines, filtered: words.length > 0, found, parentsOnly, alike, owned };
+  return { snapshot, providers, shown, silent, parentOf, isRoot, hostRoots, resources, surface, lines, words, filtered: words.length > 0, found, parentsOnly, alike, owned };
 }
 
 /** The cells that a folder and a branch each have at least where PROJECT shows both (app.css). */

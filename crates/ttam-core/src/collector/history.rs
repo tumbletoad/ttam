@@ -66,8 +66,8 @@ struct Seen {
     output: Output,
     parent: Option<String>,
     wait: Option<Wait>,
-    /// The provider's date of the newest error of the row.
-    error_ms: Option<u64>,
+    /// The newest error of the row: its ID, and the provider's date of it.
+    error: Option<(String, Option<u64>)>,
     provider: Provider,
     model: Option<String>,
     effort: Option<String>,
@@ -494,7 +494,7 @@ impl History {
                     output: Output::default(),
                     parent: a.parent_id.clone(),
                     wait: None,
-                    error_ms: None,
+                    error: a.error_id.clone().map(|id| (id, a.activity_since_ms)),
                     provider: a.provider,
                     model: a.model.clone(),
                     effort: a.effort.clone(),
@@ -577,10 +577,18 @@ impl History {
             // its transcript still to be read, comes in between.
             let turned = old.is_none_or(|old| old.activity != seen.activity);
             let failed = seen.activity == Activity::Failed;
-            let error = seen.since_ms.filter(|_| failed);
-            let known = old.or(parked).and_then(|row| row.error_ms);
-            let fails = failed && error.map_or(turned, |_| error > known);
-            seen.error_ms = known.max(error);
+            let known = old.or(parked).and_then(|row| row.error.clone());
+            let fails = failed
+                && match (&seen.error, &known) {
+                    // What went back to an earlier turn has its older error.
+                    (Some((id, at)), Some((last, before))) => {
+                        id != last && (at.is_none() || at >= before)
+                    }
+                    _ => turned,
+                };
+            if !fails || seen.error.is_none() {
+                seen.error = known.or(seen.error.take());
+            }
 
             // Between two dated questions we know when the second began,
             // but not when the first ended. Keep what the last pass saw.

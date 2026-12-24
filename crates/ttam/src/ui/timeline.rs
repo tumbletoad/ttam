@@ -61,6 +61,18 @@ pub(super) fn stretches(
     between(&agent.timeline, end.saturating_sub(HOUR_MS), end)
 }
 
+/// An ended session contributes only through the last scan that read it.
+pub(super) fn ended_stretches(
+    session: &EndedSession,
+    end: u64,
+) -> impl Iterator<Item = (Stretch, u64, u64, Option<Activity>)> + '_ {
+    between(
+        &session.timeline,
+        end.saturating_sub(HOUR_MS),
+        session.last_seen_ms.min(end),
+    )
+}
+
 fn between(
     timeline: &[Stretch],
     start: u64,
@@ -307,8 +319,7 @@ impl Together {
 
     /// Adds a session that ended, until a pass last saw it.
     pub(super) fn add_ended(&mut self, session: &EndedSession, end: u64) {
-        let (start, last) = (end.saturating_sub(HOUR_MS), session.last_seen_ms.min(end));
-        let hour: Vec<_> = between(&session.timeline, start, last)
+        let hour: Vec<_> = ended_stretches(session, end)
             .map(|(stretch, from, to, _)| (Shown::from(stretch.activity), from, to))
             .collect();
         self.add_time(&hour);

@@ -385,6 +385,7 @@ fn a_failed_turn_names_its_error_until_the_next_turn() {
             (Activity::Failed, Some(failure)),
             "{error:?}"
         );
+        assert_eq!(agent.error_id.as_deref(), Some("turn-1"));
         let row = serde_json::to_string(agent).unwrap();
         assert!(!row.contains("PRIVATE CONTENT SENTINEL"));
     }
@@ -394,6 +395,7 @@ fn a_failed_turn_names_its_error_until_the_next_turn() {
     let result = CodexCollector::new().collect(&fixture.home, &[stopped], &[owner]);
     let agent = &result.agents[0];
     assert_eq!((agent.activity, agent.failure), (Activity::Suspended, None));
+    assert_eq!(agent.error_id, None);
     fixture.turn("session", 2, "inProgress");
     let agent = fixture.collect(&["session"]).agents.remove(0);
     assert_eq!((agent.activity, agent.failure), (Activity::Working, None));

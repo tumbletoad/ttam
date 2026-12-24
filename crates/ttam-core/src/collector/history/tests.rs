@@ -75,15 +75,27 @@ fn a_state_began_when_its_provider_says_or_a_pass_saw_it_begin() {
 /// The first row of the demo after passes that read it as each of
 /// `passes`: when, after a gap or not, its activity and its record of it.
 fn after_passes(passes: &[(u64, bool, Activity, Option<u64>)]) -> Snapshot {
+    // Without a turn's ID an error goes by its time.
+    after_turns(passes.iter().map(|&(at_ms, gap, activity, recorded)| {
+        let error = recorded.filter(|_| activity == Activity::Failed);
+        let id = error.map(|at| at.to_string());
+        (at_ms, gap, activity, recorded, id)
+    }))
+}
+
+fn after_turns(
+    passes: impl IntoIterator<Item = (u64, bool, Activity, Option<u64>, Option<String>)>,
+) -> Snapshot {
     let mut history = History::default();
     let mut snapshot = Snapshot::empty();
     snapshot
         .agents
         .push(crate::demo::snapshot().agents.remove(0));
-    for &(at_ms, gap, activity, recorded) in passes {
+    for (at_ms, gap, activity, recorded, error_id) in passes {
         snapshot.captured_at_ms = at_ms;
         snapshot.agents[0].activity = activity;
         snapshot.agents[0].activity_since_ms = recorded;
+        snapshot.agents[0].error_id = error_id;
         history.record(
             &mut snapshot,
             &HashMap::new(),
@@ -174,6 +186,32 @@ fn an_error_is_one_event_however_often_the_row_comes_back_to_it() {
     ]);
     let events: Vec<_> = snapshot.events.iter().rev().map(|e| e.at_ms).collect();
     assert_eq!(events, [200, 500, 700, 1100, 1200, 1300, 1600]);
+}
+
+/// Codex dates the end of a turn in whole seconds, or not at all.
+#[test]
+fn turns_that_failed_in_one_second_are_an_event_each() {
+    use Activity::{Failed, Suspended, Working};
+    let passes = [
+        (1100, Working, Some(1000), None),
+        (1200, Failed, Some(1000), Some("a")),
+        (1300, Working, Some(1000), None),
+        (1400, Failed, Some(1000), Some("b")),
+        (1500, Failed, Some(1000), Some("c")),
+        (1600, Suspended, None, None),
+        (1700, Failed, Some(1000), Some("c")),
+        (1800, Failed, None, Some("d")),
+        (1900, Suspended, None, None),
+        (2000, Failed, None, Some("d")),
+        (2100, Failed, Some(2000), Some("e")),
+        // The thread went back to its first turn.
+        (2200, Failed, Some(1000), Some("a")),
+    ];
+    let snapshot = after_turns(passes.map(|(at_ms, activity, recorded, id)| {
+        (at_ms, false, activity, recorded, id.map(str::to_owned))
+    }));
+    let events: Vec<_> = snapshot.events.iter().rev().map(|e| e.at_ms).collect();
+    assert_eq!(events, [1200, 1400, 1500, 1600, 1800, 1900, 2100]);
 }
 
 #[test]
