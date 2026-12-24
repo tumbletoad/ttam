@@ -14,7 +14,7 @@ pub struct Config {
     pub settings: Settings,
     pub theme: String,
     /// Whether the live view rings the terminal's bell when a session starts
-    /// to wait for you.
+    /// to wait for you or fails.
     pub bell: bool,
     /// Pane visibility and layout of the live view.
     pub layout: LayoutSettings,

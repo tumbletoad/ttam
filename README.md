@@ -102,7 +102,7 @@ ttam --json          # one JSON snapshot; ttam query and ttam stream serve other
 | Key | Action |
 |---|---|
 | `↑` `↓` `j` `k`, PgUp PgDn, Home End | select a session; DETAILS shows it |
-| `w` | select the next session shown waiting |
+| `w` | select the next session shown waiting, or failed where none waits |
 | `W` | pauses in the last hour and how long sessions waited together |
 | `Enter` | full details of the selected session |
 | `/` | filter |
