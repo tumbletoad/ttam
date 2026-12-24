@@ -98,7 +98,7 @@ fn frame_matrix_meets_the_audit_row_and_column_targets() {
     ] {
         assert!(header(&f).contains(col), "200x50 lacks {col}\n{t}");
     }
-    for part in ["PLAN", "EVENTS", "load 1.34", "demo-host", "08:30:00"] {
+    for part in ["PLAN", "EVENTS", "load 1.34", "08:30:00"] {
         assert!(t.contains(part), "200x50 lacks {part}\n{t}");
     }
     // HELPERS and COVERAGE are hidden by default.
@@ -1059,14 +1059,14 @@ fn summary_bar_keeps_generous_gaps_and_degrades_in_order() {
     let widest = first(220, 50);
     assert!(
         widest.starts_with(
-            "  ◆ Agent Monitor   agents 12   working 7   waiting 2   shell 1   idle 4   suspended 1"
+            "  ◆ Agent Monitor   agents 12   working 7   waiting 2   shell 1   failed 1   idle 3   suspended 1"
         ),
         "{widest}"
     );
     let wide = first(200, 50);
     assert!(
         wide.starts_with(
-            "  ◆ Agent Monitor   agents 12   working 7   waiting 2   shell 1   idle 4   suspended 1"
+            "  ◆   agents 12   working 7   waiting 2   shell 1   failed 1   idle 3   suspended 1"
         ),
         "{wide}"
     );
@@ -1075,11 +1075,11 @@ fn summary_bar_keeps_generous_gaps_and_degrades_in_order() {
         "{wide}"
     );
     assert!(wide.ends_with("demo-host   ● 08:30:00  "), "{wide}");
-    // The host and load go first, then the brand; the gaps narrow before
+    // The brand goes first, then the host and load; the gaps narrow before
     // any count or the machine's CPU is dropped.
     let mid = first(160, 40);
     assert!(!mid.contains("demo-host") && !mid.contains("load"), "{mid}");
-    assert!(mid.contains("   │   cpu 38.6%   mem 2.5G"), "{mid}");
+    assert!(mid.contains("  │  cpu 38.6%  mem 2.5G"), "{mid}");
     let narrow = first(120, 30);
     assert!(
         !narrow.contains("Agent Monitor") && narrow.contains("  │  cpu 38.6%"),
@@ -1156,7 +1156,7 @@ fn agents_names_its_readers_in_its_frame() {
     for (s, filter, timeline, from) in [
         // The columns from which a border names `t` and `R`.
         (&s, "", false, [41, 60]),
-        (&s, "", true, [41, 140]),
+        (&s, "", true, [41, 151]),
         (&s, "zz", false, [usize::MAX, 41]),
         (&helpers, "", false, [usize::MAX, 41]),
         (&plain, "", false, [41, usize::MAX]),

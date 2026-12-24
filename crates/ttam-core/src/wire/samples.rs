@@ -275,6 +275,8 @@ fn unknown_row() -> Agent {
         shared_with: None,
         activity: Activity::Idle,
         activity_source: "synthetic activity".into(),
+        failure: None,
+        error_id: None,
         activity_since_ms: Some(NOW + 3_000),
         timeline: Vec::new(),
         evidence: "synthetic evidence".into(),

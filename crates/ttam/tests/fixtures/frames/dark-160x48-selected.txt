@@ -1,4 +1,4 @@
-  ◆    agents 12    working 7    waiting 2    shell 1    idle 4    suspended 1    quiet 1    subagents 5    │    cpu 38.6%    mem 2.5G              ● 08:30:00  
+  ◆    agents 12    working 7    waiting 2    shell 1    failed 1    idle 3    suspended 1    subagents 5    │    cpu 38.6%    mem 2.5G             ● 08:30:00  
  ╭ PLAN ─────────────────────────────────────────────┬───────────────────────────────────────────────────┬────────────────────────────────────────────────────╮ 
  │ ▍Claude Code  Max 20x                        ● 0m │ ▍codex-work  Business               ○ cached 3h00 │ ▍Antigravity                                 ● 0m  │ 
  │   5h                        ━━━━━│━━━━   6% 2h26  │   5h                        ━━━━━━━━━━    – reset │   5h · Gemini   out in 2h04 ━━━│━━━━━━  40% 3h10   │ 
@@ -27,7 +27,7 @@
  │ ⠦ working  5m                └─ explorer · Map endp…                         gpt-6.1-sol·med     ━━━━━   33k   8%           4s  shell                      │ 
  │ ❯ shell    3m   exec         Release checklist         release release/1.4   gpt-6.1-sol·med     ━━━━━  372k  93%           1s  shell         ↳ 7700       │ 
  │ ▍CODEX · codex-personal   1 session                    ✗ week 100% 5d15h  ● 1m                                                                             │ 
- │›○ idle          CLI          Garden planner            garden main           gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  apply_patch       ▁▁▁  0.4 │ 
+ │›✗ failed        CLI          Garden planner            garden main           gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  usage limit       ▁▁▁  0.4 │ 
  │ ▍ANTIGRAVITY   2 sessions · 1 subagent          week · Gemini  30% 6d     ● 0m                                                                             │ 
  │ ○ idle          CLI          Fix the flaky upload t…   uploader …/flaky-u…   gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command      ▁▁▁▁  0.0 │ 
  │ ⠸ working  4m   T3 Code      Port the tile cache to…   atlas rust-tile-ca…   gemini-4-pro        ╌╌╌╌╌   96k    ? +4.3k    12s  run_command    ▁▂▃▂▃▂  4.6 │ 
@@ -35,10 +35,10 @@
  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── t timeline · R resources · P projects ─╯ 
  ╭ DETAILS · Garden planner ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │ IDENTITY                                             ACTIVITY                                             RESOURCES AND USAGE                              │ 
- │ liveness  verified · exact live process identity     state     idle for 50m                               cpu/mem   0.4% · 170M                            │ 
- │ pid       9001                                       source    rollout turn events                        context   80k · window unknown · rollout token_… │ 
+ │ liveness  verified · exact live process identity     state     failed for 50m: usage limit                cpu/mem   0.4% · 170M                            │ 
+ │ pid       9001                                       source    Codex thread_turns latest persisted st…    context   80k · window unknown · rollout token_… │ 
  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Enter: full view ↓ ─╯ 
- ╭ EVENTS · 17 more ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ ╭ EVENTS · 18 more ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │   3m  ▲  Antigravity · gemini-4-flash · Review the cache eviction started                                                                                  │ 
  │   4m  ▲  Claude · haiku-5.5·low · scan fixtures started                                                                                                    │ 
  │   5m  ▲  Codex · gpt-6.1-sol·med · Map endpoints started                                                                                                   │ 

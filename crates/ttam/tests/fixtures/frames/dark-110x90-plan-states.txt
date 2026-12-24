@@ -1,4 +1,4 @@
-  ◆    agents 12    working 7    waiting 2    suspended 1    subagents 5    │    cpu 38.6%        ● 08:30:00  
+  ◆    agents 12    working 7    waiting 2    failed 1    suspended 1    subagents 5              ● 08:30:00  
                                                                                                               
  ╭ PLAN ──────────────────────────────────────────────┬─────────────────────────────────────────────────────╮ 
  │ ▍Claude Code  Max 20x                         ● 0m │ ▍codex-work + codex-personal  Plus            ● 1m  │ 
@@ -52,7 +52,7 @@
  │ ❯ shell    3m   Release checklist         gpt-6.1-sol·med     ━━━━━  372k  93%           1s  shell       │ 
  │                                                                                                          │ 
  │ ▍CODEX · codex-personal   1 session          ✗ week 100% 5d15h  ● 1m  +1                                 │ 
- │ ○ idle          Garden planner            gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  apply_patch │ 
+ │ ✗ failed        Garden planner            gpt-6.1·med         ╌╌╌╌╌   80k    ?          50m  usage limit │ 
  │                                                                                                          │ 
  │ ▍ANTIGRAVITY   2 sessions             week · Gemini  30% 6d     ● 0m                                     │ 
  │ ○ idle          Fix the flaky upload t…   gemini-4-pro        ╌╌╌╌╌   58k    ? +2.6k     6m  run_command │ 
@@ -73,6 +73,7 @@
  │  30m  ▲  Claude · opus-5.5·high · dev-72 started                                                         │ 
  │  31m  ◆  Claude · opus-5.5·high · ttam-ui waiting                                                        │ 
  │  45m  ▲  Claude · sonnet-5.5·med · sdk-docs-6f started                                                   │ 
+ │  50m  ✗  Codex · gpt-6.1·med · Garden planner failed                                                     │ 
  │  52m  ◆  Claude · opus-5.5·high · ttam-ui waiting                                                        │ 
  │ 1h12  ▲  Claude · opus-5.5·high · ttam-ui started                                                        │ 
  │ 1h20  ▲  Codex · gpt-6.1·med · Garden planner started                                                    │ 
@@ -82,7 +83,6 @@
  │ 2h30  ▲  Claude · haiku-5.5·low · notes started                                                          │ 
  │ 2h40  ▲  Antigravity · gemini-4-pro · Fix the flaky upload test started                                  │ 
  │ 4h10  ▲  Codex · gpt-6.1-sol·xhigh · Debug Bluetooth pairing started                                     │ 
- │                                                                                                          │ 
  │                                                                                                          │ 
  │                                                                                                          │ 
  │                                                                                                          │ 

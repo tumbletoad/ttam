@@ -54,6 +54,7 @@ pub fn format_once(snapshot: &Snapshot) -> String {
     for (n, label) in [
         (c.waiting, "waiting"),
         (c.shell, "shell"),
+        (c.failed, "failed"),
         (c.idle, "idle"),
         (c.suspended, "suspended"),
         (c.quiet, "quiet"),
@@ -235,19 +236,23 @@ pub(super) fn lasted(s: &Snapshot, agent: &Agent, at_ms: u64) -> Option<u64> {
     Some(at_ms.max(s.captured_at_ms).saturating_sub(since))
 }
 
-/// A state and how long it has been so.
-pub(super) fn state_text(shown: Shown, lasted: Option<u64>) -> String {
-    match lasted {
-        Some(ms) if shown != Shown::Quiet => format!("{} for {}", shown.label(), age(ms)),
-        _ => shown.label().to_owned(),
+/// A state, how long it has been so, and the error that brought it about.
+pub(super) fn state_text(shown: Shown, lasted: Option<u64>, agent: &Agent) -> String {
+    let mut text = shown.label().to_owned();
+    if let Some(ms) = lasted.filter(|_| shown != Shown::Quiet) {
+        text += &format!(" for {}", age(ms));
     }
+    if let Some(failure) = agent.failure {
+        text += &format!(": {}", failure.label());
+    }
+    text
 }
 
 fn once_agent(view: &View<'_>, row: &AgentRow, at_ms: u64, home: Option<&str>) -> String {
     let agent = &view.s.agents[row.index];
     let mut parts = vec![
         agent_name_text(agent, row.depth),
-        state_text(view.shown[row.index], lasted(view.s, agent, at_ms)),
+        state_text(view.shown[row.index], lasted(view.s, agent, at_ms), agent),
         match agent.liveness {
             Liveness::Confirmed => "verified".into(),
             Liveness::Reported => "reported".into(),
