@@ -382,7 +382,7 @@ fn a_reordered_list_keeps_its_cursor_in_view_in_a_short_body() {
 #[test]
 fn a_long_path_loses_its_middle_and_keeps_the_file_name() {
     let path = format!("/synthetic/{}/.ttam/config.toml", "deep/".repeat(40));
-    for max in [1, 2, 3] {
+    for max in [1, 2, 3, 6] {
         let parts = path_parts(&path, 30, max);
         assert_eq!(parts.len(), max);
         assert!(parts.iter().all(|part| tw(part) <= 30), "{parts:?}");
@@ -414,6 +414,31 @@ fn a_cluster_wider_than_the_field_does_not_hide_the_rest_of_a_path() {
     let mut file = file_page(std::path::Path::new(&path));
     let page = render(&mut file, 20, 20);
     assert!(page.contains("/tail"), "{page}");
+    let mut homes = opened();
+    homes.settings.values.homes[Provider::Claude].push(("work".into(), path.into()));
+    select(&mut homes, "claude.homes");
+    let page = render(&mut homes, 20, 20);
+    assert!(page.contains('…') && page.contains("/tail"), "{page}");
+}
+
+#[test]
+fn a_list_of_homes_wraps_between_paths_that_fit_on_a_line() {
+    let mut state = opened();
+    let paths = [
+        ("work", "/home/demo/.claude-work"),
+        ("research", "/home/demo/.claude-research"),
+        ("spare", "/srv/agents/claude-spare"),
+    ];
+    for (name, path) in paths {
+        state.settings.values.homes[Provider::Claude].push((name.into(), path.into()));
+    }
+    select(&mut state, "claude.homes");
+    for width in [60, 80] {
+        let page = render(&mut state, width, 16);
+        for (_, path) in paths {
+            assert!(page.contains(path), "{page}");
+        }
+    }
 }
 
 #[test]
@@ -424,8 +449,11 @@ fn homes_keep_spaces_in_wrapped_paths() {
         "/srv/one  two/a long folder  name/claude-home".into(),
     ));
     select(&mut state, "claude.homes");
-    let page = render(&mut state, 60, 24);
-    assert!(page.contains("work = /srv/one  two"), "{page}");
+    for width in [40, 60] {
+        let page = render(&mut state, width, 24);
+        assert!(page.contains("work = /srv/one  two"), "{page}");
+        assert!(page.contains("folder  name"), "{page}");
+    }
 }
 
 #[test]

@@ -59,16 +59,35 @@ fn hint_lines(pairs: &[(&str, String)], width: usize, t: Theme, max: usize) -> V
         .collect()
 }
 
+// A single cluster can exceed the whole row. Mark just that omission
+// before wrapping so it cannot hide the rest of the path.
+fn drawable_path(path: &str, width: usize) -> String {
+    path.graphemes(true)
+        .map(|g| if gw(g) > width { "…" } else { g })
+        .collect()
+}
+
+/// Prefer a word break between homes, labels and paths. Keep consecutive
+/// spaces inside a word so that a break cannot swallow one of them.
+fn home_lines(text: &str, width: usize) -> Vec<String> {
+    let text = drawable_path(text, width);
+    let breaks = text.grapheme_indices(true).filter_map(|(i, g)| {
+        (g == " " && !text[..i].ends_with(' ') && !text[i + 1..].starts_with(' ')).then_some(i)
+    });
+    let mut start = 0;
+    let words = breaks.chain(std::iter::once(text.len())).map(|end| {
+        let word = &text[start..end];
+        start = end + 1;
+        word
+    });
+    wrap_words(words, width)
+}
+
 /// A path in at most `max` lines of `width` cells. One that does not fit
 /// loses its middle, so the file name at its end stays.
 pub(super) fn path_parts(path: &str, width: usize, max: usize) -> Vec<String> {
     let max = max.max(1);
-    // A single cluster can exceed the whole row. Mark just that omission
-    // before wrapping so it cannot hide the rest of the path.
-    let drawable: String = path
-        .graphemes(true)
-        .map(|g| if gw(g) > width { "…" } else { g })
-        .collect();
+    let drawable = drawable_path(path, width);
     let path = drawable.as_str();
     let mut parts = wrap_words(std::iter::once(path), width);
     if parts.len() <= max || width < 2 {
@@ -332,10 +351,10 @@ impl SettingsPage {
                 lines.push(Line::from(fit(head, width, Align::Left)));
             } else {
                 lines.push(Line::from(fit(head, width, Align::Left)));
-                let parts = if matches!(def.kind, Kind::Path | Kind::ReadOnly) {
-                    path_parts(&value_text, rest, usize::MAX)
-                } else {
-                    wrap(&value_text, rest)
+                let parts = match def.kind {
+                    Kind::Path => path_parts(&value_text, rest, usize::MAX),
+                    Kind::ReadOnly => home_lines(&value_text, rest),
+                    _ => wrap(&value_text, rest),
                 };
                 for part in parts {
                     lines.push(indented(vec![seg(part, value_style)], width));
