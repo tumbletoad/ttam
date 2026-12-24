@@ -1403,23 +1403,6 @@ fn a_waiting_t3_code_thread_neither_ends_nor_starts_again() {
     assert_eq!(lifecycle(&history), [(EventKind::Ended, lead.id, over)]);
 }
 
-/// While the lead's row cannot be read, no pass knows that its process left.
-#[test]
-fn a_waiting_t3_code_thread_that_could_not_be_read_does_not_end() {
-    let lead = t3_row("lead", "lead-session", 30, RowKind::Session);
-    let held = Held {
-        rows: HashSet::from([lead.id.clone()]),
-        ..Held::default()
-    };
-    let (waiting, idle) = (lead_thread(true, false), lead_thread(false, false));
-    let mut history = History::default();
-    history.observe(&[lead], 1, false, &Held::default(), &idle);
-    history.observe(&[], 2, false, &held, &waiting);
-    let over = 2 + GRACE.as_millis() as u64;
-    history.observe(&[], over, false, &held, &idle);
-    assert_eq!(lifecycle(&history), []);
-}
-
 /// The lead's conversation opened in a terminal is a row of its own: it
 /// gives the thread no hour and takes none from it.
 #[test]

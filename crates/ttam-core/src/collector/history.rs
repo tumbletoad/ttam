@@ -303,7 +303,6 @@ fn within(most: u64, then: u64, at_ms: u64) -> bool {
 impl Seen {
     /// What the pass at `at_ms` read of `agent`.
     fn of(agent: &Agent, at_ms: u64) -> Self {
-        let thread = (agent.provider, agent.conversation.session_id.clone());
         let since_ms = agent.activity_since_ms;
         let failed_ms = since_ms.filter(|_| agent.activity == Activity::Failed);
         let error = agent.error_id.clone();
@@ -329,7 +328,8 @@ impl Seen {
             worktree_of: agent.worktree_of.clone(),
             home_id: agent.home_id.clone(),
             owner: agent.owner,
-            thread: may_be_hosted(agent).then_some(thread),
+            thread: may_be_hosted(agent)
+                .then(|| (agent.provider, agent.conversation.session_id.clone())),
         }
     }
 
