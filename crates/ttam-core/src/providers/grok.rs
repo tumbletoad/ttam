@@ -10,6 +10,7 @@ use crate::model::{
     Activity, Agent, Conversation, Diagnostic, Home, Liveness, Missed, ProcessInfo, ProcessKey,
     Prompt, Provider, ProviderResult, RowKind, Usage, Verdict, VerdictStatus,
 };
+use crate::token_usage::lenient;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs::File;
@@ -219,9 +220,13 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 struct Event {
     #[serde(rename = "type")]
     kind: String,
+    #[serde(default, deserialize_with = "lenient")]
     ts: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     phase: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     model_id: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
     tool_name: Option<String>,
 }
 
@@ -246,7 +251,7 @@ struct Tail {
     last_ms: Option<u64>,
     /// The model the newest `turn_started` names.
     model: Option<String>,
-    /// The tool the newest `tool_started` names.
+    /// The tool of the newest `tool_started`, if that one names it.
     tool: Option<String>,
 }
 
@@ -332,10 +337,6 @@ fn read_tail(path: &Path, since: Option<u64>) -> Option<Tail> {
     let events: Vec<Event> = lines
         .filter_map(|line| serde_json::from_slice(line).ok())
         .collect();
-    let newest = |kind: &str, name: fn(&Event) -> Option<&str>| {
-        let named = events.iter().rev().filter(|e| e.kind == kind);
-        named.filter_map(name).find_map(text)
-    };
     Some(Tail {
         state: turn_state(&events, since),
         turned: events.iter().any(|e| turn_event(e).is_some()),
@@ -343,8 +344,16 @@ fn read_tail(path: &Path, since: Option<u64>) -> Option<Tail> {
             .iter()
             .rev()
             .find_map(|e| e.ts.as_deref().and_then(timestamp)),
-        model: newest("turn_started", |e| e.model_id.as_deref()),
-        tool: newest("tool_started", |e| e.tool_name.as_deref()),
+        model: events
+            .iter()
+            .rev()
+            .filter(|e| e.kind == "turn_started")
+            .find_map(|e| e.model_id.as_deref().and_then(text)),
+        tool: events
+            .iter()
+            .rev()
+            .find(|e| e.kind == "tool_started")
+            .and_then(|e| e.tool_name.as_deref().and_then(text)),
     })
 }
 
@@ -1152,25 +1161,40 @@ mod tests {
         assert_eq!(tail.last_ms, timestamp("2026-11-24T09:00:00.000Z"));
     }
 
+    /// Its state is what its events say, also where one of them holds
+    /// something else than a name, and the tool before is never named.
     #[test]
     fn a_session_that_waits_for_approval_names_the_tool_it_asks_for() {
         let f = Fixture::new();
         let dir = f.session(SESSION, None, Some("streaming_text"));
-        let mut all = turn(MODEL, Some("streaming_text"), TS);
-        all.extend([
-            json!({"ts": TS, "type": "tool_started", "tool_name": "read_file"}),
-            json!({"ts": TS, "type": "tool_completed", "tool_name": "read_file"}),
-            json!({"ts": TS, "type": "tool_started", "tool_name": "run_terminal_command"}),
-            json!({"ts": TS, "type": "phase_changed", "phase": "permission_prompt"}),
-            json!({"ts": TS, "type": "permission_requested"}),
-        ]);
-        events(&dir, &all);
         let cli = f.cli();
         let held = [(SESSION, cli.key)];
-        let (result, _) = f.pass(&mut GrokCollector::new(), &[cli], &held);
-        let row = &result.agents[0];
-        assert_eq!(row.activity, Activity::Waiting);
-        assert_eq!(row.last_tool.as_deref(), Some("run_terminal_command"));
+        let mut collector = GrokCollector::new();
+        for (name, tool) in [
+            (json!("run_terminal_command"), Some("run_terminal_command")),
+            (json!(null), None),
+            (json!(" "), None),
+            (json!({ "unexpected": 1 }), None),
+        ] {
+            let mut all = turn(MODEL, Some("streaming_text"), TS);
+            all.extend([
+                json!({"ts": TS, "type": "tool_started", "tool_name": "read_file"}),
+                json!({"ts": TS, "type": "tool_completed", "tool_name": "read_file"}),
+                json!({"ts": TS, "type": "tool_started", "tool_name": name}),
+                json!({"ts": TS, "type": "phase_changed", "phase": "permission_prompt"}),
+                json!({"ts": TS, "type": "permission_requested", "tool_name": name}),
+            ]);
+            let mut shown = |all: &[serde_json::Value]| {
+                events(&dir, all);
+                let (result, _) = f.pass(&mut collector, std::slice::from_ref(&cli), &held);
+                let row = &result.agents[0];
+                (row.activity, row.last_tool.clone())
+            };
+            let tool = tool.map(String::from);
+            assert_eq!(shown(&all), (Activity::Waiting, tool.clone()), "{name}");
+            all.push(json!({"ts": TS, "type": "permission_resolved", "tool_name": name}));
+            assert_eq!(shown(&all), (Activity::Working, tool), "{name}");
+        }
     }
 
     #[test]
