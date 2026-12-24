@@ -885,7 +885,7 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   assert.equal(at.pausesTitle.textContent, "PAUSES · the last hour");
   const chart = at.pausesHead.children.at(-1);
   const summary = at.pausesHead.children.slice(0, -1).map((part) => part.textContent).join("");
-  assert.equal(summary, "any session waiting 36m · two or more at once 14m · peak 2 · 4 waits, 1 stop");
+  assert.equal(summary, "any session waiting 36m · two or more at once 14m · peak 2 · 4 waits, 1 failed period, 1 stop");
   assert.deepEqual(chart?.children.map((part) => part.textContent), ["−1h", "", "now"]);
   assert.equal(chart?.attributes["role"], "img");
   assert.match(chart?.attributes["aria-label"] ?? "", /peak of 2 occurred most recently in the last minute/);
@@ -901,19 +901,19 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
     ["TIME↓", "PAUSE", "END", "AGENT", "AT SCAN", "APP", "HOST PID", "PROJECT"].map((label) => [label, "col"]),
   );
   assert.deepEqual([head?.children[0]?.attributes["aria-sort"], heard(head?.children[0])], ["descending", "TIME"]);
-  assert.equal(rows.length, 5);
+  assert.equal(rows.length, 6);
   assert.deepEqual(
-    rows[1]?.children.map((cell) => cell.textContent),
+    rows[2]?.children.map((cell) => cell.textContent),
     ["28m", "◆ waiting", "open", "dev-72", "waiting", "Claude", "6001", "~/Dev"],
   );
-  assert.deepEqual([rows[1]?.children[3]?.attributes["scope"], rows[1]?.children[3]?.title], ["row", "dev-72"]);
+  assert.deepEqual([rows[2]?.children[3]?.attributes["scope"], rows[2]?.children[3]?.title], ["row", "dev-72"]);
   // A name is a button that leads to its session. Tab stops at the first one.
   const buttons = rows.map((row) => row.children[3]?.children[0]);
   assert.deepEqual(buttons.map((button) => [button?.tag, button?.attributes["tabindex"]]), rows.map((_, index) => ["button", index === 0 ? "0" : "-1"]));
-  const agent = byRowId(at.agents).get(buttons[1]?.dataset["row"]);
+  const agent = byRowId(at.agents).get(buttons[2]?.dataset["row"]);
   assert.ok(cellIn(agent, "agent")?.textContent.includes("dev-72"));
   // The word is read where a phone shows only the mark.
-  assert.deepEqual(rows[1]?.children[1]?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]), [["◆", "true"], [" waiting", undefined]]);
+  assert.deepEqual(rows[2]?.children[1]?.children.map((part) => [part.textContent, part.attributes["aria-hidden"]]), [["◆", "true"], [" waiting", undefined]]);
   show(START_MS, 2);
   assert.deepEqual(at.pauses.children, [head, ...rows]);
   assert.equal(at.pausesHead.children.at(-1), chart);

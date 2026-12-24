@@ -343,7 +343,7 @@ fn shift_w_opens_pauses_without_a_current_wait() {
 
 #[test]
 fn ended_pauses_contribute_only_through_the_last_sighting() {
-    use Activity::{Suspended, Waiting, Working};
+    use Activity::{Failed, Suspended, Waiting, Working};
     use ttam_core::model::Stretch;
 
     let mut s = demo();
@@ -365,6 +365,8 @@ fn ended_pauses_contribute_only_through_the_last_sighting() {
     past.timeline = [
         (70, Waiting),
         (50, Working),
+        (48, Failed),
+        (44, Working),
         (37, Suspended),
         (35, Working),
         (30, Waiting),
@@ -381,11 +383,13 @@ fn ended_pauses_contribute_only_through_the_last_sighting() {
     let compact = panel.split_whitespace().collect::<Vec<_>>().join(" ");
     for part in [
         "any session waiting 40m · two or more at once 10m · peak 2",
-        "3 waits, 1 stop",
+        "3 waits, 1 failed period, 1 stop",
         "25m ◆ waiting",
         "5m? ▼ Past",
         "10m ◆ waiting",
         "50m ago",
+        "4m ✗ failed",
+        "44m ago",
         "2m ‖ suspended",
         "35m ago",
         "/work/repair",
@@ -396,7 +400,7 @@ fn ended_pauses_contribute_only_through_the_last_sighting() {
         .lines()
         .filter(|l| l.contains("▼ Past"))
         .collect::<Vec<_>>();
-    assert_eq!(prior.len(), 3);
+    assert_eq!(prior.len(), 4);
     assert!(
         prior
             .iter()
@@ -689,7 +693,7 @@ fn pauses_keep_the_dashboard_beside_the_wait_totals() {
         assert!(frame.contains("W pauses"), "{frame}");
     }
     key(&mut state, &s, KeyCode::Char('W'));
-    let frame = text(&render(&s, &mut state, 60, 20));
+    let frame = text(&render(&s, &mut state, 60, 21));
     let (table, pauses) = frame.split_once("PAUSES").expect(&frame);
     assert!(
         table.contains("STATE") && table.contains("ttam-ui"),
@@ -898,7 +902,7 @@ fn pause_preview_follows_the_demo_through_refresh_resize_and_tab() {
     key(&mut state, &later, Tab);
     let small = text(&render(&later, &mut state, 20, 5));
     assert!(
-        small.contains("5/5") && small.contains("Enter agent"),
+        small.contains("6/6") && small.contains("Enter agent"),
         "{small}"
     );
     assert_eq!(state.selected_id, before);
@@ -1358,8 +1362,8 @@ fn events_and_pauses_keep_their_own_places_until_closed() {
     let end = act(KeyCode::End);
     let first = act(KeyCode::Tab);
     let last = act(KeyCode::End);
-    assert!(first.contains("1/5") && first.contains("notes"), "{first}");
-    assert!(last.contains("5/5") && last.contains("ttam-ui"), "{last}");
+    assert!(first.contains("1/6") && first.contains("notes"), "{first}");
+    assert!(last.contains("6/6") && last.contains("ttam-ui"), "{last}");
     assert_ne!(start, end);
     assert_eq!(act(KeyCode::Tab), end);
     assert_eq!(act(KeyCode::BackTab), last);
@@ -1436,10 +1440,18 @@ fn filtered_pauses_keep_tab_at_the_last_row_of_a_long_list() {
 
 #[test]
 fn pauses_keep_the_tally_as_the_title_grows() {
-    let s = demo();
+    let mut s = demo();
     let mut state = UiState::new();
     key(&mut state, &s, KeyCode::Char('E'));
     key(&mut state, &s, KeyCode::Tab);
+    for width in [50, 60, 100] {
+        let frame = text(&render(&s, &mut state, width, 12));
+        assert!(
+            frame.contains("4 waits, 1 failed period, 1 stop"),
+            "{frame}"
+        );
+    }
+    s.agents.retain(|a| a.activity != Activity::Failed);
     for width in [31, 37, 38, 40, 42, 60, 100] {
         let frame = text(&render(&s, &mut state, width, 12));
         assert!(frame.contains("4 waits, 1 stop"), "{frame}");
