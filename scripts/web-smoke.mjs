@@ -847,9 +847,15 @@ async function eventLines(tab, dir) {
     const [first, second] = lines;
     const last = JSON.stringify(lines.at(-1)[0]);
     const room = await evaluate(tab, `(() => { const line = document.getElementById(${last}); line.focus(); line.scrollIntoView({ block: "end" }); return Math.round(innerHeight - line.getBoundingClientRect().bottom); })()`);
-    const newer = (/** @type {any} */ s) => s.events.unshift(...s.agents.slice(0, 4).map((/** @type {any} */ agent) => ({ ...s.events[0], row_id: agent.row_id, at_ms: s.captured_at_ms - 1000 })));
+    let count = 4;
+    const newer = (/** @type {any} */ s) => s.events.unshift(...s.agents.slice(0, count).map((/** @type {any} */ agent) => ({ ...s.events[0], row_id: agent.row_id, at_ms: s.captured_at_ms - 1000 })));
     await rewritten(tab, newer, async () => {
       check(room < 40 && (await evaluate(tab, stands)) === `${lines.at(-1)[0]} true`, `${width}px: newer events do not push the line that has the focus out of the window (${room} px above its end)`);
+      const shown = await evaluate(tab, `document.querySelectorAll("#events li").length`);
+      count += 1;
+      await renewed(tab);
+      const more = (await evaluate(tab, `document.querySelectorAll("#events li").length`)) - shown;
+      check(more === 1 && (await evaluate(tab, stands)) === `${lines.at(-1)[0]} true`, `${width}px: nor does one more event cut it off (${more} more)`);
       await evaluate(tab, "scrollTo(0, 0)");
       await sleep(1500);
       check((await evaluate(tab, "scrollY")) === 0, `${width}px: nor does it come back once it is scrolled away`);
@@ -982,17 +988,22 @@ async function choose(tab, dir) {
   await tab.send("Emulation.clearDeviceMetricsOverride");
 }
 
+/** Waits until the page shows a snapshot that was asked for from now on. @param {any} tab */
+async function renewed(tab) {
+  const from = tab.generations.length;
+  for (let waited = 0; tab.generations.length < from + 2 && waited < LIVE_MS; waited += 50) await sleep(50);
+  await sleep(300);
+}
+
 /**
  * Runs `run` while every snapshot answer is changed by `change`, from the
  * first answer that was; the answers go back to the demo's after.
  * @param {any} tab @param {(snapshot: any) => void} change @param {() => Promise<void>} run
  */
 async function rewritten(tab, change, run) {
-  const from = tab.generations.length;
   tab.rewrite = change;
   await tab.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/snapshot", requestStage: "Response" }] });
-  for (let waited = 0; tab.generations.length < from + 2 && waited < LIVE_MS; waited += 50) await sleep(50);
-  await sleep(300);
+  await renewed(tab);
   try {
     await run();
   } finally {

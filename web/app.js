@@ -144,14 +144,15 @@ function render() {
   act(view.actions ? end.rows(ending, snapshot?.agents.map((agent) => agent.row_id) ?? [], snapshot?.homes ?? []) : end.withdrawn(ending));
   performance.measure("render", { start: began });
   if (!kept) noRow = false;
-  else if (rowOf(document.activeElement) === null) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids), seen);
+  else if (rowOf(document.activeElement) === null) toRow(row === null ? tabStop(selection, ids) : goOn(row, before, ids));
   // A line of another pane is written anew when its times change.
   if (list !== null && focus?.isConnected === false) {
     const next = goOn(focus.id, listed, buttonsOf(list));
     const button = next === null ? list.querySelector("summary") : document.getElementById(next);
-    button?.focus({ preventScroll: !seen });
+    button?.focus({ preventScroll: true });
   }
-  // New lines above it can also push it out of the window.
+  // The one place that scrolls after a render: the focus can be on another line
+  // now, and new lines above it push it down.
   if (seen && !inView()) intoView();
 }
 /** The buttons of a pane, by their ids. @param {Element | null} list */
@@ -164,12 +165,12 @@ for (const pane of [hour, pauses, projects, uses]) pane.addEventListener("toggle
 let noRow = false;
 /** Whether the keys are on the sessions rather than on anything else on the page. */
 const onSessions = () => rowOf(document.activeElement) !== null || (noRow && document.activeElement === document.body);
-/** Puts the keys on a row of the sessions, or on none while there is none. @param {string | null} id @param {boolean} [scroll] */
-function toRow(id, scroll = false) {
+/** Puts the keys on a row of the sessions, or on none while there is none. @param {string | null} id */
+function toRow(id) {
   const row = id === null ? null : draw.row(id);
   noRow = row === null;
   if (row === null) focusAgain(null);
-  else row.focus({ preventScroll: !scroll });
+  else row.focus({ preventScroll: true });
 }
 
 /** The agent row an event happened in. @param {EventTarget | null} target */
@@ -228,10 +229,10 @@ function focusAgain(was) {
   document.body.removeAttribute("tabindex");
 }
 
-/** Whether any of what has the focus is in the window: it stays in view then when the rows around it change. */
+/** Whether all of what has the focus is in the window, to a pixel: then a render leaves it so. What is cut off or gone was scrolled there. */
 function inView() {
   const { top, bottom } = (document.activeElement ?? document.body).getBoundingClientRect();
-  return bottom > 0 && top < innerHeight;
+  return top > -1 && bottom < innerHeight + 1;
 }
 const intoView = () => document.activeElement?.scrollIntoView({ block: "nearest" });
 
