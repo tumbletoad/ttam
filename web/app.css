@@ -828,8 +828,21 @@ summary:focus-visible {
 }
 
 .wait-minutes > span {
+  position: relative;
   height: 1px;
   background-color: currentColor;
+}
+
+/* Give even a one-pixel baseline the full height for its tooltip. */
+.wait-minutes > span::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 0.9em;
+}
+
+.wait-minutes > span:hover::after {
+  outline: 1px solid currentColor;
 }
 
 @container pauses (width < 24ch) {

@@ -730,7 +730,8 @@ export function createDom(doc, at) {
       const bar = element("span", count ? "r-yellow" : "r-track");
       if (count) bar.style.height = `${Math.max(14, 100 * count / peak)}%`;
       const before = minutes.length - 1 - i;
-      bar.title = `${before + 1}–${before} min ago · peak ${count} waiting`;
+      const when = before === 0 ? "Last minute" : `${before}–${before + 1} min ago`;
+      bar.title = `${when} · peak ${count} waiting`;
       return bar;
     }));
     chart.replaceChildren(span(["−1h", "dim"]), bars, span(["now", "dim"]));

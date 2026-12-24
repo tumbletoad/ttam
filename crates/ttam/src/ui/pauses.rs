@@ -188,43 +188,46 @@ impl Waiting {
         ])
     }
 
-    fn full(&self, t: Theme) -> Line<'static> {
-        let mut line = self.times("any session waiting ", " · two or more at once ", 6, t);
-        line.push_span(Span::styled(" · peak ", t.s(Role::Dim)));
-        line.push_span(Span::styled(self.peak().to_string(), t.bold(Role::Yellow)));
-        line
-    }
-
     fn peak(&self) -> usize {
         self.minutes.iter().copied().max().unwrap_or(0)
     }
 
-    fn summary(&self, width: usize, t: Theme) -> Line<'static> {
-        let mut line = self.full(t);
-        if line.width() > width {
-            return [
-                ("any session waiting ", " · two or more at once "),
-                ("1+ waiting ", " · 2+ at once "),
-                ("waiting ", " · 2+ "),
-            ]
-            .into_iter()
-            .map(|(one, two)| self.times(one, two, 6, t))
-            .find(|line| line.width() <= width)
-            // Two five-cell times fit even in the smallest table.
-            .unwrap_or_else(|| self.times("wait ", "  2+ ", 5, t));
+    fn totals(&self, width: usize, peak: usize, t: Theme) -> Line<'static> {
+        let count = peak.to_string();
+        for (one, two) in [
+            ("any session waiting ", " · two or more at once "),
+            ("1+ waiting ", " · two or more at once "),
+            ("1+ waiting ", " · 2+ at once "),
+            ("waiting ", " · 2+ "),
+            ("wait ", "  2+ "),
+        ] {
+            let mut line = self.times(one, two, 6, t);
+            if line.width() + tw(" · peak ") + count.len() <= width {
+                line.push_span(Span::styled(" · peak ", t.s(Role::Dim)));
+                line.push_span(Span::styled(count, t.bold(Role::Yellow)));
+                return line;
+            }
         }
-        let spare = width - line.width();
-        let Some(cells) = [60, 30, 20, 15, 12, 10, 6]
-            .into_iter()
-            .find(|&n| n + 10 <= spare)
-        else {
-            return line;
-        };
+        // Give the two durations priority in the smallest tables.
+        self.times("wait ", "  2+ ", if width < 22 { 5 } else { 6 }, t)
+    }
+
+    fn summary(&self, width: usize, t: Theme) -> Line<'static> {
         let peak = self.peak();
-        line.push_span(Span::styled(
-            format!("{:>gap$}−1h ", "", gap = spare - cells - 8),
-            t.s(Role::Dim),
-        ));
+        let mut line = self.totals(width, peak, t);
+        // Keep the time axis steady as seconds tick over to minutes.
+        // Leave room for two 59m59s durations and a two-digit peak.
+        let room = width.saturating_sub(line.width().max(65));
+        let (cells, left, right) = match [60, 30, 20, 15, 12, 10, 6]
+            .into_iter()
+            .find(|&n| n + 9 <= room)
+        {
+            Some(n) => (n, "−1h ", " now"),
+            None if room >= 8 => (6, "", ""),
+            None => return line,
+        };
+        let gap = width - line.width() - cells - tw(left) - tw(right);
+        line.push_span(Span::styled(format!("{:>gap$}{left}", ""), t.s(Role::Dim)));
         for group in self.minutes.chunks_exact(60 / cells) {
             let count = group.iter().copied().max().unwrap_or(0);
             let (level, role) = if count == 0 {
@@ -235,7 +238,7 @@ impl Waiting {
             };
             line.push_span(Span::styled(SPARK[level].to_string(), t.s(role)));
         }
-        line.push_span(Span::styled(" now", t.s(Role::Dim)));
+        line.push_span(Span::styled(right, t.s(Role::Dim)));
         line
     }
 }
@@ -448,7 +451,9 @@ impl List {
         };
         Whole {
             hints: self.hints(ctx.theme),
-            summary: self.has_summary().then(|| self.waiting.full(ctx.theme)),
+            summary: self
+                .has_summary()
+                .then(|| self.waiting.totals(WIDTH, self.waiting.peak(), ctx.theme)),
             minutes: self.has_summary().then(|| self.waiting.minutes.to_vec()),
             columns: table
                 .columns

@@ -720,6 +720,8 @@ test("PAUSES names its columns and each pause's agent, and an answer keeps the l
   assert.equal(bars.length, 60);
   assert.equal(bars[0]?.className, "r-track");
   assert.equal(bars.at(-1)?.style.height, "100%");
+  assert.equal(bars[0]?.title, "59–60 min ago · peak 0 waiting");
+  assert.equal(bars.at(-1)?.title, "Last minute · peak 2 waiting");
   const [head, ...rows] = at.pauses.children;
   assert.deepEqual(
     head?.children.map((cell) => [cell.textContent, cell.attributes["scope"]]),

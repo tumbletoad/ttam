@@ -2152,8 +2152,9 @@
       "pauses": {
         "columns": [["TIME↓","right"],["PAUSE","left"],["END","right"],["AGENT","left"],["AT SCAN","left"],["APP","left"],["HOST PID","right"],["PROJECT","left"]],
         "hints": [[" · 2 waits","subtle"],[" · longest first","dim"]],
+        "minutes": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1],
         "rows": [[[["10m","yellow","bold"]],[["◆ waiting","yellow"]],[["open","yellow","bold"]],[["sdk-docs-6f","text"]],[["waiting","yellow"]],[["Claude","provider-claude"]],[["5520","subtle"]],[["/src/c","soft"],[" "],["main","purple"]]],[[["5m","yellow","bold"]],[["◆ waiting","yellow"]],[["25m ago","subtle"]],[["Audit renderer parity","text"]],[["working","green"]],[["Claude","provider-claude"]],[["41230","subtle"]],[["c:/src/app/","soft"],[" "],["feature/wide-layout","purple"]]]],
-        "summary": [["any session waiting ","dim"],["15m","yellow"],[" · two or more at once ","dim"],["0s","yellow"]]
+        "summary": [["any session waiting ","dim"],["15m","yellow"],[" · two or more at once ","dim"],["0s","yellow"],[" · peak ","dim"],["1","yellow","bold"]]
       },
       "plan_blocks": [],
       "projects": {

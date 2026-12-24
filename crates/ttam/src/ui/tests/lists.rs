@@ -432,6 +432,32 @@ fn the_latest_peak_includes_new_questions_without_giving_them_elapsed_time() {
 }
 
 #[test]
+fn the_pause_chart_keeps_its_time_scale_as_a_wait_passes_a_minute() {
+    // At 59m59s both times take six cells. At 1h they take two.
+    let mut s = demo();
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('W'));
+    for elapsed in [3_599_999, 3_600_000] {
+        for agent in &mut s.agents {
+            agent.activity = Activity::Waiting;
+            agent.timeline = vec![ttam_core::model::Stretch {
+                since_ms: NOW - elapsed,
+                activity: Activity::Waiting,
+            }];
+        }
+        let count = format!("peak {}", s.agents.len());
+        for (width, bars) in [(40, 0), (60, 0), (80, 6), (100, 20), (160, 60)] {
+            let frame = text(&render(&s, &mut state, width, 18));
+            let summary = frame
+                .lines()
+                .find(|line| line.contains(&count))
+                .expect(&frame);
+            assert_eq!(summary.matches('█').count(), bars, "{frame}");
+        }
+    }
+}
+
+#[test]
 fn pauses_keep_the_dashboard_beside_the_wait_totals() {
     let s = demo();
     let mut state = UiState::new();
