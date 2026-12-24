@@ -165,8 +165,8 @@ pub fn print_usage(report: &UsageReport, json: bool, out: &mut dyn Write) -> Res
     Ok(())
 }
 
-/// The text of `ttam doctor`: what the pass that made `snapshot` saw of each
-/// home, and what it could not.
+/// The text of `ttam doctor`: the homes of the pass that made `snapshot`, how
+/// many sessions of each are shown, and its notes.
 fn doctor_text(snapshot: &Snapshot) -> String {
     let mut out = Lines::default();
     let sessions = snapshot.agents.iter().filter(|a| a.parent_id.is_none());
@@ -320,8 +320,8 @@ fn write_candidates<'a>(
     }
 }
 
-/// The homes of each provider, whether they are there, and the sessions seen
-/// in them.
+/// The homes of each provider, whether they are there, and how many sessions
+/// of each are shown.
 fn write_sources(out: &mut Lines, snapshot: &Snapshot) {
     out.line("");
     out.line("Sources");
@@ -339,14 +339,14 @@ fn write_sources(out: &mut Lines, snapshot: &Snapshot) {
                 Some(true) => "present",
             };
             let sessions = snapshot.agents.iter().filter(|a| a.home_id == home.id);
-            let seen = match sessions.filter(|a| a.parent_id.is_none()).count() {
+            let shown = match sessions.filter(|a| a.parent_id.is_none()).count() {
                 0 if home.present != Some(true) => String::new(),
-                0 => ", no session seen".into(),
-                1 => ", 1 session seen".into(),
-                n => format!(", {n} sessions seen"),
+                0 => ", no session shown".into(),
+                1 => ", 1 session shown".into(),
+                n => format!(", {n} sessions shown"),
             };
             out.line(format_args!(
-                "  {label} home {:?} ({}): {state}{seen}",
+                "  {label} home {:?} ({}): {state}{shown}",
                 home.label, home.path
             ));
         }
@@ -709,29 +709,32 @@ mod tests {
         assert!(explain_text(&snapshot, &verdicts, Some("33333333")).is_err());
     }
 
-    /// `doctor` lists the homes of every provider with the sessions seen in
-    /// them, not their subagents, and then each note once, gaps first.
+    /// `doctor` lists the homes of every provider with the sessions shown of
+    /// each, not their subagents, and then each note once, gaps first.
     #[test]
-    fn doctor_says_what_was_seen_of_each_home_and_what_was_not() {
+    fn doctor_lists_each_home_with_its_sessions_and_the_gaps_first() {
         let mut snapshot = ttam_core::demo::snapshot();
-        let one = |a: &Agent| a.provider != Provider::Codex && a.id != "agy-uploader";
-        snapshot.agents.retain(one);
+        let kept = |a: &Agent| match a.provider {
+            Provider::Codex => a.id == "codex-work-api",
+            _ => a.id != "agy-uploader",
+        };
+        snapshot.agents.retain(kept);
         snapshot.homes[2].present = Some(false);
         let gap = || Diagnostic::warning("codex:codex-work", "A gap.");
         snapshot.diagnostics = vec![Diagnostic::info("demo", "Good to know."), gap(), gap()];
         let mut text = Vec::new();
         print(&snapshot, &Report::Doctor, &mut text).unwrap();
         let text = String::from_utf8(text).unwrap();
-        let (_, seen) = text.split_once(" ms\n").unwrap();
+        let (_, report) = text.split_once(" ms\n").unwrap();
         assert_eq!(
-            seen,
-            r#"Sessions: 6 | subagents: 4 | helpers: 5
+            report,
+            r#"Sessions: 7 | subagents: 4 | helpers: 5
 
 Sources
-  Claude home "claude" (/home/demo/.claude): present, 5 sessions seen
-  Codex home "codex-work" (/home/demo/.codex-work): present, no session seen
+  Claude home "claude" (/home/demo/.claude): present, 5 sessions shown
+  Codex home "codex-work" (/home/demo/.codex-work): present, 1 session shown
   Codex home "codex-personal" (/home/demo/.codex-personal): not present
-  Antigravity home "antigravity-cli" (/home/demo/.gemini/antigravity-cli): present, 1 session seen
+  Antigravity home "antigravity-cli" (/home/demo/.gemini/antigravity-cli): present, 1 session shown
   Cursor: no home found
   Grok: no home found
 
@@ -772,7 +775,7 @@ Coverage diagnostics
                 .unwrap()
         };
         assert!(
-            line("here").ends_with(": present, no session seen"),
+            line("here").ends_with(": present, no session shown"),
             "{text}"
         );
         assert!(line("later").ends_with(": not present"), "{text}");
