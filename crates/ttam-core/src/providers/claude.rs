@@ -3945,35 +3945,10 @@ struct Marks {
 /// search completes.
 #[derive(Default)]
 struct Staged {
-    /// Activity inside the child's recent window that did not fit in
-    /// the first forward read. Usage is never replayed from here.
-    last_at: Option<u64>,
-    tool: Option<(u64, String)>,
     /// Newest context reading by timestamp, then file order.
     context: Option<(Key, Reading)>,
     /// Newest model reading by timestamp, then file order.
     model: Option<StagedModel>,
-}
-
-impl Staged {
-    /// An undated attachment can fill the entire sample. Take activity from
-    /// the records the backwards search crosses in the usual recent window.
-    /// Ties go to the record we saw first, later in the file.
-    fn child_record(&mut self, line: &[u8]) -> Option<TranscriptRecord> {
-        let mut record = serde_json::from_slice::<TranscriptRecord>(line).ok()?;
-        let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
-        self.last_at = self.last_at.max(at);
-        let at = at.unwrap_or(0);
-        if record.kind == "assistant"
-            && !record.unrelated(StreamKind::Transcript)
-            && self.tool.as_ref().is_none_or(|(last, _)| at > *last)
-            && let Some(message) = record.message.as_mut()
-            && let Some(tool) = message.content.last_tool.take()
-        {
-            self.tool = Some((at, tool));
-        }
-        Some(record)
-    }
 }
 
 struct StagedModel {
@@ -4384,9 +4359,34 @@ impl Stream {
             } else {
                 self.offset.saturating_sub(self.partial.len() as u64)
             };
-            if let Some(start) = self.jump_recent(&mut file, len, budget, out) {
+            // The first sample of a child must keep its partial record and
+            // message IDs even when this child's share is very small. Read
+            // the older part of that window as history, in file order. If
+            // history runs out, the remaining bytes fit within the one-record
+            // limit so the next pass can resume without another jump.
+            let opening = matches!(self.kind, StreamKind::Transcript)
+                && self.offset < baseline_end
+                && budget.remaining > 0;
+            let available = if opening {
+                budget.remaining.max(RECENT_BYTES)
+            } else {
+                budget.remaining
+            };
+            if let Some(start) = self.jump_recent(&mut file, len, available, out) {
                 self.output_written.skip();
                 self.skip_history(covers, start);
+                let split = len.saturating_sub(budget.remaining as u64);
+                if start < split {
+                    startup.history.spend(|read| {
+                        self.read_lines(
+                            &mut file,
+                            split,
+                            &mut read.remaining,
+                            Some(read.deadline),
+                            out,
+                        );
+                    });
+                }
             }
         }
         self.read_lines(&mut file, len, &mut budget.remaining, None, out);
@@ -4501,21 +4501,12 @@ impl Stream {
         let mut need_model = !self.model_current();
         let has_context = self.current_context().is_some();
         let mut found_context = has_context && self.sampled_boundary();
-        // Only the opening sample of a child can borrow activity from
-        // this search. Never bring back a tool from before a later burst.
-        let activity_from = self
-            .baseline_end
-            .filter(|&end| matches!(self.kind, StreamKind::Transcript) && before <= end)
-            .map(|end| end.saturating_sub(RECENT_BYTES as u64));
-        let done = |examined, context: bool, model_needed: bool| {
-            context && !model_needed && activity_from.is_none_or(|start| examined <= start)
-        };
-        if done(before, found_context, need_model) {
+        if found_context && !need_model {
             return true;
         }
         let mut floor = before.saturating_sub(BOOTSTRAP_SEARCH_BYTES);
-        // When the sample has both readings, only a compaction can
-        // displace them. Share the deadline but reserve the decoder's byte budget
+        // A complete sample only needs a marker check, not older calls.
+        // Share the history deadline, but reserve the decoder's byte budget
         // for samples missing a reading. Otherwise four ordinary long logs
         // can leave every later session without context in a one-shot.
         let boundary_only = !need_model && has_context;
@@ -4542,7 +4533,7 @@ impl Stream {
         // The newest piece of the next chunk continues an oversized record.
         let mut drop_last = false;
         let mut buffer = vec![0_u8; BOOTSTRAP_CHUNK];
-        while end > floor && !done(examined, found_context, need_model) {
+        while end > floor && (!found_context || need_model) {
             if budget.exhausted() {
                 warn(
                     out,
@@ -4596,17 +4587,7 @@ impl Stream {
                 if line.is_empty() || line.len() > MAX_RECORD {
                     continue;
                 }
-                let record = if activity_from
-                    .is_some_and(|start| line_start + line.len() as u64 + 1 > start)
-                {
-                    staged.child_record(line)
-                } else {
-                    TranscriptRecord::bootstrap(line, boundary_only)
-                };
-                if (!found_context || need_model)
-                    && let Some(record) = record
-                    && (!boundary_only || record.kind == "system")
-                {
+                if let Some(record) = TranscriptRecord::bootstrap(line, boundary_only) {
                     self.bootstrap_record(
                         record,
                         seq,
@@ -4615,7 +4596,7 @@ impl Stream {
                         &mut need_model,
                     );
                 }
-                if done(examined, found_context, need_model) {
+                if found_context && !need_model {
                     break;
                 }
             }
@@ -4626,15 +4607,6 @@ impl Stream {
             }
             end = start;
         }
-        // A tie goes to the later record, already read in the sample.
-        if let Some((at, tool)) = staged.tool
-            && (self.state.last_tool.is_none() || at > self.state.tool_at.unwrap_or(0))
-        {
-            self.state.last_tool = Some(tool);
-            self.state.tool_at = Some(at);
-        }
-        self.state.last_at = self.state.last_at.max(staged.last_at);
-        self.newest_at = self.newest_at.max(staged.last_at);
         if let Some((_, reading)) = staged.context {
             self.offer_context(reading);
         }
@@ -4851,11 +4823,11 @@ impl Stream {
         &mut self,
         file: &mut File,
         len: u64,
-        budget: &Budget,
+        available: usize,
         out: &mut ProviderResult,
     ) -> Option<u64> {
         let ReadPlan::Recent(span) =
-            ReadPlan::transcript(len.saturating_sub(self.offset), budget.remaining)
+            ReadPlan::transcript(len.saturating_sub(self.offset), available)
         else {
             return None;
         };
@@ -5110,7 +5082,8 @@ impl TranscriptRecord {
         {
             return None;
         }
-        serde_json::from_str(line).ok()
+        let record: Self = serde_json::from_str(line).ok()?;
+        (!boundary_only || record.kind == "system").then_some(record)
     }
 
     fn compaction_tokens(&self) -> Option<u64> {
@@ -6510,29 +6483,45 @@ mod tests {
         }
     }
 
+    /// Either two workflow journals or eight shorter transcripts leave only a
+    /// small part of the ordinary read allowance for the last, long transcript.
+    fn busy_log(now: u64, workflows: bool) -> (Fixture, PathBuf) {
+        let old = now - 20 * 60_000;
+        let f = Fixture::new();
+        if workflows {
+            let journal = format!("{LAUNCHED}{}", four_finished_results(60_000));
+            for run in ["run-a", "run-b"] {
+                f.unsummarized(run, &journal, &[]);
+            }
+        } else {
+            for i in 0..8 {
+                let id = format!("k{i:04}");
+                f.native(&id, None, old, false);
+                let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
+                append(&path, &filler(now - 1000, 59_035));
+            }
+        }
+        f.native("k0008", None, old, false);
+        let log = f.session.join("subagents/agent-k0008.jsonl");
+        append(&log, &filler(old, 60_000));
+        append(&log, &filler(old, 56_000));
+        (f, log)
+    }
+
+    fn last_child(f: &Fixture, collector: &mut ClaudeCollector, at: u64) -> Agent {
+        collector
+            .collect_with(&f.home, std::slice::from_ref(&f.process), &[], at)
+            .agents
+            .into_iter()
+            .find(|a| a.child_id.as_deref() == Some("k0008"))
+            .expect("last child")
+    }
+
     #[test]
     fn a_busy_first_scan_still_finds_the_childs_last_tool_before_an_undated_attachment() {
         let now = 1_700_000_000_000;
-        let old = now - 20 * 60_000;
         for (workflows, attachment) in [(true, 0), (true, 160), (false, 0), (false, 1200)] {
-            let f = Fixture::new();
-            if workflows {
-                let journal = format!("{LAUNCHED}{}", four_finished_results(60_000));
-                for run in ["run-a", "run-b"] {
-                    f.unsummarized(run, &journal, &[]);
-                }
-            } else {
-                for i in 0..8 {
-                    let id = format!("k{i:04}");
-                    f.native(&id, None, old, false);
-                    let path = f.session.join(format!("subagents/agent-{id}.jsonl"));
-                    append(&path, &filler(now - 1000, 59_035));
-                }
-            }
-            f.native("k0008", None, old, false);
-            let log = f.session.join("subagents/agent-k0008.jsonl");
-            append(&log, &filler(old, 60_000));
-            append(&log, &filler(old, 56_000));
+            let (f, log) = busy_log(now, workflows);
             append(&log, &tool_call("call", now - 1000, "Read"));
             if attachment > 0 {
                 let note =
@@ -6540,17 +6529,67 @@ mod tests {
                 append(&log, &format!("{note}\n"));
             }
             let mut collector = ClaudeCollector::new();
-            let procs = &[f.process];
             for at in [now, now + 1000] {
-                let result = collector.collect_with(&f.home, procs, &[], at);
-                let child = result
-                    .agents
-                    .iter()
-                    .find(|a| a.child_id.as_deref() == Some("k0008"))
-                    .unwrap();
+                let child = last_child(&f, &mut collector, at);
                 assert_eq!(child.last_activity_ms, Some(now - 1000));
                 assert_eq!(child.activity, Activity::Working);
                 assert_eq!(child.last_tool.as_deref(), Some("Read"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_busy_first_scan_keeps_a_partial_tool_and_the_call_before_a_partial_attachment() {
+        let now = 1_700_000_000_000;
+        let mut write: serde_json::Value =
+            serde_json::from_str(&tool_call("call", now - 1000, "Write")).unwrap();
+        write["message"]["content"][0]["input"] = json!({"comment":"x".repeat(4096)});
+        let attachment = json!({"type":"attachment","attachment":{"content":"x".repeat(4096)}});
+        let read = format!("{}{attachment}\n", tool_call("call", now - 1000, "Read"));
+        for (record, split, tool) in [
+            (format!("{write}\n"), 3000, "Write"),
+            (read.clone(), read.len() - 1, "Read"),
+        ] {
+            for workflows in [false, true] {
+                let (f, log) = busy_log(now, workflows);
+                let mut collector = ClaudeCollector::new();
+                append(&log, &record[..split]);
+                let _ = last_child(&f, &mut collector, now);
+                append(&log, &record[split..]);
+                for at in [now + 1000, now + 2000] {
+                    let child = last_child(&f, &mut collector, at);
+                    assert_eq!(child.last_activity_ms, Some(now - 1000));
+                    assert_eq!(child.activity, Activity::Working);
+                    assert_eq!(child.last_tool.as_deref(), Some(tool));
+                    assert_eq!(child.usage.output_since_start, Some(0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_busy_first_scan_only_counts_growth_of_an_existing_call() {
+        let now = 1_700_000_000_000;
+        for workflows in [false, true] {
+            for repeat in [now - 1000, now] {
+                let (f, log) = busy_log(now, workflows);
+                let mut collector = ClaudeCollector::new();
+                let mut at = now;
+                for (id, stamp, output, expected) in [
+                    ("call", now - 1000, 10, 0),
+                    ("call", repeat, 10, 0),
+                    ("call", repeat, 25, 15),
+                    ("call", repeat, 25, 15),
+                    ("new", now + 3000, 10, 25),
+                ] {
+                    let mut msg: serde_json::Value =
+                        serde_json::from_str(&tool_call(id, stamp, "Read")).unwrap();
+                    msg["message"]["usage"]["output_tokens"] = json!(output);
+                    append(&log, &format!("{msg}\n"));
+                    let child = last_child(&f, &mut collector, at);
+                    assert_eq!(child.usage.output_since_start, Some(expected), "at {at}");
+                    at += 1000;
+                }
             }
         }
     }
@@ -9557,7 +9596,7 @@ mod tests {
     }
 
     #[test]
-    fn a_small_first_read_inside_the_last_record_recovers_its_date() {
+    fn a_small_first_read_can_defer_the_date_without_counting_a_copy() {
         for suffix in ["", "{\"type\":\"custom-title\",\"customTitle\":\"demo\"}\n"] {
             let f = Fixture::new();
             f.native("small", None, 2000, false);
@@ -9619,8 +9658,12 @@ mod tests {
     }
 
     #[test]
-    fn a_delayed_search_keeps_the_later_tool_on_a_timestamp_tie() {
-        for append_later in [false, true] {
+    fn a_delayed_sample_keeps_tool_order_and_ignores_copied_usage() {
+        for (append_at, expected, total) in [
+            (None, "Edit", 10),
+            (Some(6000), "Write", 10),
+            (Some(6001), "Write", 20),
+        ] {
             let f = Fixture::new();
             f.native("small", None, 2000, false);
             let path = f.session.join("subagents/agent-small.jsonl");
@@ -9639,21 +9682,17 @@ mod tests {
             };
             stream.update_scoped(&path, &mut budget, &mut history_budget(0), &mut out);
             assert!(stream.data().last_tool.is_none());
-            let expected = if append_later {
-                append(&path, &tool_call("third", 6000, "Write"));
-                "Write"
-            } else {
-                "Edit"
-            };
+            if let Some(at) = append_at {
+                append(&path, &tool_call("third", at, "Write"));
+            }
             stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
             assert_eq!(stream.data().last_tool.as_deref(), Some(expected));
-            assert_eq!(stream.data().last_at, Some(6000));
+            assert_eq!(stream.data().last_at, Some(append_at.unwrap_or(6000)));
+            // A new ID no newer than the opening calls can be a copy.
+            assert_eq!(stream.data().usage.output_since_start, Some(total - 10));
             append(&path, &call("new", 7000, "synthetic", 100));
             stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-            assert_eq!(
-                stream.data().usage.output_since_start,
-                Some(if append_later { 20 } else { 10 })
-            );
+            assert_eq!(stream.data().usage.output_since_start, Some(total));
         }
     }
 
