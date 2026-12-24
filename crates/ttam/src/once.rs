@@ -274,11 +274,14 @@ impl Lines {
     }
 }
 
-/// Whether two verdicts differ in their process alone, and have nothing to say
-/// of a session.
+/// Whether two verdicts are the same apart from which process and home they
+/// name, and have nothing to say of a session.
 fn alike(a: &Verdict, b: &Verdict) -> bool {
     let bare = |v: &Verdict| v.session_id.is_none() && v.row_id.is_none() && v.details.is_empty();
-    bare(a) && bare(b) && (a.status, &a.subject, &a.reason) == (b.status, &b.subject, &b.reason)
+    bare(a)
+        && bare(b)
+        && (a.status, &a.subject, &a.reason) == (b.status, &b.subject, &b.reason)
+        && a.process.is_some() == b.process.is_some()
 }
 
 /// The candidates of one provider: those shown, then the unknown and the
@@ -544,37 +547,43 @@ mod tests {
         assert!(text.contains("Coverage diagnostics\n  none reported"));
     }
 
-    /// Two alike are listed one by one, each with its own process, and so are
-    /// more that have a session.
+    /// Fewer than three alike are listed one by one, each with its own process.
+    /// One that has a session or no process is not alike to the others.
     #[test]
-    fn two_alike_and_all_with_a_session_are_listed_one_by_one() {
-        let alike = |pid, started| {
+    fn fewer_than_three_alike_are_listed_one_by_one() {
+        let bare = |pid| {
             Verdict::new(
                 Provider::Codex,
                 "process",
                 VerdictStatus::Rejected,
                 "a helper",
             )
-            .process(ProcessKey { pid, started })
+            .process(ProcessKey {
+                pid,
+                started: 90 - u64::from(pid),
+            })
         };
-        let two = vec![alike(30, 8), alike(31, 9)];
-        let sessions = [(30, 8), (31, 9), (32, 7)];
-        let sessions = sessions.map(|(pid, started)| alike(pid, started).session("synthetic"));
-        for verdicts in [two, sessions.to_vec()] {
+        let session = |pid| bare(pid).session("synthetic");
+        let mut without = bare(30);
+        without.process = None;
+        for verdicts in [
+            vec![bare(30), bare(31)],
+            vec![without, bare(31), bare(32)],
+            vec![session(30), bare(31), bare(32)],
+            vec![bare(30), bare(31), session(32)],
+            vec![session(30), session(31), session(32)],
+        ] {
             let text = explain_text(&Snapshot::empty(), &verdicts, None).unwrap();
-            for verdict in verdicts {
-                let key = verdict.process.unwrap();
-                let line = format!(
-                    "  REJECTED  process  pid {} (created {})",
-                    key.pid, key.started
-                );
+            for key in verdicts.iter().filter_map(|verdict| verdict.process) {
+                let (pid, started) = (key.pid, key.started);
+                let line = format!("  REJECTED  process  pid {pid} (created {started})");
                 assert!(text.contains(&line), "{text}");
             }
         }
     }
 
-    /// What is shown comes first and what is rejected last. Candidates that
-    /// differ in more than their process are not grouped, and a note that two
+    /// What is shown comes first and what is rejected last. Candidates of
+    /// another status, subject or reason are not grouped, and a note that two
     /// readers gave is said once.
     #[test]
     fn candidates_are_in_order_and_a_note_is_said_once() {
