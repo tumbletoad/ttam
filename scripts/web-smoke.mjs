@@ -1025,20 +1025,29 @@ async function choose(tab, dir) {
 }
 
 /**
- * An answer already on its way can belong to the preceding test. Wait for a
- * new request to finish and the page to draw it, unless a press holds the draw.
+ * The page ticks every second even when an answer never reaches it. Only a
+ * different snapshot changes the capture time. A press holds that change back
+ * for up to three seconds (PRESS_MS in app.js), so wait less for a reply
+ * there and check its contents on release.
  * @param {any} tab @param {boolean} [pressed]
  */
 async function renewed(tab, pressed = false) {
-  const since = await evaluate(tab, "performance.now()");
+  const within = pressed ? 2400 : LIVE_MS;
+  const since = await evaluate(tab, `(() => {
+    if (window.smokeCaptured === undefined) {
+      window.smokeCaptured = 0;
+      const observer = new MutationObserver(() => { window.smokeCaptured = performance.now(); });
+      observer.observe(document.getElementById("captured"), { childList: true });
+    }
+    return performance.now();
+  })()`);
   const ready = await waitFor(tab, `(() => {
     const reply = performance.getEntriesByName(location.origin + "/api/snapshot", "resource").at(-1);
-    const render = performance.getEntriesByName("render", "measure").at(-1);
     if (!(reply?.startTime > ${since} && reply.responseStatus === 200)) return null;
-    const drawn = render?.startTime >= reply.responseEnd && document.getElementById("status").dataset.status === "live";
+    const drawn = window.smokeCaptured >= reply.responseEnd && document.getElementById("status").dataset.status === "live";
     return ${pressed} || drawn || null;
-  })()`, LIVE_MS);
-  if (!ready) throw new Error(`${tab.name}: no new snapshot${pressed ? "" : " drawn"} within ${LIVE_MS} ms`);
+  })()`, within);
+  if (!ready) throw new Error(`${tab.name}: no new snapshot${pressed ? " during the press" : " drawn"} within ${within} ms`);
   await afterPaint(tab, "a snapshot");
 }
 
