@@ -20,7 +20,7 @@ fn a_claude_answer_saved_every_two_minutes_keeps_the_row_live_and_asks_every_ten
     let temp = TempDir::new().unwrap();
     let home = claude_home(temp.path(), ACCOUNT);
     let (mut service, anthropic, code) = claude_web_on(temp.path(), &home, wall);
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     let (mut saved, mut own) = (0, None);
     for at_ms in (0..=1_800_000).step_by(10_000) {
         WALL.store(claude_clock() + at_ms, Ordering::SeqCst);
@@ -80,7 +80,7 @@ fn a_fresh_saved_claude_answer_starts_nothing_without_resets_or_in_child_mode() 
         let temp = TempDir::new().unwrap();
         let home = claude_home(temp.path(), ACCOUNT);
         let (mut service, anthropic, code) = claude_web_on(temp.path(), &home, wall);
-        let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+        let mut collector = crate::account_usage::AccountUsageCollector::new();
         if off {
             // `[claude] requests = false`: Claude Code answers, and
             // no sign-in is read.
@@ -129,7 +129,7 @@ fn claude_code_cannot_restore_an_old_paid_plan_from_its_own_cache() {
     let temp = TempDir::new().unwrap();
     let home = home(temp.path(), "custom");
     let mut service = service(vec![home.clone()], "claude-success");
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     let file = format!(
         r#"{{"oauthAccount":{{"accountUuid":"{ACCOUNT}","organizationUuid":"{ORGANIZATION}","organizationType":"claude_pro","billingType":"none","profileFetchedAt":2000}}}}"#
     );
@@ -154,7 +154,7 @@ fn a_claude_profile_without_billing_supersedes_older_paid_usage_even_after_a_ref
     let temp = TempDir::new().unwrap();
     let home = claude_home(temp.path(), ACCOUNT);
     let (mut service, anthropic, _) = claude_web_on(temp.path(), &home, wall);
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     anthropic.then_usage([
         Ok(crate::claude_usage::tests::usage_body()),
         refused(429, Some(3600)),
@@ -204,7 +204,7 @@ fn a_saved_claude_answer_dated_in_the_future_defers_nothing_and_is_not_live() {
     let temp = TempDir::new().unwrap();
     let home = claude_home(temp.path(), ACCOUNT);
     let (mut service, anthropic, _) = claude_web_on(temp.path(), &home, wall);
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     WALL.store(claude_clock(), Ordering::SeqCst);
     save_answer(&home, ORGANIZATION, ACCOUNT, wall() + 60_000, 0);
     let row = watch(&mut service, &mut collector, &home, 0, false);
@@ -236,7 +236,7 @@ fn the_default_claude_home_shows_its_status_line_or_its_saved_answer_whole() {
     let statusline = temp.path().join(".cache/ttam/claude-statusline");
     fs::create_dir_all(&statusline).unwrap();
     let (mut service, anthropic, _) = claude_web_on(temp.path(), &default, wall);
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     let base = now_ms();
     // The status line's shares are above the saved answer's, so a
     // window of each would be shown if they were mixed.
@@ -324,7 +324,7 @@ fn a_status_line_reading_beside_an_expired_sign_in_says_why_once_old() {
     )
     .unwrap();
     let (mut service, anthropic, code) = claude_web_on(temp.path(), &default, wall);
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     look(&mut service, &mut collector, &default, 0, Starts::All);
     service.settle();
     let row = look(&mut service, &mut collector, &default, 0, Starts::Nothing);
@@ -388,7 +388,7 @@ fn a_status_line_record_that_shows_an_older_answer_leaves_ttams_newer_one() {
     let temp = TempDir::new().unwrap();
     let default = default_claude_home(temp.path(), base);
     let (mut service, anthropic, _) = claude_web_on(temp.path(), &default, wall);
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     let own = answer(&program(&[])).replace(r#""utilization":12.0"#, r#""utilization":85.0"#);
     anthropic.then_usage([Ok(own.into_bytes())]);
     WALL.store(base + 5 * MIN, Ordering::SeqCst);
@@ -430,7 +430,7 @@ fn a_fresh_saved_claude_answer_beside_a_status_line_record_starts_nothing() {
     // `[claude] requests = false`: Claude Code answers.
     service.service.claude = None;
     service.service.slots[0].routed = false;
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     for at_ms in (60_000..FRESH_MS).step_by(30_000) {
         WALL.store(base + at_ms, Ordering::SeqCst);
         let row = watch(&mut service, &mut collector, &default, at_ms, false);
@@ -456,7 +456,7 @@ fn u_with_a_fresh_saved_claude_answer_renews_an_expired_sign_in_and_asks_at_once
     let temp = TempDir::new().unwrap();
     let home = claude_home(temp.path(), ACCOUNT);
     let (mut service, anthropic, code) = claude_web_on(temp.path(), &home, wall);
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     WALL.store(claude_clock(), Ordering::SeqCst);
     let row = watch(&mut service, &mut collector, &home, 0, false);
     assert_eq!(row.source, SOURCE);
@@ -495,7 +495,7 @@ fn a_claude_reset_count_is_kept_while_the_home_cannot_be_looked_at() {
     fs::create_dir_all(&share).unwrap();
     let home = claude_home(&share, ACCOUNT);
     let (mut service, _, _) = claude_web(temp.path(), &home);
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     let first = watch(&mut service, &mut collector, &home, 0, false);
     let read = first.reset_credits.expect("read").reading.expect("a count");
     fs::rename(&share, temp.path().join("away")).unwrap();
@@ -520,7 +520,7 @@ fn u_asks_while_the_saved_claude_answer_is_fresh_and_a_refusal_still_holds_it() 
     let temp = TempDir::new().unwrap();
     let home = claude_home(temp.path(), ACCOUNT);
     let (mut service, anthropic, code) = claude_web_on(temp.path(), &home, wall);
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     WALL.store(claude_clock(), Ordering::SeqCst);
     save_answer(&home, ORGANIZATION, ACCOUNT, wall() - 1000, 0);
     watch(&mut service, &mut collector, &home, 0, false);
@@ -555,7 +555,7 @@ fn a_saved_claude_answer_of_another_sign_in_defers_nothing_and_is_not_live() {
     let temp = TempDir::new().unwrap();
     let home = claude_home(temp.path(), ACCOUNT);
     let (mut service, anthropic, _) = claude_web_on(temp.path(), &home, wall);
-    let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+    let mut collector = crate::account_usage::AccountUsageCollector::new();
     for (step, at_ms) in [0, FRESH_MS].into_iter().enumerate() {
         WALL.store(claude_clock() + at_ms, Ordering::SeqCst);
         save_answer(&home, ORGANIZATION, OTHER_ACCOUNT, wall() - 1000, step);
@@ -569,7 +569,7 @@ fn a_saved_claude_answer_of_another_sign_in_defers_nothing_and_is_not_live() {
         let temp = TempDir::new().unwrap();
         let home = claude_home(temp.path(), ACCOUNT);
         let (mut service, anthropic, _) = claude_web_on(temp.path(), &home, wall);
-        let mut collector = crate::account_usage::AccountUsageCollector::with_cache_home(None);
+        let mut collector = crate::account_usage::AccountUsageCollector::new();
         let base = now_ms();
         WALL.store(base, Ordering::SeqCst);
         watch(&mut service, &mut collector, &home, 0, false);
@@ -621,7 +621,7 @@ fn a_one_shot_report_with_a_fresh_saved_claude_answer_asks_once_for_the_resets()
         &PerProvider::claude_codex(vec![home.clone()], Vec::new()),
         &mut Looks::default(),
         &mut sign_ins,
-        crate::account_usage::AccountUsageCollector::with_cache_home(None),
+        crate::account_usage::AccountUsageCollector::new(),
         Some(service),
         Vec::new(),
         &crate::model::Moment::now,
@@ -667,7 +667,7 @@ fn a_report_without_a_query_says_a_saved_claude_answer_live_only_while_fresh() {
             &PerProvider::claude_codex(vec![home.clone()], Vec::new()),
             &mut Looks::default(),
             &mut SignIns::new(Some(temp.path().into()), None),
-            crate::account_usage::AccountUsageCollector::with_cache_home(None),
+            crate::account_usage::AccountUsageCollector::new(),
             None,
             Vec::new(),
             &clock,
@@ -692,7 +692,7 @@ fn a_report_without_a_query_says_why_a_sign_in_could_not_be_read() {
         &PerProvider::claude_codex(vec![home.clone()], Vec::new()),
         &mut Looks::default(),
         &mut SignIns::new(Some(temp.path().into()), None),
-        crate::account_usage::AccountUsageCollector::with_cache_home(None),
+        crate::account_usage::AccountUsageCollector::new(),
         None,
         Vec::new(),
         &crate::model::Moment::now,

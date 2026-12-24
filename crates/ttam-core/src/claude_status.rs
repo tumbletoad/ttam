@@ -24,8 +24,12 @@ pub struct StatuslineReading {
     pub windows: Vec<UsageWindow>,
 }
 
-/// `$XDG_CACHE_HOME`, where the export writes when it is set.
+/// `$XDG_CACHE_HOME`, where the export writes when it is set. This crate's
+/// own tests read no developer's export, so for them it is never set.
 pub fn cache_home() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
     std::env::var_os("XDG_CACHE_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)

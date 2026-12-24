@@ -381,7 +381,7 @@ fn claude_web_outcomes() {
         let file = home.path.join(crate::claude_sign_in::CREDENTIALS_FILE);
         WALL.store(w0, Ordering::SeqCst);
         let (mut service, anthropic, code) = claude_web_on(temp.path(), &home, wall);
-        let mut collector = AccountUsageCollector::with_cache_home(None);
+        let mut collector = AccountUsageCollector::new();
         let row = watch(&mut service, &mut collector, &home, 0, false);
         assert!(row.status.live, "{case:?}: {row:?}");
         if matches!(case, Case::OtherAccountInFallback | Case::LockedInFallback) {
