@@ -723,8 +723,20 @@ impl UiState {
         if let Some(dialog) = self.kill.take() {
             return self.kill_key(dialog, key, at_ms, received);
         }
-        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        // Windows reports Ctrl-C as `C` while Caps Lock is on.
+        if matches!(key.code, KeyCode::Char('c' | 'C')) && key.modifiers == KeyModifiers::CONTROL {
             return InputResult::Quit;
+        }
+        // Another letter with Ctrl or Alt is no key of TTAM. Windows reports
+        // AltGr as both, and many layouts need it for characters such as \.
+        let chord = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        if let KeyCode::Char(c) = key.code
+            && key.modifiers.intersects(chord)
+        {
+            let altgr = key.modifiers.contains(chord);
+            if !altgr || (c.is_ascii_alphabetic() && !self.taking_text()) {
+                return InputResult::Ignored;
+            }
         }
         let quit = key.code == KeyCode::Char('q') && !self.taking_text();
         // A key read while the frame was missing can arrive after the next draw.
@@ -794,11 +806,7 @@ impl UiState {
                 self.filter.pop();
             }
             KeyCode::Char(c) => {
-                let text = !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                    && !c.is_control();
-                if !text || self.filter.chars().count() >= 256 {
+                if c.is_control() || self.filter.chars().count() >= 256 {
                     return InputResult::Ignored;
                 }
                 self.filter.push(c);
@@ -867,9 +875,9 @@ impl UiState {
     }
 
     /// Enter goes from a line to its session and closes the panel, or opens
-    /// the line's own list, or closes a panel that lists nothing. A list
-    /// whose pick is gone stays open: the next Enter would otherwise open
-    /// DETAILS of the session that was selected before.
+    /// the line's own list, or closes a panel without lines to pick, such as
+    /// USAGE. A list whose pick is gone stays open: the next Enter would
+    /// otherwise open DETAILS of the session that was selected before.
     fn enter(&mut self, snapshot: &Snapshot, at_ms: u64) {
         let view = || View::build(snapshot, &self.filter, at_ms);
         let session = match self.panel {

@@ -141,10 +141,6 @@ impl UiState {
     pub(super) fn settings_key(&mut self, key: KeyEvent) -> InputResult {
         let def = &DEFS[self.settings.selected];
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-        // Windows reports AltGr as Ctrl+Alt, and many layouts need it for
-        // characters such as \ and ~.
-        let chord = KeyModifiers::CONTROL | KeyModifiers::ALT;
-        let typing = !key.modifiers.intersects(chord) || key.modifiers.contains(chord);
         let fresh = std::mem::take(&mut self.settings.fresh);
         match std::mem::take(&mut self.settings.edit) {
             Edit::None => self.settings_browse(key, def),
@@ -178,7 +174,7 @@ impl UiState {
                     KeyCode::Backspace => {
                         buffer.pop();
                     }
-                    KeyCode::Char(c) if typing && (c.is_ascii_digit() || (c == '.' && !whole)) => {
+                    KeyCode::Char(c) if c.is_ascii_digit() || (c == '.' && !whole) => {
                         if fresh {
                             buffer.clear();
                         }
@@ -246,7 +242,7 @@ impl UiState {
                     KeyCode::Backspace => {
                         text.pop();
                     }
-                    KeyCode::Char(c) if typing && !c.is_control() => {
+                    KeyCode::Char(c) if !c.is_control() => {
                         if text.chars().count() < 1024 {
                             text.push(c);
                         }

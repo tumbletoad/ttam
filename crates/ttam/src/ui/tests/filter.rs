@@ -191,20 +191,73 @@ fn a_filter_has_at_most_256_characters() {
     assert_eq!(state.filter.chars().count(), 256);
 }
 
+/// The `r` of the settings page resets a setting in the file, and the `x` of
+/// the dashboard offers to end a session: Ctrl+R and Ctrl+X do neither. Ctrl-C
+/// quits, also as the `C` that Windows reports while Caps Lock is on. Windows
+/// reports AltGr as Ctrl and Alt: it types a character as if it were not held,
+/// but a letter only where text is typed.
 #[test]
-fn a_letter_with_ctrl_or_alt_is_not_typed_into_the_filter() {
+fn a_letter_with_ctrl_or_alt_is_no_key_in_any_part() {
     let s = demo();
-    let mut state = UiState::new();
-    key(&mut state, &s, KeyCode::Char('/'));
     let keys = KeyContext {
         view: &ctx(Palette::Dark, false),
         refresh: None,
         at_ms: NOW,
     };
-    for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
-        let result = state.key(KeyEvent::new(KeyCode::Char('w'), modifiers), &s, &keys);
-        assert!(result == InputResult::Ignored && state.filter.is_empty());
+    let (ctrl, alt) = (KeyModifiers::CONTROL, KeyModifiers::ALT);
+    for part in [None, Some('/'), Some('s'), Some('?'), Some('U'), Some('E')] {
+        let open = |state: &mut UiState| {
+            if let Some(part) = part {
+                key(state, &s, KeyCode::Char(part));
+            }
+        };
+        let mut state = UiState::new();
+        select(&mut state, &s, "Debug Bluetooth pairing");
+        open(&mut state);
+        let text = part == Some('/');
+        for c in ' '..='~' {
+            for held in [ctrl, alt, ctrl | alt] {
+                let what = format!("{part:?} {held:?} {c}");
+                let pressed = KeyEvent::new(KeyCode::Char(c), held);
+                if held == ctrl | alt && (text || !c.is_ascii_alphabetic()) {
+                    let (mut with, mut without) = (UiState::new(), UiState::new());
+                    open(&mut with);
+                    open(&mut without);
+                    let result = with.key(pressed, &s, &keys);
+                    assert_eq!(result, key(&mut without, &s, KeyCode::Char(c)), "{what}");
+                    assert!(!text || with.filter == c.to_string(), "{what}");
+                } else if held == ctrl && matches!(c, 'c' | 'C') {
+                    assert_eq!(state.key(pressed, &s, &keys), InputResult::Quit, "{what}");
+                } else {
+                    let result = state.key(pressed, &s, &keys);
+                    assert_eq!(result, InputResult::Ignored, "{what}");
+                }
+            }
+        }
     }
+    // Many terminals copy with it.
+    let copy = KeyEvent::new(KeyCode::Char('C'), ctrl | KeyModifiers::SHIFT);
+    let result = UiState::new().key(copy, &s, &keys);
+    assert_eq!(result, InputResult::Ignored);
+}
+
+#[test]
+fn an_arrow_with_ctrl_still_moves() {
+    let s = demo();
+    let keys = KeyContext {
+        view: &ctx(Palette::Dark, false),
+        refresh: None,
+        at_ms: NOW,
+    };
+    let mut state = UiState::new();
+    select(&mut state, &s, "Debug Bluetooth pairing");
+    let before = state.selected_id.clone();
+    state.key(
+        KeyEvent::new(KeyCode::Down, KeyModifiers::CONTROL),
+        &s,
+        &keys,
+    );
+    assert_ne!(state.selected_id, before);
 }
 
 #[test]
