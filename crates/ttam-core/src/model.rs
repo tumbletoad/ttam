@@ -601,22 +601,32 @@ pub struct Snapshot {
     pub promptless: Vec<Agent>,
 }
 
-/// Text from agent metadata that cannot steer a terminal: [`printable`], and
-/// without the characters that turn the text around them, which can reach
-/// past its end.
+/// Text from agent metadata with every control character, line separator
+/// and paragraph separator replaced by a space, so it cannot steer a
+/// terminal.
 pub fn clean_text(value: &str) -> String {
-    let turns = |c: &char| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
-    let kept = value.chars().filter(|c| !turns(c));
-    kept.map(printable).collect()
+    value
+        .chars()
+        .map(|c| {
+            if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
-/// `c`, or a space for a control character and for one that ends a line.
-pub(crate) fn printable(c: char) -> char {
-    if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
-        ' '
-    } else {
-        c
-    }
+/// [`clean_text`] as a line shows it: also without the characters that only
+/// direct the text around them (Unicode's `Bidi_Control`), which can move
+/// what follows it on the line. A row keeps them for the question before a
+/// kill, which writes them out.
+pub fn line_text(value: &str) -> String {
+    let directs = |c: &char| {
+        matches!(c, '\u{61C}' | '\u{200E}' | '\u{200F}')
+            || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    };
+    clean_text(value).chars().filter(|c| !directs(c)).collect()
 }
 
 impl Snapshot {

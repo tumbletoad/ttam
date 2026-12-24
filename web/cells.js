@@ -32,8 +32,8 @@ export const trimEnd = (text) => text.replace(TRAILING, "");
 /** @param {string} text */
 export const trim = (text) => trimEnd(text.replace(LEADING, ""));
 
-/** Control characters and line separators become spaces, and what turns the text around it goes. @param {string} text */
-export const clean = (text) => text.replace(/[\u202a-\u202e\u2066-\u2069]/gu, "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, " ");
+/** Control characters and line separators become spaces, and what only directs the text around it goes. @param {string} text */
+export const clean = (text) => text.replace(/\p{Bidi_Control}/gu, "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, " ");
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /**

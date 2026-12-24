@@ -97,7 +97,7 @@ fn readable_names_are_bounded_clean_display_metadata_only() {
             Some("Title"),
             Some("Nickname"),
             "/synthetic/project",
-            "Named thread",
+            "Named thread\u{202e}",
         ),
         (
             Some("\n"),

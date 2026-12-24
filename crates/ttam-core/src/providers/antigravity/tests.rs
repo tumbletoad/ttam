@@ -149,6 +149,26 @@ fn owner(id: &str, process: &ProcessInfo) -> SessionOwner {
 }
 
 #[test]
+fn a_title_reaches_the_question_with_what_turns_its_text() {
+    let f = Fixture::new();
+    let title = "read\u{202e}me";
+    f.conversation(ROOT, Some(("CASCADE_RUN_STATUS_RUNNING", true, "", title)));
+    let cli = process(4100, &["agy"], Some((90, "pwsh.exe")));
+    let result = AntigravityCollector::new().collect(
+        &f.home,
+        std::slice::from_ref(&cli),
+        &Missed::default(),
+        &[owner(ROOT, &cli)],
+    );
+    let mut snapshot = crate::model::Snapshot::empty();
+    crate::collector::absorb(&mut snapshot, &mut Vec::new(), "synthetic".into(), result);
+    let runs = crate::model::OwnerProcess::cli(Provider::Antigravity);
+    snapshot.owners.insert(cli.key, runs);
+    let target = crate::kill::check_row(&snapshot, &snapshot.agents[0].id, &[]).unwrap();
+    assert_eq!(crate::kill::shown(&target.name), "read<U+202E>me");
+}
+
+#[test]
 fn a_row_whose_steps_database_is_not_in_wal_mode_says_so() {
     let f = Fixture::new();
     f.conversation(ROOT, Some(("CASCADE_RUN_STATUS_RUNNING", true, "", "")));

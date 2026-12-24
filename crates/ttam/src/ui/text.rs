@@ -30,7 +30,7 @@ pub(super) fn clock(at_ms: u64, offset_s: i32) -> String {
 }
 
 pub(super) fn clean(value: &str) -> String {
-    ttam_core::model::clean_text(value)
+    ttam_core::model::line_text(value)
 }
 
 /// Cells one grapheme cluster takes when the buffer draws it, which skips

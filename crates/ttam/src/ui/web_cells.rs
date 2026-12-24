@@ -636,7 +636,8 @@ fn worked() -> Snapshot {
 /// session that is only on it with a part.
 fn written() -> Snapshot {
     let mut s = worked();
-    s.agents[0].name = " A \u{202e}name\u{7}that\u{2066} is cut, with 漢字漢字 ".into();
+    s.agents[0].name =
+        " A \u{202e}name\u{7}that\u{2066} is\u{61c} cut\u{200f}, with 漢字漢字 ".into();
     s.ended_sessions[0].name = "\u{85}ended long ago in a home".into();
     s.agents[3].name = "zeta, last by name".into();
     let open = s.agents.iter().map(|agent| agent.id.clone());

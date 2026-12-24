@@ -357,6 +357,16 @@ fn check_session(
 }
 
 #[test]
+fn a_title_reaches_the_question_with_what_turns_its_text() {
+    let fixture = Fixture::new();
+    fixture.thread(ROOT);
+    let titled = "UPDATE threads SET title = 'read\u{202e}me'";
+    fixture.state.execute(titled, []).unwrap();
+    let target = kill_check(fixture.collect(&[ROOT])).unwrap();
+    assert_eq!(crate::kill::shown(&target.name), "read<U+202E>me");
+}
+
+#[test]
 fn an_omitted_session_keeps_only_its_process_from_being_ended() {
     let fixture = Fixture::new();
     fixture.thread(ROOT);

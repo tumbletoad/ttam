@@ -637,12 +637,7 @@ fn context_details(mut verdict: Verdict, agent: &Agent) -> Verdict {
 }
 
 fn clean_metadata(value: String, max: usize) -> Option<String> {
-    let clean: String = value
-        .chars()
-        .filter(|c| {
-            !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-        .collect();
+    let clean: String = value.chars().filter(|c| !c.is_control()).collect();
     let clean = bounded(clean.trim().to_owned(), max);
     (!clean.is_empty()).then_some(clean)
 }
