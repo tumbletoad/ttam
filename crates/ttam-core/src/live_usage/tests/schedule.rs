@@ -631,7 +631,6 @@ fn two_homes_of_one_sign_in_are_each_asked_once_a_minute() {
 
 /// The PID and creation token of the query process a Codex mock
 /// started in `home` last.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn process_of(home: &Home) -> (u32, u64) {
     let text = fs::read_to_string(home.path.join("synthetic-pid")).unwrap();
     let (pid, token) = text.split_once(' ').unwrap();
@@ -646,7 +645,6 @@ fn refreshing(rows: &[AccountUsage]) -> Vec<bool> {
 /// `set_homes` does not wait for it: its process counts as running
 /// until a later poll reaps it, so the next one starts only after it
 /// has ended.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn a_home_dropped_by_set_homes_has_its_query_cancelled_and_reaped_before_the_next_starts() {
     let temp = TempDir::new().unwrap();
@@ -682,7 +680,6 @@ fn a_home_dropped_by_set_homes_has_its_query_cancelled_and_reaped_before_the_nex
 /// Queries that start a process run one after the other, never two at
 /// once, the one due longest first. A home that waits its turn is not
 /// refreshing.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn queries_that_start_a_process_run_one_at_a_time_the_one_due_longest_first() {
     let temp = TempDir::new().unwrap();
@@ -921,7 +918,6 @@ fn u_once_refreshes_every_home_one_process_after_the_other() {
 
 /// A one-shot pass starts every query at once, also those a queued poll
 /// left waiting their turn, and waits for their answers.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn a_one_shot_pass_starts_every_query_at_once_and_waits_for_them() {
     let temp = TempDir::new().unwrap();

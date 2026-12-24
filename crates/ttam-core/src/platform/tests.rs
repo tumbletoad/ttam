@@ -23,7 +23,6 @@ pub(super) fn process(executable: &str, args: &[&str]) -> ProcessInfo {
 
 /// The live window for this test process ends at or before now and
 /// began no more than an hour ago.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn live_creation_window_holds_this_process_start() {
     let token = creation_token(std::process::id()).unwrap().unwrap();
@@ -106,7 +105,6 @@ fn a_process_that_took_over_an_exited_parents_pid_did_not_start_its_child() {
     ));
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn the_shell_between_t3_code_and_a_candidate_is_read_and_no_other() {
     // T3 Code > cmd > node > codex; T3 Code > CMD > the shell's own
@@ -272,10 +270,8 @@ pub(crate) fn answering(command: &mut std::process::Command) -> std::process::Ch
 
 /// A child of this test binary that holds `files` open until it is
 /// dropped, as an agent's process holds its session's files.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) struct Holder(std::process::Child);
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl Holder {
     pub(crate) fn start(files: &[&Path]) -> Self {
         use std::io::BufRead;
@@ -312,7 +308,6 @@ impl Holder {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl Drop for Holder {
     fn drop(&mut self) {
         // Our own child only, through its std handle.
@@ -412,7 +407,6 @@ fn the_scan_keeps_an_agy_process_s_empty_argument() {
     assert_eq!(process.args[1..], line);
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn an_inventory_that_lists_not_even_this_process_may_have_missed_any() {
     let mut platform = Platform::new();
@@ -445,7 +439,6 @@ fn listed(name: &str, parent: Option<u32>, _created: u64) -> Listed {
 }
 
 /// An inventory of this process and of `keys`, each named as a CLI.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn listing<const N: usize>(keys: [ProcessKey; N]) -> Inventory {
     let own = (std::process::id(), listed("test-binary", None, 0));
     let listed = keys.map(|key| (key.pid, listed("claude", None, key.started)));
@@ -486,7 +479,6 @@ fn the_process_list_says_what_the_documented_calls_say() {
 }
 
 /// A scan of every process, of which it looks at twelve: this test's own.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 #[ignore = "measures the scan of this machine's processes: run it on the release build"]
 fn cost_of_a_scan() {
@@ -526,7 +518,6 @@ fn cost_of_a_scan() {
     );
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn a_busy_process_shows_about_one_core_and_an_idle_one_about_none() {
     let idle = Sleeper::start();
@@ -727,7 +718,6 @@ fn sleeper_child() {
     sleep_as_child();
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn environment_of(
     sleeper: &Sleeper,
     names: &[&str],
@@ -739,7 +729,6 @@ fn environment_of(
     environment_variables(sleeper.0.id(), names)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn a_running_process_environment_gives_exactly_the_named_variables() {
     let tmp = tempfile::tempdir().unwrap();
@@ -836,7 +825,6 @@ fn a_provider_finds_its_default_home_in_its_own_home_directory() {
     );
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn a_process_home_that_does_not_exist_yet_is_read_again_until_it_does() {
     let tmp = tempfile::tempdir().unwrap();
@@ -923,7 +911,6 @@ fn a_process_home_that_does_not_exist_yet_is_read_again_until_it_does() {
 /// Claude Code with the same name and arguments and another value of
 /// the variable is an
 /// agent candidate.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn a_process_with_the_usage_query_marker_is_never_an_agent_candidate() {
     let tmp = tempfile::tempdir().unwrap();

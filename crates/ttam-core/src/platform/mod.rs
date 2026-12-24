@@ -104,7 +104,7 @@ fn creation_window(token: u64, boot: Option<(u64, u64)>, sysinfo_s: u64) -> (u64
         let _ = boot;
         Some(microseconds_window_ms(token)).filter(|(earliest, _)| *earliest > 0)
     };
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
     let window = boot.and_then(|(boot_s, hz)| start_ticks_window_ms(token, boot_s, hz));
     match window {
         Some((earliest, latest)) => (earliest, latest - earliest),
@@ -229,7 +229,6 @@ impl Platform {
     /// and, for Antigravity, its arguments, once per process whose home was
     /// found to exist, and note each usage query of a TTAM instance. Only
     /// the variables that decide these are read; nothing else is kept.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn read_provider_homes(&mut self, processes: &mut [ProcessInfo]) {
         for process in processes.iter_mut() {
             let Some(provider) = provider_for_process(process) else {
@@ -274,17 +273,6 @@ impl Platform {
     }
 
     fn scan_now(&mut self) -> ProcessSnapshot {
-        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-        {
-            let mut result = ProcessSnapshot::default();
-            result.diagnostics.push(Diagnostic::warning(
-                "platform",
-                "Exact native process identity is unsupported on this operating system.",
-            ));
-            result.missed = Missed::All;
-            result
-        }
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         self.scan_listed(&inventory())
     }
 
@@ -341,7 +329,6 @@ impl Platform {
     }
 
     /// The snapshot of the inventory a scan took.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn scan_listed(&mut self, inventory: &Inventory) -> ProcessSnapshot {
         let mut result = ProcessSnapshot::default();
         if !inventory.contains_key(&std::process::id()) {
@@ -548,7 +535,6 @@ fn candidate(key: ProcessKey, process: &sysinfo::Process, boot: Option<(u64, u64
 /// existed, so also when `name` was read. On Linux a process whose parent
 /// exits is given another parent, a subreaper or PID 1, and nothing records
 /// the first one, so no name is claimed there.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn launcher(
     child: ProcessKey,
     parent: Option<u32>,
@@ -608,17 +594,6 @@ pub fn codex_owners(
             MAX_WRITER_RESOURCES,
         )
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    {
-        let _ = (home, processes, missed, rotation, stop);
-        OwnershipResult {
-            diagnostics: vec![Diagnostic::warning(
-                "codex ownership",
-                "Native session ownership is unsupported on this operating system.",
-            )],
-            ..OwnershipResult::default()
-        }
-    }
 }
 
 /// Which of `candidates` hold each of `files` open, in the order of
@@ -642,23 +617,12 @@ pub fn file_owners(
     {
         windows::file_owners(files, candidates, missed, stop)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    {
-        let _ = (candidates, missed, stop);
-        FileOwners {
-            answers: vec![Holders::default(); files.len()],
-            failed: files.len(),
-            failure: Some("native ownership is unsupported on this operating system".into()),
-            ..FileOwners::default()
-        }
-    }
 }
 
 /// The home a provider process uses, from its own environment, and whether
 /// that environment carries [`USAGE_QUERY_VARIABLE`]. `None` when the
 /// environment could not be read; a `None` home when it was read but does
 /// not settle the home.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn read_provider_home(
     provider: Provider,
     process: &ProcessInfo,
@@ -824,25 +788,13 @@ pub fn boot_namespace() -> Option<&'static str> {
 /// tokens, rather than PID existence or cached process metadata, decide whether
 /// the same process is still alive.
 pub fn verify_process(key: ProcessKey) -> std::io::Result<bool> {
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    {
-        creation_token(key.pid).map(|current| current == Some(key.started))
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    {
-        let _ = key;
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "Native process identity is unsupported on this operating system",
-        ))
-    }
+    creation_token(key.pid).map(|current| current == Some(key.started))
 }
 
 /// The `cmd.exe` processes that T3 Code started and that started a provider
 /// candidate: T3 Code starts Codex through one (docs/design.md), and the scan
 /// reads it so that Codex's chain of parents reaches T3 Code. The parent PIDs
 /// are the inventory's, unverified: the chain is checked by creation times.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn t3_code_shells(inventory: &Inventory) -> std::collections::HashSet<u32> {
     let parent = |listed: &Listed| Some((listed.parent?, inventory.get(&listed.parent?)?));
     inventory
@@ -952,10 +904,6 @@ impl PidDomain {
                     .filter(|h| !h.is_empty()),
                 namespace: None,
             }
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-        {
-            Self::default()
         }
     }
 

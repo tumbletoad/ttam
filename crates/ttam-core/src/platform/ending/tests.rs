@@ -132,7 +132,6 @@ fn terminate(key: ProcessKey, stop: Stop, wait: std::time::Duration) -> Terminat
     arm(key).map_or_else(|refused| refused, |armed| armed.end(stop, wait))
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn terminate_ends_exactly_the_spawned_child() {
     let mut sleeper = Sleeper::start();
@@ -250,7 +249,6 @@ fn kill_reads_a_claude_process_s_executable_again_before_it_acts() {
 
 /// After the check, a read that finds the PID without the process it
 /// names refuses: the handle armed before it is not used.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn a_read_again_that_cannot_confirm_the_process_refuses() {
     let mut sleeper = Sleeper::start();
@@ -294,7 +292,6 @@ fn terminate_without_pidfd_sends_nothing_and_says_why() {
     assert!(linux::proc_is_own_namespace());
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn terminate_refuses_a_wrong_creation_token_and_sends_nothing() {
     let mut sleeper = Sleeper::start();
@@ -311,7 +308,6 @@ fn terminate_refuses_a_wrong_creation_token_and_sends_nothing() {
     assert!(sleeper.running());
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn terminate_reports_a_process_that_already_ended() {
     let mut sleeper = Sleeper::start();
