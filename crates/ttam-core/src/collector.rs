@@ -211,15 +211,13 @@ impl Collector {
     /// One collection over an already scanned process inventory.
     fn collect_from(
         &mut self,
-        process_snapshot: ProcessSnapshot,
+        scan: ProcessSnapshot,
         began: Instant,
         usage: impl Into<UsagePass>,
     ) -> Snapshot {
-        let usage = usage.into();
         let gap = self
             .finished
             .is_some_and(|finished| began.saturating_duration_since(finished) > self.gap);
-        let mut incomplete = false;
         let mut snapshot = Snapshot::empty();
         self.generation += 1;
         snapshot.generation = self.generation;
@@ -233,117 +231,25 @@ impl Collector {
         snapshot
             .diagnostics
             .extend(self.settings.diagnostics.clone());
-        snapshot.diagnostics.extend(process_snapshot.diagnostics);
-        let mut processes = process_snapshot.processes;
-        let usage_queries = process_snapshot.usage_queries;
-        let missed = process_snapshot.missed;
+        snapshot.diagnostics.extend(scan.diagnostics);
+        let (mut processes, usage_queries) = (scan.processes, scan.usage_queries);
         let mut looks = Looks::default();
-        let mut gone = Vec::new();
-        for (provider, homes) in self.settings.homes.iter_mut() {
-            crate::homes::settle(homes, &mut self.pending[provider], &mut looks);
-            let in_use = crate::homes::in_use(provider, &processes, &missed);
-            let pruned = crate::homes::prune(homes, in_use.as_ref(), &mut looks);
-            gone.extend(pruned.into_iter().map(|home| (provider, home)));
-        }
-        for (provider, home) in &gone {
-            self.forget(*provider, home);
-        }
-        let adopted = crate::homes::adopt(
-            &mut self.settings.homes,
-            &processes,
-            self.sign_ins.user_home(),
-            &self.temp_roots,
-            &mut looks,
-        );
-        snapshot.diagnostics.extend(adopted.diagnostics);
-        let homes = self.settings.homes.clone();
-        if let Some(service) = &mut self.live_usage {
-            for (provider, homes) in homes.iter() {
-                service.set_homes(provider, homes);
-            }
-        }
-        snapshot.homes = home_infos(&homes, &mut looks);
-        for (provider, homes) in homes.iter() {
-            snapshot
-                .diagnostics
-                .extend(crate::homes::absent(provider, homes, &mut looks));
-        }
+        let homes = self.list_homes(&processes, &scan.missed, &mut looks, &mut snapshot);
         let pass = PerProvider::from_fn(|provider| PassHomes::of(&homes[provider], &mut looks));
-        let mut held = Held::homes(&pass);
-        let mut written = HashMap::new();
-        self.verdicts.clear();
-        for (provider, sessions) in self.sessions.iter_mut() {
-            for (home_id, mut result) in
-                sessions.collect(&pass[provider], &mut processes, &missed, &self.stop)
-            {
-                if result.incomplete {
-                    held.homes.insert(home_id.clone());
-                }
-                held.rows.extend(result.unread_rows.drain());
-                written.extend(result.output_written.drain());
-                incomplete |= absorb(&mut snapshot, &mut self.verdicts, home_id, result);
-            }
-            held.processes.extend(sessions.withheld());
-            if self.stop.load(Ordering::Relaxed) {
-                return snapshot;
-            }
-        }
+        let read = self.read_sessions(&pass, &mut processes, &scan.missed, &mut snapshot);
+        let Some(Read {
+            held,
+            written,
+            incomplete,
+        }) = read
+        else {
+            return snapshot;
+        };
         self.history.settle(&mut snapshot, &mut self.verdicts);
-        // A session's own provider already decided on its process.
-        let decided: HashSet<_> = snapshot
-            .agents
-            .iter()
-            .chain(&snapshot.promptless)
-            .map(|a| a.owner)
-            .collect();
-        for process in &processes {
-            let verdict = match provider_for_process(process) {
-                Some(_) if decided.contains(&process.key) => None,
-                Some(provider) => self.sessions[provider].unowned(
-                    process,
-                    &homes[provider],
-                    &pass[provider].read,
-                    &mut looks,
-                ),
-                None => rejected(process),
-            };
-            self.verdicts.extend(verdict);
-        }
+        self.decide_on_the_rest(&snapshot, &processes, &homes, &pass, &mut looks);
         self.verdicts
             .extend(usage_queries.iter().filter_map(usage_query_verdict));
-        let observed_owners: HashSet<_> = snapshot.agents.iter().map(|a| a.owner).collect();
-        let mut owners = HashSet::new();
-        crate::watch::reading(Subject::Processes, || {
-            for owner in observed_owners {
-                crate::watch::progress();
-                match crate::platform::verify_process(owner) {
-                    Ok(true)=>{owners.insert(owner);},
-                    Ok(false)=>snapshot.diagnostics.push(Diagnostic::info("collector","A hosting process exited or changed identity during collection.")),
-                    Err(_)=>snapshot.diagnostics.push(Diagnostic::warning("collector","A hosting process could not be reverified after reading metadata; its rows were omitted.")),
-                }
-            }
-        });
-        snapshot.agents.retain(|a| owners.contains(&a.owner));
-        unique_rows(&mut snapshot.agents, &mut snapshot.diagnostics);
-        for verdict in &mut self.verdicts {
-            if verdict.status == VerdictStatus::Shown
-                && verdict.process.is_some_and(|key| !owners.contains(&key))
-            {
-                verdict.status = VerdictStatus::Rejected;
-                verdict.reason = format!(
-                    "hosting process exited, changed identity or could not be reverified after metadata reads (was: {})",
-                    verdict.reason
-                );
-            }
-        }
-        let ids: HashSet<_> = snapshot.agents.iter().map(|a| a.id.clone()).collect();
-        for agent in &mut snapshot.agents {
-            if agent.parent_id.as_ref().is_some_and(|p| !ids.contains(p)) {
-                agent.parent_id = None;
-                snapshot.unobserved_parents.insert(agent.id.clone());
-                agent.notes.push("Parent is not currently observed.".into());
-            }
-        }
+        let owners = verify_owners(&mut snapshot, &mut self.verdicts);
         for process in processes.iter().filter(|p| owners.contains(&p.key)) {
             snapshot.owners.insert(process.key, owner_process(process));
         }
@@ -376,7 +282,8 @@ impl Collector {
         snapshot.diagnostics.append(&mut diagnostics);
         settle_order(&mut snapshot);
         self.branches.set(&mut snapshot.agents, crate::branch::WAIT);
-        let readings = self.poll_usage(passive, usage, &mut looks, &working(&snapshot.agents));
+        let working = working(&snapshot.agents);
+        let readings = self.poll_usage(passive, usage.into(), &mut looks, &working);
         let captured = now_ms();
         show_usage(&mut snapshot, &readings, &mut self.paces, captured);
         self.sign_ins
@@ -394,7 +301,7 @@ impl Collector {
                 self.sign_ins.signed_in_since(provider, home)
             },
         );
-        if let Some(lineage) = process_snapshot.lineage.as_deref()
+        if let Some(lineage) = scan.lineage.as_deref()
             && crate::platform::ending_supported()
         {
             crate::kill::list_actions(&mut snapshot, lineage);
@@ -403,6 +310,110 @@ impl Collector {
         self.settling = settles(self.generation, gap, incomplete);
         self.finished = Some(Instant::now());
         snapshot
+    }
+    /// Bring the listed homes up to date: forget the ones that are gone, and
+    /// add the ones of running processes. The homes this pass reads.
+    fn list_homes(
+        &mut self,
+        processes: &[ProcessInfo],
+        missed: &Missed,
+        looks: &mut Looks,
+        snapshot: &mut Snapshot,
+    ) -> PerProvider<Vec<Home>> {
+        let mut gone = Vec::new();
+        for (provider, homes) in self.settings.homes.iter_mut() {
+            crate::homes::settle(homes, &mut self.pending[provider], looks);
+            let in_use = crate::homes::in_use(provider, processes, missed);
+            let pruned = crate::homes::prune(homes, in_use.as_ref(), looks);
+            gone.extend(pruned.into_iter().map(|home| (provider, home)));
+        }
+        for (provider, home) in &gone {
+            self.forget(*provider, home);
+        }
+        let adopted = crate::homes::adopt(
+            &mut self.settings.homes,
+            processes,
+            self.sign_ins.user_home(),
+            &self.temp_roots,
+            looks,
+        );
+        snapshot.diagnostics.extend(adopted.diagnostics);
+        let homes = self.settings.homes.clone();
+        if let Some(service) = &mut self.live_usage {
+            for (provider, homes) in homes.iter() {
+                service.set_homes(provider, homes);
+            }
+        }
+        snapshot.homes = home_infos(&homes, looks);
+        for (provider, homes) in homes.iter() {
+            snapshot
+                .diagnostics
+                .extend(crate::homes::absent(provider, homes, looks));
+        }
+        homes
+    }
+    /// Read every provider's sessions, or nothing more once the collector is
+    /// to end.
+    fn read_sessions(
+        &mut self,
+        pass: &PerProvider<PassHomes>,
+        processes: &mut [ProcessInfo],
+        missed: &Missed,
+        snapshot: &mut Snapshot,
+    ) -> Option<Read> {
+        let mut read = Read {
+            held: Held::homes(pass),
+            written: HashMap::new(),
+            incomplete: false,
+        };
+        self.verdicts.clear();
+        for (provider, sessions) in self.sessions.iter_mut() {
+            for (home_id, mut result) in
+                sessions.collect(&pass[provider], processes, missed, &self.stop)
+            {
+                if result.incomplete {
+                    read.held.homes.insert(home_id.clone());
+                }
+                read.held.rows.extend(result.unread_rows.drain());
+                read.written.extend(result.output_written.drain());
+                read.incomplete |= absorb(snapshot, &mut self.verdicts, home_id, result);
+            }
+            read.held.processes.extend(sessions.withheld());
+            if self.stop.load(Ordering::Relaxed) {
+                return None;
+            }
+        }
+        Some(read)
+    }
+    /// Decide on each process that is no session's.
+    fn decide_on_the_rest(
+        &mut self,
+        snapshot: &Snapshot,
+        processes: &[ProcessInfo],
+        homes: &PerProvider<Vec<Home>>,
+        pass: &PerProvider<PassHomes>,
+        looks: &mut Looks,
+    ) {
+        // A session's own provider already decided on its process.
+        let decided: HashSet<_> = snapshot
+            .agents
+            .iter()
+            .chain(&snapshot.promptless)
+            .map(|a| a.owner)
+            .collect();
+        for process in processes {
+            let verdict = match provider_for_process(process) {
+                Some(_) if decided.contains(&process.key) => None,
+                Some(provider) => self.sessions[provider].unowned(
+                    process,
+                    &homes[provider],
+                    &pass[provider].read,
+                    looks,
+                ),
+                None => rejected(process),
+            };
+            self.verdicts.extend(verdict);
+        }
     }
     /// Poll the live usage with `passive`, the passive readings, and
     /// `working` (see [`working`]).
@@ -452,6 +463,65 @@ impl Collector {
             .as_ref()
             .is_some_and(crate::live_usage::LiveUsageService::queries)
     }
+}
+
+/// What a pass read of the sessions beside their rows.
+struct Read {
+    held: Held,
+    /// The output of each row, by row ID.
+    written: HashMap<String, crate::output::Written>,
+    /// Whether a bounded read ran out of its budget.
+    incomplete: bool,
+}
+
+/// Leave out the rows whose process exited while the pass read them, and the
+/// links to them. The processes that still run.
+fn verify_owners(snapshot: &mut Snapshot, verdicts: &mut [Verdict]) -> HashSet<ProcessKey> {
+    let observed: HashSet<_> = snapshot.agents.iter().map(|a| a.owner).collect();
+    let mut owners = HashSet::new();
+    crate::watch::reading(Subject::Processes, || {
+        for owner in observed {
+            crate::watch::progress();
+            let note = match crate::platform::verify_process(owner) {
+                Ok(true) => {
+                    owners.insert(owner);
+                    continue;
+                }
+                Ok(false) => Diagnostic::info(
+                    "collector",
+                    "A hosting process exited or changed identity during collection.",
+                ),
+                Err(_) => Diagnostic::warning(
+                    "collector",
+                    "A hosting process could not be reverified after reading metadata; its rows \
+                     were omitted.",
+                ),
+            };
+            snapshot.diagnostics.push(note);
+        }
+    });
+    snapshot.agents.retain(|a| owners.contains(&a.owner));
+    unique_rows(&mut snapshot.agents, &mut snapshot.diagnostics);
+    for verdict in verdicts {
+        if verdict.status == VerdictStatus::Shown
+            && verdict.process.is_some_and(|key| !owners.contains(&key))
+        {
+            verdict.status = VerdictStatus::Rejected;
+            verdict.reason = format!(
+                "hosting process exited, changed identity or could not be reverified after metadata reads (was: {})",
+                verdict.reason
+            );
+        }
+    }
+    let ids: HashSet<_> = snapshot.agents.iter().map(|a| a.id.clone()).collect();
+    for agent in &mut snapshot.agents {
+        if agent.parent_id.as_ref().is_some_and(|p| !ids.contains(p)) {
+            agent.parent_id = None;
+            snapshot.unobserved_parents.insert(agent.id.clone());
+            agent.notes.push("Parent is not currently observed.".into());
+        }
+    }
+    owners
 }
 
 /// The homes in which one of a pass's `agents` may work: a helper, not
