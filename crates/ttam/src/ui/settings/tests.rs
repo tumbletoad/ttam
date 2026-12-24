@@ -9,7 +9,7 @@ use crate::ui::{
     help::help_lines,
     state::{KeyContext, Panel},
     text::tw,
-    theme::Palette,
+    theme::{Palette, Theme},
 };
 use KeyCode::*;
 use crossterm::event::KeyEventKind;
@@ -72,6 +72,10 @@ fn status(state: &UiState) -> String {
 }
 
 fn render(state: &mut UiState, w: u16, h: u16) -> String {
+    export::text(&frame(state, w, h))
+}
+
+fn frame(state: &mut UiState, w: u16, h: u16) -> Buffer {
     let ctx = export::context(Palette::Dark, LiveUsage::default());
     let area = Rect::new(0, 0, w, h);
     let mut buf = Buffer::empty(area);
@@ -85,7 +89,7 @@ fn render(state: &mut UiState, w: u16, h: u16) -> String {
         ttam_core::demo::FROZEN_NOW_MS,
     );
     state.presented(Instant::now());
-    export::text(&buf)
+    buf
 }
 
 #[test]
@@ -358,6 +362,11 @@ fn a_file_that_fails_the_checks_shows_why_and_changes_nothing() {
         "{}",
         status(&state)
     );
+    for key in ["theme", "usage.keychain"] {
+        select(&mut state, key);
+        let short = render(&mut state, 20, 5);
+        assert!(short.contains("fix the file"), "{short}");
+    }
     assert_eq!(state.settings.theme, None);
     assert_eq!(state.settings.text, text);
     assert!(state.settings.open && !state.settings.editing());
@@ -500,6 +509,8 @@ fn a_short_page_keeps_the_path_key_and_the_end_being_edited() {
         let page = render(&mut state, w, h);
         assert!(page.contains("claude.binary"), "{page}");
         assert!(page.contains('…') && page.contains("/tool▏"), "{page}");
+        let below = page.split("/tool▏").nth(1).unwrap();
+        assert!(!below.contains('資'), "{page}");
     }
     let hints = render(&mut state, 40, 7);
     assert!(hints.contains("Backspace"), "{hints}");
@@ -849,6 +860,8 @@ fn a_failed_save_never_redirects_a_key_to_the_restored_editor() {
 #[test]
 fn short_pages_keep_the_choice_and_the_keys_that_change_it() {
     let mut state = opened();
+    assert!(render(&mut state, 60, 20).contains("SETTINGS · demo, not saved"));
+    assert!(render(&mut state, 24, 12).contains("SETTINGS · demo ─"));
     for (w, h) in [(20, 5), (24, 7), (40, 6), (40, 7)] {
         let frame = render(&mut state, w, h);
         assert!(frame.contains("theme") && frame.contains("auto"), "{frame}");
@@ -864,6 +877,112 @@ fn short_pages_keep_the_choice_and_the_keys_that_change_it() {
             "{frame}"
         );
     }
+}
+
+/// From top to bottom: the path, the note on the file, the list, a rule, how the
+/// last change went and the keys. A shorter page drops the note first, then the
+/// path's extra lines and the rule. The message, which its frame names then, and
+/// the second line of keys stay until the list is down to three lines, also where
+/// the selected setting has more.
+#[test]
+fn a_shorter_page_gives_up_the_least_needed_lines_first() {
+    let path = format!("/synthetic/{}config.toml", "deep/".repeat(40));
+    for key in ["panes.helpers", "bell"] {
+        let mut state = file_page(std::path::Path::new(&path));
+        select(&mut state, key);
+        state.settings.status = Some(Notice::Error("The disk is full.".into()));
+        let mut given_up = Vec::new();
+        for h in (9..=40).rev() {
+            let page = render(&mut state, 34, h);
+            let at = |text: &str| page.lines().position(|line| line.contains(text));
+            let rule = page.lines().position(|line| {
+                let line = line.trim();
+                let inner = line
+                    .strip_prefix("│ ")
+                    .and_then(|line| line.strip_suffix(" │"));
+                inner.is_some_and(|line| line.chars().all(|c| c == '─'))
+            });
+            let (top, end) = (at("File  ").unwrap(), at("config.toml").unwrap());
+            let (note, told) = (at("Not created yet"), at("The disk is full."));
+            let (keys, more) = (at("Enter toggle"), at("↑↓ select"));
+            let order = [Some(top), Some(end), note, at("› "), rule, told, keys, more];
+            assert!(order.iter().flatten().is_sorted(), "{h}\n{page}");
+            assert!(at("› ").is_some() && keys.is_some(), "{h}\n{page}");
+            assert_eq!(page.contains("Not saved"), told.is_none(), "{h}\n{page}");
+            assert!(told.is_some() || keys.unwrap() - end <= 4, "{h}\n{page}");
+            given_up.push((
+                note.is_some(),
+                end - top + 1,
+                rule.is_some(),
+                told.is_some(),
+                more.is_some(),
+            ));
+        }
+        given_up.dedup();
+        let all = [
+            (true, 3, true, true, true),
+            (false, 3, true, true, true),
+            (false, 2, true, true, true),
+            (false, 1, true, true, true),
+            (false, 1, false, true, true),
+            (false, 1, false, false, true),
+            (false, 1, false, false, false),
+        ];
+        assert_eq!(given_up, all, "{key}");
+    }
+}
+
+#[test]
+fn a_long_message_is_cut_in_red_after_three_lines() {
+    let mut state = opened();
+    let text = "synthetic words ".repeat(30);
+    state.settings.status = Some(Notice::Info(text, Role::Yellow));
+    let buf = frame(&mut state, 60, 30);
+    let page = export::text(&buf);
+    let theme = Theme::new(Palette::Dark);
+    let lines = page.lines().enumerate();
+    let told: Vec<_> = lines
+        .filter(|(_, line)| line.contains("synthetic"))
+        .map(|(y, line)| (line.contains('…'), Some(buf[(3, y as u16)].fg)))
+        .collect();
+    let [yellow, red] = [Role::Yellow, Role::Red].map(|role| theme.s(role).fg);
+    assert_eq!(
+        told,
+        [(false, yellow), (false, yellow), (true, red)],
+        "{page}"
+    );
+}
+
+/// On the way through the list and back, the selected setting is in view and
+/// marked. In a taller window the list's end moves down with the frame.
+#[test]
+fn the_list_follows_the_selection() {
+    let mut state = opened();
+    let top = render(&mut state, 80, 24);
+    assert!(top.contains(" ↓"), "{top}");
+    let selected = Theme::new(Palette::Dark).selected().bg;
+    for code in [Down, Up] {
+        for _ in 1..DEFS.len() {
+            press(&mut state, code);
+            let buf = frame(&mut state, 80, 24);
+            let page = export::text(&buf);
+            let lines: Vec<&str> = page.lines().collect();
+            let marked = (0..24).filter(|&y| Some(buf[(3, y)].bg) == selected);
+            let marked: Vec<_> = marked.map(usize::from).collect();
+            assert!(
+                matches!(marked[..], [y] if lines[y].contains("› ")),
+                "{page}"
+            );
+        }
+    }
+    press(&mut state, End);
+    render(&mut state, 80, 24);
+    let page = render(&mut state, 80, 60);
+    let blank = page
+        .lines()
+        .filter(|line| line.trim_matches(['│', ' ']).is_empty());
+    let sections = DEFS.chunk_by(|a, b| a.section == b.section).count();
+    assert!(blank.count() <= sections, "{page}");
 }
 
 /// Drawn again without a key, the list has not moved. It begins at a setting,
@@ -938,11 +1057,15 @@ fn a_short_page_keeps_the_field_and_the_save_outcome_visible() {
     press(&mut state, Enter);
     typed(&mut state, "2.5");
     press(&mut state, Enter);
-    let pending = render(&mut state, 20, 5);
-    assert!(
-        pending.contains("interval_seconds") && pending.contains("Saving"),
-        "{pending}"
-    );
+    for key in ["usage.keychain", "interval_seconds"] {
+        select(&mut state, key);
+        let pending = render(&mut state, 20, 5);
+        assert!(
+            pending.contains(key) && pending.contains("Saving"),
+            "{pending}"
+        );
+        assert!(!pending.contains("Enter"), "{pending}");
+    }
     state
         .settings
         .start_save(|_, _| Err(io::Error::other("no threads")));
