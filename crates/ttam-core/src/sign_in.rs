@@ -509,9 +509,7 @@ impl SignIns {
     ) -> Option<AccountId> {
         let watch = self.homes.get(&(provider, home_key(&home.path)))?;
         match watch.known?.account {
-            Account::Named(id)
-                if !watch.lost && looks.presence(&home.path) != Presence::Gone =>
-            {
+            Account::Named(id) if !watch.lost && looks.presence(&home.path) != Presence::Gone => {
                 Some(id)
             }
             _ => None,
