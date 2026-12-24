@@ -20,8 +20,8 @@ import { STRIPS, axis } from "./timeline.js";
 /** @typedef {import("./selection.js").Selection} Selection */
 
 /**
- * A child element by its key, what it says, and how to make it anew.
- * @typedef {{ key: string, said: string, make: () => HTMLElement }} Child
+ * A child element by its key, what it says, and how to build it or update the previous element.
+ * @typedef {{ key: string, said: string, make: (previous?: HTMLElement) => HTMLElement }} Child
  * @typedef {Map<string, { node: HTMLElement, said: string }>} Shown
  */
 
@@ -49,7 +49,7 @@ function place(parent, shown, children, focused) {
   const next = new Map();
   for (const child of children) {
     const kept = shown.get(child.key);
-    next.set(child.key, { node: kept !== undefined && kept.said === child.said ? kept.node : child.make(), said: child.said });
+    next.set(child.key, { node: kept !== undefined && kept.said === child.said ? kept.node : child.make(kept?.node), said: child.said });
   }
   const after = [...next.values()].map((entry) => entry.node);
   const staying = new Set(after);
@@ -77,7 +77,7 @@ function setData(node, name, value) {
   else node.dataset[name] = value;
 }
 
-/** @param {HTMLElement} node @param {string} name @param {string | null} value */
+/** @param {Element} node @param {string} name @param {string | null} value */
 function setAttribute(node, name, value) {
   if (node.getAttribute(name) === value) return;
   if (value === null) node.removeAttribute(name);
@@ -201,12 +201,11 @@ export function createDom(doc, at) {
     node.replaceChildren(...segs.map((seg) => span(seg)));
     return node;
   };
-  /** What a row of EVENTS, TIMELINE, PAUSES, PROJECTS or RESOURCES names, as the button that leads to its session. Tab stops at the `first` one. @param {string} id @param {string} row @param {readonly Seg[]} name @param {boolean} first */
-  const leading = (id, row, name, first) => {
+  /** What a row of EVENTS, TIMELINE, PAUSES, PROJECTS or RESOURCES names, as the button that leads to its session. @param {string} id @param {string} row @param {readonly Seg[]} name */
+  const leading = (id, row, name) => {
     const button = holding("button", "leads", name);
     button.id = id;
     button.dataset["row"] = row;
-    button.setAttribute("tabindex", first ? "0" : "-1");
     return button;
   };
   /** A folder and its branch in `node`. Of a worktree's own folder and its repository app.css shows the first where the branch has no room. @param {HTMLElement} node @param {readonly Seg[]} segs @param {Own | undefined} own */
@@ -666,6 +665,38 @@ export function createDom(doc, at) {
   /** @param {HTMLElement} place @param {Shown} shown @param {readonly Seg[]} title */
   const titled = (place, shown, title) => sync(place, shown, titleParts(title));
 
+  /** @param {string} key @param {unknown} content @param {() => HTMLElement} make @returns {Child} */
+  const rowPart = (key, content, make) => ({ key, said: JSON.stringify(content), make });
+
+  /** @type {WeakMap<HTMLElement, Shown>} */
+  const cellsIn = new WeakMap();
+  /**
+   * A changing counter must not take the focused button or a text selection
+   * in another cell out of the document. Compare cells only in changed rows.
+   * The cell keyed "link" holds the button that leads out of this list.
+   * @param {string} key
+   * @param {string} tag
+   * @param {string} kind
+   * @param {unknown} content
+   * @param {boolean} first
+   * @param {() => Child[]} columns
+   * @returns {Child}
+   */
+  function linkedRow(key, tag, kind, content, first, columns) {
+    return {
+      key,
+      said: JSON.stringify([content, first]),
+      make: (row = element(tag, kind)) => {
+        const cells = sync(row, cellsIn.get(row) ?? new Map(), columns());
+        cellsIn.set(row, cells);
+        // Rows can change order without changing their buttons.
+        const button = cells.get("link")?.node.children[0];
+        if (button) setAttribute(button, "tabindex", first ? "0" : "-1");
+        return row;
+      },
+    };
+  }
+
   /** @param {Text["timeline"]} text */
   function writeTimeline(text) {
     setHidden(at.timelinePane, text === null);
@@ -687,8 +718,10 @@ export function createDom(doc, at) {
       node.replaceChildren(...cells);
       return node;
     };
+    /** @param {string} tag @param {readonly Seg[]} value @param {number} index */
+    const amount = (tag, value, index) => holding(tag, `cell t-time a-right${index === 2 ? " t-wrote" : ""}`, value);
     /** WORKED, WAITED and WROTE, each with nothing in it where a line has none. @param {string} tag @param {readonly (readonly Seg[])[]} [totals] */
-    const totalsOf = (tag, totals = [[], [], []]) => totals.map((total, index) => holding(tag, `cell t-time a-right${index === 2 ? " t-wrote" : ""}`, total));
+    const totalsOf = (tag, totals = [[], [], []]) => totals.map((value, index) => amount(tag, value, index));
     /** @type {Child[]} */
     const children = [];
     if (text !== null && text.lines.length > 0) {
@@ -708,25 +741,24 @@ export function createDom(doc, at) {
       });
       const first = text.lines.find((line) => line.row_id !== null);
       for (const line of text.lines) {
-        children.push({
-          key: line.key,
-          said: JSON.stringify([line, line === first]),
-          make: () => {
-            const name = holding("th", "cell t-name", line.name);
-            if (line.row_id !== null) name.replaceChildren(leading(`timeline ${line.key}`, line.row_id, line.name, line === first));
-            name.setAttribute("scope", line.strip === null ? "rowgroup" : "row");
-            // The browser cuts a long name: the title keeps it whole.
-            name.title = textOf(line.name.slice(1));
-            const { strip: hour, worked, waited, wrote } = line;
-            const totals = totalsOf("td", [[worked], [waited], [wrote]]);
-            if (hour === null) {
-              // Not over the totals, which a narrow pane leaves out.
-              name.setAttribute("colspan", "2");
-              return row("t-group", [name, ...totals]);
-            }
-            return row("t-row", [name, strip("td", hour, hour.spoken), ...totals]);
-          },
-        });
+        const { key, row_id, strip: hour, worked, waited, wrote } = line;
+        children.push(linkedRow(key, "tr", hour === null ? "t-group" : "t-row", line, line === first, () => {
+          const name = rowPart(row_id === null ? "name" : "link", [line.name, row_id], () => {
+            const node = holding("th", "cell t-name", line.name);
+            if (row_id !== null) node.replaceChildren(leading(`timeline ${key}`, row_id, line.name));
+            node.setAttribute("scope", hour === null ? "rowgroup" : "row");
+            node.title = textOf(line.name.slice(1));
+            // Not over the totals, which a narrow pane leaves out.
+            if (hour === null) node.setAttribute("colspan", "2");
+            return node;
+          });
+          const cells = [name];
+          if (hour !== null) cells.push(rowPart("strip", hour, () => strip("td", hour, hour.spoken)));
+          for (const [index, value] of [worked, waited, wrote].entries()) {
+            cells.push(rowPart(String(index), value, () => amount("td", [value], index)));
+          }
+          return cells;
+        }));
       }
       const [sessions = [], ...totals] = text.total;
       children.push({
@@ -795,28 +827,31 @@ export function createDom(doc, at) {
     };
     const first = text?.rows.findIndex(({ row_id }) => row_id !== null);
     /** @type {Child[]} */
-    const children = (text?.rows ?? []).map(({ key, row_id, cells, own }, at) => ({
-      key,
-      said: JSON.stringify([cells, own, at === first]),
-      make: () =>
-        row(({ id, align }, index) => {
+    const children = (text?.rows ?? []).map(({ key, row_id, cells, own }, at) =>
+      linkedRow(key, "tr", "pause", [cells, own, row_id], at === first, () =>
+        PAUSE_COLUMNS.map(({ id, align }, index) => {
           const segs = cells[index] ?? [];
-          const node = holding(id === "agent" ? "th" : "td", `cell p-${id} a-${align}`, segs);
-          if (id === "agent") {
-            node.setAttribute("scope", "row");
-            if (row_id !== null) node.replaceChildren(leading(`pause ${key}`, row_id, segs, at === first));
-            else node.setAttribute("aria-label", textOf(segs).replace(/^▼ /, "Ended session "));
-          }
-          if (id === "project") {
-            const project = element("div", own?.always === false ? "c-project" : "c-project whole");
-            writeProject(project, segs, own);
-            node.replaceChildren(project);
-          }
-          // The browser cuts a long name or path: the title keeps it whole.
-          if (id === "agent" || id === "project") node.title = id === "project" ? projectTitle(segs, own) : textOf(segs);
-          return node;
+          const link = id === "agent" && row_id !== null;
+          const content = id === "project" ? [segs, own] : link ? [segs, row_id] : segs;
+          return rowPart(link ? "link" : id, content, () => {
+            const node = holding(id === "agent" ? "th" : "td", `cell p-${id} a-${align}`, segs);
+            if (id === "agent") {
+              node.setAttribute("scope", "row");
+              if (link) node.replaceChildren(leading(`pause ${key}`, row_id, segs));
+              else node.setAttribute("aria-label", textOf(segs).replace(/^▼ /, "Ended session "));
+            }
+            if (id === "project") {
+              const project = element("div", own?.always === false ? "c-project" : "c-project whole");
+              writeProject(project, segs, own);
+              node.replaceChildren(project);
+            }
+            // The browser cuts a long name or path: the title keeps it whole.
+            if (id === "agent" || id === "project") node.title = id === "project" ? projectTitle(segs, own) : textOf(segs);
+            return node;
+          });
         }),
-    }));
+      ),
+    );
     if (children.length > 0) {
       const make = () =>
         row(({ id, label, align }) => {
@@ -846,26 +881,25 @@ export function createDom(doc, at) {
     };
     // A helper or a filtered agent has no button. Tab stops at the first one that does.
     const first = name === "projects" && !showing ? 0 : text?.rows.findIndex(({ row_id, host }) => row_id != null || host != null);
-    /** @type {Child[]} */
-    const children = (text?.rows ?? []).map(({ key, row_id, cells, whole, prefix, host }, atRow) => ({
-      key,
-      said: JSON.stringify([text?.order, cells, whole, prefix, row_id, host, atRow === first]),
-      make: () =>
-        row(
-          columns.map(({ id, align }, index) => {
-            const segs = cells[index] ?? [];
-            if (id !== "name" && id !== "folder") return holding("td", `cell u-${id} a-${align}`, segs);
-            const node = element("th", `cell u-${id} a-${align}`);
+    const layout = columns.map(({ id }) => id);
+    const children = (text?.rows ?? []).map(({ key, row_id, cells, whole, prefix, host }, atRow) =>
+      linkedRow(key, "tr", "", [layout, cells, whole, prefix, row_id, host], atRow === first, () =>
+        columns.map(({ id, align }, index) => {
+          const segs = cells[index] ?? [];
+          const style = `cell u-${id} a-${align}`;
+          if (id !== "name" && id !== "folder") return rowPart(id, segs, () => holding("td", style, segs));
+          const link = id === "folder" || host != null || row_id != null;
+          return rowPart(link ? "link" : id, [id, segs, whole, prefix, row_id, host], () => {
+            const node = element("th", style);
             node.setAttribute("scope", "row");
             if (id === "folder" || host != null) {
               const pick = holding("button", host == null ? "path leads" : "u-lines leads", segs);
               pick.id = listId(name, key);
               pick.dataset[host == null ? "folder" : "host"] = key;
-              pick.setAttribute("tabindex", atRow === first ? "0" : "-1");
               pick.setAttribute("aria-label", host == null ? `Show sessions in ${textOf(whole)}` : `Show agents on host ${host}, ${textOf(whole)}`);
               node.replaceChildren(pick);
             } else if (row_id != null) {
-              const pick = leading(listId(name, key), row_id, segs, atRow === first);
+              const pick = leading(listId(name, key), row_id, segs);
               pick.className += " u-lines";
               node.replaceChildren(pick);
             } else {
@@ -876,9 +910,10 @@ export function createDom(doc, at) {
             // The browser cuts a long name or path: the title keeps it whole.
             node.title = textOf(whole);
             return node;
-          }),
-        ),
-    }));
+          });
+        }),
+      ),
+    );
     if (text !== null && children.length > 0) {
       const { order } = text;
       const make = () =>
@@ -930,22 +965,20 @@ export function createDom(doc, at) {
         ? []
         : shownEvents.empty !== null
           ? [{ key: "empty", said: JSON.stringify(shownEvents.empty), make: () => holding("li", "event empty", [/** @type {Seg} */ (shownEvents.empty)]) }]
-          : shownEvents.lines.map((line) => ({
-              key: line.key,
-              said: JSON.stringify([line, line === firstLed]),
-              make: () => {
+          : shownEvents.lines.map((line) =>
+              linkedRow(line.key, "li", "event", line, line === firstLed, () => {
                 const [when, mark, ...what] = line.segs;
-                const node = element("li", "event");
                 const parts = [];
-                if (when !== undefined) parts.push(holding("span", "e-age", [when]));
-                if (mark !== undefined) parts.push(holding("span", "e-mark", [mark]));
-                const said = holding("span", "e-what", what);
-                if (line.row_id !== null) said.replaceChildren(leading(`event ${line.key}`, line.row_id, what, line === firstLed));
-                parts.push(said);
-                node.replaceChildren(...parts);
-                return node;
-              },
-            }));
+                if (when !== undefined) parts.push(rowPart("when", when, () => holding("span", "e-age", [when])));
+                if (mark !== undefined) parts.push(rowPart("mark", mark, () => holding("span", "e-mark", [mark])));
+                parts.push(rowPart(line.row_id === null ? "what" : "link", [what, line.row_id], () => {
+                  const node = holding("span", "e-what", what);
+                  if (line.row_id !== null) node.replaceChildren(leading(`event ${line.key}`, line.row_id, what));
+                  return node;
+                }));
+                return parts;
+              }),
+            );
     events = sync(at.events, events, eventItems);
     helpersTitle = titled(at.helpersTitle, helpersTitle, text.helpers?.title ?? []);
     helpers = sync(
