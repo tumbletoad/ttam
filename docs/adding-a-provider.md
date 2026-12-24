@@ -50,10 +50,10 @@ listed.
 - **A prompt.** A session is a row only once TTAM has seen evidence that it started a prompt;
   until then its process is a helper. Add the provider's evidence to the table in the
   [guide](guide.md#what-counts-as-a-session).
-- **Bounds.** Every read is bounded. For Grok, `providers/held.rs` bounds the sessions read, the
-  bytes of a JSON file and the length of each text, and `TAIL` in `providers/grok/events.rs` the
-  end of the event log that is read. A provider's SQLite database is opened only through
-  `providers/database.rs`.
+- **Bounds.** Every read is bounded. For Grok, `providers/held.rs` bounds the sessions read and the
+  length of each text and leaves out a JSON file that is too large, and `TAIL` in
+  `providers/grok/events.rs` is how much of the end of the growing event log is read. A provider's
+  SQLite database is opened only through `providers/database.rs`.
 - **Unknowns.** A value the app does not record, such as context before the first turn ends, is
   `null`, never a guess.
 
