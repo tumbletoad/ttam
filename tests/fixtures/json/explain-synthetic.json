@@ -202,6 +202,7 @@
       "row_id": "codex-57c57917d060ea3b:019a0000-0000-7000-8000-000000000001:7700:134388558000000033",
       "details": [
         "open per-thread writer resource; PID and creation FILETIME verified",
+        "model gpt-6.1-sol",
         "surface t3-code (Codex thread row originator \"T3 Code\")",
         "context 67850 tokens (Codex token_count.info.last_token_usage.total_tokens (latest call); timestamp verified against latest persisted turn start)",
         "capacity 400000 (Codex token_count.info.model_context_window (same reading))",
@@ -224,6 +225,7 @@
       "row_id": "codex-57c57917d060ea3b:019a0000-0000-7000-8000-000000000002:7700:134388558000000033",
       "details": [
         "open per-thread writer resource; PID and creation FILETIME verified",
+        "model gpt-6.1-sol",
         "surface t3-code (Codex thread row originator \"T3 Code\")",
         "context unknown",
         "capacity unknown",
@@ -248,6 +250,7 @@
       "row_id": "codex-57c57917d060ea3b:019a0000-0000-7000-8000-000000000003:7700:134388558000000033",
       "details": [
         "open per-thread writer resource; PID and creation FILETIME verified",
+        "model gpt-6.1-sol",
         "surface app-server (Codex thread row source \"vscode\", which the app-server writes for every client; no originator)",
         "context 50000 tokens (Codex token_count.info.last_token_usage.total_tokens (latest call); timestamp verified against latest persisted turn start)",
         "capacity 400000 (Codex token_count.info.model_context_window (same reading))",
