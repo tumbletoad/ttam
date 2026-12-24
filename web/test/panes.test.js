@@ -179,6 +179,22 @@ for (const at of CELLS.cases) {
   });
 }
 
+test("HOST names a single request, keeping the aggregate and unfamiliar requests generic", () => {
+  const { snapshot, setup } = paneOf(CELLS.cases[0]);
+  const end = snapshot.captured_at_ms;
+  const pid = 41230;
+  const requests = ["approval", "question", "dialog", "future"];
+  const agents = snapshot.agents.map((agent) => agent.owner.pid === pid
+    ? { ...agent, activity: "waiting", waiting_for: requests.shift() ?? null, activity_since_ms: end - 60_000 } : agent);
+  const { table } = agentsPane({ ...snapshot, agents }, setup, end, false);
+  const host = resourcesPane(table, setup.home, end, "cpu", true)?.rows.find((row) => row.host === pid);
+  assert.ok(host);
+  const children = resourcesPane(table, setup.home, end, "cpu", true, host.key);
+  const labels = children?.rows.map((row) => row.cells[0]?.map(([text]) => text).join("").replace(/ +/g, " "));
+  assert.deepEqual(labels?.sort(), ["◆ answer 1m", "◆ approve 1m", "◆ dialog 1m", "◆ waiting 1m"]);
+  assert.ok(host.cells.some((parts) => parts.some(([text]) => text.includes("waiting"))));
+});
+
 test("TIMELINE spells out brief work and waits for screen readers", () => {
   const at = CELLS.cases.find((/** @type {{name: string}} */ entry) => entry.name === "pauses");
   const lines = timelinePane(paneOf(at).pane.table)?.lines ?? [];

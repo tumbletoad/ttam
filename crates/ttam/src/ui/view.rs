@@ -67,6 +67,11 @@ impl Shown {
             activity => activity.into(),
         }
     }
+    /// For an individual session, say what it asks of you where known.
+    pub(super) fn label_for(self, agent: &Agent) -> &'static str {
+        agent.waiting_for.map_or(self.label(), WaitingFor::label)
+    }
+
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Working => "working",

@@ -77,6 +77,41 @@ fn resources_show_the_agents_behind_a_shared_host_and_follow_their_identity() {
 }
 
 #[test]
+fn the_host_names_each_request_but_the_whole_process_only_says_waiting() {
+    use ttam_core::model::WaitingFor::{Approval, Dialog, Question};
+    let mut s = demo();
+    let mut members = s.agents.iter_mut().filter(|a| a.owner.pid == 41230);
+    for request in [Some(Approval), Some(Question), Some(Dialog), None] {
+        let a = members.next().unwrap();
+        a.activity = Activity::Waiting;
+        a.activity_since_ms = Some(NOW - 60_000);
+        a.waiting_for = request;
+    }
+    let mut state = UiState::new();
+    key(&mut state, &s, KeyCode::Char('R'));
+    let processes = resources_text(&s, &mut state, 160, 40);
+    assert!(
+        processes
+            .lines()
+            .any(|l| l.contains("41230") && l.contains("◆ waiting")),
+        "{processes}"
+    );
+    key(&mut state, &s, KeyCode::Home);
+    key(&mut state, &s, KeyCode::Enter);
+    for w in [24, 100] {
+        let list = text(&render(&s, &mut state, w, 24));
+        let (_, host) = list.split_once("HOST 41230").expect(&list);
+        for word in ["approve", "answer", "dialog", "waiting"] {
+            let line = host
+                .lines()
+                .find(|line| line.contains(&format!("◆ {word}")))
+                .expect(host);
+            assert!(w < 100 || line.contains("1m"), "{line}");
+        }
+    }
+}
+
+#[test]
 fn resources_only_jump_to_a_matching_agent_still_on_the_process() {
     use KeyCode::*;
     let mut s = demo();

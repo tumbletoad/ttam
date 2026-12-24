@@ -127,10 +127,14 @@ impl Joint {
 
     /// As in STATE of the table, and how long idle ones have been so.
     pub(super) fn segs(self, t: Theme) -> Vec<Seg> {
+        self.with_label(self.shown.label(), t)
+    }
+
+    fn with_label(self, label: &str, t: Theme) -> Vec<Seg> {
         let dated = !matches!(self.shown, Shown::Quiet | Shown::Suspended);
         let lasted = self.lasted.filter(|_| dated);
         let role = self.shown.role();
-        state(self.shown.glyph(), self.shown.label(), lasted, role, t)
+        state(self.shown.glyph(), label, lasted, role, t)
     }
 }
 
@@ -745,14 +749,12 @@ impl Agents {
         );
         for (i, row) in rows[win.start..win.end].iter().enumerate() {
             let y = area.y + i as u16;
+            let shown = row.state.shown;
+            let word = shown.label_for(row.agent);
             let cells = if state == AGENTS {
-                row.state.segs(t)
+                row.state.with_label(word, t)
             } else {
-                let shown = row.state.shown;
-                vec![seg(
-                    format!("{} {}", shown.glyph(), shown.label()),
-                    t.s(shown.role()),
-                )]
+                vec![seg(format!("{} {word}", shown.glyph()), t.s(shown.role()))]
             };
             let mut line = fit(cells, state, Align::Left);
             line.push(Span::raw(" ".repeat(gap)));

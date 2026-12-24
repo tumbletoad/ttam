@@ -59,6 +59,9 @@ const ASKS = new Map([["approval", "approve"], ["question", "answer"], ["dialog"
 /** What a row asks of you, or null: also for a word this page does not know. @param {Agent} agent */
 const asksOf = ({ waiting_for: asks }) => (asks === null ? null : ASKS.get(asks) ?? null);
 
+/** The label in STATE for a single session. @param {Shown} shown @param {Agent} agent */
+export const stateLabel = (shown, agent) => asksOf(agent) ?? SHOWN[shown].label;
+
 /** What a row did last: the error that ended its turn, else its newest tool. @param {Agent} agent */
 function didLast({ failure, last_tool: tool }) {
   if (failure !== null) return failureLabel(failure);
@@ -679,8 +682,7 @@ function cellOf(table, plan, row, column, at) {
   switch (column) {
     case "state": {
       const { glyph, role } = SHOWN[shown];
-      // What a session asks of you says more than that it waits.
-      const label = asksOf(agent) ?? SHOWN[shown].label;
+      const label = stateLabel(shown, agent);
       // A reported row's hue blends toward the shade, which leaves a shade state as it is.
       const reported = agent.liveness === "reported" && role !== "shade";
       // Under reduced motion the spinner rests on its own glyph.

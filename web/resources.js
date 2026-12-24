@@ -1,7 +1,7 @@
 // RESOURCES as the terminal writes it (crates/ttam/src/ui/resources.rs): each
 // host and helper, the one that uses the most CPU or memory first, and what
 // they use together. app.css says which columns a narrow pane leaves out.
-import { SHOWN, bars, byCodePoint, byProcess, cpuRole, keyOf, lastedOf, meter, nameText, projectOf, providerOf, providerRole, shortAge } from "./agents.js";
+import { SHOWN, bars, byCodePoint, byProcess, cpuRole, keyOf, lastedOf, meter, nameText, projectOf, providerOf, providerRole, shortAge, stateLabel } from "./agents.js";
 import { cardTitle } from "./cards.js";
 import { blank, bytes, clean, cpuText, f32, plural, seg, surfaceText, wholePercent } from "./cells.js";
 
@@ -110,9 +110,9 @@ function agentName(table, agent, label, home, matches = true) {
   return { name: at(own?.always === true ? own.path : folder), whole: own === undefined ? at(folder) : [...at(folder), blank("  "), own.path] };
 }
 
-/** What agents do together, and for how long where that has a time. @param {State} state @returns {Seg[]} */
-export function stateSegs(state) {
-  const { glyph, label, role } = SHOWN[state.shown];
+/** One agent can name its request. A group has only its joint state. @param {State} state @param {string} [label] @returns {Seg[]} */
+export function stateSegs(state, label = SHOWN[state.shown].label) {
+  const { glyph, role } = SHOWN[state.shown];
   return markSegs(glyph, label, state.shown === "quiet" || state.shown === "suspended" ? null : state.lasted, role);
 }
 
@@ -155,7 +155,7 @@ function onHost(table, key, atMs, home) {
   return members.map(({ agent, index, state }) => {
     const matches = table.found.has(index);
     const { name, whole } = agentName(table, agent, nameText(agent, table.isRoot[index] ? 0 : 1), home, matches);
-    return { key: `agent ${key} ${agent.row_id}`, row_id: matches ? agent.row_id : null, cells: [stateSegs(state), name], whole };
+    return { key: `agent ${key} ${agent.row_id}`, row_id: matches ? agent.row_id : null, cells: [stateSegs(state, stateLabel(state.shown, agent)), name], whole };
   });
 }
 
