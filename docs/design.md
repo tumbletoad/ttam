@@ -405,9 +405,9 @@ acp` for each session it serves (whose ACP session ID is the conversation ID), a
   written, so the transcript does not give the state.
 - Context is the newest planner response's `input_tokens` plus `cache_read_tokens`: input excludes
   the cached part (inferred). No source names a context window for the model IDs the CLI records.
-- A subagent's summary names its parent in `parent_conversation_id` (read in T3 Code at
-  `755de001f2`; no subagent ran here). The table `conversation_parents` was empty, as was every
-  `parent_conversation_id`, and TTAM reads only the column.
+- A subagent has a conversation of its own, whose summary names its parent in
+  `parent_conversation_id`. The parent's process held the subagent's database and no presence lock
+  for it (agy 1.6.4 in print mode, Windows 11, 2026-12-24).
 
 ### Antigravity plan usage
 
