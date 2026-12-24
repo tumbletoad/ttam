@@ -285,14 +285,14 @@ also a spawned child thread, or a conversation of Antigravity, Cursor or Grok, a
 which is a conversation of its own.
 
 **`activity_since_ms`** is the provider's own record where it keeps one: the time of a Claude
-registration's status, the start or end of a Codex or Grok turn, the end of a Cursor turn, or a Grok
-approval request or your answer to it. A Cursor process that resumed a chat has it idle since the
-process started, while `last_activity_ms` keeps the end of the turn before. Without a record it is
-the `captured_at_ms` of the collection in which TTAM saw that `activity` begin, and null where it
-can have begun unseen: in a row that was already there, after `unknown`, and after a minute in which
-TTAM made no collection or could not read or identify the row's home. Without a recorded date an
-`activity` that ends and begins again between two collections goes on without a break.
-`activity_since_ms` is null for `unknown`.
+registration's status or of the error that ended its turn, the start or end of a Codex or Grok turn,
+the end of a Cursor turn, or a Grok approval request or your answer to it. A Cursor process that
+resumed a chat has it idle since the process started, while `last_activity_ms` keeps the end of the
+turn before. Without a record it is the `captured_at_ms` of the collection in which TTAM saw that
+`activity` begin, and null where it can have begun unseen: in a row that was already there, after
+`unknown`, and after a minute in which TTAM made no collection or could not read or identify the
+row's home. Without a recorded date an `activity` that ends and begins again between two collections
+goes on without a break. `activity_since_ms` is null for `unknown`.
 
 **`timeline`** holds stretches of `activity` and `since_ms`. Each lasts until the next one begins,
 and the last one is the row's present `activity`. The first begins where TTAM first saw the row, or

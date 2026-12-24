@@ -873,7 +873,9 @@ impl ClaudeCollector {
                     agent
                         .activity_source
                         .push_str("; the newest message is an API error");
-                    agent.failure = Some(failure);
+                    agent.failure = Some(failure.kind);
+                    // A dialog that you open and close gives `idle` a later date.
+                    agent.activity_since_ms = failure.at;
                 }
                 apply_capacity(&mut agent, measured);
             } else {
@@ -1182,7 +1184,7 @@ impl ClaudeCollector {
         path: &Path,
         since_ms: Option<u64>,
         data: &StreamData,
-    ) -> Option<TurnFailure> {
+    ) -> Option<Failure> {
         let stream = self.streams.get_mut(path)?;
         if data.complete {
             stream.failed = since_ms.zip(data.failure);
@@ -3388,7 +3390,7 @@ struct StreamData {
     last_tool: Option<String>,
     /// The newest message of the session itself that was read is this error,
     /// which ended its turn.
-    failure: Option<TurnFailure>,
+    failure: Option<Failure>,
     model_at: Option<u64>,
     tool_at: Option<u64>,
     first_at: Option<u64>,
@@ -3475,7 +3477,7 @@ struct Stream {
     child_output: Option<ChildOutput>,
     /// The error that a read to the end found, and since when the session
     /// was idle then.
-    failed: Option<(u64, TurnFailure)>,
+    failed: Option<(u64, Failure)>,
     message_order: u64,
     identity_unknown_len: Option<u64>,
     /// The original header can never yield identity: 64 complete records
@@ -4443,7 +4445,7 @@ impl Stream {
                 }
                 let at = record.timestamp.as_ref().and_then(Scalar::timestamp);
                 if record.of_a_turn() {
-                    self.state.failure = record.failure();
+                    self.state.failure = record.failure().map(|kind| Failure { kind, at });
                     self.state.replied |= self.state.failure.is_some();
                 }
                 if record.unrelated(self.kind) {
@@ -4776,6 +4778,13 @@ impl<'de> Deserialize<'de> for ToolContent {
         }
         deserializer.deserialize_any(Tools)
     }
+}
+
+/// An error that ended a turn, and when it was recorded.
+#[derive(Clone, Copy)]
+struct Failure {
+    kind: TurnFailure,
+    at: Option<u64>,
 }
 
 struct MessageUsage {
@@ -9762,7 +9771,8 @@ mod tests {
             json!({"pid":55,"procStart":"900","sessionId":SESSION,"cwd":"/fixture","status":status,"statusUpdatedAt":since_ms}),
         );
         let agent = f.collect(collector).agents[0].clone();
-        assert_eq!(agent.activity_since_ms, Some(since_ms));
+        let of_error = agent.failure.map(|_| 3000);
+        assert_eq!(agent.activity_since_ms, of_error.or(Some(since_ms)));
         (agent.activity, agent.failure)
     }
 
@@ -9947,10 +9957,11 @@ mod tests {
         let mut stream = Stream::new(StreamKind::RootTranscript);
         let mut out = ProviderResult::default();
         stream.update_scoped(&path, &mut small_share(), &mut roomy_startup(), &mut out);
-        assert_eq!(stream.state.failure, Some(TurnFailure::ServerError));
+        let failure = stream.state.failure.map(|failure| failure.kind);
+        assert_eq!(failure, Some(TurnFailure::ServerError));
         append(&path, &filler(3100, 40 * 1024).repeat(3));
         skip(&mut stream, &path);
-        assert_eq!(stream.state.failure, None);
+        assert!(stream.state.failure.is_none());
     }
 
     #[test]
