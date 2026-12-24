@@ -403,9 +403,7 @@ fn a_gone_default_claude_home_is_not_read_and_its_report_is_incomplete() {
         &PerProvider::claude_codex(vec![default.clone()], Vec::new()),
         &mut Looks::default(),
         &mut SignIns::new(Some(temp.path().into()), None),
-        crate::account_usage::AccountUsageCollector::with_cache_home(Some(
-            temp.path().join("cache"),
-        )),
+        crate::account_usage::AccountUsageCollector::new(),
         Some(service),
         Vec::new(),
         &crate::model::Moment::now,
