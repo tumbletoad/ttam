@@ -5,11 +5,11 @@
 //! account email, the subject of Cursor's token or Grok's user, team and
 //! principal IDs are read, and only their hash is kept.
 
-use crate::account_usage::{CLAUDE_MAX, Stamp, native_stamp, open_regular, same_path};
 use crate::antigravity_sign_in::{self as antigravity, KeyMark, Keyring};
 use crate::claude_settings::{self, Told};
 use crate::claude_sign_in as claude;
 use crate::cursor_sign_in as cursor;
+use crate::files::{Stamp, native_stamp, open_regular, same_path};
 use crate::grok_sign_in as grok;
 use crate::homes::{Looks, Presence};
 use crate::keychain::{Item, Keychain};
@@ -401,7 +401,7 @@ impl SignIns {
                 watch.lost |= watch
                     .file
                     .as_ref()
-                    .is_some_and(|file| !crate::account_usage::same_path(file, &path));
+                    .is_some_and(|file| !crate::files::same_path(file, &path));
                 let check = file_check(watch, &path, format);
                 file = Some(path);
                 check
@@ -694,7 +694,7 @@ impl Format {
     fn bound(self) -> usize {
         match self {
             Self::Codex => CODEX_AUTH_MAX,
-            Self::Claude => CLAUDE_MAX,
+            Self::Claude => claude::CLAUDE_MAX,
             Self::Antigravity => antigravity::SAVED_MAX,
         }
     }
@@ -1459,10 +1459,10 @@ pub(crate) mod tests {
                 SignIn::Unknown(_) | SignIn::Overridden(_) => panic!("unknown"),
             };
             assert_eq!(account(), Account::of(Some("synthetic-a")));
-            let stamp = crate::account_usage::regular_stamp(&file);
+            let stamp = crate::files::regular_stamp(&file);
             replace_keeping_time(&file, &content("synthetic-b"), moved);
             assert!(
-                crate::account_usage::regular_stamp(&file) == stamp,
+                crate::files::regular_stamp(&file) == stamp,
                 "the size or write time changed"
             );
             assert_eq!(account(), Account::of(Some("synthetic-b")), "moved {moved}");
