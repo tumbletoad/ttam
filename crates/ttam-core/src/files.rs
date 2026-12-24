@@ -304,4 +304,21 @@ pub(crate) mod tests {
         assert!(read.is_empty(), "{read}");
         assert_eq!(fs::read_to_string(&ours).unwrap(), "theirs");
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn fifo_and_symlink_sources_are_rejected_without_opening() {
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = TempDir::new().unwrap();
+        let fifo = tmp.path().join("blocked.json");
+        let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a valid temporary path and ordinary user-only FIFO permissions.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert!(open_regular(&fifo).unwrap().is_none());
+        let regular = tmp.path().join("regular.json");
+        fs::write(&regular, "{}").unwrap();
+        let link = tmp.path().join("link.json");
+        std::os::unix::fs::symlink(&regular, &link).unwrap();
+        assert!(open_regular(&link).unwrap().is_none());
+    }
 }

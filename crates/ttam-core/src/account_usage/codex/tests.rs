@@ -1,6 +1,8 @@
 use super::*;
 use crate::account_usage::tests::{home, sign_ins};
-use crate::account_usage::{AccountUsageCollector, BYTE_BUDGET, RECHECK, UNIDENTIFIED, cache_key};
+use crate::account_usage::{
+    AccountUsageCollector, BYTE_BUDGET, RECHECK, UNIDENTIFIED, cache_key, diagnostics,
+};
 use crate::homes::Looks;
 use crate::model::{AccountUsage, Moment, PerProvider, now_ms};
 use crate::sign_in::{Account, SignIn, SignIns};
@@ -68,7 +70,7 @@ fn codex_metadata_comes_from_the_same_newest_valid_limits_record() {
         &[regular_stamp(&path).unwrap()],
         0,
         &mut BYTE_BUDGET.clone(),
-        &mut Diagnostics::default(),
+        &mut diagnostics(),
     );
     assert_eq!(row.plan.as_deref(), Some("pro"));
     assert_eq!(row.status.limited.as_deref(), Some("weekly"));
@@ -148,7 +150,7 @@ fn a_passive_codex_bucket_without_a_plan_follows_the_accounts_free_plan() {
         &[regular_stamp(&path).unwrap()],
         0,
         &mut BYTE_BUDGET.clone(),
-        &mut Diagnostics::default(),
+        &mut diagnostics(),
     );
     let kinds: Vec<_> = row
         .windows
@@ -181,7 +183,7 @@ fn codex_other_buckets_are_scoped_windows_and_never_replace_the_account_windows(
         &[regular_stamp(&path).unwrap()],
         0,
         &mut BYTE_BUDGET.clone(),
-        &mut Diagnostics::default(),
+        &mut diagnostics(),
     );
     // The account's own bucket keeps its windows and observation time.
     assert_eq!(row.own(WindowKind::Session).unwrap().used_percent, 20.0);
@@ -250,7 +252,7 @@ fn codex_record(rate_limits: &str) -> Vec<UsageWindow> {
         &[regular_stamp(&path).unwrap()],
         0,
         &mut BYTE_BUDGET.clone(),
-        &mut Diagnostics::default(),
+        &mut diagnostics(),
     )
     .windows
 }
@@ -632,7 +634,7 @@ fn codex_rollout(lines: &[String]) -> AccountUsage {
         &[regular_stamp(&path).unwrap()],
         0,
         &mut BYTE_BUDGET.clone(),
-        &mut Diagnostics::default(),
+        &mut diagnostics(),
     )
 }
 

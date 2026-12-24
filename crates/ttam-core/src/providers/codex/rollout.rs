@@ -1,8 +1,8 @@
 //! The rollout, the file Codex writes of a thread as it runs, and how much of
 //! it TTAM reads.
 
-use super::{Diagnostics, parse_timestamp};
-use crate::model::Usage;
+use crate::diagnostics::Diagnostics;
+use crate::model::{Usage, unix_ms};
 use crate::output::Written;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -416,7 +416,7 @@ fn read_tail(
         }
         // The turn-start guard is applied when the reading is used, so a
         // cached reading is checked against the current turn.
-        let at = record.timestamp.as_deref().and_then(parse_timestamp);
+        let at = record.timestamp.as_deref().and_then(unix_ms);
         if kind == Some("token_count") && at.is_some() {
             reading.observe_tokens(record.payload.info, at);
         }

@@ -1,7 +1,7 @@
 //! What agy's databases say of a conversation: its row in the home's summaries
 //! and the newest of its steps.
 
-use super::Diagnostics;
+use crate::diagnostics::Diagnostics;
 use crate::model::Activity;
 use crate::providers::database::{self, Unread};
 use rusqlite::{Connection, OptionalExtension, types::ValueRef};
